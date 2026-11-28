@@ -43,6 +43,7 @@
 //! special tokens on.
 
 use crate::meeting::vocab::{self, MAX_PROMPT_BYTES, MAX_TERM_CHARS, MeetingWords, cut_chars};
+use crate::meeting::words::tokens;
 use std::collections::HashSet;
 
 /// The most words and phrases a recogniser boosts at once.
@@ -74,11 +75,11 @@ pub enum Occasion {
     /// Talking to the assistant: voice mode and the talk key, and a
     /// conversation the wake word began.
     Conversation,
-    /// Listening for the wake word: only the names it answers to and the
-    /// person's. Everything else a conversation is told is a name the
-    /// recogniser could write in their place, at the start of the utterance,
-    /// the one place the wake word looks ("Jamie" for a contact, boosted,
-    /// where "Jimmy" was said).
+    /// Listening for the wake word: only the name it answers to, said as the
+    /// name alone (see [`render`]). Everything else a conversation is told is
+    /// a name the recogniser could write in its place, at the start of the
+    /// utterance, the one place the wake word looks ("Jamie" for a contact,
+    /// boosted, where "Jimmy" was said).
     Wake,
     /// Writing by voice: voice typing and dictation.
     Dictation,
@@ -125,6 +126,164 @@ impl Expected {
     pub fn is_empty(&self) -> bool {
         self.prompt.is_empty() && self.boosted.is_empty()
     }
+
+    /// Whether `text`, what a recogniser that read [`Self::prompt`] wrote,
+    /// holds the prompt read back. Nobody says "Hari talks to Karma" or
+    /// "Places: Konark Café and Fremont Library" to their assistant, and
+    /// Qwen3-ASR, given a clip it could not make out, has written its whole
+    /// prompt in the place of what was said -- over audio loud enough to pass
+    /// for speech, where the faint-audio rules
+    /// ([`crate::meeting::hallucination`]) keep it. So a stretch of the
+    /// prompt's words, in its order, is a read-back when it holds
+    ///
+    /// - the sentence saying who talks ("talks to", "Talking to", "Written
+    ///   by") and is [`READ_BACK_WORDS`] words or more, or
+    /// - a list's label ("Coming up", "Working on") and words of two or more
+    ///   of the names around it.
+    ///
+    /// A label with one name is how people talk -- "I'm working on Konark
+    /// wheel", "what's coming up? the design review" -- and so is a title
+    /// said whole, however long ("move bike practice with Viya 15 min to
+    /// Sunday"): neither is one. Never true for an empty prompt, or for one
+    /// [`render`] did not write (a meeting's).
+    pub fn read_back_in(&self, text: &str) -> bool {
+        let Some(told) = parts_of(&self.prompt) else { return false };
+        let said = tokens(text);
+        for from in 0..said.len() {
+            for at in 0..told.len() {
+                let mut run = 0;
+                while from + run < said.len()
+                    && at + run < told.len()
+                    && said[from + run] == told[at + run].0
+                {
+                    run += 1;
+                }
+                let covered = &told[at..at + run];
+                let opener = covered.iter().any(|(_, part)| *part == Part::Opener);
+                let label = covered.iter().any(|(_, part)| *part == Part::Label);
+                let mut named: Vec<usize> = covered
+                    .iter()
+                    .filter_map(|(_, part)| match part {
+                        Part::Named(n) => Some(*n),
+                        _ => None,
+                    })
+                    .collect();
+                named.dedup();
+                if (opener && run >= READ_BACK_WORDS) || (label && named.len() >= 2) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// The fewest of the prompt's words, in its order, that are it read back
+/// when they hold the sentence saying who talks. Three: told "Talking to
+/// Jatayu." (a person with no name), Qwen wrote that, twice, in front of "a
+/// few minutes late". See [`Expected::read_back_in`].
+const READ_BACK_WORDS: usize = 3;
+
+/// The labels of the prompt's lists, as [`render`] writes them.
+const PEOPLE: &str = "People";
+const PLACES: &str = "Places";
+const COMING_UP: &str = "Coming up";
+const WORKING_ON: &str = "Working on";
+const ALSO: &str = "Also";
+const WORDS: &str = "Words";
+const LABELS: &[&str] = &[PEOPLE, PLACES, COMING_UP, WORKING_ON, ALSO, WORDS];
+
+/// What one of the words of a prompt [`render`] wrote is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// Of the sentence saying who talks: "talks to", "Talking to", "Written
+    /// by".
+    Opener,
+    /// A list's label: "People", "Coming up".
+    Label,
+    /// A word of the prompt's `n`th name or title.
+    Named(usize),
+    /// The "and" or "or" between two of them.
+    Joiner,
+}
+
+/// The words of `prompt`, as [`tokens`] writes them, each with what it is;
+/// `None` when [`render`] did not write it. Every colon in a prompt ends a
+/// label, since [`clean`] takes them out of everything named, and each
+/// labelled sentence starts the prompt or follows ". ".
+fn parts_of(prompt: &str) -> Option<Vec<(String, Part)>> {
+    let mut starts: Vec<usize> = vec![0];
+    for (colon, _) in prompt.match_indices(':') {
+        starts.push(prompt[..colon].rfind(". ").map_or(0, |dot| dot + 2));
+    }
+    starts.push(prompt.len());
+    starts.dedup();
+    let mut parts: Vec<(String, Part)> = Vec::new();
+    let mut named = 0;
+    let mut add = |text: &str, part: Part| {
+        let part = match part {
+            Part::Named(_) => {
+                named += 1;
+                Part::Named(named)
+            }
+            other => other,
+        };
+        parts.extend(tokens(text).into_iter().map(|token| (token, part)));
+    };
+    for (at, pair) in starts.windows(2).enumerate() {
+        let sentence = prompt[pair[0]..pair[1]].trim().trim_end_matches('.');
+        if let Some((label, list)) = sentence.split_once(": ") {
+            if !LABELS.contains(&label) {
+                return None;
+            }
+            add(label, Part::Label);
+            listed(list, "and", &mut add);
+        } else if at > 0 {
+            // Only the first sentence is not a list.
+            return None;
+        } else if let Some(names) = sentence.strip_prefix("Talking to ") {
+            add("Talking to", Part::Opener);
+            listed(names, "or", &mut add);
+        } else if let Some(owner) = sentence.strip_prefix("Written by ") {
+            add("Written by", Part::Opener);
+            add(owner, Part::Named(0));
+        } else if let Some((owner, names)) = sentence.split_once(" talks to ") {
+            add(owner, Part::Named(0));
+            add("talks to", Part::Opener);
+            listed(names, "or", &mut add);
+        } else if let Some(owner) = sentence.strip_suffix(" talks") {
+            add(owner, Part::Named(0));
+            add("talks", Part::Opener);
+        } else {
+            // The wake word's names alone.
+            listed(sentence, "or", &mut add);
+        }
+    }
+    let same =
+        parts.iter().map(|(token, _)| token.as_str()).eq(tokens(prompt).iter().map(String::as_str));
+    same.then_some(parts)
+}
+
+/// Each name in `list`, as [`vocab::and_list`] or [`or_list`] joined them
+/// with `joiner` ("A, B and C"), handed to `add` in order with the joiner
+/// between the last two. A name with a comma or the joiner in it counts as
+/// two.
+fn listed(list: &str, joiner: &str, add: &mut impl FnMut(&str, Part)) {
+    let mut names: Vec<&str> = list.split(", ").collect();
+    let last = names.pop().unwrap_or_default();
+    let tail = last.rsplit_once(&format!(" {joiner} "));
+    if let Some((before, _)) = tail {
+        names.push(before);
+    } else {
+        names.push(last);
+    }
+    for name in names {
+        add(name, Part::Named(0));
+    }
+    if let Some((_, after)) = tail {
+        add(joiner, Part::Joiner);
+        add(after, Part::Named(0));
+    }
 }
 
 /// One kind of word, as [`expected`] ranks them.
@@ -158,7 +317,7 @@ fn plan(occasion: Occasion) -> &'static [(Kind, usize, usize)] {
             (Kind::Routines, 2, 4),
             (Kind::AppWords, 2, 2),
         ],
-        Occasion::Wake => &[(Kind::Assistant, 5, 5), (Kind::Owner, 0, 1)],
+        Occasion::Wake => &[(Kind::Assistant, 5, 5)],
         Occasion::Dictation => &[
             (Kind::Own, 12, 15),
             (Kind::Owner, 1, 1),
@@ -639,7 +798,16 @@ fn render(occasion: Occasion, parts: &[(Kind, Vec<String>)]) -> String {
     let owner = words(Kind::Owner);
     let mut sentences: Vec<String> = Vec::new();
     match occasion {
-        Occasion::Conversation | Occasion::Wake => match (owner.first(), assistant.is_empty()) {
+        // The name and nothing else: what is written down was heard to start
+        // with it (the wake word's model heard it), and Qwen, told "Hari
+        // talks to Jatayu", wrote "Talk to Jatayu. What's the weather like?"
+        // for "Jatayu, what's the weather like?".
+        Occasion::Wake => {
+            if !assistant.is_empty() {
+                sentences.push(format!("{}.", or_list(&assistant)));
+            }
+        }
+        Occasion::Conversation => match (owner.first(), assistant.is_empty()) {
             (Some(owner), false) => {
                 sentences.push(format!("{owner} talks to {}.", or_list(&assistant)))
             }
@@ -658,18 +826,18 @@ fn render(occasion: Occasion, parts: &[(Kind, Vec<String>)]) -> String {
             sentences.push(format!("{label}: {}.", vocab::and_list(&list)));
         }
     };
-    labelled("People", words(Kind::People));
-    labelled("Places", words(Kind::Places));
-    labelled("Coming up", words(Kind::Events));
-    labelled("Working on", words(Kind::Work));
+    labelled(PEOPLE, words(Kind::People));
+    labelled(PLACES, words(Kind::Places));
+    labelled(COMING_UP, words(Kind::Events));
+    labelled(WORKING_ON, words(Kind::Work));
     let mut also = words(Kind::Apps);
     also.extend(words(Kind::Routines));
     also.extend(words(Kind::AppWords));
     if occasion == Occasion::Dictation {
         also.extend(assistant.iter().copied());
     }
-    labelled("Also", also);
-    labelled("Words", words(Kind::Own));
+    labelled(ALSO, also);
+    labelled(WORDS, words(Kind::Own));
     sentences.join(" ")
 }
 
@@ -925,7 +1093,7 @@ mod tests {
     fn listening_for_the_wake_word_is_told_only_the_names() {
         let expected = expected(Occasion::Wake, &sources());
         assert_eq!(expected.boosted, strings(&["Karma", "Jarvis"]));
-        assert_eq!(expected.prompt, "Hari Govardhanam talks to Karma or Jarvis.");
+        assert_eq!(expected.prompt, "Karma or Jarvis.");
     }
 
     #[test]
@@ -960,5 +1128,103 @@ mod tests {
             assert_eq!(place_of(location), None, "{location}");
         }
         assert_eq!(place_of("Konark Café, 12 MG Road").as_deref(), Some("Konark Café"));
+    }
+
+    /// What a conversation with the assistant was told on Nov 28, when Qwen
+    /// wrote it back as what was said.
+    fn hari() -> WordSources {
+        WordSources {
+            assistant: strings(&["Jetayu", "Jimmy"]),
+            owner: "Hari Govardhanam".into(),
+            places: strings(&[
+                "Neighborhood",
+                "Fremont Main Library",
+                "Place chosen by the weekly plan — indoor",
+            ]),
+            events: strings(&["Bike practice with Viya (15 min)", "Take magnesium malate"]),
+            work: strings(&["Clinical insights v2"]),
+            ..WordSources::default()
+        }
+    }
+
+    #[test]
+    fn the_prompt_written_back_as_what_was_said_is_a_read_back() {
+        let told = expected(Occasion::Conversation, &hari());
+        let written = "Hari Govardhanam talks to Jetayu or Jimmy. Places: Neighborhood, Fremont \
+                       Main Library and Place chosen by the weekly plan — indoor. Coming up: Bike \
+                       practice with Viya (15 min) and Take magnesium malate. Working on: \
+                       Clinical insights v2";
+        assert!(told.prompt.starts_with(written), "{}", told.prompt);
+        assert!(told.read_back_in(written));
+        // Some of it, before or after what was said, in any case and spacing.
+        assert!(told.read_back_in("hari govardhanam talks to jetayu. How is the weather today?"));
+        assert!(told.read_back_in(
+            "How is the weather? Coming up: bike practice with Viya 15 min and take magnesium"
+        ));
+        assert!(told.read_back_in("Jimmy. Places: Neighborhood, how is the weather?"));
+        // The shortest frame there is, for somebody with no name.
+        let nameless = WordSources { assistant: strings(&["Jatayu"]), ..WordSources::default() };
+        let told = expected(Occasion::Conversation, &nameless);
+        assert!(told.prompt.starts_with("Talking to Jatayu."), "{}", told.prompt);
+        assert!(told.read_back_in("talking to Jatayu. Talking to Jatayu. A few minutes late."));
+    }
+
+    #[test]
+    fn words_the_prompt_names_said_to_the_assistant_are_not_a_read_back() {
+        let told = expected(Occasion::Conversation, &hari());
+        for said in [
+            "How is the weather today?",
+            "Jetayu, what's coming up?",
+            "What am I working on?",
+            "What's coming up today?",
+            "Who am I talking to?",
+            "Cancel bike practice with Viya.",
+            "Move bike practice with Viya to Sunday",
+            // A title said whole, however long, and a label with one name.
+            "Move bike practice with Viya 15 min to Sunday",
+            "Take me to the place chosen by the weekly plan",
+            "I'm working on clinical insights v2",
+            "What's coming up? Bike practice?",
+            // Names alone, with nothing of the prompt's sentences.
+            "Bike practice with Viya 15 min and take magnesium malate",
+            "Take magnesium malate is done",
+            "Where is Fremont Main Library?",
+            "Hari Govardhanam",
+            "Clinical insights v2",
+        ] {
+            assert!(!told.read_back_in(said), "{said}");
+        }
+        assert!(!Expected::default().read_back_in("Hari talks to Karma. People: Priya Shah."));
+    }
+
+    #[test]
+    fn a_label_word_inside_a_name_is_not_a_label() {
+        let mut known = hari();
+        known.work = strings(&["Working capital review"]);
+        known.events = strings(&["People team offsite"]);
+        let told = expected(Occasion::Conversation, &known);
+        for said in ["How is working capital review going?", "Cancel the people team offsite"] {
+            assert!(!told.read_back_in(said), "{said} in {}", told.prompt);
+        }
+        // Writing by voice about what is coming up is writing, too.
+        let mut writing = sources();
+        writing.events = strings(&["Design review with Acme"]);
+        let told = expected(Occasion::Dictation, &writing);
+        assert!(told.prompt.starts_with("Written by Hari Govardhanam."), "{}", told.prompt);
+        assert!(!told.read_back_in("Coming up: design review with Acme on Thursday"));
+        assert!(told.read_back_in("Written by Hari Govardhanam. Dear team,"));
+    }
+
+    #[test]
+    fn a_prompt_render_did_not_write_has_no_read_back() {
+        // A meeting's prompt, which has a sentence of its own shape.
+        let told =
+            Expected { prompt: "Weekly sync. With Ana Ruiz: notes".into(), ..Expected::default() };
+        assert!(!told.read_back_in("Weekly sync. With Ana Ruiz: notes"));
+        // The wake word's: the name alone is the name, not a read-back.
+        let waking = expected(Occasion::Wake, &hari());
+        assert_eq!(waking.prompt, "Jetayu or Jimmy.");
+        assert!(!waking.read_back_in("Jimmy."));
+        assert!(!waking.read_back_in("Jetayu or Jimmy."));
     }
 }

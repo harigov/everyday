@@ -3553,11 +3553,9 @@ export interface PanelSettings {
  *  instead of pressing the talk key. */
 export interface WakeSettings {
   enabled: boolean
-  /** The names it answers to, separated by commas; empty uses the assistant's own. */
-  names: string
-  /** The assistant's own name -- listened for when `names` is empty. Empty
-   *  while the vault is locked or the assistant has none. */
-  assistantName: string
+  /** The wake word -- "Jatayu", the same for everybody, heard by a model
+   *  trained on it. It cannot be changed. */
+  name: string
   /** Stop listening while another application -- a call -- has the microphone. */
   pauseInCalls: boolean
   /** The microphone is open and the name is being listened for. */

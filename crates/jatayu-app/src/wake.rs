@@ -2,17 +2,18 @@
 //! key.
 //!
 //! Switched on in Settings → AI features, the microphone is listened to
-//! whenever nothing else needs it, and "Siri, type I won't be available
-//! tomorrow" -- the assistant's name, or whatever name was chosen here,
-//! followed by a request -- begins a conversation exactly as the talk key
-//! does ([`crate::talk`]): the card in the corner, the answer spoken, typing
+//! whenever nothing else needs it, and "Jatayu, type I won't be available
+//! tomorrow" -- the wake word, [`NAME`], followed by a request -- begins a
+//! conversation exactly as the talk key does ([`crate::talk`]): the card in the corner, the answer spoken, typing
 //! where the person was typing. What came after the name is its first turn;
 //! the name alone opens it and listens. It ends after a short quiet, and the
 //! listening for the name starts again.
 //!
-//! The listening is the service's ([`jatayu_service::speech::wake`]): the
-//! detector and the recogniser voice mode uses, with nothing kept and nothing
-//! said without the name ever leaving it. This module decides when to listen
+//! The listening is the service's ([`jatayu_service::speech::wake`]): a
+//! model trained on the one name hears it, and the recogniser voice mode
+//! uses writes down what came after it, with nothing kept and nothing said
+//! without the name ever leaving it. The name is the same for everybody and
+//! cannot be changed. This module decides when to listen
 //! -- [`hold_back`] -- and holds the microphone while it does. It never claims
 //! the microphone from anything: voice mode, voice typing, a meeting being
 //! recorded, write-by-voice, something being read aloud and the talk key's
@@ -25,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use jatayu_service::error::{CommandError, CommandResult};
-use jatayu_service::speech::wake::{WakeLink, Woken};
+use jatayu_service::speech::wake::{NAME, WakeLink, Woken};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -40,10 +41,6 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub enabled: bool,
-    /// The names it answers to, separated by commas -- "Siri", or "Jarvis,
-    /// Javis" for a name the recogniser spells more than one way. Empty: the
-    /// assistant's own name, from Settings → Assistant.
-    pub names: String,
     /// Stop listening while another application has the microphone: on a
     /// call, what is said is for the call.
     pub pause_in_calls: bool,
@@ -51,15 +48,11 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: false, names: String::new(), pause_in_calls: true }
+        Self { enabled: false, pause_in_calls: true }
     }
 }
 
 const FILE: &str = "wake.json";
-
-/// The most names that may be listened for at once, and the longest one.
-const MAX_NAMES: usize = 5;
-const MAX_NAME_CHARS: usize = 40;
 
 /// The setting as last read or saved: read from its file once, then kept
 /// here, since [`look`] wants it twice a second and [`set_wake_settings`] is
@@ -77,24 +70,17 @@ fn load_config() -> Config {
     kept.get_or_insert_with(|| crate::machine_config::load(FILE)).clone()
 }
 
-/// The names in `names`, as listened for: split at commas, trimmed, empty
-/// ones left out.
-fn names_in(names: &str) -> Vec<String> {
-    names.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect()
-}
-
 // ---- deciding when to listen -------------------------------------------------
 
 /// How often whether to listen is looked at: how long something that wants
 /// the microphone shares it with this before this lets go.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
-/// How often, while it listens, what it listens with is looked at again: the
-/// assistant's own name, renamed in Settings → Assistant, and the
-/// microphone's filters, whose models may have finished downloading
-/// ([`crate::microphone::filters`]). Either changed, it opens again with the
-/// new within this.
-const NAME_CHECK: Duration = Duration::from_secs(15);
+/// How often, while it listens, the microphone's filters are looked at
+/// again: their models may have finished downloading
+/// ([`crate::microphone::filters`]). Changed, it opens again with the new
+/// within this.
+const FILTERS_CHECK: Duration = Duration::from_secs(15);
 
 /// How long after the listening could not be started -- no speech model, the
 /// microphone refused -- before it is tried again.
@@ -174,7 +160,7 @@ struct Listener {
     /// The task that listens, from the moment it is started until it is
     /// stopped or has stopped by itself.
     task: Option<tauri::async_runtime::JoinHandle<()>>,
-    /// The microphone is open and the names are being listened for.
+    /// The microphone is open and the name is being listened for.
     hearing: bool,
     /// Why it could not listen when it last tried, in words for Settings.
     problem: Option<String>,
@@ -250,7 +236,7 @@ fn look(app: &AppHandle) {
                 return;
             }
             listener.retry_at = None;
-            listener.task = Some(tauri::async_runtime::spawn(listen(app.clone(), config)));
+            listener.task = Some(tauri::async_runtime::spawn(listen(app.clone())));
         }
         _ => {}
     }
@@ -295,21 +281,9 @@ fn refused(why: String) {
 /// Listen until the name is heard, then hand over to the talk key's
 /// conversation. Aborted when listening must stop; the microphone and the
 /// listener go with it.
-async fn listen(app: AppHandle, config: Config) {
+async fn listen(app: AppHandle) {
     let service = app.state::<AppState>().service();
-    let mut names = names_in(&config.names);
-    // No names chosen: the assistant's own, which may change while it listens.
-    let own_name = names.is_empty();
-    if own_name {
-        names = names_in(&assistant_name(&service).await);
-    }
-    if names.is_empty() {
-        refused(
-            "There is no name to listen for: give the assistant one, or choose one here.".into(),
-        );
-        return;
-    }
-    let WakeLink { input, mut woken } = match service.wake_open(names.clone()).await {
+    let WakeLink { input, mut woken } = match service.wake_open().await {
         Ok(link) => link,
         Err(e) => return refused(e.message),
     };
@@ -334,8 +308,8 @@ async fn listen(app: AppHandle, config: Config) {
         listener.hearing = true;
         listener.problem = None;
     }
-    let mut name_check = tokio::time::interval(NAME_CHECK);
-    name_check.tick().await;
+    let mut filters_check = tokio::time::interval(FILTERS_CHECK);
+    filters_check.tick().await;
     loop {
         tokio::select! {
             heard = woken.recv() => {
@@ -350,11 +324,10 @@ async fn listen(app: AppHandle, config: Config) {
                 crate::talk::wake(&app, rest);
                 return;
             }
-            _ = name_check.tick() => {
-                // Renamed, or a filter now there or gone: [`look`] starts it
-                // again, with the new.
-                let renamed = own_name && names_in(&assistant_name(&service).await) != names;
-                if renamed || crate::microphone::filters() != filters {
+            _ = filters_check.tick() => {
+                // A filter now there or gone: [`look`] starts it again, with
+                // the new.
+                if crate::microphone::filters() != filters {
                     drop(engine);
                     listener().hearing = false;
                     return;
@@ -374,12 +347,10 @@ async fn listen(app: AppHandle, config: Config) {
 #[serde(rename_all = "camelCase")]
 pub struct WakeSettings {
     pub enabled: bool,
-    pub names: String,
-    /// The assistant's own name, which is listened for when `names` is
-    /// empty. Empty when the vault is locked or the assistant has none.
-    pub assistant_name: String,
+    /// The wake word, which is the same for everybody.
+    pub name: &'static str,
     pub pause_in_calls: bool,
-    /// The microphone is open and the names are being listened for.
+    /// The microphone is open and the name is being listened for.
     pub listening: bool,
     /// Why it could not listen when it last tried.
     pub problem: Option<String>,
@@ -405,15 +376,8 @@ impl Reason {
     }
 }
 
-/// What the assistant is called in Settings → Assistant, or nothing while the
-/// vault is locked.
-async fn assistant_name(service: &jatayu_service::service::Service) -> String {
-    service.on_vault(|vault| vault.agent_settings()).await.map(|s| s.name).unwrap_or_default()
-}
-
-async fn settings(app: &AppHandle) -> WakeSettings {
+fn settings(app: &AppHandle) -> WakeSettings {
     let config = load_config();
-    let assistant_name = assistant_name(&app.state::<AppState>().service()).await;
     let waiting = hold_back(app, &config).and_then(Reason::waiting);
     let listener = listener();
     // Switched on and free to listen, in the moment after an unlock.
@@ -424,8 +388,7 @@ async fn settings(app: &AppHandle) -> WakeSettings {
     let waiting = waiting.or(starting.then_some("Starting in a moment."));
     WakeSettings {
         enabled: config.enabled,
-        names: config.names,
-        assistant_name,
+        name: NAME,
         pause_in_calls: config.pause_in_calls,
         listening: listener.hearing,
         problem: if config.enabled { listener.problem.clone() } else { None },
@@ -435,51 +398,35 @@ async fn settings(app: &AppHandle) -> WakeSettings {
 
 #[tauri::command]
 pub async fn wake_settings(app: AppHandle) -> CommandResult<WakeSettings> {
-    Ok(settings(&app).await)
+    Ok(settings(&app))
 }
 
-/// Switch the wake word on or off, or change the names it answers to or
-/// whether it stops for calls. Listening starts again at once with what
-/// was chosen.
+/// Switch the wake word on or off, or change whether it stops for calls.
+/// Listening starts again at once with what was chosen.
 #[tauri::command]
 pub async fn set_wake_settings(
     app: AppHandle,
     enabled: bool,
-    names: Option<String>,
     pause_in_calls: Option<bool>,
 ) -> CommandResult<WakeSettings> {
     let mut config = load_config();
     config.enabled = enabled;
-    if let Some(names) = names {
-        let list = names_in(&names);
-        if list.len() > MAX_NAMES {
-            return Err(CommandError::new("invalid", format!("at most {MAX_NAMES} names")));
-        }
-        if list.iter().any(|n| n.chars().count() > MAX_NAME_CHARS) {
-            return Err(CommandError::new(
-                "invalid",
-                format!("a name is at most {MAX_NAME_CHARS} characters"),
-            ));
-        }
-        config.names = list.join(", ");
-    }
     config.pause_in_calls = pause_in_calls.unwrap_or(config.pause_in_calls);
     save_config(&config).map_err(|e| CommandError::new("wake", e))?;
     if !enabled {
-        // Voice mode and voice typing were told to expect the names it
-        // listened for; switched off, they are nothing to expect.
+        // Voice mode and voice typing were told to expect the name it
+        // listened for; switched off, it is nothing to expect.
         app.state::<AppState>().service().forget_wake_names();
     }
     {
-        // What was listening listened for the old names, and a refusal is
-        // worth trying again now that something has changed.
+        // A refusal is worth trying again now that something has changed.
         let mut listener = listener();
         stop(&mut listener);
         listener.problem = None;
         listener.retry_at = None;
     }
     look(&app);
-    Ok(settings(&app).await)
+    Ok(settings(&app))
 }
 
 #[cfg(test)]
@@ -517,20 +464,22 @@ mod tests {
     }
 
     #[test]
-    fn names_are_split_at_commas() {
-        assert_eq!(names_in("Siri"), ["Siri"]);
-        assert_eq!(names_in(" Jarvis ,Javis,, "), ["Jarvis", "Javis"]);
-        assert!(names_in("  ").is_empty());
-    }
-
-    #[test]
     fn it_is_off_until_switched_on_and_stops_for_calls() {
         let config = Config::default();
         assert!(!config.enabled);
         assert!(config.pause_in_calls);
-        assert!(config.names.is_empty());
-        let saved: Config = serde_json::from_str(r#"{"enabled": true, "names": "Siri"}"#).unwrap();
+        let saved: Config = serde_json::from_str(r#"{"enabled": true}"#).unwrap();
         assert!(saved.enabled && saved.pause_in_calls);
-        assert_eq!(saved.names, "Siri");
+    }
+
+    #[test]
+    fn a_name_chosen_before_there_was_one_wake_word_is_left_behind() {
+        // Saved when the names it answered to could be chosen: the setting
+        // still reads, and the name is not written back.
+        let saved: Config =
+            serde_json::from_str(r#"{"enabled": true, "names": "Jimmy", "pauseInCalls": false}"#)
+                .unwrap();
+        assert_eq!(saved, Config { enabled: true, pause_in_calls: false });
+        assert!(!serde_json::to_string(&saved).unwrap().contains("Jimmy"));
     }
 }

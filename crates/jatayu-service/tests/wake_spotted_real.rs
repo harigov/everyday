@@ -57,7 +57,7 @@ async fn the_name_wakes_it_with_what_came_after() {
         let entry: serde_json::Value = serde_json::from_str(line).unwrap();
         let bytes = std::fs::read(dir.join(entry["file"].as_str().unwrap())).unwrap();
         let clip = jatayu_service::speech::wav::decode(&bytes).unwrap();
-        let mut link = svc.wake_open(vec!["Jatayu".into()]).await.unwrap();
+        let mut link = svc.wake_open().await.unwrap();
         for block in clip.samples.chunks(480) {
             link.input.send(block.to_vec()).unwrap();
         }

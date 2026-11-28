@@ -7,7 +7,7 @@ actions like this."
 
 Switched on in Settings → AI features → On this computer → Wake word, the
 microphone is listened to whenever nothing else needs it. Somebody who says
-the name and then what they want -- "Siri, type I won't be available
+"Jatayu" and then what they want -- "Jatayu, type I won't be available
 tomorrow" -- gets the talk key's conversation (`panel.md`, "The talk key"),
 with what came after the name as its first turn: the card in the corner, the
 answer spoken, `type_text` typing where they were typing. The name alone
@@ -18,18 +18,33 @@ the "nothing was said" note, and the listening starts again -- unless a
 dictation is going on, which has the long wait. Saying "that's all" ends it
 sooner, and the card says to.
 
+## One wake word (Nov 28 2026)
+
+Hari, Nov 28: "I want to remove user's ability to change the wake word so
+that we can ship one wake word identification solution that works for
+everyone." The wake word is "Jatayu" (`speech::wake::NAME`), heard by the
+model trained on it (below), for everybody; Settings no longer has a box for
+names, and `wake.json`'s old `names` is read past and not written back. The
+recogniser's way of hearing a name -- every utterance near the microphone
+written down and the name looked for at its start -- is gone with it: it
+missed names the recogniser did not know (Parakeet wrote Hari's "Jimmy" as
+"De mim" four times in five), and it wrote down everything said near the
+computer. The rest of this document describes that way where it says so;
+`heard` and its sound matching remain, to find the name at the start of what
+the recogniser writes after the model has heard it.
+
 ## Where it lives
 
 | Part | Where | What |
 | --- | --- | --- |
-| Jatayu's own model | `jatayu_service::speech::spotter`, `assets/wakeword/jatayu.jww` | When every name listened for is "Jatayu", `wake_open` listens with a trained spotter instead: see "Jatayu's own model" below. |
-| Hearing the name | `jatayu_service::speech::wake` | `Service::wake_open(names)`: voice mode's detector and recogniser (`live_transcription(Tuning::CONVERSATION)`) over the microphone; `heard(transcript, names)` looks for a name at the start of each utterance and answers what came after it (`Woken { rest }`). Anything said without the name is matched and dropped there: never sent, shown, logged or kept. Refused unless the chosen speech model is on this computer. A fresh detector every hour of audio (`FRESH_EVERY`), between utterances: Sherpa counts samples in an `i32`, which runs out after about 37 hours. |
-| When to listen | `jatayu-app/src/wake.rs` | A loop every 500 ms: `reason()` says why not to listen -- off, a remote vault, locked, something of ours has the microphone or is reading aloud (voice, capture, dictation and voice typing, Listen slots), a conversation going on (`talk::is_talking`), or another application on the microphone (`MicWatch::others_using`, the sound server's list as it is, not the call tracker's settled answer) unless "Stop listening during calls" is off. It never claims a slot, so it never refuses anyone the microphone. A refusal (no speech model, or one that is not on this computer, no name, the microphone failing) is shown in Settings and tried again a minute later. The setting is read from its file once and kept in memory; switched off, nothing else is looked at. Listening for the assistant's own name, it looks at the name every 15 s and starts again when it was renamed. |
+| Jatayu's own model | `jatayu_service::speech::spotter`, `assets/wakeword/jatayu.jww` | The trained spotter that hears the name: see "Jatayu's own model" below. |
+| Hearing the name | `jatayu_service::speech::wake` | `Service::wake_open()`: voice mode's detector and the spotter over the microphone (`wake::spawn_spotted`); only an utterance the spotter heard the name in is written down, by voice mode's recogniser, and `heard(transcript, names)` finds the name at its start and answers what came after it (`Woken { rest }`). Anything said without the name is dropped there: never sent, shown, logged or kept. Refused unless the chosen speech model is on this computer, and in a build without `speech`. A fresh detector every hour of audio (`FRESH_EVERY`), between utterances: Sherpa counts samples in an `i32`, which runs out after about 37 hours. |
+| When to listen | `jatayu-app/src/wake.rs` | A loop every 500 ms: `reason()` says why not to listen -- off, a remote vault, locked, something of ours has the microphone or is reading aloud (voice, capture, dictation and voice typing, Listen slots), a conversation going on (`talk::is_talking`), or another application on the microphone (`MicWatch::others_using`, the sound server's list as it is, not the call tracker's settled answer) unless "Stop listening during calls" is off. It never claims a slot, so it never refuses anyone the microphone. A refusal (no speech model, or one that is not on this computer, the microphone failing) is shown in Settings and tried again a minute later. The setting is read from its file once and kept in memory; switched off, nothing else is looked at. It looks at the microphone's filters every 15 s and starts again when one came or went. |
 | The conversation | `talk::wake(app, said)` | `Begin::Wake`: toggle posture, `Live::woke`, and once the session is open (`talk::opening`) `voice::shell_heard` hands it `VoiceInput::Spoken(said)`, or, for the name alone, `voice::shell_chime` asks it for `VoiceInput::Chime`. |
 | The sound | `voice::cue::listening_chime`, `audio::engine` | The session turns `VoiceInput::Chime` into `VoiceOutput::Chime` once it is listening; the transport plays the sound on the speaker (`AudioEngine::chime`, `PlaybackQueue::play_chime`). |
 | First turn | `voice::session`, `VoiceInput::Spoken` | A turn on the words, `Said { clear: true }`: heard while nothing of ours was playing. Ignored while a turn runs or anything is being said. |
 | What it may do | `agent::Turn::woken`, `ConfirmGate` | The whole conversation is `woken` (`Shell::woken` → `voice_open_typing(.., woken)`). Its words approve no change, so a delete or a calendar change is asked about; `type_text` types one line without asking and shows anything with a line break first, since a line break in a terminal or a chat is Enter. `write_message` and `rewrite_selection` keep to the same rule (`TypingRule`, one `typing_held` with the gate): what they would type with a line break is handed back for `type_text`, whose card shows it; a dictation types no line breaks at all. |
-| Setting | `~/.config/jatayu/wake.json` | `enabled` (off), `names` (comma-separated; empty = the assistant's own name from Settings → Assistant), `pauseInCalls` (on). Commands `wake_settings`, `set_wake_settings`. |
+| Setting | `~/.config/jatayu/wake.json` | `enabled` (off), `pauseInCalls` (on). Commands `wake_settings` (which also says the name, `NAME`), `set_wake_settings`. |
 
 ## Jatayu's own model (Nov 28 2026)
 
@@ -81,8 +96,7 @@ no longer writes down everything the microphone hears.
   out, and a fresh one hears nothing for 2 s): hits are counted from the
   start, the detector's utterances from its last reset. A spotter made
   afresh -- each `wake_open` -- hears nothing for its first 2 s.
-  `wake_open` uses it when every name is one the built-in model hears; any
-  other name, or a list mixing one in, listens the recogniser's way as before.
+  Since "One wake word" above, it is the only way `wake_open` listens.
 - **Training** (`scripts/wakeword`, data in `~/.cache`, not the repo).
   `gen.py`: 29,343 clips from 1,237 synthetic voices -- Piper's LibriTTS-R
   (904 speakers), VCTK (109), ARCTIC (18) and L2-ARCTIC (24, Hindi-accented
@@ -122,14 +136,29 @@ no longer writes down everything the microphone hears.
   right ("Friday" became "Frida"), and meeting notes and the speed test in
   Settings → Models, which expect silence to come back empty, are heard
   once.
-- **Not tried:** Hari's own voice and room, a real microphone, Qwen behind
-  it (the end-to-end test runs Parakeet), macOS, Windows and phones (the code
-  is pure Rust and shared). Licences of what it was trained on: THIRD-PARTY-
+- **Qwen behind it** (Nov 28, the same 120 recordings, Qwen3-ASR 0.6B in
+  English, through a scratch copy of the end-to-end test). It woke for 101.
+  Told "Talking to Jatayu." -- the wake word's prompt then, the sentence
+  voice mode is told -- Qwen wrote it back or near it in front of the request
+  ("Talk to Jatayu. What's the weather like?", "Chatting to Jatayu. Read my
+  new mail.", "talking to Jatayu. Talking to Jatayu. A few minutes late."),
+  and a name written after other words is somebody talking about the
+  assistant. Two changes: an utterance whose words are the prompt read back
+  is heard again told nothing (`utterance`, `Expected::read_back_in`; the
+  same fix kept voice mode from showing the prompt as the person's turn),
+  and the wake word is told the name alone, "Jatayu." (`Occasion::Wake`),
+  which is safe now that the model, not the recogniser, decides the name was
+  said. With Qwen writing "um" as "I'm" taken as a filler too, 119 of 120
+  woke, the name alone 57 of 57, the request right 59 of 62. Parakeet's
+  numbers did not move.
+- **Not tried:** Hari's own voice and room, a real microphone, macOS,
+  Windows and phones (the code is pure Rust and shared). Licences of what it was trained on: THIRD-PARTY-
   NOTICES entry 69.
 
 ## Decisions
 
-- **No wake-word model** (Nov 23; for Jatayu there is one now, above).
+- **No wake-word model** (Nov 23; superseded on Nov 28 by Jatayu's own
+  model and "One wake word", above).
   sherpa-onnx has keyword spotting, but its keywords
   are BPE tokens that need the model's tokenizer to write, and a fixed
   keyword set. The recogniser already loaded for voice mode hears any name,
@@ -149,8 +178,8 @@ no longer writes down everything the microphone hears.
   the first letter. Measured on 616 sentences of sound-alikes, this woke on 1
   where "any one letter off" woke on 108: every "Timmy…" and "Kimmy…" for an
   assistant called Jimmy. Shorter words must sound the same ("Sir" is not
-  "Siri"). A name the recogniser spells some other way can be added as a
-  second name.
+  "Siri"). Since "One wake word", this is used only on what the recogniser
+  writes after the model heard "Jatayu".
 - **It steps aside rather than claiming.** Everything else that uses the
   microphone predates it and has its own exclusion; making each of them ask
   the wake word to stop would touch all of them. Looking every half second
@@ -169,9 +198,12 @@ no longer writes down everything the microphone hears.
   voice, from the voiceprint meeting notes already keep
   (`Voiceprint::is_owner`), is the next step, before more voice actions are
   added.
-- **Only a recogniser on this computer.** Everything said near the
-  microphone goes to the recogniser to find the few utterances with the name
-  in them; a remote one would upload all of it, and bill for it.
+- **Only a recogniser on this computer.** With the recogniser's way of
+  hearing the name, everything said near the microphone went to the
+  recogniser to find the few utterances with the name in them; a remote one
+  would have uploaded all of it. The model hears the name now, but what it
+  wrongly takes for the name is still somebody else's words, so the rule
+  stays.
 
 - **A chime when only the name was said.** The card in the corner is easy to
   miss, and somebody who has said the name and nothing else is looking at

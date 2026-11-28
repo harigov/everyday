@@ -1174,11 +1174,8 @@ export const api = {
    * leaves a field as it is.
    */
   wakeSettings: () => invoke<WakeSettings>('wake_settings'),
-  setWakeSettings: (
-    enabled: boolean,
-    names: string | null = null,
-    pauseInCalls: boolean | null = null,
-  ) => invoke<WakeSettings>('set_wake_settings', { enabled, names, pauseInCalls }),
+  setWakeSettings: (enabled: boolean, pauseInCalls: boolean | null = null) =>
+    invoke<WakeSettings>('set_wake_settings', { enabled, pauseInCalls }),
 
   /**
    * The microphone: hearing only the person's voice, taking other voices out

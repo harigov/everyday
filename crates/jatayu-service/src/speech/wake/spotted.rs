@@ -4,10 +4,9 @@
 //! the name. See [`super`] and `docs/plans/wake-word.md`.
 
 use super::{
-    FRESH_EVERY, GREETINGS, WakeLink, Woken, heard, is_joining_mark, sound_of, sounds_alike,
-    words_of,
+    GREETINGS, NAME, WakeLink, Woken, heard, is_joining_mark, sound_of, sounds_alike, words_of,
 };
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult, codes};
 use crate::service::Service;
 use crate::speech::SAMPLE_RATE;
 use crate::speech::access::HeardFrom;
@@ -19,6 +18,11 @@ use crate::speech::utterance::UtteranceTranscriber;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+/// How much audio one detector hears before it is made afresh: an hour of
+/// it. Sherpa counts the samples it has been fed in an `i32`, which runs out
+/// after about 37 hours, and this listens all day and night if let.
+const FRESH_EVERY: u64 = SAMPLE_RATE as u64 * 60 * 60;
 
 /// How long after an utterance's end a hit still belongs to it, in samples.
 /// The spotter mostly hears the name within a tenth of a second of its end,
@@ -53,6 +57,12 @@ const SURE: f32 = 0.99;
 /// name early on: "so Jimmy said", heard only by a recogniser, is somebody
 /// talking about Jimmy.
 const FILLERS: &[&str] = &["um", "uh", "so", "hello"];
+
+/// A filler as a recogniser writes it as a word of its own: "um" is "I'm" to
+/// Qwen3-ASR ("I'm Jatayu. What's on my calendar today?"). Taken only right
+/// before the name ([`called`]): anywhere else, "I'm" is the person's own --
+/// "I'm running late" is not "running late".
+const WRITTEN_AS_WORDS: &[&str] = &["im"];
 
 /// Whether the owner's voice check is on now: see [`spawn_spotted`].
 pub type Refusing = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -261,11 +271,12 @@ fn without_greeting(transcript: &str) -> String {
 }
 
 /// What came after one of `names` at the start of `transcript`, as [`heard`]
-/// finds it, or after one of [`FILLERS`].
+/// finds it, or after one of [`FILLERS`] or [`WRITTEN_AS_WORDS`].
 fn called(transcript: &str, names: &[String]) -> Option<String> {
     heard(transcript, names).or_else(|| {
         let first = words_of(transcript).into_iter().next()?;
-        if !FILLERS.contains(&first.text.as_str()) {
+        let filler = first.text.as_str();
+        if !FILLERS.contains(&filler) && !WRITTEN_AS_WORDS.contains(&filler) {
             return None;
         }
         let rest = transcript[first.end..]
@@ -406,27 +417,23 @@ fn syllable_after(samples: &[i16], at: usize) -> bool {
 }
 
 impl Service {
-    /// Listening for `names` with the built-in model, when it hears every one
-    /// of them; `None` when it does not, for the recogniser to listen.
-    pub(super) async fn wake_spotted(
-        self: &Arc<Self>,
-        names: &[String],
-    ) -> CommandResult<Option<WakeLink>> {
-        let Some(model) = spotter::Model::jatayu()
-            .ok()
-            .filter(|model| !names.is_empty() && names.iter().all(|name| model.hears(name)))
-        else {
-            return Ok(None);
-        };
+    /// Listening for [`NAME`] with the built-in model.
+    pub(super) async fn wake_spotted(self: &Arc<Self>) -> CommandResult<WakeLink> {
+        let model = spotter::Model::jatayu()?;
+        if !model.hears(NAME) {
+            return Err(CommandError::new(
+                codes::INTERNAL,
+                format!("the wake word's built-in model does not hear {NAME}"),
+            ));
+        }
         let (detector, transcriber) = self
             .listening_parts(Tuning::CONVERSATION, Occasion::Wake, HeardFrom::ThisComputer, |t| t)
             .await?;
-        // Loaded now, as the recogniser path loads it, so the first call is
-        // answered as quickly as later ones. It is let go when it sits idle,
+        // Loaded now, so the first call is answered as quickly as later ones. It is let go when it sits idle,
         // and loaded again as the next call is being said.
         transcriber.warm();
         let refusing = self.owner_check_on().await;
-        Ok(Some(spawn_spotted(model, detector, transcriber, names.to_vec(), refusing)))
+        Ok(spawn_spotted(model, detector, transcriber, vec![NAME.to_string()], refusing))
     }
 
     /// Whether, from moment to moment, what this computer hears is checked
@@ -447,6 +454,14 @@ mod tests {
 
     fn names(of: &[&str]) -> Vec<String> {
         of.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn the_wake_word_is_the_name_the_built_in_model_hears() {
+        let model = spotter::Model::jatayu().unwrap();
+        assert!(model.hears(NAME));
+        assert_eq!(model.name(), NAME);
+        assert_eq!(spotter::BUILT_IN_NAME, NAME);
     }
 
     /// A recogniser that writes `whole` for the utterance it is first given
@@ -531,6 +546,19 @@ mod tests {
         assert_eq!(rest.as_deref(), Some("what's on today?"));
         let rest = after("Um, Jatayu. Read my mail.", "unused", 900, false).await.0;
         assert_eq!(rest.as_deref(), Some("Read my mail."));
+        let rest = after("I'm Jatayu. What's on my calendar?", "unused", 900, false).await.0;
+        assert_eq!(rest.as_deref(), Some("What's on my calendar?"));
+    }
+
+    #[test]
+    fn a_request_that_starts_with_im_keeps_it() {
+        // The recogniser left the name out of a call the spotter was sure
+        // of: what was written is the request, "I'm" and all.
+        assert_eq!(
+            without_greeting("I'm running late, tell Priya"),
+            "I'm running late, tell Priya"
+        );
+        assert_eq!(without_greeting("Um, I'm cold"), "I'm cold");
     }
 
     #[tokio::test]

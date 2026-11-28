@@ -121,10 +121,16 @@ impl ExpectedWords {
         let Source::Vault { vault, occasion, wake, now } = &self.source else {
             return stale.unwrap_or_default();
         };
-        match vault.upgrade().filter(|v| v.is_unlocked()) {
-            Some(vault) => Arc::new(words::expected(*occasion, &gather(&vault, wake, now()))),
-            None => stale.unwrap_or_default(),
+        let Some(vault) = vault.upgrade().filter(|v| v.is_unlocked()) else {
+            return stale.unwrap_or_default();
+        };
+        let mut sources = gather(&vault, wake, now());
+        // Listening for the wake word, the name it answers to is the one to
+        // expect, not what the assistant is called in Settings.
+        if *occasion == Occasion::Wake && !wake.is_empty() {
+            sources.assistant = wake.clone();
         }
+        Arc::new(words::expected(*occasion, &sources))
     }
 }
 
@@ -389,6 +395,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(words.current(), first);
+    }
+
+    #[test]
+    fn listening_for_the_wake_word_expects_it_and_not_the_assistants_own_name() {
+        let (vault, _dir) = test_vault();
+        let mut agent = vault.agent_settings().unwrap();
+        agent.name = "Jetayu".into();
+        vault.save_agent_settings(&agent).unwrap();
+        let words = Arc::new(ExpectedWords {
+            source: Source::Vault {
+                vault: Arc::downgrade(&vault),
+                occasion: Occasion::Wake,
+                wake: vec!["Jatayu".into()],
+                now: Arc::new(Timestamp::now),
+            },
+            gathered: Mutex::default(),
+        });
+        let told = words.current();
+        assert_eq!(told.prompt, "Jatayu.");
+        assert_eq!(told.boosted, vec!["Jatayu".to_string()]);
     }
 
     #[test]
