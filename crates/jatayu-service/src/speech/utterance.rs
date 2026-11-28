@@ -15,6 +15,15 @@
 //!   recogniser writes over near-silence ("Thank you.", "[Music]"), and those
 //!   words read back, still go through [`hallucination::clean_line`], since a
 //!   breath or a chair creaking is what ends up here as often as speech.
+//! - **What it was told is never handed on as what was said.** Qwen3-ASR,
+//!   given a clip it could not make out, has written its whole prompt --
+//!   "Hari talks to Karma. Coming up: Dentist." -- in the place of the
+//!   words, over audio loud enough to pass for speech, and the conversation
+//!   showed it as the person's turn. A recogniser that read its prompt and
+//!   wrote it back over clear sound ([`Expected::read_back_in`]) hears the
+//!   utterance again told nothing ([`Heard::Again`]). Over near-silence the
+//!   faint-audio rule above stands: a line that is the prompt and nothing
+//!   else goes, and the rest of what was written stays.
 //!
 //! Utterances heard in a stream are handed here by [`super::live`], one at a
 //! time and in order; this module does not care where they came from.
@@ -113,6 +122,25 @@ fn words(segments: &[RawSegment], prompt: &str, read_prompt: bool, quiet: bool) 
     lines.join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What to do with what a recogniser that read its prompt wrote for an
+/// utterance. See this module's doc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    /// Kept, and cleaned as usual.
+    Words,
+    /// The prompt read back over clear sound: hear it again told nothing,
+    /// and keep that -- or, should that fail, what was first written.
+    Again,
+}
+
+/// What to do with `text`, written for audio that was `quiet` or not by a
+/// recogniser told to expect `expected`. Over near-silence a read-back is
+/// [`words`]' to clean: heard again told nothing, a breath is as likely to
+/// come back as something made up.
+fn judge(text: &str, expected: &Expected, quiet: bool) -> Heard {
+    if !quiet && expected.read_back_in(text) { Heard::Again } else { Heard::Words }
+}
+
 /// The words `words` says to expect now, read off the runtime.
 async fn expecting(words: &Arc<ExpectedWords>) -> CommandResult<Arc<Expected>> {
     let words = words.clone();
@@ -140,12 +168,27 @@ impl RemoteUtterances {
             return Ok(String::new());
         }
         let expected = expecting(&self.words).await?;
+        let quiet = faint(samples);
         let chunk = SpeechChunk { samples: samples.to_vec(), offset_ms: 0, scope: 0 };
-        let hints = Hints::new(self.language.clone(), (*expected).clone());
+        let mut hints = Hints::new(self.language.clone(), (*expected).clone());
         let mut segments = self.transcriber.transcribe(&chunk, &hints).await?;
         segments.sort_by_key(|segment| segment.start_ms);
-        // A server reads the prompt it is sent.
-        Ok(words(&segments, &hints.prompt, true, faint(samples)))
+        // A server reads the prompt it is sent, and can write it back.
+        let written: Vec<&str> = segments.iter().map(|segment| segment.text.as_str()).collect();
+        if judge(&written.join(" "), &expected, quiet) == Heard::Again {
+            let told_nothing = Hints::new(self.language.clone(), Expected::default());
+            match self.transcriber.transcribe(&chunk, &told_nothing).await {
+                Ok(mut again) => {
+                    again.sort_by_key(|segment| segment.start_ms);
+                    segments = again;
+                    hints = told_nothing;
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e.message, "an utterance was not heard again");
+                }
+            }
+        }
+        Ok(words(&segments, &hints.prompt, true, quiet))
     }
 }
 
@@ -196,10 +239,25 @@ impl LocalUtterances {
         let language = self.language.clone();
         let heard = samples.to_vec();
         let expecting = self.words.clone();
+        let quiet = faint(samples);
+        let reads_prompt = self.model.reads_prompt();
         let (text, prompt) = crate::service::blocking(move || {
             let expected = expecting.current();
             let text =
                 recogniser.transcribe_utterance(&heard, language.as_deref(), &expected)?.text;
+            // Parakeet was told words to boost, and cannot write a prompt back.
+            if !reads_prompt {
+                return Ok((text, expected.prompt.clone()));
+            }
+            if judge(&text, &expected, quiet) == Heard::Again {
+                let told_nothing = Expected::default();
+                match recogniser.transcribe_utterance(&heard, language.as_deref(), &told_nothing) {
+                    Ok(again) => return Ok((again.text, String::new())),
+                    Err(e) => {
+                        tracing::debug!(error = %e.message, "an utterance was not heard again");
+                    }
+                }
+            }
             Ok((text, expected.prompt.clone()))
         })
         .await?;
@@ -211,7 +269,7 @@ impl LocalUtterances {
             no_speech_prob: None,
             avg_logprob: None,
         };
-        Ok(words(&[segment], &prompt, self.model.reads_prompt(), faint(samples)))
+        Ok(words(&[segment], &prompt, reads_prompt, quiet))
     }
 }
 
@@ -257,16 +315,34 @@ mod tests {
         vec![0; ms * 16]
     }
 
-    /// Says what it was told to, and what it was asked.
+    /// Says what it was told to, and what it was asked: `told_nothing`, when
+    /// there is one, for a request with no prompt.
     struct Scripted {
         segments: Vec<RawSegment>,
+        told_nothing: Option<Vec<RawSegment>>,
         calls: AtomicUsize,
         asked: Mutex<Vec<(usize, Hints)>>,
     }
 
     impl Scripted {
         fn new(segments: Vec<RawSegment>) -> Arc<Self> {
-            Arc::new(Self { segments, calls: AtomicUsize::new(0), asked: Mutex::new(Vec::new()) })
+            Arc::new(Self {
+                segments,
+                told_nothing: None,
+                calls: AtomicUsize::new(0),
+                asked: Mutex::new(Vec::new()),
+            })
+        }
+
+        /// Writes `with_prompt` when it is given a prompt, and `without`
+        /// when it is not.
+        fn reading(with_prompt: &str, without: &str) -> Arc<Self> {
+            Arc::new(Self {
+                segments: vec![segment(with_prompt, 0)],
+                told_nothing: Some(vec![segment(without, 0)]),
+                calls: AtomicUsize::new(0),
+                asked: Mutex::new(Vec::new()),
+            })
         }
     }
 
@@ -286,7 +362,10 @@ mod tests {
         ) -> BoxFuture<'a, CommandResult<Vec<RawSegment>>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.asked.lock().unwrap().push((chunk.samples.len(), hints.clone()));
-            let segments = self.segments.clone();
+            let segments = match &self.told_nothing {
+                Some(plain) if hints.prompt.is_empty() => plain.clone(),
+                _ => self.segments.clone(),
+            };
             Box::pin(async move { Ok(segments) })
         }
     }
@@ -425,6 +504,87 @@ mod tests {
                 .unwrap();
             assert_eq!(heard, said);
         }
+    }
+
+    #[tokio::test]
+    async fn the_prompt_written_in_place_of_what_was_said_is_heard_again_told_nothing() {
+        // Nov 28: Qwen wrote its prompt for a clip it could not make out,
+        // over sound loud enough to be speech, and the conversation showed
+        // it as the person's turn.
+        let script = Scripted::reading(
+            "Hari talks to Karma. People: Priya Shah. How is the weather today?",
+            "How is the weather today?",
+        );
+        let heard = hearing_expecting(&script, None, karma()).hear(&loud(1_000)).await.unwrap();
+        assert_eq!(heard, "How is the weather today?");
+        let asked = script.asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0].1.prompt, karma().prompt);
+        assert_eq!((asked[1].1.prompt.as_str(), asked[1].1.boosted.len()), ("", 0));
+    }
+
+    #[tokio::test]
+    async fn over_near_silence_a_read_back_is_cleaned_as_before_and_not_heard_again() {
+        // The prompt and nothing else goes.
+        let script = Scripted::reading("Hari talks to Karma.", "Thanks.");
+        let heard = hearing_expecting(&script, None, karma()).hear(&silent(1_000)).await.unwrap();
+        assert_eq!(heard, "");
+        assert_eq!(script.calls.load(Ordering::SeqCst), 1, "not asked again over silence");
+        // With words of its own, the line stays: nothing said is thrown away
+        // for the prompt's words in it.
+        let said = "Hari talks to Karma. Remind me to call mum at five.";
+        let script = Scripted::reading(said, "unused");
+        let heard = hearing_expecting(&script, None, karma()).hear(&silent(1_000)).await.unwrap();
+        assert_eq!(heard, said);
+        assert_eq!(script.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_read_back_is_heard_again_only_over_clear_sound() {
+        let told = karma();
+        assert_eq!(judge("Call Priya Shah.", &told, false), Heard::Words);
+        assert_eq!(judge("Hari talks to Karma.", &told, false), Heard::Again);
+        assert_eq!(judge("Hari talks to Karma.", &told, true), Heard::Words);
+        assert_eq!(judge("Hari talks to Karma.", &Expected::default(), false), Heard::Words);
+    }
+
+    /// Writes the prompt back when told it, and fails when told nothing.
+    struct FailsAgain;
+
+    impl Transcriber for FailsAgain {
+        fn limits(&self) -> Limits {
+            Limits { max_bytes: usize::MAX, max_seconds: u32::MAX }
+        }
+
+        fn diarises(&self) -> bool {
+            false
+        }
+
+        fn transcribe<'a>(
+            &'a self,
+            _chunk: &'a SpeechChunk,
+            hints: &'a Hints,
+        ) -> BoxFuture<'a, CommandResult<Vec<RawSegment>>> {
+            let told = !hints.prompt.is_empty();
+            Box::pin(async move {
+                if told {
+                    Ok(vec![segment("Hari talks to Karma. Call Priya Shah.", 0)])
+                } else {
+                    Err(crate::error::CommandError::new("unavailable", "429"))
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn when_hearing_it_again_fails_what_was_first_written_stands() {
+        let hearing = RemoteUtterances {
+            transcriber: Arc::new(FailsAgain),
+            language: None,
+            words: ExpectedWords::fixed(karma()),
+        };
+        let heard = hearing.hear(&loud(1_000)).await.unwrap();
+        assert_eq!(heard, "Hari talks to Karma. Call Priya Shah.");
     }
 
     #[test]

@@ -393,27 +393,18 @@
    */
   let wake = $state<WakeSettings | null>(null)
   let wakeNotice = $state<string | null>(null)
-  let wakeNames = $state('')
   let wakeBusy = $state(false)
 
   void api
     .wakeSettings()
-    .then((s) => {
-      wake = s
-      wakeNames = s.names
-    })
+    .then((s) => (wake = s))
     .catch(() => (wake = null))
 
-  async function saveWake(
-    enabled: boolean,
-    names: string | null = null,
-    pauseInCalls: boolean | null = null,
-  ) {
+  async function saveWake(enabled: boolean, pauseInCalls: boolean | null = null) {
     wakeNotice = null
     wakeBusy = true
     try {
-      wake = await api.setWakeSettings(enabled, names, pauseInCalls)
-      wakeNames = wake.names
+      wake = await api.setWakeSettings(enabled, pauseInCalls)
     } catch (e) {
       wakeNotice = errorMessage(e)
     } finally {
@@ -421,17 +412,11 @@
     }
   }
 
-  /** The name it listens for, as the switch says it. */
-  function wakeName(w: WakeSettings): string {
-    const first = w.names.split(',')[0]?.trim()
-    return first || w.assistantName.trim() || 'its name'
-  }
-
   /** What the switch's small print says: how it is used, or why it is not listening. */
   function wakeBlurb(w: WakeSettings): string {
     if (w.enabled && w.problem) return w.problem
     if (w.enabled && !w.listening && w.waiting) return w.waiting
-    const name = wakeName(w)
+    const name = w.name
     const how =
       `Say “${name}” and then what you want — “${name}, type I won’t be available tomorrow” — ` +
       'and it answers as the talk key would. The microphone is listened to whenever nothing ' +
@@ -992,7 +977,7 @@
             onchange={(e) => saveWake(e.currentTarget.checked)}
           />
           <span>
-            <b>Answer when called by name: “{wakeName(wake)}”</b>
+            <b>Answer when called by name: “{wake.name}”</b>
             <small>
               {#if wakeNotice}
                 {wakeNotice}
@@ -1003,38 +988,12 @@
           </span>
         </label>
         {#if wake.enabled}
-          <form
-            onsubmit={(e) => {
-              e.preventDefault()
-              void saveWake(true, wakeNames)
-            }}
-          >
-            <input
-              class="field"
-              aria-label="Names it answers to"
-              placeholder={wake.assistantName || 'Siri'}
-              bind:value={wakeNames}
-            />
-            <div class="row">
-              <button
-                class="btn btn-primary"
-                type="submit"
-                disabled={wakeBusy || wakeNames.trim() === wake.names}
-              >
-                Use {wakeNames.includes(',') ? 'these names' : 'this name'}
-              </button>
-            </div>
-          </form>
-          <small class="try">
-            Empty answers to the assistant’s own name. Several, separated by commas, for a name the
-            speech model spells more than one way.
-          </small>
           <label class="check-row">
             <input
               type="checkbox"
               checked={wake.pauseInCalls}
               disabled={wakeBusy}
-              onchange={(e) => saveWake(true, null, e.currentTarget.checked)}
+              onchange={(e) => saveWake(true, e.currentTarget.checked)}
             />
             <span>
               <b>Stop listening during calls</b>
