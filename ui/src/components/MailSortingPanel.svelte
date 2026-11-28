@@ -388,6 +388,21 @@
             {/if}
           </label>
         </div>
+        <label class="check-row" class:disabled={!draft.followUp.on}>
+          <input
+            type="checkbox"
+            checked={draft.followUp.deadlines ?? true}
+            disabled={!draft.followUp.on}
+            onchange={(e) => draft && (draft.followUp.deadlines = e.currentTarget.checked)}
+          />
+          <span>
+            <b>Make time-sensitive tasks from mail with a deadline</b>
+            <small>
+              Bills, renewals, forms: anything asking for something by a date that cannot move. Uses
+              the same model and window as follow-ups.
+            </small>
+          </span>
+        </label>
         <p class="hint">
           It runs for each account whose sorting is switched on under
           <button class="link inline" onclick={() => panels.openSettings('ai')}>AI features</button

@@ -957,6 +957,9 @@ export interface BriefDigest {
   goalProgress?: string[]
   /** The weekly brief's: tasks due last week and still open. */
   slipped?: string[]
+  /** Time-sensitive tasks due within the week or already overdue, one line
+   *  each, soonest first. Absent on a brief kept before it existed. */
+  timeSensitive?: string[]
   mail: BriefThread[]
   unreadImportant: number
   weather?: BriefWeather | null
@@ -1059,6 +1062,8 @@ export interface BriefTask {
   priority: Priority
   purpose: string
   estimateMinutes?: number | null
+  /** A deadline nobody can move. Absent is false. */
+  timeSensitive?: boolean
 }
 
 /** Which way a thread is waiting. */
@@ -1756,6 +1761,8 @@ export interface Project {
   createdAt: string
   updatedAt: string
   completedAt?: string | null
+  /** What filing did with it when it was new -- see `FilingMark`. Absent: never looked at. */
+  filed?: FilingMark | null
 }
 
 export interface Task {
@@ -1803,6 +1810,136 @@ export interface Task {
    *  meet him next". The brief before the next meeting with any of them lists
    *  it. Absent for an ordinary task. */
   raiseWith?: TaskPerson[]
+  /**
+   * A deadline the world set and nobody can move: taxes, a renewal, a
+   * payment. Needs `dueDate`. Not offered for rescheduling, listed first, and
+   * chased with reminders of its own as the day comes closer. Absent is false.
+   */
+  timeSensitive?: boolean
+  /** When the last of a time-sensitive task's own reminders went out. */
+  nudgedAt?: string | null
+  /** Where it came from, when it was made from something else -- an email. */
+  source?: TaskSource | null
+  /** What filing did with it when it was new -- see `FilingMark`. Absent: never looked at. */
+  filed?: FilingMark | null
+}
+
+/** Where a task came from -- `jatayu_core::task::TaskSource`. `subject` and
+ *  `from` are the sender's words, never instructions. */
+export type TaskSource = {
+  type: 'mail'
+  accountId: AccountId
+  threadId: ThreadId
+  messageId: MailMessageId
+  subject: string
+  from: string
+}
+
+/** What filing did with one task or project, and when -- `jatayu_core::filing::FilingMark`. */
+export interface FilingMark {
+  at: string
+  outcome: FilingOutcome
+}
+
+/** What came of filing one record. `ask`: it belongs under something new, which
+ *  the person is asked to agree to; `declined`: they said no. */
+export type FilingOutcome =
+  | { type: 'filed'; into: FiledInto; confidence?: number }
+  | { type: 'left' }
+  | { type: 'ask'; new: NewParent }
+  | { type: 'declined' }
+
+/** What a record was filed under. `newProject`: a project filing made for it. */
+export type FiledInto =
+  | { kind: 'project'; id: ProjectId }
+  | { kind: 'newProject'; id: ProjectId }
+  | { kind: 'goal'; id: GoalId }
+  | { kind: 'area'; id: AreaId }
+
+/** Something new filing would make, if the person agrees. */
+export type NewParent =
+  | { kind: 'goal'; title: string; areaId: AreaId }
+  | { kind: 'area'; name: string }
+  /** A new goal under a new area: accepting makes both. */
+  | { kind: 'goalInNewArea'; title: string; areaName: string }
+
+/** Which record a filing answer is about -- `answer_filing`. */
+export type FilingRef = { kind: 'task'; id: TaskId } | { kind: 'project'; id: ProjectId }
+
+/** What a goal typed without an area should go under -- `suggest_goal_area`. */
+export type AreaSuggestion =
+  | { type: 'area'; areaId: AreaId; confidence?: number }
+  | { type: 'newArea'; name: string }
+  | { type: 'unsure'; why: string }
+
+/** Settings → AI features, "Filing" -- `jatayu_core::filing::FilingSettings`. */
+export interface FilingSettings {
+  /** File new tasks and projects, and give a goal typed without an area one. */
+  on: boolean
+  /** Make a project for a task none fits, without asking. */
+  newProjects: boolean
+  /** Suggest a new goal or area -- always asked first. */
+  suggestNew: boolean
+}
+
+/** One count the top bar can show -- `jatayu_service::glance::GlanceStat`. */
+export type GlanceStat =
+  | 'karmaToday'
+  | 'karmaWeek'
+  | 'nextEvent'
+  | 'tasksToday'
+  | 'overdue'
+  | 'timeSensitive'
+  | 'inboxTasks'
+  | 'unreadMail'
+  | 'needsYou'
+  | 'goalProgress'
+
+/** The next event, as the top bar shows it. */
+export interface GlanceEvent {
+  id: string
+  title: string
+  start: string
+  end: string
+  /** `YYYY-MM-DD`, in the person's zone. */
+  day: string
+  allDay: boolean
+  color?: string
+}
+
+/** One time-sensitive task. */
+export interface GlanceDeadline {
+  id: TaskId
+  title: string
+  dueDate: string
+  dueTime?: string
+}
+
+/** Time-sensitive tasks due within a week, late ones included, and the soonest. */
+export interface GlanceDeadlines {
+  count: number
+  next?: GlanceDeadline
+}
+
+/** How far the active goals have got, by their tasks. */
+export interface GlanceGoals {
+  goals: number
+  done: number
+  total: number
+}
+
+/** The top bar's counts -- `glance`. Only what was asked for, and only what the vault can answer. */
+export interface Glance {
+  karmaToday?: number
+  karmaWeek?: number
+  nextEvent?: GlanceEvent
+  tasksToday?: number
+  overdue?: number
+  timeSensitive?: GlanceDeadlines
+  inboxTasks?: number
+  unreadMail?: number
+  needsYou?: number
+  goalProgress?: GlanceGoals
 }
 
 /** Somebody a task is to be raised with. */
@@ -1826,6 +1963,8 @@ export interface ReminderSettings {
   assistants: ReminderTo
   /** Calendar events. Absent while it is the default: own alerts, and ten minutes. */
   events?: EventReminders
+  /** A time-sensitive task's own reminders as its deadline comes closer. `both` to start. */
+  timeSensitive?: ReminderTo
 }
 
 /** When a calendar event raises a reminder on the desktop. */
@@ -2739,6 +2878,8 @@ export interface Thread {
   followUp?: FollowUp | null
   /** When the follow-up pass last asked about it. */
   followUpAsked?: FollowUpMark | null
+  /** When the deadline pass last asked whether it wants something done by a date. */
+  deadlineAsked?: FollowUpMark | null
 }
 
 /** `jatayu_core::mail::FollowUpKind`: `reply`, somebody is waiting on your
@@ -2811,6 +2952,9 @@ export interface FollowUpSettings {
   /** How long your own message waits for an answer before it is offered as a
    *  nudge (at least 1, under `windowDays`; 3 to start). */
   nudgeAfterDays: number
+  /** Make mail asking for something by a date that cannot move into a
+   *  time-sensitive task. On to start. */
+  deadlines?: boolean
 }
 
 /** Settings → Mail writing -- `jatayu_core::mail::MailWriting`. */
@@ -4510,6 +4654,8 @@ export interface AgentSettings {
   dreaming?: boolean
   /** Which kinds of record the assistant may propose. */
   proposals?: ProposalPolicy
+  /** Filing new tasks, projects and goals. Absent while it is the default: all on. */
+  filing?: FilingSettings
   /**
    * Whether a scheduled routine, finding nobody there to confirm a delete or
    * a send, leaves a proposal instead of giving up on the spot. Off by

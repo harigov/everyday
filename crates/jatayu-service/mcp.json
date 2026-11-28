@@ -870,6 +870,10 @@
             },
             "type": "array"
           },
+          "time_sensitive": {
+            "description": "A deadline nobody can move, set by the world rather than by them: taxes, a renewal, a payment, a form, an application. Needs due_date. They are reminded more often as it comes.",
+            "type": "boolean"
+          },
           "title": {
             "description": "What to do. A verb phrase reads best.",
             "type": "string"
@@ -5662,6 +5666,10 @@
             "description": "Remove the reminder.",
             "type": "boolean"
           },
+          "deadline_changed": {
+            "description": "Pass true only when the person said the deadline itself has moved -- the tax office extended it, the renewal date changed. Needed to change or clear the due_date or due_time of a time-sensitive task.",
+            "type": "boolean"
+          },
           "due_date": {
             "description": "Set the deadline. Format: YYYY-MM-DD.",
             "type": "string"
@@ -5731,6 +5739,10 @@
           "task_id": {
             "description": "Id of the task to change.",
             "type": "string"
+          },
+          "time_sensitive": {
+            "description": "Mark the task time-sensitive (true; it needs a due_date) or take that off (false), which is also what lets its deadline be changed.",
+            "type": "boolean"
           },
           "title": {
             "description": "Rename it.",

@@ -24,6 +24,15 @@ pub const BLOCK_SERIES_DAYS: i64 = 730;
 /// over [`BLOCK_SERIES_DAYS`] fits, with room.
 pub const BLOCK_SERIES_CAP: usize = 750;
 
+/// A time-sensitive task is one with a deadline: without a due date there is
+/// nothing for it to be sensitive to. See [`Task::time_sensitive`].
+fn check_time_sensitive(task: &Task) -> Result<()> {
+    if task.time_sensitive && task.due_date.is_none() {
+        return Err(Error::Invalid("a time-sensitive task needs a due date".into()));
+    }
+    Ok(())
+}
+
 impl Vault {
     /// Does this vault's backend store tasks at all?
     pub fn supports_tasks(&self) -> bool {
@@ -49,7 +58,14 @@ impl Vault {
 
     pub fn save_project(&self, project: &Project) -> Result<()> {
         self.writable()?;
-        self.with_tasks(|t| t.put_project(project))?;
+        let project = self.with_tasks(|t| {
+            let mut project = project.clone();
+            if let Ok(stored) = t.get_project(project.id) {
+                project.keep_server_fields(&stored);
+            }
+            t.put_project(&project)?;
+            Ok(project)
+        })?;
         self.wrote(RecordKind::Project, project.id);
         Ok(())
     }
@@ -80,7 +96,14 @@ impl Vault {
         if task.parent_id == Some(task.id) {
             return Err(Error::Invalid("a task cannot be its own subtask".into()));
         }
-        self.with_tasks(|t| t.put_task(task))?;
+        check_time_sensitive(task)?;
+        self.with_tasks(|t| {
+            let mut task = task.clone();
+            if let Ok(stored) = t.get_task(task.id) {
+                task.keep_server_fields(&stored);
+            }
+            t.put_task(&task)
+        })?;
         self.wrote(RecordKind::Task, task.id);
         Ok(())
     }
@@ -93,8 +116,17 @@ impl Vault {
             if t.title.trim().is_empty() {
                 return Err(Error::Invalid("a task needs a title".into()));
             }
+            check_time_sensitive(t)?;
         }
-        self.with_tasks(|s| s.put_tasks(tasks))?;
+        self.with_tasks(|s| {
+            let mut tasks = tasks.to_vec();
+            for task in &mut tasks {
+                if let Ok(stored) = s.get_task(task.id) {
+                    task.keep_server_fields(&stored);
+                }
+            }
+            s.put_tasks(&tasks)
+        })?;
         for t in tasks {
             self.wrote(RecordKind::Task, t.id);
         }

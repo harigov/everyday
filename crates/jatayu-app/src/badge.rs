@@ -27,7 +27,7 @@
 //! - **Every open task**: `TaskStats::open_tasks`, beside "All tasks".
 //! - **Unread mail**: unread messages in each mail account's inbox, leaving
 //!   out threads snoozed away from it -- the mail sidebar's Inbox rows. See
-//!   [`unread_inbox`].
+//!   `Service::unread_inbox_count`, which the top bar's counts share.
 //! - **The assistant**: unseen runs plus unseen proposals, the number on the
 //!   assistant's button in the app bar.
 //!
@@ -46,8 +46,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use jatayu_core::model::today_local;
-use jatayu_core::store::mail::ThreadFilter;
-use jatayu_core::{MailboxRole, Vault};
 use jatayu_service::Service;
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
@@ -264,7 +262,7 @@ fn count(service: &Service, sources: BadgeSources) -> u64 {
         };
     }
     if sources.mail && vault.supports_mail() && vault.supports_accounts() {
-        total += unread_inbox(service, &vault);
+        total += service.unread_inbox_count(&vault);
     }
     if sources.assistant {
         if vault.supports_routines() {
@@ -288,69 +286,6 @@ fn read(what: &str, n: jatayu_core::Result<u64>) -> u64 {
         tracing::debug!(error = %e, what, "the badge could not count this");
         0
     })
-}
-
-/// How many of an inbox's snoozed threads [`unread_inbox`] reads, at most.
-const SNOOZED_PAGE: u32 = 200;
-
-/// Unread messages in every mail account's inbox, leaving out threads
-/// snoozed away from it.
-///
-/// Two reads per inbox rather than one list of its unread threads: the
-/// service's unread total (a clear-column `SUM`, cached until the next mail
-/// write -- see `mail::sync::unread_cache`), less what the inbox's snoozed
-/// threads hold. The first is exact and costs nothing between writes; the
-/// second reads the snoozed threads, which are a handful, from clear columns
-/// through the index of snoozed threads -- where listing them walked the
-/// whole inbox, and listing every unread thread would decrypt all of them
-/// once a minute.
-///
-/// The sidebar leaves snoozed threads out of the Inbox row's number -- see
-/// `mail.svelte.ts`'s `refreshUnreadCounts` -- and so does this.
-fn unread_inbox(service: &Service, vault: &Vault) -> u64 {
-    let accounts = match vault.accounts() {
-        Ok(accounts) => accounts,
-        Err(e) => {
-            tracing::debug!(error = %e, "the badge could not list mail accounts");
-            return 0;
-        }
-    };
-    let snoozed = ThreadFilter { unread: Some(true), snoozed: Some(true), ..Default::default() };
-
-    let mut total = 0;
-    for account in accounts.iter().filter(|a| a.services.mail) {
-        let Ok(mailboxes) = vault.mailboxes(account.id) else {
-            continue;
-        };
-        let inboxes: Vec<_> =
-            mailboxes.iter().filter(|m| m.role == MailboxRole::Inbox).map(|m| m.id).collect();
-        if inboxes.is_empty() {
-            continue;
-        }
-        // Through the service's cache once mail is open, and straight from
-        // the vault in the moment after an unlock before it is.
-        let counts = match service.mail_unread_counts(account.id) {
-            Ok(counts) => counts,
-            Err(_) => match vault.mail_unread_counts(account.id) {
-                Ok(counts) => counts,
-                Err(e) => {
-                    tracing::debug!(error = %e, "the badge could not count unread mail");
-                    continue;
-                }
-            },
-        };
-        let lists: Vec<_> = inboxes.iter().map(|&inbox| (inbox, snoozed)).collect();
-        let held = vault.mail_listed_unread(&lists, SNOOZED_PAGE).unwrap_or_default();
-        for (i, inbox) in inboxes.into_iter().enumerate() {
-            let unread: u64 = counts.iter().filter(|(id, _)| *id == inbox).map(|(_, n)| n).sum();
-            let held: u64 = held
-                .get(i)
-                .map(|threads| threads.iter().map(|&(_, n)| u64::from(n)).sum())
-                .unwrap_or(0);
-            total += unread.saturating_sub(held);
-        }
-    }
-    total
 }
 
 // ---- Linux: the LauncherEntry signal ---------------------------------------
@@ -486,7 +421,7 @@ fn overlay_rgba(text: &str) -> Vec<u8> {
 mod tests {
     use super::*;
     use jatayu_core::task::{Task, TaskStatus};
-    use jatayu_core::{VaultConfig, crypto::KdfParams};
+    use jatayu_core::{Vault, VaultConfig, crypto::KdfParams};
     use jiff::ToSpan;
     use std::sync::Arc;
 

@@ -408,6 +408,31 @@
     {
       "args": [
         {
+          "name": "record",
+          "required": true,
+          "type": "FilingRef"
+        },
+        {
+          "name": "accept",
+          "required": true,
+          "type": "boolean"
+        }
+      ],
+      "changes": {
+        "kind": "task",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "answer_filing",
+      "orScope": null,
+      "returns": "void",
+      "scope": "purpose",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "id",
           "required": true,
           "type": "JobId"
@@ -3803,6 +3828,28 @@
       "orScope": null,
       "returns": "WorkoutDetail",
       "scope": "health",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "stats",
+          "required": true,
+          "type": "GlanceStat[]"
+        },
+        {
+          "name": "weekStart",
+          "required": false,
+          "type": "string | null"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "glance",
+      "orScope": null,
+      "returns": "Glance",
+      "scope": "all",
       "sensitive": false,
       "streams": false
     },
@@ -10773,6 +10820,28 @@
       "orScope": null,
       "returns": "MailAddress[]",
       "scope": "mail",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "notes",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "suggest_goal_area",
+      "orScope": null,
+      "returns": "AreaSuggestion",
+      "scope": "purpose",
       "sensitive": false,
       "streams": false
     },

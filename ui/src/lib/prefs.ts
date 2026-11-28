@@ -49,6 +49,7 @@ export type PrefKey =
   | 'jatayu.tray'
   | 'jatayu.tray.meeting'
   | 'jatayu.badge'
+  | 'jatayu.topbar.glance'
   | 'jatayu.sidebar.folded'
   | 'jatayu.phone.bar'
   | 'jatayu.mail.accounts.open'

@@ -47,7 +47,9 @@ async fn dismiss_follow_up(
     _ctx: Ctx,
     args: DismissFollowUp,
 ) -> CommandResult<()> {
-    crate::mail::followup::dismiss_follow_up(&svc, args.id).await
+    crate::mail::followup::dismiss_follow_up(&svc, args.id).await?;
+    crate::glance::forget_needs_you();
+    Ok(())
 }
 
 pub static COMMANDS: &[crate::command::Command] = &[

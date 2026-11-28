@@ -18,6 +18,8 @@ pub mod connections;
 pub mod documents;
 pub mod downloads;
 pub mod files;
+pub mod filing;
+pub mod glance;
 pub mod health;
 pub mod images;
 pub mod insights;
@@ -126,6 +128,8 @@ pub fn catalog() -> &'static [&'static Command] {
             templates::COMMANDS,
             trackers::COMMANDS,
             karma::COMMANDS,
+            glance::COMMANDS,
+            filing::COMMANDS,
             purpose::COMMANDS,
             routines::COMMANDS,
             briefs::COMMANDS,

@@ -9465,6 +9465,235 @@
   },
   "Project": {
     "$defs": {
+      "FiledInto": {
+        "description": "What a record was filed under.",
+        "oneOf": [
+          {
+            "description": "A project that was there already. Tasks only.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "project",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A project filing made for this task, without asking.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "newProject",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "goal",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "area",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FilingMark": {
+        "description": "What filing did with one record, and when. See the module docs.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/$defs/FilingOutcome"
+          }
+        },
+        "required": [
+          "at",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "FilingOutcome": {
+        "description": "What came of looking at one record.",
+        "oneOf": [
+          {
+            "description": "Put under `into`. `confidence` is the probability the model gave it.",
+            "properties": {
+              "confidence": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "into": {
+                "$ref": "#/$defs/FiledInto"
+              },
+              "type": {
+                "const": "filed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "into"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Looked at and left where it was: nothing fitted well enough, the model\nsaid none of them, or it could not answer about this record.",
+            "properties": {
+              "type": {
+                "const": "left",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It belongs under something that does not exist yet, which the person\nis asked to agree to.",
+            "properties": {
+              "new": {
+                "$ref": "#/$defs/NewParent"
+              },
+              "type": {
+                "const": "ask",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "new"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The person said no to an [`FilingOutcome::Ask`].",
+            "properties": {
+              "type": {
+                "const": "declined",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "NewParent": {
+        "description": "Something new filing would make, if the person agrees.",
+        "oneOf": [
+          {
+            "description": "A new goal, under an area that exists.",
+            "properties": {
+              "areaId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "goal",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "areaId"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A new area.",
+            "properties": {
+              "kind": {
+                "const": "area",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A new goal under a new area: the model chose \"a new goal\" and none of\nthe areas fits it either. Accepting makes both, the area first.",
+            "properties": {
+              "areaName": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "goalInNewArea",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "areaName"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Priority": {
         "description": "How much this matters.\n\n`None` is a real value and the default: most tasks do not deserve a\npriority, and a scheme where everything must be triaged on capture is a\nscheme people stop capturing into.",
         "enum": [
@@ -9572,6 +9801,17 @@
           "integer",
           "null"
         ]
+      },
+      "filed": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FilingMark"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What filing did with this project when it was new: the goal or area\nit was put under, or the new goal it is waiting on the person to\nagree to. `None`: never looked at. See [`crate::filing`]."
       },
       "icon": {
         "description": "A short emoji or glyph shown next to the name.",
@@ -10132,6 +10372,170 @@
           "score"
         ],
         "type": "object"
+      },
+      "FiledInto": {
+        "description": "What a record was filed under.",
+        "oneOf": [
+          {
+            "description": "A project that was there already. Tasks only.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "project",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A project filing made for this task, without asking.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "newProject",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "goal",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "area",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FilingMark": {
+        "description": "What filing did with one record, and when. See the module docs.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/$defs/FilingOutcome"
+          }
+        },
+        "required": [
+          "at",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "FilingOutcome": {
+        "description": "What came of looking at one record.",
+        "oneOf": [
+          {
+            "description": "Put under `into`. `confidence` is the probability the model gave it.",
+            "properties": {
+              "confidence": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "into": {
+                "$ref": "#/$defs/FiledInto"
+              },
+              "type": {
+                "const": "filed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "into"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Looked at and left where it was: nothing fitted well enough, the model\nsaid none of them, or it could not answer about this record.",
+            "properties": {
+              "type": {
+                "const": "left",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It belongs under something that does not exist yet, which the person\nis asked to agree to.",
+            "properties": {
+              "new": {
+                "$ref": "#/$defs/NewParent"
+              },
+              "type": {
+                "const": "ask",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "new"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The person said no to an [`FilingOutcome::Ask`].",
+            "properties": {
+              "type": {
+                "const": "declined",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Frequency": {
         "description": "How often a repeat comes round, before [`Recurrence::interval`] stretches\nit.",
@@ -10711,6 +11115,71 @@
             "const": "small",
             "description": "The quick asks.",
             "type": "string"
+          }
+        ]
+      },
+      "NewParent": {
+        "description": "Something new filing would make, if the person agrees.",
+        "oneOf": [
+          {
+            "description": "A new goal, under an area that exists.",
+            "properties": {
+              "areaId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "goal",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "areaId"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A new area.",
+            "properties": {
+              "kind": {
+                "const": "area",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A new goal under a new area: the model chose \"a new goal\" and none of\nthe areas fits it either. Accepting makes both, the area first.",
+            "properties": {
+              "areaName": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "goalInNewArea",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "areaName"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -11610,6 +12079,17 @@
               "null"
             ]
           },
+          "filed": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FilingMark"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What filing did with this task when it was new: the project, goal or\narea it was put under, or the new goal it is waiting on the person to\nagree to. `None`: never looked at. See [`crate::filing`]."
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -11617,6 +12097,14 @@
           "notes": {
             "default": "",
             "type": "string"
+          },
+          "nudgedAt": {
+            "description": "When the last of a time-sensitive task's own reminders went out. The\nnext is due once a point of [`crate::deadline::nudge_points`] later\nthan this (or than `created_at`) has come round.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "parentId": {
             "description": "`None` means top level. Set, and this is a subtask of that task.",
@@ -11677,6 +12165,17 @@
             "format": "int32",
             "type": "integer"
           },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TaskSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this task came from, when it was made from something else: an\nemail with a deadline in it. `None` for a task somebody wrote."
+          },
           "startDate": {
             "description": "Earliest sensible start. A task is not \"upcoming\" before this.",
             "format": "date",
@@ -11694,6 +12193,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "timeSensitive": {
+            "description": "A deadline the world set and nobody can move: taxes, a renewal, a\npayment, a form. Needs a [`Task::due_date`]. Such a task is not offered\nfor rescheduling, is listed first, and is chased with reminders of its\nown as the day comes closer -- see [`crate::deadline`].",
+            "type": "boolean"
           },
           "title": {
             "type": "string"
@@ -11740,6 +12243,47 @@
           "name"
         ],
         "type": "object"
+      },
+      "TaskSource": {
+        "description": "Where a task came from. See [`Task::source`].",
+        "oneOf": [
+          {
+            "description": "An email that asked for something by a date. `subject` and `from` are\nthe sender's words, kept so the task can say where it came from\nwithout opening the mail; never instructions.",
+            "properties": {
+              "accountId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "from": {
+                "default": "",
+                "type": "string"
+              },
+              "messageId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "subject": {
+                "default": "",
+                "type": "string"
+              },
+              "threadId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": {
+                "const": "mail",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "accountId",
+              "threadId",
+              "messageId"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TaskStatus": {
         "description": "Where a task is on its way to being done.\n\nA closed set rather than user-defined columns. Board columns *are* these\nstatuses, which means \"how long do things sit in Blocked\" is a question\nthat can be asked across every project at once — the whole reason for\nwanting analytics later. Per-project columns would make that\nunanswerable.",
@@ -13520,6 +14064,14 @@
             },
             "type": "array"
           },
+          "timeSensitive": {
+            "default": [],
+            "description": "Time-sensitive tasks due within the week or already overdue, one line\neach -- \"File taxes: Due in 3 days\" -- soonest first. Deadlines nobody\ncan move, so the brief leads with them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "unreadImportant": {
             "default": 0,
             "description": "Unread Priority and Important threads, across the accounts read.",
@@ -14024,6 +14576,10 @@
             "default": "",
             "description": "The goal or area it is for, by name.",
             "type": "string"
+          },
+          "timeSensitive": {
+            "description": "A deadline nobody can move; the interface marks it, and the prompt\nlists it under its own heading rather than under what is due.",
+            "type": "boolean"
           },
           "title": {
             "type": "string"
@@ -15151,6 +15707,235 @@
           }
         ]
       },
+      "FiledInto": {
+        "description": "What a record was filed under.",
+        "oneOf": [
+          {
+            "description": "A project that was there already. Tasks only.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "project",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A project filing made for this task, without asking.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "newProject",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "goal",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "area",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FilingMark": {
+        "description": "What filing did with one record, and when. See the module docs.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/$defs/FilingOutcome"
+          }
+        },
+        "required": [
+          "at",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "FilingOutcome": {
+        "description": "What came of looking at one record.",
+        "oneOf": [
+          {
+            "description": "Put under `into`. `confidence` is the probability the model gave it.",
+            "properties": {
+              "confidence": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "into": {
+                "$ref": "#/$defs/FiledInto"
+              },
+              "type": {
+                "const": "filed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "into"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Looked at and left where it was: nothing fitted well enough, the model\nsaid none of them, or it could not answer about this record.",
+            "properties": {
+              "type": {
+                "const": "left",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It belongs under something that does not exist yet, which the person\nis asked to agree to.",
+            "properties": {
+              "new": {
+                "$ref": "#/$defs/NewParent"
+              },
+              "type": {
+                "const": "ask",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "new"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The person said no to an [`FilingOutcome::Ask`].",
+            "properties": {
+              "type": {
+                "const": "declined",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "NewParent": {
+        "description": "Something new filing would make, if the person agrees.",
+        "oneOf": [
+          {
+            "description": "A new goal, under an area that exists.",
+            "properties": {
+              "areaId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "const": "goal",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "areaId"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A new area.",
+            "properties": {
+              "kind": {
+                "const": "area",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A new goal under a new area: the model chose \"a new goal\" and none of\nthe areas fits it either. Accepting makes both, the area first.",
+            "properties": {
+              "areaName": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "goalInNewArea",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "areaName"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Priority": {
         "description": "How much this matters.\n\n`None` is a real value and the default: most tasks do not deserve a\npriority, and a scheme where everything must be triaged on capture is a\nscheme people stop capturing into.",
         "enum": [
@@ -15229,6 +16014,47 @@
           "name"
         ],
         "type": "object"
+      },
+      "TaskSource": {
+        "description": "Where a task came from. See [`Task::source`].",
+        "oneOf": [
+          {
+            "description": "An email that asked for something by a date. `subject` and `from` are\nthe sender's words, kept so the task can say where it came from\nwithout opening the mail; never instructions.",
+            "properties": {
+              "accountId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "from": {
+                "default": "",
+                "type": "string"
+              },
+              "messageId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "subject": {
+                "default": "",
+                "type": "string"
+              },
+              "threadId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": {
+                "const": "mail",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "accountId",
+              "threadId",
+              "messageId"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TaskStatus": {
         "description": "Where a task is on its way to being done.\n\nA closed set rather than user-defined columns. Board columns *are* these\nstatuses, which means \"how long do things sit in Blocked\" is a question\nthat can be asked across every project at once — the whole reason for\nwanting analytics later. Per-project columns would make that\nunanswerable.",
@@ -15310,6 +16136,17 @@
           "null"
         ]
       },
+      "filed": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FilingMark"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What filing did with this task when it was new: the project, goal or\narea it was put under, or the new goal it is waiting on the person to\nagree to. `None`: never looked at. See [`crate::filing`]."
+      },
       "id": {
         "format": "uuid",
         "type": "string"
@@ -15317,6 +16154,14 @@
       "notes": {
         "default": "",
         "type": "string"
+      },
+      "nudgedAt": {
+        "description": "When the last of a time-sensitive task's own reminders went out. The\nnext is due once a point of [`crate::deadline::nudge_points`] later\nthan this (or than `created_at`) has come round.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "parentId": {
         "description": "`None` means top level. Set, and this is a subtask of that task.",
@@ -15377,6 +16222,17 @@
         "format": "int32",
         "type": "integer"
       },
+      "source": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskSource"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Where this task came from, when it was made from something else: an\nemail with a deadline in it. `None` for a task somebody wrote."
+      },
       "startDate": {
         "description": "Earliest sensible start. A task is not \"upcoming\" before this.",
         "format": "date",
@@ -15394,6 +16250,10 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "timeSensitive": {
+        "description": "A deadline the world set and nobody can move: taxes, a renewal, a\npayment, a form. Needs a [`Task::due_date`]. Such a task is not offered\nfor rescheduling, is listed first, and is chased with reminders of its\nown as the day comes closer -- see [`crate::deadline`].",
+        "type": "boolean"
       },
       "title": {
         "type": "string"
@@ -15679,6 +16539,17 @@
             "type": "null"
           }
         ]
+      },
+      "deadlineAsked": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FollowUpMark"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "When the deadline pass (`jatayu_service::mail::deadlines`) last asked\nwhether this thread's newest message wants something done by a date,\nand about which message -- the same mark the follow-ups keep, on the\nsame terms. `None`: never."
       },
       "followUp": {
         "anyOf": [

@@ -18,6 +18,7 @@ import { api } from './api'
 import { app, handle } from './state.svelte'
 import { guardedRefresh } from './store/refresh'
 import type {
+  AreaSuggestion,
   Goal,
   GoalActivity,
   GoalId,
@@ -327,6 +328,23 @@ class PurposeState {
       return this.goal(goal.id) ?? null
     } catch (e) {
       await handle(e)
+      return null
+    }
+  }
+
+  /**
+   * Ask which area a goal typed without one belongs under.
+   *
+   * Returns `null` when the call fails, and says nothing about it: the
+   * caller falls back to asking the person, which is a complete answer, and a
+   * toast for a suggestion nobody was sure to get would be noise.
+   */
+  async suggestArea(title: string): Promise<AreaSuggestion | null> {
+    const trimmed = title.trim()
+    if (!trimmed) return null
+    try {
+      return await api.suggestGoalArea({ title: trimmed })
+    } catch {
       return null
     }
   }

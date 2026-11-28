@@ -1,6 +1,7 @@
 <script lang="ts">
   // The strip across the top of the window: the sidebar's fold button, and
   // the one field that searches and does things -- see `CommandBar.svelte`.
+  // Beside the field, a few counts the person picked (`GlanceStrip.svelte`).
   //
   // Across the whole window rather than over one app, because neither thing
   // in it belongs to an app. The fold button is the app bar's neighbour for
@@ -24,7 +25,10 @@
   import { panels } from '../lib/panels.svelte'
   import { sidebar } from '../lib/sidebar.svelte'
   import { phone } from '../lib/phone.svelte'
+  import { glance } from '../lib/glance.svelte'
+  import { menu } from '../lib/menu.svelte'
   import CommandBar from './CommandBar.svelte'
+  import GlanceStrip from './GlanceStrip.svelte'
   import Icon from './Icon.svelte'
   import ListenPlayer from './ListenPlayer.svelte'
   import Logo from './Logo.svelte'
@@ -45,7 +49,17 @@
     {#if !mac}<Logo size={18} tile />{/if}
   </div>
 
-  <div class="side" data-tauri-drag-region>
+  <!-- A right-click anywhere in this column, the strip or the empty part
+       around it, chooses what the strip shows. A control with a menu of its
+       own (the recording pill) answers first. -->
+  <div
+    class="side"
+    data-tauri-drag-region
+    oncontextmenu={(e) => {
+      if (!phone.on) menu.show(e, glance.chooserItems())
+    }}
+    role="presentation"
+  >
     {#if foldable}
       <!-- Resting on it shows a folded sidebar for a moment, the way the
            window's left edge does: the button is where somebody looking for
@@ -73,6 +87,7 @@
     {#if pinned && meetings.supported}
       <RecordingPill />
     {/if}
+    <GlanceStrip />
   </div>
 
   <div class="middle">

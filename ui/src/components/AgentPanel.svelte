@@ -852,6 +852,20 @@
           >
             {#each REMINDER_TO as to (to)}<option value={to.value}>{to.label}</option>{/each}
           </select>
+          <label for="remind-time-sensitive">Time-sensitive tasks</label>
+          <select
+            id="remind-time-sensitive"
+            class="field"
+            value={draft.reminders?.timeSensitive ?? 'both'}
+            onchange={(e) =>
+              draft &&
+              (draft.reminders = {
+                ...(draft.reminders ?? DEFAULT_REMINDERS),
+                timeSensitive: e.currentTarget.value as ReminderTo,
+              })}
+          >
+            {#each REMINDER_TO as to (to)}<option value={to.value}>{to.label}</option>{/each}
+          </select>
           <label for="remind-assistants">What the assistant's tasks come back with</label>
           <select
             id="remind-assistants"
@@ -880,6 +894,10 @@
               >{/each}
           </select>
         </div>
+        <p class="hint">
+          Time-sensitive tasks are reminded at a week, three days, the day before, the morning of
+          and two hours before — then every morning until it is done.
+        </p>
         <label class="check-row">
           <input
             type="checkbox"

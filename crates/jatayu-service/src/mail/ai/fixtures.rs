@@ -69,6 +69,7 @@ pub(super) fn thread(account_id: AccountId) -> Thread {
         ai_sorted: None,
         follow_up: None,
         follow_up_asked: None,
+        deadline_asked: None,
     }
 }
 

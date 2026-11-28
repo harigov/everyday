@@ -26,7 +26,13 @@ import { todo } from './todo.svelte'
 import { addDays, minutesBetween, offsetInDay, todayIso } from './time'
 import { formatMinutes, friendlyDate } from './format'
 import { MAX_STARS, fromStars, stars } from './rating'
-import { GOAL_STATUS_LABELS, STATUS_LABELS, PRIORITY_LABELS } from './labels'
+import {
+  GOAL_STATUS_LABELS,
+  STATUS_LABELS,
+  PRIORITY_LABELS,
+  TIME_SENSITIVE,
+  shortDate,
+} from './labels'
 import { GOAL_STATUSES, ITEM_STATUSES, PRIORITIES, TASK_STATUSES } from './types'
 import type {
   CalendarEvent,
@@ -250,13 +256,27 @@ export function taskMenu(task: Task, hooks: TaskMenuHooks): MenuItem[] {
       label: 'Due',
       icon: 'calendar',
       hint: task.dueDate ? friendlyDate(task.dueDate) : undefined,
-      items: [
-        due('Today', today),
-        due('Tomorrow', addDays(today, 1)),
-        due('In a week', addDays(today, 7)),
-        SEP,
-        due('No date', null),
-      ],
+      // A deadline nobody can move offers nothing to move it to; the panel,
+      // behind a question, is the one way to change it.
+      items:
+        task.timeSensitive && task.dueDate
+          ? [{ label: `Fixed deadline: ${shortDate(task.dueDate)}`, disabled: true }]
+          : [
+              due('Today', today),
+              due('Tomorrow', addDays(today, 1)),
+              due('In a week', addDays(today, 7)),
+              SEP,
+              due('No date', null),
+            ],
+    },
+    {
+      label: TIME_SENSITIVE.label,
+      icon: 'clock',
+      checked: !!task.timeSensitive,
+      // Said in the row itself: a disabled item with no reason reads as a bug.
+      hint: task.dueDate || task.timeSensitive ? undefined : TIME_SENSITIVE.needsDate,
+      disabled: !task.dueDate && !task.timeSensitive,
+      run: () => todo.setTimeSensitive(task.id, !task.timeSensitive),
     },
     // Only on a task that stands on its own. A subtask is a step of the job
     // above it and moves with it -- `setProject` takes the whole subtree --

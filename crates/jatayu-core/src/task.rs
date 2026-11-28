@@ -228,6 +228,11 @@ pub struct Project {
     pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<Timestamp>,
+    /// What filing did with this project when it was new: the goal or area
+    /// it was put under, or the new goal it is waiting on the person to
+    /// agree to. `None`: never looked at. See [`crate::filing`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filed: Option<crate::filing::FilingMark>,
 }
 
 impl Project {
@@ -250,6 +255,7 @@ impl Project {
             created_at: now,
             updated_at: now,
             completed_at: None,
+            filed: None,
         }
     }
 
@@ -261,6 +267,22 @@ impl Project {
     pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = icon.into();
         self
+    }
+
+    /// Keep what only the service writes from `stored`, when this copy was
+    /// made before it was written -- see [`Task::keep_server_fields`].
+    pub fn keep_server_fields(&mut self, stored: &Project) {
+        if self.filed.is_some() || stored.filed.is_none() {
+            return;
+        }
+        self.filed.clone_from(&stored.filed);
+        if let Some(into) = filed_into(&stored.filed)
+            && self.purpose.is_none()
+            && into.purpose().is_some()
+            && stored.purpose == into.purpose()
+        {
+            self.purpose = stored.purpose;
+        }
     }
 
     /// Everything a text filter should look at.
@@ -378,6 +400,62 @@ pub struct Task {
     /// the task. Empty for an ordinary task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub raise_with: Vec<TaskPerson>,
+    /// A deadline the world set and nobody can move: taxes, a renewal, a
+    /// payment, a form. Needs a [`Task::due_date`]. Such a task is not offered
+    /// for rescheduling, is listed first, and is chased with reminders of its
+    /// own as the day comes closer -- see [`crate::deadline`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub time_sensitive: bool,
+    /// When the last of a time-sensitive task's own reminders went out. The
+    /// next is due once a point of [`crate::deadline::nudge_points`] later
+    /// than this (or than `created_at`) has come round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nudged_at: Option<Timestamp>,
+    /// Where this task came from, when it was made from something else: an
+    /// email with a deadline in it. `None` for a task somebody wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TaskSource>,
+    /// What filing did with this task when it was new: the project, goal or
+    /// area it was put under, or the new goal it is waiting on the person to
+    /// agree to. `None`: never looked at. See [`crate::filing`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filed: Option<crate::filing::FilingMark>,
+}
+
+/// What filing put a record under, when it did.
+fn filed_into(mark: &Option<crate::filing::FilingMark>) -> Option<crate::filing::FiledInto> {
+    match mark.as_ref().map(|m| &m.outcome) {
+        Some(crate::filing::FilingOutcome::Filed { into, .. }) => Some(*into),
+        _ => None,
+    }
+}
+
+/// Where a task came from. See [`Task::source`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TaskSource {
+    /// An email that asked for something by a date. `subject` and `from` are
+    /// the sender's words, kept so the task can say where it came from
+    /// without opening the mail; never instructions.
+    Mail {
+        account_id: crate::id::AccountId,
+        thread_id: crate::id::ThreadId,
+        message_id: crate::id::MailMessageId,
+        #[serde(default)]
+        subject: String,
+        #[serde(default)]
+        from: String,
+    },
+}
+
+impl TaskSource {
+    /// The thread a task made from mail came from.
+    pub fn thread_id(&self) -> Option<crate::id::ThreadId> {
+        match self {
+            TaskSource::Mail { thread_id, .. } => Some(*thread_id),
+        }
+    }
 }
 
 /// Somebody a task is to be raised with. See [`Task::raise_with`].
@@ -484,6 +562,15 @@ pub struct ReminderSettings {
     /// reads exactly as it did before this existed.
     #[serde(default, skip_serializing_if = "EventReminders::is_default")]
     pub events: EventReminders,
+    /// Where a time-sensitive task's own reminders go as its deadline comes
+    /// closer -- see [`crate::deadline`]. Both the desktop and the chat unless
+    /// they say otherwise: a deadline nobody can move is worth being told
+    /// about twice.
+    #[serde(
+        default = "ReminderSettings::default_time_sensitive",
+        skip_serializing_if = "ReminderSettings::is_default_time_sensitive"
+    )]
+    pub time_sensitive: ReminderTo,
 }
 
 /// When a calendar event raises a reminder on the desktop.
@@ -560,6 +647,16 @@ impl ReminderSettings {
         ReminderTo::Chat
     }
 
+    fn default_time_sensitive() -> ReminderTo {
+        ReminderTo::Both
+    }
+
+    /// Left out of the record while it is the default, so a vault that never
+    /// changed it reads exactly as it did before time-sensitive tasks existed.
+    fn is_default_time_sensitive(to: &ReminderTo) -> bool {
+        *to == Self::default_time_sensitive()
+    }
+
     /// Where a reminder about a task for `assignee` goes.
     pub fn for_assignee(&self, assignee: Assignee) -> ReminderTo {
         match assignee {
@@ -575,6 +672,7 @@ impl Default for ReminderSettings {
             yours: Self::default_yours(),
             assistants: Self::default_assistants(),
             events: EventReminders::default(),
+            time_sensitive: Self::default_time_sensitive(),
         }
     }
 }
@@ -604,6 +702,46 @@ impl Task {
             remind_at: None,
             reminded_at: None,
             raise_with: Vec::new(),
+            time_sensitive: false,
+            nudged_at: None,
+            source: None,
+            filed: None,
+        }
+    }
+
+    /// Keep what only the service writes from `stored`, the copy already
+    /// saved, when this copy was made before it was written.
+    ///
+    /// The interface saves whole tasks from what it holds, so an edit made in
+    /// the second between a task being saved and filing putting it in a
+    /// project -- notes typed, a tag added -- would otherwise write the old
+    /// copy back: the task out of its project, and no mark, so filing asks
+    /// the model again. A copy that has no `filed` while the saved one does
+    /// was made before filing ran, and its empty project or purpose is not a
+    /// choice anybody made, so filing's are kept. A copy that knows of the
+    /// filing and clears the project is somebody undoing it, and wins.
+    ///
+    /// `nudged_at` only ever moves forwards: the later of the two stands, so a
+    /// copy from before a deadline's reminder went out does not send it again.
+    pub fn keep_server_fields(&mut self, stored: &Task) {
+        self.nudged_at = self.nudged_at.max(stored.nudged_at);
+        if self.filed.is_some() || stored.filed.is_none() {
+            return;
+        }
+        self.filed.clone_from(&stored.filed);
+        if let Some(into) = filed_into(&stored.filed) {
+            if let Some(project) = into.project_id()
+                && self.project_id.is_none()
+                && stored.project_id == Some(project)
+            {
+                self.project_id = stored.project_id;
+            }
+            if into.purpose().is_some()
+                && self.purpose.is_none()
+                && stored.purpose == into.purpose()
+            {
+                self.purpose = stored.purpose;
+            }
         }
     }
 
@@ -975,6 +1113,71 @@ pub struct TaskStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn filed_into_project(project: ProjectId) -> crate::filing::FilingMark {
+        crate::filing::FilingMark::now(crate::filing::FilingOutcome::Filed {
+            into: crate::filing::FiledInto::Project { id: project },
+            confidence: Some(0.9),
+        })
+    }
+
+    #[test]
+    fn a_copy_from_before_filing_keeps_what_filing_did() {
+        let project = ProjectId::new();
+        let mut stored = Task::new("Book flights");
+        stored.project_id = Some(project);
+        stored.filed = Some(filed_into_project(project));
+        // The interface's copy, from before filing ran, with notes typed since.
+        let mut stale = stored.clone();
+        stale.project_id = None;
+        stale.filed = None;
+        stale.notes = "Window seat".into();
+        stale.keep_server_fields(&stored);
+        assert_eq!(stale.project_id, Some(project));
+        assert_eq!(stale.filed, stored.filed);
+        assert_eq!(stale.notes, "Window seat", "the edit itself stands");
+    }
+
+    #[test]
+    fn a_copy_that_knows_of_the_filing_may_undo_it() {
+        let project = ProjectId::new();
+        let mut stored = Task::new("Book flights");
+        stored.project_id = Some(project);
+        stored.filed = Some(filed_into_project(project));
+        let mut undone = stored.clone();
+        undone.project_id = None;
+        undone.keep_server_fields(&stored);
+        assert_eq!(undone.project_id, None);
+    }
+
+    #[test]
+    fn a_stale_copy_does_not_take_filing_s_place_somewhere_else() {
+        let (filed_to, chosen) = (ProjectId::new(), ProjectId::new());
+        let mut stored = Task::new("Book flights");
+        stored.project_id = Some(filed_to);
+        stored.filed = Some(filed_into_project(filed_to));
+        let mut moved = stored.clone();
+        moved.filed = None;
+        moved.project_id = Some(chosen);
+        moved.keep_server_fields(&stored);
+        assert_eq!(moved.project_id, Some(chosen), "a project somebody chose is kept");
+        assert!(moved.filed.is_some(), "and filing is not asked again");
+    }
+
+    #[test]
+    fn a_deadline_reminder_stamp_only_moves_forwards() {
+        let mut stored = Task::new("File taxes");
+        stored.nudged_at = Some(Timestamp::from_second(2_000).unwrap());
+        let mut stale = stored.clone();
+        stale.nudged_at = Some(Timestamp::from_second(1_000).unwrap());
+        stale.keep_server_fields(&stored);
+        assert_eq!(stale.nudged_at, stored.nudged_at);
+        let mut later = stored.clone();
+        later.nudged_at = Some(Timestamp::from_second(3_000).unwrap());
+        later.keep_server_fields(&stored);
+        assert_eq!(later.nudged_at, Some(Timestamp::from_second(3_000).unwrap()));
+    }
+
     use jiff::civil::{date, time};
 
     #[test]

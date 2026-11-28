@@ -28,7 +28,7 @@
   import { phone } from '../lib/phone.svelte'
   import { friendlyDate, formatClock, formatMinutes } from '../lib/format'
   import { menu } from '../lib/menu.svelte'
-  import { PRIORITY_LABELS } from '../lib/labels'
+  import { PRIORITY_LABELS, deadlineTitle, deadlineTone } from '../lib/labels'
   import { taskMenu } from '../lib/menus'
   import { lateLabel, nextReminder, reminderLabel, zoneAt } from '../lib/tasklist'
   import { tick } from 'svelte'
@@ -56,6 +56,11 @@
   const progress = $derived(todo.progressOf(task.id))
   const overdue = $derived(todo.overdue(task))
   const late = $derived(todo.daysLate(task))
+  /** A deadline nobody can move, while it is still open. */
+  const fixed = $derived(todo.isFixed(task))
+  const tone = $derived(deadlineTone(task))
+  /** Filing found a new goal or area this would sit under, and is waiting to be told. */
+  const filingAsks = $derived(task.filed?.outcome.type === 'ask')
   /** When its reminder is next due, while one is waiting. */
   const reminder = $derived(nextReminder(task))
   const assistants = $derived(task.assignee === 'assistant')
@@ -229,6 +234,11 @@
             </span>
           {/if}
           <span class="titletext">{task.title}</span>
+          {#if filingAsks}
+            <span class="ask" title="Filing has a suggestion"
+              ><Icon name="sparkle" size={11} weight={1.7} /></span
+            >
+          {/if}
         </span>
 
         {#if task.dueDate || task.estimateMinutes || task.tags.length || showProject || task.status === 'blocked' || task.status === 'doing' || reminder || assistants || raiseWith.length}
@@ -274,7 +284,14 @@
             {#if task.status === 'doing'}<span class="chip state doing">Doing</span>{/if}
             {#if task.status === 'blocked'}<span class="chip state blocked">Blocked</span>{/if}
             {#if task.dueDate}
-              <span class="chip due" class:late={overdue}>
+              <span
+                class="chip due"
+                class:late={overdue}
+                class:warn={tone === 'warning'}
+                class:urgent={tone === 'danger'}
+                title={fixed ? deadlineTitle(task) : undefined}
+              >
+                {#if fixed}<Icon name="hourglass" size={11} weight={1.7} />{/if}
                 <Icon name="calendar" size={11} weight={1.7} />
                 {friendlyDate(task.dueDate)}{task.dueTime ? ` ${formatClock(task.dueTime)}` : ''}
               </span>
@@ -587,9 +604,21 @@
   .chip.tag {
     color: var(--fg-subtle);
   }
-  .chip.due.late {
+  .chip.due.late,
+  .chip.due.urgent {
     color: var(--danger);
     background: color-mix(in oklab, var(--danger) 12%, transparent);
+  }
+  .chip.due.warn {
+    color: var(--warning);
+    background: color-mix(in oklab, var(--warning) 15%, transparent);
+  }
+  /* A quiet mark after the title: filing has something to ask in the panel. */
+  .ask {
+    display: inline-flex;
+    margin-left: var(--sp-1);
+    color: var(--accent);
+    vertical-align: -1px;
   }
   /* Filled rather than tinted like the due chip beside it: that one says
      when, this one says how far behind, and it should be the louder. */

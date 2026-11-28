@@ -13,12 +13,22 @@
   import Icon from './Icon.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import { PRIORITIES, TASK_STATUSES } from '../lib/types'
-  import type { Assignee, Priority, Purpose, QuickTaskDraft, TaskStatus } from '../lib/types'
+  import type {
+    Assignee,
+    FiledInto,
+    Priority,
+    Purpose,
+    QuickTaskDraft,
+    Task,
+    TaskStatus,
+  } from '../lib/types'
   import { nextReminder, reminderSent } from '../lib/tasklist'
   import { personSaid } from '../lib/taskperson'
   import { mergeTags } from '../lib/tags'
-  import { STATUS_LABELS, PRIORITY_LABELS } from '../lib/labels'
+  import { STATUS_LABELS, PRIORITY_LABELS, TIME_SENSITIVE } from '../lib/labels'
   import { api } from '../lib/api'
+  import { mail } from '../lib/mail.svelte'
+  import { purpose } from '../lib/purpose.svelte'
   import { ask, quick, slot } from '../lib/quick.svelte'
   import Suggestions from './Suggestions.svelte'
 
@@ -32,6 +42,11 @@
   const ran = $derived(!!task?.remindedAt && !nextReminder(task))
 
   let confirming = $state(false)
+  /** Asked whether to unlock a time-sensitive task's date. */
+  let unlocking = $state(false)
+  /** The person said yes: its date can be edited until another task is opened. */
+  let unlocked = $state(false)
+  let answering = $state(false)
   let booking = $state(false)
   let bookStart = $state('')
   let bookMinutes = $state(30)
@@ -56,6 +71,124 @@
     void task?.id
     moreOpen = false
   })
+
+  // ── a deadline nobody can move ───────────────────────────────────────
+  //
+  // The date of a time-sensitive task is read-only until the person has been
+  // asked and said yes, and then it stays editable for as long as this task
+  // is open. A prompt on every edit would fire on the first digit typed into
+  // a date field. Clearing the date takes the mark with it, because the
+  // service refuses one without the other.
+
+  const locked = $derived(!!task?.timeSensitive && !unlocked)
+  $effect(() => {
+    void task?.id
+    unlocked = false
+    unlocking = false
+  })
+
+  function editDue(el: HTMLInputElement, which: 'date' | 'time') {
+    const target = task
+    if (!target || locked) return
+    const dueDate = which === 'date' ? el.value || null : (target.dueDate ?? null)
+    const dueTime =
+      which === 'date'
+        ? el.value
+          ? (target.dueTime ?? null)
+          : null
+        : el.value
+          ? `${el.value}:00`
+          : null
+    const changes: Partial<Task> = { dueDate, dueTime }
+    if (!target.timeSensitive) {
+      todo.patch(target.id, changes)
+      return
+    }
+    todo.patch(target.id, dueDate === null ? { ...changes, timeSensitive: false } : changes, {
+      confirmed: true,
+    })
+  }
+
+  // ── where it came from, and what filing did ──────────────────────────
+
+  const source = $derived(task?.source?.type === 'mail' ? task.source : null)
+
+  async function openEmail() {
+    if (source) await mail.openFromElsewhere(source.threadId)
+  }
+
+  // The areas and goals are named from the purpose store, which may not have
+  // been read yet if the goals pane was never opened.
+  $effect(() => {
+    if (task?.filed) void purpose.load()
+  })
+
+  function nameOf(into: FiledInto): string | null {
+    switch (into.kind) {
+      case 'project':
+      case 'newProject':
+        return todo.projectOf(into.id)?.name ?? null
+      case 'goal':
+        return purpose.goal(into.id)?.title ?? null
+      case 'area':
+        return purpose.area(into.id)?.name ?? null
+    }
+  }
+
+  /** Is the task still where filing put it? Moved by hand, the line would be a lie. */
+  function stillThere(t: Task, into: FiledInto): boolean {
+    switch (into.kind) {
+      case 'project':
+      case 'newProject':
+        return t.projectId === into.id
+      case 'goal':
+        return t.purpose?.type === 'goal' && t.purpose.id === into.id
+      case 'area':
+        return t.purpose?.type === 'area' && t.purpose.id === into.id
+    }
+  }
+
+  const filedInto = $derived.by(() => {
+    const outcome = task?.filed?.outcome
+    if (!task || outcome?.type !== 'filed' || !stillThere(task, outcome.into)) return null
+    return { name: nameOf(outcome.into) }
+  })
+
+  const filingAsk = $derived.by(() => {
+    const outcome = task?.filed?.outcome
+    if (outcome?.type !== 'ask') return null
+    const made = outcome.new
+    switch (made.kind) {
+      case 'goal': {
+        const area = purpose.area(made.areaId)?.name
+        return {
+          text: `This could go under a new goal, “${made.title}”${area ? `, in ${area}` : ''}.`,
+          button: 'Create goal',
+        }
+      }
+      case 'goalInNewArea':
+        return {
+          text: `This could go under a new goal, “${made.title}”, in a new area, “${made.areaName}”.`,
+          button: 'Create goal',
+        }
+      case 'area':
+        return {
+          text: `This could go under a new area, “${made.name}”.`,
+          button: 'Create area',
+        }
+    }
+  })
+
+  async function answer(accept: boolean) {
+    const target = task
+    if (!target || answering) return
+    answering = true
+    try {
+      await todo.answerFiling(target.id, accept)
+    } finally {
+      answering = false
+    }
+  }
 
   // ── breaking it down, and sizing it ──────────────────────────────────
   //
@@ -183,6 +316,47 @@
         oninput={(e) => todo.patch(task.id, { title: e.currentTarget.value })}
       ></textarea>
 
+      {#if source}
+        <div class="note-line source">
+          <span class="said">
+            From an email: “{source.subject}” — {source.from}
+          </span>
+          <button class="mini" onclick={() => void openEmail()}>
+            <Icon name="mail" size={12} weight={1.7} /> Open the email
+          </button>
+        </div>
+      {/if}
+
+      {#if filedInto}
+        <div class="note-line">
+          <span class="said">
+            {filedInto.name ? `Filed for you under ${filedInto.name}` : 'Filed automatically'}
+          </span>
+          <button
+            class="mini"
+            title={task.filed?.outcome.type === 'filed' &&
+            task.filed.outcome.into.kind === 'newProject'
+              ? 'Moves it back to the inbox and archives the project made for it'
+              : 'Moves it back to the inbox'}
+            onclick={() => todo.unfile(task.id)}>Undo</button
+          >
+        </div>
+      {/if}
+
+      {#if filingAsk}
+        <div class="banner">
+          <p>{filingAsk.text}</p>
+          <div class="bannerrow">
+            <button class="btn" disabled={answering} onclick={() => void answer(false)}>
+              No thanks
+            </button>
+            <button class="btn btn-primary" disabled={answering} onclick={() => void answer(true)}>
+              {filingAsk.button}
+            </button>
+          </div>
+        </div>
+      {/if}
+
       <div class="grid">
         <label class="lab" for="d-status">Status</label>
         <select
@@ -223,26 +397,49 @@
             id="d-due"
             class="pick"
             type="date"
+            disabled={locked}
             value={task.dueDate ?? ''}
-            onchange={(e) =>
-              todo.patch(task.id, {
-                dueDate: e.currentTarget.value || null,
-                // A time with no date would be an hour attached to nothing.
-                dueTime: e.currentTarget.value ? task.dueTime : null,
-              })}
+            // A time with no date would be an hour attached to nothing, so
+            // clearing one clears the other.
+            onchange={(e) => editDue(e.currentTarget, 'date')}
           />
           <input
             class="pick time"
             type="time"
             aria-label="Due time"
-            disabled={!task.dueDate}
+            disabled={!task.dueDate || locked}
             value={task.dueTime?.slice(0, 5) ?? ''}
-            onchange={(e) =>
-              todo.patch(task.id, {
-                dueTime: e.currentTarget.value ? `${e.currentTarget.value}:00` : null,
-              })}
+            onchange={(e) => editDue(e.currentTarget, 'time')}
           />
+          {#if locked}
+            <button
+              class="lock"
+              title="Change deadline…"
+              aria-label="Change deadline…"
+              onclick={() => (unlocking = true)}
+            >
+              <Icon name="lock" size={13} weight={1.7} />
+            </button>
+          {/if}
         </div>
+
+        <span></span>
+        <label class="check-row ts" class:disabled={!task.dueDate && !task.timeSensitive}>
+          <input
+            type="checkbox"
+            checked={!!task.timeSensitive}
+            disabled={!task.dueDate && !task.timeSensitive}
+            onchange={(e) => todo.setTimeSensitive(task.id, e.currentTarget.checked)}
+          />
+          <span>
+            <b>{TIME_SENSITIVE.label}</b>
+            <small
+              >{task.dueDate || task.timeSensitive
+                ? TIME_SENSITIVE.hint
+                : TIME_SENSITIVE.needsDate}</small
+            >
+          </span>
+        </label>
 
         <label class="lab" for="d-estimate">Estimate</label>
         <div class="pair">
@@ -548,6 +745,20 @@
     </div>
   </aside>
 
+  {#if unlocking}
+    <ConfirmDialog
+      title="Change this deadline?"
+      detail="This deadline is time-sensitive. Change it anyway? Clearing the date also turns time-sensitive off."
+      confirmLabel="Change it"
+      danger={false}
+      onconfirm={() => {
+        unlocking = false
+        unlocked = true
+      }}
+      oncancel={() => (unlocking = false)}
+    />
+  {/if}
+
   {#if confirming}
     <ConfirmDialog
       title={'Delete “' + (task.title || 'this task') + '”?'}
@@ -666,6 +877,67 @@
   }
   .pair .time {
     flex: 0 0 82px;
+  }
+  .lock {
+    display: flex;
+    align-items: center;
+    padding: 0 var(--sp-1);
+    border-radius: var(--radius-sm);
+    color: var(--warning);
+  }
+  .lock:hover {
+    background: var(--bg-hover);
+  }
+  /* The switch sits under the due date, in the field column. */
+  .check-row.ts {
+    gap: var(--sp-2);
+  }
+  .check-row.ts b {
+    font-size: var(--text-sm);
+  }
+  .check-row.ts small {
+    font-size: var(--text-xs);
+    color: var(--fg-faint);
+  }
+
+  /* Where it came from and what filing did: quiet lines above the fields. */
+  .note-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+    font-size: var(--text-xs);
+    color: var(--fg-subtle);
+  }
+  .note-line .said {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .note-line .mini {
+    flex: none;
+  }
+  .banner {
+    margin-top: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--radius-sm);
+    background: var(--bg-sunken);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .banner p {
+    margin: 0;
+    line-height: var(--leading-normal);
+  }
+  .bannerrow {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--sp-1);
+    margin-top: var(--sp-2);
+  }
+  .bannerrow .btn {
+    height: 26px;
+    font-size: var(--text-sm);
   }
   .unit {
     display: flex;

@@ -255,6 +255,11 @@ pub struct AgentSettings {
     /// Which kinds of record the assistant may propose.
     #[serde(default)]
     pub proposals: crate::proposal::ProposalPolicy,
+    /// Filing new tasks, projects and goals under the person's own projects,
+    /// goals and areas -- see [`crate::filing`]. Left out of the record while
+    /// it is the default.
+    #[serde(default, skip_serializing_if = "crate::filing::FilingSettings::is_default")]
+    pub filing: crate::filing::FilingSettings,
     /// Whether a scheduled routine, finding nobody there to confirm a delete
     /// or a send, leaves a proposal instead of giving up on the spot.
     ///
@@ -399,6 +404,7 @@ impl Default for AgentSettings {
             browser: false,
             dreaming: false,
             proposals: crate::proposal::ProposalPolicy::default(),
+            filing: crate::filing::FilingSettings::default(),
             park_unattended: false,
             reminders: crate::task::ReminderSettings::default(),
             quiet_hours: QuietHours::default(),

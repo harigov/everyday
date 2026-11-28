@@ -53,6 +53,30 @@ check(
 )
 check('an unparseable date stays put', line('Ship it @sometime').title, 'Ship it @sometime')
 
+// ── Deadlines nobody can move ────────────────────────────────────────────
+
+check(
+  'a deadline with a date is time-sensitive and leaves the title',
+  [
+    line('File taxes !deadline @2026-09-20').title,
+    line('File taxes !deadline @2026-09-20').timeSensitive,
+  ],
+  ['File taxes', true],
+)
+check('the word may come before the date', line('!deadline File taxes @fri').timeSensitive, true)
+check(
+  'a time alone gives the day, so it counts',
+  line('Pay rent !deadline @9am').timeSensitive,
+  true,
+)
+check(
+  'with no date the word stays in the title',
+  [line('Renew passport !deadline').title, line('Renew passport !deadline').timeSensitive],
+  ['Renew passport !deadline', false],
+)
+check('an ordinary line is not time-sensitive', line('Buy milk @fri').timeSensitive, false)
+check('the word is not a priority or a status', line('x !deadline @fri').priority, 'none')
+
 // ── Dates ────────────────────────────────────────────────────────────────
 
 check(

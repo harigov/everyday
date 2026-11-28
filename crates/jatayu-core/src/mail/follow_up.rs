@@ -63,10 +63,22 @@ pub struct FollowUpSettings {
     /// as a nudge.
     #[serde(default = "default_nudge_after_days")]
     pub nudge_after_days: u32,
+    /// Whether mail asking for something by a date that cannot move -- a
+    /// payment, a filing, a renewal, a form -- is made into a time-sensitive
+    /// task (`jatayu_service::mail::deadlines`). On from the start, under the
+    /// same switch, model and window as the follow-ups themselves.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub deadlines: bool,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// Left out of the record while on, so settings saved before this existed
+/// read back unchanged.
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 fn default_window_days() -> u32 {
@@ -83,6 +95,7 @@ impl Default for FollowUpSettings {
             on: true,
             window_days: DEFAULT_WINDOW_DAYS,
             nudge_after_days: DEFAULT_NUDGE_AFTER_DAYS,
+            deadlines: true,
         }
     }
 }

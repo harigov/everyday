@@ -81,8 +81,13 @@
     const title = (newGoal[areaId] ?? '').trim()
     if (!title) return
     newGoal = { ...newGoal, [areaId]: '' }
+    await create(areaId, title)
+  }
+
+  /** Write a goal under an area, select it, and ask for its proposals. */
+  async function create(areaId: AreaId, title: string): Promise<Goal | null> {
     const made = await purpose.addGoal(areaId, title)
-    if (!made) return
+    if (!made) return null
     purpose.selected = made.id
 
     // Two things at once, both proposals against a goal that already exists.
@@ -99,7 +104,93 @@
       if (better && better !== title) wording = { goalId: made.id, text: better }
     })
     void backfill(made.id)
+    return made
   }
+
+  // ── a goal typed without an area ─────────────────────────────────────
+  //
+  // A goal cannot exist without an area, so unlike a task it cannot be saved
+  // first and filed a second later: the title is sent for a suggestion, and
+  // whatever comes back -- an area, a new area to make, or no idea -- ends
+  // with the person's own say or a note that says where it went.
+
+  let topTitle = $state('')
+  let finding = $state(false)
+  /** What is waiting on the person: the typed title, and why we are asking. */
+  let asking = $state<{ title: string; newArea: string | null; why: string } | null>(null)
+  /** Where the last goal went, so it can be moved. Fades by itself. */
+  let placed = $state<{ goalId: GoalId } | null>(null)
+  let placedTimer: ReturnType<typeof setTimeout> | undefined
+
+  $effect(() => () => clearTimeout(placedTimer))
+
+  function clearPlaced() {
+    clearTimeout(placedTimer)
+    placed = null
+  }
+
+  async function placeGoal(areaId: AreaId, title: string) {
+    const made = await create(areaId, title)
+    if (!made) {
+      // Not written, and the title is still wanted.
+      topTitle = title
+      return
+    }
+    asking = null
+    placed = { goalId: made.id }
+    clearTimeout(placedTimer)
+    placedTimer = setTimeout(() => (placed = null), 8000)
+  }
+
+  async function addTop() {
+    const title = topTitle.trim()
+    if (!title || finding) return
+    clearPlaced()
+    asking = null
+    finding = true
+    const answer = await purpose.suggestArea(title)
+    finding = false
+    if (answer?.type === 'area' && purpose.area(answer.areaId)) {
+      topTitle = ''
+      await placeGoal(answer.areaId, title)
+    } else if (answer?.type === 'newArea' && answer.name.trim()) {
+      asking = { title, newArea: answer.name.trim(), why: '' }
+    } else {
+      asking = { title, newArea: null, why: answer?.type === 'unsure' ? answer.why.trim() : '' }
+    }
+  }
+
+  async function makeAreaFor(name: string, title: string) {
+    const area = await purpose.addArea(name)
+    if (!area) return
+    topTitle = ''
+    await placeGoal(area.id, title)
+  }
+
+  function chooseAreaFor(event: MouseEvent, title: string) {
+    const areas = purpose.activeAreas
+    menu.show(
+      event,
+      areas.length === 0
+        ? [{ label: 'No areas yet', disabled: true }]
+        : areas.map((a) => ({
+            label: a.name,
+            dot: a.color,
+            run: () => {
+              topTitle = ''
+              void placeGoal(a.id, title)
+            },
+          })),
+    )
+  }
+
+  function moveMenu(event: MouseEvent) {
+    const g = placed ? purpose.goal(placed.goalId) : undefined
+    if (g) menu.show(event, goalAreaItems(g))
+  }
+
+  const placedGoal = $derived(placed ? purpose.goal(placed.goalId) : undefined)
+  const placedArea = $derived(placedGoal ? purpose.area(placedGoal.areaId) : undefined)
 
   // ── proposals against a goal just written ────────────────────────────
 
@@ -458,6 +549,60 @@
         {/snippet}
       </EmptyState>
     {:else}
+      <div class="topadd">
+        <input
+          class="newgoal topnew"
+          data-newgoal-top
+          placeholder="New goal…"
+          aria-label="New goal, in whichever area fits"
+          disabled={finding}
+          bind:value={topTitle}
+          oninput={() => {
+            clearPlaced()
+            asking = null
+          }}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') void addTop()
+            if (e.key === 'Escape') asking = null
+          }}
+        />
+        {#if finding}
+          <p class="note" role="status">Finding an area…</p>
+        {:else if asking}
+          <div class="ask" role="group" aria-label="Where this goal goes">
+            {#if asking.newArea}
+              <p class="note">
+                None of your areas fits. Make a new area, “{asking.newArea}”, for it?
+              </p>
+            {:else}
+              <p class="note">
+                Which area is this for?{#if asking.why}
+                  <span class="why">{asking.why}</span>{/if}
+              </p>
+            {/if}
+            <div class="asked">
+              {#if asking.newArea}
+                <button
+                  class="btn btn-primary"
+                  onclick={() => asking && void makeAreaFor(asking.newArea ?? '', asking.title)}
+                  >Make area</button
+                >
+              {/if}
+              <button
+                class={asking.newArea ? 'btn' : 'btn btn-primary'}
+                onclick={(e) => asking && chooseAreaFor(e, asking.title)}>Choose an area</button
+              >
+              <button class="btn" onclick={() => (asking = null)}>Cancel</button>
+            </div>
+          </div>
+        {:else if placedGoal}
+          <p class="note" role="status">
+            Added to {placedArea?.icon ?? ''}
+            {placedArea?.name ?? 'an area'}.
+            <button class="linkbtn" onclick={moveMenu}>Move</button>
+          </p>
+        {/if}
+      </div>
       {#each purpose.byArea as group (group.area.id)}
         <div class="areagroup">
           <button
@@ -983,6 +1128,39 @@
     color: var(--fg-subtle);
     font-size: var(--text-xs);
     font-weight: 600;
+  }
+
+  .topadd {
+    margin-bottom: var(--sp-3);
+  }
+  .topnew {
+    margin-top: 0;
+  }
+  .topadd .note {
+    margin: var(--sp-1) 0 0;
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+  .topadd .why {
+    display: block;
+    color: var(--fg-faint);
+  }
+  .asked {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+  }
+  .linkbtn {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
+  .linkbtn:hover {
+    text-decoration: underline;
   }
 
   .newgoal {

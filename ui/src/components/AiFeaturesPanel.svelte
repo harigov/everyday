@@ -37,6 +37,7 @@
   import { app } from '../lib/state.svelte'
   import type {
     AccountView,
+    FilingSettings,
     LocalModelInfo,
     MailAi,
     MicrophoneSettings,
@@ -56,6 +57,7 @@
   void accounts.load()
   void models.refresh()
   void quick.load()
+  void agent.loadSettings()
 
   let notice = $state<string | null>(null)
 
@@ -543,6 +545,34 @@
       : null
   }
 
+  // ── Filing ───────────────────────────────────────────────────────────
+  //
+  // Stored in the assistant's own settings (`AgentSettings.filing`), which
+  // the Assistant tab edits as a draft with a Save. These apply at once like
+  // everything on this page, by saving the settings as they stand with only
+  // this one thing changed. Absent means all three on.
+
+  const filing = $derived({
+    on: true,
+    newProjects: true,
+    suggestNew: true,
+    ...agent.settings?.filing,
+  })
+
+  async function setFiling(change: Partial<FilingSettings>) {
+    const current = agent.settings
+    if (!current) return
+    notice = null
+    try {
+      await agent.saveSettings({
+        ...$state.snapshot(current),
+        filing: { ...filing, ...change },
+      })
+    } catch (e) {
+      notice = errorMessage(e)
+    }
+  }
+
   // ── The tabs ─────────────────────────────────────────────────────────
 
   type Sub = 'mail' | 'apps' | 'computer'
@@ -665,6 +695,50 @@
       </p>
     </section>
   {:else if sub === 'apps'}
+    {#if agent.settings}
+      <section>
+        <span class="eyebrow">Filing</span>
+        <label class="check-row">
+          <input
+            type="checkbox"
+            checked={filing.on}
+            onchange={(e) => void setFiling({ on: e.currentTarget.checked })}
+          />
+          <span>
+            <b>File new tasks and projects for me</b>
+            <small>
+              Puts a new task under a project, goal or area, and a new project under a goal or area.
+              Uses the decision model when one is set up in Models, otherwise the Small model.
+            </small>
+          </span>
+        </label>
+        <label class="check-row" class:disabled={!filing.on}>
+          <input
+            type="checkbox"
+            checked={filing.newProjects}
+            disabled={!filing.on}
+            onchange={(e) => void setFiling({ newProjects: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Make a project when none fits</b>
+            <small>Without asking.</small>
+          </span>
+        </label>
+        <label class="check-row" class:disabled={!filing.on}>
+          <input
+            type="checkbox"
+            checked={filing.suggestNew}
+            disabled={!filing.on}
+            onchange={(e) => void setFiling({ suggestNew: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Suggest new goals and areas</b>
+            <small>Always asks first.</small>
+          </span>
+        </label>
+      </section>
+    {/if}
+
     <section>
       <span class="eyebrow">Quick asks</span>
       <p class="hint">

@@ -473,6 +473,33 @@ async fn every_offline_write_announces_what_was_written_down() {
         call(&svc, &h, "new_goal", json!({ "areaId": area_id, "title": "A tidier house" })).await;
     run(&svc, &h, "save_goals", json!({ "goals": [goal2] })).await;
 
+    // Filing: two tasks waiting on a new goal, one agreed to (which makes the
+    // goal, announcing it before the task's own update) and one declined. Saved
+    // already marked, so `save_task` has nothing to file in the background.
+    for (title, accept) in [("Book a plumber", true), ("Sort the loft", false)] {
+        let mut waiting = call(
+            &svc,
+            &h,
+            "new_task",
+            json!({ "projectId": null, "parentId": null, "status": null }),
+        )
+        .await;
+        waiting["title"] = json!(title);
+        waiting["filed"] = json!({
+            "at": Timestamp::now().to_string(),
+            "outcome": { "type": "ask", "new": { "kind": "goal", "title": "A working house", "areaId": area_id } },
+        });
+        let waiting_id = waiting["id"].clone();
+        run(&svc, &h, "save_task", json!({ "task": waiting })).await;
+        run(
+            &svc,
+            &h,
+            "answer_filing",
+            json!({ "record": { "kind": "task", "id": waiting_id }, "accept": accept }),
+        )
+        .await;
+    }
+
     run(&svc, &h, "seed_areas", json!({})).await;
 
     // ---- trackers --------------------------------------------------------

@@ -219,6 +219,17 @@ fn update_task_touches_only_the_named_field() {
             t.purpose = Some(Purpose::Area { id: area.id });
         },
     );
+    // Switching it on stamps `nudged_at` as well -- the one other field a
+    // named one may touch -- so the expectation reads it back.
+    check(
+        "time_sensitive",
+        serde_json::json!({"task_id": task_id, "time_sensitive": true}),
+        &mut |t| {
+            t.time_sensitive = true;
+            t.nudged_at = vault.task(tid).unwrap().nudged_at;
+        },
+    );
+    assert!(expected.nudged_at.is_some());
 }
 
 #[test]

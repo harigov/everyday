@@ -141,6 +141,7 @@ pub async fn categorize_tick(service: &Arc<Service>) {
             crate::mail::sort::sort_tick(service, &vault, &accounts, &decision).await;
             let judge = crate::mail::judge::Judge::Decision(decision);
             crate::mail::followup::follow_up_tick(service, &vault, &accounts, &judge).await;
+            crate::mail::deadlines::deadline_tick(service, &vault, &accounts, &judge).await;
             return;
         }
         Err(e) => {
@@ -182,6 +183,7 @@ pub async fn categorize_tick(service: &Arc<Service>) {
     // while a decision model is switched on but unusable: that returned above.
     let judge = crate::mail::judge::Judge::Small(small);
     crate::mail::followup::follow_up_tick(service, &vault, &accounts, &judge).await;
+    crate::mail::deadlines::deadline_tick(service, &vault, &accounts, &judge).await;
 }
 
 /// How many threads one request to the Small model names: every one the budget
