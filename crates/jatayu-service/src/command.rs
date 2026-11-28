@@ -428,6 +428,11 @@ const KNOWN_MISMATCHES: &[&str] = &[
     // in touch, an occasion, a follow-up the journal read turned up -- and
     // leave the logs alone. The log list reloading for nothing is harmless.
     "run_keep_in_touch",
+    // Declares `Task/Updated` because the answer is usually about a task, but
+    // one about a project writes the project (and the goal or area it makes)
+    // and no task at all. The task list reloading for nothing is harmless; the
+    // project's own refresh is the interface's, which asks for it.
+    "answer_filing",
     // Health's sample writes declare `HealthSample`, which names no record:
     // samples are filed by the thousand into series days, and the collector
     // sees only the records a write touched beside them -- the source whose

@@ -24,7 +24,12 @@
   import TaskGhostRow from './TaskGhostRow.svelte'
   import QuickAdd from './QuickAdd.svelte'
   import type { Task, TaskStatus } from '../lib/types'
-  import { STATUS_LABELS as LABELS, PRIORITY_LABELS } from '../lib/labels'
+  import {
+    STATUS_LABELS as LABELS,
+    PRIORITY_LABELS,
+    deadlineTitle,
+    deadlineTone,
+  } from '../lib/labels'
 
   /** Pending task-create proposals for one column, at its foot. Never counted
    *  in the column's own total -- a ghost is not yet a card. */
@@ -231,7 +236,16 @@
                     </span>
                   {/if}
                   {#if task.dueDate}
-                    <span class="chip due" class:late={todo.overdue(task)}>
+                    {@const fixed = todo.isFixed(task)}
+                    {@const tone = deadlineTone(task)}
+                    <span
+                      class="chip due"
+                      class:late={todo.overdue(task)}
+                      class:warn={tone === 'warning'}
+                      class:urgent={tone === 'danger'}
+                      title={fixed ? deadlineTitle(task) : undefined}
+                    >
+                      {#if fixed}<Icon name="hourglass" size={10} weight={1.8} />{/if}
                       <Icon name="calendar" size={10} weight={1.8} />
                       {friendlyDate(task.dueDate)}
                     </span>
@@ -436,9 +450,14 @@
   .chip.tag {
     color: var(--fg-subtle);
   }
-  .chip.due.late {
+  .chip.due.late,
+  .chip.due.urgent {
     color: var(--danger);
     background: color-mix(in oklab, var(--danger) 12%, transparent);
+  }
+  .chip.due.warn {
+    color: var(--warning);
+    background: color-mix(in oklab, var(--warning) 15%, transparent);
   }
   /* How far behind, filled so it outranks the tinted date beside it. */
   .chip.late {

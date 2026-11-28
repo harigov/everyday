@@ -37,6 +37,12 @@ export interface QuickAdd {
   /** `HH:MM:SS`. */
   dueTime: string | null
   status: TaskStatus | null
+  /**
+   * `!deadline` was typed, and the same line gave a date for it to hold to.
+   * A deadline nobody can move needs a day, so with no date the word stays
+   * in the title.
+   */
+  timeSensitive: boolean
 }
 
 const EMPTY: QuickAdd = {
@@ -47,7 +53,11 @@ const EMPTY: QuickAdd = {
   dueDate: null,
   dueTime: null,
   status: null,
+  timeSensitive: false,
 }
+
+/** The `!` word that marks a task as a deadline nobody can move. */
+export const DEADLINE_WORD = 'deadline'
 
 /** What the hint under the input says. Kept beside the grammar it describes. */
 export const QUICK_ADD_HINT = '#tag  !high  ~90m  @fri  @16:30'
@@ -161,6 +171,8 @@ export function parseEstimate(word: string): number | null {
 export function parseQuickAdd(line: string, today = todayIso()): QuickAdd {
   const out: QuickAdd = { ...EMPTY, tags: [] }
   const title: string[] = []
+  /** Where in `title` each `!deadline` sits, so they can go once a date is known. */
+  const deadlines: number[] = []
 
   for (const word of line.split(/\s+/)) {
     if (!word) continue
@@ -182,6 +194,13 @@ export function parseQuickAdd(line: string, today = todayIso()): QuickAdd {
       }
       if (key in STATUSES) {
         out.status = STATUSES[key]!
+        continue
+      }
+      if (key === DEADLINE_WORD) {
+        // Held in the title until the whole line has been read: the date may
+        // come after it (`!deadline @fri`), and with none the word is just a word.
+        deadlines.push(title.length)
+        title.push(word)
         continue
       }
       // Not a flag we know -- so it is an exclamation, and it belongs to the
@@ -221,6 +240,16 @@ export function parseQuickAdd(line: string, today = todayIso()): QuickAdd {
   // A time with no date means today: "@16:30" is this afternoon, not an hour
   // floating free of any day.
   if (out.dueTime && !out.dueDate) out.dueDate = today
+
+  if (deadlines.length > 0 && out.dueDate) {
+    out.timeSensitive = true
+    const gone = new Set(deadlines)
+    out.title = title
+      .filter((_, i) => !gone.has(i))
+      .join(' ')
+      .trim()
+    return out
+  }
 
   out.title = title.join(' ').trim()
   return out

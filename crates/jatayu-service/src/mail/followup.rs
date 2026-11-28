@@ -340,7 +340,7 @@ impl Judge {
     /// Only a decision model on this computer can be unready: not downloaded,
     /// or failing to load. As sorting does, a pass that finds it so asks
     /// nobody anything, and Settings → Mail sorting says why.
-    fn not_ready(&self) -> Option<String> {
+    pub(crate) fn not_ready(&self) -> Option<String> {
         let Judge::Decision(decision) = self else { return None };
         decision_not_ready(decision)
     }
@@ -348,7 +348,7 @@ impl Judge {
     /// Whether this model may read `account`'s mail for follow-ups: the
     /// gate sorting uses on the same model -- the feature's own switch, and
     /// the account's acknowledgement of where the mail goes.
-    fn allowed(&self, account: &Account) -> Result<(), MailAiRefusal> {
+    pub(crate) fn allowed(&self, account: &Account) -> Result<(), MailAiRefusal> {
         match self {
             Judge::Decision(decision) => decision.mail_allowed(account, MailAiFeature::Categorize),
             Judge::Small(small) => {
@@ -401,7 +401,7 @@ impl Judge {
     /// categorise budget, which is sized for what a Small request costs and
     /// which its own sorting and priority passes -- run just before this -- are
     /// drawn from too.
-    fn take(&self, service: &Service, want: u32) -> u32 {
+    pub(crate) fn take(&self, service: &Service, want: u32) -> u32 {
         match self {
             Judge::Decision(_) => service.mail_sort_take(want),
             Judge::Small(_) => service.mail_categorize_take(want),
@@ -464,7 +464,7 @@ struct Query {
 /// ([`codes::INVALID`]), so [`decision::about_this_request`] has [`put`] mark
 /// the thread asked and go on -- or one such message would be sent every half
 /// hour for ever, and rest the account's other threads with it.
-fn small_ask_failed(e: CommandError) -> CommandError {
+pub(crate) fn small_ask_failed(e: CommandError) -> CommandError {
     if e.code == codes::QUICK && e.message == crate::quick::NO_ANSWER {
         CommandError::new(codes::INVALID, "the Small model replied without answering")
     } else {
@@ -638,7 +638,7 @@ fn pick_judge(vault: &Vault) -> Result<Judge, String> {
 /// Whether an error is about the model rather than about the account it was
 /// asked about: down, refusing, busy or out of time. Every other account's
 /// turn would meet the same.
-fn model_failed(e: &CommandError) -> bool {
+pub(crate) fn model_failed(e: &CommandError) -> bool {
     [codes::PROVIDER, codes::RATE_LIMITED, codes::NETWORK, codes::QUICK].contains(&e.code.as_str())
 }
 
@@ -1395,7 +1395,13 @@ async fn record(
     let changed = thread.follow_up != follow_up;
     let (vault, id) = (vault.clone(), thread.id);
     let wrote = blocking(move || Ok(vault.set_thread_follow_up(id, mark, follow_up)?)).await;
-    changed && matches!(wrote, Ok(true))
+    let changed = changed && matches!(wrote, Ok(true));
+    if changed {
+        // The top bar's "needs you" count is kept for a while; this is what
+        // it counts, so it is counted afresh.
+        crate::glance::forget_needs_you();
+    }
+    changed
 }
 
 /// Mark a thread asked at its new count, leaving its follow-up as the store
@@ -2007,6 +2013,7 @@ mod tests {
             ai_sorted: Some(SortMark { message_count: count, at: now() }),
             follow_up: None,
             follow_up_asked: None,
+            deadline_asked: None,
         }
     }
 

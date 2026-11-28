@@ -88,10 +88,12 @@ pub mod chat;
 pub mod completable;
 pub mod connection;
 pub mod crypto;
+pub mod deadline;
 pub mod documents;
 pub mod dream;
 pub mod error;
 pub mod files;
+pub mod filing;
 pub mod fsutil;
 pub mod health;
 pub mod hex;
@@ -249,7 +251,8 @@ pub use store::{
 };
 pub use task::{
     Assignee, BlockKind, BlockSubject, EventReminders, Priority, Project, ProjectStatus,
-    ProjectTaskCount, ReminderSettings, ReminderTo, Task, TaskStats, TaskStatus, TimeBlock,
+    ProjectTaskCount, ReminderSettings, ReminderTo, Task, TaskSource, TaskStats, TaskStatus,
+    TimeBlock,
 };
 pub use template::{JournalTemplates, Template, TemplateRule, TemplateUse, When};
 pub use timestamped::Timestamped;

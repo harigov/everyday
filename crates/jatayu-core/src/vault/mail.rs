@@ -1186,6 +1186,17 @@ impl Vault {
         self.with_mail(|m| m.set_thread_follow_up_asked(thread, mark))
     }
 
+    /// The deadline pass's mark on a thread -- see
+    /// [`crate::store::mail::MailStore::set_thread_deadline_asked`].
+    pub fn set_thread_deadline_asked(
+        &self,
+        thread: ThreadId,
+        mark: crate::mail::FollowUpMark,
+    ) -> Result<bool> {
+        self.writable()?;
+        self.with_mail(|m| m.set_thread_deadline_asked(thread, mark))
+    }
+
     /// A person dismissed a thread's follow-up -- see
     /// [`crate::store::mail::MailStore::clear_thread_follow_up`].
     pub fn dismiss_follow_up(&self, thread: ThreadId) -> Result<()> {

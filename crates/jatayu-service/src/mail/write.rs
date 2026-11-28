@@ -1153,6 +1153,7 @@ mod tests {
             ai_sorted: None,
             follow_up: None,
             follow_up_asked: None,
+            deadline_asked: None,
         }
     }
 

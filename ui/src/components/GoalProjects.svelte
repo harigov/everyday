@@ -268,6 +268,13 @@
                 <span class="picon">{p.icon}</span>
                 <span class="pname">{p.name}</span>
                 {#if p.status === 'paused'}<span class="tag">Paused</span>{/if}
+                {#if p.filed?.outcome.type === 'filed' && p.filed.outcome.into.kind === 'goal' && p.filed.outcome.into.id === id}
+                  <span
+                    class="tag quiet"
+                    title="Put under this goal for you, when the project was made"
+                    >filed for you</span
+                  >
+                {/if}
                 <span class="num">
                   {open > 0 ? `${open} open` : 'Nothing open'}
                 </span>
@@ -510,6 +517,12 @@
     color: var(--fg-subtle);
     font-size: var(--text-xs);
     font-weight: 600;
+  }
+
+  .tag.quiet {
+    background: none;
+    color: var(--fg-faint);
+    font-weight: 400;
   }
 
   .add {

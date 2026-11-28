@@ -181,6 +181,61 @@
       ]
     },
     {
+      "command": "save_task",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "task",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "answer_filing",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "goal",
+          "op": "created",
+          "origin": null
+        },
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "task",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_task",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "task",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "answer_filing",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "task",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
       "command": "seed_areas",
       "events": [
         {

@@ -14,6 +14,10 @@ import type {
   FileId,
   Deed,
   KarmaReport,
+  Glance,
+  GlanceStat,
+  AreaSuggestion,
+  FilingRef,
   QuickAskRow,
   Account,
   AccountView,
@@ -2424,6 +2428,44 @@ function seedTask(t: Partial<Task> & { title: string }): Task {
 }
 
 const tasks: Task[] = [
+  // Time-sensitive: a deadline nobody can move, made from an email, and one
+  // filing is asking about (a new goal under Money... here, Work).
+  seedTask({
+    id: 't-tax',
+    title: 'Pay the quarterly tax estimate',
+    dueDate: ahead(3),
+    dueTime: '17:00:00',
+    priority: 'high',
+    timeSensitive: true,
+    source: {
+      type: 'mail',
+      accountId: 'acc-1',
+      threadId: 'th-1',
+      messageId: 'm-1',
+      subject: 'Reminder: Q4 estimated payment due',
+      from: 'Tax Office <no-reply@tax.example>',
+    },
+    filed: {
+      at: iso(0),
+      outcome: {
+        type: 'ask',
+        new: { kind: 'goal', title: 'Keep taxes current', areaId: 'r-work' },
+      },
+    },
+    sortOrder: 0,
+  }),
+  seedTask({
+    id: 't-passport',
+    title: 'Renew passport before the trip',
+    dueDate: ahead(9),
+    timeSensitive: true,
+    filed: {
+      at: iso(0),
+      outcome: { type: 'filed', into: { kind: 'area', id: 'r-self' }, confidence: 0.82 },
+    },
+    purpose: { type: 'area', id: 'r-self' },
+    sortOrder: 1,
+  }),
   // Move house: a board with something in most columns.
   seedTask({
     id: 't-pack',
@@ -5363,6 +5405,164 @@ function articleShelf(): KindInfo {
   return shelf
 }
 
+/** `glance`: the top bar's counts, worked out from the mock's own records
+ *  where it has them, and fixed numbers for mail, which lives in its own mock. */
+function mockGlance(stats: GlanceStat[], weekStart: string | null): Glance {
+  const out: Glance = {}
+  const today = day(0)
+  const open = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled')
+  for (const stat of stats) {
+    switch (stat) {
+      case 'karmaToday':
+        out.karmaToday = mockKarma(today, today).today
+        break
+      case 'karmaWeek': {
+        const from = weekStart ?? today
+        out.karmaWeek = mockKarma(from, today).days.reduce((n, d) => n + d.net, 0)
+        break
+      }
+      case 'nextEvent': {
+        const now = new Date().toISOString()
+        const next = events
+          .filter((e) => e.end > now && e.status !== 'cancelled')
+          .sort((a, b) => a.start.localeCompare(b.start))[0]
+        if (next) {
+          const cal = calendars.find((c) => c.id === next.calendarId)
+          out.nextEvent = {
+            id: next.id,
+            title: next.title,
+            start: next.start,
+            end: next.end,
+            day: next.localDate,
+            allDay: next.allDay,
+            ...(cal?.color ? { color: cal.color } : {}),
+          }
+        }
+        break
+      }
+      case 'tasksToday':
+        out.tasksToday = open.filter((t) => t.dueDate && t.dueDate <= today).length
+        break
+      case 'overdue':
+        out.overdue = open.filter((t) => t.dueDate && t.dueDate < today).length
+        break
+      case 'timeSensitive': {
+        const week = addDays(today, 7)
+        const soon = open
+          .filter((t) => t.timeSensitive && t.dueDate && t.dueDate <= week)
+          .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
+        const first = soon[0]
+        out.timeSensitive = {
+          count: soon.length,
+          ...(first
+            ? {
+                next: {
+                  id: first.id,
+                  title: first.title,
+                  dueDate: first.dueDate!,
+                  ...(first.dueTime ? { dueTime: first.dueTime } : {}),
+                },
+              }
+            : {}),
+        }
+        break
+      }
+      case 'inboxTasks':
+        out.inboxTasks = open.filter((t) => !t.projectId && !t.parentId).length
+        break
+      case 'unreadMail':
+        out.unreadMail = 7
+        break
+      case 'needsYou':
+        out.needsYou = mockFollowUps(null).threads.filter(
+          (t) => t.followUp?.kind === 'reply',
+        ).length
+        break
+      case 'goalProgress': {
+        const active = goals.filter((g) => g.status === 'active')
+        let done = 0
+        let total = 0
+        for (const g of active) {
+          const mine = tasks.filter((t) => {
+            const project = t.projectId ? projects.find((p) => p.id === t.projectId) : undefined
+            const purpose = t.purpose ?? project?.purpose
+            return purpose?.type === 'goal' && purpose.id === g.id
+          })
+          total += mine.filter((t) => t.status !== 'cancelled').length
+          done += mine.filter((t) => t.status === 'done').length
+        }
+        out.goalProgress = { goals: active.length, done, total }
+        break
+      }
+    }
+  }
+  return out
+}
+
+/** `suggest_goal_area`: the area whose name or goals share a word with the
+ *  title, or a new area named after the title's first word. */
+function mockSuggestGoalArea(title: string): AreaSuggestion {
+  const words = new Set(
+    title
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length > 2),
+  )
+  if (words.size === 0) return { type: 'unsure', why: 'Nothing to go on yet.' }
+  const live = areas.filter((a) => !a.archived)
+  const score = (a: Area) => {
+    const text = [a.name, a.notes, ...goals.filter((g) => g.areaId === a.id).map((g) => g.title)]
+      .join(' ')
+      .toLowerCase()
+    return [...words].filter((w) => text.includes(w)).length
+  }
+  const best = live.map((a) => ({ a, n: score(a) })).sort((x, y) => y.n - x.n)[0]
+  if (best && best.n > 0) return { type: 'area', areaId: best.a.id, confidence: 0.8 }
+  const first = [...words][0]!
+  return { type: 'newArea', name: first.charAt(0).toUpperCase() + first.slice(1) }
+}
+
+/** `answer_filing`: yes makes the new goal (or area) and files the record; no declines. */
+function mockAnswerFiling(record: FilingRef, accept: boolean) {
+  const target =
+    record.kind === 'task'
+      ? tasks.find((t) => t.id === record.id)
+      : projects.find((p) => p.id === record.id)
+  if (!target) throw new VaultError('not_found', 'That is no longer there.')
+  const mark = target.filed
+  if (!mark || mark.outcome.type !== 'ask') {
+    throw new VaultError('invalid', 'Nothing is waiting on an answer there.')
+  }
+  const now = new Date().toISOString()
+  if (!accept) {
+    target.filed = { at: now, outcome: { type: 'declined' } }
+    target.updatedAt = now
+    return
+  }
+  const asked = mark.outcome.new
+  let purpose: Purpose
+  if (asked.kind === 'goal') {
+    const made = goal(`g-${nextId++}`, asked.areaId, asked.title, 'active', null, goals.length)
+    goals.push(made)
+    purpose = { type: 'goal', id: made.id }
+    target.filed = { at: now, outcome: { type: 'filed', into: { kind: 'goal', id: made.id } } }
+  } else if (asked.kind === 'goalInNewArea') {
+    const home = area(`r-${nextId++}`, asked.areaName, '#0d9488', '\u{1f9ed}', areas.length)
+    areas.push(home)
+    const made = goal(`g-${nextId++}`, home.id, asked.title, 'active', null, goals.length)
+    goals.push(made)
+    purpose = { type: 'goal', id: made.id }
+    target.filed = { at: now, outcome: { type: 'filed', into: { kind: 'goal', id: made.id } } }
+  } else {
+    const made = area(`r-${nextId++}`, asked.name, '#0d9488', '\u{1f9ed}', areas.length)
+    areas.push(made)
+    purpose = { type: 'area', id: made.id }
+    target.filed = { at: now, outcome: { type: 'filed', into: { kind: 'area', id: made.id } } }
+  }
+  target.purpose = purpose
+  target.updatedAt = now
+}
+
 export const mockInvoke = async <T>(
   cmd: string,
   payload: Record<string, unknown> | Uint8Array = {},
@@ -6727,6 +6927,22 @@ export const mockInvoke = async <T>(
       requireUnlocked()
       return mockKarma(str(args.from), str(args.to)) as T
     }
+
+    case 'glance':
+      requireUnlocked()
+      return mockGlance(
+        (args.stats as GlanceStat[] | undefined) ?? [],
+        (args.weekStart as string | null | undefined) ?? null,
+      ) as T
+
+    case 'suggest_goal_area':
+      requireUnlocked()
+      return mockSuggestGoalArea(str(args.title)) as T
+
+    case 'answer_filing':
+      requireUnlocked()
+      mockAnswerFiling(args.record as FilingRef, args.accept === true)
+      return undefined as T
 
     case 'log_reading': {
       requireUnlocked()

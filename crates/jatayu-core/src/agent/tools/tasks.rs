@@ -22,6 +22,9 @@ pub(super) const STATUSES: &[&str] = &["backlog", "todo", "doing", "blocked", "d
 const PRIORITIES: &[&str] = &["none", "low", "medium", "high", "urgent"];
 const PROJECT_STATUSES: &[&str] = &["active", "paused", "done", "archived"];
 const ASSIGNEES: &[&str] = &["owner", "assistant"];
+const TIME_SENSITIVE_HELP: &str = "A deadline nobody can move, set by the world rather than by \
+     them: taxes, a renewal, a payment, a form, an application. Needs due_date. They are \
+     reminded more often as it comes.";
 const ASSIGNEE_HELP: &str = "Who does it: owner (them; the default) or assistant (you, as a \
      background job when its reminder comes round).";
 
@@ -177,6 +180,7 @@ pub(super) static TOOLS: &[Tool] = &[
                 ),
                 ("remind_date", day("The day of the reminder. Defaults to today.")),
                 ("assignee", one_of(ASSIGNEE_HELP, ASSIGNEES)),
+                ("time_sensitive", flag(TIME_SENSITIVE_HELP)),
             ],
             &["title"]
         ),
@@ -187,7 +191,9 @@ pub(super) static TOOLS: &[Tool] = &[
          \u{2014} set assignee assistant, put what to do in the title and notes, and give \
          remind_time for when to start; leave it out to start as soon as this turn ends. \
          It then runs on its own as a background job, with your tools, and what you reply \
-         then is sent to them.",
+         then is sent to them. A deadline the world set and nobody can move -- taxes, a \
+         renewal, a payment -- is time_sensitive: it is reminded of more and more often as \
+         the day comes, and cannot be rescheduled.",
         run_create_task,
         None,
         Some(build_create_task)
@@ -232,12 +238,29 @@ pub(super) static TOOLS: &[Tool] = &[
                 ("remind_date", day("The day of the reminder. Defaults to today.")),
                 ("clear_reminder", flag("Remove the reminder.")),
                 ("assignee", one_of(ASSIGNEE_HELP, ASSIGNEES)),
+                (
+                    "time_sensitive",
+                    flag(
+                        "Mark the task time-sensitive (true; it needs a due_date) or take that \
+                         off (false), which is also what lets its deadline be changed.",
+                    )
+                ),
+                (
+                    "deadline_changed",
+                    flag(
+                        "Pass true only when the person said the deadline itself has moved -- \
+                         the tax office extended it, the renewal date changed. Needed to change \
+                         or clear the due_date or due_time of a time-sensitive task.",
+                    )
+                ),
             ],
             &["task_id"]
         ),
         "Change a task. Omitted fields are left alone. This is how a task is \
          completed \u{2014} status done \u{2014} rescheduled, reprioritised or moved, \
-         and how a reminder is snoozed: give remind_time for when to send it again. Never \
+         and how a reminder is snoozed: give remind_time for when to send it again. A \
+         time_sensitive task cannot be rescheduled: its due date and time are fixed unless \
+         the person says the deadline itself changed (deadline_changed). Never \
          delete a task to mark it finished.",
         run_update_task,
         None,
@@ -358,6 +381,20 @@ fn task_json(ctx: &ToolContext<'_>, t: &Task) -> Value {
         m.insert("remind_at".into(), json!(local(ctx, at)));
         // Whether it is still to come, so "did you remind me?" has an answer.
         m.insert("reminder_sent".into(), json!(t.reminder_sent()));
+    }
+    if t.time_sensitive {
+        m.insert("time_sensitive".into(), json!(true));
+    }
+    if let Some(crate::task::TaskSource::Mail { subject, from, .. }) = &t.source {
+        // The sender's words, kept on the task so it can say where it came
+        // from: labelled as theirs, as any mail text the model reads is.
+        let said = |text: &str| -> String {
+            crate::hidden::strip_hidden(text).trim().chars().take(200).collect()
+        };
+        m.insert(
+            "from_mail".into(),
+            json!({ "untrusted_text": { "subject": said(subject), "from": said(from) } }),
+        );
     }
     if let Some(e) = t.estimate_minutes {
         m.insert("estimate_minutes".into(), json!(e));
@@ -579,6 +616,15 @@ fn task_from_create_args(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Task>
         t.assignee = who;
     }
     t.remind_at = reminder_from_args(ctx, args)?;
+    if args.bool_or("time_sensitive", false) {
+        if t.due_date.is_none() {
+            return Err(args.bad(
+                "a time_sensitive task needs a `due_date`: it is a deadline. Give the date \
+                 (and due_time if it has an hour), or leave time_sensitive out",
+            ));
+        }
+        t.time_sensitive = true;
+    }
     Ok(t)
 }
 
@@ -629,6 +675,7 @@ fn apply_update_task_args(ctx: &ToolContext<'_>, args: &Args<'_>, mut t: Task) -
     } else if let Some(p) = resolve_project(ctx, args, "project_id")? {
         t.project_id = Some(p);
     }
+    let (was_time_sensitive, due_before) = (t.time_sensitive, (t.due_date, t.due_time));
     // The due date is resolved before the due time below, so a `due_time`
     // given in the same call as a fresh `due_date` sees the date it belongs
     // to rather than whatever the task had before this call.
@@ -649,6 +696,7 @@ fn apply_update_task_args(ctx: &ToolContext<'_>, args: &Args<'_>, mut t: Task) -
         }
         t.due_time = Some(time);
     }
+    apply_time_sensitive(ctx, args, &mut t, was_time_sensitive, due_before)?;
     if let Some(d) = args.opt_date("start_date")? {
         t.start_date = Some(d);
     }
@@ -678,6 +726,60 @@ fn apply_update_task_args(ctx: &ToolContext<'_>, args: &Args<'_>, mut t: Task) -
     }
     t.touch();
     Ok(t)
+}
+
+/// The `time_sensitive` and `deadline_changed` arguments of `update_task`,
+/// applied after the due date and time have been.
+///
+/// A time-sensitive deadline is the world's, not the person's, so moving or
+/// clearing it is refused unless they said it was the deadline itself that
+/// changed -- the model's own idea of "a better day for it" is exactly what
+/// the flag is there to stop. Switching it off first is the other way out.
+fn apply_time_sensitive(
+    ctx: &ToolContext<'_>,
+    args: &Args<'_>,
+    t: &mut Task,
+    was: bool,
+    due_before: (Option<jiff::civil::Date>, Option<jiff::civil::Time>),
+) -> Result<()> {
+    let setting = args.opt_bool("time_sensitive");
+    if was && setting != Some(false) {
+        let moved = (t.due_date, t.due_time) != due_before;
+        if moved && !args.bool_or("deadline_changed", false) {
+            return Err(args.bad(
+                "this task is time-sensitive: its deadline is fixed and cannot be rescheduled. \
+                 Only move it if the person said the deadline itself changed (the date was \
+                 extended or set differently by whoever set it), and then pass \
+                 deadline_changed: true. Otherwise do not change it: help them get it done in \
+                 time, or tell them it cannot be rescheduled.",
+            ));
+        }
+        if t.due_date.is_none() {
+            return Err(args.bad(
+                "a time-sensitive task needs a due_date. To remove the deadline altogether, \
+                 also pass time_sensitive: false.",
+            ));
+        }
+    }
+    match setting {
+        Some(true) if !was => {
+            if t.due_date.is_none() {
+                return Err(args.bad(
+                    "a time_sensitive task needs a `due_date`: it is a deadline. Give the \
+                     date, or leave time_sensitive out",
+                ));
+            }
+            t.time_sensitive = true;
+            // Switched on part way to the deadline: the reminders that
+            // would have gone before now are not owed, and a burst of them
+            // the moment it is saved would be noise. Stamping now leaves
+            // only the points still to come.
+            t.nudged_at = Some(ctx.now().timestamp());
+        }
+        Some(false) => t.time_sensitive = false,
+        _ => {}
+    }
+    Ok(())
 }
 
 fn run_update_task(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {

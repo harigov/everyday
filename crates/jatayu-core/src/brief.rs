@@ -922,6 +922,10 @@ pub struct BriefDigest {
     /// open, with how late and what for. The finished ones are in
     /// [`BriefDigest::done`]; these are what "what slipped" is asked about.
     pub slipped: Vec<String>,
+    /// Time-sensitive tasks due within the week or already overdue, one line
+    /// each -- "File taxes: Due in 3 days" -- soonest first. Deadlines nobody
+    /// can move, so the brief leads with them.
+    pub time_sensitive: Vec<String>,
     pub mail: Vec<BriefThread>,
     /// Unread Priority and Important threads, across the accounts read.
     pub unread_important: u32,
@@ -1050,6 +1054,10 @@ pub struct BriefTask {
     pub purpose: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate_minutes: Option<u32>,
+    /// A deadline nobody can move; the interface marks it, and the prompt
+    /// lists it under its own heading rather than under what is due.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub time_sensitive: bool,
 }
 
 /// A mail thread worth a line.
@@ -1601,25 +1609,39 @@ impl BriefDigest {
     }
 
     fn tasks_md(&self, out: &mut String, ahead: Option<Date>) {
+        if !self.time_sensitive.is_empty() {
+            heading(
+                out,
+                "Time-sensitive, due within the week or overdue -- deadlines that cannot move; \
+                 lead with these, and do not offer to reschedule them",
+            );
+            lines(out, self.time_sensitive.iter().cloned());
+            out.push('\n');
+        }
         heading(
             out,
             &format!("Tasks due {}", ahead.map(long_day).unwrap_or_else(|| "today".into())),
         );
-        if self.due.is_empty() {
+        // Time-sensitive ones are listed under their own heading above, once.
+        let due: Vec<&BriefTask> = self.due.iter().filter(|t| !t.time_sensitive).collect();
+        if due.is_empty() {
             out.push_str("Nothing due.\n");
         } else {
-            lines(out, self.due.iter().map(task_line));
+            lines(out, due.into_iter().map(task_line));
         }
-        if self.overdue_count > 0 {
+        let overdue: Vec<&BriefTask> = self.overdue.iter().filter(|t| !t.time_sensitive).collect();
+        let overdue_count =
+            (self.overdue_count as usize).saturating_sub(self.overdue.len() - overdue.len());
+        if overdue_count > 0 {
             let what = if self.kind == BriefKind::Evening {
                 "Still open, due today or before"
             } else {
                 "Overdue"
             };
-            out.push_str(&format!("{what}: {} in all, oldest first:\n", self.overdue_count));
+            out.push_str(&format!("{what}: {} in all, oldest first:\n", overdue_count));
             lines(
                 out,
-                self.overdue.iter().map(|t| {
+                overdue.into_iter().map(|t| {
                     let mut line = task_line(t);
                     if let (Some(due), Some(today)) = (t.due, self.day) {
                         let late = (today - due).get_days();
@@ -2528,6 +2550,7 @@ pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> R
     if wants(BriefSection::Tasks) && vault.supports_tasks() {
         let last = if kind == BriefKind::Weekly { until } else { ahead };
         tasks(vault, ahead, last, today, &mut d);
+        d.time_sensitive = time_sensitive(vault, now.timestamp(), now.time_zone(), today);
     }
     if wants(BriefSection::Review) {
         if kind == BriefKind::Weekly {
@@ -3257,6 +3280,33 @@ fn tasks(vault: &Vault, ahead: Date, last: Date, today: Date, d: &mut BriefDiges
     d.overdue = overdue.iter().take(MAX_ITEMS / 2).map(|t| task(vault, t)).collect();
 }
 
+/// The person's time-sensitive tasks due in the next week, or overdue, as
+/// lines in the wording of their reminders, soonest deadline first.
+fn time_sensitive(
+    vault: &Vault,
+    now: Timestamp,
+    zone: &jiff::tz::TimeZone,
+    today: Date,
+) -> Vec<String> {
+    let Ok(week) = today.checked_add(Span::new().days(7)) else { return Vec::new() };
+    let found = vault
+        .tasks(&TaskQuery { has_due: Some(true), due_to: Some(week), ..TaskQuery::open() })
+        .unwrap_or_default();
+    let mut found: Vec<_> = found
+        .into_iter()
+        .filter(|t| t.time_sensitive && t.assignee == crate::task::Assignee::Owner)
+        .collect();
+    found.sort_by_key(|t| crate::deadline::deadline(t, zone));
+    found.truncate(MAX_ITEMS);
+    found
+        .iter()
+        .map(|t| {
+            let title = crate::hidden::strip_hidden(&t.title);
+            format!("{title}: {}", crate::deadline::describe(t, now, zone))
+        })
+        .collect()
+}
+
 fn task(vault: &Vault, t: &crate::Task) -> BriefTask {
     BriefTask {
         id: t.id,
@@ -3266,6 +3316,7 @@ fn task(vault: &Vault, t: &crate::Task) -> BriefTask {
         priority: t.priority,
         purpose: purpose_label(vault, t.purpose),
         estimate_minutes: t.estimate_minutes,
+        time_sensitive: t.time_sensitive,
     }
 }
 
@@ -4229,6 +4280,56 @@ mod tests {
             "{md}"
         );
         assert!(!md.contains("do not repeat"), "no instruction inside the fenced digest: {md}");
+    }
+
+    #[test]
+    fn a_time_sensitive_task_has_its_own_heading_and_is_not_under_due_today() {
+        let digest = BriefDigest {
+            kind: BriefKind::Morning,
+            day: Some(date(2026, 11, 24)),
+            zone: "UTC".into(),
+            sections: vec![BriefSection::Tasks],
+            time_sensitive: vec!["File taxes: Due in 3 days".into()],
+            ..Default::default()
+        };
+        let md = digest.to_markdown();
+        let (own, due) = md.split_once("Tasks due").expect("the due heading");
+        assert!(own.contains("Time-sensitive, due within the week"), "{md}");
+        assert!(own.contains("- File taxes: Due in 3 days"), "{md}");
+        assert!(!due.contains("File taxes"), "not listed under due today: {md}");
+        assert!(due.contains("Nothing due."), "{md}");
+    }
+
+    #[test]
+    fn a_time_sensitive_task_due_today_stays_in_the_digest_but_is_listed_once_in_the_prompt() {
+        let task = |title: &str, time_sensitive| BriefTask {
+            id: TaskId::new(),
+            title: title.into(),
+            due: Some(date(2026, 11, 24)),
+            due_time: None,
+            priority: Priority::None,
+            purpose: String::new(),
+            estimate_minutes: None,
+            time_sensitive,
+        };
+        let digest = BriefDigest {
+            kind: BriefKind::Morning,
+            day: Some(date(2026, 11, 24)),
+            ahead: Some(date(2026, 11, 24)),
+            zone: "UTC".into(),
+            sections: vec![BriefSection::Tasks],
+            time_sensitive: vec!["File taxes: Due today".into()],
+            due: vec![task("File taxes", true), task("Call Sam", false)],
+            overdue: vec![task("Renew passport", true)],
+            overdue_count: 1,
+            ..Default::default()
+        };
+        // The interface still draws it, flagged.
+        assert!(digest.due[0].time_sensitive && digest.overdue_count == 1);
+        let md = digest.to_markdown();
+        assert_eq!(md.matches("File taxes").count(), 1, "{md}");
+        assert!(md.contains("Call Sam"), "{md}");
+        assert!(!md.contains("Renew passport") && !md.contains("Overdue:"), "{md}");
     }
 
     fn goal(title: &str, notes: &str, horizon: Option<Date>) -> crate::purpose::Goal {

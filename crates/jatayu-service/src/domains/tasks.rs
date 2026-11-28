@@ -140,7 +140,10 @@ async fn new_project(svc: Arc<Service>, _ctx: Ctx, args: Named) -> CommandResult
 }
 
 async fn save_project(svc: Arc<Service>, _ctx: Ctx, args: SaveProject) -> CommandResult<()> {
-    svc.on_vault(move |vault| vault.save_project(&args.project)).await
+    let project = args.project.clone();
+    svc.on_vault(move |vault| vault.save_project(&args.project)).await?;
+    crate::filing::saw_project(&svc, &project);
+    Ok(())
 }
 
 /// Delete a project, its tasks and every block of time booked against them.
@@ -171,7 +174,10 @@ async fn new_task(svc: Arc<Service>, _ctx: Ctx, args: NewTask) -> CommandResult<
 }
 
 async fn save_task(svc: Arc<Service>, _ctx: Ctx, args: SaveTask) -> CommandResult<()> {
-    svc.on_vault(move |vault| vault.save_task(&args.task)).await
+    let task = args.task.clone();
+    svc.on_vault(move |vault| vault.save_task(&args.task)).await?;
+    crate::filing::saw_task(&svc, &task);
+    Ok(())
 }
 
 /// Write several tasks at once. This is what dragging a card across a board is:

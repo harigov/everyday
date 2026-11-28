@@ -762,6 +762,12 @@ pub struct Thread {
     /// [`super::FollowUpMark`]. `None`: never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_up_asked: Option<super::FollowUpMark>,
+    /// When the deadline pass (`jatayu_service::mail::deadlines`) last asked
+    /// whether this thread's newest message wants something done by a date,
+    /// and about which message -- the same mark the follow-ups keep, on the
+    /// same terms. `None`: never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_asked: Option<super::FollowUpMark>,
 }
 
 // ---- drafts ---------------------------------------------------------------

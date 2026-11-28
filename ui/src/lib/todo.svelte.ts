@@ -15,6 +15,7 @@ import { Autosave } from './autosave'
 import { seen, type Showing } from './onscreen'
 import { purpose } from './purpose.svelte'
 import { targets } from './targets.svelte'
+import { notify } from './notify.svelte'
 import { pref } from './prefs'
 import { proposals, recordAs } from './proposals.svelte'
 import { app, handle } from './state.svelte'
@@ -547,6 +548,12 @@ class TodoState {
       task,
       children: (byParent.get(task.id) ?? []).map(node),
     })
+    // Deadlines first in the lists where they are about to arrive, each in
+    // its own section and in manual order among themselves. The sort is
+    // stable, so everything else keeps the order it was dragged into.
+    if (this.#deadlinesFirst) {
+      roots.sort((a, b) => Number(this.isFixed(b)) - Number(this.isFixed(a)))
+    }
     return roots.map(node)
   }
 
@@ -665,12 +672,108 @@ class TodoState {
    * Mutating in place is what keeps the list, the board and the detail panel
    * showing the same thing without a reconciliation pass.
    */
-  patch(id: TaskId, changes: Partial<Task>) {
+  patch(id: TaskId, changes: Partial<Task>, opts: { confirmed?: boolean } = {}) {
+    // A deadline nobody can move is moved only by the person, in the task's
+    // own panel, after being asked: that passes `confirmed`. Anything else
+    // that reaches for the date -- a drag, a menu, a bulk move -- is refused
+    // here, whichever door it came in by.
+    if (!opts.confirmed && this.movesDeadline(id, changes)) {
+      this.#refuseMove()
+      return
+    }
     this.#patcher.patch(id, changes)
     // Re-filing a task moves whatever time it holds from one goal to
     // another, and a goal's time target is read off exactly that. Written
     // first, so the meter reads the new filing rather than the old one.
     if ('purpose' in changes) void this.flush().then(() => targets.refresh())
+  }
+
+  /** Is this task a deadline nobody can move, and still open? */
+  isFixed(task: Task): boolean {
+    return !!task.timeSensitive && !!task.dueDate && isOpen(task.status)
+  }
+
+  /** Would `changes` give this time-sensitive task another day or hour? */
+  movesDeadline(id: TaskId, changes: Partial<Task>): boolean {
+    const task = this.tasks.find((t) => t.id === id)
+    if (!task || !task.timeSensitive) return false
+    // Turning the flag off in the same breath is the panel's confirmed edit.
+    if (changes.timeSensitive === false) return false
+    return (
+      ('dueDate' in changes && (changes.dueDate ?? null) !== (task.dueDate ?? null)) ||
+      ('dueTime' in changes && (changes.dueTime ?? null) !== (task.dueTime ?? null))
+    )
+  }
+
+  #refuseMove() {
+    notify.info('That deadline cannot be moved', {
+      body: 'It is time-sensitive. Open the task to change its date.',
+      reach: 'app',
+      key: 'todo.fixed-deadline',
+    })
+  }
+
+  /**
+   * Mark a task as a deadline nobody can move, or take the mark off.
+   *
+   * Needs a date to hold to: the service refuses one without, so it is not
+   * asked. Taking the mark off is always allowed -- the date stays, and so
+   * does the reminder, now an ordinary one.
+   */
+  setTimeSensitive(id: TaskId, on: boolean) {
+    const task = this.tasks.find((t) => t.id === id)
+    if (!task) return
+    if (on && !task.dueDate) return
+    if ((task.timeSensitive ?? false) === on) return
+    // Stamped as nudged as it is turned on: a deadline marked with two days
+    // to go has been seen by the person, and the sweep need not send the
+    // reminder for a point already behind it.
+    this.patch(
+      id,
+      on ? { timeSensitive: true, nudgedAt: new Date().toISOString() } : { timeSensitive: false },
+    )
+  }
+
+  /**
+   * Answer a filing suggestion for a task: make the goal or area it asked
+   * about (`accept`), or leave it be. The service files the task under it when
+   * it is made, so the list is read again rather than patched by hand.
+   */
+  async answerFiling(id: TaskId, accept: boolean): Promise<boolean> {
+    try {
+      // Written first: the service answers about the task as saved.
+      await this.flush()
+      await api.answerFiling({ record: { kind: 'task', id }, accept })
+      await Promise.all([this.refresh(), accept ? purpose.load(true) : null])
+      return true
+    } catch (e) {
+      await handle(e)
+      return false
+    }
+  }
+
+  /** Put a filed task back in the inbox. Not filed again: `filed` stays as it is. */
+  unfile(id: TaskId) {
+    const task = this.tasks.find((t) => t.id === id)
+    const outcome = task?.filed?.outcome
+    if (!task || outcome?.type !== 'filed') return
+    // Only what filing set: a goal chosen by hand beside a filed project stays.
+    if (outcome.into.kind === 'project' || outcome.into.kind === 'newProject') {
+      this.setProject(id, null)
+      // A project made for this task, now with nothing in it, is not left
+      // open in the sidebar.
+      const made = outcome.into.kind === 'newProject' ? this.projectOf(outcome.into.id) : null
+      if (
+        made &&
+        made.status !== 'archived' &&
+        !this.tasks.some((t) => t.id !== id && t.projectId === made.id) &&
+        this.openCount(made.id) - (isOpen(task.status) ? 1 : 0) <= 0
+      ) {
+        void this.saveProject({ ...made, status: 'archived' })
+      }
+    } else {
+      this.patch(id, { purpose: null })
+    }
   }
 
   /** Write every pending edit now. Safe when nothing is dirty. */
@@ -850,6 +953,11 @@ class TodoState {
       task.estimateMinutes = parsed.estimateMinutes
       task.dueTime = parsed.dueTime
       task.dueDate = parsed.dueDate ?? this.defaultDueDate()
+      // Only ever with a date from the line itself: see `parseQuickAdd`.
+      if (parsed.timeSensitive && task.dueDate) {
+        task.timeSensitive = true
+        task.nudgedAt = new Date().toISOString()
+      }
       // New work goes to the end of whatever it is joining, not the top: a
       // list that reorders itself as you fill it in is impossible to type
       // into.
@@ -1015,6 +1123,26 @@ class TodoState {
     }
   }
 
+  /**
+   * Every task, with `sortOrder` standing for the order they are *drawn* in:
+   * what `tree` does to put fixed deadlines first, done here too so that a
+   * drop or a move lands where the list showed it. Read by the placement
+   * arithmetic only; nothing here is written back as it is.
+   */
+  #drawnOrder(): Task[] {
+    if (!this.#deadlinesFirst) return this.tasks
+    const ordered = byManualOrder(this.tasks)
+    const first = ordered.filter((t) => !t.parentId && this.isFixed(t))
+    const rest = ordered.filter((t) => t.parentId || !this.isFixed(t))
+    return [...first, ...rest].map((t, i) => ({ ...t, sortOrder: i }))
+  }
+
+  get #deadlinesFirst(): boolean {
+    return (
+      this.scope.kind === 'today' || this.scope.kind === 'upcoming' || this.scope.kind === 'inbox'
+    )
+  }
+
   /** The tasks the list has on screen, for deciding what is top level. */
   #drawn(): Set<TaskId> {
     return new Set(this.visible.map((t) => t.id))
@@ -1035,7 +1163,7 @@ class TodoState {
     target: { id: TaskId; zone: Zone; parentId: TaskId | null },
     section: string,
   ) {
-    const plan = planDrop(this.tasks, this.#drawn(), id, target)
+    const plan = planDrop(this.#drawnOrder(), this.#drawn(), id, target)
     if (!plan) return false
     return plan.parentId !== null || this.#sectionPatchFor(id, section) !== null
   }
@@ -1054,10 +1182,21 @@ class TodoState {
     section: string,
   ) {
     const task = this.tasks.find((t) => t.id === id)
-    const plan = planDrop(this.tasks, this.#drawn(), id, target)
+    const plan = planDrop(this.#drawnOrder(), this.#drawn(), id, target)
     if (!task || !plan) return
     const joining = plan.parentId === null ? this.#sectionPatchFor(id, section) : {}
-    if (!joining) return
+    if (!joining) {
+      // Refused because of a deadline, not because the section takes nothing
+      // there: say so, since the drop only did nothing.
+      if (
+        plan.parentId === null &&
+        task.timeSensitive &&
+        this.#sectionPatchFor(id, section, true)
+      ) {
+        this.#refuseMove()
+      }
+      return
+    }
 
     if ((task.parentId ?? null) !== plan.parentId) {
       const parent = plan.parentId ? this.tasks.find((t) => t.id === plan.parentId) : null
@@ -1100,10 +1239,13 @@ class TodoState {
     const drawn = this.#drawn()
     const top = drawnAtTop(task, drawn)
     const mine = top ? this.#ownSection(task) : null
+    const shown = new Map(this.#drawnOrder().map((t) => [t.id, t]))
     return byManualOrder(
-      this.visible.filter((t) =>
-        top ? drawnAtTop(t, drawn) && this.#ownSection(t) === mine : t.parentId === task.parentId,
-      ),
+      this.visible
+        .map((t) => shown.get(t.id) ?? t)
+        .filter((t) =>
+          top ? drawnAtTop(t, drawn) && this.#ownSection(t) === mine : t.parentId === task.parentId,
+        ),
     )
   }
 
@@ -1178,13 +1320,29 @@ class TodoState {
     )
   }
 
-  #sectionPatchFor(id: TaskId, section: string) {
+  /**
+   * What dropping `id` into `section` would change. `ignoringDeadline` asks
+   * what it would be were the task not a fixed deadline -- how `place` tells
+   * a refusal for that reason from one the section makes itself.
+   */
+  #sectionPatchFor(id: TaskId, section: string, ignoringDeadline = false) {
     const task = this.tasks.find((t) => t.id === id)
     if (!task) return null
-    return sectionPatch(this.groupBy, section, task, {
+    const patch = sectionPatch(this.groupBy, section, task, {
       today: todayIso(),
       projectPurpose: this.projectOf(task.projectId)?.purpose ?? null,
     })
+    // A time-sensitive task stays on its day: a drop into another due-date
+    // section would be a reschedule.
+    if (
+      !ignoringDeadline &&
+      patch &&
+      task.timeSensitive &&
+      ('dueDate' in patch || 'dueTime' in patch)
+    ) {
+      return null
+    }
+    return patch
   }
 
   // ── the detail panel ─────────────────────────────────────────────────

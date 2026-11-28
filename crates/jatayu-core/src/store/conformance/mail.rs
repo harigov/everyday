@@ -1556,6 +1556,7 @@ fn mail_sorting_round_trips(store: &dyn JournalStore) {
             on: false,
             window_days: 30,
             nudge_after_days: 5,
+            deadlines: false,
         },
     };
     m.put_mail_sorting(&mine).unwrap();

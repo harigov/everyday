@@ -1965,6 +1965,25 @@ export const api = {
   karma: (from: string, to: string) => call('karma', { from, to }),
 
   /**
+   * The top bar's counts: only those named, only what the vault can answer.
+   * `weekStart` is this week's first day as the interface draws weeks. See
+   * `jatayu_service::glance`.
+   */
+  glance: (args: Commands['glance']['args']) => call('glance', args),
+
+  /**
+   * Which area a goal typed without one belongs under, asked of the decision
+   * model before the goal is saved. See `jatayu_core::filing::AreaSuggestion`.
+   */
+  suggestGoalArea: (args: Commands['suggestGoalArea']['args']) => call('suggestGoalArea', args),
+
+  /**
+   * The person's answer to a task or project filing is waiting on: yes makes
+   * the new goal or area and files it there; no leaves it.
+   */
+  answerFiling: (args: Commands['answerFiling']['args']) => call('answerFiling', args),
+
+  /**
    * Record one value, and let the backend decide what "when" means.
    *
    * Pass `at` to state the time outright. Otherwise a reading on today's

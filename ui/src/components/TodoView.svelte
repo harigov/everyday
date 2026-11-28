@@ -15,8 +15,10 @@
   } from '../lib/todo.svelte'
   import { menu } from '../lib/menu.svelte'
   import { details, phone } from '../lib/phone.svelte'
-  import { purpose } from '../lib/purpose.svelte'
+  import { purpose, UNATTRIBUTED } from '../lib/purpose.svelte'
   import { formatMinutes } from '../lib/format'
+  import { api } from '../lib/api'
+  import { handle } from '../lib/state.svelte'
   import Icon from './Icon.svelte'
   import ProgressPie from './ProgressPie.svelte'
   import GoalsPane from './GoalsPane.svelte'
@@ -70,6 +72,52 @@
   })
 
   let capture = $state<ReturnType<typeof QuickAdd> | null>(null)
+
+  // ── What filing did with this project ────────────────────────────────
+  //
+  // A new project is put under a goal or an area a second after it is saved.
+  // Said here, once, where the person is looking at the project: where it
+  // went, with a way back -- and, when it belongs under a goal or area that
+  // does not exist yet, the question, since those are only made with a yes.
+
+  const mark = $derived(todo.scope.kind === 'project' ? (todo.project?.filed ?? null) : null)
+
+  /** Where filing put it, while the project still sits there. */
+  const filedUnder = $derived.by(() => {
+    const p = todo.project
+    const o = mark?.outcome
+    if (!p || o?.type !== 'filed') return null
+    const into = o.into
+    if (into.kind !== 'goal' && into.kind !== 'area') return null
+    if (p.purpose?.type !== into.kind || p.purpose.id !== into.id) return null
+    const label = purpose.describe(p.purpose)
+    return label === UNATTRIBUTED ? null : label.name
+  })
+
+  const asked = $derived(mark?.outcome.type === 'ask' ? mark.outcome.new : null)
+
+  let answering = $state(false)
+
+  /** Take it back: the project is left unfiled, and `filed` stops it being filed again. */
+  async function undoFiling() {
+    const p = todo.project
+    if (p) await todo.saveProject({ ...$state.snapshot(p), purpose: null })
+  }
+
+  async function answerAsk(accept: boolean) {
+    const p = todo.project
+    if (!p || answering) return
+    answering = true
+    try {
+      await api.answerFiling({ record: { kind: 'project', id: p.id }, accept })
+      // Accepting makes a goal or an area and files the project under it.
+      await Promise.all([todo.refresh(), purpose.load(true)])
+    } catch (e) {
+      await handle(e)
+    } finally {
+      answering = false
+    }
+  }
 
   const HEADINGS: Record<string, string> = {
     today: 'Today',
@@ -232,6 +280,36 @@
           {/if}
         </div>
       </header>
+
+      {#if filedUnder}
+        <p class="filing">
+          <span>Filed for you under {filedUnder}.</span>
+          <button class="linkbtn" onclick={() => void undoFiling()}>Undo</button>
+        </p>
+      {:else if asked}
+        <div class="filing ask" role="group" aria-label="Where this project could go">
+          <span>
+            {#if asked.kind === 'goal'}
+              This project could go under a new goal, “{asked.title}”, in {purpose.area(
+                asked.areaId,
+              )?.name ?? 'one of your areas'}.
+            {:else if asked.kind === 'goalInNewArea'}
+              This project could go under a new goal, “{asked.title}”, in a new area, “{asked.areaName}”.
+            {:else if asked.kind === 'area'}
+              This project could go under a new area, “{asked.name}”.
+            {/if}
+          </span>
+          <button
+            class="btn btn-sm btn-primary"
+            disabled={answering}
+            onclick={() => answerAsk(true)}
+            >{asked.kind === 'area' ? 'Create area' : 'Create goal'}</button
+          >
+          <button class="btn btn-sm" disabled={answering} onclick={() => answerAsk(false)}
+            >No thanks</button
+          >
+        </div>
+      {/if}
 
       <div class="bar">
         <QuickAdd
@@ -576,5 +654,32 @@
       overflow: visible;
       min-height: auto;
     }
+  }
+
+  .filing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+    margin: 0;
+    padding: var(--sp-1) var(--sp-4);
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+  .filing.ask {
+    padding-block: var(--sp-2);
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--border);
+  }
+  .linkbtn {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
+  .linkbtn:hover {
+    text-decoration: underline;
   }
 </style>

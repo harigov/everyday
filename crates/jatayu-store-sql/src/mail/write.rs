@@ -750,6 +750,21 @@ pub(super) fn set_thread_follow_up_asked(
     })
 }
 
+/// See [`jatayu_core::store::mail::MailStore::set_thread_deadline_asked`].
+pub(super) fn set_thread_deadline_asked(
+    store: &SqlStore,
+    thread: ThreadId,
+    mark: jatayu_core::mail::FollowUpMark,
+) -> Result<bool> {
+    patch_thread_when(store, thread, |tx, t| {
+        if !still_as_read(tx, t, &mark)? {
+            return Ok(false);
+        }
+        t.deadline_asked = Some(mark);
+        Ok(true)
+    })
+}
+
 /// Whether `t` is as the follow-up pass read it for `mark`: the same count,
 /// and the same newest message that is not a draft.
 fn still_as_read(
@@ -1380,6 +1395,7 @@ fn seed_thread(
             ai_sorted: None,
             follow_up: None,
             follow_up_asked: None,
+            deadline_asked: None,
         });
     }
 
@@ -1430,6 +1446,7 @@ fn seed_thread(
         ai_sorted: None,
         follow_up: None,
         follow_up_asked: None,
+        deadline_asked: None,
     })
 }
 

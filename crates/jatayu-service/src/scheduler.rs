@@ -199,6 +199,15 @@ pub async fn tick(service: &Arc<Service>) {
     // rest of the minute.
     crate::reminders::sweep(service).await;
 
+    // Time-sensitive tasks' own reminders as their deadlines come closer. See
+    // `deadlines`.
+    crate::deadlines::sweep(service).await;
+
+    // New tasks and projects nobody has filed yet, under the person's own
+    // projects, goals and areas -- the backstop for those not saved through
+    // `save_task`/`save_project`. See `filing`.
+    crate::filing::sweep(service).await;
+
     // Keeping in touch: tasks ticked off, and the day's pass once it is due,
     // which goes off on its own rather than holding up this tick. See
     // `keepintouch`.

@@ -1019,6 +1019,16 @@ pub trait MailStore: Send + Sync {
         mark: crate::mail::FollowUpMark,
     ) -> Result<bool>;
 
+    /// The deadline pass asked about a thread:
+    /// [`crate::mail::Thread::deadline_asked`] set to `mark`, on the terms
+    /// [`MailStore::set_thread_follow_up_asked`] writes its mark -- only while
+    /// the thread is still as it was read. Answers whether it wrote.
+    fn set_thread_deadline_asked(
+        &self,
+        thread: ThreadId,
+        mark: crate::mail::FollowUpMark,
+    ) -> Result<bool>;
+
     /// A person dismissed a thread's follow-up: it goes, and
     /// [`crate::mail::Thread::follow_up_asked`] stays, so it is not asked
     /// about again until something new arrives. A thread this store does not

@@ -978,6 +978,14 @@ impl MailStore for SqlStore {
         write::set_thread_follow_up_asked(self, thread, mark)
     }
 
+    fn set_thread_deadline_asked(
+        &self,
+        thread: ThreadId,
+        mark: jatayu_core::mail::FollowUpMark,
+    ) -> Result<bool> {
+        write::set_thread_deadline_asked(self, thread, mark)
+    }
+
     fn clear_thread_follow_up(&self, thread: ThreadId) -> Result<()> {
         write::patch_thread(self, thread, |t| {
             t.follow_up = None;

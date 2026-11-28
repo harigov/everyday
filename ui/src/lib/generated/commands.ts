@@ -26,6 +26,7 @@ import type {
   Area,
   AreaId,
   AreaInfo,
+  AreaSuggestion,
   Attachment,
   AttachmentPreview,
   AwaitedSignIn,
@@ -113,6 +114,7 @@ import type {
   FilesFacets,
   FilesSettings,
   FilesStatus,
+  FilingRef,
   FolderListing,
   FollowUpList,
   Food,
@@ -120,6 +122,8 @@ import type {
   FoodId,
   FoundFeed,
   GeneratedImage,
+  Glance,
+  GlanceStat,
   GlucoseReport,
   Goal,
   GoalActivity,
@@ -427,6 +431,7 @@ export interface Commands {
     args: { id: ChatLinkId; flow: string; answer: VerificationAnswer }
     result: void
   }
+  answerFiling: { args: { record: FilingRef; accept: boolean }; result: void }
   answerJob: { args: { id: JobId }; result: void }
   appendRecordingChunk: {
     args: { id: RecordingId; track: Track; seq: number; startMs: number; pcm: string }
@@ -655,6 +660,7 @@ export interface Commands {
   getTransaction: { args: { id: TxnId }; result: Txn }
   getTranscript: { args: { noteId: NoteId }; result: Transcript | null }
   getWorkout: { args: { id: WorkoutId }; result: WorkoutDetail }
+  glance: { args: { stats: GlanceStat[]; weekStart?: string | null }; result: Glance }
   goalActivity: { args: { id: GoalId }; result: GoalActivity }
   healthActivity: { args: { from: string; to: string; tz: string }; result: ActivityDay[] }
   healthCatalog: { args: Record<string, never>; result: MetricEntry[] }
@@ -1215,6 +1221,7 @@ export interface Commands {
   subscribeAccountCalendar: { args: { account: AccountId; remoteId: string }; result: CalendarInfo }
   subscribeCalendar: { args: { name: string; url: string; color: string }; result: CalendarInfo }
   suggestAddresses: { args: { prefix: string; limit?: number | null }; result: MailAddress[] }
+  suggestGoalArea: { args: { title: string; notes?: string }; result: AreaSuggestion }
   suggestReplies: { args: { id: ThreadId }; result: ReplySuggestions }
   summarizeStory: { args: { id: StoryId }; result: void }
   summarizeThread: { args: { id: ThreadId }; result: ThreadSummary }
@@ -1290,6 +1297,7 @@ export const COMMAND_NAMES = {
   agentSettings: 'agent_settings',
   allowRemoteImages: 'allow_remote_images',
   answerChatVerification: 'answer_chat_verification',
+  answerFiling: 'answer_filing',
   answerJob: 'answer_job',
   appendRecordingChunk: 'append_recording_chunk',
   appleImportStatus: 'apple_import_status',
@@ -1462,6 +1470,7 @@ export const COMMAND_NAMES = {
   getTransaction: 'get_transaction',
   getTranscript: 'get_transcript',
   getWorkout: 'get_workout',
+  glance: 'glance',
   goalActivity: 'goal_activity',
   healthActivity: 'health_activity',
   healthCatalog: 'health_catalog',
@@ -1812,6 +1821,7 @@ export const COMMAND_NAMES = {
   subscribeAccountCalendar: 'subscribe_account_calendar',
   subscribeCalendar: 'subscribe_calendar',
   suggestAddresses: 'suggest_addresses',
+  suggestGoalArea: 'suggest_goal_area',
   suggestReplies: 'suggest_replies',
   summarizeStory: 'summarize_story',
   summarizeThread: 'summarize_thread',
@@ -1891,6 +1901,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'agent_settings',
   'allow_remote_images',
   'answer_chat_verification',
+  'answer_filing',
   'answer_job',
   'append_recording_chunk',
   'apple_import_status',
@@ -2063,6 +2074,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'get_transaction',
   'get_transcript',
   'get_workout',
+  'glance',
   'goal_activity',
   'health_activity',
   'health_catalog',
@@ -2412,6 +2424,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'subscribe_account_calendar',
   'subscribe_calendar',
   'suggest_addresses',
+  'suggest_goal_area',
   'suggest_replies',
   'summarize_story',
   'summarize_thread',
@@ -2484,6 +2497,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'add_to_queue',
   'allow_remote_images',
   'answer_chat_verification',
+  'answer_filing',
   'answer_job',
   'append_recording_chunk',
   'apply_condition_template',
@@ -2811,6 +2825,7 @@ export const CHANGE_KINDS = {
   add_to_album: 'album',
   add_to_queue: 'queue',
   allow_remote_images: 'settings',
+  answer_filing: 'task',
   answer_job: 'job',
   apply_condition_template: 'condition',
   apply_metadata: 'item',
