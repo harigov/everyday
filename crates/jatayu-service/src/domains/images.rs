@@ -60,22 +60,25 @@ async fn image_models(
     Ok(models::catalogue_of(ModelKind::Image).map(info).collect())
 }
 
-async fn download_image_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn download_image_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     models::start_download(image_id(&args.id)?).map_err(|e| CommandError::new(codes::INVALID, e))
 }
 
 async fn cancel_image_model_download(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     if image_id(&args.id).is_ok() {
         models::cancel_download(&args.id);
     }
     Ok(())
 }
 
-async fn delete_image_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn delete_image_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     models::delete(image_id(&args.id)?).map_err(|e| CommandError::new(codes::INVALID, e))
 }
 

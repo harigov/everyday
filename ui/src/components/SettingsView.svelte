@@ -67,6 +67,7 @@
   import WebAccessPanel from './WebAccessPanel.svelte'
   import SubTabs from './SubTabs.svelte'
   import RemoteNote from './RemoteNote.svelte'
+  import RecoveryCode from './RecoveryCode.svelte'
   import { shownTab } from '../lib/subtabs'
   import { settingsPage } from '../lib/settings-pages'
   import { userAgentMac, userAgentWindows } from '../lib/platform'
@@ -602,6 +603,74 @@
   function cancelOpensItself() {
     keyPassword = ''
     askingForKey = false
+    askingRemoteKey = false
+  }
+
+  // The same switch for somebody's vault on a shared server: this device
+  // holds half the key (`enable_remote_unlock`). Turning it on asks for the
+  // password and off does not, for the reason `setOpensItself` gives.
+  let remoteUnlock = $state(app.opensItself)
+  let askingRemoteKey = $state(false)
+
+  async function setRemoteUnlock(on: boolean) {
+    notice = null
+    if (on) {
+      askingRemoteKey = true
+      return
+    }
+    try {
+      remoteUnlock = await api.disableRemoteUnlock()
+      app.opensItself = remoteUnlock
+      notice = 'It will ask for the password again after the server restarts.'
+    } catch (err) {
+      notice = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  async function confirmRemoteUnlock(e: Event) {
+    e.preventDefault()
+    try {
+      remoteUnlock = await api.enableRemoteUnlock(keyPassword)
+      app.opensItself = remoteUnlock
+      notice = 'This device now keeps half of the key.'
+    } catch (err) {
+      notice = err instanceof Error ? err.message : String(err)
+    } finally {
+      keyPassword = ''
+      askingRemoteKey = false
+    }
+  }
+
+  // The recovery code: a second way in for somebody who forgets their
+  // password. Asking for a code asks the password; the code is shown once.
+  let recoveryAsk = $state<'make' | 'remove' | null>(null)
+  let recoveryPassword = $state('')
+  let recoveryShown = $state<string | null>(null)
+  let recoveryNotice = $state<string | null>(null)
+
+  const showsRecovery = $derived(
+    !!status?.encrypted && (app.onSharedServer || !!status?.recoverySet),
+  )
+
+  async function confirmRecovery(e: Event) {
+    e.preventDefault()
+    const asked = recoveryAsk
+    recoveryNotice = null
+    try {
+      if (asked === 'make') {
+        recoveryShown = (await api.setRecoveryCode(recoveryPassword)).code
+      } else if (asked === 'remove') {
+        await api.clearRecoveryCode(recoveryPassword)
+        recoveryNotice = 'The recovery code is removed.'
+      }
+      app.status = await api.status()
+      recoveryAsk = null
+    } catch (err) {
+      // Left open, so a wrong password is a retry.
+      recoveryNotice = err instanceof Error ? err.message : String(err)
+    } finally {
+      recoveryPassword = ''
+    }
   }
 
   // The same strip of the screen has three names. Calling it the wrong one
@@ -963,7 +1032,52 @@
 
             <!-- This machine's keychain, so nothing a browser on web access can
              reach, nor a phone: the keychain is the desktop's. -->
-            {#if !isWeb && !mobileShell}
+            {#if app.onSharedServer && !isWeb}
+              <!-- Somebody's vault on a shared server: the key is split, one
+                   half on this device and one on the server, and neither
+                   opens anything alone. -->
+              <section>
+                <h3 class="eyebrow">Opening this vault</h3>
+                <label class="check-row">
+                  <input
+                    type="checkbox"
+                    checked={remoteUnlock}
+                    onchange={(e) => {
+                      e.currentTarget.checked = remoteUnlock
+                      void setRemoteUnlock(!remoteUnlock)
+                    }}
+                  />
+                  <span>
+                    <b>Open this vault when I connect from this device</b>
+                    <small>
+                      This device keeps half of the key and the server the other half, so neither
+                      can open the vault alone. When the server restarts, this device sends its half
+                      back and the vault opens without your password. Revoking this device ends it.
+                    </small>
+                  </span>
+                </label>
+                {#if askingRemoteKey}
+                  <form onsubmit={confirmRemoteUnlock}>
+                    <input
+                      class="field"
+                      type="password"
+                      placeholder="Your vault password"
+                      aria-label="Your vault password"
+                      bind:value={keyPassword}
+                      autocomplete="current-password"
+                      use:focusOnMount
+                    />
+                    <div class="row">
+                      <button class="btn" type="button" onclick={cancelOpensItself}>Cancel</button>
+                      <button class="btn btn-primary" type="submit" disabled={!keyPassword}>
+                        Keep half the key here
+                      </button>
+                    </div>
+                  </form>
+                {/if}
+                {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+              </section>
+            {:else if !isWeb && !mobileShell}
               <section>
                 <h3 class="eyebrow">Opening this vault</h3>
                 <!-- The box is driven by `opensItself` and nothing else, and the
@@ -1087,6 +1201,59 @@
               {/if}
               {#if passwordNotice}<p class="notice" role="status">{passwordNotice}</p>{/if}
             </section>
+
+            {#if showsRecovery}
+              <section>
+                <h3 class="eyebrow">Recovery code</h3>
+                <p class="hint">
+                  {#if status?.recoverySet}
+                    A recovery code is set. It is the only way back in if you forget your password,
+                    and nobody can look it up for you.
+                  {:else}
+                    No recovery code is set. If you forget your password, nobody, not even the
+                    person who runs this server, can get you back in.
+                  {/if}
+                </p>
+                {#if recoveryAsk}
+                  <form onsubmit={confirmRecovery}>
+                    <input
+                      class="field"
+                      type="password"
+                      placeholder="Your vault password"
+                      aria-label="Your vault password"
+                      bind:value={recoveryPassword}
+                      autocomplete="current-password"
+                      use:focusOnMount
+                    />
+                    <div class="row">
+                      <button
+                        class="btn"
+                        type="button"
+                        onclick={() => {
+                          recoveryAsk = null
+                          recoveryPassword = ''
+                        }}>Cancel</button
+                      >
+                      <button class="btn btn-primary" type="submit" disabled={!recoveryPassword}>
+                        {recoveryAsk === 'make' ? 'Make the code' : 'Remove the code'}
+                      </button>
+                    </div>
+                  </form>
+                {:else}
+                  <div class="row">
+                    <button class="btn btn-outline" onclick={() => (recoveryAsk = 'make')}>
+                      {status?.recoverySet ? 'Make a new recovery code…' : 'Set a recovery code…'}
+                    </button>
+                    {#if status?.recoverySet}
+                      <button class="btn btn-outline" onclick={() => (recoveryAsk = 'remove')}>
+                        Remove
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+                {#if recoveryNotice}<p class="notice" role="status">{recoveryNotice}</p>{/if}
+              </section>
+            {/if}
           {:else if vaultSub === 'sharing'}
             {#if servesNothing}
               <!-- The tab stays, and says why it is empty: it used to vanish,
@@ -1147,6 +1314,16 @@
       </div>
     </main>
   </div>
+{/if}
+
+{#if recoveryShown}
+  <RecoveryCode
+    code={recoveryShown}
+    heading="Your new recovery code"
+    onDone={() => {
+      recoveryShown = null
+    }}
+  />
 {/if}
 
 <style>

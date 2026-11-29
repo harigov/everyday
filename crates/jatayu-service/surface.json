@@ -1402,6 +1402,23 @@
       "streams": false
     },
     {
+      "args": [
+        {
+          "name": "password",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "clear_recovery_code",
+      "orScope": null,
+      "returns": "void",
+      "scope": "journals",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [],
       "changes": null,
       "effect": "destructive",
@@ -6157,6 +6174,17 @@
       "streams": false
     },
     {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "model_sources",
+      "orScope": null,
+      "returns": "ModelSources",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [
         {
           "name": "end",
@@ -7879,6 +7907,28 @@
       "orScope": null,
       "returns": "ScanReport",
       "scope": "files",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "code",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "next",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "reset_password_with_recovery",
+      "orScope": null,
+      "returns": "RecoveryIssued",
+      "scope": "journals",
       "sensitive": false,
       "streams": false
     },
@@ -10369,6 +10419,23 @@
       "orScope": null,
       "returns": "QuickAskRow[]",
       "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "password",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "set_recovery_code",
+      "orScope": null,
+      "returns": "RecoveryIssued",
+      "scope": "journals",
       "sensitive": false,
       "streams": false
     },

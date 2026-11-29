@@ -91,6 +91,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::{Leniency, Registry, bearer};
+use crate::host::UserRuntime;
 use crate::routes::{Server, Transport};
 use crate::wire::path;
 
@@ -225,17 +226,41 @@ fn shared_caller(
     server: &Arc<Server>,
     transport: Transport,
     headers: &HeaderMap,
-) -> CommandResult<Ctx> {
+) -> CommandResult<(Ctx, Arc<UserRuntime>)> {
     match transport {
-        Transport::Socket => Ok(Ctx {
-            caller: Caller::Socket,
-            scopes: vec![Scope::All],
-            proved_at: None,
-            request_id: None,
-            window: None,
-            user: None,
-        }),
-        Transport::Network => authenticate(&server.registry, headers),
+        // Whoever holds the socket is the one person a personal server has.
+        // On a server holding several, the socket is the administrator's and
+        // reaches nobody's vault: refused rather than guessed at.
+        Transport::Socket if server.host.is_multi() => {
+            Err(CommandError::new("forbidden", "screen time is not collected over this socket"))
+        }
+        Transport::Socket => {
+            let rt = server
+                .host
+                .sole()
+                .ok_or_else(|| CommandError::new("unauthorized", "no vault is served here"))?;
+            let ctx = Ctx {
+                caller: Caller::Socket,
+                scopes: vec![Scope::All],
+                proved_at: None,
+                request_id: None,
+                window: None,
+                user: None,
+            };
+            Ok((ctx, rt))
+        }
+        Transport::Network => {
+            let token = bearer(headers, Leniency::Trimmed).ok_or_else(|| {
+                CommandError::new("unauthorized", "this request carried no token")
+            })?;
+            crate::health::authenticate_scoped(
+                &server.host,
+                token,
+                Scope::Heartbeats,
+                "this token may not send screen-time heartbeats; issue one for a collector in \
+                 Settings → Screen time",
+            )
+        }
         // Never routed: web access's router leaves these two routes out. A
         // refusal rather than an `unreachable!` all the same, so a router
         // change that put them back would fail closed.
@@ -259,8 +284,8 @@ async fn shared_config(
     transport: Transport,
     headers: &HeaderMap,
 ) -> CommandResult<CollectorHello> {
-    let ctx = shared_caller(server, transport, headers)?;
-    let value = server.service.call(ctx, "screen_time_collector", json!({})).await?;
+    let (ctx, rt) = shared_caller(server, transport, headers)?;
+    let value = rt.service.call(ctx, "screen_time_collector", json!({})).await?;
     let config: CollectorConfig = serde_json::from_value(value).map_err(internal)?;
     Ok(CollectorHello::new(String::new(), config))
 }
@@ -281,7 +306,7 @@ async fn shared_record(
     headers: &HeaderMap,
     body: Body,
 ) -> CommandResult<Value> {
-    let ctx = shared_caller(server, transport, headers)?;
+    let (ctx, rt) = shared_caller(server, transport, headers)?;
     let body = read_heartbeats(body).await?;
     // Nothing here knows which machine sent this: the server is somebody
     // else's computer, and guessing would file a laptop's day under the
@@ -300,7 +325,7 @@ async fn shared_record(
         .to_string();
     let batch = HeartbeatBatch { device, collector: body.collector, beats: body.beats };
     let args = serde_json::to_value(&batch).map_err(internal)?;
-    server.service.call(ctx, "record_screen_time", args).await
+    rt.service.call(ctx, "record_screen_time", args).await
 }
 
 // ---- the loopback listener ------------------------------------------------

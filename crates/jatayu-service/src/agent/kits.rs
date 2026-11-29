@@ -250,7 +250,9 @@ const NONE: &str = "none";
 /// Whether a decision model is one a turn may put a question to now: one at
 /// an address, which answers in the time it takes to ask or is not waited for
 /// beyond [`DECISION_TIME_BOX`]; or one on this computer that is already in
-/// memory, answering nobody else ([`crate::local::decide::idle`]) and quick
+/// memory, answering nobody else ([`crate::local::decide::idle`]; on a server
+/// shared by several people, nobody else's turn -- background mail sorting
+/// does not count) and quick
 /// lately ([`LOCAL_PACE_MS`]). Loading one takes seconds the first time and
 /// after every quarter hour of silence, and a turn waiting on that would be a
 /// turn the person waits on -- the mail passes load it, and the next turn
@@ -322,7 +324,14 @@ pub(super) async fn decide(
         name: NONE.into(),
         description: "The everyday tools are enough.".into(),
     });
-    let asked = decision::choose(&access, &content, INSTRUCTIONS, &options);
+    // A person is waiting on this answer, so on a server shared by several
+    // people it goes ahead of everybody's mail sorting for the model.
+    let asked = crate::local::decide::interactive(decision::choose(
+        &access,
+        &content,
+        INSTRUCTIONS,
+        &options,
+    ));
     let choice = match tokio::time::timeout(DECISION_TIME_BOX, asked).await {
         Ok(Ok(choice)) => choice,
         Ok(Err(e)) => {

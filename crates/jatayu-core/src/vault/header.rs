@@ -89,6 +89,56 @@ pub struct VaultHeader {
     /// vault deliberately, or this.
     #[serde(default)]
     pub forget_key_seconds: u64,
+    /// What this vault is, apart from where it is kept: minted when it was
+    /// made, or the first time a build that knows about it opened it
+    /// writable. A server's directory records it, and a device's unlock wrap
+    /// is bound to it, so a wrap for one vault opens no other.
+    ///
+    /// Not the same as [`crate::backup::vault_identity`], which is
+    /// `created_at` and is what backups already key on; that stays as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_id: Option<uuid::Uuid>,
+    /// Further ways to the data key beside the password: today only the
+    /// recovery code (see `super::recovery`). The password's own `salt` and
+    /// `wrapped_key` stay where they always were, so a build that knows
+    /// nothing of slots still opens the vault with the password.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<KeySlot>,
+    /// Whatever else the header held that this build does not know about --
+    /// a field a newer build wrote. Kept and written back, so opening a vault
+    /// with an older build and changing a setting does not quietly drop it.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The kind of slot that holds the data key under the recovery code.
+pub const SLOT_RECOVERY: &str = "recovery";
+
+/// One more way to the data key: the same key the password's slot wraps,
+/// wrapped under a key derived from something else.
+///
+/// Every field but `kind` has a default, and anything unknown is kept, so a
+/// slot of a kind this build has never heard of -- written by a newer one --
+/// still parses and is written back as it was, rather than making the whole
+/// header unreadable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySlot {
+    /// What opens it; see [`SLOT_RECOVERY`].
+    pub kind: String,
+    /// The key derivation's cost, recorded with the slot so a later change
+    /// to the header's own parameters does not strand it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kdf: Option<KdfParams>,
+    /// Hex of the Argon2 salt.
+    #[serde(default)]
+    pub salt: String,
+    /// Hex of the data key, wrapped under the derived key.
+    #[serde(default)]
+    pub wrapped_key: String,
+    /// Fields of a newer build's slot, kept.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl VaultHeader {
@@ -116,6 +166,7 @@ impl VaultHeader {
             || self.wrapped_key.is_some()
             || self.kdf.is_some()
             || self.key_check.is_some()
+            || !self.slots.is_empty()
         {
             return Err(Error::Invalid(
                 "this vault's header says it is not encrypted, but it holds a salt or a wrapped \
@@ -419,6 +470,43 @@ mod tests {
         assert_eq!(SETTINGS_AAD, b"everyday.backend-settings.v1");
         assert_eq!(KEY_CHECK_AAD, b"everyday.key-check.v1");
         assert_eq!(KEY_CHECK_PLAINTEXT, b"everyday.key-check.v1");
+    }
+
+    /// A header written before this build -- no vault id, no slots -- loads
+    /// with both empty, and writes back without either.
+    #[test]
+    fn an_older_shaped_header_loads_and_does_not_grow_fields() {
+        let old = r#"{"format":1,"name":"x","backend":"sqlite","cipher":"none",
+            "createdAt":"2026-01-01T00:00:00Z"}"#;
+        let header: VaultHeader = serde_json::from_str(old).unwrap();
+        assert!(header.vault_id.is_none() && header.slots.is_empty() && header.extra.is_empty());
+        let back = serde_json::to_string(&header).unwrap();
+        assert!(!back.contains("vaultId") && !back.contains("slots"), "{back}");
+    }
+
+    /// What a newer build wrote that this one does not know is kept through a
+    /// load and a write, in the header and in its slots.
+    #[test]
+    fn fields_a_newer_build_wrote_survive_a_round_trip() {
+        let newer = r#"{"format":1,"name":"x","backend":"sqlite","cipher":"xchacha20poly1305",
+            "createdAt":"2026-01-01T00:00:00Z","futureThing":{"a":[1,2]},
+            "slots":[{"kind":"hardware-key","credentialId":"abc"}]}"#;
+        let header: VaultHeader = serde_json::from_str(newer).unwrap();
+        assert_eq!(header.slots.len(), 1);
+        assert_eq!(header.slots[0].kind, "hardware-key");
+        let back: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&header).unwrap()).unwrap();
+        assert_eq!(back["futureThing"]["a"][1], 2);
+        assert_eq!(back["slots"][0]["credentialId"], "abc");
+        assert_eq!(back["format"], 1, "known fields are not duplicated into the extras");
+    }
+
+    #[test]
+    fn a_header_that_says_none_but_holds_a_slot_is_refused() {
+        let tampered = r#"{"format":1,"name":"x","backend":"sqlite","cipher":"none",
+            "createdAt":"2026-01-01T00:00:00Z","slots":[{"kind":"recovery"}]}"#;
+        let header: VaultHeader = serde_json::from_str(tampered).unwrap();
+        assert!(header.check_plain_is_plain().is_err());
     }
 
     fn config(password: Option<&str>) -> VaultConfig {

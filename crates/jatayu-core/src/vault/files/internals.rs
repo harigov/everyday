@@ -33,7 +33,7 @@ impl Vault {
         // A sealed file never touches the folder, not even as an upload: that
         // was staged in a private place of its own (see `UploadArea`).
         let folder = if sealed { None } else { Some(self.usable_folder()?) };
-        let staging = disk::UploadStaging::for_vault(self.path());
+        let staging = self.upload_staging();
         let staged = |token: &str| match &folder {
             Some(folder) => folder.upload_path(token),
             None => staging.upload_path(token),

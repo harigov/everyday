@@ -49,7 +49,7 @@
   import { LOCAL_RECOGNISERS, formatRealtimeFactor, isTooSlow } from '../lib/meetings-format'
   import { models } from '../lib/models.svelte'
   import { panels } from '../lib/panels.svelte'
-  import { quietly } from '../lib/state.svelte'
+  import { app, quietly } from '../lib/state.svelte'
   import type {
     DecisionApi,
     DecisionConfig,
@@ -281,6 +281,12 @@
 
   async function onLocal(action: () => Promise<void>) {
     clearNotice()
+    // The machine's engines and disk are the server's administrator's: the
+    // server refuses these for a person too, and this says why before asking.
+    if (app.onSharedServer) {
+      notice = "Set by the server's administrator."
+      return
+    }
     try {
       await action()
     } catch (e) {
@@ -805,6 +811,14 @@
 
   <SubTabs tabs={SUBS} bind:value={sub} label="Kinds of model" />
 
+  {#if app.onSharedServer}
+    <p class="hint">
+      This server answers for every model you do not choose yourself, with the administrator's own
+      keys. Downloading, deleting and timing models on the server's computer is set by the server's
+      administrator. A model you choose here overrides the server's for that slot.
+    </p>
+  {/if}
+
   <div class="panes">
     {#if sub === 'language'}
       <p class="hint">
@@ -816,6 +830,7 @@
         <section class="card" aria-labelledby="model-{card.tier}">
           <div class="head">
             <span class="eyebrow" id="model-{card.tier}">{card.title}</span>
+            {#if models.serverOwns(card.tier)}<span class="server-badge">The server's</span>{/if}
             {#if card.fresh}
               <label class="check-row compact">
                 <input
@@ -946,6 +961,7 @@
       <section class="card" aria-labelledby="model-decision">
         <div class="head">
           <span class="eyebrow" id="model-decision">Decision</span>
+          {#if models.serverOwns('decision')}<span class="server-badge">The server's</span>{/if}
           <label class="check-row compact">
             <input
               type="checkbox"
@@ -1117,6 +1133,7 @@
       <section class="card" aria-labelledby="model-speech">
         <div class="head">
           <span class="eyebrow" id="model-speech">Speech</span>
+          {#if models.serverOwns('speech')}<span class="server-badge">The server's</span>{/if}
           <label class="check-row compact">
             <input
               type="checkbox"
@@ -1382,6 +1399,7 @@
       <section class="card" aria-labelledby="model-voice">
         <div class="head">
           <span class="eyebrow" id="model-voice">Voice</span>
+          {#if models.serverOwns('voice')}<span class="server-badge">The server's</span>{/if}
           <label class="check-row compact">
             <input
               type="checkbox"
@@ -1676,6 +1694,7 @@
       <section class="card" aria-labelledby="model-image">
         <div class="head">
           <span class="eyebrow" id="model-image">Image</span>
+          {#if models.serverOwns('image')}<span class="server-badge">The server's</span>{/if}
           <label class="check-row compact">
             <input
               type="checkbox"
@@ -1844,6 +1863,17 @@
     border-radius: var(--radius);
     background: var(--bg);
   }
+  /* Whose the model is, when it is the server's: said next to the title, and
+     the person's own choice below it overrides it. */
+  .server-badge {
+    margin-left: var(--sp-2);
+    padding: 1px 7px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+  }
+
   .head {
     display: flex;
     align-items: center;

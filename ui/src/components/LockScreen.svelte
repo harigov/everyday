@@ -11,6 +11,49 @@
   let busy = $state(false)
   let shake = $state(false)
 
+  // Whose vault it is, on a server holding several people's: the name they
+  // signed in with. A personal computer's vault has no name but its own.
+  const whose = $derived(app.remote?.user ?? null)
+
+  // "Forgot your password?": the recovery code and a new password. Only on
+  // somebody's vault on a shared server, where a person who forgot their
+  // password has nobody who could look it up for them.
+  let forgot = $state(false)
+  let code = $state('')
+  let fresh = $state('')
+  let again = $state('')
+  const resetProblem = $derived(
+    fresh && fresh.length < 8
+      ? 'Use at least 8 characters.'
+      : again && fresh !== again
+        ? 'The two passwords are not the same.'
+        : null,
+  )
+  const resetReady = $derived(code.trim().length > 0 && fresh.length >= 8 && fresh === again)
+
+  async function reset(e: Event) {
+    e.preventDefault()
+    if (!resetReady || busy) return
+    busy = true
+    failure = null
+    try {
+      // On success the app moves on to the new recovery code page, and this
+      // screen goes with it.
+      await app.resetWithRecovery(code.trim(), fresh)
+      code = fresh = again = ''
+    } catch (err) {
+      failure =
+        err instanceof VaultError && (err.code === 'bad_password' || err.code === 'bad_code')
+          ? 'That recovery code didn’t work.'
+          : `Could not reset the password: ${err instanceof Error ? err.message : String(err)}`
+      shake = true
+      setTimeout(() => (shake = false), 420)
+    } finally {
+      fresh = again = ''
+      busy = false
+    }
+  }
+
   async function submit(e: Event) {
     e.preventDefault()
     if (!password || busy) return
@@ -36,38 +79,99 @@
 </script>
 
 <div class="lock">
-  <form class="card frost" class:shake onsubmit={submit}>
+  <form class="card frost" class:shake onsubmit={forgot ? reset : submit}>
     <div class="mark"><Logo size={46} tile /></div>
     <h1>Jatayu</h1>
     <p class="sub">
-      {#if app.screenOnly}
+      {#if forgot}
+        Choose a new password with your recovery code.
+      {:else if app.screenOnly}
         This screen is locked. {app.status?.name ?? 'Your vault'} is still open.
       {:else}
         {app.status?.name ?? 'Your vault'} is locked.
       {/if}
     </p>
+    {#if whose}<p class="whose">Signed in as <b>{whose}</b></p>{/if}
 
-    <!-- svelte-ignore a11y_autofocus -->
-    <input
-      class="field pw"
-      type="password"
-      placeholder="Password"
-      aria-label="Password"
-      bind:value={password}
-      autofocus
-      autocomplete="current-password"
-      disabled={busy}
-    />
+    {#if forgot}
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        class="field pw"
+        type="text"
+        placeholder="Recovery code"
+        aria-label="Recovery code"
+        bind:value={code}
+        autofocus
+        autocomplete="off"
+        spellcheck="false"
+        disabled={busy}
+      />
+      <input
+        class="field pw gap"
+        type="password"
+        placeholder="New password"
+        aria-label="New password"
+        bind:value={fresh}
+        autocomplete="new-password"
+        disabled={busy}
+      />
+      <input
+        class="field pw gap"
+        type="password"
+        placeholder="Repeat new password"
+        aria-label="Repeat new password"
+        bind:value={again}
+        autocomplete="new-password"
+        disabled={busy}
+      />
+      {#if resetProblem}<p class="hint">{resetProblem}</p>{/if}
+      {#if failure}<p class="error" role="alert">{failure}</p>{/if}
+      <button class="btn btn-primary wide" type="submit" disabled={busy || !resetReady}>
+        {busy ? 'Resetting…' : 'Set the new password'}
+      </button>
+      <button
+        class="btn wide plain"
+        type="button"
+        onclick={() => {
+          forgot = false
+          failure = null
+        }}>Back</button
+      >
+    {:else}
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        class="field pw"
+        type="password"
+        placeholder="Password"
+        aria-label="Password"
+        bind:value={password}
+        autofocus
+        autocomplete="current-password"
+        disabled={busy}
+      />
 
-    {#if failure ?? app.error}<p class="error" role="alert">{failure ?? app.error}</p>{/if}
+      {#if failure ?? app.error}<p class="error" role="alert">{failure ?? app.error}</p>{/if}
 
-    <button class="btn btn-primary wide" type="submit" disabled={busy || !password}>
-      {#if busy}
-        {app.screenOnly ? 'Checking…' : 'Unlocking…'}
-      {:else}
-        {app.screenOnly ? 'Unlock the screen' : 'Unlock'}
+      <button class="btn btn-primary wide" type="submit" disabled={busy || !password}>
+        {#if busy}
+          {app.screenOnly ? 'Checking…' : 'Unlocking…'}
+        {:else}
+          {app.screenOnly ? 'Unlock the screen' : 'Unlock'}
+        {/if}
+      </button>
+
+      {#if whose}
+        <button
+          class="forgot"
+          type="button"
+          onclick={() => {
+            forgot = true
+            failure = null
+            password = ''
+          }}>Forgot your password?</button
+        >
       {/if}
-    </button>
+    {/if}
 
     {#if isMock}
       <p class="hint demo">Demo build — the password is <code>jatayu</code></p>
@@ -120,6 +224,31 @@
     margin-bottom: var(--sp-6);
     font-size: var(--text-sm);
     color: var(--fg-subtle);
+  }
+
+  .whose {
+    margin: calc(-1 * var(--sp-4)) 0 var(--sp-4);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+
+  .gap {
+    margin-top: var(--sp-2);
+  }
+
+  .plain {
+    margin-top: var(--sp-2);
+  }
+
+  .forgot {
+    margin-top: var(--sp-3);
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    text-decoration: underline;
+    cursor: pointer;
   }
 
   .pw {

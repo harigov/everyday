@@ -232,6 +232,13 @@ impl FileOrigin {
         FileOrigin::Feed,
     ];
 
+    /// The origins whose files can be sealed: all but [`FileOrigin::Found`],
+    /// which is plain by definition. What a server holding several people's
+    /// vaults seals, since it keeps no plain file for anybody.
+    pub fn sealable() -> Vec<FileOrigin> {
+        Self::ALL.into_iter().filter(|o| *o != FileOrigin::Found).collect()
+    }
+
     /// The word stored in the catalog's clear `origin` column.
     pub fn as_str(self) -> &'static str {
         match self {

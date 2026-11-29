@@ -1169,3 +1169,108 @@ async fn a_paired_desktop_lends_its_desk_to_the_computer_holding_the_vault() {
     }
     panic!("the desk stayed after its link stopped");
 }
+
+/// A directory with nobody in it, for a host that is only asked what it is.
+struct Nobody;
+
+impl jatayu_server::host::UserBackend for Nobody {
+    fn by_handle(&self, _handle: &str) -> Option<jatayu_server::host::UserEntry> {
+        None
+    }
+
+    fn by_id(&self, _id: &jatayu_core::id::UserId) -> Option<jatayu_server::host::UserEntry> {
+        None
+    }
+
+    fn list(&self) -> Vec<jatayu_server::host::UserEntry> {
+        Vec::new()
+    }
+
+    fn enroll(
+        &self,
+        _code: &str,
+        _password: &str,
+        _timezone: Option<&str>,
+    ) -> futures::future::BoxFuture<
+        'static,
+        jatayu_service::error::CommandResult<(jatayu_core::id::UserId, String)>,
+    > {
+        Box::pin(async {
+            Err(jatayu_service::error::CommandError::new("bad_code", "no invitations here"))
+        })
+    }
+
+    fn runtime(
+        &self,
+        _user: &jatayu_core::id::UserId,
+    ) -> futures::future::BoxFuture<
+        'static,
+        jatayu_service::error::CommandResult<Arc<jatayu_server::host::UserRuntime>>,
+    > {
+        Box::pin(async {
+            Err(jatayu_service::error::CommandError::new("not_found", "nobody is here"))
+        })
+    }
+}
+
+/// A server holding several people starts over the same TLS listener, with
+/// the one certificate everybody pins, says what it is before anybody has
+/// signed in, and refuses a sign-in from a name it has never heard of -- the
+/// same way over a real socket, where the peer's address is known, as through
+/// the router.
+#[tokio::test]
+async fn a_shared_host_answers_over_tls_and_says_so() {
+    jatayu_server::install_crypto_provider();
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = jatayu_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        enabled: true,
+        allow_remote_unlock: true,
+        no_tls: false,
+    };
+    // Never regenerated: every person's devices pin this one.
+    let names = jatayu_server::tls::local_names(&config.listen);
+    let identity =
+        jatayu_server::tls::Identity::load_or_create_with(config_dir.path(), &names, false)
+            .unwrap();
+    let cert_pem = identity.cert_pem.clone();
+    let registry =
+        Arc::new(jatayu_server::Registry::open(config_dir.path().join("devices.json")).unwrap());
+    let host = jatayu_server::host::Host::multi(registry, Arc::new(Nobody), "Shared".into());
+    let running = jatayu_server::start_host(host, Some(identity), &config).await.unwrap();
+
+    let http = jatayu_server::client::pinned_client(&cert_pem).unwrap();
+    let base = format!("https://localhost:{}", running.address.port());
+    let hello: Value =
+        http.get(format!("{base}/v1/hello")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(hello["multiUser"], true);
+    assert_eq!(hello["locked"], true);
+    assert_eq!(hello["pairing"], false);
+    assert_eq!(hello["fingerprint"], running.fingerprint());
+
+    let response = http
+        .post(format!("{base}/v1/login"))
+        .header("x-jatayu-protocol", PROTOCOL.to_string())
+        .json(&json!({ "user": "nobody", "password": "a guess", "deviceName": "Laptop" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "bad_password");
+}
+
+/// The certificate is kept when a shared server restarts, and a restart that
+/// would need another is refused rather than unpairing everybody.
+#[tokio::test]
+async fn a_shared_host_keeps_its_certificate_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let names = vec!["localhost".to_string(), "127.0.0.1".to_string()];
+    let first =
+        jatayu_server::tls::Identity::load_or_create_with(dir.path(), &names, false).unwrap();
+    let second =
+        jatayu_server::tls::Identity::load_or_create_with(dir.path(), &names, false).unwrap();
+    assert_eq!(first.fingerprint, second.fingerprint);
+    let wider = vec!["localhost".to_string(), "10.9.8.7".to_string()];
+    assert!(jatayu_server::tls::Identity::load_or_create_with(dir.path(), &wider, false).is_err());
+}

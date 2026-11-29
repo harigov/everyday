@@ -50,15 +50,17 @@ async fn voice_models(
     Ok(models::catalogue_of(ModelKind::Voice).map(info).collect())
 }
 
-async fn download_voice_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn download_voice_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     models::start_download(voice_id(&args.id)?).map_err(|e| CommandError::new(codes::INVALID, e))
 }
 
 async fn cancel_voice_model_download(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     // Nothing to stop is not a failure -- and another card's download is not
     // this one's to stop.
     if voice_id(&args.id).is_ok() {
@@ -67,7 +69,8 @@ async fn cancel_voice_model_download(
     Ok(())
 }
 
-async fn delete_voice_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn delete_voice_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     models::delete(voice_id(&args.id)?).map_err(|e| CommandError::new(codes::INVALID, e))
 }
 

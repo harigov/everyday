@@ -262,6 +262,15 @@ pub const MAX_KDF_ITERATIONS: u32 = 64;
 /// The most lanes a header may ask for.
 pub const MAX_KDF_LANES: u32 = 64;
 
+/// The most memory a password's key derivation may use on a server holding
+/// several people's vaults: 256 MiB. A person's header is a plain file they
+/// can edit, and every unlock on a shared machine borrows the same memory
+/// everybody else's work needs; four times the default is room for anyone
+/// who wants unlocking dear and not enough to starve the rest.
+pub const SERVER_MAX_KDF_MEMORY_KIB: u32 = 256 * 1024;
+/// The most passes a password's key derivation may make on such a server.
+pub const SERVER_MAX_KDF_ITERATIONS: u32 = 4;
+
 impl KdfParams {
     /// Deliberately weak parameters for tests, so the suite does not spend
     /// seconds burning memory. Never use outside `cfg(test)` code paths.
@@ -300,6 +309,32 @@ impl KdfParams {
         }
         if self.lanes > MAX_KDF_LANES {
             return refuse("a degree of parallelism", self.lanes, MAX_KDF_LANES);
+        }
+        // Only a server holding several people's vaults is stricter; on a
+        // personal installation this adds nothing to what is refused.
+        if crate::host::is_multi_user() {
+            self.check_server_ceiling()?;
+        }
+        Ok(())
+    }
+
+    /// Whether these parameters are cheap enough for a server holding
+    /// several people's vaults: at most [`SERVER_MAX_KDF_MEMORY_KIB`] and
+    /// [`SERVER_MAX_KDF_ITERATIONS`]. [`KdfParams::validate`] applies it on
+    /// such a server, so it covers making a vault, changing its password,
+    /// and unlocking one whose header asks for more.
+    pub fn check_server_ceiling(&self) -> Result<()> {
+        if self.memory_kib > SERVER_MAX_KDF_MEMORY_KIB
+            || self.iterations > SERVER_MAX_KDF_ITERATIONS
+        {
+            return Err(Error::Invalid(format!(
+                "this password's key derivation asks for {} KiB of memory and {} passes, which \
+                 is more than a server shared by several people allows ({} KiB and {})",
+                self.memory_kib,
+                self.iterations,
+                SERVER_MAX_KDF_MEMORY_KIB,
+                SERVER_MAX_KDF_ITERATIONS
+            )));
         }
         Ok(())
     }
@@ -360,6 +395,20 @@ mod tests {
 
     fn key() -> SecretKey {
         SecretKey::from_bytes([7u8; KEY_LEN])
+    }
+
+    #[test]
+    fn the_server_ceiling_admits_the_default_and_refuses_more() {
+        assert!(KdfParams::default().check_server_ceiling().is_ok());
+        assert!(KdfParams::insecure_fast().check_server_ceiling().is_ok());
+        let edge = KdfParams { memory_kib: SERVER_MAX_KDF_MEMORY_KIB, iterations: 4, lanes: 4 };
+        assert!(edge.check_server_ceiling().is_ok());
+        let heavy = KdfParams { memory_kib: SERVER_MAX_KDF_MEMORY_KIB + 1, ..edge };
+        assert!(heavy.check_server_ceiling().is_err());
+        let slow = KdfParams { iterations: 5, ..edge };
+        assert!(slow.check_server_ceiling().is_err());
+        // A personal installation is not held to it.
+        assert!(heavy.validate().is_ok());
     }
 
     #[test]

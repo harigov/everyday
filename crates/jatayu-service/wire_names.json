@@ -108,6 +108,8 @@
     "unknown_command",
     "unknown_tool",
     "unreadable",
+    "no_device_key",
+    "bad_device_key",
     "invalid_grant",
     "invalid_client",
     "provider",

@@ -48,7 +48,8 @@
 //! log: what a push carries is somebody's body.
 
 use crate::Server;
-use crate::auth::{Leniency, Registry, bearer};
+use crate::auth::{Leniency, bearer};
+use crate::host::{Host, UserRuntime};
 use crate::routes::Transport;
 use axum::Json;
 use axum::body::Body;
@@ -58,7 +59,7 @@ use axum::response::{IntoResponse, Response};
 use jatayu_core::health::PushHeaders;
 use jatayu_core::id::HealthSourceId;
 use jatayu_service::error::codes;
-use jatayu_service::{CommandError, CommandResult, Ctx, Scope};
+use jatayu_service::{Caller, CommandError, CommandResult, Ctx, Scope};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -91,7 +92,7 @@ async fn accept(
     headers: &HeaderMap,
     body: Body,
 ) -> CommandResult<Value> {
-    let ctx = authenticate(&server.registry, headers)?;
+    let (ctx, rt) = authenticate(&server.host, headers)?;
     let source: HealthSourceId = source.trim().parse().map_err(|_| {
         CommandError::new(
             codes::INVALID,
@@ -120,21 +121,62 @@ async fn accept(
         "headers": push_headers(headers),
         "body": body,
     });
-    server.service.call(ctx, "record_health_push", args).await
+    // The person's own service: on a server holding several people, the one
+    // the token's person has, and never another's.
+    rt.service.call(ctx, "record_health_push", args).await
 }
 
-/// Who is pushing: whoever the bearer token belongs to, if it may push.
-/// `401` without a token the registry knows, `403` with one that may not --
-/// see the module doc for why a token minted for an MCP client has to name
-/// the scope.
-fn authenticate(registry: &Arc<Registry>, headers: &HeaderMap) -> CommandResult<Ctx> {
+/// Who is pushing: whoever the bearer token belongs to, if it may push, and
+/// their runtime. `401` without a token the registry knows, `403` with one
+/// that may not -- see the module doc for why a token minted for an MCP client
+/// has to name the scope.
+fn authenticate(host: &Host, headers: &HeaderMap) -> CommandResult<(Ctx, Arc<UserRuntime>)> {
     let token = bearer(headers, Leniency::AnyCase)
         .ok_or_else(|| CommandError::new("unauthorized", "this request carried no token"))?;
-    registry.authenticate_for(
+    authenticate_scoped(
+        host,
         token,
         Scope::HealthIngest,
         "this token may not push health data; set the phone up again in Settings → Health",
     )
+}
+
+/// `Registry::authenticate_for` for a [`Host`]: the token's caller if it may
+/// use a route that only a token naming `scope` may, and the runtime of whose
+/// token it is. Shared with [`crate::screentime`], which has the same rule.
+///
+/// On a personal server that is exactly `authenticate_for` and the one
+/// runtime. On a server holding several people it is the person the device
+/// row names, and it fails closed: a row with no person, an administrator's
+/// token, and a person with no runtime (switched off or removed) are all the
+/// `401` an unknown token is -- and the scope rule is the same one, so a token
+/// minted for an MCP client still has to name `scope` itself.
+pub(crate) fn authenticate_scoped(
+    host: &Host,
+    token: &str,
+    scope: Scope,
+    refusal: &str,
+) -> CommandResult<(Ctx, Arc<UserRuntime>)> {
+    let unauthorized = || CommandError::new("unauthorized", "this device is not paired");
+    if !host.is_multi() {
+        let ctx = host.registry().authenticate_for(token, scope, refusal)?;
+        let rt = host.sole().ok_or_else(unauthorized)?;
+        return Ok((ctx, rt));
+    }
+    let known = host.registry().authenticate_user(token)?;
+    let user = known.user.filter(|_| !known.admin).ok_or_else(unauthorized)?;
+    let rt = host.resolve(&user).ok_or_else(unauthorized)?;
+    let mut ctx = known.ctx;
+    ctx.user = Some(user);
+    let minted_for_mcp = matches!(
+        &ctx.caller,
+        Caller::Device(id) if jatayu_core::agent::tools::is_mcp_device_id(id)
+    );
+    let allowed = if minted_for_mcp { ctx.names(scope) } else { ctx.holds(scope) };
+    if !allowed {
+        return Err(CommandError::new(codes::FORBIDDEN, refusal));
+    }
+    Ok((ctx, rt))
 }
 
 /// What Health Auto Export says about the automation that sent this, each

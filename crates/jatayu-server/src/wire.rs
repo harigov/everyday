@@ -331,6 +331,100 @@ mod tests {
         assert_eq!(older.protocol, 0);
     }
 
+    /// A personal server's handshake carries no trace of there being any
+    /// other kind: `multiUser` is left out unless it is true, so every client
+    /// that ever read this answer reads the same bytes.
+    #[test]
+    fn hello_says_multi_user_only_when_it_is() {
+        let mut hello = Hello {
+            name: "desk".into(),
+            protocol: 7,
+            fingerprint: "ab".into(),
+            locked: true,
+            pairing: false,
+            multi_user: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&hello).unwrap(),
+            json!({"name":"desk","protocol":7,"fingerprint":"ab","locked":true,
+                   "pairing":false,"multiUser":true})
+        );
+        let back: Hello = serde_json::from_value(serde_json::to_value(&hello).unwrap()).unwrap();
+        assert!(back.multi_user);
+        hello.multi_user = false;
+        assert!(serde_json::to_value(&hello).unwrap().get("multiUser").is_none());
+        let older: Hello = serde_json::from_value(
+            json!({"name":"desk","protocol":7,"fingerprint":"ab","locked":false}),
+        )
+        .unwrap();
+        assert!(!older.multi_user);
+    }
+
+    #[test]
+    fn paired_names_its_person_only_on_a_shared_server() {
+        let paired = Paired {
+            token: "t".into(),
+            device_id: "d".into(),
+            protocol: 3,
+            user: Some("ada".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&paired).unwrap(),
+            json!({"token":"t","deviceId":"d","protocol":3,"user":"ada"})
+        );
+        let back: Paired = serde_json::from_value(serde_json::to_value(&paired).unwrap()).unwrap();
+        assert_eq!(back.user.as_deref(), Some("ada"));
+    }
+
+    #[test]
+    fn signing_in_and_joining_are_camel_case_and_default_what_a_client_may_leave_out() {
+        let login: LoginRequest =
+            serde_json::from_value(json!({"user":"ada","password":"p","deviceName":"laptop"}))
+                .unwrap();
+        assert_eq!((login.user.as_str(), login.device_name.as_str()), ("ada", "laptop"));
+        assert!(!login.desktop);
+
+        let enroll: EnrollRequest =
+            serde_json::from_value(json!({"code":"C","password":"p","deviceName":"phone"}))
+                .unwrap();
+        assert!(!enroll.desktop && enroll.timezone.is_none());
+        let zoned: EnrollRequest = serde_json::from_value(
+            json!({"code":"C","password":"p","deviceName":"phone","timezone":"Asia/Kolkata"}),
+        )
+        .unwrap();
+        assert_eq!(zoned.timezone.as_deref(), Some("Asia/Kolkata"));
+    }
+
+    /// What joining answers is a pairing's answer with the recovery code
+    /// beside it, flat: a client that reads a `Paired` from it still can.
+    #[test]
+    fn enrolled_is_a_paired_with_a_recovery_code_beside_it() {
+        let enrolled = Enrolled {
+            paired: Paired {
+                token: "t".into(),
+                device_id: "d".into(),
+                protocol: 3,
+                user: Some("ada".into()),
+            },
+            recovery_code: "ABCD-EFGH".into(),
+        };
+        let wire = json!({"token":"t","deviceId":"d","protocol":3,"user":"ada",
+                          "recoveryCode":"ABCD-EFGH"});
+        assert_eq!(serde_json::to_value(&enrolled).unwrap(), wire);
+        let as_paired: Paired = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(as_paired.token, "t");
+        let back: Enrolled = serde_json::from_value(wire).unwrap();
+        assert_eq!(back.recovery_code, "ABCD-EFGH");
+    }
+
+    #[test]
+    fn the_multi_user_paths_are_where_the_clients_expect() {
+        assert_eq!(path::LOGIN, "/v1/login");
+        assert_eq!(path::ENROLL, "/v1/enroll");
+        assert_eq!(path::OAUTH_CALLBACK, "/v1/oauth/callback");
+        assert_eq!(path::ADMIN, "/v1/admin");
+    }
+
     #[test]
     fn an_event_is_tagged_by_type_in_camel_case() {
         let wire = json!({"type":"lockState","locked":true});

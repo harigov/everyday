@@ -642,3 +642,24 @@ fn feed_listening_aad_labels_are_pinned() {
         b"karmayoga.rank.v1:story:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
+
+// ---- the `jatayu.*` labels added for several people on one server ------------
+//
+// Spelled out here so that a later change cannot move what a recovery slot or
+// a device's unlock wrap was sealed against: both are stored, and a wrap on a
+// server's disk opens under nothing else.
+
+#[test]
+fn recovery_and_device_unlock_labels_are_pinned() {
+    use jatayu_core::vault;
+    assert_eq!(vault::RECOVERY_LABEL, "jatayu.recovery.v1");
+    assert_eq!(vault::DEVICE_UNLOCK_LABEL, "jatayu.device-unlock.v1");
+    assert_eq!(
+        vault::device_unlock_aad(id::<uuid::Uuid>(), "01234567-0000-0000-0000-000000000001", "dev"),
+        b"jatayu.device-unlock.v1:01234567-89ab-cdef-0123-456789abcdef:\
+          01234567-0000-0000-0000-000000000001:dev"
+            .to_vec()
+    );
+    // The header's slot kind is a word in a file that outlives the build.
+    assert_eq!(vault::SLOT_RECOVERY, "recovery");
+}

@@ -306,6 +306,119 @@ impl Drop for Claim {
     }
 }
 
+/// The one place a server holding several people sends all their backups, and
+/// the folder inside it that is this person's.
+///
+/// The administrator chooses the destination and its credentials once; they
+/// are never in a person's vault. Each person's copies go to `prefix` inside
+/// it -- a folder, or a bucket key prefix -- sealed under that person's own
+/// key, in the format a personal backup has, so `jatayu restore` with their
+/// password brings them back and the administrator, who has neither the
+/// password nor the key, can restore a copy but not read one.
+///
+/// What the person's own settings say is ignored while one is set: where,
+/// how often and how many are the server's, and "this computer's settings"
+/// (the server's own certificate, tokens, devices) is never in a person's
+/// copy. See [`BackupSlot::set_server`].
+#[derive(Debug, Clone)]
+pub struct ServerBackup {
+    /// The server's destination, schedule and number of copies kept.
+    pub settings: BackupSettings,
+    /// This person's folder inside the destination: one path segment, or
+    /// several joined by `/`, with nothing in them that leaves it.
+    pub prefix: String,
+}
+
+impl ServerBackup {
+    /// The destination this person's copies go to: the server's, with the
+    /// person's prefix inside it. `Err`, in words, when the server has no
+    /// destination or the prefix would leave its folder.
+    pub fn destination(&self) -> Result<Destination, String> {
+        let destination = self
+            .settings
+            .destination
+            .as_ref()
+            .ok_or_else(|| "the administrator has not chosen where backups go".to_string())?;
+        under_prefix(destination, &self.prefix)
+    }
+
+    /// The settings this person's backups run on: the server's, aimed at the
+    /// person's own prefix, and never including the server's own settings
+    /// folder. When the server has no usable destination, the same with none
+    /// and switched off, so the person's pane says there is nowhere to go.
+    pub fn effective(&self) -> BackupSettings {
+        let mut settings = self.settings.clone();
+        settings.include_config = false;
+        match self.destination() {
+            Ok(destination) => settings.destination = Some(destination),
+            Err(_) => {
+                settings.destination = None;
+                settings.enabled = false;
+            }
+        }
+        settings
+    }
+}
+
+/// `destination` with `prefix` inside it: a subfolder of a folder, or a key
+/// prefix in a bucket. Refuses a prefix that is empty or could climb out --
+/// `..`, an absolute path, a backslash -- since it names who owns what is
+/// kept there, and two people must never share one.
+pub fn under_prefix(destination: &Destination, prefix: &str) -> Result<Destination, String> {
+    let refused = || format!("{prefix:?} is not a folder name a person's backups can go in");
+    let prefix = prefix.trim_matches('/');
+    if prefix.is_empty() {
+        return Err(refused());
+    }
+    for part in prefix.split('/') {
+        let bad = part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.contains(['\\', '\0'])
+            || part.chars().any(char::is_control);
+        if bad {
+            return Err(refused());
+        }
+    }
+    let joined = |base: &str| {
+        let base = base.trim().trim_matches('/');
+        if base.is_empty() { prefix.to_string() } else { format!("{base}/{prefix}") }
+    };
+    let inside = match destination {
+        Destination::Folder { path } => Destination::Folder {
+            path: std::path::Path::new(path.trim()).join(prefix).display().to_string(),
+        },
+        Destination::S3 { bucket, prefix: base, region, endpoint, profile, credentials } => {
+            Destination::S3 {
+                bucket: bucket.clone(),
+                prefix: joined(base),
+                region: region.clone(),
+                endpoint: endpoint.clone(),
+                profile: profile.clone(),
+                credentials: *credentials,
+            }
+        }
+        Destination::Gcs { bucket, prefix: base, credentials_file } => Destination::Gcs {
+            bucket: bucket.clone(),
+            prefix: joined(base),
+            credentials_file: credentials_file.clone(),
+        },
+    };
+    Ok(inside.normalized())
+}
+
+/// The settings a person's backups run on: the server's, aimed at their
+/// prefix, when `server` is set; their own vault's otherwise.
+pub fn effective_settings(
+    vault: &jatayu_core::Vault,
+    server: Option<&ServerBackup>,
+) -> jatayu_core::Result<BackupSettings> {
+    match server {
+        Some(server) => Ok(server.effective()),
+        None => vault.backup_settings(),
+    }
+}
+
 /// One person's backup: the one they may have going, the scheduler's wake and
 /// whether a failure has been said. One `Service` holds one, in
 /// [`crate::userstate::UserState`]; the command line, which has no `Service`,
@@ -322,9 +435,48 @@ pub struct BackupSlot {
     wake: tokio::sync::Notify,
     /// Whether a failure has been said and not yet taken back.
     said: std::sync::atomic::AtomicBool,
+    /// The server's destination, on a server holding several people. `None`
+    /// on a personal install, where the person's own settings rule.
+    server: std::sync::RwLock<Option<ServerBackup>>,
 }
 
 impl BackupSlot {
+    /// Set (or, with `None`, take away) the server's destination for this
+    /// person, and ring the scheduler: a backup may have just become due.
+    pub fn set_server(&self, server: Option<ServerBackup>) {
+        *self.server.write().unwrap_or_else(|e| e.into_inner()) = server;
+        self.wake.notify_one();
+    }
+
+    /// The server's destination for this person, when there is one.
+    pub fn server(&self) -> Option<ServerBackup> {
+        self.server.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether this person's backups are the server's to arrange: a server
+    /// holding several people, with or without a destination yet. Where they
+    /// go, and the credentials to get there, are then not the person's to
+    /// choose -- a destination of their own would be a way to take a copy of
+    /// what the server cannot read, or to write to a folder it can.
+    pub fn managed(&self) -> bool {
+        jatayu_core::host::is_multi_user() || self.server().is_some()
+    }
+
+    /// The settings this person's backups run on. See [`effective_settings`];
+    /// on a multi-user server that has set no destination, none is chosen.
+    pub fn settings(&self, vault: &jatayu_core::Vault) -> jatayu_core::Result<BackupSettings> {
+        match self.server() {
+            Some(server) => Ok(server.effective()),
+            None if self.managed() => Ok(BackupSettings {
+                enabled: false,
+                destination: None,
+                include_config: false,
+                ..vault.backup_settings()?
+            }),
+            None => vault.backup_settings(),
+        }
+    }
+
     /// Take the slot for a backup, or `None` if one is already running.
     pub fn claim(self: &Arc<Self>, manual: bool) -> Option<Claim> {
         let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
@@ -377,6 +529,16 @@ impl BackupSlot {
     /// keyed by the vault's folder and so is the same for everybody.
     pub fn running_on(&self, vault_root: &std::path::Path) -> bool {
         self.running() || repo::staging_in_use(vault_root)
+    }
+}
+
+impl crate::service::Service {
+    /// Send this person's backups to the server's destination, in their own
+    /// folder inside it, on the server's schedule -- see [`ServerBackup`].
+    /// `None` puts them back on their own settings. Called by the server
+    /// when it opens a person's service; a personal install never does.
+    pub fn set_server_backup(&self, server: Option<ServerBackup>) {
+        self.state.backup.set_server(server);
     }
 }
 
@@ -541,3 +703,75 @@ pub fn host_name() -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+
+    fn folder(path: &str) -> Destination {
+        Destination::Folder { path: path.into() }
+    }
+
+    #[test]
+    fn a_person_goes_in_a_folder_of_their_own() {
+        let inside = under_prefix(&folder("/srv/backups"), "u-123").unwrap();
+        assert_eq!(inside, folder("/srv/backups/u-123"));
+    }
+
+    #[test]
+    fn a_bucket_prefix_is_joined_with_slashes() {
+        let bucket = Destination::Gcs {
+            bucket: "b".into(),
+            prefix: "jatayu/".into(),
+            credentials_file: None,
+        };
+        let Destination::Gcs { prefix, .. } = under_prefix(&bucket, "/u-123/").unwrap() else {
+            panic!("still a bucket");
+        };
+        assert_eq!(prefix, "jatayu/u-123");
+        let bare =
+            Destination::Gcs { bucket: "b".into(), prefix: String::new(), credentials_file: None };
+        let Destination::Gcs { prefix, .. } = under_prefix(&bare, "u-123").unwrap() else {
+            panic!("still a bucket");
+        };
+        assert_eq!(prefix, "u-123");
+    }
+
+    #[test]
+    fn a_prefix_that_could_leave_its_folder_is_refused() {
+        for bad in ["", "/", "..", "a/../b", "a//b", "./a", "a\\b", "a\0b", "a\nb"] {
+            assert!(under_prefix(&folder("/srv"), bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_effective_settings_are_the_servers_aimed_at_the_person() {
+        let server = ServerBackup {
+            settings: BackupSettings {
+                enabled: true,
+                destination: Some(folder("/srv/backups")),
+                every_hours: 12,
+                keep: 3,
+                include_config: true,
+            },
+            prefix: "u-1".into(),
+        };
+        let got = server.effective();
+        assert!(got.enabled);
+        assert_eq!(got.every_hours, 12);
+        assert_eq!(got.keep, 3);
+        assert!(!got.include_config, "the server's own settings are never in a person's copy");
+        assert_eq!(got.destination, Some(folder("/srv/backups/u-1")));
+    }
+
+    #[test]
+    fn a_server_without_a_destination_leaves_nothing_to_back_up_to() {
+        let server = ServerBackup {
+            settings: BackupSettings { enabled: true, ..BackupSettings::default() },
+            prefix: "u-1".into(),
+        };
+        let got = server.effective();
+        assert!(!got.enabled);
+        assert!(got.destination.is_none());
+    }
+}

@@ -499,6 +499,9 @@ impl BackupKeys {
         password: Option<&str>,
         allow_unencrypted: bool,
     ) -> Result<Self> {
+        // A server shared by several people restores no unencrypted vault,
+        // whatever was asked for.
+        crate::vault::refuse_unencrypted_on_server(header)?;
         if !header.is_encrypted() && !allow_unencrypted {
             return Err(Error::Invalid(UNENCRYPTED_BACKUP_REFUSAL.into()));
         }
@@ -507,6 +510,26 @@ impl BackupKeys {
             None => Box::new(crate::crypto::NullCipher),
         };
         Ok(Self::from_cipher(cipher.as_ref(), &vault_identity(header)))
+    }
+
+    /// From a vault header and the person's recovery code, for a restore by
+    /// somebody who has forgotten the password: the data key comes from the
+    /// header's recovery slot instead of the password's.
+    ///
+    /// An unencrypted header is refused -- it has no slot to open, and the
+    /// reasons in [`BackupKeys::from_header`] apply with more force to one
+    /// that arrives claiming to need no key. A header with no recovery slot,
+    /// or a code that does not open it, fails as a wrong password does.
+    pub fn from_header_with_recovery(
+        header: &crate::vault::VaultHeader,
+        code: &str,
+    ) -> Result<Self> {
+        if !header.is_encrypted() {
+            return Err(Error::Invalid(UNENCRYPTED_BACKUP_REFUSAL.into()));
+        }
+        let dek = crate::vault::data_key_from_recovery(header, code)?;
+        let cipher = AeadCipher::new(&dek);
+        Ok(Self::from_cipher(&cipher, &vault_identity(header)))
     }
 
     /// The name a chunk holding `bytes` is stored under.
@@ -767,6 +790,39 @@ mod tests {
         let keys = BackupKeys::from_header(&header, None, true).unwrap();
         let null = BackupKeys::from_cipher(&crate::crypto::NullCipher, &vault_identity(&header));
         assert_eq!(keys.repository_id(), null.repository_id());
+    }
+
+    #[test]
+    fn a_backup_can_be_restored_with_the_recovery_code_instead_of_the_password() {
+        use crate::vault::{Vault, VaultConfig};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::create(
+            dir.path(),
+            VaultConfig {
+                name: "Test".into(),
+                backend: "memory".into(),
+                settings: Default::default(),
+                password: Some("pw".into()),
+                kdf: crate::crypto::KdfParams::insecure_fast(),
+                auto_lock_seconds: 0,
+                forget_key_seconds: 0,
+            },
+            crate::testing::registry(),
+        )
+        .unwrap();
+        let code = v.set_recovery("pw").unwrap();
+        let header: crate::vault::VaultHeader = serde_json::from_slice(
+            &std::fs::read(dir.path().join(crate::vault::HEADER_FILENAME)).unwrap(),
+        )
+        .unwrap();
+        let by_password = BackupKeys::from_header(&header, Some("pw"), false).unwrap();
+        let by_code = BackupKeys::from_header_with_recovery(&header, &code.display()).unwrap();
+        assert_eq!(by_code.repository_id(), by_password.repository_id());
+        let sealed = by_password.seal_manifest("2026-11-14T030000Z", b"{}").unwrap();
+        assert_eq!(by_code.open_manifest("2026-11-14T030000Z", &sealed).unwrap(), b"{}");
+        // Not the password's way in, and not a wrong code.
+        assert!(BackupKeys::from_header_with_recovery(&header, "0".repeat(32).as_str()).is_err());
+        assert!(BackupKeys::from_header_with_recovery(&header, "pw").is_err());
     }
 
     #[test]

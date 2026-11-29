@@ -11,6 +11,10 @@ mod backups;
 mod format;
 mod mcp_pipe;
 mod serve;
+#[cfg(unix)]
+mod serve_multi;
+#[cfg(unix)]
+mod users;
 mod verbs;
 
 use args::Cli;

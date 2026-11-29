@@ -16,7 +16,8 @@
 //! which is the vault's own directory while a test runs -- with `text/` for
 //! these entries and `index/` for the search index beside them. It is named
 //! by the vault's *path*, as the open copies of sealed files are, so it can be
-//! found again without a key.
+//! found again without a key. On a server holding several people it is
+//! `jatayu-docs-user` inside the person's own scratch directory instead.
 //!
 //! # Names that say nothing
 //!
@@ -102,6 +103,14 @@ impl DocCache {
     /// [`DocCache::open`], told whether a former build is running.
     fn open_beside_formers(vault: &Vault, former_running: bool) -> Result<Self> {
         let key = vault.derive_subkey(KEY_LABEL)?;
+        // On a server holding several people the cache lives in the person's
+        // own scratch directory -- memory-backed, wiped at lock, and theirs
+        // alone, so the name needs no hash of a path in it. It is made again
+        // from the files, which is all a cache is. No former build ever made
+        // one there, so there is nothing to adopt or clear.
+        if let Some(layout) = vault.layout() {
+            return Self::at(layout.scratch.join(format!("{ROOT_PREFIX}user")), &key);
+        }
         let root = Self::root_for(vault.path());
         if !former_running {
             if !root.exists()

@@ -565,7 +565,6 @@ fn sweep(svc: &Arc<Service>, vault: &Arc<Vault>) {
 mod tests {
     use super::*;
     use jatayu_core::VaultConfig;
-    use jatayu_core::files::disk::UploadStaging;
     use jatayu_core::files::{FileFilter, FileOrigin, FileQuery, ImportOptions, StatusFilter};
     use tokio::time::Instant;
 
@@ -731,7 +730,7 @@ mod tests {
             let passport = vault.import_bytes(b"passport", "passport.pdf", &sealed()).unwrap();
             let ticket = vault.begin_upload("scan.bin", 3, &sealed()).unwrap();
             vault.upload_chunk(&ticket.upload, 0, b"abc").unwrap();
-            (vault.open_file_copy(passport.id).unwrap(), UploadStaging::for_vault(vault.path()))
+            (vault.open_file_copy(passport.id).unwrap(), vault.upload_staging())
         };
         assert!(copy.exists());
         assert_eq!(std::fs::read_dir(staging.root()).unwrap().count(), 1);

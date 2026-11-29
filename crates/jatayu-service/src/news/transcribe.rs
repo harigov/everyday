@@ -1006,10 +1006,7 @@ impl PlainCopy {
         // The folder a build under a former name decrypted recordings into
         // (`karmayoga-transcripts`) goes whole: what is in it is somebody's
         // recording in the clear, which nothing of today's would ever find.
-        crate::scratch::remove_former(
-            &jatayu_core::files::disk::scratch_base(vault.path()),
-            SCRATCH_NAME,
-        );
+        crate::scratch::remove_former(&scratch_root(vault), SCRATCH_NAME);
         // The extension is what the decoder is told of the format.
         let extension =
             Path::new(&entry.name).extension().and_then(|e| e.to_str()).unwrap_or("audio");
@@ -1030,10 +1027,20 @@ impl Drop for PlainCopy {
 /// What the folder of decrypted recordings is called, in the cache folder.
 const SCRATCH_NAME: &str = "jatayu-transcripts";
 
+/// The folder scratch is made in: the person's own scratch directory on a
+/// server holding several people (memory-backed, wiped at lock), and where it
+/// always was on a personal installation.
+fn scratch_root(vault: &Vault) -> PathBuf {
+    match vault.layout() {
+        Some(layout) => layout.scratch,
+        None => jatayu_core::files::disk::scratch_base(vault.path()),
+    }
+}
+
 /// Where decrypted recordings are put to be listened to: outside the files
 /// folder, which a sync tool may be carrying to every device.
 fn scratch_dir(vault: &Vault) -> PathBuf {
-    jatayu_core::files::disk::scratch_base(vault.path()).join(SCRATCH_NAME)
+    scratch_root(vault).join(SCRATCH_NAME)
 }
 
 /// Remove what a crash left: copies nobody is reading any more. Only those

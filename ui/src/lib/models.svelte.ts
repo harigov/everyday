@@ -36,6 +36,7 @@ import type {
   ModelSettings,
   ModelSettingsView,
   ModelSlot,
+  ModelSources,
   ModelTier,
 } from './types'
 
@@ -64,6 +65,12 @@ class ModelsState {
   imageModels = $state<LocalModelInfo[]>([])
   #imageTimer: ReturnType<typeof setInterval> | null = null
   /**
+   * Whose each slot is on a server with shared models: `server` for a slot
+   * the person has set nothing for. Only read on somebody's vault on such a
+   * server; empty everywhere else, so nothing is labelled.
+   */
+  sources = $state<ModelSources>({ shared: false, slots: [] })
+  /**
    * Why the last read failed, or `null`. Kept rather than swallowed: the pane
    * would otherwise sit on "Loading…" forever, and an account's "I
    * understand" would have no endpoints to agree to without saying why.
@@ -78,6 +85,7 @@ class ModelsState {
 
   reset() {
     this.view = null
+    this.sources = { shared: false, slots: [] }
     this.error = null
     this.local = []
     if (this.#localTimer) clearInterval(this.#localTimer)
@@ -161,6 +169,7 @@ class ModelsState {
   async refresh(): Promise<boolean> {
     try {
       this.view = await api.modelSettings()
+      await this.readSources()
       this.error = null
       return true
     } catch (e) {
@@ -170,8 +179,26 @@ class ModelsState {
     }
   }
 
+  /** Whether the server's own model answers for `slot`: the person has
+   *  chosen nothing there. Their own choice always overrides it. */
+  serverOwns(slot: ModelSlot): boolean {
+    return this.sources.shared && this.sources.slots.includes(slot)
+  }
+
+  /** Read whose each slot is, on a shared server. A failure is "all their
+   *  own": the labels are an aid, and not worth an error banner. */
+  private async readSources() {
+    if (!app.onSharedServer) return
+    try {
+      this.sources = await api.modelSources()
+    } catch {
+      this.sources = { shared: false, slots: [] }
+    }
+  }
+
   async save(settings: ModelSettings) {
     this.view = await api.saveModelSettings(settings)
+    await this.readSources()
   }
 
   async setKey(tier: ModelSlot, key: string) {

@@ -163,13 +163,31 @@ fn runs_a_program(transport: &Transport) -> bool {
     matches!(transport, Transport::Stdio { .. })
 }
 
+/// Why nobody may have a connection run a program on a server holding several
+/// people: the program would run as the server, beside everybody's vaults.
+const PROGRAMS_NOT_ON_A_SERVER: &str = "connections that run a program are not available on a \
+    shared server; use one that connects over the network";
+
+/// Whether the caller may set up, change or start a program: the shell on
+/// this computer, and never on a server holding several people, where there is
+/// no such thing as a computer that is one person's own.
+fn may_run_programs(ctx: &Ctx) -> bool {
+    ctx.is_local() && !jatayu_core::host::is_multi_user()
+}
+
+/// The refusal for a program, worded for the machine it is asked of.
+fn programs_refused() -> CommandError {
+    let why = if jatayu_core::host::is_multi_user() {
+        PROGRAMS_NOT_ON_A_SERVER
+    } else {
+        PROGRAMS_ARE_LOCAL
+    };
+    CommandError::new(codes::FORBIDDEN, why)
+}
+
 /// Refuse what only the desktop itself may do.
 fn require_local(ctx: &Ctx) -> CommandResult<()> {
-    if ctx.is_local() {
-        Ok(())
-    } else {
-        Err(CommandError::new(codes::FORBIDDEN, PROGRAMS_ARE_LOCAL))
-    }
+    if may_run_programs(ctx) { Ok(()) } else { Err(programs_refused()) }
 }
 
 /// A [`HubError`] as the error a command answers with. A sign-in that has
@@ -337,7 +355,7 @@ async fn update_connection(
     let hub = svc.state.hub.clone();
     let id = args.connection.id;
     let writing = Arc::clone(&vault);
-    let local = ctx.is_local();
+    let local = may_run_programs(&ctx);
     blocking(move || {
         // `save_connection` adds what it does not know; an edit of one that
         // has been removed meanwhile is an error, not a resurrection.
@@ -348,7 +366,7 @@ async fn update_connection(
         // anywhere, but not pointed at anything else, and no connection may
         // become one.
         if !local && runs_a_program(&after.transport) && before.transport != after.transport {
-            return Err(CommandError::new(codes::FORBIDDEN, PROGRAMS_ARE_LOCAL));
+            return Err(programs_refused());
         }
         // Pointed somewhere else -- another host, another program -- or
         // signing in another way: the token was given to the old one, and
@@ -408,14 +426,14 @@ async fn set_connection_secrets(
     let hub = svc.state.hub.clone();
     let id = args.id;
     let writing = Arc::clone(&vault);
-    let local = ctx.is_local();
+    let local = may_run_programs(&ctx);
     blocking(move || {
         let connection = writing.connection(id)?;
         // The values a program is started with are part of what it runs: a
         // library to load, a script to run first. They are named by the
         // transport, which a phone cannot change, but the values it could.
         if !local && args.patch.env.is_some() && runs_a_program(&connection.transport) {
-            return Err(CommandError::new(codes::FORBIDDEN, PROGRAMS_ARE_LOCAL));
+            return Err(programs_refused());
         }
         let mut secret = writing.connection_secret(id)?;
         apply_patch(&mut secret, args.patch, &connection);

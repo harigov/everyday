@@ -72,11 +72,32 @@ pub mod upnext_entry;
 mod writing;
 
 pub use backup::BACKUP_STAGING_DIRNAME;
-pub use device_key::DeviceWrap;
+pub use device_key::{DEVICE_UNLOCK_LABEL, DeviceWrap, device_unlock_aad};
 pub use files::UploadState;
-pub use header::VaultHeader;
+pub use header::{KeySlot, SLOT_RECOVERY, VaultHeader};
 pub use listening::{MAX_AUTOFILL, MAX_CRITERIA, MAX_CRITERION_CHARS, QueuePlace};
-pub use recovery::RecoveryCode;
+pub(crate) use recovery::data_key_from_recovery;
+pub use recovery::{RECOVERY_LABEL, RecoveryCode};
+
+/// Refuse a vault that is not encrypted when this process is a server
+/// holding several people's vaults.
+///
+/// On such a server nothing is left to a person's own care that the
+/// administrator could end up reading: an unencrypted vault is sealed under a
+/// key everybody knows, so it is no vault at all there. Making one, opening
+/// one, and restoring one from a backup all come here. A personal
+/// installation -- where an unencrypted vault is a legitimate choice -- is
+/// never refused.
+pub fn refuse_unencrypted_on_server(header: &VaultHeader) -> Result<()> {
+    if crate::host::is_multi_user() && !header.is_encrypted() {
+        return Err(Error::Invalid(
+            "a server shared by several people holds only vaults with a password; this one has \
+             none"
+                .into(),
+        ));
+    }
+    Ok(())
+}
 
 /// Unwrap `header`'s data key with `password`, without a vault: what
 /// [`Vault::unlock`] does first, and all a restore from a backup has to go on
@@ -196,6 +217,10 @@ pub struct VaultStatus {
     pub auto_lock_seconds: u64,
     #[serde(default)]
     pub forget_key_seconds: u64,
+    /// Whether a recovery code is set. Left out of the answer when it is not,
+    /// so a personal installation's answer reads as it always did.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recovery_set: bool,
     pub path: PathBuf,
     /// False when another process holds the vault's write lock, so this copy
     /// reads but cannot save. The interface uses it to say so plainly rather
@@ -211,6 +236,10 @@ pub struct VaultStatus {
 
 fn default_true() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A journal vault. Cheap to share: every method takes `&self`.
@@ -310,6 +339,17 @@ impl Vault {
         if !registry.ids().contains(&cfg.backend.as_str()) {
             return Err(Error::UnknownBackend(cfg.backend.clone()));
         }
+        // Before anything is made: a server shared by several people holds
+        // only vaults with a password, and none that asks for more of the
+        // machine than it allows to unlock.
+        if crate::host::is_multi_user() {
+            if cfg.password.is_none() {
+                return Err(Error::Invalid(
+                    "a server shared by several people holds only vaults with a password".into(),
+                ));
+            }
+            cfg.kdf.validate()?;
+        }
         // Owner-only when this is what makes it: the header in it is an
         // offline guessing target for the password, and on an unencrypted
         // vault everything in it is plain. A folder somebody picked that
@@ -342,6 +382,9 @@ impl Vault {
                         created_at: Timestamp::now(),
                         auto_lock_seconds: cfg.auto_lock_seconds,
                         forget_key_seconds: cfg.forget_key_seconds,
+                        vault_id: Some(uuid::Uuid::new_v4()),
+                        slots: Vec::new(),
+                        extra: Default::default(),
                     },
                     Some(dek),
                 )
@@ -362,6 +405,9 @@ impl Vault {
                     created_at: Timestamp::now(),
                     auto_lock_seconds: cfg.auto_lock_seconds,
                     forget_key_seconds: cfg.forget_key_seconds,
+                    vault_id: Some(uuid::Uuid::new_v4()),
+                    slots: Vec::new(),
+                    extra: Default::default(),
                 },
                 None,
             ),
@@ -452,6 +498,9 @@ impl Vault {
         // Before the vault is claimed or anything is written, and before an
         // unencrypted-looking header activates the store with no key.
         header::refuse_downgrade(root, &header)?;
+        // And before the vault is claimed: a server shared by several people
+        // does not open one with no password on its say-so.
+        refuse_unencrypted_on_server(&header)?;
         if header.format > FORMAT_VERSION {
             return Err(Error::UnsupportedVaultVersion {
                 found: header.format,
@@ -551,6 +600,7 @@ impl Vault {
     pub fn status(&self) -> VaultStatus {
         let header = self.header_read().clone();
         let guard = self.state_read();
+        let recovery_set = header.slots.iter().any(|s| s.kind == header::SLOT_RECOVERY);
         VaultStatus {
             name: header.name,
             backend: header.backend,
@@ -558,6 +608,7 @@ impl Vault {
             encrypted: header.cipher != SUITE_NONE,
             auto_lock_seconds: header.auto_lock_seconds,
             forget_key_seconds: header.forget_key_seconds,
+            recovery_set,
             path: self.root.clone(),
             writable: self.write_lock.is_some(),
             stats: guard.as_ref().and_then(|u| {

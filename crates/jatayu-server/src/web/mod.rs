@@ -19,6 +19,15 @@
 //! kind of either is a new variant and its match arms, and nothing in the
 //! sessions, the routes or the interface has to learn about it.
 //!
+//! # One person or several
+//!
+//! [`Web::start`] serves the vault a desktop or `jatayu serve` holds, as it
+//! always did. [`Web::start_host`] serves a server holding several people's
+//! vaults: the page asks who is signing in, the password is checked against
+//! that person's vault only, and the session it opens is tagged with them,
+//! so that everything behind the gatekeeper reaches their service and nobody
+//! else's, and their vault locking signs out only their browsers.
+//!
 //! # The supervisor
 //!
 //! Started by [`Web::start`], straight away and then once a minute it ends
@@ -38,9 +47,10 @@ pub mod routes;
 pub mod session;
 pub mod tailscale;
 
+use jatayu_core::id::UserId;
 use jatayu_service::Service;
 use jatayu_service::error::{CommandError, CommandResult};
-use jatayu_service::events::{Change, EventSink, MeetingOffer, Notification};
+use jatayu_service::events::{Change, EventSink, MeetingOffer, Notification, Silent};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -53,6 +63,7 @@ pub use cert::Certificate;
 pub use network::{Network, TailnetPeers};
 
 use crate::auth::Registry;
+use crate::host::Host;
 use crate::sse::Broadcaster;
 use cert::{Loaded, Resolver};
 use network::{Gate, Place};
@@ -168,29 +179,58 @@ impl WebStatus {
     }
 }
 
-/// Fans the service's events out to every signed-in browser, and ends every
-/// session when the vault locks.
+/// Fans the service's events out to every signed-in browser, and ends a
+/// person's sessions when their vault locks.
+///
+/// One per person. On a personal server it owns the broadcaster the browsers'
+/// event streams read; on a server holding several people the person's own
+/// broadcaster is fed by the sink their runtime already has, so this one only
+/// does what is its own -- see [`WebSink::closing`] -- and passing events on
+/// as well would tell every page everything twice.
 pub struct WebSink {
-    broadcaster: Arc<Broadcaster>,
+    broadcaster: Option<Arc<Broadcaster>>,
     sessions: Arc<Sessions>,
+    user: UserId,
+}
+
+impl WebSink {
+    /// The sink of a personal server: events into `broadcaster`, and
+    /// `user`'s -- its one person's -- sessions ended on a lock.
+    pub fn new(broadcaster: Arc<Broadcaster>, sessions: Arc<Sessions>, user: UserId) -> Self {
+        Self { broadcaster: Some(broadcaster), sessions, user }
+    }
+
+    /// The sink for one person on a server holding several: it carries no
+    /// events, and ends `user`'s sessions, and only theirs, when their vault
+    /// locks. Put after the sink that tells their broadcaster, so a page whose
+    /// stream is still open hears why it is about to close.
+    pub fn closing(sessions: Arc<Sessions>, user: UserId) -> Self {
+        Self { broadcaster: None, sessions, user }
+    }
 }
 
 impl EventSink for WebSink {
     fn notify(&self, notification: Notification) {
-        self.broadcaster.notify(notification);
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster.notify(notification);
+        }
     }
 
     fn changed(&self, change: Change) {
-        self.broadcaster.changed(change);
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster.changed(change);
+        }
     }
 
     fn lock_state(&self, locked: bool) {
         // Said first, so a page whose stream is still open hears why it is
         // about to close; then every session goes, and their streams with
         // them.
-        self.broadcaster.lock_state(locked);
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster.lock_state(locked);
+        }
         if locked {
-            self.sessions.close_all();
+            self.sessions.close_user(&self.user);
         }
     }
 
@@ -233,7 +273,7 @@ struct Shared {
 /// Web access, switched on. Dropping it switches it off.
 pub struct Web {
     shared: Arc<Shared>,
-    sink: Arc<WebSink>,
+    sink: Arc<dyn EventSink>,
     shutdown: tokio::sync::watch::Sender<bool>,
     supervisor: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -257,22 +297,58 @@ impl Web {
         config: Config,
         vault_name: String,
     ) -> Web {
-        crate::install_crypto_provider();
-        let sessions = Arc::new(Sessions::new());
         let broadcaster = Arc::new(Broadcaster::new());
-        let server = crate::routes::Server::for_web(
-            service,
-            registry.clone(),
-            broadcaster.clone(),
-            vault_name,
-            sessions.clone(),
-        );
+        let host = Host::personal(service, registry, broadcaster.clone(), vault_name);
+        let sessions = Arc::new(Sessions::new());
+        // The one person's: what the browsers' event streams read, and whose
+        // sessions a lock ends.
+        let user = host.sole().map(|rt| rt.id).unwrap_or(crate::host::PERSONAL);
+        let sink: Arc<dyn EventSink> = Arc::new(WebSink::new(broadcaster, sessions.clone(), user));
+        Self::assemble(host, sessions, sink, assets, config)
+    }
+
+    /// Switch it on over a [`Host`] -- a server holding several people's
+    /// vaults, or any host -- rather than one service.
+    ///
+    /// The browsers it signs in are held in one [`Sessions`] of its own, each
+    /// tagged with the person it belongs to. Nothing is told of a person's
+    /// events through [`Web::sink`] here: their runtime's own sink feeds
+    /// their broadcaster, and [`Web::sink_for`] is what ends their sessions
+    /// when their vault locks, to be put in that sink. A tick every minute
+    /// ends a locked person's sessions regardless, should a sink be missing.
+    ///
+    /// `server_name` is the name the host already carries; it is accepted so
+    /// that this reads as [`Web::start`] does.
+    pub fn start_host(host: Arc<Host>, assets: Assets, config: Config, server_name: String) -> Web {
+        let _ = server_name;
+        let multi = host.is_multi();
+        let sessions = Arc::new(if multi { Sessions::for_users() } else { Sessions::new() });
+        // A personal host owes its one person the broadcaster and the lock,
+        // as `start` gives them; a shared one gets them through `sink_for`.
+        let sink: Arc<dyn EventSink> = match host.sole().filter(|_| !multi) {
+            Some(rt) => Arc::new(WebSink::new(rt.broadcaster.clone(), sessions.clone(), rt.id)),
+            None => Arc::new(Silent),
+        };
+        Self::assemble(host, sessions, sink, assets, config)
+    }
+
+    fn assemble(
+        host: Arc<Host>,
+        sessions: Arc<Sessions>,
+        sink: Arc<dyn EventSink>,
+        assets: Assets,
+        config: Config,
+    ) -> Web {
+        crate::install_crypto_provider();
+        let registry = host.registry().clone();
+        let server =
+            crate::routes::Server::for_host(host.clone(), String::new(), Some(sessions.clone()));
         let state = Arc::new(WebState {
             server,
+            host,
             sessions: sessions.clone(),
             gate: Arc::new(Gate::new(config.network.clone())),
             assets,
-            broadcaster: broadcaster.clone(),
             registry,
             config,
             origins: RwLock::new(Vec::new()),
@@ -304,12 +380,7 @@ impl Web {
                 }
             })
         };
-        Web {
-            sink: Arc::new(WebSink { broadcaster, sessions }),
-            shared,
-            shutdown,
-            supervisor: Mutex::new(Some(supervisor)),
-        }
+        Web { sink, shared, shutdown, supervisor: Mutex::new(Some(supervisor)) }
     }
 
     /// Wait for the first look to be over, or for `limit`, whichever comes
@@ -319,9 +390,17 @@ impl Web {
         let _ = tokio::time::timeout(limit, looked.wait_for(|done| *done)).await;
     }
 
-    /// This switch's part of the event fan-out.
+    /// This switch's part of the event fan-out. On a server holding several
+    /// people it has nothing to say: see [`Web::sink_for`].
     pub fn sink(&self) -> Arc<dyn EventSink> {
         self.sink.clone()
+    }
+
+    /// The part of `user`'s event fan-out that signs their browsers out when
+    /// their vault locks -- and nobody else's. For a server holding several
+    /// people, where each person's runtime has its own sink.
+    pub fn sink_for(&self, user: &UserId) -> Arc<dyn EventSink> {
+        Arc::new(WebSink::closing(self.shared.state.sessions.clone(), *user))
     }
 
     pub fn status(&self) -> WebStatus {
@@ -385,6 +464,18 @@ impl Shared {
     async fn tick(&self) {
         let state = &self.state;
         state.sessions.sweep();
+        // A person's vault that locked ends their sessions through their
+        // sink. This is the backstop for a lock that sink did not hear of,
+        // so that a browser is never left signed in to a vault that must
+        // be unlocked again with a password.
+        if state.host.is_multi() {
+            for rt in state.host.runtimes() {
+                let open = rt.service.get().is_some_and(|v| v.is_unlocked());
+                if !open && state.sessions.count_user(&rt.id) > 0 {
+                    state.sessions.close_user(&rt.id);
+                }
+            }
+        }
         let place = match state.gate.place().await {
             Ok(place) => place,
             Err(e) => {

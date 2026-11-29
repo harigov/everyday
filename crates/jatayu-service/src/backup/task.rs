@@ -94,8 +94,10 @@ async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<boo
                     continue;
                 }
                 let due = {
-                    let vault = vault.clone();
-                    tokio::task::spawn_blocking(move || is_due(&vault)).await.unwrap_or(false)
+                    let (vault, slot) = (vault.clone(), slot.clone());
+                    tokio::task::spawn_blocking(move || is_due(&vault, &slot))
+                        .await
+                        .unwrap_or(false)
                 };
                 if due && let Err(why) = start(&svc, &vault, Trigger::Schedule) {
                     tracing::debug!("backup: not started: {why}");
@@ -105,8 +107,8 @@ async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<boo
     }
 }
 
-fn is_due(vault: &Vault) -> bool {
-    let Ok(settings) = vault.backup_settings() else { return false };
+fn is_due(vault: &Vault, slot: &super::BackupSlot) -> bool {
+    let Ok(settings) = slot.settings(vault) else { return false };
     let Some(destination) = &settings.destination else { return false };
     let Ok(status) = vault.backup_status() else { return false };
     let status = status.for_destination(destination);
@@ -131,8 +133,8 @@ async fn run_and_record(svc: Arc<Service>, vault: Arc<Vault>, claim: Claim, trig
     let progress = claim.progress();
     let attempt = Timestamp::now();
     let planned = {
-        let vault = vault.clone();
-        tokio::task::spawn_blocking(move || plan(&vault, trigger))
+        let (vault, slot) = (vault.clone(), svc.state.backup.clone());
+        tokio::task::spawn_blocking(move || plan(&vault, &slot, trigger))
             .await
             .unwrap_or_else(|e| (None, Err(BackupError::Refused(e.to_string()))))
     };
@@ -181,8 +183,11 @@ async fn run_and_record(svc: Arc<Service>, vault: Arc<Vault>, claim: Claim, trig
 /// destination chosen, or a vault this computer cannot back up. `None` when
 /// it can. For "Back up now", so the button answers with the reason rather
 /// than starting something that stops at once.
-pub fn refusal(vault: &Vault) -> Option<String> {
-    match vault.backup_settings() {
+pub fn refusal(vault: &Vault, slot: &super::BackupSlot) -> Option<String> {
+    match slot.settings(vault) {
+        Ok(settings) if settings.destination.is_none() && slot.managed() => {
+            Some(NO_SERVER_DESTINATION.into())
+        }
         Ok(settings) if settings.destination.is_none() => {
             Some("choose where backups go first".into())
         }
@@ -192,6 +197,11 @@ pub fn refusal(vault: &Vault) -> Option<String> {
     }
 }
 
+/// What a person on a shared server is told when the administrator has set no
+/// destination: it is not theirs to choose.
+pub const NO_SERVER_DESTINATION: &str =
+    "backups on this server are set up by its administrator, who has not chosen where they go yet";
+
 const UNSUPPORTED: &str =
     "this vault's database is on a server, which is backed up by whoever runs it";
 
@@ -200,14 +210,17 @@ const UNSUPPORTED: &str =
 /// failure after that can be recorded against it.
 fn plan(
     vault: &Vault,
+    slot: &super::BackupSlot,
     trigger: Trigger,
 ) -> (Option<jatayu_core::backup::Destination>, Result<Plan, BackupError>) {
-    let settings = match vault.backup_settings() {
+    let settings = match slot.settings(vault) {
         Ok(s) => s,
         Err(e) => return (None, Err(e.into())),
     };
     let Some(destination) = settings.destination.clone() else {
-        return (None, Err(BackupError::Refused("choose where backups go first".into())));
+        let why =
+            if slot.managed() { NO_SERVER_DESTINATION } else { "choose where backups go first" };
+        return (None, Err(BackupError::Refused(why.into())));
     };
     let planned = (|| {
         if !vault.supports_backup() {
@@ -215,6 +228,28 @@ fn plan(
         }
         let status = vault.backup_status()?.for_destination(&destination);
         let keys = vault.backup_keys()?;
+        // On a shared server the destination is the administrator's, reached
+        // with the server's own credentials -- the environment or a profile
+        // on that machine. A pasted key would have to sit in this person's
+        // vault, which the server's keys never do.
+        let s3_keys = if slot.managed() {
+            if matches!(
+                &destination,
+                jatayu_core::backup::Destination::S3 {
+                    credentials: jatayu_core::backup::S3Credentials::Stored,
+                    ..
+                }
+            ) {
+                return Err(BackupError::Refused(
+                    "the server's backup destination must use the server's own credentials, \
+                     not a stored access key"
+                        .into(),
+                ));
+            }
+            None
+        } else {
+            vault.backup_s3_keys()?
+        };
         Ok(Plan {
             destination: destination.clone(),
             keep: settings.keep,
@@ -228,12 +263,22 @@ fn plan(
             // pressing the button is looking at the place, and may have
             // emptied it on purpose; see `repo::prepare`.
             expect_existing: trigger == Trigger::Schedule && status.has_used(&destination),
-            s3_keys: vault.backup_s3_keys()?,
-            cache_dir: Some(cache_dir(&keys.repository_id())),
+            s3_keys,
+            cache_dir: Some(cache_dir_for(vault, &keys.repository_id())),
             host: super::host_name(),
         })
     })();
     (Some(destination), planned)
+}
+
+/// [`cache_dir`] for a person's vault: on a server, inside their own folder
+/// ([`jatayu_core::host::UserLayout::backup_cache`]), so one person's
+/// manifests are never beside another's; elsewhere the shared one.
+pub fn cache_dir_for(vault: &Vault, repository: &str) -> std::path::PathBuf {
+    match vault.layout() {
+        Some(layout) => layout.backup_cache.join(repository),
+        None => cache_dir(repository),
+    }
 }
 
 /// Where one repository's manifests are kept between runs: beside the
@@ -310,7 +355,7 @@ fn record(
         Err(e) => {
             let since = status.failing_since.unwrap_or(attempt);
             if trigger == Trigger::Schedule
-                && falling_behind(vault, since)
+                && falling_behind(&svc.state.backup, vault, since)
                 && !svc.state.backup.said.swap(true, Ordering::Relaxed)
             {
                 let last = status
@@ -330,8 +375,8 @@ fn record(
 
 /// Whether failures since `since` have gone on longer than the schedule's
 /// own interval, and at least an hour.
-fn falling_behind(vault: &Vault, since: Timestamp) -> bool {
-    let every = vault.backup_settings().map(|s| s.every_hours).unwrap_or(24);
+fn falling_behind(slot: &super::BackupSlot, vault: &Vault, since: Timestamp) -> bool {
+    let every = slot.settings(vault).map(|s| s.every_hours).unwrap_or(24);
     let span = SignedDuration::from_hours(i64::from(every)).max(SignedDuration::from_hours(1));
     Timestamp::now().duration_since(since) >= span
 }

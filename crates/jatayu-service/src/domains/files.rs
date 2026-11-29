@@ -272,6 +272,11 @@ const MAX_CHUNK: usize = 64 * 1024 * 1024;
 const FOLDER_IS_LOCAL: &str = "the files folder can be chosen only from this computer's own \
     window: a folder named from anywhere else could be any folder this computer can read";
 
+/// Why nobody chooses a folder on a server that keeps each person's files in
+/// their own place: a path named there is a path on the server's disk.
+const FOLDER_IS_THE_SERVERS: &str = "on this server your files are kept in your own space; \
+    you cannot choose a folder for them";
+
 /// The folder Settings offers when nothing has been chosen.
 fn suggested_folder() -> String {
     disk::default_folder().map(|p| p.display().to_string()).unwrap_or_default()
@@ -350,8 +355,13 @@ async fn save_files_settings(
     args: SaveFilesSettings,
 ) -> CommandResult<FilesStatus> {
     let local = ctx.is_local();
+    let kept_by_server = svc.layout().is_some();
     let vault = svc.require()?;
     let status = blocking(move || {
+        // Core refuses too; this is the sentence a person reads.
+        if kept_by_server && vault.files_settings()?.folder != args.settings.folder {
+            return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_THE_SERVERS));
+        }
         if !local && vault.files_settings()?.folder != args.settings.folder {
             return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_LOCAL));
         }
@@ -374,8 +384,12 @@ async fn set_up_files_folder(
     args: SetUpFolder,
 ) -> CommandResult<FilesStatus> {
     let local = ctx.is_local();
+    let kept_by_server = svc.layout().is_some();
     let vault = svc.require()?;
     let status = blocking(move || {
+        if kept_by_server && args.path.is_some() {
+            return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_THE_SERVERS));
+        }
         // From anywhere else, only the first setup, at the default place.
         if !local && (args.path.is_some() || vault.files_settings()?.folder.is_some()) {
             return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_LOCAL));
@@ -892,7 +906,10 @@ async fn restore_file_from_backup(
         })
         .await?
     };
-    let restored = backup::restore::restore_file(&vault, &path).await.map_err(backup_failure)?;
+    let server = svc.state.backup.server();
+    let restored = backup::restore::restore_file_via(&vault, &path, server.as_ref())
+        .await
+        .map_err(backup_failure)?;
     if restored.is_none() {
         return Err(CommandError::new(
             codes::NOT_FOUND,

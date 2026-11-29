@@ -19,6 +19,8 @@
 //! A personal installation never makes one of these: it keeps using
 //! [`crate::data_dir`] and [`crate::config_dir`] exactly as before.
 
+use jatayu_core::error::Result;
+use jatayu_core::fsutil::create_private_dir;
 use jatayu_core::host::UserLayout;
 use jatayu_core::id::UserId;
 use std::path::{Path, PathBuf};
@@ -85,5 +87,32 @@ impl ServerLayout {
             scratch: self.runtime.join("users").join(user.to_string()),
             root,
         }
+    }
+
+    /// Make the server's own directories, owner-only: the root, `server/`,
+    /// `models/` and `users/`. Directories that are already there keep the
+    /// mode somebody gave them.
+    pub fn ensure(&self) -> Result<()> {
+        create_private_dir(&self.root)?;
+        create_private_dir(&self.server_dir())?;
+        create_private_dir(&self.models_dir())?;
+        create_private_dir(&self.root.join("users"))
+    }
+
+    /// Make `user`'s directories, owner-only, scratch included, and give
+    /// back where they are. The scratch directory is under the runtime
+    /// directory, which is memory-backed on a server: nothing decrypted
+    /// reaches the disk the vault is on.
+    pub fn user_dirs(&self, user: &UserId) -> Result<UserLayout> {
+        self.ensure()?;
+        let layout = self.user(user);
+        create_private_dir(&layout.root)?;
+        create_private_dir(&layout.vault)?;
+        create_private_dir(&layout.files)?;
+        create_private_dir(&layout.backup_cache)?;
+        create_private_dir(&self.runtime)?;
+        create_private_dir(&self.runtime.join("users"))?;
+        create_private_dir(&layout.scratch)?;
+        Ok(layout)
     }
 }

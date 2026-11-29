@@ -35,14 +35,7 @@ pub(crate) async fn serve_mcp(
     let mut config = jatayu_server::mcp::Config::load(dir);
 
     if let Some(raw) = listen {
-        config.listen = match raw.parse::<std::net::SocketAddr>() {
-            Ok(address) => address,
-            Err(_) => {
-                let ip: std::net::IpAddr =
-                    raw.parse().map_err(|_| Error::Invalid(format!("{raw} is not an address")))?;
-                std::net::SocketAddr::new(ip, config.listen.port())
-            }
-        };
+        config.listen = mcp_address(raw, config.listen.port())?;
     }
 
     if config.token.is_none() {
@@ -73,6 +66,20 @@ pub(crate) async fn serve_mcp(
     }
 
     jatayu_server::mcp::start(service, registry, &config).await.map_err(command_error)
+}
+
+/// What `--mcp-listen` names: `ADDR:PORT`, or `ADDR` alone, which keeps
+/// `default_port` -- the one `mcp.json` holds. Shared with the server that
+/// holds several people's vaults, which resolves the flag the same way.
+pub(crate) fn mcp_address(raw: &str, default_port: u16) -> Result<std::net::SocketAddr> {
+    match raw.parse::<std::net::SocketAddr>() {
+        Ok(address) => Ok(address),
+        Err(_) => {
+            let ip: std::net::IpAddr =
+                raw.parse().map_err(|_| Error::Invalid(format!("{raw} is not an address")))?;
+            Ok(std::net::SocketAddr::new(ip, default_port))
+        }
+    }
 }
 
 /// This is the whole of `jatayu mcp`: it opens no vault, and it does not
@@ -394,6 +401,13 @@ pub(crate) fn command_error(e: jatayu_service::error::CommandError) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_mcp_address_may_leave_its_port_out() {
+        assert_eq!(mcp_address("127.0.0.1:9000", 7).unwrap().port(), 9000);
+        assert_eq!(mcp_address("127.0.0.1", 7).unwrap().port(), 7);
+        assert!(mcp_address("not an address", 7).is_err());
+    }
     use jatayu_core::{Journal, VaultConfig};
 
     /// `--mcp-listen` must reach the listener, including on the path that

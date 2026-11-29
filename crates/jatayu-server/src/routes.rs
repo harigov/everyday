@@ -30,7 +30,7 @@
 //! nothing else, because the collectors that call them are not built from
 //! this workspace. See `crate::screentime`.
 
-use axum::extract::{ConnectInfo, Path, Query, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
@@ -48,8 +48,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::auth::{Leniency, Registry, bearer};
+use crate::host::{Authed, Host, UserRuntime};
 use crate::sse::Broadcaster;
-use crate::wire::{Hello, PairRequest, Paired, headers as wire_headers, path};
+use crate::wire::{
+    EnrollRequest, Hello, LoginRequest, PairRequest, Paired, headers as wire_headers, path,
+};
 
 /// Largest JSON body a command may arrive in.
 ///
@@ -66,7 +69,9 @@ const MAX_JSON_BYTES: usize = 32 * 1024 * 1024;
 /// make the server hold that much per request without ever showing a token.
 /// Those three now take the raw body and read it themselves once the caller
 /// is known (see [`read_body`]). The one body still read beforehand is a
-/// pairing request: a code, a device name and a scope list.
+/// pairing request: a code, a device name and a scope list -- and, on a
+/// server holding several people, a sign-in or a joining, which are no
+/// larger.
 const UNAUTHENTICATED_BODY_BYTES: usize = 64 * 1024;
 
 /// How many requests one device may have in flight.
@@ -76,22 +81,24 @@ const UNAUTHENTICATED_BODY_BYTES: usize = 64 * 1024;
 /// a window ever needs and less than a runaway loop wants.
 const MAX_IN_FLIGHT: usize = 8;
 
+/// The listener's own cap on requests in flight, across everybody. One
+/// person's cap under it ([`UserRuntime::in_flight`]) is this much on a
+/// personal server, so that it admits exactly what it always did.
+pub(crate) const GLOBAL_IN_FLIGHT: usize = MAX_IN_FLIGHT * 4;
+
 pub struct Server {
-    pub service: Arc<Service>,
+    /// Whose vaults this answers for: one person's on a personal server, a
+    /// directory of them on a shared one. Every handler reaches a vault only
+    /// through the runtime a request authenticated as.
+    pub host: Arc<Host>,
+    /// The host's device list, kept here too so that what has always minted
+    /// a pairing code through `server.registry` still does.
     pub registry: Arc<Registry>,
-    pub broadcaster: Arc<Broadcaster>,
     /// What this vault is called, for the pairing screen.
     pub name: String,
     /// The certificate a client should pin. Empty when TLS is terminated
     /// somewhere else.
     pub fingerprint: String,
-    /// May a client unlock the vault over the wire?
-    ///
-    /// An atomic rather than a field, so changing it does not mean restarting
-    /// the server. Restarting to flip one boolean meant rebinding the port,
-    /// which meant racing the old listener's shutdown -- and losing that race
-    /// left sharing switched off with an "address already in use" behind it.
-    allow_remote_unlock: std::sync::atomic::AtomicBool,
     in_flight: Arc<tokio::sync::Semaphore>,
     /// The browsers signed in, for a server answering `Transport::Web`.
     /// `None` everywhere else, where nothing could be signed in.
@@ -111,17 +118,11 @@ impl Server {
         fingerprint: String,
         allow_remote_unlock: bool,
     ) -> Arc<Self> {
-        Arc::new(Self {
-            service,
-            registry,
-            broadcaster,
-            name,
-            fingerprint,
-            allow_remote_unlock: std::sync::atomic::AtomicBool::new(allow_remote_unlock),
-            in_flight: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT * 4)),
-            sessions: None,
-            closing: tokio::sync::watch::channel(false).0,
-        })
+        let host = Host::personal(service, registry, broadcaster, name);
+        if let Some(rt) = host.sole() {
+            rt.set_allow_remote_unlock(allow_remote_unlock);
+        }
+        Self::for_host(host, fingerprint, None)
     }
 
     /// The server behind web access: the same routes, answering signed-in
@@ -135,25 +136,62 @@ impl Server {
         name: String,
         sessions: Arc<crate::web::session::Sessions>,
     ) -> Arc<Self> {
+        let host = Host::personal(service, registry, broadcaster, name);
+        Self::for_host(host, String::new(), Some(sessions))
+    }
+
+    /// A server answering for `host`, which may hold several people. With
+    /// `sessions` it answers browsers, tagged by person, as
+    /// [`Server::for_web`] does. A personal host keeps what it always had:
+    /// [`Server::new`] and [`Server::for_web`] are this over
+    /// [`Host::personal`].
+    pub fn for_host(
+        host: Arc<Host>,
+        fingerprint: String,
+        sessions: Option<Arc<crate::web::session::Sessions>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            service,
-            registry,
-            broadcaster,
-            name,
-            fingerprint: String::new(),
-            allow_remote_unlock: std::sync::atomic::AtomicBool::new(false),
-            in_flight: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT * 4)),
-            sessions: Some(sessions),
+            registry: host.registry(),
+            name: host.name.clone(),
+            host,
+            fingerprint,
+            in_flight: Arc::new(tokio::sync::Semaphore::new(GLOBAL_IN_FLIGHT)),
+            sessions,
             closing: tokio::sync::watch::channel(false).0,
         })
     }
 
-    pub fn allow_remote_unlock(&self) -> bool {
-        self.allow_remote_unlock.load(std::sync::atomic::Ordering::Relaxed)
+    /// The service of a personal server's one person. For callers that only
+    /// ever have one -- sharing's status, the tests -- and never a shared
+    /// server, which has no such thing: every request there reaches its own
+    /// person's through [`Authed`].
+    ///
+    /// # Panics
+    ///
+    /// On a shared host.
+    pub fn service(&self) -> Arc<Service> {
+        self.host
+            .sole()
+            .expect("a server holding several people's vaults has no one service")
+            .service
+            .clone()
     }
 
+    /// May a client unlock the vault over the wire? A personal server's own
+    /// setting; always on for a shared one, where nobody sits at the machine.
+    pub fn allow_remote_unlock(&self) -> bool {
+        self.host.is_multi() || self.host.sole().is_some_and(|rt| rt.allow_remote_unlock())
+    }
+
+    /// Change it, without restarting the server: restarting to flip one
+    /// boolean meant rebinding the port, which meant racing the old
+    /// listener's shutdown -- and losing that race left sharing switched off
+    /// with an "address already in use" behind it. A shared server ignores
+    /// it.
     pub fn set_allow_remote_unlock(&self, allow: bool) {
-        self.allow_remote_unlock.store(allow, std::sync::atomic::Ordering::Relaxed);
+        if let Some(rt) = self.host.sole() {
+            rt.set_allow_remote_unlock(allow);
+        }
     }
 }
 
@@ -190,6 +228,23 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
             // with the shell's loopback listener -- see `crate::screentime`.
             .route(path::SCREENTIME_HELLO, get(crate::screentime::shared_hello))
             .route(path::SCREENTIME_HEARTBEATS, post(crate::screentime::shared_heartbeats));
+        // Only a server holding several people has a way in by name, a way
+        // to join, and a callback for the providers that send somebody back:
+        // on a personal one none of them is a route at all, so it answers
+        // what it always did. Their bodies are held to the same limit as a
+        // pairing's, for the same reason.
+        if server.host.is_multi() {
+            router = router
+                .route(
+                    path::LOGIN,
+                    post(login).layer(DefaultBodyLimit::max(UNAUTHENTICATED_BODY_BYTES)),
+                )
+                .route(
+                    path::ENROLL,
+                    post(enroll).layer(DefaultBodyLimit::max(UNAUTHENTICATED_BODY_BYTES)),
+                )
+                .route(path::OAUTH_CALLBACK, get(oauth_callback));
+        }
     }
     router
         // The phone's Health Auto Export pushes, on every transport -- web
@@ -484,7 +539,13 @@ pub(crate) fn status_for(code: &str) -> StatusCode {
         | codes::CONFIRM_REQUIRED
         | codes::NOT_AN_IMAGE
         | codes::NO_LOCATION
-        | codes::INVALID_GRANT => StatusCode::UNPROCESSABLE_ENTITY,
+        | codes::INVALID_GRANT
+        // `no_device_key` and `bad_device_key` are a device's own unlock
+        // key not being there or not being right: understood, and the
+        // known step -- enter the password -- fixes it. Not a 401, which a
+        // client reads as its token being refused and signs out on.
+        | codes::NO_DEVICE_KEY
+        | codes::BAD_DEVICE_KEY => StatusCode::UNPROCESSABLE_ENTITY,
         // Another copy of this process holds the write claim. Distinct
         // from `conflict`'s optimistic-concurrency meaning -- nothing
         // about the record changed, the vault itself is spoken for --
@@ -525,17 +586,51 @@ type Answer<T> = Result<T, Failure>;
 
 // ---- the handshake -------------------------------------------------------
 
+/// Where a request came from, when the listener knows: the address of the
+/// peer of a TLS connection, which is what throttles are keyed by. `None`
+/// over the socket, in a test that calls the router directly, and for
+/// anything else that never had one.
+struct Source(Option<std::net::IpAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for Source {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Source(parts.extensions.get::<ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip())))
+    }
+}
+
 /// What a client asks before it trusts anything.
 ///
 /// Unauthenticated on purpose: it is the call that finds out whether the two
 /// builds can talk at all, and refusing it without a token would mean a version
 /// mismatch presenting as an authentication failure.
+///
+/// A server holding several people says nothing about anybody's vault here --
+/// nobody has proved who they are -- so it is always `locked`, never open to
+/// pairing, and says it is `multi_user`: a client signs in by name instead.
 async fn hello(State((server, _)): Ctxt) -> Json<Hello> {
+    if server.host.is_multi() {
+        return Json(Hello {
+            name: server.name.clone(),
+            protocol: PROTOCOL,
+            fingerprint: server.fingerprint.clone(),
+            locked: true,
+            pairing: false,
+            multi_user: true,
+        });
+    }
     Json(Hello {
         name: server.name.clone(),
         protocol: PROTOCOL,
         fingerprint: server.fingerprint.clone(),
-        locked: !server.service.get().is_some_and(|v| v.is_unlocked()),
+        locked: !server
+            .host
+            .sole()
+            .is_some_and(|rt| rt.service.get().is_some_and(|v| v.is_unlocked())),
         pairing: server.registry.pairing_open(),
         multi_user: false,
     })
@@ -543,6 +638,7 @@ async fn hello(State((server, _)): Ctxt) -> Json<Hello> {
 
 async fn pair(
     State((server, transport)): Ctxt,
+    Source(source): Source,
     headers: HeaderMap,
     Json(body): Json<PairRequest>,
 ) -> Answer<Json<Paired>> {
@@ -553,8 +649,114 @@ async fn pair(
     if transport == Transport::Socket {
         return Err(CommandError::new("forbidden", "pair over the network, not the socket").into());
     }
+    if server.host.is_multi() {
+        // A code is somebody's -- minted for one person, so the device it
+        // buys is theirs -- and throttled by where it was sent from, so one
+        // address guessing cannot lock everybody else out of pairing.
+        let (token, device_id, owner) =
+            server.registry.pair_user(&body.code, &body.device_name, body.scopes, source)?;
+        // A code that belonged to nobody would have bought a device that
+        // reaches nothing. Not left on the list.
+        let Some(user) = owner else {
+            let _ = server.registry.revoke(&device_id);
+            return Err(CommandError::new("bad_code", "that pairing code is not valid").into());
+        };
+        let handle = server.host.backend().and_then(|b| b.by_id(&user)).map(|e| e.handle);
+        return Ok(Json(Paired { token, device_id, protocol: PROTOCOL, user: handle }));
+    }
     let (token, device_id) = server.registry.pair(&body.code, &body.device_name, body.scopes)?;
     Ok(Json(Paired { token, device_id, protocol: PROTOCOL, user: None }))
+}
+
+/// `POST /v1/login`: sign in by name and password. See [`Host::login`], which
+/// is where the care is.
+async fn login(
+    State((server, transport)): Ctxt,
+    Source(source): Source,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> Answer<Json<Paired>> {
+    check_protocol(&headers)?;
+    refuse_the_socket(transport)?;
+    Ok(Json(server.host.login(body, source).await?))
+}
+
+/// `POST /v1/enroll`: join with an invitation. See [`Host::enroll`].
+async fn enroll(
+    State((server, transport)): Ctxt,
+    Source(source): Source,
+    headers: HeaderMap,
+    Json(body): Json<EnrollRequest>,
+) -> Answer<Json<crate::wire::Enrolled>> {
+    check_protocol(&headers)?;
+    refuse_the_socket(transport)?;
+    Ok(Json(server.host.enroll(body, source).await?))
+}
+
+/// Signing in and joining are things a client does to a server it reached
+/// over the network; a process on the local socket has no use for either.
+fn refuse_the_socket(transport: Transport) -> Result<(), Failure> {
+    if transport == Transport::Socket {
+        return Err(
+            CommandError::new("forbidden", "sign in over the network, not the socket").into()
+        );
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct OauthCallback {
+    state: Option<String>,
+    code: Option<String>,
+}
+
+/// `GET /v1/oauth/callback`: a mail provider sent somebody back here after
+/// they signed in to it from another device. The `state` names the sign-in
+/// that began it, which is one person's service; it is asked, each in turn,
+/// and the one that began it finishes.
+///
+/// Authenticated by nothing but the `state`, which is an unguessable value
+/// only the provider and the person's own client were given -- and answered
+/// with a page that says only whether it was taken. Nothing the query
+/// carried is echoed, so the page can be neither made to say something nor
+/// to give a `code` away to whatever it is embedded in.
+async fn oauth_callback(State((server, _)): Ctxt, Query(q): Query<OauthCallback>) -> Response {
+    let taken = match (q.state.as_deref(), q.code.as_deref()) {
+        (Some(state), Some(code)) if state.len() <= 2048 && code.len() <= 4096 => {
+            server.host.deliver_oauth(state, code)
+        }
+        _ => false,
+    };
+    let (status, heading, line) = if taken {
+        (StatusCode::OK, "You can go back to Jatayu", "That account is connected.")
+    } else {
+        (
+            StatusCode::BAD_REQUEST,
+            "That sign-in did not finish",
+            "This link is not one this server is waiting for. Start the sign-in again from Jatayu.",
+        )
+    };
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Jatayu</title></head>\
+         <body style=\"font-family: system-ui, sans-serif; max-width: 28rem; margin: 4rem auto; \
+         padding: 0 1rem; line-height: 1.5\"><h1>{heading}</h1><p>{line}</p></body></html>"
+    );
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff")
+        // The `code` is in this page's address: nothing it loads, and nobody
+        // it links to, is told so.
+        .header("referrer-policy", "no-referrer")
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        )
+        .body(axum::body::Body::from(page))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 // ---- commands ------------------------------------------------------------
@@ -566,7 +768,7 @@ async fn call(
     body: axum::body::Body,
 ) -> Answer<Response> {
     check_protocol(&headers)?;
-    let mut ctx = authenticate(&server, transport, &headers)?;
+    let Authed { mut ctx, rt, user } = authenticate(&server, transport, &headers).await?;
     ctx.request_id = request_id(&headers);
     let body = read_body(body, MAX_JSON_BYTES).await?;
 
@@ -576,6 +778,21 @@ async fn call(
         serde_json::from_slice(&body)
             .map_err(|e| CommandError::new("invalid", format!("{name}: {e}")))?
     };
+
+    // A device unlocking the person's vault after the server restarted, from
+    // a key of its own: the server's half of it lives beside the device's
+    // row in the registry, which no service reaches, so it is answered here.
+    // Only on a shared server -- a personal one has the keychain, and answers
+    // these as it always did, which is not at all.
+    if server.host.is_multi()
+        && matches!(
+            name.as_str(),
+            "enable_device_unlock" | "unlock_device" | "disable_device_unlock"
+        )
+    {
+        let answer = device_unlock(&server, &rt, user, ctx, &name, args).await?;
+        return Ok(Json(answer).into_response());
+    }
 
     // Deriving a key is the one thing whose *cost* is the attack. Each
     // attempt burns 64 MiB of Argon2 by design, so they run one at a time and
@@ -601,8 +818,10 @@ async fn call(
         // replaces the password on a right guess besides. With the vault open
         // there is no such answer to buy: the caller is already holding a
         // token that reads it.
-        let sealed = server.service.get().is_none_or(|v| !v.is_unlocked());
-        if !server.allow_remote_unlock()
+        let sealed = rt.service.get().is_none_or(|v| !v.is_unlocked());
+        // On a shared server there is nobody at the machine: the network is
+        // the only way in, so the policy is not asked.
+        if !(server.host.is_multi() || rt.allow_remote_unlock())
             && transport == Transport::Network
             && (name == "unlock" || sealed)
         {
@@ -614,15 +833,12 @@ async fn call(
         }
         let gate = server.registry.unlock_gate(&ctx.caller).await?;
         let caller = ctx.caller.clone();
-        let outcome = server.service.call(ctx, &name, args).await;
+        let outcome = rt.service.call(ctx, &name, args).await;
         // `change_password` can fail before it has guessed at anything -- a
         // new password too short to accept, a vault opened read-only -- and
         // somebody who mistyped the *new* password has not guessed at the old
         // one. Only a verdict on `current` counts for or against them.
-        let not_a_guess = name == "change_password"
-            && outcome
-                .as_ref()
-                .is_err_and(|e| e.code != jatayu_service::error::codes::BAD_PASSWORD);
+        let not_a_guess = outcome.as_ref().is_err_and(|e| !is_a_guess(&name, &e.code));
         if !not_a_guess {
             gate.record(outcome.is_ok());
         }
@@ -636,9 +852,130 @@ async fn call(
         return Ok(Json(outcome?).into_response());
     }
 
+    // This person's own cap first, so that one person's runaway client is
+    // paid for by them and not by whoever is next in the listener's queue.
+    let _own = rt.in_flight().acquire_owned().await.ok();
     let _permit = server.in_flight.clone().acquire_owned().await.ok();
-    let value = server.service.call(ctx, &name, args).await?;
+    let value = rt.service.call(ctx, &name, args).await?;
     Ok(Json(value).into_response())
+}
+
+/// `enable_device_unlock`, `unlock_device` and `disable_device_unlock`: the
+/// server's half of letting a person's own device open their vault after the
+/// server restarted, without the server ever holding anything that opens it
+/// alone. See `jatayu_core::vault::device_key` for the wrap itself.
+///
+/// What is kept here is the wrap beside the device's row in the registry --
+/// the vault's key under a key only the device has -- and goes when the row
+/// goes. Only a device signed in as this person may ask, and never an MCP
+/// token or a browser; each one that takes a secret goes through the same
+/// unlock gate a password does, and a wrong device key is counted as a wrong
+/// guess exactly as a wrong password is.
+async fn device_unlock(
+    server: &Arc<Server>,
+    rt: &Arc<UserRuntime>,
+    user: Option<jatayu_core::id::UserId>,
+    ctx: Ctx,
+    name: &str,
+    args: Value,
+) -> Result<Value, CommandError> {
+    use jatayu_service::domains::vault as vault_domain;
+    use jatayu_service::error::codes;
+
+    let device = match &ctx.caller {
+        Caller::Device(id) | Caller::Desktop(id)
+            if !jatayu_core::agent::tools::is_mcp_device_id(id) =>
+        {
+            id.clone()
+        }
+        _ => {
+            return Err(CommandError::new(
+                codes::FORBIDDEN,
+                "only a device you signed in on may keep a key to your vault",
+            ));
+        }
+    };
+    ctx.require(Scope::All)?;
+    // `""` on a personal server; the person's id on a shared one. It is in
+    // the wrap's authenticated data, so a wrap cannot be moved to another
+    // person's row.
+    let user = user.map(|u| u.to_string()).unwrap_or_default();
+    let invalid = |e: serde_json::Error| CommandError::new(codes::INVALID, format!("{name}: {e}"));
+
+    match name {
+        "enable_device_unlock" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Enable {
+                password: String,
+                device_key: String,
+            }
+            let Enable { password, device_key } = serde_json::from_value(args).map_err(invalid)?;
+            let vault = rt.service.require_unlocked()?;
+            if !vault.is_encrypted() {
+                return Err(CommandError::new(
+                    codes::INVALID,
+                    "this vault has no password, so there is nothing for a device to unlock",
+                ));
+            }
+            let gate = server.registry.unlock_gate(&ctx.caller).await?;
+            let outcome =
+                vault_domain::wrap_device_key(&rt.service, password, device_key, user, device)
+                    .await;
+            match &outcome {
+                Ok(_) => gate.record(true),
+                Err(e) if e.code == codes::BAD_PASSWORD => gate.record(false),
+                // Not a guess at the password: a key that is the wrong shape.
+                Err(_) => {}
+            }
+            drop(gate);
+            let wrap = outcome?;
+            let device = ctx.caller.device_id().unwrap_or_default();
+            if !server.registry.set_unlock(device, wrap)? {
+                return Err(CommandError::new("unauthorized", "this device is not paired"));
+            }
+            // The right password, just typed on this device: the proof a
+            // later change of who is trusted asks for.
+            server.registry.record_proof(&ctx.caller);
+            Ok(Value::Null)
+        }
+        "unlock_device" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Key {
+                device_key: String,
+            }
+            let Key { device_key } = serde_json::from_value(args).map_err(invalid)?;
+            // Already open -- another device unlocked it first -- is the
+            // answer the caller wanted, and costs nothing.
+            if rt.service.get().is_some_and(|v| v.is_unlocked()) {
+                return rt.service.call(ctx, "status", Value::Null).await;
+            }
+            let wrap = server.registry.unlock_of(&device).ok_or_else(|| {
+                CommandError::new(
+                    codes::NO_DEVICE_KEY,
+                    "this device has not been set up to unlock your vault; enter your password",
+                )
+            })?;
+            let gate = server.registry.unlock_gate(&ctx.caller).await?;
+            let outcome =
+                vault_domain::unlock_with_device_wrap(&rt.service, wrap, device_key, user, device)
+                    .await;
+            match &outcome {
+                Ok(_) => gate.record(true),
+                // A wrong key is a guess like a wrong password, and counts.
+                Err(e) if e.code == codes::BAD_DEVICE_KEY => gate.record(false),
+                Err(_) => {}
+            }
+            drop(gate);
+            serde_json::to_value(outcome?)
+                .map_err(|e| CommandError::new(codes::INTERNAL, e.to_string()))
+        }
+        _ => {
+            server.registry.clear_unlock(&device)?;
+            Ok(Value::Null)
+        }
+    }
 }
 
 /// The commands that derive a key from a password the caller sent, and so go
@@ -651,8 +988,44 @@ async fn call(
 /// from `current` to unwrap the vault's own, whether or not the vault is open,
 /// which made it an ungated way to ask "is this the password?" that also
 /// replaced the password on a right answer.
+///
+/// The recovery commands are the same thing under another name:
+/// `reset_password_with_recovery` derives from a code a caller sent and
+/// replaces the password on a right one -- while the vault is sealed, which
+/// is what makes it a way around the unlock policy if it were left off --
+/// and `set_recovery_code` and `clear_recovery_code` each check the password
+/// with a derivation of their own.
 fn derives_a_key(name: &str) -> bool {
-    matches!(name, "unlock" | "verify_password" | "change_password")
+    matches!(
+        name,
+        "unlock"
+            | "verify_password"
+            | "change_password"
+            | "set_recovery_code"
+            | "clear_recovery_code"
+            | "reset_password_with_recovery"
+    )
+}
+
+/// Does a failure with `code` from `name` count as a wrong guess at what it
+/// derived a key from?
+///
+/// Every failure does -- except those that failed before guessing at anything:
+/// a new password too short to accept, a vault opened read-only. Only a
+/// verdict on the secret itself counts for or against somebody, which for
+/// the commands that take a second argument besides it is `bad_password`.
+/// A recovery code that is the wrong shape is `invalid` and is not a guess;
+/// whatever else a wrong code answers with is, so that no spelling of "wrong"
+/// escapes the count.
+fn is_a_guess(name: &str, code: &str) -> bool {
+    use jatayu_service::error::codes;
+    match name {
+        "change_password" | "set_recovery_code" | "clear_recovery_code" => {
+            code == codes::BAD_PASSWORD
+        }
+        "reset_password_with_recovery" => code != codes::INVALID,
+        _ => true,
+    }
 }
 
 /// Read a request's body, refusing it once it passes `limit`.
@@ -710,15 +1083,15 @@ async fn voice(
     upgrade: axum::extract::ws::WebSocketUpgrade,
 ) -> Answer<Response> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     ctx.require(Scope::Agent)?;
-    let service = server.service.clone();
+    let service = rt.service.clone();
     // A paired desktop is as much a device as a phone is: revoking either
     // ends its session.
     let device = ctx.caller.device_id().map(str::to_string);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, device));
+        let frames = crate::voice::until(frames, disallowed(server, device, rt));
         crate::voice::serve(service, ctx, frames, out).await;
     }))
 }
@@ -732,13 +1105,13 @@ async fn dictation(
     upgrade: axum::extract::ws::WebSocketUpgrade,
 ) -> Answer<Response> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     ctx.require(Scope::Agent)?;
-    let service = server.service.clone();
+    let service = rt.service.clone();
     let device = ctx.caller.device_id().map(str::to_string);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, device));
+        let frames = crate::voice::until(frames, disallowed(server, device, rt));
         crate::dictation::serve(service, ctx, frames, out).await;
     }))
 }
@@ -752,12 +1125,12 @@ async fn listen(
     upgrade: axum::extract::ws::WebSocketUpgrade,
 ) -> Answer<Response> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
-    let service = server.service.clone();
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
+    let service = rt.service.clone();
     let device = ctx.caller.device_id().map(str::to_string);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, device));
+        let frames = crate::voice::until(frames, disallowed(server, device, rt));
         crate::listen::serve(service, ctx, frames, out).await;
     }))
 }
@@ -774,7 +1147,7 @@ async fn desk_socket(
     upgrade: axum::extract::ws::WebSocketUpgrade,
 ) -> Answer<Response> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     let Caller::Desktop(id) = ctx.caller.clone() else {
         return Err(CommandError::new(
             jatayu_service::error::codes::FORBIDDEN,
@@ -782,24 +1155,29 @@ async fn desk_socket(
         )
         .into());
     };
-    let service = server.service.clone();
+    let service = rt.service.clone();
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, Some(id.clone())));
+        let frames = crate::voice::until(frames, disallowed(server, Some(id.clone()), rt));
         crate::desk::serve(service, id, frames, out).await;
     }))
 }
 
-/// Finishes when a voice session stops being allowed: its device revoked, or
-/// sharing switched off. The token was looked at once, before the upgrade,
+/// Finishes when a voice session stops being allowed: its device revoked,
+/// sharing switched off, or -- on a shared server -- its person switched off
+/// or removed (`rt.stop`). The token was looked at once, before the upgrade,
 /// and a session lasts as long as somebody keeps talking -- so the device is
 /// looked for again every few seconds.
-async fn disallowed(server: Arc<Server>, device: Option<String>) {
+async fn disallowed(server: Arc<Server>, device: Option<String>, rt: Arc<UserRuntime>) {
     let mut closing = server.closing.subscribe();
+    // Subscribed to while `rt` is held, so the sender outlives the wait: a
+    // sender that went away would end the session as if it had been stopped.
+    let mut stopped = rt.stop.subscribe();
     let mut every = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tokio::select! {
             _ = closing.wait_for(|closing| *closing) => return,
+            _ = stopped.wait_for(|stopped| *stopped) => return,
             _ = every.tick() => {
                 if let Some(id) = &device
                     && !server.registry.holds(id)
@@ -828,7 +1206,7 @@ async fn stream(
     body: axum::body::Body,
 ) -> Answer<Response> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     if name != "send_message" {
         return Err(CommandError::new(
             "unknown_command",
@@ -851,7 +1229,7 @@ async fn stream(
     // That is the right way round -- the vault's work should never be dropped
     // to keep a stream tidy.
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
-    let service = server.service.clone();
+    let service = rt.service.clone();
     tokio::spawn(async move {
         let sender = tx.clone();
         let sink: jatayu_service::agent::Sink = Arc::new(move |event| {
@@ -887,9 +1265,9 @@ async fn put_blob(
     body: axum::body::Body,
 ) -> Answer<Json<String>> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     let bytes = read_body(body, Service::MAX_ATTACHMENT_BYTES).await?;
-    Ok(Json(server.service.put_blob(&ctx, bytes).await?))
+    Ok(Json(rt.service.put_blob(&ctx, bytes).await?))
 }
 
 #[derive(Deserialize)]
@@ -951,7 +1329,7 @@ async fn get_blob(
     headers: HeaderMap,
     Query(q): Query<BlobQuery>,
 ) -> Answer<Response> {
-    let ctx = authenticate_media(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate_media(&server, transport, &headers).await?;
     // A write-only token -- a collector's heartbeats, a phone's health push
     // -- reads nothing, and the blob store holds every sealed file and what
     // a connector sent for a clinical document as well as pictures. It is
@@ -962,8 +1340,8 @@ async fn get_blob(
     // A smaller copy is answered whole, whatever range was asked for: it is
     // not the blob, and a range of the blob would not be a range of it.
     if let Some(width) = q.w.as_deref().and_then(jatayu_service::mail::view::width_tier) {
-        let vault = server.service.require()?;
-        if let Some(bytes) = server.service.scaled_blob(&vault, id, width).await {
+        let vault = rt.service.require()?;
+        if let Some(bytes) = rt.service.scaled_blob(&vault, id, width).await {
             return Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, jatayu_core::media::sniff_mime(&bytes))
@@ -978,10 +1356,10 @@ async fn get_blob(
         }
     }
 
-    let total = server.service.blob_len(id)?;
+    let total = rt.service.blob_len(id)?;
     let plan =
         jatayu_core::media::plan(total, headers.get(header::RANGE).and_then(|v| v.to_str().ok()));
-    let bytes = server.service.blob_range(id, plan.start, plan.len)?;
+    let bytes = rt.service.blob_range(id, plan.start, plan.len)?;
 
     let mut response = Response::builder()
         .header(header::CONTENT_TYPE, jatayu_core::media::sniff_mime(&bytes))
@@ -1024,13 +1402,13 @@ async fn get_mail_body(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Answer<Response> {
-    let ctx = authenticate_media(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate_media(&server, transport, &headers).await?;
     ctx.require(Scope::Mail)?;
     let id =
         MailMessageId::parse(&id).map_err(|_| CommandError::new("invalid", "not a message id"))?;
 
-    let vault = server.service.require()?;
-    let one_off = server.service.remote_images_allowed_once(id);
+    let vault = rt.service.require()?;
+    let one_off = rt.service.remote_images_allowed_once(id);
     let allow_remote = jatayu_service::mail::view::remote_images_allowed(&vault, id, one_off)?;
     let doc = jatayu_service::mail::view::body_document(&vault, id, allow_remote)?;
 
@@ -1057,12 +1435,12 @@ async fn get_mail_part(
     Path((message_id, identifier)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Answer<Response> {
-    let ctx = authenticate_media(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate_media(&server, transport, &headers).await?;
     ctx.require(Scope::Mail)?;
     let message_id = MailMessageId::parse(&message_id)
         .map_err(|_| CommandError::new("invalid", "not a message id"))?;
 
-    let vault = server.service.require()?;
+    let vault = rt.service.require()?;
     let served = jatayu_service::mail::view::part(&vault, message_id, &identifier)?;
     mail_bytes_response(
         served,
@@ -1116,15 +1494,15 @@ async fn mail_image_response(
     message_id: &str,
     token: &str,
 ) -> Answer<Response> {
-    let ctx = authenticate_media(server, transport, headers)?;
+    let Authed { ctx, rt, .. } = authenticate_media(server, transport, headers).await?;
     ctx.require(Scope::Mail)?;
     let message_id = MailMessageId::parse(message_id)
         .map_err(|_| CommandError::new("invalid", "not a message id"))?;
 
-    let vault = server.service.require()?;
-    let one_off = server.service.remote_images_allowed_once(message_id);
+    let vault = rt.service.require()?;
+    let one_off = rt.service.remote_images_allowed_once(message_id);
     let client = jatayu_service::http::public_client()?;
-    let served = server.service.remote_image(&vault, client, message_id, token, one_off).await?;
+    let served = rt.service.remote_image(&vault, client, message_id, token, one_off).await?;
     // Never cached: a placeholder answered before permission was granted
     // must not shadow the real picture once it is.
     mail_bytes_response(served, "no-store")
@@ -1173,13 +1551,13 @@ async fn get_news_body(
     headers: HeaderMap,
     Query(q): Query<NewsPart>,
 ) -> Answer<Response> {
-    let ctx = authenticate_media(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate_media(&server, transport, &headers).await?;
     ctx.require(Scope::News)?;
     let story =
         StoryId::parse(&story).map_err(|_| CommandError::new("invalid", "not a story id"))?;
     let part = jatayu_service::news::view::BodyPart::parse(q.part.as_deref().unwrap_or(""));
 
-    let vault = server.service.require()?;
+    let vault = rt.service.require()?;
     // A newsletter's body is a message's, drawn by mail, and what is kept of it
     // in Files -- its summary -- is made from that message. A client that may
     // read the Feed is not for that reason one that may read mail.
@@ -1224,14 +1602,14 @@ async fn get_news_image(
     Path((story, token)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Answer<Response> {
-    let ctx = authenticate_media(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate_media(&server, transport, &headers).await?;
     ctx.require(Scope::News)?;
     let story =
         StoryId::parse(&story).map_err(|_| CommandError::new("invalid", "not a story id"))?;
 
-    let vault = server.service.require()?;
+    let vault = rt.service.require()?;
     let client = jatayu_service::http::public_client()?;
-    let served = server.service.story_image(&vault, client, story, &token).await?;
+    let served = rt.service.story_image(&vault, client, story, &token).await?;
     // Never cached, for the reason `get_mail_image` gives.
     mail_bytes_response(served, "no-store")
 }
@@ -1361,11 +1739,11 @@ async fn get_file(
     headers: HeaderMap,
     Query(q): Query<FileVersion>,
 ) -> Answer<Response> {
-    let ctx = authenticate_media(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate_media(&server, transport, &headers).await?;
     ctx.require(Scope::Files)?;
     let id = FileId::parse(&id).map_err(|_| CommandError::new("invalid", "not a file address"))?;
 
-    let vault = server.service.require_unlocked()?;
+    let vault = rt.service.require_unlocked()?;
     // One of Health's -- a clinical document's page, a meal's photograph --
     // is Health's to show as much as Files': a device holding only `Files`
     // reads the folder, not somebody's lab reports.
@@ -1424,7 +1802,7 @@ async fn upload_file_chunk(
     body: axum::body::Body,
 ) -> Answer<Json<u64>> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     ctx.require(Scope::Files)?;
     let offset = q
         .offset
@@ -1433,7 +1811,7 @@ async fn upload_file_chunk(
         .ok_or_else(|| CommandError::new("invalid", "an upload chunk needs an ?offset="))?;
     let bytes = read_body(body, MAX_UPLOAD_CHUNK_BYTES).await?;
     let received = jatayu_service::domains::files::upload_chunk(
-        server.service.clone(),
+        rt.service.clone(),
         ctx,
         upload,
         offset,
@@ -1464,10 +1842,10 @@ async fn events(
     headers: HeaderMap,
 ) -> Answer<Sse<impl Stream<Item = Result<Event, std::convert::Infallible>> + use<>>> {
     check_protocol(&headers)?;
-    let ctx = authenticate(&server, transport, &headers)?;
+    let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     refuse_write_only(&ctx)?;
     let me = ctx.caller.origin().unwrap_or("").to_string();
-    Ok(server.broadcaster.stream(me, ctx.scopes))
+    Ok(rt.broadcaster.stream_until(me, ctx.scopes, rt.stop.subscribe()))
 }
 
 // ---- the parts every route shares ----------------------------------------
@@ -1539,26 +1917,47 @@ fn check_protocol(headers: &HeaderMap) -> Result<(), Failure> {
 /// identity [`Registry::authenticate`] stamped on it, not from anything the
 /// request says about itself. A device paired before rows were marked counts
 /// as MCP too -- see `auth::Device::mcp` -- and pairs again, hence the message.
-fn authenticate(
+async fn authenticate(
     server: &Arc<Server>,
     transport: Transport,
     headers: &HeaderMap,
-) -> Result<Ctx, Failure> {
+) -> Result<Authed, Failure> {
     match transport {
-        Transport::Socket => Ok(Ctx {
-            caller: Caller::Socket,
-            scopes: vec![Scope::All],
-            proved_at: None,
-            request_id: None,
-            window: None,
-            user: None,
-        }),
+        Transport::Socket => {
+            // On a shared server the socket is the administrator's, with a
+            // router of its own that never reaches a person's service (see
+            // `crate::serve_admin_socket`): nothing here may be answered
+            // from it, whatever the peer's credentials.
+            if server.host.is_multi() {
+                return Err(CommandError::new(
+                    "forbidden",
+                    "the local socket is not a way into anybody's vault on a shared server",
+                )
+                .into());
+            }
+            let rt = server
+                .host
+                .sole()
+                .ok_or_else(|| CommandError::new("internal", "this server has nobody's vault"))?;
+            Ok(Authed {
+                user: None,
+                ctx: Ctx {
+                    caller: Caller::Socket,
+                    scopes: vec![Scope::All],
+                    proved_at: None,
+                    request_id: None,
+                    window: None,
+                    user: None,
+                },
+                rt,
+            })
+        }
         Transport::Network => {
             let token = bearer(headers, Leniency::Exact).ok_or_else(|| {
                 CommandError::new("unauthorized", "this request carried no device token")
             })?;
-            let mut ctx = server.registry.authenticate(token)?;
-            if let Caller::Device(id) = &ctx.caller
+            let mut authed = server.host.authenticate(token).await?;
+            if let Caller::Device(id) = &authed.ctx.caller
                 && jatayu_core::agent::tools::is_mcp_device_id(id)
             {
                 return Err(CommandError::new(
@@ -1573,7 +1972,7 @@ fn authenticate(
             // gets one (the MCP tokens were refused above, the socket and a
             // browser are not read here), and a value a window could not
             // have sent is ignored.
-            ctx.window = headers
+            authed.ctx.window = headers
                 .get(wire_headers::WINDOW)
                 .and_then(|v| v.to_str().ok())
                 .and_then(wire_headers::window_value)
@@ -1581,12 +1980,9 @@ fn authenticate(
             // Not counted as the owner being here: a window left open on a
             // phone refetches on its own, overnight included. The assistant
             // counts the `touch` a real keystroke or tap sends instead.
-            Ok(ctx)
+            Ok(authed)
         }
-        Transport::Web => {
-            let ctx = web_session(server, headers, false)?;
-            Ok(ctx)
-        }
+        Transport::Web => web_session(server, headers, false),
     }
 }
 
@@ -1597,16 +1993,16 @@ fn authenticate(
 /// with the media token instead of the cookie (see `crate::web::session`
 /// for why the token exists), and without the protocol header, which an
 /// `<img>` cannot send. These routes only read.
-fn authenticate_media(
+async fn authenticate_media(
     server: &Arc<Server>,
     transport: Transport,
     headers: &HeaderMap,
-) -> Result<Ctx, Failure> {
+) -> Result<Authed, Failure> {
     if transport == Transport::Web {
         return web_session(server, headers, true);
     }
     check_protocol(headers)?;
-    authenticate(server, transport, headers)
+    authenticate(server, transport, headers).await
 }
 
 /// The session web access's gatekeeper found for this request.
@@ -1618,7 +2014,12 @@ fn authenticate_media(
 /// A vault that is no longer unlocked ends every session here too, not only
 /// through `crate::web::WebSink`: a lock that some path forgot to announce
 /// must not leave a browser holding a session into the next unlock.
-fn web_session(server: &Arc<Server>, headers: &HeaderMap, media: bool) -> Result<Ctx, Failure> {
+///
+/// On a shared server the session says whose it is, and that person's
+/// runtime answers; the lock that ends sessions ends only theirs. On a
+/// personal one the runtime is the only one there is, and every session is
+/// its.
+fn web_session(server: &Arc<Server>, headers: &HeaderMap, media: bool) -> Result<Authed, Failure> {
     use crate::web::routes::{ACCESS_HEADER, SESSION_HEADER};
     let sessions = server
         .sessions
@@ -1630,24 +2031,47 @@ fn web_session(server: &Arc<Server>, headers: &HeaderMap, media: bool) -> Result
     if access != "full" && !(media && access == "media") {
         return Err(signed_out().into());
     }
-    let Some(vault) = server.service.get().filter(|v| v.is_unlocked()) else {
-        sessions.close_all();
-        return Err(signed_out().into());
+    let (rt, session) = if server.host.is_multi() {
+        let session = sessions.by_id(&id).ok_or_else(signed_out)?;
+        let rt = server.host.resolve(&session.user).ok_or_else(signed_out)?;
+        let Some(vault) = rt.service.get().filter(|v| v.is_unlocked()) else {
+            sessions.close_user(&session.user);
+            return Err(signed_out().into());
+        };
+        if !sessions.belongs_to(&rt.id, vault.path()) {
+            return Err(signed_out().into());
+        }
+        (rt, session)
+    } else {
+        let rt = server
+            .host
+            .sole()
+            .ok_or_else(|| CommandError::new("internal", "this server has nobody's vault"))?;
+        let Some(vault) = rt.service.get().filter(|v| v.is_unlocked()) else {
+            sessions.close_all();
+            return Err(signed_out().into());
+        };
+        // A session opened on the vault that was open before this one -- the
+        // desktop opening or creating another underneath a running server --
+        // is no key to this one. `belongs_to` ends every such session.
+        if !sessions.belongs_to(&rt.id, vault.path()) {
+            return Err(signed_out().into());
+        }
+        let session = sessions.by_id(&id).ok_or_else(signed_out)?;
+        (rt, session)
     };
-    // A session opened on the vault that was open before this one -- the
-    // desktop opening or creating another underneath a running server -- is
-    // no key to this one. `belongs_to` ends every such session.
-    if !sessions.belongs_to(vault.path()) {
-        return Err(signed_out().into());
-    }
-    let session = sessions.by_id(&id).ok_or_else(signed_out)?;
-    Ok(Ctx {
-        caller: Caller::Device(crate::web::routes::origin_of(&session.id, headers)),
-        scopes: vec![Scope::All],
-        proved_at: Some(session.proved_at),
-        request_id: None,
-        window: None,
-        user: None,
+    let user = server.host.is_multi().then_some(rt.id);
+    Ok(Authed {
+        user,
+        ctx: Ctx {
+            caller: Caller::Device(crate::web::routes::origin_of(&session.id, headers)),
+            scopes: vec![Scope::All],
+            proved_at: Some(session.proved_at),
+            request_id: None,
+            window: None,
+            user,
+        },
+        rt,
     })
 }
 

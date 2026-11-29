@@ -132,6 +132,11 @@ impl Service {
                     .await
             }
             ImageGeneratorConfig::Local { model } => {
+                // A person's own scratch on a server holding several people
+                // (memory-backed, and the prompt in a file there rather than
+                // on a command line every local user can read); the
+                // temporary directory everywhere else.
+                let scratch = self.layout().map(|layout| layout.scratch);
                 let Some(weights) = files::image_paths(model) else {
                     return Err(CommandError::new(
                         codes::INVALID,
@@ -155,7 +160,14 @@ impl Service {
                         }
                     };
                     let bin = local::engine()?;
-                    local::paint(&bin, model, &weights, &prompt, shape.local_size())
+                    local::paint_in(
+                        &bin,
+                        model,
+                        &weights,
+                        &prompt,
+                        shape.local_size(),
+                        scratch.as_deref(),
+                    )
                 })
                 .await
             }

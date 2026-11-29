@@ -21,6 +21,19 @@ pub struct Cli {
     #[arg(long, global = true, env = "JATAYU_PASSWORD", hide_env_values = true)]
     pub(crate) password: Option<String>,
 
+    /// The state directory of a server holding several people's vaults
+    /// (`serve --multi-user`, `users`, `admin`). Everything the server keeps
+    /// is under it: the directory of people, the system vault, each person's
+    /// vault and files.
+    #[arg(long, global = true, env = "JATAYU_ROOT", value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+
+    /// Where a multi-user server keeps its memory-backed scratch and its
+    /// administrator's socket: systemd's `RuntimeDirectory`, say. Defaults to
+    /// `run` under `--root`.
+    #[arg(long, global = true, env = "JATAYU_RUNTIME", value_name = "DIR")]
+    pub(crate) runtime: Option<PathBuf>,
+
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -125,6 +138,17 @@ pub enum Command {
         /// machine with no keychain says so and carries on locked.
         #[arg(long)]
         keychain: bool,
+        /// Serve several people's vaults from one process, each sealed under
+        /// its own key, instead of one vault. Needs `--root`.
+        ///
+        /// Everything else about a server holding several people differs
+        /// too: nobody's vault is opened at start (each person's opens when
+        /// they sign in), people join by invitation (`jatayu users add`),
+        /// files are always sealed, and the machine keeps no key that could
+        /// open anybody's vault. `--pair`, `--keychain` and `--password` mean
+        /// nothing there and are refused.
+        #[arg(long)]
+        multi_user: bool,
     },
     /// Let another program's model use this vault, over stdio.
     ///
@@ -155,6 +179,17 @@ pub enum Command {
         #[arg(long)]
         token: Option<String>,
     },
+    /// The people on a server holding several people's vaults.
+    ///
+    /// Talks to the running server over the administrator's socket when there
+    /// is one, and otherwise works on the server's files directly. Never
+    /// reads anybody's vault: it knows names, states and dates.
+    #[command(subcommand)]
+    Users(UsersCmd),
+    /// The server's own side: its system vault, which holds the shared
+    /// models and keys, and an administrator's token.
+    #[command(subcommand)]
+    Admin(AdminCmd),
     /// Carry an installation made under an earlier name -- Karma Yoga, or
     /// Every Day before it -- across: its settings and data folders, moved
     /// to their new names, with links left at the old ones.
@@ -431,4 +466,79 @@ mod tests {
         use clap::CommandFactory;
         Cli::command().debug_assert();
     }
+}
+
+#[derive(Subcommand, Debug)]
+pub enum UsersCmd {
+    /// Invite somebody. Prints a link and a code to give them; they choose
+    /// their own password when they join, so nobody else ever knows it.
+    Add {
+        /// What they sign in as: letters, digits, `.`, `_` and `-`.
+        handle: String,
+        /// Their name, as shown to them. Defaults to the handle.
+        #[arg(long)]
+        name: Option<String>,
+        /// How many days the invitation lasts.
+        #[arg(long, default_value_t = 3)]
+        days: u32,
+        /// The address clients reach this server at, as `HOST` or
+        /// `HOST:PORT`. Defaults to this machine's first network address.
+        #[arg(long, value_name = "HOST")]
+        host: Option<String>,
+        /// The port the server answers on, when `--host` names none.
+        #[arg(long, default_value_t = jatayu_server::DEFAULT_PORT)]
+        port: u16,
+        /// The server answers without TLS (a reverse proxy holds the
+        /// certificate): the link then pins nothing.
+        #[arg(long)]
+        no_tls: bool,
+    },
+    /// List everybody: handle, name, state, last sign-in.
+    List,
+    /// Stop somebody signing in and revoke their devices. Their data stays.
+    Disable { handle: String },
+    /// Let a disabled person sign in again. Their devices stay revoked.
+    Enable { handle: String },
+    /// Take somebody out of the directory. Their files are left where they
+    /// are, still sealed, and their folder is named so it can be deleted by
+    /// hand; this never deletes a person's data.
+    Remove {
+        handle: String,
+        /// Say it again, to be sure.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AdminCmd {
+    /// Make the server's system vault, sealed by a passphrase only the
+    /// administrator knows. Reads it from `--password` or
+    /// `JATAYU_PASSWORD`, or asks.
+    Init {
+        /// Adopt an existing vault -- a personal installation's, in place --
+        /// as the server's first person and administrator.
+        #[arg(long, value_name = "VAULT")]
+        adopt: Option<PathBuf>,
+        /// What the adopted person signs in as. Defaults to `$USER`.
+        #[arg(long)]
+        handle: Option<String>,
+        /// Their name, as shown to them. Defaults to the vault's own name.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Unlock the system vault of a running server, so the shared models,
+    /// backups and Gmail sign-in work. Asks for the passphrase.
+    Unlock,
+    /// Print the system vault's data key, for `systemd-creds encrypt`, so the
+    /// server opens it by itself at boot. Anybody holding the printed key
+    /// opens the system vault: say where it goes.
+    ExportKey,
+    /// Print an administrator's token, which reaches the admin routes only
+    /// and never anybody's vault.
+    Token {
+        /// What the token is called in the server's device list.
+        #[arg(long, default_value = "command line")]
+        name: String,
+    },
 }

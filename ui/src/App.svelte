@@ -60,6 +60,7 @@
   // Each app's view, Settings and the shortcut sheet are not imported here:
   // they are loaded when first shown. See `lib/views.svelte.ts`.
   import LockScreen from './components/LockScreen.svelte'
+  import RecoveryCode from './components/RecoveryCode.svelte'
   import Setup from './components/Setup.svelte'
   import ErrorScreen from './components/ErrorScreen.svelte'
   import Logo from './components/Logo.svelte'
@@ -582,6 +583,8 @@
     <Setup />
   {:else if app.screen === 'locked'}
     <LockScreen />
+  {:else if app.screen === 'recovery' && app.recovery}
+    <RecoveryCode code={app.recovery.code} onDone={() => app.finishRecovery()} />
   {:else}
     <!-- Above the panes, not inside one: a conflict or a read-only vault is
          a fact about the whole window, and it must be visible whichever app

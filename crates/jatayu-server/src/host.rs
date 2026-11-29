@@ -12,13 +12,91 @@
 //! making a vault for somebody joining, opening and bringing up a person's
 //! service -- is the [`UserBackend`] the command line provides.
 //!
-//! CONTRACT STUB (multi-user, wave 2): the host owner writes it.
+//! # Two modes, and why the mode lives here
+//!
+//! [`Host::personal`] is what every listener of a one-vault installation
+//! builds for itself: its own tiny host, one runtime keyed by [`PERSONAL`],
+//! sharing the one device list with the others. Several listeners each with
+//! a host of their own is deliberate -- the sharing server, the web server
+//! and the MCP endpoint have always had separate event channels, folded
+//! together by whoever started them, and giving them one runtime would have
+//! changed who holds which sink and when it is dropped. [`Host::multi`] is
+//! the only place one host is shared by every listener.
+//!
+//! The mode is the host's own and not `jatayu_core::host::is_multi_user`,
+//! which describes the process: a test (or a tool) may hold a personal host
+//! and a shared one side by side. Everything that differs for several people
+//! asks [`Host::is_multi`], so a personal host cannot reach any of it.
+//!
+//! # Signing in without leaking who exists
+//!
+//! [`Host::login`] answers the same `bad_password`, after the same delay, for
+//! a name nobody has, a person who was switched off and a wrong password --
+//! and it runs no Argon2 for the first two, so neither the answer nor the
+//! time says which it was. Only a name the directory knows reaches the unlock
+//! gate, keyed by the name and the address the request came from, so one
+//! person's guessing never locks another out and a stranger cannot lock the
+//! owner out from somewhere else.
 
+use crate::auth::Registry;
 use crate::sse::Broadcaster;
+use crate::wire::{EnrollRequest, Enrolled, LoginRequest, Paired};
 use jatayu_core::id::UserId;
-use jatayu_service::error::CommandResult;
-use jatayu_service::{Ctx, Service};
-use std::sync::Arc;
+use jatayu_service::ctx::{Caller, Ctx, Scope};
+use jatayu_service::error::{CommandError, CommandResult, codes};
+use jatayu_service::events::{Change, EventSink, MeetingOffer, Notification};
+use jatayu_service::{PROTOCOL, Service};
+use rand::TryRngCore;
+use serde_json::json;
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+use tokio::sync::{Semaphore, broadcast, watch};
+
+/// The one runtime's id on a personal server. Nobody is ever minted this id
+/// (a [`UserId`] is a UUIDv7), so it cannot collide with a person on a shared
+/// one -- and the web sessions, which are tagged by person, have something
+/// to be tagged with on a server that has only one.
+pub const PERSONAL: UserId = UserId(uuid::Uuid::nil());
+
+/// How many requests one person may have in flight on a shared server, under
+/// the listener's own cap, so that one person's runaway client cannot take
+/// every slot the others need.
+pub const USER_IN_FLIGHT: usize = 16;
+
+/// The least a sign-in takes, whatever the answer is. About what one Argon2
+/// run costs, so that answering a name nobody has -- which runs none --
+/// takes as long as answering one somebody does.
+const LOGIN_FLOOR: Duration = Duration::from_millis(1000);
+
+/// Added to [`LOGIN_FLOOR`], at random, so the time is not a constant a
+/// stopwatch could be tuned to.
+const LOGIN_JITTER_MS: u64 = 250;
+
+/// Wrong invitation codes one address may send before it is turned away.
+const ENROLL_FAILURES: u32 = 8;
+
+/// How long an address that sent too many is turned away for.
+const ENROLL_HOLD: Duration = Duration::from_secs(10 * 60);
+
+/// The longest password a sign-in will derive a key from. Argon2 takes any
+/// length, but a request body may be 64 KiB and nobody's password is.
+const MAX_PASSWORD_BYTES: usize = 4096;
+
+/// What the server's own answer to a sign-in that did not check out says,
+/// whatever did not.
+const NOT_RIGHT: &str = "that name and password do not match";
+
+/// See the module docs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostMode {
+    /// One person's vault: every listener of an ordinary installation.
+    Personal,
+    /// Several people's, each under its own key.
+    Multi,
+}
 
 /// One person on the server: their service and everything per-person the
 /// router keeps for them.
@@ -30,11 +108,142 @@ pub struct UserRuntime {
     /// Their `/v1/events` and `/web/events`: never a channel shared with
     /// anybody else.
     pub broadcaster: Arc<Broadcaster>,
+    /// Fires once per unlock of this person's vault: what the MCP endpoint
+    /// tells an open stream so it asks for its tools again.
+    pub mcp_unlocked: broadcast::Sender<()>,
+    /// Turned `true` when this person is switched off or removed. What a
+    /// connection that outlives its request -- a voice session, an event
+    /// stream -- watches, since nothing else would end it.
+    pub stop: watch::Sender<bool>,
+    allow_remote_unlock: AtomicBool,
+    in_flight: Arc<Semaphore>,
+    /// Sinks beyond the broadcaster and the MCP notice that hear what this
+    /// person's service says: the web access's, added when it starts.
+    extras: Arc<RwLock<Vec<Arc<dyn EventSink>>>>,
+}
+
+impl UserRuntime {
+    /// A runtime for `id`, signing in as `handle`, over `service`, with an
+    /// event stream of its own. For a shared server: network unlock is the
+    /// only way in there, so it starts allowed.
+    pub fn new(id: UserId, handle: String, service: Arc<Service>) -> Arc<Self> {
+        Self::build(id, handle, service, Arc::new(Broadcaster::new()), USER_IN_FLIGHT, true)
+    }
+
+    fn build(
+        id: UserId,
+        handle: String,
+        service: Arc<Service>,
+        broadcaster: Arc<Broadcaster>,
+        in_flight: usize,
+        allow_remote_unlock: bool,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            handle,
+            service,
+            broadcaster,
+            // A small backlog: this only ever carries unlock notices, and a
+            // stream that missed several only needs to know that at least
+            // one happened.
+            mcp_unlocked: broadcast::channel(8).0,
+            stop: watch::channel(false).0,
+            allow_remote_unlock: AtomicBool::new(allow_remote_unlock),
+            in_flight: Arc::new(Semaphore::new(in_flight)),
+            extras: Arc::default(),
+        })
+    }
+
+    /// May a client unlock this person's vault over the wire? Always, on a
+    /// shared server -- the router does not ask there.
+    pub fn allow_remote_unlock(&self) -> bool {
+        self.allow_remote_unlock.load(Ordering::Relaxed)
+    }
+
+    pub fn set_allow_remote_unlock(&self, allow: bool) {
+        self.allow_remote_unlock.store(allow, Ordering::Relaxed);
+    }
+
+    /// This person's own cap on requests in flight, held before the
+    /// listener's.
+    pub(crate) fn in_flight(&self) -> Arc<Semaphore> {
+        self.in_flight.clone()
+    }
+
+    /// Tell everything watching [`UserRuntime::stop`] that this person is
+    /// gone.
+    pub fn stop_now(&self) {
+        self.stop.send_replace(true);
+    }
+
+    /// What to hand this person's `Service::set_events`: their event stream,
+    /// the MCP unlock notice, and whatever else was added with
+    /// [`UserRuntime::add_sink`]. Never a window -- a shared server has
+    /// none -- and never another person's.
+    pub fn event_sink(&self) -> Arc<dyn jatayu_service::events::EventSink> {
+        Arc::new(RuntimeSink {
+            broadcaster: self.broadcaster.clone(),
+            mcp: self.mcp_unlocked.clone(),
+            extras: self.extras.clone(),
+        })
+    }
+
+    /// Hear what this person's service says as well: web access adds the
+    /// sink that ends this person's browser sessions when their vault locks.
+    /// Heard by sinks [`UserRuntime::event_sink`] already handed out.
+    pub fn add_sink(&self, sink: Arc<dyn EventSink>) {
+        self.extras.write().unwrap_or_else(|p| p.into_inner()).push(sink);
+    }
+}
+
+/// [`UserRuntime::event_sink`]'s sink.
+struct RuntimeSink {
+    broadcaster: Arc<Broadcaster>,
+    mcp: broadcast::Sender<()>,
+    extras: Arc<RwLock<Vec<Arc<dyn EventSink>>>>,
+}
+
+impl RuntimeSink {
+    fn each(&self, f: impl Fn(&dyn EventSink)) {
+        f(self.broadcaster.as_ref());
+        for sink in self.extras.read().unwrap_or_else(|p| p.into_inner()).iter() {
+            f(sink.as_ref());
+        }
+    }
+}
+
+impl EventSink for RuntimeSink {
+    fn notify(&self, notification: Notification) {
+        self.each(|s| s.notify(notification.clone()));
+    }
+
+    fn changed(&self, change: Change) {
+        self.each(|s| s.changed(change.clone()));
+    }
+
+    fn lock_state(&self, locked: bool) {
+        self.each(|s| s.lock_state(locked));
+        if !locked {
+            // No listener is not an error: it is the ordinary state of a
+            // server nobody has opened an MCP stream against yet.
+            let _ = self.mcp.send(());
+        }
+    }
+
+    fn meeting_offer(&self, offer: MeetingOffer) {
+        self.each(|s| s.meeting_offer(offer.clone()));
+    }
+
+    fn meeting_brief(&self, brief: jatayu_core::meeting::brief::MeetingBrief) {
+        self.each(|s| s.meeting_brief(brief.clone()));
+    }
 }
 
 /// A request that authenticated as somebody: who, the call's context, and
 /// their runtime.
 pub struct Authed {
+    /// `None` on a personal server, where there is only one person and no
+    /// device names them.
     pub user: Option<UserId>,
     pub ctx: Ctx,
     pub rt: Arc<UserRuntime>,
@@ -71,9 +280,553 @@ pub trait UserBackend: Send + Sync + 'static {
         &self,
         user: &UserId,
     ) -> futures::future::BoxFuture<'static, CommandResult<Arc<UserRuntime>>>;
+    /// The directory-backed half of the administrator's routes, when this
+    /// backend offers it (`crate::admin`). `None`: the admin routes answer
+    /// that this server has no directory to manage.
+    fn admin(&self) -> Option<Arc<dyn crate::admin::UserAdmin>> {
+        None
+    }
+}
+
+/// Wrong tries counted per key, with a lockout once there are too many: the
+/// small piece of arithmetic behind turning an address away from joining.
+/// Takes the time as an argument so a test need not wait.
+struct Throttle {
+    max: u32,
+    hold: Duration,
+    tallies: Mutex<HashMap<String, Tally>>,
+}
+
+#[derive(Default)]
+struct Tally {
+    failures: u32,
+    until: Option<Instant>,
+}
+
+impl Throttle {
+    fn new(max: u32, hold: Duration) -> Self {
+        Self { max, hold, tallies: Mutex::default() }
+    }
+
+    fn locked(&self, key: &str, now: Instant) -> bool {
+        let tallies = self.tallies.lock().unwrap_or_else(|p| p.into_inner());
+        tallies.get(key).and_then(|t| t.until).is_some_and(|until| until > now)
+    }
+
+    fn failed(&self, key: &str, now: Instant) {
+        let mut tallies = self.tallies.lock().unwrap_or_else(|p| p.into_inner());
+        // Bounded: a key that is not locked out carries a count worth
+        // keeping only if it has one, and the map must not grow with every
+        // address that ever sent one wrong code.
+        if tallies.len() > 4096 {
+            tallies.retain(|_, t| t.until.is_some_and(|until| until > now));
+        }
+        let tally = tallies.entry(key.to_string()).or_default();
+        if tally.until.is_some_and(|until| until <= now) {
+            *tally = Tally::default();
+        }
+        tally.failures += 1;
+        if tally.failures >= self.max {
+            tally.until = Some(now + self.hold);
+            tally.failures = 0;
+        }
+    }
+
+    fn succeeded(&self, key: &str) {
+        self.tallies.lock().unwrap_or_else(|p| p.into_inner()).remove(key);
+    }
+}
+
+/// When a sign-in that began at `started` may answer, given `jitter_ms` of
+/// the random part. Never sooner than [`LOGIN_FLOOR`].
+fn login_deadline(started: Instant, jitter_ms: u64) -> Instant {
+    started + LOGIN_FLOOR + Duration::from_millis(jitter_ms.min(LOGIN_JITTER_MS))
+}
+
+/// A random number of milliseconds up to [`LOGIN_JITTER_MS`].
+fn jitter_ms() -> u64 {
+    let mut bytes = [0u8; 2];
+    if rand::rngs::OsRng.try_fill_bytes(&mut bytes).is_err() {
+        return 0;
+    }
+    u64::from(u16::from_le_bytes(bytes)) % (LOGIN_JITTER_MS + 1)
+}
+
+/// Wait until `deadline`, if it has not come.
+async fn wait_until(deadline: Instant) {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if !left.is_zero() {
+        tokio::time::sleep(left).await;
+    }
+}
+
+/// Where a request came from, as a key: its address, or `unknown` for the
+/// ones with none (a test, a socket).
+fn source_label(source: Option<IpAddr>) -> String {
+    source.map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Who a sign-in's password guesses are counted against, as the unlock
+/// gate's caller: the person and the address, never the device -- there is
+/// not one yet.
+fn login_caller(user: &UserId, source: Option<IpAddr>) -> Caller {
+    Caller::Device(format!("login:{user}:{}", source_label(source)))
 }
 
 /// See the module docs.
 pub struct Host {
     pub name: String,
+    mode: HostMode,
+    registry: Arc<Registry>,
+    tenants: RwLock<HashMap<UserId, Arc<UserRuntime>>>,
+    backend: Option<Arc<dyn UserBackend>>,
+    joining: Throttle,
+}
+
+impl Host {
+    /// A host of one person: what every listener of a one-vault installation
+    /// builds. Exactly one runtime, keyed by [`PERSONAL`].
+    ///
+    /// Its per-person cap on requests in flight is the listener's own, so it
+    /// admits exactly what the listener alone always did; remote unlock is
+    /// off until the caller says (`Server::new` does), as web access's is.
+    pub fn personal(
+        service: Arc<Service>,
+        registry: Arc<Registry>,
+        broadcaster: Arc<Broadcaster>,
+        name: String,
+    ) -> Arc<Host> {
+        let rt = UserRuntime::build(
+            PERSONAL,
+            String::new(),
+            service,
+            broadcaster,
+            crate::routes::GLOBAL_IN_FLIGHT,
+            false,
+        );
+        let host = Host::bare(name, HostMode::Personal, registry, None);
+        host.insert(rt);
+        Arc::new(host)
+    }
+
+    /// A host of several people, who come and go through `backend`.
+    pub fn multi(
+        registry: Arc<Registry>,
+        backend: Arc<dyn UserBackend>,
+        name: String,
+    ) -> Arc<Host> {
+        Arc::new(Host::bare(name, HostMode::Multi, registry, Some(backend)))
+    }
+
+    fn bare(
+        name: String,
+        mode: HostMode,
+        registry: Arc<Registry>,
+        backend: Option<Arc<dyn UserBackend>>,
+    ) -> Host {
+        Host {
+            name,
+            mode,
+            registry,
+            tenants: RwLock::default(),
+            backend,
+            joining: Throttle::new(ENROLL_FAILURES, ENROLL_HOLD),
+        }
+    }
+
+    /// Does this host hold several people? Everything that differs for them
+    /// asks this, never the process's mode.
+    pub fn is_multi(&self) -> bool {
+        self.mode == HostMode::Multi
+    }
+
+    pub fn registry(&self) -> Arc<Registry> {
+        self.registry.clone()
+    }
+
+    pub fn backend(&self) -> Option<Arc<dyn UserBackend>> {
+        self.backend.clone()
+    }
+
+    /// `user`'s runtime, if it is up.
+    pub fn resolve(&self, user: &UserId) -> Option<Arc<UserRuntime>> {
+        self.tenants.read().unwrap_or_else(|p| p.into_inner()).get(user).cloned()
+    }
+
+    /// The one runtime of a personal host. `None` on a shared one, where
+    /// "the" runtime is a question with no answer.
+    pub fn sole(&self) -> Option<Arc<UserRuntime>> {
+        if self.is_multi() {
+            return None;
+        }
+        self.tenants.read().unwrap_or_else(|p| p.into_inner()).values().next().cloned()
+    }
+
+    /// Keep `rt` as its person's runtime. One already held for them is
+    /// stopped, unless it is this very one.
+    pub fn insert(&self, rt: Arc<UserRuntime>) {
+        let old = self.tenants.write().unwrap_or_else(|p| p.into_inner()).insert(rt.id, rt.clone());
+        if let Some(old) = old
+            && !Arc::ptr_eq(&old, &rt)
+        {
+            old.stop_now();
+        }
+    }
+
+    /// Take `user` off: stop everything watching their runtime and revoke
+    /// their devices, so nothing signed in as them reaches anything again.
+    /// Answers the runtime that was held, for the caller to lock and wind
+    /// down.
+    pub fn remove(&self, user: &UserId) -> Option<Arc<UserRuntime>> {
+        let rt = self.tenants.write().unwrap_or_else(|p| p.into_inner()).remove(user);
+        if let Some(rt) = &rt {
+            rt.stop_now();
+        }
+        if self.is_multi()
+            && let Err(e) = self.registry.revoke_user(user)
+        {
+            tracing::warn!(error = %e.message, "could not revoke a removed person's devices");
+        }
+        rt
+    }
+
+    /// Everybody's runtime that is up.
+    pub fn runtimes(&self) -> Vec<Arc<UserRuntime>> {
+        self.tenants.read().unwrap_or_else(|p| p.into_inner()).values().cloned().collect()
+    }
+
+    /// `user`'s runtime, opening it through the backend if it is not up --
+    /// which is how a device whose token outlived a restart gets to its
+    /// (locked) vault. Only for somebody the directory says is active.
+    pub async fn runtime_for(&self, user: &UserId) -> CommandResult<Arc<UserRuntime>> {
+        let Some(backend) = &self.backend else {
+            return self.resolve(user).ok_or_else(not_known);
+        };
+        if !backend.by_id(user).is_some_and(|entry| entry.active) {
+            return Err(not_known());
+        }
+        if let Some(rt) = self.resolve(user) {
+            return Ok(rt);
+        }
+        let rt = backend.runtime(user).await?;
+        // Two first requests may both have opened it; the backend keeps one,
+        // and the first in here is the one kept.
+        let mut tenants = self.tenants.write().unwrap_or_else(|p| p.into_inner());
+        Ok(tenants.entry(*user).or_insert(rt).clone())
+    }
+
+    /// A bearer token as a request from somebody, or refuse.
+    ///
+    /// On a personal host the token must be a device with no person named --
+    /// every row before servers held several -- and it is the sole runtime's.
+    /// On a shared one it must name a person the directory says is active;
+    /// an administrator's token is refused (it opens the admin routes and
+    /// nothing else) and so is a row that names nobody, which a shared
+    /// server must not map onto whoever "nobody" would have been. The
+    /// context carries the person, which `Service::call` checks against the
+    /// service it reaches.
+    pub async fn authenticate(&self, token: &str) -> CommandResult<Authed> {
+        let found = self.registry.authenticate_user(token)?;
+        if found.admin {
+            return Err(CommandError::new(
+                codes::FORBIDDEN,
+                "an administrator's token opens the administrator's routes only",
+            ));
+        }
+        let mut ctx = found.ctx;
+        match (self.mode, found.user) {
+            (HostMode::Personal, None) => {
+                let rt = self.sole().ok_or_else(|| {
+                    CommandError::new(codes::INTERNAL, "this server has nobody's vault")
+                })?;
+                Ok(Authed { user: None, ctx, rt })
+            }
+            (HostMode::Personal, Some(_)) => Err(CommandError::new(
+                "unauthorized",
+                "this device was paired to a server holding several people's vaults",
+            )),
+            (HostMode::Multi, None) => Err(CommandError::new(
+                "unauthorized",
+                "this device is not signed in as anybody; sign in again",
+            )),
+            (HostMode::Multi, Some(user)) => {
+                let rt = self.runtime_for(&user).await?;
+                ctx.user = Some(user);
+                Ok(Authed { user: Some(user), ctx, rt })
+            }
+        }
+    }
+
+    /// [`Host::authenticate`] for the MCP endpoint, which accepts only the
+    /// tokens issued for MCP clients -- a check its caller makes, as it
+    /// always has, from the device's id.
+    pub async fn authenticate_mcp(&self, token: &str) -> CommandResult<Authed> {
+        self.authenticate(token).await
+    }
+
+    /// [`Host::authenticate`] for a route that only a token named for one
+    /// scope may use: the device's token if it holds `scope`, and, for a
+    /// token minted for an MCP client, only if it names `scope` itself.
+    /// Refused with `forbidden` and `refusal` as the message.
+    pub async fn authenticate_for(
+        &self,
+        token: &str,
+        scope: Scope,
+        refusal: &str,
+    ) -> CommandResult<Authed> {
+        let authed = self.authenticate(token).await?;
+        let minted_for_mcp = matches!(
+            &authed.ctx.caller,
+            Caller::Device(id) if jatayu_core::agent::tools::is_mcp_device_id(id)
+        );
+        let allowed =
+            if minted_for_mcp { authed.ctx.names(scope) } else { authed.ctx.holds(scope) };
+        if !allowed {
+            return Err(CommandError::new(codes::FORBIDDEN, refusal));
+        }
+        Ok(authed)
+    }
+
+    /// A mail provider sent somebody back to the server's own callback with
+    /// `state` and `code`: ask each person's service whether it began that
+    /// sign-in. Only one did.
+    pub fn deliver_oauth(&self, state: &str, code: &str) -> bool {
+        self.runtimes().iter().any(|rt| rt.service.deliver_oauth(state, code))
+    }
+
+    /// `/v1/login`: sign in by name and password, and get this device a
+    /// token. See the module docs for what is kept from the answer.
+    pub async fn login(
+        &self,
+        request: LoginRequest,
+        source: Option<IpAddr>,
+    ) -> CommandResult<Paired> {
+        let started = Instant::now();
+        let outcome = self.sign_in(request, source).await;
+        wait_until(login_deadline(started, jitter_ms())).await;
+        outcome
+    }
+
+    async fn sign_in(
+        &self,
+        request: LoginRequest,
+        source: Option<IpAddr>,
+    ) -> CommandResult<Paired> {
+        let Some(backend) = &self.backend else {
+            return Err(CommandError::new(
+                codes::UNSUPPORTED,
+                "this server holds one vault; pair with a code",
+            ));
+        };
+        let not_right = || CommandError::new(codes::BAD_PASSWORD, NOT_RIGHT);
+        // A name nobody has, a person switched off and a password too long
+        // to be anyone's all end here, before any key is derived.
+        let Some(entry) = backend
+            .by_handle(request.user.trim())
+            .filter(|entry| entry.active)
+            .filter(|_| request.password.len() <= MAX_PASSWORD_BYTES)
+        else {
+            return Err(not_right());
+        };
+        let rt = self.runtime_for(&entry.id).await?;
+
+        let caller = login_caller(&entry.id, source);
+        let gate = self.registry.unlock_gate(&caller).await?;
+        // A vault that is open is asked to confirm the password; one that is
+        // not is opened by it -- network unlock is the only way in on a
+        // shared server, so there is no policy to apply here.
+        let sealed = rt.service.get().is_none_or(|v| !v.is_unlocked());
+        let ctx = Ctx {
+            caller: caller.clone(),
+            scopes: vec![Scope::All],
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: Some(entry.id),
+        };
+        let command = if sealed { "unlock" } else { "verify_password" };
+        let outcome = rt.service.call(ctx, command, json!({ "password": request.password })).await;
+        match &outcome {
+            Ok(_) => gate.record(true),
+            Err(e) if e.code == codes::BAD_PASSWORD => gate.record(false),
+            // Not a guess: the vault could not be opened for a reason that
+            // is not the password's.
+            Err(_) => {}
+        }
+        drop(gate);
+        if let Err(e) = outcome {
+            return Err(if e.code == codes::BAD_PASSWORD { not_right() } else { e });
+        }
+
+        let (token, device_id) = self.registry.issue_for(
+            &entry.id,
+            &request.device_name,
+            vec![Scope::All],
+            request.desktop,
+        )?;
+        self.prove(&device_id, request.desktop);
+        Ok(Paired { token, device_id, protocol: PROTOCOL, user: Some(entry.handle) })
+    }
+
+    /// `/v1/enroll`: join with an invitation code, choosing a password, and
+    /// get this device its first token and the recovery code to show once.
+    pub async fn enroll(
+        &self,
+        request: EnrollRequest,
+        source: Option<IpAddr>,
+    ) -> CommandResult<Enrolled> {
+        let started = Instant::now();
+        let outcome = self.join(request, source).await;
+        if outcome.is_err() {
+            // A wrong code takes as long as a sign-in's wrong password, so
+            // guessing codes is no faster than guessing passwords.
+            wait_until(login_deadline(started, jitter_ms())).await;
+        }
+        outcome
+    }
+
+    async fn join(
+        &self,
+        request: EnrollRequest,
+        source: Option<IpAddr>,
+    ) -> CommandResult<Enrolled> {
+        let Some(backend) = &self.backend else {
+            return Err(CommandError::new(
+                codes::UNSUPPORTED,
+                "this server holds one vault; pair with a code",
+            ));
+        };
+        let key = source_label(source);
+        if self.joining.locked(&key, Instant::now()) {
+            return Err(CommandError::new(
+                "too_many_attempts",
+                "too many invitation attempts; try again in a few minutes",
+            ));
+        }
+        // Not a code anybody was given, and not worth asking the directory.
+        if request.code.is_empty()
+            || request.code.len() > 256
+            || request.password.len() > MAX_PASSWORD_BYTES
+        {
+            self.joining.failed(&key, Instant::now());
+            return Err(CommandError::new("bad_code", "that invitation is not valid"));
+        }
+        let joined =
+            backend.enroll(&request.code, &request.password, request.timezone.as_deref()).await;
+        let (user, recovery_code) = match joined {
+            Ok(joined) => joined,
+            Err(e) => {
+                self.joining.failed(&key, Instant::now());
+                return Err(e);
+            }
+        };
+        self.joining.succeeded(&key);
+
+        let handle = backend.by_id(&user).map(|entry| entry.handle).unwrap_or_default();
+        let (token, device_id) = self.registry.issue_for(
+            &user,
+            &request.device_name,
+            vec![Scope::All],
+            request.desktop,
+        )?;
+        self.prove(&device_id, request.desktop);
+        // Brought up now, so the first request finds their service ready
+        // rather than opening it while the person waits.
+        if let Err(e) = self.runtime_for(&user).await {
+            tracing::warn!(error = %e.message, "a new person's service did not come up");
+        }
+        Ok(Enrolled {
+            paired: Paired { token, device_id, protocol: PROTOCOL, user: Some(handle) },
+            recovery_code,
+        })
+    }
+
+    /// The password was just typed on this device: that is the proof a
+    /// later change of who is trusted asks for.
+    fn prove(&self, device_id: &str, desktop: bool) {
+        let caller = if desktop {
+            Caller::Desktop(device_id.to_string())
+        } else {
+            Caller::Device(device_id.to_string())
+        };
+        self.registry.record_proof(&caller);
+    }
+}
+
+/// Unknown and switched-off people are told what a wrong token is told.
+fn not_known() -> CommandError {
+    CommandError::new("unauthorized", "this device is not paired")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_never_answers_before_the_floor() {
+        let started = Instant::now();
+        assert!(login_deadline(started, 0) >= started + LOGIN_FLOOR);
+        assert_eq!(
+            login_deadline(started, 100),
+            started + LOGIN_FLOOR + Duration::from_millis(100)
+        );
+    }
+
+    #[test]
+    fn the_jitter_is_bounded_whatever_it_is_given() {
+        let started = Instant::now();
+        assert_eq!(
+            login_deadline(started, u64::MAX),
+            started + LOGIN_FLOOR + Duration::from_millis(LOGIN_JITTER_MS)
+        );
+        for _ in 0..50 {
+            assert!(jitter_ms() <= LOGIN_JITTER_MS);
+        }
+    }
+
+    #[test]
+    fn a_throttle_turns_an_address_away_after_its_limit_and_forgives_after_the_hold() {
+        let throttle = Throttle::new(3, Duration::from_secs(60));
+        let now = Instant::now();
+        throttle.failed("a", now);
+        throttle.failed("a", now);
+        assert!(!throttle.locked("a", now));
+        throttle.failed("a", now);
+        assert!(throttle.locked("a", now));
+        // Another address is its own count.
+        assert!(!throttle.locked("b", now));
+        // The hold ends, and the count starts again from nothing.
+        let later = now + Duration::from_secs(61);
+        assert!(!throttle.locked("a", later));
+        throttle.failed("a", later);
+        assert!(!throttle.locked("a", later));
+    }
+
+    #[test]
+    fn a_success_clears_the_count() {
+        let throttle = Throttle::new(2, Duration::from_secs(60));
+        let now = Instant::now();
+        throttle.failed("a", now);
+        throttle.succeeded("a");
+        throttle.failed("a", now);
+        assert!(!throttle.locked("a", now));
+    }
+
+    #[test]
+    fn a_sign_in_is_counted_against_the_person_and_the_address() {
+        let user = UserId::new();
+        let here: IpAddr = "10.0.0.1".parse().unwrap();
+        let there: IpAddr = "10.0.0.2".parse().unwrap();
+        assert_eq!(login_caller(&user, Some(here)), login_caller(&user, Some(here)));
+        assert_ne!(login_caller(&user, Some(here)), login_caller(&user, Some(there)));
+        assert_ne!(login_caller(&user, Some(here)), login_caller(&UserId::new(), Some(here)));
+        assert_ne!(login_caller(&user, None), login_caller(&user, Some(here)));
+    }
+
+    #[test]
+    fn the_personal_id_is_nobodys() {
+        // A UUIDv7 carries a version; the nil id never does.
+        assert_eq!(PERSONAL.as_uuid().get_version_num(), 0);
+        assert_ne!(UserId::new(), PERSONAL);
+    }
 }

@@ -1,6 +1,8 @@
 //! What the service says, fanned out to everyone connected.
 //!
-//! One [`Broadcaster`] per server, one stream per client. It is an
+//! One [`Broadcaster`] per audience -- a personal server's one, or each person's
+//! own on a server holding several, never a channel two people share -- and one
+//! stream per client. It is an
 //! [`EventSink`], so the service does not learn that it is being watched by
 //! anybody: the same `changed` a desktop window turns into a list refresh
 //! becomes a line on a wire here.

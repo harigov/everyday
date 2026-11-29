@@ -84,6 +84,9 @@ pub fn remember(connection: &Connection, token: &str) -> CommandResult<()> {
     if !jatayu_vault::under_test() {
         for old in stale.iter().filter(|c| c.id != connection.id) {
             delete_token(&old.id);
+            // This device's half of that pairing's vault key goes with it:
+            // the server dropped its half when the old device row went.
+            forget_unlock_key(old);
         }
     }
     Ok(())
@@ -96,7 +99,17 @@ pub fn remember(connection: &Connection, token: &str) -> CommandResult<()> {
 /// (`jatayu_server::prepare`), so a token from the older row reaches the
 /// very same server, whatever vault it holds now, and nothing is lost by
 /// forgetting it. A vault renamed, or another served, keeps its row too.
+///
+/// On a server holding several people's vaults the pairing is with the
+/// server *and the person*: a second person signing in on a shared laptop
+/// is not the first one pairing again, and replacing the first's row would
+/// delete their token (and their device key) for a server they still use. So
+/// the sign-in name is part of the identity; on a personal server it is
+/// empty on both sides and nothing changes.
 fn same_server(a: &Connection, b: &Connection) -> bool {
+    if a.user != b.user {
+        return false;
+    }
     if a.fingerprint.is_empty() || b.fingerprint.is_empty() {
         a.host == b.host
     } else {
@@ -105,8 +118,7 @@ fn same_server(a: &Connection, b: &Connection) -> bool {
 }
 
 pub fn forget(id: &str) -> CommandResult<()> {
-    let mut connections = list();
-    connections.retain(|c| c.id != id);
+    let (gone, connections): (Vec<_>, Vec<_>) = list().into_iter().partition(|c| c.id == id);
     write(&connections)?;
     // Best-effort: the connection is gone from the picker either way, and a
     // token with nothing pointing at it cannot be used from here.
@@ -114,6 +126,11 @@ pub fn forget(id: &str) -> CommandResult<()> {
         return Ok(());
     }
     delete_token(id);
+    // The device's half of the vault key too: it names the connection, so it
+    // is found by the row that is going.
+    for connection in &gone {
+        forget_unlock_key(connection);
+    }
     Ok(())
 }
 
@@ -254,31 +271,104 @@ fn keychain_unavailable(e: keyring::Error) -> CommandError {
 // device sends its half back when it finds the vault locked. See
 // `jatayu_core::vault::device_key`.
 //
-// CONTRACT STUB (multi-user, wave 2): the app owner writes the keychain
-// storage (desktop: the platform keychain, account `device-unlock:...`;
-// Android: the private tokens file).
+// Filed beside the token, under the same service, but in an account of its
+// own -- `device-unlock:...` -- that cannot be a bare device id's, and so
+// cannot collide with a token or with an autounlock `vault-key:` entry. The
+// same rule as for the token holds: no keychain, no key; it is never written
+// to a settings file. On a phone it goes in the private tokens file, under
+// `unlock:<connection id>`.
+
+/// The keychain account this device's half of `connection`'s vault key is
+/// filed under: the server (its certificate, or its address where nothing was
+/// pinned), the person on it, and this device's id there. All three, because
+/// a laptop shared by two people holds two keys for one server, and a server
+/// that is re-paired makes a new device id whose old key opens nothing.
+#[cfg(not(target_os = "android"))]
+fn unlock_account(connection: &Connection) -> String {
+    let server =
+        if connection.fingerprint.is_empty() { &connection.host } else { &connection.fingerprint };
+    format!("device-unlock:{server}:{}:{}", connection.user, connection.id)
+}
+
+/// Where the same key sits in a phone's tokens file.
+#[cfg(target_os = "android")]
+fn unlock_slot(id: &str) -> String {
+    format!("unlock:{id}")
+}
 
 /// Keep this device's half of `connection`'s vault key.
+#[cfg(not(target_os = "android"))]
 pub fn put_unlock_key(
     connection: &Connection,
     key: &jatayu_core::crypto::KeyText,
 ) -> CommandResult<()> {
-    let _ = (connection, key);
-    Err(jatayu_service::error::CommandError::new(
-        jatayu_service::error::codes::UNSUPPORTED,
-        "device unlock is not built yet",
-    ))
+    refuse_under_test()?;
+    let entry =
+        keyring::Entry::new(SERVICE, &unlock_account(connection)).map_err(keychain_unavailable)?;
+    entry.set_password(key.as_str()).map_err(keychain_unavailable)
 }
 
-/// This device's half of `connection`'s vault key, when it keeps one.
+/// This device's half of `connection`'s vault key, when it keeps one. `None`
+/// on any failure -- a keychain that does not answer is a device with no key,
+/// and the lock screen is the safe thing to show for either.
+#[cfg(not(target_os = "android"))]
 pub fn unlock_key(connection: &Connection) -> Option<jatayu_core::crypto::KeyText> {
-    let _ = connection;
-    None
+    if jatayu_vault::under_test() {
+        return None;
+    }
+    keyring::Entry::new(SERVICE, &unlock_account(connection))
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|key| !key.is_empty())
+        .map(jatayu_core::crypto::KeyText::new)
 }
 
 /// Forget this device's half of `connection`'s vault key.
+#[cfg(not(target_os = "android"))]
 pub fn forget_unlock_key(connection: &Connection) {
-    let _ = connection;
+    if jatayu_vault::under_test() {
+        return;
+    }
+    if let Ok(entry) = keyring::Entry::new(SERVICE, &unlock_account(connection)) {
+        let _ = entry.delete_credential();
+    }
+}
+
+/// Keep this device's half of `connection`'s vault key.
+#[cfg(target_os = "android")]
+pub fn put_unlock_key(
+    connection: &Connection,
+    key: &jatayu_core::crypto::KeyText,
+) -> CommandResult<()> {
+    refuse_under_test()?;
+    let mut all = tokens();
+    all.insert(unlock_slot(&connection.id), key.as_str().to_string());
+    write_tokens(&all)
+}
+
+/// This device's half of `connection`'s vault key, when it keeps one.
+#[cfg(target_os = "android")]
+pub fn unlock_key(connection: &Connection) -> Option<jatayu_core::crypto::KeyText> {
+    if jatayu_vault::under_test() {
+        return None;
+    }
+    tokens()
+        .remove(&unlock_slot(&connection.id))
+        .filter(|key| !key.is_empty())
+        .map(jatayu_core::crypto::KeyText::new)
+}
+
+/// Forget this device's half of `connection`'s vault key.
+#[cfg(target_os = "android")]
+pub fn forget_unlock_key(connection: &Connection) {
+    if jatayu_vault::under_test() {
+        return;
+    }
+    let mut all = tokens();
+    if all.remove(&unlock_slot(&connection.id)).is_some() {
+        let _ = write_tokens(&all);
+    }
 }
 
 /// Whether this device keeps a half of `connection`'s vault key.
@@ -323,6 +413,35 @@ mod tests {
         let services: Vec<_> = former_services().collect();
         assert_eq!(services, ["app.karmayogi.KarmaYoga", "app.everyday.journal"]);
         assert!(!services.contains(&SERVICE));
+    }
+
+    #[test]
+    fn another_person_on_the_same_server_is_another_pairing() {
+        let mut first = paired("a", "Home", "10.0.0.2:7397", "ab12");
+        first.user = "asha".into();
+        let mut second = paired("b", "Home", "10.0.0.2:7397", "ab12");
+        second.user = "ravi".into();
+        // A shared laptop: signing in as Ravi must not replace Asha's row.
+        assert!(!same_server(&first, &second));
+        // The same person signing in again is the same pairing.
+        second.user = "asha".into();
+        assert!(same_server(&first, &second));
+        // A personal pairing and a person's on one address are not the same.
+        assert!(!same_server(&first, &paired("c", "Home", "10.0.0.2:7397", "ab12")));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn the_device_key_account_names_server_person_and_device() {
+        let mut c = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
+        c.user = "asha".into();
+        assert_eq!(unlock_account(&c), "device-unlock:ab12:asha:dev1");
+        // Nothing pinned: the address stands in for the certificate.
+        c.fingerprint.clear();
+        assert_eq!(unlock_account(&c), "device-unlock:10.0.0.2:7397:asha:dev1");
+        // Never the account a token or an autounlock key is filed under.
+        assert_ne!(unlock_account(&c), c.id);
+        assert!(!unlock_account(&c).starts_with("vault-key:"));
     }
 
     #[test]

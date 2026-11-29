@@ -156,6 +156,10 @@ pub struct BrowserState {
     /// found by the one it starts. Emptied when a conversation's browser is
     /// closed, and when the vault locks.
     approvals: Mutex<HashMap<ConversationId, Approvals>>,
+    /// Where this person's browser profiles are made: their own scratch
+    /// directory on a server holding several people (memory-backed, wiped at
+    /// lock); `None` -- the temporary directory -- everywhere else.
+    profiles: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// What the gate let through and has not run yet in one conversation, by
@@ -163,6 +167,12 @@ pub struct BrowserState {
 type Approvals = HashMap<String, Vec<Approval>>;
 
 impl BrowserState {
+    /// Make this person's browser profiles inside `dir` (their scratch on a
+    /// server); `None` for the temporary directory.
+    pub fn set_profiles(&self, dir: Option<std::path::PathBuf>) {
+        *self.profiles.lock().unwrap() = dir;
+    }
+
     /// The browser `conversation` already has open, if any.
     pub fn existing(&self, conversation: ConversationId) -> Option<Arc<Session>> {
         let mut sessions = self.sessions.lock().unwrap();
@@ -191,7 +201,8 @@ impl BrowserState {
                 .into());
         }
         let proxy = proxy::address().await?;
-        let session = Session::start(proxy).await?;
+        let profiles = self.profiles.lock().unwrap().clone();
+        let session = Session::start_in(proxy, profiles).await?;
         let evicted = {
             let mut sessions = self.sessions.lock().unwrap();
             let evicted = if sessions.len() >= MAX_SESSIONS

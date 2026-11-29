@@ -1264,3 +1264,127 @@ fn an_unencrypted_vault_has_no_key_to_keep() {
     let err = v.export_data_key(None).unwrap_err();
     assert!(err.to_string().contains("already opens"), "got {err}");
 }
+
+// ---- the vault's identity, and header fields a build does not know -----------
+
+/// Rewrite the live header on disk, as a build with a different idea of the
+/// format would have left it.
+fn rewrite_header(root: &std::path::Path, change: impl FnOnce(&mut serde_json::Value)) {
+    let path = root.join(HEADER_FILENAME);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    change(&mut json);
+    std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+}
+
+#[test]
+fn a_new_vault_has_an_identity_that_survives_reopening_and_a_password_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::create(dir.path(), cfg(Some("pw")), registry()).unwrap();
+    let id = v.vault_id().expect("minted when the vault was made");
+    v.change_password(Some("pw"), Some("pw2")).unwrap();
+    assert_eq!(v.vault_id(), Some(id));
+    drop(v);
+    let v = Vault::open(dir.path(), registry()).unwrap();
+    assert_eq!(v.vault_id(), Some(id));
+    v.unlock(Some("pw2")).unwrap();
+    assert_eq!(v.vault_id(), Some(id));
+    // Two vaults are never the same vault.
+    let other = tempfile::tempdir().unwrap();
+    let w = Vault::create(other.path(), cfg(Some("pw")), registry()).unwrap();
+    assert_ne!(w.vault_id(), Some(id));
+}
+
+#[test]
+fn a_vault_from_before_identities_gets_one_the_first_time_it_is_unlocked_writable() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Vault::create(dir.path(), cfg(Some("pw")), registry()).unwrap());
+    rewrite_header(dir.path(), |h| {
+        h.as_object_mut().unwrap().remove("vaultId");
+    });
+    // The spare is the older shape too, as it would be.
+    std::fs::copy(dir.path().join(HEADER_FILENAME), dir.path().join(HEADER_BACKUP_FILENAME))
+        .unwrap();
+
+    let v = Vault::open(dir.path(), registry()).unwrap();
+    assert_eq!(v.vault_id(), None, "opening alone changes nothing");
+    v.unlock(Some("pw")).unwrap();
+    let id = v.vault_id().expect("stamped by the unlock");
+    let on_disk = read_header(dir.path()).unwrap();
+    assert_eq!(on_disk.vault_id, Some(id), "and written, so the next open agrees");
+    drop(v);
+
+    let v = Vault::open(dir.path(), registry()).unwrap();
+    assert_eq!(v.vault_id(), Some(id));
+}
+
+#[test]
+fn an_unencrypted_vault_is_stamped_when_it_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Vault::create(dir.path(), cfg(None), registry()).unwrap());
+    rewrite_header(dir.path(), |h| {
+        h.as_object_mut().unwrap().remove("vaultId");
+    });
+    let v = Vault::open(dir.path(), registry()).unwrap();
+    assert!(v.vault_id().is_some());
+}
+
+#[test]
+fn a_read_only_copy_does_not_stamp_a_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Vault::create(dir.path(), cfg(Some("pw")), registry()).unwrap());
+    rewrite_header(dir.path(), |h| {
+        h.as_object_mut().unwrap().remove("vaultId");
+    });
+    let first = Vault::open(dir.path(), registry()).unwrap();
+    // Opened while the first holds the write lock: reads, never writes.
+    let second = Vault::open(dir.path(), registry()).unwrap();
+    assert!(!second.is_writable());
+    second.unlock(Some("pw")).unwrap();
+    assert_eq!(second.vault_id(), None);
+    assert_eq!(read_header(dir.path()).unwrap().vault_id, None);
+    drop(first);
+}
+
+#[test]
+fn a_header_setting_changed_here_keeps_the_fields_a_newer_build_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Vault::create(dir.path(), cfg(Some("pw")), registry()).unwrap());
+    rewrite_header(dir.path(), |h| {
+        h["futureThing"] = serde_json::json!({ "kept": true });
+    });
+    let v = Vault::open(dir.path(), registry()).unwrap();
+    v.set_auto_lock(30).unwrap();
+    v.change_password(Some("pw"), Some("pw2")).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join(HEADER_FILENAME)).unwrap()).unwrap();
+    assert_eq!(json["futureThing"]["kept"], true);
+    assert_eq!(json["autoLockSeconds"], 30);
+}
+
+#[test]
+fn the_status_says_whether_a_recovery_code_is_set_and_says_nothing_when_it_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::create(dir.path(), cfg(Some("pw")), registry()).unwrap();
+    let plain = serde_json::to_value(v.status()).unwrap();
+    assert!(plain.get("recoverySet").is_none(), "a personal answer reads as it always did");
+    v.set_recovery("pw").unwrap();
+    assert_eq!(serde_json::to_value(v.status()).unwrap()["recoverySet"], true);
+    // An answer from a build before the field still reads.
+    let mut old = plain;
+    old.as_object_mut().unwrap().remove("recoverySet");
+    let status: VaultStatus = serde_json::from_value(old).unwrap();
+    assert!(!status.recovery_set);
+}
+
+#[test]
+fn a_personal_installation_is_never_refused_an_unencrypted_vault() {
+    // This process is not a multi-user server (nothing in the unit tests
+    // sets the mode), so the refusal made for one lets an unencrypted vault
+    // through at every door: made, opened and restored.
+    let dir = tempfile::tempdir().unwrap();
+    drop(Vault::create(dir.path(), cfg(None), registry()).unwrap());
+    let header = read_header(dir.path()).unwrap();
+    assert!(refuse_unencrypted_on_server(&header).is_ok());
+    assert!(Vault::open(dir.path(), registry()).unwrap().is_unlocked());
+}

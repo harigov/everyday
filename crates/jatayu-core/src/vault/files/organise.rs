@@ -571,7 +571,7 @@ impl Vault {
         };
         let name = validate_file_name(&entry.name).unwrap_or_else(|_| "file".to_string());
         // `dir` empties what was there, so the file is always made anew.
-        let target = disk::OpenCopies::for_vault(self.path()).dir(id)?.join(name);
+        let target = self.open_copies().dir(id)?.join(name);
         self.blob_to_path(*blob, &target, true)?;
         Ok(target)
     }
@@ -587,8 +587,8 @@ impl Vault {
     /// This vault's own only; [`Vault::sweep_left_behind_plaintext`] looks
     /// wider.
     pub fn sweep_open_copies(&self, older_than: std::time::Duration) -> Result<u32> {
-        let mut swept = disk::OpenCopies::for_vault(self.path()).sweep(older_than)?;
-        swept += disk::UploadStaging::for_vault(self.path()).sweep(older_than)?;
+        let mut swept = self.open_copies().sweep(older_than)?;
+        swept += self.upload_staging().sweep(older_than)?;
         if let Ok(Some(folder)) = self.files_folder() {
             swept += folder.sweep_open(std::time::Duration::ZERO).unwrap_or(0);
         }
@@ -606,8 +606,7 @@ impl Vault {
     /// the key. Another program that has a copy open keeps reading it on
     /// unix; on Windows such a file cannot be deleted, and waits for a sweep.
     pub fn remove_plaintext_scratch(&self) -> u32 {
-        disk::OpenCopies::for_vault(self.path()).remove_all()
-            + disk::UploadStaging::for_vault(self.path()).remove_all()
+        self.open_copies().remove_all() + self.upload_staging().remove_all()
     }
 
     /// Clear out the plaintext a run that is gone left behind, as the vault is

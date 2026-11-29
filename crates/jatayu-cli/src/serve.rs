@@ -23,6 +23,60 @@ pub struct ServeOptions<'a> {
     pub web_ui: Option<&'a std::path::Path>,
 }
 
+/// What a running service needs besides its listeners: the assistant's
+/// scheduler, background jobs and the mail supervisor, with the handles to
+/// stop them. One person's, so a server holding several people's vaults has
+/// one of these for each.
+pub(crate) struct Brought {
+    pub supervisor: std::sync::Arc<jatayu_service::supervisor::Supervisor>,
+    /// Tells the scheduler and the job worker to finish their tick and stop.
+    pub stop: tokio::sync::watch::Sender<bool>,
+    pub scheduling: tokio::task::JoinHandle<()>,
+    pub working: tokio::task::JoinHandle<()>,
+}
+
+/// Start everything that runs behind a service rather than in front of it.
+///
+/// This is the body `jatayu serve` always had after its listeners were up,
+/// moved here so that a server holding several people's vaults can do the
+/// same for each person without a second copy to drift. `sink` is the
+/// service's final event sink, installed before the supervisor is built so
+/// its own announcements reach it; the personal server passes the one it
+/// already settled on.
+///
+/// The scheduler and jobs do nothing until the vault is unlocked.
+pub(crate) fn bring_up(
+    service: std::sync::Arc<jatayu_service::Service>,
+    sink: std::sync::Arc<dyn jatayu_service::events::EventSink>,
+) -> Brought {
+    service.set_events(sink);
+    // The assistant's routines, on the caller's runtime. This is the shape the
+    // feature was built for: a machine under a desk, no window anywhere, and a
+    // seven o'clock brief that happens anyway.
+    let (stop, listen) = tokio::sync::watch::channel(false);
+    let scheduling = tokio::spawn(jatayu_service::scheduler::run(service.clone(), listen.clone()));
+    // Background jobs, beside the scheduler and stopped with it -- see
+    // `jatayu_service::jobs`.
+    let working = tokio::spawn(jatayu_service::jobs::run(service.clone(), listen));
+
+    // Mail's per-account sync tasks, tied to this vault's lock through
+    // `Service::locked` and `Service::unlocked` -- see
+    // `jatayu_service::supervisor`'s module doc. Built after the sink is set,
+    // so its announcements reach it.
+    let supervisor =
+        std::sync::Arc::new(jatayu_service::supervisor::Supervisor::new(service.events()));
+    service.set_supervisor(supervisor.clone());
+    // Chat links, on the supervisor just installed: a machine under a desk is
+    // exactly where a phone's questions should be answered from. If the vault
+    // is already open and unlocked (`--keychain`), this starts every
+    // switched-on link straight away; otherwise unlocking does.
+    service.set_chat_runner(std::sync::Arc::new(jatayu_chat::Runner));
+    // The refreshers likewise: unlocking starts them on a vault that needs it,
+    // and nothing else will on one that is already open.
+    service.start_refreshers();
+    Brought { supervisor, stop, scheduling, working }
+}
+
 pub(crate) fn serve(
     vault: Vault,
     vault_path: &std::path::Path,
@@ -134,34 +188,12 @@ pub(crate) fn serve(
             }
         }
 
-        // The assistant's routines, on this runtime rather than one of their
-        // own. This is the shape the feature was built for: a machine under a
-        // desk, no window anywhere, and a seven o'clock brief that happens
-        // anyway. It does nothing until the first client unlocks the vault.
-        let (stop_scheduler, listen) = tokio::sync::watch::channel(false);
-        let scheduling =
-            tokio::spawn(jatayu_service::scheduler::run(service.clone(), listen.clone()));
-        // Background jobs, beside the scheduler and stopped with it -- see
-        // `jatayu_service::jobs`.
-        let working = tokio::spawn(jatayu_service::jobs::run(service.clone(), listen));
-
-        // Mail's future per-account sync tasks, tied to this vault's lock
-        // through `Service::locked` and `Service::unlocked` -- see
-        // `jatayu_service::supervisor`'s module doc. Built here, after
-        // every `set_events` call above, so its own announcements reach
-        // whichever sinks this run ended up with; nothing has registered a
-        // task on it yet.
-        let supervisor =
-            std::sync::Arc::new(jatayu_service::supervisor::Supervisor::new(service.events()));
-        service.set_supervisor(supervisor.clone());
-        // Chat links, on the supervisor just installed: a machine under a desk
-        // is exactly where a phone's questions should be answered from. If
-        // the vault is already open and unlocked (`--keychain`), this starts
-        // every switched-on link straight away; otherwise unlocking does.
-        service.set_chat_runner(std::sync::Arc::new(jatayu_chat::Runner));
-        // The refreshers likewise: unlocking starts them on a vault that needs
-        // it, and nothing else will on one that is already open.
-        service.start_refreshers();
+        // The assistant's routines, jobs, mail sync tasks, chat links and
+        // refreshers, on this runtime rather than one of their own. The
+        // sinks above are all in place, so the supervisor built inside
+        // announces to whichever this run ended up with. See `bring_up`.
+        let Brought { supervisor, stop: stop_scheduler, scheduling, working } =
+            bring_up(service.clone(), service.events());
 
         // The local socket as well, always. It is how `jatayu new` writes
         // through a running server instead of coming up read-only beside it,
@@ -259,7 +291,7 @@ pub(crate) fn serve(
 /// when given, otherwise a `ui` folder beside this binary, otherwise the
 /// repository's own `ui/dist` -- which is where `npm run build` leaves it
 /// for somebody running from a checkout.
-fn web_assets(asked: Option<&std::path::Path>) -> Result<jatayu_server::web::Assets> {
+pub(crate) fn web_assets(asked: Option<&std::path::Path>) -> Result<jatayu_server::web::Assets> {
     let candidates: Vec<std::path::PathBuf> = match asked {
         Some(dir) => vec![dir.to_path_buf()],
         None => {
@@ -288,7 +320,7 @@ fn web_assets(asked: Option<&std::path::Path>) -> Result<jatayu_server::web::Ass
 /// Two rows of the code per line, because a terminal cell is about twice as
 /// tall as it is wide and a code drawn one row per line comes out stretched
 /// enough that some scanners refuse it. Light on dark, with a quiet zone.
-fn terminal_qr(url: &str) -> String {
+pub(crate) fn terminal_qr(url: &str) -> String {
     use qrcode::{Color, EcLevel, QrCode};
     let Ok(code) = QrCode::with_error_correction_level(url.as_bytes(), EcLevel::M) else {
         return String::new();

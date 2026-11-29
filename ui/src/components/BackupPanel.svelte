@@ -358,255 +358,269 @@
         </p>
       {/if}
 
-      <section aria-labelledby="backup-where">
-        <h3 class="eyebrow" id="backup-where">Where</h3>
-        <div class="seg-group" role="radiogroup" aria-labelledby="backup-where">
-          {#each DESTINATION_KINDS as k (k.value)}
-            <button
-              class="seg-opt"
-              class:on={kind === k.value}
-              role="radio"
-              aria-checked={kind === k.value}
-              onclick={() => pickKind(k.value)}
-            >
-              {k.label}
-            </button>
-          {/each}
-        </div>
-
-        {#if !d}
+      {#if app.onSharedServer}
+        <!-- One destination for the whole server, with a prefix for each
+             person, copies still sealed under each person's own key: the
+             administrator chooses where, and nobody else is shown a folder
+             or a credential of theirs. -->
+        <section aria-labelledby="backup-where">
+          <h3 class="eyebrow" id="backup-where">Where</h3>
           <p class="hint">
-            Nowhere yet. A folder can be another disk, a network share or a folder that syncs; a
-            bucket can be at Amazon, at Google, or at any service that speaks S3.
+            Set by the server's administrator. Your copies go to the server's backup place, sealed
+            under your own key, so the administrator can restore them but cannot read them.
           </p>
-        {:else if d.type === 'folder'}
-          <div class="setting">
-            <label class="caption" for="backup-folder">Folder</label>
-            <div class="with-button">
+        </section>
+      {:else}
+        <section aria-labelledby="backup-where">
+          <h3 class="eyebrow" id="backup-where">Where</h3>
+          <div class="seg-group" role="radiogroup" aria-labelledby="backup-where">
+            {#each DESTINATION_KINDS as k (k.value)}
+              <button
+                class="seg-opt"
+                class:on={kind === k.value}
+                role="radio"
+                aria-checked={kind === k.value}
+                onclick={() => pickKind(k.value)}
+              >
+                {k.label}
+              </button>
+            {/each}
+          </div>
+
+          {#if !d}
+            <p class="hint">
+              Nowhere yet. A folder can be another disk, a network share or a folder that syncs; a
+              bucket can be at Amazon, at Google, or at any service that speaks S3.
+            </p>
+          {:else if d.type === 'folder'}
+            <div class="setting">
+              <label class="caption" for="backup-folder">Folder</label>
+              <div class="with-button">
+                <input
+                  id="backup-folder"
+                  bind:value={d.path}
+                  placeholder="/media/you/Backup Disk/Jatayu"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+                {#if canPick}
+                  <button
+                    class="btn btn-outline"
+                    disabled={picking}
+                    onclick={() => void chooseFolder()}
+                  >
+                    Choose…
+                  </button>
+                {/if}
+              </div>
+            </div>
+            {#if pickProblem}<p class="problem">{pickProblem}</p>{/if}
+            {#if app.remote}
+              <p class="hint">
+                Type the folder's path as the server sees it: the backup runs there, so this
+                computer's folders are not on offer.
+              </p>
+            {/if}
+            <p class="hint">
+              Another disk, a network share, or a folder that syncs somewhere else. A disk that is
+              sometimes unplugged is fine: nothing is written while it is away, backups try again
+              every half hour until it is back, and you are told if it stays away longer than the
+              schedule allows.
+            </p>
+          {:else if d.type === 's3'}
+            <div class="pair">
+              <label class="setting">
+                <span class="caption">Bucket</span>
+                <input
+                  bind:value={d.bucket}
+                  placeholder="my-backups"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
+              <label class="setting">
+                <span class="caption">Folder inside the bucket</span>
+                <input
+                  bind:value={d.prefix}
+                  placeholder="jatayu"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
+            </div>
+            <label class="setting">
+              <span class="caption">Region</span>
               <input
-                id="backup-folder"
-                bind:value={d.path}
-                placeholder="/media/you/Backup Disk/Jatayu"
+                value={d.region ?? ''}
+                oninput={(e) => (d.region = e.currentTarget.value)}
+                placeholder="From your AWS profile"
                 spellcheck="false"
                 autocomplete="off"
               />
-              {#if canPick}
-                <button
-                  class="btn btn-outline"
-                  disabled={picking}
-                  onclick={() => void chooseFolder()}
-                >
-                  Choose…
-                </button>
+            </label>
+
+            <details class="more" bind:open={endpointOpen}>
+              <summary>Another S3-compatible service</summary>
+              <div class="more-body">
+                <label class="setting">
+                  <span class="caption">Endpoint</span>
+                  <input
+                    value={d.endpoint ?? ''}
+                    oninput={(e) => (d.endpoint = e.currentTarget.value)}
+                    placeholder="https://<account>.r2.cloudflarestorage.com"
+                    spellcheck="false"
+                    autocomplete="off"
+                  />
+                </label>
+                <p class="hint">
+                  The service’s address: Cloudflare R2, Backblaze B2, MinIO, Wasabi, or Google Cloud
+                  Storage with HMAC keys. Leave it empty for Amazon. It has to be https:// unless
+                  the service is on this computer.
+                </p>
+              </div>
+            </details>
+
+            <!-- `group` rather than `radiogroup`: the profile and the key fields
+             sit between the two choices they belong to. -->
+            <div class="setting" role="group" aria-labelledby="backup-s3-credentials">
+              <span class="caption" id="backup-s3-credentials">Signed in with</span>
+              <label class="choice">
+                <input
+                  type="radio"
+                  name="backup-s3-credentials"
+                  checked={d.credentials === 'thisComputer'}
+                  onchange={() => (d.credentials = 'thisComputer')}
+                />
+                <span>
+                  <b>From this computer</b>
+                  <small>
+                    The <code>AWS_*</code> variables, a profile in <code>~/.aws</code>, or whatever
+                    the AWS CLI can export for it — SSO and assumed roles included. Nothing is
+                    stored in the vault.
+                  </small>
+                </span>
+              </label>
+              {#if d.credentials === 'thisComputer'}
+                <label class="setting nested">
+                  <span class="caption">Profile</span>
+                  <input
+                    value={d.profile ?? ''}
+                    oninput={(e) => (d.profile = e.currentTarget.value)}
+                    placeholder="default"
+                    spellcheck="false"
+                    autocomplete="off"
+                  />
+                </label>
+              {/if}
+              <label class="choice">
+                <input
+                  type="radio"
+                  name="backup-s3-credentials"
+                  checked={d.credentials === 'stored'}
+                  onchange={() => (d.credentials = 'stored')}
+                />
+                <span>
+                  <b>An access key</b>
+                  <small>
+                    Pasted here and sealed in the vault, for a service whose keys are not kept in
+                    <code>~/.aws</code>. It cannot be shown again, only replaced.
+                  </small>
+                </span>
+              </label>
+              {#if d.credentials === 'stored'}
+                <div class="nested">
+                  {#if view.hasKeys}
+                    <div class="stored">
+                      <span><Icon name="lock" size={14} /> An access key is stored.</span>
+                      <button class="link" onclick={() => void removeKeys()}>Remove</button>
+                    </div>
+                  {/if}
+                  <div class="pair">
+                    <label class="setting">
+                      <span class="caption"
+                        >{view.hasKeys ? 'New access key ID' : 'Access key ID'}</span
+                      >
+                      <input
+                        bind:value={accessKeyId}
+                        placeholder="AKIA…"
+                        spellcheck="false"
+                        autocomplete="off"
+                      />
+                    </label>
+                    <label class="setting">
+                      <span class="caption">Secret access key</span>
+                      <input
+                        type="password"
+                        bind:value={secretAccessKey}
+                        spellcheck="false"
+                        autocomplete="off"
+                      />
+                    </label>
+                  </div>
+                </div>
               {/if}
             </div>
-          </div>
-          {#if pickProblem}<p class="problem">{pickProblem}</p>{/if}
-          {#if app.remote}
-            <p class="hint">
-              Type the folder's path as the server sees it: the backup runs there, so this
-              computer's folders are not on offer.
-            </p>
-          {/if}
-          <p class="hint">
-            Another disk, a network share, or a folder that syncs somewhere else. A disk that is
-            sometimes unplugged is fine: nothing is written while it is away, backups try again
-            every half hour until it is back, and you are told if it stays away longer than the
-            schedule allows.
-          </p>
-        {:else if d.type === 's3'}
-          <div class="pair">
-            <label class="setting">
-              <span class="caption">Bucket</span>
-              <input
-                bind:value={d.bucket}
-                placeholder="my-backups"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </label>
-            <label class="setting">
-              <span class="caption">Folder inside the bucket</span>
-              <input
-                bind:value={d.prefix}
-                placeholder="jatayu"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </label>
-          </div>
-          <label class="setting">
-            <span class="caption">Region</span>
-            <input
-              value={d.region ?? ''}
-              oninput={(e) => (d.region = e.currentTarget.value)}
-              placeholder="From your AWS profile"
-              spellcheck="false"
-              autocomplete="off"
-            />
-          </label>
-
-          <details class="more" bind:open={endpointOpen}>
-            <summary>Another S3-compatible service</summary>
-            <div class="more-body">
+          {:else}
+            <div class="pair">
               <label class="setting">
-                <span class="caption">Endpoint</span>
+                <span class="caption">Bucket</span>
                 <input
-                  value={d.endpoint ?? ''}
-                  oninput={(e) => (d.endpoint = e.currentTarget.value)}
-                  placeholder="https://<account>.r2.cloudflarestorage.com"
+                  bind:value={d.bucket}
+                  placeholder="my-backups"
                   spellcheck="false"
                   autocomplete="off"
                 />
               </label>
-              <p class="hint">
-                The service’s address: Cloudflare R2, Backblaze B2, MinIO, Wasabi, or Google Cloud
-                Storage with HMAC keys. Leave it empty for Amazon. It has to be https:// unless the
-                service is on this computer.
-              </p>
+              <label class="setting">
+                <span class="caption">Folder inside the bucket</span>
+                <input
+                  bind:value={d.prefix}
+                  placeholder="jatayu"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
             </div>
-          </details>
-
-          <!-- `group` rather than `radiogroup`: the profile and the key fields
-             sit between the two choices they belong to. -->
-          <div class="setting" role="group" aria-labelledby="backup-s3-credentials">
-            <span class="caption" id="backup-s3-credentials">Signed in with</span>
-            <label class="choice">
-              <input
-                type="radio"
-                name="backup-s3-credentials"
-                checked={d.credentials === 'thisComputer'}
-                onchange={() => (d.credentials = 'thisComputer')}
-              />
-              <span>
-                <b>From this computer</b>
-                <small>
-                  The <code>AWS_*</code> variables, a profile in <code>~/.aws</code>, or whatever
-                  the AWS CLI can export for it — SSO and assumed roles included. Nothing is stored
-                  in the vault.
-                </small>
-              </span>
-            </label>
-            {#if d.credentials === 'thisComputer'}
-              <label class="setting nested">
-                <span class="caption">Profile</span>
-                <input
-                  value={d.profile ?? ''}
-                  oninput={(e) => (d.profile = e.currentTarget.value)}
-                  placeholder="default"
-                  spellcheck="false"
-                  autocomplete="off"
-                />
-              </label>
-            {/if}
-            <label class="choice">
-              <input
-                type="radio"
-                name="backup-s3-credentials"
-                checked={d.credentials === 'stored'}
-                onchange={() => (d.credentials = 'stored')}
-              />
-              <span>
-                <b>An access key</b>
-                <small>
-                  Pasted here and sealed in the vault, for a service whose keys are not kept in
-                  <code>~/.aws</code>. It cannot be shown again, only replaced.
-                </small>
-              </span>
-            </label>
-            {#if d.credentials === 'stored'}
-              <div class="nested">
-                {#if view.hasKeys}
-                  <div class="stored">
-                    <span><Icon name="lock" size={14} /> An access key is stored.</span>
-                    <button class="link" onclick={() => void removeKeys()}>Remove</button>
-                  </div>
-                {/if}
-                <div class="pair">
-                  <label class="setting">
-                    <span class="caption"
-                      >{view.hasKeys ? 'New access key ID' : 'Access key ID'}</span
-                    >
-                    <input
-                      bind:value={accessKeyId}
-                      placeholder="AKIA…"
-                      spellcheck="false"
-                      autocomplete="off"
-                    />
-                  </label>
-                  <label class="setting">
-                    <span class="caption">Secret access key</span>
-                    <input
-                      type="password"
-                      bind:value={secretAccessKey}
-                      spellcheck="false"
-                      autocomplete="off"
-                    />
-                  </label>
-                </div>
-              </div>
-            {/if}
-          </div>
-        {:else}
-          <div class="pair">
             <label class="setting">
-              <span class="caption">Bucket</span>
+              <span class="caption">Key file</span>
               <input
-                bind:value={d.bucket}
-                placeholder="my-backups"
+                value={d.credentialsFile ?? ''}
+                oninput={(e) => (d.credentialsFile = e.currentTarget.value)}
+                placeholder="Optional"
                 spellcheck="false"
                 autocomplete="off"
               />
             </label>
-            <label class="setting">
-              <span class="caption">Folder inside the bucket</span>
-              <input
-                bind:value={d.prefix}
-                placeholder="jatayu"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </label>
-          </div>
-          <label class="setting">
-            <span class="caption">Key file</span>
-            <input
-              value={d.credentialsFile ?? ''}
-              oninput={(e) => (d.credentialsFile = e.currentTarget.value)}
-              placeholder="Optional"
-              spellcheck="false"
-              autocomplete="off"
-            />
-          </label>
-          <p class="hint">
-            Signs in as this computer’s Google account: run
-            <code>gcloud auth application-default login</code> once. Name a key file — a service account’s
-            JSON key — to sign in with that instead.
-          </p>
-        {/if}
-
-        {#if d}
-          <div class="test">
-            <button class="btn btn-outline" disabled={checking} onclick={() => void test()}>
-              {checking ? 'Trying…' : 'Test'}
-            </button>
-            {#if shownCheck}
-              <p class="check" class:ok={shownCheck.ok} class:bad={!shownCheck.ok} role="status">
-                {sentence(shownCheck.message)}
-              </p>
-            {:else}
-              <p class="hint">
-                Writes a small file there, reads it back and deletes it. Nothing is saved.
-              </p>
-            {/if}
-          </div>
-          {#if keyApplies && keyTyped}
             <p class="hint">
-              A test signs with the key already stored. Save to try the one typed above.
+              Signs in as this computer’s Google account: run
+              <code>gcloud auth application-default login</code> once. Name a key file — a service account’s
+              JSON key — to sign in with that instead.
             </p>
           {/if}
-        {/if}
-      </section>
+
+          {#if d}
+            <div class="test">
+              <button class="btn btn-outline" disabled={checking} onclick={() => void test()}>
+                {checking ? 'Trying…' : 'Test'}
+              </button>
+              {#if shownCheck}
+                <p class="check" class:ok={shownCheck.ok} class:bad={!shownCheck.ok} role="status">
+                  {sentence(shownCheck.message)}
+                </p>
+              {:else}
+                <p class="hint">
+                  Writes a small file there, reads it back and deletes it. Nothing is saved.
+                </p>
+              {/if}
+            </div>
+            {#if keyApplies && keyTyped}
+              <p class="hint">
+                A test signs with the key already stored. Save to try the one typed above.
+              </p>
+            {/if}
+          {/if}
+        </section>
+      {/if}
     {:else if sub === 'when'}
       <section aria-labelledby="backup-when">
         <h3 class="eyebrow" id="backup-when">When</h3>

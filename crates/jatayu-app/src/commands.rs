@@ -28,6 +28,7 @@
 use jatayu_core::VaultStatus;
 #[cfg(desktop)]
 use jatayu_core::{Journal, VaultConfig};
+use jatayu_service::Ctx;
 use jatayu_service::agent::AgentEvent;
 use jatayu_service::error::{CommandError, CommandResult};
 #[cfg(desktop)]
@@ -185,9 +186,16 @@ async fn remote_bootstrap(state: &AppState) -> Bootstrap {
         protocol: jatayu_service::PROTOCOL,
         remotes: remotes::list(),
         remote: session.connection(),
-        // The key to a vault on another computer is that computer's
-        // business, and this switch is about the one held here.
-        opens_itself: false,
+        // The vault's own key is the other computer's business and this
+        // switch, for a vault there, is about what this device keeps: its
+        // half of the key, which the server unwraps after a restart. See
+        // `enable_remote_unlock`.
+        opens_itself: match session.connection() {
+            Some(connection) => {
+                blocking(move || Ok(remotes::has_unlock_key(&connection))).await.unwrap_or(false)
+            }
+            None => false,
+        },
         mobile: cfg!(mobile),
     }
 }
@@ -673,6 +681,202 @@ pub async fn connect_remote(
     attach(&app, &state, client).await
 }
 
+/// A link to a server, read for signing in or joining: no pairing code in it.
+///
+/// [`jatayu_server::pairing::parse`] insists on a code, which a server holding
+/// several people's vaults has no use for in the link it gives out to sign in
+/// by (the invitation code is typed beside it, and a sign-in has none). A
+/// link that has one is read as it is -- a person's invitation link may carry
+/// its code -- and one that has none is read with a stand-in that is dropped
+/// again, so the code is whatever the link said and nothing else.
+fn read_server_link(link: &str) -> CommandResult<jatayu_server::pairing::Invite> {
+    let invalid = |message: String| CommandError::new("invalid", message);
+    let trimmed = link.trim();
+    let has_code = trimmed
+        .split_once('?')
+        .is_some_and(|(_, query)| query.split('&').any(|pair| pair.starts_with("code=")));
+    if has_code {
+        return jatayu_server::pairing::parse(trimmed).map_err(invalid);
+    }
+    let separator = if trimmed.contains('?') { "&" } else { "?" };
+    let mut invite =
+        jatayu_server::pairing::parse(&format!("{trimmed}{separator}code=-")).map_err(invalid)?;
+    invite.code.clear();
+    Ok(invite)
+}
+
+/// This computer's name for the server's device list, without blocking the
+/// async workers (on a Mac it starts `scutil` and waits for it).
+async fn this_device_name() -> String {
+    tauri::async_runtime::spawn_blocking(device_name)
+        .await
+        .unwrap_or_else(|_| "A computer".to_string())
+}
+
+/// Sign in to a server holding several people's vaults, as `user`, and
+/// connect to that person's vault.
+///
+/// `desktop` is whether this device lends its desk to the server (the
+/// assistant opening a link, typing where this keyboard has focus); a phone
+/// does not. The answer is [`connect_remote`]'s.
+#[tauri::command]
+pub async fn connect_remote_login(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    link: String,
+    user: String,
+    password: String,
+    desktop: Option<bool>,
+) -> CommandResult<Connected> {
+    let invite = read_server_link(&link)?;
+    let user = user.trim();
+    if user.is_empty() || password.is_empty() {
+        return Err(CommandError::new("invalid", "enter your name and your password"));
+    }
+    let device_name = this_device_name().await;
+    let (client, token) = RemoteClient::login(
+        &invite,
+        user,
+        &password,
+        &device_name,
+        desktop.unwrap_or(cfg!(desktop)),
+    )
+    .await?;
+    remotes::remember(client.connection(), &token)?;
+    attach(&app, &state, client).await
+}
+
+/// What joining a server answers with: [`Connected`], and the recovery code
+/// to show once. It is the person's only way back in if the password is
+/// forgotten -- nobody on the server can reset it -- and it is not kept
+/// anywhere this can show it again.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrolledRemote {
+    #[serde(flatten)]
+    pub connected: Connected,
+    pub recovery_code: String,
+}
+
+/// Join a server holding several people's vaults with an invitation, choosing
+/// a password, and connect to the vault that makes.
+///
+/// The person's time zone is this computer's: the server has no other way to
+/// know when their day starts, and it is theirs to change afterwards.
+#[tauri::command]
+pub async fn enroll_remote(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    link: String,
+    code: String,
+    password: String,
+    desktop: Option<bool>,
+) -> CommandResult<EnrolledRemote> {
+    let invite = read_server_link(&link)?;
+    let code = code.trim();
+    if code.is_empty() || password.is_empty() {
+        return Err(CommandError::new(
+            "invalid",
+            "enter the invitation code and choose a password",
+        ));
+    }
+    let device_name = this_device_name().await;
+    let zone = jiff::tz::TimeZone::system().iana_name().map(str::to_string);
+    let (client, token, recovery_code) = RemoteClient::enroll(
+        &invite,
+        code,
+        &password,
+        &device_name,
+        desktop.unwrap_or(cfg!(desktop)),
+        zone.as_deref(),
+    )
+    .await?;
+    remotes::remember(client.connection(), &token)?;
+    let connected = attach(&app, &state, client).await?;
+    Ok(EnrolledRemote { connected, recovery_code })
+}
+
+/// The connection this window is on, and its client, or why this is not a
+/// vault on another computer.
+fn this_remote(state: &AppState) -> CommandResult<Arc<Remote>> {
+    match state.session() {
+        crate::state::SessionHandle::Remote(remote) => Ok(remote),
+        crate::state::SessionHandle::Local(_) => Err(CommandError::new(
+            jatayu_service::error::codes::UNSUPPORTED,
+            "this window is looking at a vault on this computer; its key is kept here",
+        )),
+    }
+}
+
+/// Let this device open the vault on the server after the server restarts,
+/// without the password.
+///
+/// The password is asked for here, as for `set_opens_itself`: the switch's
+/// whole effect is that the password stops being needed from this device.
+/// This device makes a key of its own and keeps it in its keychain; the
+/// server keeps the vault's key wrapped under it, beside this device's entry
+/// in its device list, and sends it back to nobody. Anyone using this device
+/// while it is on can open the vault; revoking the device on the server ends
+/// that.
+///
+/// The key is kept *first*, so a server that took the wrapped key can never
+/// be left holding one nothing here can open. If the server then refuses
+/// (a wrong password, a vault with no password), the key kept is dropped
+/// again -- or, if this device had a working one already, put back.
+#[tauri::command]
+pub async fn enable_remote_unlock(
+    state: State<'_, AppState>,
+    password: String,
+) -> CommandResult<bool> {
+    let remote = this_remote(&state)?;
+    let connection = remote.client.connection().clone();
+    let key = jatayu_core::crypto::KeyText::new(jatayu_core::hex::encode(
+        jatayu_core::crypto::SecretKey::random().expose(),
+    ));
+    let (kept, held) = (connection.clone(), key);
+    // Off the async runtime: the keychain is a blocking call everywhere.
+    let (previous, key) = blocking(move || {
+        let previous = remotes::unlock_key(&kept);
+        remotes::put_unlock_key(&kept, &held)?;
+        Ok((previous, held))
+    })
+    .await?;
+    let sent = remote.client.enable_device_unlock(&Ctx::local(), &password, key.as_str()).await;
+    if let Err(e) = sent {
+        let _ = blocking(move || {
+            match previous {
+                Some(old) => {
+                    let _ = remotes::put_unlock_key(&connection, &old);
+                }
+                None => remotes::forget_unlock_key(&connection),
+            }
+            Ok(())
+        })
+        .await;
+        return Err(e);
+    }
+    Ok(true)
+}
+
+/// Stop this device opening the vault on the server after a restart: the
+/// server drops its half, then this device drops its own.
+///
+/// In that order, so a server that could not be reached leaves the key where
+/// it is and the switch can be tried again, rather than a device that
+/// forgot a key the server still honours.
+#[tauri::command]
+pub async fn disable_remote_unlock(state: State<'_, AppState>) -> CommandResult<bool> {
+    let remote = this_remote(&state)?;
+    remote.client.disable_device_unlock(&Ctx::local()).await?;
+    let connection = remote.client.connection().clone();
+    blocking(move || {
+        remotes::forget_unlock_key(&connection);
+        Ok(())
+    })
+    .await?;
+    Ok(false)
+}
+
 /// Reconnect to a server this copy already paired with.
 #[tauri::command]
 pub async fn reconnect_remote(
@@ -737,6 +941,14 @@ pub(crate) async fn attach(
     // in them to the vault they were looking at -- which `connect` is about
     // to close. See `close_app_windows`.
     close_app_windows(app).await;
+    // A server that restarted while this device was away is locked, and a
+    // device that was told to open it does so now, before anything looks.
+    // Only here, on a connection being made: never on a lock heard over one
+    // that is live, which would undo somebody's own Lock. See
+    // `remote::settle_lock_after_outage`. The outcome is not needed -- the
+    // status read below is the truth -- and a key the server refuses is
+    // forgotten by the attempt itself.
+    let _ = remote::open_with_device_key(&client).await;
     let remote = Remote::start(client, sink, app);
     state.connect(remote).await;
     let status =

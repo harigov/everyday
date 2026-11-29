@@ -101,7 +101,17 @@ fn is_snap(path: &Path) -> bool {
 /// Where a session's throwaway profile goes. A snap's browser cannot see the
 /// system's temporary directory -- it has a private one of its own -- so its
 /// profile goes where the snap can write.
-fn profile_root(executable: &Path) -> PathBuf {
+///
+/// On a server holding several people, `scratch` is the person's own scratch
+/// directory (memory-backed, owner-only, wiped at lock): what the browser
+/// writes -- cookies, a page's contents -- is theirs, and must not reach a
+/// disk the administrator can read. It wins over the snap's place; a snap
+/// browser that cannot write there fails to start, which is the safe way to
+/// fail.
+fn profile_root(executable: &Path, scratch: Option<&Path>) -> PathBuf {
+    if let Some(scratch) = scratch {
+        return scratch.to_path_buf();
+    }
     if is_snap(executable)
         && let Some(home) = std::env::var_os("HOME")
     {
@@ -184,8 +194,25 @@ pub struct Launched {
 /// would be killed the moment that thread retired, ten idle seconds later.
 #[cfg(unix)]
 pub fn launch(executable: &Path, proxy: std::net::SocketAddr) -> Result<Launched, String> {
-    type Request =
-        (PathBuf, std::net::SocketAddr, std::sync::mpsc::Sender<Result<Launched, String>>);
+    launch_in(executable, proxy, None)
+}
+
+/// [`launch`], with the profile made inside `scratch` -- a person's own
+/// scratch directory (`Service::layout`'s `scratch`) on a server holding
+/// several people -- instead of the temporary directory. `None` is exactly
+/// [`launch`].
+#[cfg(unix)]
+pub fn launch_in(
+    executable: &Path,
+    proxy: std::net::SocketAddr,
+    scratch: Option<PathBuf>,
+) -> Result<Launched, String> {
+    type Request = (
+        PathBuf,
+        std::net::SocketAddr,
+        Option<PathBuf>,
+        std::sync::mpsc::Sender<Result<Launched, String>>,
+    );
     static LAUNCHER: Mutex<Option<std::sync::mpsc::Sender<Request>>> = Mutex::new(None);
     let (answer, answered) = std::sync::mpsc::channel();
     {
@@ -195,28 +222,32 @@ pub fn launch(executable: &Path, proxy: std::net::SocketAddr) -> Result<Launched
             std::thread::Builder::new()
                 .name("browser-launcher".into())
                 .spawn(move || {
-                    for (executable, proxy, answer) in rx {
-                        let _ = answer.send(launch_here(&executable, proxy));
+                    for (executable, proxy, scratch, answer) in rx {
+                        let _ = answer.send(launch_here(&executable, proxy, scratch.as_deref()));
                     }
                 })
                 .expect("a thread can be started");
             tx
         });
         sender
-            .send((executable.to_path_buf(), proxy, answer))
+            .send((executable.to_path_buf(), proxy, scratch, answer))
             .map_err(|_| "the browser launcher has stopped".to_string())?;
     }
     answered.recv().map_err(|_| "the browser launcher has stopped".to_string())?
 }
 
 #[cfg(unix)]
-fn launch_here(executable: &Path, proxy: std::net::SocketAddr) -> Result<Launched, String> {
+fn launch_here(
+    executable: &Path,
+    proxy: std::net::SocketAddr,
+    scratch: Option<&Path>,
+) -> Result<Launched, String> {
     use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let root = profile_root(executable);
+    let root = profile_root(executable, scratch);
     sweep(&root);
     let profile = root.join(format!(
         "{PROFILE_PREFIX}{}-{}",
@@ -325,6 +356,15 @@ pub fn supported() -> bool {
 
 #[cfg(not(unix))]
 pub fn launch(_executable: &Path, _proxy: std::net::SocketAddr) -> Result<Launched, String> {
+    Err("controlling a browser is not available on this platform yet".into())
+}
+
+#[cfg(not(unix))]
+pub fn launch_in(
+    _executable: &Path,
+    _proxy: std::net::SocketAddr,
+    _scratch: Option<PathBuf>,
+) -> Result<Launched, String> {
     Err("controlling a browser is not available on this platform yet".into())
 }
 

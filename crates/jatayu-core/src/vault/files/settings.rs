@@ -10,8 +10,13 @@ use crate::files::{
 use std::path::Path;
 
 impl Vault {
+    /// The settings as stored -- except on a server holding several people's
+    /// vaults, where the folder is the person's own place on the server and
+    /// every origin is sealed, whatever was stored. See [`Vault::set_layout`]
+    /// and [`crate::host::is_multi_user`].
     pub fn files_settings(&self) -> Result<FilesSettings> {
-        self.with_files(|s| s.files_settings())
+        let settings = self.with_files(|s| s.files_settings())?;
+        Ok(served(settings, self.layout().as_ref(), crate::host::is_multi_user()))
     }
 
     /// Validate and store. Trash days at most 3650. A changed `folder` must
@@ -29,6 +34,17 @@ impl Vault {
         if settings.trash_days > 3650 {
             return Err(Error::Invalid("trash days must be at most 3650".into()));
         }
+        if let Some(layout) = self.layout() {
+            // The server decides where a person's files live; what is asked
+            // for is either that place or refused, and the place itself is
+            // never stored, so it follows the layout if that moves.
+            if let Some(chosen) = &settings.folder
+                && Path::new(chosen.trim()) != layout.files
+            {
+                return Err(chosen_elsewhere());
+            }
+            settings.folder = None;
+        }
         if let Some(folder) = &mut settings.folder {
             let trimmed = folder.trim().to_string();
             if trimmed.is_empty() {
@@ -43,6 +59,9 @@ impl Vault {
                 )));
             }
             *folder = trimmed;
+        }
+        if crate::host::is_multi_user() {
+            settings.encrypted = FileOrigin::sealable();
         }
         settings.encrypted.retain(|o| *o != FileOrigin::Found);
         settings.encrypted.sort();
@@ -78,7 +97,10 @@ impl Vault {
         match self.files_folder()? {
             Some(folder) => Ok(folder.state(self.expects_files()?)),
             None => Ok(FolderState::NotSetUp {
-                suggested: disk::default_folder()
+                suggested: self
+                    .layout()
+                    .map(|layout| layout.files)
+                    .or_else(disk::default_folder)
                     .map(|p| p.display().to_string())
                     .unwrap_or_default(),
             }),
@@ -91,9 +113,11 @@ impl Vault {
     /// in it is fine -- the next scan catalogues them.
     pub fn set_up_files_folder(&self, path: Option<&Path>) -> Result<FolderState> {
         self.writable()?;
-        let path = match path {
-            Some(path) => path.to_path_buf(),
-            None => disk::default_folder().ok_or_else(|| {
+        let path = match (self.layout(), path) {
+            (Some(layout), Some(path)) if path != layout.files => return Err(chosen_elsewhere()),
+            (Some(layout), _) => layout.files,
+            (None, Some(path)) => path.to_path_buf(),
+            (None, None) => disk::default_folder().ok_or_else(|| {
                 Error::Invalid("this machine has no home folder to put the files folder in".into())
             })?,
         };
@@ -109,6 +133,8 @@ impl Vault {
         Folder::new(&path).set_up()?;
         let mut settings = self.files_settings()?;
         settings.folder = Some(text.to_string());
+        // With a layout the place is the layout's and is not stored; the
+        // save takes it as that and keeps nothing.
         self.save_files_settings(&settings)?;
         self.folder_state()
     }
@@ -126,6 +152,12 @@ impl Vault {
                     .ok_or_else(|| Error::Invalid("the files folder could not be set up".into()))?
             }
         };
+        // A person's place on a server is the server's to make: it is always
+        // "set up", so nothing else would ever create it.
+        if self.layout().is_some() && !folder.root().join(INTERNAL_DIR).join(disk::MARKER).is_file()
+        {
+            folder.set_up()?;
+        }
         match folder.state(self.expects_files()?) {
             FolderState::Available { .. } => {
                 // A folder somebody made and pointed Settings at, or one
@@ -173,5 +205,72 @@ impl Vault {
             };
             Ok(s.count_files(&filter)? > 0)
         })
+    }
+}
+
+/// The answer to choosing a folder on a server that keeps each person's
+/// files in a place of its own.
+fn chosen_elsewhere() -> Error {
+    Error::Invalid(
+        "on this server your files are kept in a folder it looks after; a different folder \
+         cannot be chosen"
+            .into(),
+    )
+}
+
+/// `settings` as a server holding several people's vaults serves them: the
+/// folder is the person's place (`layout`), and, when `multi_user`, every
+/// origin is sealed. Neither given, they come back untouched.
+fn served(
+    mut settings: FilesSettings,
+    layout: Option<&crate::host::UserLayout>,
+    multi_user: bool,
+) -> FilesSettings {
+    if let Some(layout) = layout {
+        settings.folder = Some(layout.files.display().to_string());
+    }
+    if multi_user {
+        settings.encrypted = FileOrigin::sealable();
+    }
+    settings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::UserLayout;
+    use std::path::PathBuf;
+
+    fn layout(root: &Path) -> UserLayout {
+        UserLayout {
+            root: root.to_path_buf(),
+            vault: root.join("vault"),
+            files: root.join("files"),
+            scratch: root.join("scratch"),
+            backup_cache: root.join("backup"),
+        }
+    }
+
+    fn stored() -> FilesSettings {
+        serde_json::from_str(r#"{"folder":"/home/somebody/Files"}"#).unwrap()
+    }
+
+    #[test]
+    fn a_personal_installation_is_served_what_was_stored() {
+        let settings = stored();
+        assert_eq!(served(settings.clone(), None, false), settings);
+    }
+
+    #[test]
+    fn a_layout_decides_the_folder_and_a_server_seals_everything() {
+        let tmp = PathBuf::from("/srv/jatayu/users/one");
+        let layout = layout(&tmp);
+        let settings = served(stored(), Some(&layout), true);
+        assert_eq!(settings.folder.as_deref(), Some("/srv/jatayu/users/one/files"));
+        assert!(settings.encrypted.contains(&FileOrigin::Mail));
+        assert!(settings.encrypted.contains(&FileOrigin::Files));
+        assert!(!settings.encrypted.contains(&FileOrigin::Found));
+        // A layout alone moves the folder and leaves the sealing as stored.
+        assert!(served(stored(), Some(&layout), false).encrypted.is_empty());
     }
 }

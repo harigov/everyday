@@ -100,6 +100,8 @@ import type {
   ChatLinkId,
   Connected,
   Connection,
+  Enrolled,
+  ModelSources,
   ConversationId,
   Destination,
   Draft,
@@ -760,6 +762,10 @@ const PHONE_SHELL_COMMANDS = new Set([
   'reconnect_remote',
   'disconnect_remote',
   'forget_remote',
+  'connect_remote_login',
+  'enroll_remote',
+  'enable_remote_unlock',
+  'disable_remote_unlock',
   'put_blob',
   'send_message',
   'post_notification',
@@ -1021,6 +1027,53 @@ export const api = {
 
   /** Reconnect to one already paired with. */
   reconnectRemote: (id: string) => invoke<Connected>('reconnect_remote', { id }),
+
+  /**
+   * Sign in to a server holding several people's vaults, by the name and
+   * password the person chose when they joined. `desktop` pairs this device
+   * as a desk of theirs. Answers as `connectRemote` does.
+   */
+  connectRemoteLogin: (link: string, user: string, password: string, desktop: boolean) =>
+    invoke<Connected>('connect_remote_login', { link, user, password, desktop }),
+
+  /**
+   * Join a server with an invitation: the code the administrator gave, and
+   * the password this person chooses. Answers as `connectRemote` does plus the
+   * recovery code, which is shown once and never kept.
+   */
+  enrollRemote: (link: string, code: string, password: string, desktop: boolean) =>
+    invoke<Enrolled>('enroll_remote', { link, code, password, desktop }),
+
+  /**
+   * Let this device send its half of the key back when the server restarts,
+   * so the vault opens without a password. Asks the password. True when it
+   * is now on.
+   */
+  enableRemoteUnlock: (password: string) => invoke<boolean>('enable_remote_unlock', { password }),
+
+  /** Take this device's half of the key away again. True when it is now off. */
+  disableRemoteUnlock: () => invoke<boolean>('disable_remote_unlock'),
+
+  /** Make (or replace) the recovery code. Shown once; the password is asked. */
+  setRecoveryCode: (password: string) =>
+    callCommand<{ code: string }>('set_recovery_code', { password }),
+
+  /** Remove the recovery code. The password is asked. */
+  clearRecoveryCode: (password: string) => callCommand<void>('clear_recovery_code', { password }),
+
+  /**
+   * Choose a new password with the recovery code, from the lock screen. The
+   * answer carries a NEW recovery code: the old one is spent.
+   */
+  resetPasswordWithRecovery: (code: string, next: string) =>
+    callCommand<{ code: string }>('reset_password_with_recovery', { code, next }),
+
+  /**
+   * Whose each model slot is -- the server's or the person's own. Answers
+   * nothing on a personal installation, and a build without the command
+   * answers the same: callers treat a failure as "all their own".
+   */
+  modelSources: () => callCommand<ModelSources>('model_sources', {}),
 
   /** Look at a vault in this process again. The pairing survives. */
   disconnectRemote: () => invoke<void>('disconnect_remote'),

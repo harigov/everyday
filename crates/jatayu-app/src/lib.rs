@@ -581,6 +581,10 @@ pub fn run() {
             // Looking at a vault on another computer.
             commands::list_remotes,
             commands::connect_remote,
+            commands::connect_remote_login,
+            commands::enroll_remote,
+            commands::enable_remote_unlock,
+            commands::disable_remote_unlock,
             commands::reconnect_remote,
             commands::disconnect_remote,
             commands::forget_remote,

@@ -53,6 +53,10 @@ const APP_COMMANDS: &[&str] = &[
     // Looking at a vault on another computer.
     "list_remotes",
     "connect_remote",
+    "connect_remote_login",
+    "enroll_remote",
+    "enable_remote_unlock",
+    "disable_remote_unlock",
     "reconnect_remote",
     "disconnect_remote",
     "forget_remote",

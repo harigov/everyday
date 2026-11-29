@@ -13,12 +13,13 @@
 //! 3. refuses a write whose `Origin` is not this server;
 //! 4. resolves the session -- from `/m/<media token>/...` for a picture or a
 //!    body, from the cookie for anything else -- and tells the routes behind
-//!    it through two headers of its own ([`SESSION_HEADER`] and
-//!    [`ACCESS_HEADER`]), removing any copy a client sent first;
+//!    it through three headers of its own ([`SESSION_HEADER`],
+//!    [`ACCESS_HEADER`] and [`USER_HEADER`], whose person is whose password
+//!    the session typed), removing any copy a client sent first;
 //! 5. adds the headers every answer carries (not HSTS -- see `gatekeeper`).
 //!
 //! The `/v1` routes are `crate::routes`' own, served with
-//! `Transport::Web`, whose `authenticate` reads those two headers and
+//! `Transport::Web`, whose `authenticate` reads those headers and
 //! nothing else.
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -28,20 +29,22 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use jatayu_core::id::UserId;
 use jatayu_service::ctx::{Caller, Ctx, Scope};
-use jatayu_service::error::{CommandError, codes};
+use jatayu_service::error::{CommandError, CommandResult, codes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use super::Config;
 use super::assets::Assets;
-use super::network::Gate;
+use super::network::{Admitted, Gate};
 use super::session::{self, Sessions};
 use crate::auth::Registry;
+use crate::host::{Host, UserRuntime};
 use crate::routes::Server;
-use crate::sse::Broadcaster;
 use crate::wire;
 
 /// Set by the gatekeeper, never believed from a client: the id of the
@@ -50,6 +53,10 @@ pub(crate) const SESSION_HEADER: &str = "x-jatayu-web-session";
 /// Set by the gatekeeper beside [`SESSION_HEADER`]: `full` for a request
 /// that carried the cookie, `media` for one that carried the media token.
 pub(crate) const ACCESS_HEADER: &str = "x-jatayu-web-access";
+/// Set by the gatekeeper beside [`SESSION_HEADER`]: the person the session
+/// belongs to -- their `UserId`, as text. Stripped from every request first,
+/// as the other two are, so no client can claim somebody else's service.
+pub(crate) const USER_HEADER: &str = "x-jatayu-web-user";
 /// Sent by the page: which tab of the browser this is. Every tab shares the
 /// one cookie, and so the one session; without this, a write made in one
 /// tab was stamped with the very origin the other tab's event stream skips
@@ -101,10 +108,12 @@ const API_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox
 
 pub(crate) struct WebState {
     pub server: Arc<Server>,
+    /// Whose services these routes reach: one on a personal server, a
+    /// person each on a shared one.
+    pub host: Arc<Host>,
     pub sessions: Arc<Sessions>,
     pub gate: Arc<Gate>,
     pub assets: Assets,
-    pub broadcaster: Arc<Broadcaster>,
     pub registry: Arc<Registry>,
     pub config: Config,
     /// `https://name:port` for every name the certificate carries, for the
@@ -157,10 +166,20 @@ async fn gatekeeper(State(state): State<Arc<WebState>>, mut req: Request, next: 
             "This server does not answer requests passed on by a proxy.",
         );
     }
-    if let Err(why) = state.gate.admit(peer).await {
-        tracing::info!(%peer, %why, "refused a browser");
-        return refuse(StatusCode::FORBIDDEN, "forbidden", "This device may not open this vault.");
-    }
+    let admitted = match state.gate.admit(peer).await {
+        Ok(admitted) => admitted,
+        Err(why) => {
+            tracing::info!(%peer, %why, "refused a browser");
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "This device may not open this vault.",
+            );
+        }
+    };
+    // Who the tailnet says this is, for the sign-in's log line and whatever
+    // later wants to hold a person to their own devices.
+    req.extensions_mut().insert(admitted);
     if !matches!(*req.method(), Method::GET | Method::HEAD)
         && let Some(origin) = req.headers().get(header::ORIGIN)
         && !state.origin_ok(origin)
@@ -175,6 +194,7 @@ async fn gatekeeper(State(state): State<Arc<WebState>>, mut req: Request, next: 
     let ip = peer.ip().to_canonical();
     req.headers_mut().remove(SESSION_HEADER);
     req.headers_mut().remove(ACCESS_HEADER);
+    req.headers_mut().remove(USER_HEADER);
 
     let path = req.uri().path().to_string();
     if let Some(rest) = path.strip_prefix("/m/") {
@@ -200,11 +220,11 @@ async fn gatekeeper(State(state): State<Arc<WebState>>, mut req: Request, next: 
             Ok(uri) => *req.uri_mut() = uri,
             Err(_) => return refuse(StatusCode::BAD_REQUEST, codes::INVALID, "Not an address."),
         }
-        mark(req.headers_mut(), &session.id, "media");
+        mark(req.headers_mut(), &session, "media");
     } else if let Some(cookie) = session::cookie_from(req.headers())
         && let Some(session) = state.sessions.by_cookie(&cookie, ip)
     {
-        mark(req.headers_mut(), &session.id, "full");
+        mark(req.headers_mut(), &session, "full");
     }
 
     let api = req.uri().path().starts_with("/v1/");
@@ -223,10 +243,13 @@ async fn gatekeeper(State(state): State<Arc<WebState>>, mut req: Request, next: 
     response
 }
 
-fn mark(headers: &mut HeaderMap, id: &str, access: &'static str) {
-    if let Ok(value) = HeaderValue::from_str(id) {
-        headers.insert(SESSION_HEADER, value);
+fn mark(headers: &mut HeaderMap, session: &session::SessionInfo, access: &'static str) {
+    if let (Ok(id), Ok(user)) =
+        (HeaderValue::from_str(&session.id), HeaderValue::from_str(&session.user.to_string()))
+    {
+        headers.insert(SESSION_HEADER, id);
         headers.insert(ACCESS_HEADER, HeaderValue::from_static(access));
+        headers.insert(USER_HEADER, user);
     }
 }
 
@@ -238,19 +261,29 @@ fn failure(e: CommandError) -> Response {
     (crate::routes::status_for(&e.code), Json(e)).into_response()
 }
 
-/// The session the gatekeeper found for a request that needs the cookie.
-fn signed_in(state: &WebState, headers: &HeaderMap) -> Option<session::SessionInfo> {
+/// The session the gatekeeper found for a request that needs the cookie, and
+/// the runtime of the person it belongs to.
+///
+/// The person is the one the session itself was opened for, never what a
+/// header says: [`USER_HEADER`] is for the routes that have no session table
+/// of their own to ask.
+fn signed_in(
+    state: &WebState,
+    headers: &HeaderMap,
+) -> Option<(session::SessionInfo, Arc<UserRuntime>)> {
     let id = headers.get(SESSION_HEADER)?.to_str().ok()?;
     if headers.get(ACCESS_HEADER).and_then(|v| v.to_str().ok()) != Some("full") {
         return None;
     }
+    let info = state.sessions.by_id(id)?;
+    let rt = state.host.resolve(&info.user)?;
     // Opened on the vault that is open now, or not at all: see
     // `Sessions::belongs_to`.
-    let vault = state.server.service.get()?;
-    if !state.sessions.belongs_to(vault.path()) {
+    let vault = rt.service.get()?;
+    if !state.sessions.belongs_to(&info.user, vault.path()) {
         return None;
     }
-    state.sessions.by_id(id)
+    Some((info, rt))
 }
 
 // ---- /web/hello ---------------------------------------------------------------
@@ -262,14 +295,38 @@ fn signed_in(state: &WebState, headers: &HeaderMap) -> Option<session::SessionIn
 /// the machine holding it thinks: from where it stands, it is. The status it
 /// is given then carries the name and nothing else of the vault's -- not its
 /// path, not its counts.
+///
+/// On a server holding several people there is no vault to describe before
+/// somebody has signed in, and nothing about any of them to give away: the
+/// answer is the server's name, that it holds several people, and that this
+/// browser is not signed in. The page then asks who.
 async fn hello(
     State(state): State<Arc<WebState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
-    let vault = state.server.service.get();
+    let multi = state.host.is_multi();
+    let signed = signed_in(&state, &headers);
+    if multi && signed.is_none() {
+        return Json(json!({
+            "name": state.host.name,
+            "protocol": jatayu_service::PROTOCOL,
+            "multiUser": true,
+            "signedIn": false,
+            "mediaToken": null,
+            "status": null,
+            "allowUnlock": state.config.allow_unlock,
+        }))
+        .into_response();
+    }
+    // A personal server has the one runtime; a session's own is the person's.
+    let rt = match &signed {
+        Some((_, rt)) => Some(rt.clone()),
+        None => state.host.sole(),
+    };
+    let vault = rt.as_ref().and_then(|rt| rt.service.get());
     let unlocked = vault.as_ref().is_some_and(|v| v.is_unlocked());
-    let media = match signed_in(&state, &headers) {
+    let media = match signed {
         Some(_) if unlocked => session::cookie_from(&headers)
             .and_then(|cookie| state.sessions.media_token(&cookie, peer.ip().to_canonical())),
         _ => None,
@@ -291,24 +348,79 @@ async fn hello(
         }
         (None, _) => Value::Null,
     };
-    Json(json!({
+    let mut answer = json!({
         // The vault open now, not the one open when the switch was thrown --
         // the desktop can open another underneath a running server.
-        "name": vault.as_ref().map(|v| v.name()).unwrap_or_else(|| state.server.name.clone()),
+        "name": vault.as_ref().map(|v| v.name()).unwrap_or_else(|| state.host.name.clone()),
         "protocol": jatayu_service::PROTOCOL,
         "signedIn": media.is_some(),
         "mediaToken": media,
         "status": status,
         "allowUnlock": state.config.allow_unlock,
-    }))
-    .into_response()
+    });
+    if multi && let (Some(rt), Some(object)) = (&rt, answer.as_object_mut()) {
+        object.insert("multiUser".into(), Value::Bool(true));
+        object.insert("user".into(), Value::String(rt.handle.clone()));
+    }
+    Json(answer).into_response()
 }
 
 // ---- /web/login -----------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct Login {
+    /// Who is signing in, on a server holding several people. Ignored on a
+    /// personal one, where the vault is the one there is.
+    #[serde(default)]
+    user: Option<String>,
     password: String,
+}
+
+/// The least a failed sign-in takes on a server holding several people, from
+/// the request's arrival, whoever it failed for: long enough that a wrong
+/// password for somebody who exists, which has run a key derivation, takes no
+/// less than a name that does not exist, which has not.
+const FAILURE_FLOOR: Duration = Duration::from_millis(1200);
+/// Up to this much more, at random, so the floor is not itself a signature.
+const FAILURE_JITTER_MS: u16 = 400;
+
+/// What every failed sign-in on a server holding several people says: the
+/// same words for a name nobody has, a wrong password, and a vault that may
+/// not be unlocked from here, so that none of them tells a stranger which.
+fn not_right() -> CommandError {
+    CommandError::new(codes::BAD_PASSWORD, "That name or password is not right.")
+}
+
+/// Wait out [`FAILURE_FLOOR`] (and a little jitter), counted from `started`.
+async fn pad_failure(started: Instant) {
+    let wait =
+        FAILURE_FLOOR + Duration::from_millis(u64::from(rand::random::<u16>() % FAILURE_JITTER_MS));
+    tokio::time::sleep(wait.saturating_sub(started.elapsed())).await;
+}
+
+/// A stand-in for the person somebody names who is not there, to count the
+/// attempts against, so that a name nobody has gets exactly the allowance
+/// and lockout one somebody has does -- and a guesser cannot tell the two
+/// apart by when the lockout comes. Derived from the name, not shared: each
+/// made-up name is its own, as each real one is.
+fn stand_in(handle: &str) -> UserId {
+    let hash = blake3::hash(format!("jatayu.web-login.no-such-user:{handle}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash.as_bytes()[..16]);
+    UserId(uuid::Uuid::from_bytes(bytes))
+}
+
+/// The runtime of `id`, brought up now if nobody has asked for it yet.
+async fn runtime_of(host: &Arc<Host>, id: &UserId) -> CommandResult<Arc<UserRuntime>> {
+    if let Some(rt) = host.resolve(id) {
+        return Ok(rt);
+    }
+    let backend = host
+        .backend()
+        .ok_or_else(|| CommandError::new(codes::NOT_FOUND, "that person is not on this server"))?;
+    let rt = backend.runtime(id).await?;
+    host.insert(rt.clone());
+    Ok(rt)
 }
 
 /// The password, once: unlock a locked vault, or check it against an open
@@ -318,12 +430,20 @@ struct Login {
 /// -- one Argon2 derivation at a time, server-wide, and a lockout per
 /// address after five wrong guesses -- because a browser is not a cheaper
 /// way to guess than a paired device is.
+///
+/// On a server holding several people the body names who. The attempt is
+/// counted against that person from this address, and every way it can fail
+/// -- no such person, a switched-off one, a wrong password -- answers the same
+/// words after the same wait, with no key derivation spent on a name nobody
+/// has.
 async fn login(
     State(state): State<Arc<WebState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    axum::Extension(admitted): axum::Extension<Admitted>,
     headers: HeaderMap,
     Json(body): Json<Login>,
 ) -> Response {
+    let started = Instant::now();
     // A header no form and no cross-site script can add without a preflight,
     // which nothing here answers.
     if headers.get(wire::headers::WEB).is_none() {
@@ -333,7 +453,32 @@ async fn login(
             "This request did not come from the page.",
         );
     }
-    let Some(vault) = state.server.service.get() else {
+    let ip = peer.ip().to_canonical();
+    let guesser = Caller::Device(format!("web-peer:{ip}"));
+    let device = admitted.device;
+
+    if state.host.is_multi() {
+        return match login_multi(&state, body, ip, guesser).await {
+            Ok((opened, status, handle)) => {
+                tracing::info!(%peer, %device, user = %handle, session = %opened.id, "a browser signed in");
+                signed_in_response(opened, status, Some(&handle))
+            }
+            Err(e) => {
+                // Every failure waits, so none is quicker than another. A
+                // lockout is the one answer given at once: it is the same
+                // for a name nobody has as for one somebody does.
+                if e.code != "too_many_attempts" {
+                    pad_failure(started).await;
+                }
+                failure(e)
+            }
+        };
+    }
+
+    let Some(rt) = state.host.sole() else {
+        return failure(CommandError::new(codes::NO_VAULT, "No vault is open on that computer."));
+    };
+    let Some(vault) = rt.service.get() else {
         return failure(CommandError::new(codes::NO_VAULT, "No vault is open on that computer."));
     };
     if !vault.is_encrypted() {
@@ -343,7 +488,6 @@ async fn login(
              Settings -> Vault on the computer that holds it.",
         ));
     }
-    let ip = peer.ip().to_canonical();
     let unlocked = vault.is_unlocked();
     if !unlocked && !state.config.allow_unlock {
         return failure(CommandError::new(
@@ -352,7 +496,6 @@ async fn login(
         ));
     }
 
-    let guesser = Caller::Device(format!("web-peer:{ip}"));
     let gate = match state.registry.unlock_gate(&guesser).await {
         Ok(gate) => gate,
         Err(e) => return failure(e),
@@ -366,22 +509,99 @@ async fn login(
         user: None,
     };
     let name = if unlocked { "verify_password" } else { "unlock" };
-    let outcome = state.server.service.call(ctx, name, json!({ "password": body.password })).await;
+    let outcome = rt.service.call(ctx, name, json!({ "password": body.password })).await;
     gate.record(outcome.is_ok());
     drop(gate);
     if let Err(e) = outcome {
         return failure(e);
     }
 
-    let opened = state.sessions.open(ip, vault.path());
+    let opened = state.sessions.open(&rt.id, ip, vault.path());
     tracing::info!(%peer, session = %opened.id, "a browser signed in");
     let status = serde_json::to_value(vault.status()).unwrap_or(Value::Null);
-    let mut response =
-        Json(json!({ "mediaToken": opened.media, "status": status })).into_response();
+    signed_in_response(opened, status, None)
+}
+
+/// What a sign-in answers: the media token and the vault's status, and the
+/// cookie that is the session.
+fn signed_in_response(opened: session::Opened, status: Value, user: Option<&str>) -> Response {
+    let mut answer = json!({ "mediaToken": opened.media, "status": status });
+    if let (Some(user), Some(object)) = (user, answer.as_object_mut()) {
+        object.insert("user".into(), Value::String(user.to_string()));
+    }
+    let mut response = Json(answer).into_response();
     if let Ok(cookie) = HeaderValue::from_str(&session::set_cookie(&opened.cookie)) {
         response.headers_mut().insert(header::SET_COOKIE, cookie);
     }
     response
+}
+
+/// The sign-in on a server holding several people: the session opened, the
+/// vault's status, and the person's name -- or [`not_right`], whatever went
+/// wrong, bar a lockout.
+async fn login_multi(
+    state: &Arc<WebState>,
+    body: Login,
+    ip: std::net::IpAddr,
+    guesser: Caller,
+) -> CommandResult<(session::Opened, Value, String)> {
+    let handle = body.user.as_deref().map(|u| u.trim().to_lowercase()).unwrap_or_default();
+    if handle.is_empty() {
+        return Err(CommandError::new(codes::INVALID, "Say who is signing in."));
+    }
+    let entry = state
+        .host
+        .backend()
+        .and_then(|backend| backend.by_handle(&handle))
+        .filter(|entry| entry.active);
+    let counted_as = entry.as_ref().map(|e| e.id).unwrap_or_else(|| stand_in(&handle));
+    let gate = state.registry.unlock_gate_for(&counted_as, &guesser).await?;
+    let Some(entry) = entry else {
+        // Nobody by that name: the attempt still counts, so a guesser runs
+        // out of them as quickly as against somebody who is there.
+        gate.record(false);
+        drop(gate);
+        return Err(not_right());
+    };
+    let rt = match runtime_of(&state.host, &entry.id).await {
+        Ok(rt) => rt,
+        Err(_) => {
+            gate.record(false);
+            return Err(not_right());
+        }
+    };
+    let Some(vault) = rt.service.get() else {
+        gate.record(false);
+        return Err(not_right());
+    };
+    let unlocked = vault.is_unlocked();
+    if !unlocked && !state.config.allow_unlock {
+        // Not told apart from a wrong password: that this person's vault is
+        // locked is theirs to know, not a stranger's.
+        gate.record(false);
+        return Err(not_right());
+    }
+    let ctx = Ctx {
+        caller: guesser,
+        scopes: vec![Scope::All],
+        proved_at: None,
+        request_id: None,
+        window: None,
+        user: Some(rt.id),
+    };
+    let name = if unlocked { "verify_password" } else { "unlock" };
+    let outcome = rt.service.call(ctx, name, json!({ "password": body.password })).await;
+    gate.record(outcome.is_ok());
+    drop(gate);
+    match outcome {
+        Ok(_) => {}
+        // A password that does not check out reads as every other failure.
+        Err(e) if e.code == codes::BAD_PASSWORD => return Err(not_right()),
+        Err(e) => return Err(e),
+    }
+    let opened = state.sessions.open(&rt.id, ip, vault.path());
+    let status = serde_json::to_value(vault.status()).unwrap_or(Value::Null);
+    Ok((opened, status, rt.handle.clone()))
 }
 
 // ---- /web/logout ----------------------------------------------------------------
@@ -412,9 +632,10 @@ async fn logout(headers: HeaderMap, State(state): State<Arc<WebState>>) -> Respo
 /// `crate::routes`' own `/v1/events` with one difference that matters: the
 /// stream ends when the session does -- the vault locking, the browser
 /// signing out -- rather than carrying on telling a signed-out page what
-/// changed.
+/// changed. On a shared server it is the signed-in person's own broadcaster
+/// it listens to, and nobody else's.
 async fn events(State(state): State<Arc<WebState>>, headers: HeaderMap) -> Response {
-    let Some(session) = signed_in(&state, &headers) else {
+    let Some((session, rt)) = signed_in(&state, &headers) else {
         return refuse(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in again.");
     };
     if headers.get(wire::headers::PROTOCOL).and_then(|v| v.to_str().ok())
@@ -429,8 +650,7 @@ async fn events(State(state): State<Arc<WebState>>, headers: HeaderMap) -> Respo
     let ended = state.sessions.ended(&session.id);
     // A browser's session holds everything, as `crate::routes::web_session`
     // says; its stream is filtered by that and so hears all there is.
-    state
-        .broadcaster
+    rt.broadcaster
         .stream_until(origin_of(&session.id, &headers), vec![Scope::All], ended)
         .into_response()
 }

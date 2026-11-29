@@ -39,10 +39,10 @@ impl Vault {
     /// This vault's identity, minted when it was made (or the first time a
     /// build that knows about it opened it writable): what a server's
     /// directory records, and what a device's unlock wrap is bound to.
-    ///
-    /// CONTRACT STUB (multi-user, wave 2): the core owner adds the header field.
+    /// `None` only for a vault no build with identities has yet opened
+    /// writable.
     pub fn vault_id(&self) -> Option<uuid::Uuid> {
-        None
+        self.header_read().vault_id
     }
 }
 

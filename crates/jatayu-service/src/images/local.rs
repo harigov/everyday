@@ -47,16 +47,21 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Run `bin` on `weights` and return the PNG it wrote, `size` pixels wide
-/// and tall -- see [`super::Shape::local_size`].
-pub fn paint(
+/// Run `bin` on `weights` and return the PNG it wrote, `size` pixels wide and
+/// tall -- see [`super::Shape::local_size`] -- with its scratch directory
+/// made inside `scratch_base`: a person's own scratch directory on a server
+/// holding several people (memory-backed, owner-only), or the temporary
+/// directory when `None`.
+pub fn paint_in(
     bin: &Path,
     model: LocalImageModel,
     weights: &ImageWeightPaths,
     prompt: &str,
     (width, height): (u32, u32),
+    scratch_base: Option<&Path>,
 ) -> CommandResult<Vec<u8>> {
-    let scratch = std::env::temp_dir().join(format!("jatayu-image-{}", unique()));
+    let base = scratch_base.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+    let scratch = base.join(format!("jatayu-image-{}", unique()));
     create_private_dir(&scratch).map_err(|e| {
         CommandError::new(codes::IO, format!("could not start the image model: {e}"))
     })?;
@@ -83,14 +88,12 @@ pub fn paint(
         .arg("-W")
         .arg(width.to_string())
         .arg("-H")
-        .arg(height.to_string())
-        .arg("-p")
-        .arg(prompt)
-        .arg("-o")
-        .arg(&out)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .arg(height.to_string());
+    // On the command line, as the pinned engine reads it. (Its process list
+    // entry is readable by other local accounts; a server for a household
+    // has none, and root can read the prompt in memory anyway.)
+    cmd.arg("-p").arg(prompt);
+    cmd.arg("-o").arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         // No console window over the application for the minutes a picture
@@ -469,7 +472,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = stand_in(dir.path(), "");
         for model in LocalImageModel::ALL {
-            let png = paint(&bin, model, &weights(dir.path()), "a red fox", (768, 512)).unwrap();
+            let png =
+                paint_in(&bin, model, &weights(dir.path()), "a red fox", (768, 512), None).unwrap();
             assert!(png.starts_with(b"\x89PNG"));
             let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
             let args: Vec<&str> = args.lines().collect();
@@ -498,8 +502,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = stand_in(dir.path(), "head -c 1000000 /dev/zero | tr '\\0' x >&2");
         let started = Instant::now();
-        paint(&bin, LocalImageModel::Flux2KleinQ4, &weights(dir.path()), "a fox", (512, 512))
-            .unwrap();
+        paint_in(
+            &bin,
+            LocalImageModel::Flux2KleinQ4,
+            &weights(dir.path()),
+            "a fox",
+            (512, 512),
+            None,
+        )
+        .unwrap();
         assert!(started.elapsed() < Duration::from_secs(60));
     }
 
@@ -508,9 +519,15 @@ mod tests {
     fn a_failure_is_explained_in_the_engines_last_words() {
         let dir = tempfile::tempdir().unwrap();
         let bin = stand_in(dir.path(), "echo 'loading' >&2; echo 'unknown model type' >&2; exit 3");
-        let err =
-            paint(&bin, LocalImageModel::ZImageTurboQ4, &weights(dir.path()), "a fox", (512, 512))
-                .unwrap_err();
+        let err = paint_in(
+            &bin,
+            LocalImageModel::ZImageTurboQ4,
+            &weights(dir.path()),
+            "a fox",
+            (512, 512),
+            None,
+        )
+        .unwrap_err();
         assert_eq!(err.code, codes::INVALID);
         assert!(err.message.contains("unknown model type"), "{}", err.message);
 
@@ -518,9 +535,15 @@ mod tests {
             dir.path(),
             "echo \"sd-cli: /lib/x86_64-linux-gnu/libc.so.6: version \\`GLIBC_2.38' not found\" >&2; exit 1",
         );
-        let err =
-            paint(&bin, LocalImageModel::ZImageTurboQ4, &weights(dir.path()), "a fox", (512, 512))
-                .unwrap_err();
+        let err = paint_in(
+            &bin,
+            LocalImageModel::ZImageTurboQ4,
+            &weights(dir.path()),
+            "a fox",
+            (512, 512),
+            None,
+        )
+        .unwrap_err();
         assert_eq!(err.code, codes::UNSUPPORTED);
         assert!(err.message.contains("Ubuntu 24.04"), "{}", err.message);
     }

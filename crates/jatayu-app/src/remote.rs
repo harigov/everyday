@@ -282,9 +282,14 @@ impl Remote {
                 // it back to zero.
                 if client.reachable().await {
                     failures = 0;
+                    // What was last heard, before asking again: a vault that
+                    // was open when the stream dropped and is locked now is a
+                    // server that restarted, and one the person had locked
+                    // themselves is not -- see `settle_lock_after_outage`.
+                    let had_open = weak.upgrade().is_some_and(|remote| remote.unlocked());
                     // It may have locked, or been unlocked, while nobody could
                     // hear: the stream said nothing about an outage.
-                    seed_unlocked(&weak, &client).await;
+                    settle_lock_after_outage(&weak, &client, &sink, had_open).await;
                     if told {
                         told = false;
                         sink.notify(
@@ -304,18 +309,175 @@ impl Remote {
     }
 }
 
+/// Ask the other end whether its vault is unlocked. `None` when it did not
+/// answer.
+async fn remote_unlocked(client: &RemoteClient) -> Option<bool> {
+    let value = client.call(&Ctx::local(), "status", serde_json::json!({})).await.ok()?;
+    Some(
+        serde_json::from_value::<jatayu_core::VaultStatus>(value)
+            .map(|status| status.unlocked)
+            .unwrap_or(false),
+    )
+}
+
 /// Ask the other end whether its vault is unlocked and remember the answer.
 /// An answer that does not come leaves what was there: the stream's own
 /// lock-state events keep it right from then on, and unknown is locked.
 async fn seed_unlocked(remote: &Weak<Remote>, client: &RemoteClient) {
-    let Ok(value) = client.call(&Ctx::local(), "status", serde_json::json!({})).await else {
+    let Some(unlocked) = remote_unlocked(client).await else {
         return;
     };
-    let unlocked = serde_json::from_value::<jatayu_core::VaultStatus>(value)
-        .map(|status| status.unlocked)
-        .unwrap_or(false);
     if let Some(remote) = remote.upgrade() {
         remote.set_unlocked(unlocked);
+    }
+}
+
+/// What came of sending the vault this device's half of its key.
+#[derive(Debug)]
+pub(crate) enum DeviceUnlock {
+    /// The vault is open: it was, or this opened it.
+    Open,
+    /// This device keeps no half for the connection: nothing was sent.
+    NoKey,
+    /// The server refused the key -- it holds no wrapped key for this device,
+    /// or the wrap no longer opens with this half -- so the half is forgotten
+    /// and the lock screen is what is left.
+    Refused,
+    /// The request did not get through. The key is kept: a server that is
+    /// not answering says nothing about whether it would have taken it.
+    Unreachable,
+}
+
+/// Whether `code` is the server saying this device's half will never open
+/// the vault, as against a request that merely did not work.
+fn key_is_dead(code: &str) -> bool {
+    use jatayu_service::error::codes;
+    code == codes::NO_DEVICE_KEY || code == codes::BAD_DEVICE_KEY
+}
+
+/// This device's half of the connection's vault key, read off the async
+/// workers: the keychain is a blocking call, and on Linux a D-Bus round trip.
+async fn device_key(client: &RemoteClient) -> Option<jatayu_core::crypto::KeyText> {
+    let connection = client.connection().clone();
+    tauri::async_runtime::spawn_blocking(move || crate::remotes::unlock_key(&connection))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Send `key` and say what came of it, forgetting it when the server says it
+/// is no use. The key itself never reaches a log line.
+async fn send_device_key(
+    client: &RemoteClient,
+    key: &jatayu_core::crypto::KeyText,
+) -> DeviceUnlock {
+    match client.unlock_device(&Ctx::local(), key.as_str()).await {
+        Ok(status) if status.unlocked => DeviceUnlock::Open,
+        // An answer that says it is still locked is no unlock; the key is
+        // not at fault, so it stays.
+        Ok(_) => DeviceUnlock::Unreachable,
+        Err(e) if key_is_dead(&e.code) => {
+            tracing::debug!(code = %e.code, "the server refused this device's key; forgetting it");
+            let connection = client.connection().clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                crate::remotes::forget_unlock_key(&connection)
+            })
+            .await;
+            DeviceUnlock::Refused
+        }
+        Err(e) => {
+            tracing::debug!(code = %e.code, "could not send this device's key; keeping it");
+            DeviceUnlock::Unreachable
+        }
+    }
+}
+
+/// Open the vault with this device's half of its key, if the vault is
+/// locked and the device has one. For a connection just made or resumed: the
+/// server may have restarted while this device was away, and the person
+/// should come back to an open vault, not a password prompt, when they said
+/// that is what they want.
+///
+/// A vault that is open is left alone (no request is made), and so is a
+/// device with no key -- that costs a keychain read and nothing else.
+pub(crate) async fn open_with_device_key(client: &RemoteClient) -> DeviceUnlock {
+    let Some(key) = device_key(client).await else {
+        return DeviceUnlock::NoKey;
+    };
+    match remote_unlocked(client).await {
+        Some(true) => DeviceUnlock::Open,
+        Some(false) => send_device_key(client, &key).await,
+        None => DeviceUnlock::Unreachable,
+    }
+}
+
+/// The server answered again after an outage: learn whether its vault is
+/// open, and open it with this device's key if it restarted.
+///
+/// Only a vault that was open when the stream dropped (`had_open`) and is
+/// locked now is a restart. One the person locked -- or the idle timer did --
+/// before the stream dropped is `had_open == false` and stays locked: the
+/// key is for a server that lost its own, never for undoing a Lock. For the
+/// same reason nothing here runs on a `LockState` event over a live stream.
+///
+/// A restart this device cannot undo -- no key, a refused one, a server still
+/// not taking requests after a few tries -- puts up the lock screen and says
+/// why, once for the outage.
+async fn settle_lock_after_outage(
+    remote: &Weak<Remote>,
+    client: &RemoteClient,
+    sink: &Arc<dyn EventSink>,
+    had_open: bool,
+) {
+    seed_unlocked(remote, client).await;
+    if !had_open || remote.upgrade().is_none_or(|remote| remote.unlocked()) {
+        return;
+    }
+
+    let mut outcome = DeviceUnlock::NoKey;
+    if let Some(key) = device_key(client).await {
+        for attempt in 1..=3u32 {
+            outcome = send_device_key(client, &key).await;
+            if !matches!(outcome, DeviceUnlock::Unreachable) {
+                break;
+            }
+            tokio::time::sleep(reconnect_delay(attempt)).await;
+        }
+    }
+    let Some(this) = remote.upgrade() else { return };
+    match outcome {
+        DeviceUnlock::Open => {
+            this.set_unlocked(true);
+            // Nothing the window shows is stale -- the same vault, opened
+            // again -- but it was not told, and what it does on hearing it
+            // is reload.
+            sink.lock_state(false);
+        }
+        _ => {
+            // The vault is not open, and the window must say so: every
+            // cached byte belongs to a vault that is not open (the same as a
+            // `LockState` event does), and the lock screen is the way back.
+            this.set_unlocked(false);
+            client.clear_cache();
+            copies::wipe(&client.connection().id);
+            sink.lock_state(true);
+            sink.notify(
+                jatayu_service::Notification::warning(restarted_title(&client.connection().name))
+                    .body("Unlock to resume mail, reminders and briefs.")
+                    .for_user()
+                    .key("remote:restarted"),
+            );
+        }
+    }
+}
+
+/// The notice's title: which server came back locked.
+fn restarted_title(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        "Jatayu restarted on the server".to_string()
+    } else {
+        format!("Jatayu restarted on {name}")
     }
 }
 
@@ -693,6 +855,23 @@ mod tests {
     /// `supervisor::backoff_delay` and `meeting::pipeline::retry::
     /// pipeline_transient` were pinned with before their own Phase 9.3
     /// rewrite.
+    #[test]
+    fn only_a_refusal_of_the_key_forgets_it() {
+        assert!(key_is_dead("no_device_key"));
+        assert!(key_is_dead("bad_device_key"));
+        // A server that is down, rate-limiting or confused says nothing about
+        // the key.
+        assert!(!key_is_dead("network"));
+        assert!(!key_is_dead("locked_out"));
+        assert!(!key_is_dead("unauthorized"));
+    }
+
+    #[test]
+    fn the_restart_notice_names_the_server() {
+        assert_eq!(restarted_title("Home"), "Jatayu restarted on Home");
+        assert_eq!(restarted_title("  "), "Jatayu restarted on the server");
+    }
+
     #[test]
     fn reconnect_delay_doubles_from_one_second_and_caps_at_thirty() {
         assert_eq!(reconnect_delay(1), Duration::from_secs(1));

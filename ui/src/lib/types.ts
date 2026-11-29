@@ -1661,6 +1661,12 @@ export interface VaultStatus {
   writable: boolean
   stats?: StoreStats
   capabilities?: Capabilities
+  /**
+   * Whether this vault has a recovery code: a second way in, made when the
+   * person joined a server or when they asked for one. Left out by a build
+   * that has none, which reads as not set.
+   */
+  recoverySet?: boolean
 }
 
 /**
@@ -1744,6 +1750,46 @@ export interface Connection {
   fingerprint: string
   certPem: string
   paired: string
+  /**
+   * Whose vault this is on a server holding several people's: their sign-in
+   * name. Absent for a personal computer's vault, which has no name but its
+   * own.
+   */
+  user?: string
+}
+
+/**
+ * What a server says about itself before anybody has signed in -- the part
+ * of its hello this interface reads. `multiUser` is true on a server holding
+ * several people's vaults, where a person signs in by name and password
+ * rather than pairing with a code; absent from a personal server and from one
+ * older than the field.
+ */
+export interface RemoteHello {
+  multiUser?: boolean
+}
+
+/**
+ * What joining a server with an invitation answers: the same as connecting,
+ * and the recovery code -- shown once, never kept by the server.
+ */
+export interface Enrolled extends Connected {
+  recoveryCode: string
+}
+
+/**
+ * Which of a person's model slots a server answers for, as
+ * `jatayu_core::llm::ModelSources`: the slots they have set nothing for. A
+ * personal installation says `shared: false` and lists none. Keyless -- the
+ * server's keys never reach a person's vault.
+ */
+export interface ModelSources {
+  shared: boolean
+  slots: ModelSlot[]
+  /** The server's settings, to draw what those slots are. */
+  settings?: ModelSettings
+  /** What mail consent to the server's models is stored under. */
+  acknowledgement?: string
 }
 
 /** A backend error, carrying the stable machine-readable code. */
@@ -8862,4 +8908,12 @@ export interface MeetingLine {
 export interface TraySummary {
   assistant?: string | null
   meeting?: MeetingLine | null
+}
+
+/**
+ * A recovery code, as `set_recovery_code` and `reset_password_with_recovery`
+ * answer it: shown to the person once, never kept anywhere else.
+ */
+export interface RecoveryIssued {
+  code: string
 }

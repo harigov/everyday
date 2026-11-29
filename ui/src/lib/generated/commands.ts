@@ -217,6 +217,7 @@ import type {
   ModelSettings,
   ModelSettingsView,
   ModelSlot,
+  ModelSources,
   MoneyCategory,
   MoneyCategoryId,
   MoneyImportReport,
@@ -288,6 +289,7 @@ import type {
   RecordingId,
   RecordingNote,
   RecordingQuery,
+  RecoveryIssued,
   Recurrence,
   Recurring,
   RefreshReport,
@@ -521,6 +523,7 @@ export interface Commands {
   clearHealthKeys: { args: Record<string, never>; result: void }
   clearModelKey: { args: { tier: ModelSlot }; result: ModelSettingsView }
   clearPlaidCredentials: { args: Record<string, never>; result: void }
+  clearRecoveryCode: { args: { password: string }; result: void }
   collectGarbage: { args: Record<string, never>; result: number }
   conditionReport: { args: { id: ConditionId; date: string; tz: string }; result: ConditionReport }
   conditionTemplates: { args: Record<string, never>; result: TemplateInfo[] }
@@ -878,6 +881,7 @@ export interface Commands {
   meetingSettings: { args: Record<string, never>; result: MeetingSettingsView }
   mergeTrackers: { args: { from: TrackerId; into: TrackerId }; result: number }
   modelSettings: { args: Record<string, never>; result: ModelSettingsView }
+  modelSources: { args: Record<string, never>; result: ModelSources }
   moneyCashFlow: { args: { end: string; months: number }; result: CashFlowMonth[] }
   moneyMonth: { args: { month: string }; result: MonthSummary }
   moneyNetWorth: { args: { from: string; to: string }; result: NetWorthPoint[] }
@@ -1019,6 +1023,7 @@ export interface Commands {
   }
   rerank: { args: Record<string, never>; result: void }
   rescanFiles: { args: Record<string, never>; result: ScanReport }
+  resetPasswordWithRecovery: { args: { code: string; next: string }; result: RecoveryIssued }
   respondToInvite: {
     args: { messageId: MailMessageId; response: string; comment?: string | null }
     result: void
@@ -1203,6 +1208,7 @@ export interface Commands {
   setPriority: { args: { horizon: PriorityHorizon; text: string }; result: CurrentPriorities }
   setPronunciation: { args: { word: string; say: string }; result: AgentSettings }
   setQuickAsk: { args: { name: string; on: boolean }; result: QuickAskRow[] }
+  setRecoveryCode: { args: { password: string }; result: RecoveryIssued }
   setSenderCategory: { args: { senders: SenderRef[]; category: MailCategory }; result: number }
   setThisComputer: { args: { on: boolean }; result: void }
   setThreadCategory: { args: { threads: ThreadId[]; category: MailCategory }; result: void }
@@ -1364,6 +1370,7 @@ export const COMMAND_NAMES = {
   clearHealthKeys: 'clear_health_keys',
   clearModelKey: 'clear_model_key',
   clearPlaidCredentials: 'clear_plaid_credentials',
+  clearRecoveryCode: 'clear_recovery_code',
   collectGarbage: 'collect_garbage',
   conditionReport: 'condition_report',
   conditionTemplates: 'condition_templates',
@@ -1615,6 +1622,7 @@ export const COMMAND_NAMES = {
   meetingSettings: 'meeting_settings',
   mergeTrackers: 'merge_trackers',
   modelSettings: 'model_settings',
+  modelSources: 'model_sources',
   moneyCashFlow: 'money_cash_flow',
   moneyMonth: 'money_month',
   moneyNetWorth: 'money_net_worth',
@@ -1704,6 +1712,7 @@ export const COMMAND_NAMES = {
   renderTemplate: 'render_template',
   rerank: 'rerank',
   rescanFiles: 'rescan_files',
+  resetPasswordWithRecovery: 'reset_password_with_recovery',
   respondToInvite: 'respond_to_invite',
   restoreDraft: 'restore_draft',
   restoreFileFromBackup: 'restore_file_from_backup',
@@ -1817,6 +1826,7 @@ export const COMMAND_NAMES = {
   setPriority: 'set_priority',
   setPronunciation: 'set_pronunciation',
   setQuickAsk: 'set_quick_ask',
+  setRecoveryCode: 'set_recovery_code',
   setSenderCategory: 'set_sender_category',
   setThisComputer: 'set_this_computer',
   setThreadCategory: 'set_thread_category',
@@ -1976,6 +1986,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
+  'clear_recovery_code',
   'collect_garbage',
   'condition_report',
   'condition_templates',
@@ -2227,6 +2238,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'meeting_settings',
   'merge_trackers',
   'model_settings',
+  'model_sources',
   'money_cash_flow',
   'money_month',
   'money_net_worth',
@@ -2316,6 +2328,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'render_template',
   'rerank',
   'rescan_files',
+  'reset_password_with_recovery',
   'respond_to_invite',
   'restore_draft',
   'restore_file_from_backup',
@@ -2428,6 +2441,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'set_priority',
   'set_pronunciation',
   'set_quick_ask',
+  'set_recovery_code',
   'set_sender_category',
   'set_this_computer',
   'set_thread_category',
@@ -2564,6 +2578,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
+  'clear_recovery_code',
   'collect_garbage',
   'confirm_tool_call',
   'create_event',
@@ -2697,6 +2712,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'render_story_audio',
   'rerank',
   'rescan_files',
+  'reset_password_with_recovery',
   'respond_to_invite',
   'restore_draft',
   'restore_file_from_backup',
@@ -2795,6 +2811,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'set_priority',
   'set_pronunciation',
   'set_quick_ask',
+  'set_recovery_code',
   'set_sender_category',
   'set_this_computer',
   'set_thread_category',

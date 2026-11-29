@@ -13,6 +13,7 @@ use axum::http::Request;
 use jatayu_core::health::{Connector, HealthSource};
 use jatayu_core::id::HealthSourceId;
 use jatayu_server::health::MAX_BODY_BYTES;
+use jatayu_server::host::Host;
 use jatayu_server::web::session::Sessions;
 use jatayu_server::{Broadcaster, Server, Transport};
 use jatayu_service::{Ctx, Scope, Service};
@@ -117,7 +118,7 @@ impl Sharing {
         let args = json!({ "sourceId": source.to_string(), "tokenId": token_id });
         self.running
             .server
-            .service
+            .service()
             .call(Ctx::local(), "set_health_source_token", args)
             .await
             .unwrap();
@@ -129,7 +130,7 @@ impl Sharing {
         let now = Timestamp::now();
         self.running
             .server
-            .service
+            .service()
             .get()
             .unwrap()
             .save_health_source(&HealthSource {
@@ -166,17 +167,25 @@ impl Sharing {
 
     /// Web access's router over this server's own service and registry, and
     /// a browser signed in to it.
+    ///
+    /// The browser comes back as its session's id and the person it belongs
+    /// to, space between, which is what [`web_push`] stamps as the gatekeeper
+    /// would.
     fn web(&self) -> (axum::Router, String) {
         let sessions = Arc::new(Sessions::new());
-        let opened = sessions.open("127.0.0.1".parse().unwrap(), self._dir.path());
-        let server = Server::for_web(
-            self.running.server.service.clone(),
+        let broadcaster = Arc::new(Broadcaster::new());
+        let host = Host::personal(
+            self.running.server.service().clone(),
             self.running.server.registry.clone(),
-            Arc::new(Broadcaster::new()),
+            broadcaster,
             "Test".into(),
-            sessions,
         );
-        (jatayu_server::routes::router(server, Transport::Web), opened.id)
+        // The one person a personal server has: what a browser's session is
+        // tagged with, and what the router's `x-jatayu-web-user` names.
+        let person = host.sole().unwrap().id;
+        let opened = sessions.open(&person, "127.0.0.1".parse().unwrap(), self._dir.path());
+        let server = Server::for_host(host, String::new(), Some(sessions));
+        (jatayu_server::routes::router(server, Transport::Web), format!("{} {person}", opened.id))
     }
 }
 
@@ -193,11 +202,15 @@ fn web_push(source: &str, token: Option<&str>, session: Option<&str>, body: Body
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
-    // The two headers the gatekeeper sets once a cookie checks out; a client
-    // that sent them itself would have had them removed before routing.
+    // The three headers the gatekeeper sets once a cookie checks out; a
+    // client that sent them itself would have had them removed before
+    // routing. `session` is the id and the person, as `Sharing::web` says.
     if let Some(session) = session {
-        request =
-            request.header("x-jatayu-web-session", session).header("x-jatayu-web-access", "full");
+        let (id, person) = session.split_once(' ').unwrap();
+        request = request
+            .header("x-jatayu-web-session", id)
+            .header("x-jatayu-web-access", "full")
+            .header("x-jatayu-web-user", person);
     }
     request.body(body).unwrap()
 }
@@ -213,7 +226,7 @@ async fn a_push_reaches_the_vault_under_the_phones_own_token() {
     assert!(report["samplesAdded"].is_u64(), "an ingest report: {report}");
 
     // The automation's headers travelled with it.
-    let vault = s.running.server.service.get().unwrap();
+    let vault = s.running.server.service().get().unwrap();
     let seen = vault.health_source(source).unwrap().status.automations;
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].id, "A1");
@@ -232,7 +245,7 @@ async fn a_token_is_good_for_the_one_source_it_was_minted_for() {
     let (status, answer) = s.post(&theirs.to_string(), Some(&phone), &push_body()).await;
     assert_eq!(status, 403, "{answer}");
     assert_eq!(answer["code"], "forbidden");
-    let vault = s.running.server.service.get().unwrap();
+    let vault = s.running.server.service().get().unwrap();
     assert!(vault.health_source(theirs).unwrap().status.automations.is_empty());
 
     // A token that holds `All` is not a phone's either: only the one the

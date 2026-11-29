@@ -20,6 +20,32 @@ pub fn run(cli: Cli) -> Result<()> {
         return verbs::migrate(*dry_run);
     }
 
+    // A server holding several people's vaults, and the verbs that run it.
+    // Dispatched before any single vault is looked for: there is none, and
+    // that is the point -- each person's vault is theirs, opened when they
+    // sign in, never by a command line.
+    #[cfg(unix)]
+    {
+        if let Command::Serve { multi_user: true, .. } = &cli.command {
+            return crate::serve_multi::serve_from_cli(&cli);
+        }
+        if let Command::Users(cmd) = &cli.command {
+            return crate::users::users(&cli, cmd);
+        }
+        if let Command::Admin(cmd) = &cli.command {
+            return crate::users::admin(&cli, cmd);
+        }
+    }
+    #[cfg(not(unix))]
+    if matches!(
+        &cli.command,
+        Command::Serve { multi_user: true, .. } | Command::Users(_) | Command::Admin(_)
+    ) {
+        return Err(Error::Unsupported(
+            "a server holding several people's vaults needs a Unix system",
+        ));
+    }
+
     let path = cli.vault.clone().unwrap_or_else(jatayu_vault::default_vault_dir);
 
     // `init` is the one command that must not require an existing vault.
@@ -91,6 +117,7 @@ pub fn run(cli: Cli) -> Result<()> {
         web,
         web_ui,
         keychain,
+        multi_user: _,
     } = &cli.command
     {
         let vault = jatayu_vault::open(&path)?;
@@ -189,6 +216,7 @@ pub fn run(cli: Cli) -> Result<()> {
         }
         Command::Serve { .. } => unreachable!("handled above"),
         Command::Mcp { .. } => unreachable!("handled above"),
+        Command::Users(_) | Command::Admin(_) => unreachable!("handled above"),
         Command::Migrate { .. } => unreachable!("handled above"),
         Command::Do { name, arguments, list, confirm_destructive } => {
             verbs::run_tool(vault, name, &arguments, list, confirm_destructive)

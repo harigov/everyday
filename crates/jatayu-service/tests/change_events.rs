@@ -1953,6 +1953,23 @@ async fn every_offline_write_announces_what_was_written_down() {
         .await;
         run(&pw_svc, &h, "lock", json!({})).await;
         run(&pw_svc, &h, "unlock", json!({ "password": "new password stronger" })).await;
+        // The recovery code: set, used while locked to choose a new password
+        // (which answers a fresh code), and taken away.
+        let issued =
+            run(&pw_svc, &h, "set_recovery_code", json!({ "password": "new password stronger" }))
+                .await;
+        let code = issued["code"].as_str().expect("a recovery code").to_string();
+        run(&pw_svc, &h, "lock", json!({})).await;
+        run(
+            &pw_svc,
+            &h,
+            "reset_password_with_recovery",
+            json!({ "code": code, "next": "third password strongest" }),
+        )
+        .await;
+        run(&pw_svc, &h, "unlock", json!({ "password": "third password strongest" })).await;
+        run(&pw_svc, &h, "clear_recovery_code", json!({ "password": "third password strongest" }))
+            .await;
     }
 
     // ---- the scheduler: one tick, a due routine and an expiring proposal ----

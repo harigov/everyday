@@ -734,6 +734,7 @@ impl Service {
     /// Where this person's files live on a server -- see
     /// [`jatayu_core::host::UserLayout`]. Set before the vault is opened.
     pub fn set_layout(&self, layout: jatayu_core::host::UserLayout) {
+        self.state.browser.set_profiles(Some(layout.scratch.join("browser")));
         *self.layout.write().unwrap() = Some(layout);
     }
 

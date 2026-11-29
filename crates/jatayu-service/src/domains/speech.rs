@@ -131,7 +131,8 @@ async fn speech_models(
     Ok(models::catalogue_of(ModelKind::Speech).filter(|s| runs_here(s.id)).map(info).collect())
 }
 
-async fn download_speech_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn download_speech_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     let id = speech_id(&args.id)?;
     if !runs_here(id) {
         return Err(CommandError::new(
@@ -144,9 +145,10 @@ async fn download_speech_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) ->
 
 async fn cancel_speech_model_download(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     // Nothing to stop is not a failure -- and a decision model's download is
     // not this pane's to stop.
     if speech_id(&args.id).is_ok() {
@@ -155,16 +157,18 @@ async fn cancel_speech_model_download(
     Ok(())
 }
 
-async fn delete_speech_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn delete_speech_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     models::delete(speech_id(&args.id)?).map_err(|e| CommandError::new(codes::INVALID, e))
 }
 
 #[cfg(feature = "speech")]
 async fn benchmark_speech_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<ModelBenchmark> {
+    crate::error::require_models_admin(&ctx)?;
     use crate::speech::local as speech;
     use jatayu_core::meeting::SAMPLE_RATE;
 
@@ -198,9 +202,10 @@ async fn benchmark_speech_model(
 #[cfg(not(feature = "speech"))]
 async fn benchmark_speech_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<ModelBenchmark> {
+    crate::error::require_models_admin(&ctx)?;
     // Still validates `id`, so a caller gets `invalid` for a bad id and
     // `unsupported` only for the one reason this build genuinely cannot
     // answer -- the same distinction `download_speech_model` and friends

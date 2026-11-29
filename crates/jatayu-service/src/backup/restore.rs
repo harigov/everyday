@@ -391,25 +391,45 @@ pub async fn restore_file(
     vault: &std::sync::Arc<jatayu_core::Vault>,
     rel: &str,
 ) -> Result<Option<RestoredFile>, BackupError> {
+    restore_file_via(vault, rel, None).await
+}
+
+/// [`restore_file`] for a person on a server that sends their backups to its
+/// own destination (`server`, from [`super::BackupSlot::server`]): the copies
+/// are looked for there, in their folder, with no credentials of their own.
+/// `None` is [`restore_file`]: the destination the vault's settings name.
+pub async fn restore_file_via(
+    vault: &std::sync::Arc<jatayu_core::Vault>,
+    rel: &str,
+    server: Option<&super::ServerBackup>,
+) -> Result<Option<RestoredFile>, BackupError> {
     let (reading, wanted) = (vault.clone(), rel.to_string());
+    let server = server.cloned();
     let (destination, s3_keys, keys, dest, staging) =
         tokio::task::spawn_blocking(move || -> Result<_, BackupError> {
-            let destination = reading.backup_settings()?.destination.ok_or_else(|| {
-                BackupError::Refused(
-                    "choose where backups go in Settings \u{2192} Backup first".into(),
-                )
-            })?;
+            let destination = super::effective_settings(&reading, server.as_ref())?
+                .destination
+                .ok_or_else(|| {
+                    BackupError::Refused(if server.is_some() {
+                        super::task::NO_SERVER_DESTINATION.into()
+                    } else {
+                        "choose where backups go in Settings \u{2192} Backup first".into()
+                    })
+                })?;
             let folder = reading
                 .files_folder()?
                 .ok_or_else(|| BackupError::Refused("the files folder is not set up".into()))?;
             let dest = folder.resolve(&wanted)?;
             let staging = folder.root().join(jatayu_core::files::INTERNAL_DIR).join("tmp");
-            Ok((destination, reading.backup_s3_keys()?, reading.backup_keys()?, dest, staging))
+            // A server's destination signs in with the server's credentials,
+            // never a key kept in the person's vault.
+            let s3_keys = if server.is_some() { None } else { reading.backup_s3_keys()? };
+            Ok((destination, s3_keys, reading.backup_keys()?, dest, staging))
         })
         .await
         .map_err(|e| BackupError::Refused(format!("a background task failed: {e}")))??;
     let target = Target::open(&destination, s3_keys)?;
-    let cache = super::task::cache_dir(&keys.repository_id());
+    let cache = super::task::cache_dir_for(vault, &keys.repository_id());
     restore_one(&target, &keys, rel, &dest, &staging, Some(cache)).await
 }
 

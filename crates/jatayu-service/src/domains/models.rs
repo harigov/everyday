@@ -103,6 +103,17 @@ async fn model_settings(
     svc.on_vault(view).await
 }
 
+/// Which model slots the server answers for, on a server holding several
+/// people's vaults -- so Settings can say "the server's" beside them. On a
+/// personal installation every slot is the person's own.
+async fn model_sources(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    _args: Nothing,
+) -> CommandResult<jatayu_core::llm::ModelSources> {
+    svc.on_vault(|vault| vault.model_sources()).await
+}
+
 async fn save_model_settings(
     svc: Arc<Service>,
     ctx: Ctx,
@@ -179,9 +190,10 @@ async fn decision_models(
 
 async fn download_decision_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     let model = decision_model(&args.id)?;
     files::start_download(model.id()).map_err(|e| CommandError::new(codes::INVALID, e))?;
     // A copy that failed to load is not held against the new one.
@@ -194,9 +206,10 @@ async fn download_decision_model(
 
 async fn cancel_decision_model_download(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     files::cancel_download(decision_model(&args.id)?.id());
     Ok(())
 }
@@ -205,7 +218,8 @@ async fn cancel_decision_model_download(
 /// sorting set to use it then waits, as it would before it was downloaded.
 /// Refused while a question is being put to it: its file is open until the
 /// answer is in, and an open file cannot be deleted on Windows.
-async fn delete_decision_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn delete_decision_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     let model = decision_model(&args.id)?;
     blocking(move || {
         if !decide::unload(model) {
@@ -222,9 +236,10 @@ async fn delete_decision_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) ->
 /// How long a decision model takes over one message on this computer.
 async fn benchmark_decision_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<decide::DecisionBenchmark> {
+    crate::error::require_models_admin(&ctx)?;
     decide::benchmark(decision_model(&args.id)?).await
 }
 
@@ -236,6 +251,11 @@ pub static COMMANDS: &[crate::command::Command] = &[
         name: "model_settings", scope: Agent, effect: Read,
         args: Nothing, returns: "ModelSettingsView", signature: &[],
         run: model_settings,
+    },
+    command! {
+        name: "model_sources", scope: Agent, effect: Read,
+        args: Nothing, returns: "ModelSources", signature: &[],
+        run: model_sources,
     },
     command! {
         name: "save_model_settings", scope: Agent, effect: Write,

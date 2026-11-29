@@ -989,6 +989,15 @@ impl OpenCopies {
         Self { root: scratch_base(vault).join(format!("{OPEN_COPIES_PREFIX}{key}")) }
     }
 
+    /// The place inside `scratch`, a person's scratch directory on a server
+    /// holding several people's vaults (`UserLayout::scratch`): memory-backed
+    /// and wiped at lock, so a decrypted copy never reaches the disk the
+    /// administrator can read. One person per scratch directory, so the name
+    /// needs no key in it.
+    pub fn within(scratch: &Path) -> Self {
+        Self { root: scratch.join(format!("{OPEN_COPIES_PREFIX}user")) }
+    }
+
     /// The place at `root`, for a test that wants to look inside.
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
@@ -1062,6 +1071,13 @@ impl UploadStaging {
     pub fn for_vault(vault: &Path) -> Self {
         let key = crate::fsutil::stable_path_name(vault);
         Self { root: scratch_base(vault).join(format!("{STAGING_PREFIX}{key}")) }
+    }
+
+    /// The place inside `scratch`, as [`OpenCopies::within`]'s is: a
+    /// person's own scratch directory on a server, where a sealed upload's
+    /// plaintext waits in memory and not on the server's disk.
+    pub fn within(scratch: &Path) -> Self {
+        Self { root: scratch.join(format!("{STAGING_PREFIX}user")) }
     }
 
     /// The place at `root`, for a test that wants to look inside.
@@ -3054,6 +3070,23 @@ mod tests {
         // nothing to remove.
         copies.dir(FileId::new()).unwrap();
         assert_eq!(OpenCopies::at(tmp.path().join("never")).remove_all(), 0);
+    }
+
+    #[test]
+    fn scratch_inside_a_persons_layout_is_under_it_and_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scratch = tmp.path().join("scratch");
+        let copies = OpenCopies::within(&scratch);
+        let staging = UploadStaging::within(&scratch);
+        assert!(copies.root().starts_with(&scratch));
+        assert!(staging.root().starts_with(&scratch));
+        assert_ne!(copies.root(), staging.root());
+        // Found again by the sweep of everything in a base directory.
+        for place in [copies.root(), staging.root()] {
+            assert!(is_scratch_name(place.file_name().unwrap().to_str().unwrap()));
+        }
+        assert_eq!(staging.begin_upload("abc").unwrap(), 0);
+        assert_eq!(staging.append_upload("abc", 0, b"xy").unwrap(), 2);
     }
 
     #[test]
