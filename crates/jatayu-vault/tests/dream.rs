@@ -3,9 +3,11 @@
 //! idempotence and its refusals.
 
 use jatayu_core::dream;
+use jatayu_core::llm::{ModelTier, ReasoningEffort};
 use jatayu_core::purpose::{Area, Goal};
 use jatayu_core::routine::{
-    DreamScope, Outcome as RunOutcome, Routine, RoutineKind, RoutineRun, Trigger,
+    DREAM_EFFORT, DREAM_STEPS, DreamScope, Outcome as RunOutcome, Routine, RoutineKind, RoutineRun,
+    Trigger,
 };
 use jatayu_core::task::{Task, TaskStatus};
 use jatayu_core::{Error, VaultConfig};
@@ -128,6 +130,34 @@ fn the_week_digest_reads_the_nightly_dreams_run_summaries_not_raw_entries() {
     assert_eq!(d.entries.len(), 1);
     assert!(d.entries[0].contains("2 proposals, 1 memory"));
     assert!(!d.entries.iter().any(|e| e.contains("Secret diary")));
+}
+
+#[test]
+fn the_weekly_digest_leaves_out_daytime_runs_of_the_nightly_dream() {
+    let (_dir, vault) = vault_for_test();
+    let routines = vault.set_dreaming(true).unwrap();
+    let nightly =
+        routines.iter().find(|r| r.kind == RoutineKind::Dream { scope: DreamScope::Day }).unwrap();
+
+    let mut night = RoutineRun::new(nightly, None);
+    night.started_at = ts("2026-09-14T03:00:00Z");
+    night.finish(RunOutcome::Done, "The night's account.");
+    night.finished_at = Some(ts("2026-09-14T03:05:00Z"));
+    vault.save_run(&night).unwrap();
+
+    // A daytime run carries what woke the assistant as its subject.
+    let mut day = RoutineRun::new(nightly, None);
+    day.subject = Some("A meeting moved to now".into());
+    day.started_at = ts("2026-09-14T14:00:00Z");
+    day.finish(RunOutcome::Done, "A daytime thought.");
+    day.finished_at = Some(ts("2026-09-14T14:05:00Z"));
+    vault.save_run(&day).unwrap();
+
+    let now = zoned(2026, 9, 20, 3, 30);
+    let d = dream::digest(&vault, DreamScope::Week, &now, &[]).unwrap();
+    assert_eq!(d.entries.len(), 1, "{:?}", d.entries);
+    assert!(d.entries[0].contains("The night's account."));
+    assert!(!d.entries.iter().any(|e| e.contains("A daytime thought.")));
 }
 
 #[test]
@@ -670,6 +700,159 @@ fn a_freshly_made_nightly_dream_has_the_documented_schedule() {
         .unwrap();
     assert_eq!(monthly.grace_minutes, 6 * 24 * 60);
     assert!(matches!(monthly.trigger, Trigger::Schedule { day_of_month: Some(1), .. }));
+}
+
+#[test]
+fn a_fresh_dream_thinks_hard_on_the_large_model() {
+    let (_dir, vault) = vault_for_test();
+    let routines = vault.set_dreaming(true).unwrap();
+    for r in &routines {
+        assert_eq!(r.model, Some(ModelTier::Large), "{:?}", r.kind);
+        assert_eq!(r.effort, Some(ReasoningEffort::Xhigh), "{:?}", r.kind);
+    }
+    let nightly = vault.nightly_dream().unwrap().expect("made with the three");
+    assert_eq!(nightly.kind, RoutineKind::Dream { scope: DreamScope::Day });
+    assert_eq!(nightly.max_steps, Some(DREAM_STEPS));
+    assert_eq!(DREAM_STEPS, 40);
+}
+
+#[test]
+fn there_is_no_nightly_dream_before_dreaming_was_ever_on() {
+    let (_dir, vault) = vault_for_test();
+    assert!(vault.nightly_dream().unwrap().is_none());
+}
+
+/// Put every dream back as it was before they all thought hard.
+fn make_old(vault: &jatayu_core::Vault) {
+    for mut r in vault.routines().unwrap().into_iter().filter(|r| r.kind.is_dream()) {
+        r.effort = None;
+        r.model = None;
+        r.max_steps = None;
+        r.trigger = Routine::old_dream_trigger(r.kind.dream_scope().unwrap());
+        vault.save_routine(&r).unwrap();
+    }
+}
+
+fn clock_of(trigger: &Trigger) -> (i8, i8) {
+    match trigger {
+        Trigger::Schedule { at, .. } => (at.hour(), at.minute()),
+        other => panic!("not a schedule: {other:?}"),
+    }
+}
+
+#[test]
+fn a_fresh_dream_waits_for_the_owners_day_to_turn() {
+    let (_dir, vault) = vault_for_test();
+    vault.set_dreaming(true).unwrap();
+    let at = |scope| {
+        clock_of(
+            &vault
+                .routines()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.kind.dream_scope() == Some(scope))
+                .unwrap()
+                .trigger,
+        )
+    };
+    assert_eq!(at(DreamScope::Day), (4, 15));
+    assert_eq!(at(DreamScope::Week), (4, 45));
+    assert_eq!(at(DreamScope::Month), (5, 15));
+}
+
+#[test]
+fn an_old_dream_at_its_old_time_moves_and_one_the_person_moved_stays() {
+    let (_dir, vault) = vault_for_test();
+    vault.set_dreaming(true).unwrap();
+    make_old(&vault);
+    // The person moved the weekly one to 02:00 themselves.
+    let mut weekly = vault
+        .routines()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.kind.dream_scope() == Some(DreamScope::Week))
+        .unwrap();
+    weekly.trigger = Trigger::Schedule {
+        at: jiff::civil::time(2, 0, 0, 0),
+        days: vec![jatayu_core::Weekday::Sun],
+        day_of_month: None,
+    };
+    vault.save_routine(&weekly).unwrap();
+
+    assert_eq!(vault.upgrade_dream_routines().unwrap(), 3);
+    let by = |scope| {
+        vault.routines().unwrap().into_iter().find(|r| r.kind.dream_scope() == Some(scope)).unwrap()
+    };
+    assert_eq!(clock_of(&by(DreamScope::Day).trigger), (4, 15), "03:00 moved");
+    assert_eq!(clock_of(&by(DreamScope::Month).trigger), (5, 15), "04:00 on the 1st moved");
+    assert_eq!(clock_of(&by(DreamScope::Week).trigger), (2, 0), "their own time is kept");
+}
+
+#[test]
+fn old_dreams_are_brought_up_once_and_then_left_alone() {
+    let (_dir, vault) = vault_for_test();
+    vault.set_dreaming(true).unwrap();
+    make_old(&vault);
+    let old = vault.routines().unwrap();
+    assert!(old.iter().filter(|r| r.kind.is_dream()).all(|r| r.effort.is_none()));
+
+    assert_eq!(vault.upgrade_dream_routines().unwrap(), 3);
+    let after = vault.routines().unwrap();
+    for r in after.iter().filter(|r| r.kind.is_dream()) {
+        assert_eq!(r.effort, Some(DREAM_EFFORT), "{:?}", r.kind);
+        assert_eq!(r.model, Some(ModelTier::Large), "{:?}", r.kind);
+        match r.kind.dream_scope().unwrap() {
+            DreamScope::Day => assert_eq!(r.max_steps, Some(DREAM_STEPS)),
+            _ => assert_eq!(r.max_steps, None),
+        }
+        assert!(r.enabled, "still on");
+    }
+    assert_eq!(vault.upgrade_dream_routines().unwrap(), 0, "second call changes nothing");
+}
+
+#[test]
+fn an_upgrade_keeps_what_the_person_set_and_skips_a_dream_already_set() {
+    let (_dir, vault) = vault_for_test();
+    vault.set_dreaming(true).unwrap();
+    make_old(&vault);
+    // The person chose the medium model and 12 steps for the nightly one
+    // while it was old; and the weekly one has an effort already.
+    let mut nightly = vault.nightly_dream().unwrap().unwrap();
+    nightly.model = Some(ModelTier::Medium);
+    nightly.max_steps = Some(12);
+    vault.save_routine(&nightly).unwrap();
+    let mut weekly = vault
+        .routines()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.kind.dream_scope() == Some(DreamScope::Week))
+        .unwrap();
+    weekly.effort = Some(ReasoningEffort::Low);
+    weekly.model = Some(ModelTier::Small);
+    vault.save_routine(&weekly).unwrap();
+
+    assert_eq!(vault.upgrade_dream_routines().unwrap(), 2, "the weekly one is left");
+    let nightly = vault.nightly_dream().unwrap().unwrap();
+    assert_eq!(nightly.effort, Some(ReasoningEffort::Xhigh));
+    assert_eq!(nightly.model, Some(ModelTier::Medium), "their model is kept");
+    assert_eq!(nightly.max_steps, Some(12), "their steps are kept");
+    let weekly = vault.routine(weekly.id).unwrap();
+    assert_eq!(weekly.effort, Some(ReasoningEffort::Low));
+    assert_eq!(weekly.model, Some(ModelTier::Small));
+}
+
+#[test]
+fn switching_dreaming_on_brings_an_old_dream_up_as_it_flips() {
+    let (_dir, vault) = vault_for_test();
+    vault.set_dreaming(true).unwrap();
+    make_old(&vault);
+    vault.set_dreaming(false).unwrap();
+    let nightly = vault.nightly_dream().unwrap().unwrap();
+    assert!(!nightly.enabled);
+    assert_eq!(nightly.effort, Some(DREAM_EFFORT));
+    assert_eq!(nightly.model, Some(ModelTier::Large));
+    assert_eq!(nightly.max_steps, Some(DREAM_STEPS));
+    assert_eq!(vault.upgrade_dream_routines().unwrap(), 0);
 }
 
 // ---- refusals ---------------------------------------------------------------

@@ -1,6 +1,6 @@
 # Behaviour change, coaching and ADHD support: research and proposals
 
-> Research only, nothing built. Written 28 November 2026 from five literature and app sweeps, an inventory of the app, two independent idea sets (ADHD-first and lasting-change-first) and an adversarial critique. Ideas are ranked by (lasting impact × evidence × ADHD fit) / effort.
+> Research, and the direction built from it (see *Delivered* below). Written 28 November 2026 from five literature and app sweeps, an inventory of the app, two independent idea sets (ADHD-first and lasting-change-first) and an adversarial critique. Ideas are ranked by (lasting impact × evidence × ADHD fit) / effort.
 >
 > **The first section is the direction Hari settled in conversation the same day, and it is the one to build from.** Everything after it is the research and the rule-shaped proposals that came before. Read those as background: the evidence, the guardrails and the anti-patterns still hold, but the decisions they wrote down as rules are now the assistant's own judgement.
 
@@ -20,7 +20,7 @@ The second mistake was writing the assistant's decisions as rules: question list
 
 - **Your priorities for the month, the week and the day**, said in your own words and expected to change. It asks for them, notices when what you are doing has moved away from them, and asks again.
 - **What the app already holds:** goals, projects, tasks, tracked habits and the calendar.
-- **A charter**, in plain words and yours to edit: who it is to you (chief of staff, coach, mentor, assistant), how hard to push, what to leave alone.
+- **The soul**, in plain words and yours to edit (`AgentSettings.instructions`): who it is to you (chief of staff, coach, mentor, assistant), how hard to push, what to leave alone. An earlier draft of this plan had a separate charter; the soul already does that job.
 
 ### What it needs in order to think for itself
 
@@ -70,7 +70,7 @@ A routine can already choose the Large model. How hard a model thinks is a setti
 ### What stays as code
 
 - **Promises.** Reminders you set, event alerts and deadlines fire regardless.
-- **A few hard limits you set.** Hours it may never call, a ceiling on daily model spend, approval before anything irreversible.
+- **A few hard limits you set.** Hours it may never call (the owner's night, which is the quiet hours), a ceiling on daily model spend, approval before anything irreversible.
 - **A record.** Every contact carries its "why now", and its journal holds a daily account of what it did and why. You correct it by telling it, and it remembers.
 
 ### Decided on 28 November 2026
@@ -93,11 +93,11 @@ A routine can already choose the Large model. How hard a model thinks is a setti
 | The delivery router, desktop quick replies, Matrix chat and calls | The hands |
 | Calendar, screen time, mail, meeting notes, the Library | The senses, and what it notices |
 
-New work: the situation read across desktop and phone (the service tracks no presence today) with each day's first and last activity, delivery the assistant chooses and hears back from, the picture note, wakes on events, the charter, priorities by month, week and day, and the playbook prompt.
+New work: the situation read across desktop and phone (the service tracks no presence today) with each day's first and last activity, delivery the assistant chooses and hears back from, the picture note, wakes on events, priorities by month, week and day, and the playbook prompt.
 
 ### Order to build in
 
-1. **Knowing and thinking.** The picture note, priorities, the charter, the playbook prompt, and the deep nightly pass. Replay it over real past days before it is allowed to contact anyone.
+1. **Knowing and thinking.** The picture note, priorities, the playbook prompt, and the deep nightly pass (the nightly dream). Replay it over real past days before it is allowed to contact anyone.
 2. **The two daily conversations**, with the situation read and a chosen time and place.
 3. **The self-paced loop**, with wakes on events: the variable contacts, the guesses, the interest in your life.
 4. **Preparing and offering** stuck work.
@@ -107,35 +107,42 @@ New work: the situation read across desktop and phone (the service tracks no pre
 
 - Every wake is a model call, which is why the cheap check comes first and the spend has a ceiling.
 - Its judgement will sometimes be wrong, a mistimed call for example, which is why every contact says why now.
-- It is harder to test than rules. Replay recorded days against changes to the charter and the playbook.
-- The deep pass on the Large model at high effort costs real money every night. That is the price of the quality, and it is why there are few deep passes and many cheap wakes.
+- It is harder to test than rules. Replay recorded days against changes to the soul and the playbook.
+- The deep pass (every dream) on the Large model at extra-high effort costs real money every night. That is the price of the quality, and it is why there are few deep passes and many cheap wakes.
 
 ## Delivered (28 November 2026)
 
 All five phases are built. Read the module docs for what the code does
-(`jatayu_core::coach`, `coach::prompts`, `jatayu_core::habit`,
-`jatayu_core::karma`, the service's `coach` module); what follows is what
-went differently from the plan above, each for a reason worth keeping:
+(`jatayu_core::agent::proactive` and its `prompts`, `jatayu_core::habit`,
+`jatayu_core::karma`, `jatayu_core::dream`, the service's
+`agent::proactive` module); what follows is what went differently from the
+plan above, each for a reason worth keeping:
 
 - **"Replay over real past days" became practice mode.** Until *Reach out*
-  is switched on, the coach thinks, plans and records every contact it would
-  have made as *held*, live, over the days as they happen. Reading a few days
-  of that in Settings → Coach is the replay, on real days rather than
+  is switched on, the assistant thinks, plans and records every contact it
+  would have made as *held*, live, over the days as they happen. Reading a few
+  days of that under *What it did* is the replay, on real days rather than
   reconstructed ones, and needs no second code path.
-- **Two hard limits beyond the plan's.** In the owner's night -- the hours it
-  may never call, or quiet hours -- nothing is sent unless they were seen in
-  the last twenty minutes: a model that misjudged three in the morning must
-  not buzz a phone on a nightstand. And a contact marked as one of the two
-  daily conversations is free of the daily limit only once per conversation.
-- **The coach's book is written at most every five minutes** for where the
-  owner was seen, and those writes are not announced, so no window reloads
-  by the minute.
+- **Two hard limits beyond the plan's.** In the owner's night -- their quiet
+  hours, 22:00 to 07:00 when unset -- it never calls, and sends nothing unless
+  they were seen in the last twenty minutes: a model that misjudged three in
+  the morning must not buzz a phone on a nightstand. And a contact marked as
+  one of the two daily conversations is free of the daily limit only once per
+  conversation.
+- **The book is written at most every five minutes** for where the owner was
+  seen, and those writes are not announced, so no window reloads by the
+  minute.
 - **The daily spend ceiling is counts, not money.** Nothing in the app
-  accounts for tokens, so the limits are deep passes, quick looks and
-  contacts a day.
-- **A deep pass researches with web search only.** Unattended runs may not
-  open a page whose address the model composed (`confirm_web`), so "prepare
-  before prompting" works from search results.
+  accounts for tokens, so the limits are daytime thinking-it-through runs
+  (`max_deep`), quick looks (`max_checks`) and contacts (`max_contacts`) a
+  day. The nightly dream is not counted.
+- **The planning runs have no web.** The coach's deep pass could search
+  the web; since the fold (28 November 2026) the nightly dream and its
+  daytime runs are kept off it like every dream, because their digest holds
+  mail subjects, invitations and other people's names, nobody is watching,
+  and a `web_search` query is not gated the way a page is. "Prepare before
+  prompting" works from the vault; what needs the web is offered to the
+  owner, and their answer -- a turn they are part of -- does the looking up.
 - **The habit maths was settled between the two mirrors**: a period is
   paused only when every day of it so far is; a shield is earned on every
   seventh (daily) or fourth (weekly) kept period in a row and covers one
@@ -145,37 +152,71 @@ went differently from the plan above, each for a reason worth keeping:
   when it is reached, and the report never shows one lower than the highest
   reached.
 
+### Folded into the assistant (28 November 2026, later the same day)
+
+The first build made this a separate thing, "the coach": its own module,
+table, settings, nightly routine and Settings page. That was the wrong shape,
+and nobody had used it, so it was changed in place rather than migrated.
+
+**Why.** It is the assistant's job, not a second character. The assistant
+already has a nightly dream, so the dream plans the next day and there is no
+separate routine to run at night. And "Keeping in touch" in Settings is the
+friends-and-family CRM, a different feature that must not share its name.
+
+**What moved where.**
+
+| Was | Now |
+|---|---|
+| `jatayu_core::coach` (`CoachBook`, `CoachThread`, `CoachView`) | `jatayu_core::agent::proactive` (`AssistantBook`, `DayThread`, `AssistantDay`) |
+| table `coach_book`, AAD `jatayu.coach-book.v1` | table `assistant_book`, AAD `jatayu.assistant-book.v1`, in the edited schema v37 |
+| `CoachSettings` in `AgentSettings.coach`, with a charter and no-call hours | plain `AgentSettings` fields `reach_out`, `calls`, `push`, `max_contacts`, `max_deep`, `max_checks`; the soul replaces the charter; `AgentSettings::night()` (quiet hours, else 22:00 to 07:00) replaces the no-call hours |
+| the on/off switch of the coach | dreaming: the assistant is proactive while `enabled && dreaming` |
+| `RoutineKind::Coach`, `Routine::coach`, `Vault::set_coach`, the 04:15 routine | removed; the nightly dream plans the day; `Vault::nightly_dream()` and `Vault::upgrade_dream_routines()` |
+| `scheduler::run_coach`, `Mode::Coach`, the `"--- coach digest ---"` marker | `run_dream` (night) and `run_daytime` (a queued run with a subject); one `dream::DIGEST_MARKER` |
+| `coach_view`, `coach_think_now`, `save_coach_settings` | `assistant_day`, `think_now`, `set_priority`, `save_pauses`; settings go through `save_agent_settings` |
+| tool `coach_record`, `Drafting.coach`, `Kind::Coach` | `outreach_record`, `Drafting.pass: Option<Pass>`, `Kind::AssistantBook` |
+| Settings → Coach | Settings → Assistant → Your day → *Reaching you*; Settings → About you (priorities, pauses); *What it remembers* (the picture); *What it did* (today's contacts, *Think now*) |
+
+**How it works now.** The nightly dream reads yesterday and also the person's
+life (priorities, goals, tasks, calendar, the picture), prepares stuck work,
+rewrites the picture and plans the day. It is never skipped for an empty
+yesterday. A quick look that wants to think a change through queues a run of
+the same dream with a subject, limited by `max_deep` a day. Every dream, of
+every scope and every daytime run, thinks at extra-high effort on the large
+model.
+
 ## Build: the contract and who owns what
 
-Laid first and compiled: `jatayu_core::coach` (records, limits, `Situation`,
-`Woke`, `CheckVerdict`, `ContactRequest`, `CoachView`), `coach::prompts`,
-`CoachSettings` in `AgentSettings.coach`, `CoachBook` in its own sealed row
-(schema v37, `coach_book`, AAD `jatayu.coach-book.v1`), `RoutineKind::Coach`
-with `Routine::coach` and `Vault::set_coach`, `Routine.effort` and
-`Turn.effort` (applied in `model_for_turn`), `Drafting.coach`, `Kind::Coach`,
-`Task.deferrals`, `Target.tiny` and `Target::kept_by`, `jatayu_core::habit`,
-Karma's `DeedKind::Return`, `LOSS_FLOOR`, `Rank`, `Siddhi`, `KarmaCounts`,
-`RankStanding` and the new `KarmaBook`/`KarmaReport` fields, the service's
-`coach` module (`tick`, `situation`, `contact`, `check`, `digest`,
-`Presence`, `Service::saw_owner`), `scheduler::run_coach`, the commands in
-`domains/coach.rs`, `own_tools/coach.rs`, the TS types, `api.ts` wrappers,
-`gen:api`, `mock-coach.ts`, and stubs in `habits.ts` and `karma.ts`.
+Laid first and compiled: `jatayu_core::agent::proactive` (records, limits,
+`Situation`, `Woke`, `CheckVerdict`, `ContactRequest`, `AssistantDay`) and its
+`prompts`, the `AgentSettings` fields above, `AssistantBook` in its own
+sealed row (schema v37, `assistant_book`, AAD `jatayu.assistant-book.v1`),
+`Routine::dream` setting the large model and extra-high effort, `Routine.effort`
+and `Turn.effort` (applied in `model_for_turn`), `Drafting.pass`,
+`Kind::AssistantBook`, `Task.deferrals`, `Target.tiny` and `Target::kept_by`,
+`jatayu_core::habit`, Karma's `DeedKind::Return`, `LOSS_FLOOR`, `Rank`,
+`Siddhi`, `KarmaCounts`, `RankStanding` and the new `KarmaBook`/`KarmaReport`
+fields, the service's `agent::proactive` module (`tick`, `situation`,
+`contact`, `check`, `digest`, `Presence`, `Service::saw_owner`), the daytime
+branch of `scheduler::run_dream`, the commands in `domains/proactive.rs`,
+`own_tools/proactive.rs`, the TS types, `api.ts` wrappers, `gen:api`, the
+`assistant-day` store, and stubs in `habits.ts` and `karma.ts`.
 
 | agent | owns |
 |---|---|
-| A1 core coach | `core/coach/mod.rs` bodies + tests, `core/vault/coach.rs`, `core/vault/tasks.rs` (deferrals), core `agent/prompt.rs` (charter, priorities, picture in the system prompt; `PromptContext.coach`), a new `jatayu-vault/tests/coach.rs` |
-| A2 core tools | `core/agent/tools/coach.rs`, its registration lists (`tools/mod.rs` `NOT_OVER_MCP` only, `kits.rs`, `jatayu-vault/tests/drafting.rs`, `jatayu-vault/tests/tools/*`), a new `jatayu-vault/tests/tools/coach.rs` |
-| B1 service loop | `service/coach/{mod,situation,contact,check}.rs`, `service/reach.rs` (small `pub(crate)` helpers only), service tests for the loop |
-| B2 service integration | `service/scheduler.rs` (`run_coach`, `Mode::Coach`), `service/coach/digest.rs`, `service/agent/prompt.rs` (coach tools offered, context, `prompt_context` coach part), `service/agent/own_tools/coach.rs`, `service/domains/coach.rs`, `service/domains/vault.rs` (`touch` sees the owner), `service/tests/change_events.rs` |
+| A1 core proactive | `core/agent/proactive/mod.rs` bodies + tests, `core/vault/proactive.rs`, `core/vault/tasks.rs` (deferrals), core `agent/prompt.rs` (priorities and the picture in the system prompt; `PromptContext.picture`), `jatayu-vault/tests/proactive.rs` |
+| A2 core tools | `core/agent/tools/proactive.rs`, its registration lists (`tools/mod.rs` `NOT_OVER_MCP` only, `kits.rs`, `jatayu-vault/tests/drafting.rs`, `jatayu-vault/tests/tools/*`), a new `jatayu-vault/tests/tools/proactive.rs` |
+| B1 service loop | `service/agent/proactive/{mod,situation,contact,check}.rs`, `service/reach.rs` (small `pub(crate)` helpers only), service tests for the loop |
+| B2 service integration | `service/scheduler.rs` (`run_dream`, `run_daytime`), `service/agent/proactive/digest.rs`, `service/agent/prompt.rs` (tools offered per `Pass`, context, `prompt_context` picture part), `service/agent/own_tools/proactive.rs`, `service/domains/proactive.rs`, `service/domains/vault.rs` (`touch` sees the owner), `service/tests/change_events.rs` |
 | C1 habits + Karma (Rust) | `core/tracker.rs` (`kept_by`, `normalize`, tiny in progress), `core/habit.rs`, `core/karma.rs`, `core/vault/karma.rs`, `core/agent/tools/trackers.rs` (tiny in `set_target`), `jatayu-transfer/src/parts/trackers.rs` (tiny in the text form), `jatayu-vault/tests/karma.rs`, `docs/plans/karma.md` |
 | C2 habits + Karma (TS) | `ui/src/lib/habits.ts`, `ui/src/lib/karma.ts`, `ui/scripts/karma.test.mjs`, a new `ui/scripts/habits.test.mjs`, the mock's `karma` answer in `mock.ts` (that case only) |
 | D presence | `jatayu-app` (a `Presence` from the window, idle, lock, focused app, microphone, Do Not Disturb; `set_presence` at start), `jatayu-chat` (owner's messages → `saw_owner(Chat)`, calls → `Voice`), `jatayu-server` (a paired device's request → `saw_owner(Remote)`) |
-| U1 Settings → Coach | new `CoachPanel.svelte`, new `lib/coach.svelte.ts`, `panels.svelte.ts` / `settings-pages.ts` / `SettingsView.svelte` (the tab), `live.svelte.ts` (reload), new `scripts/coach-store.test.mjs` |
-| U2 Overview + habits UI | `dashboard.ts`, `OverviewWidget.svelte`, `overview.svelte.ts`, `KarmaHeatmap.svelte`, `TargetEditor.svelte`, `JournalSettings.svelte`, `TaskDetail.svelte`, `AssistantPanes.svelte` / `brief.ts` (the coach's routine shown as the application's), `scripts/overview.test.mjs` |
+| U1 Settings | the *Reaching you* section in the assistant's *Your day* tab, *What matters now* and *Days it leaves you be* in About you, `lib/assistant-day.svelte.ts`, `live.svelte.ts` (reload on `assistantBook`), `scripts/assistant-day-store.test.mjs` |
+| U2 Overview + habits UI | `dashboard.ts`, `OverviewWidget.svelte`, `overview.svelte.ts`, `KarmaHeatmap.svelte`, `TargetEditor.svelte`, `JournalSettings.svelte`, `TaskDetail.svelte`, `AssistantPanes.svelte` (the picture, today's contacts, *Think now*), `scripts/overview.test.mjs` |
 
 Rules every agent shares are in the module docs they code against:
-`jatayu_core::coach`, `jatayu_core::habit`, `jatayu_core::karma` (rules
-version 2), and the service `coach` module.
+`jatayu_core::agent::proactive`, `jatayu_core::habit`, `jatayu_core::karma`
+(rules version 2), and the service `agent::proactive` module.
 
 ## North star (the first proposals)
 
@@ -276,7 +317,7 @@ Jatayu does the executive-function work; it does not try to supply motivation. E
 
 **A 10-minute assistant-led session with wins first, one struggle, pruning, and one commitment. Optionally it calls.**
 
-- **How it works:** RoutineKind::Coach (update every exhaustive arm), or a response-schema mode of Brief. A scripted skeleton that Medium fills with warmth: 1) last week's commitment and what happened, without judgement; 2) wins from data (done list, comebacks, Karma 'because' lines); 3) one struggle drawn from data (a stuck task, a practice at 2 of 7, a nudge type being ignored), named once with numbers; 4) the owner picks from 2-3 options; 5) one commitment = a Task with remind_at plus its Plan cue; 6) triage in pre-sorted batches: overdue and Parked (this week / someday / drop), goals untouched for 4+ weeks (keep / pause / drop), and nudge types the ledger flags for retirement. A partial session counts. Delivery is the owner's choice: panel, voice, or Delivery.call over MatrixRTC. If not answered, one message with 'call me at 7'. Two skipped sessions lead to one question about a better time or format. The monthly variant adds graduation proposals, a review of the Parked shelf and a values check.
+- **How it works:** A response-schema mode of Brief, or a daytime run of the nightly dream (there is no coach routine kind). A scripted skeleton that Medium fills with warmth: 1) last week's commitment and what happened, without judgement; 2) wins from data (done list, comebacks, Karma 'because' lines); 3) one struggle drawn from data (a stuck task, a practice at 2 of 7, a nudge type being ignored), named once with numbers; 4) the owner picks from 2-3 options; 5) one commitment = a Task with remind_at plus its Plan cue; 6) triage in pre-sorted batches: overdue and Parked (this week / someday / drop), goals untouched for 4+ weeks (keep / pause / drop), and nudge types the ledger flags for retirement. A partial session counts. Delivery is the owner's choice: panel, voice, or Delivery.call over MatrixRTC. If not answered, one message with 'call me at 7'. Two skipped sessions lead to one question about a better time or format. The monthly variant adds graduation proposals, a review of the Parked shelf and a values check.
 - **Mechanisms used:** GROW coaching, proactive contact, weekly review, MI, accountability to the coach
 - **Mechanism and evidence:** Workplace coaching g≈0.43 with human coaches (Theeboom 2014). Proactive phone counselling RR≈1.37, from opted-in smokers with human counsellors (Stead 2013). ADHD coaching evidence is weak (Prevatt & Yelland 2015). GTD is practitioner wisdom. LLM coaching is unproven, so treat this as moderate at best.
 - **ADHD fit:** The weekly review is the habit ADHD users skip. Having the assistant start it and pre-sort everything turns it into a few decisions.

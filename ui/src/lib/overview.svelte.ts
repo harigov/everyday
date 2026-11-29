@@ -781,7 +781,7 @@ class OverviewState {
   /**
    * Say what matters for `horizon`. The card shows the new words at once and
    * is put back to what it had if the write does not go; the answer is the
-   * coach's own reading of all three, so it replaces them.
+   * assistant's own reading of all three, so it replaces them.
    */
   async setPriority(horizon: PriorityHorizon, text: string): Promise<boolean> {
     const before = $state.snapshot(this.priorities)
@@ -1023,7 +1023,7 @@ class OverviewState {
           screenToday,
         ],
         karma,
-        coach,
+        assistantDay,
       ] = await Promise.all([
         Promise.all([
           ask('balance', () => api.balance(this.weekStart, this.weekEnd), null),
@@ -1148,8 +1148,8 @@ class OverviewState {
         // draws fewer of the same weeks.
         ask('karma', () => api.karma(addDays(today, -KARMA_DAYS), today), null),
         // Only the priorities, as said, and the pauses are drawn from it. A
-        // vault without the assistant has no coach to ask.
-        ask('coach', () => api.coachView(), null, app.supportsAssistant),
+        // vault without the assistant has no day of its own to ask.
+        ask('assistantDay', () => api.assistantDay(), null, app.supportsAssistant),
       ])
 
       // What lands is what this call read and nothing newer is reading:
@@ -1191,9 +1191,9 @@ class OverviewState {
       if (landed.has('healthToday')) this.healthDay = healthDay
       if (landed.has('screenToday')) this.screenToday = screenToday
       if (landed.has('karma')) this.karma = karma
-      if (landed.has('coach')) {
-        this.priorities = coach?.priorities ?? {}
-        this.pauses = coach?.pauses ?? []
+      if (landed.has('assistantDay')) {
+        this.priorities = assistantDay?.priorities ?? {}
+        this.pauses = assistantDay?.pauses ?? []
       }
       if (landed.has('today')) {
         this.bookedToday = blocks.reduce(

@@ -2452,15 +2452,19 @@ A nightly dream reads yesterday. A weekly one, on Sunday, reads the seven
 nightly ones rather than the raw week. A monthly one reads the four weekly
 ones. Consolidation is cheaper than rereading, and a pattern seen on three
 days is not a pattern: the nightly dream may only confirm what is already
-suspected, and new inferences wait for the weekly one.
+suspected, and new inferences wait for the weekly one. What it does remember
+is what you told the assistant in answer to its own questions.
 
 They are ordinary routines the application owns — the same scheduler, log,
 transcript and count on the app bar — with a long grace, so a laptop opened
 at nine runs last night's dream on the next tick instead of skipping it. Their
 schedule is yours to move and they have a box for anything you want added to
 what they are asked to do. They cannot be deleted; turning dreaming off stops
-them. A day with nothing in it costs nothing: there is no model call and no
-number on the bar.
+them. The nightly one runs at a quarter past four, just after your day turns
+over, and always runs, because it plans the day as well (see
+[The assistant in your day](#the-assistant-in-your-day)); the weekly and
+monthly ones follow it. All of them think on the large model at extra-high
+effort, and fall back to the model's own setting if it does not take that.
 
 The arithmetic is done here, not by the model. A dream is handed a digest —
 tasks finished and rescheduled, hours by area, readings, the calendar, the
@@ -2511,15 +2515,19 @@ lapse when it stops. Press *That's right* and one becomes **confirmed**; press
 can learn it again. It never records a judgment about your mood, your health
 or the people in your life.
 
-## The coach
+## The assistant in your day
 
-Dreaming prepares; the **coach** keeps in touch. Turned on in Settings →
-Coach, the assistant stops waiting to be spoken to and becomes part of the
-day: it asks how the day went and what you are planning, what came up that
-needs attention, why you are working on this right now, how the dinner was.
-It notices that four interviews with BDR candidates in a week means you are
+Dreaming is the switch. With **Let it dream** on in Settings → Assistant, the
+assistant stops waiting to be spoken to and becomes part of the day: it asks
+how the day went and what you are planning, what came up that needs
+attention, why you are working on this right now, how the dinner was. It
+notices that four interviews with BDR candidates in a week means you are
 probably hiring one, and asks. It works out that the thing you keep putting
-off is three forms and ten minutes, and brings you the forms.
+off is three forms and ten minutes, and brings you the forms. There is no
+separate coach to switch on; this is the assistant's own job, and it is
+governed by the soul you wrote for it. Until you switch on **Reach out** it
+only practises: it plans and decides, and keeps what it would have said for
+you to read.
 
 The idea is one sentence: **code gives the assistant a body, and the model
 makes every judgement.** There are no question lists, no fixed check-in
@@ -2542,20 +2550,32 @@ that role would need to do the job themselves:
   desk, an answer.
 
 Your priorities for the month, the week and today — said in your own words,
-and expected to change — guide it, with your goals, projects, tasks, habits
-and calendar, and a **charter** you write: who it is to you, how hard to
-push, what to leave alone.
+and expected to change, in Settings → About you under *What matters now* —
+guide it, with your goals, projects, tasks, habits and calendar.
 
-### Thinking and talking are separate
+### The dream plans the day
 
-A few times a day it thinks hard: overnight, on the large model at high
-effort, it reads everything, reflects on yesterday, prepares stuck work,
-rewrites the picture and plans the day; and again when the day changes
-shape. Between those, a small model takes a quick look when something
-happens and decides whether this moment calls for anything — usually not.
-Every contact has to clear a bar first: specific, grounded in something it
-saw, tied to something you said matters, carrying an offer you can take in
-one tap. Otherwise it says nothing.
+There is no separate nightly routine for this. The **nightly dream** that
+reads yesterday also plans today: it reads your priorities, goals, tasks and
+calendar as well, prepares work you keep putting off, rewrites the picture
+and sets when it will first look in. Its final message says what it
+*noticed*, what it *proposed*, what it *planned* and which memories it
+*confirmed*. A day with nothing in yesterday is not skipped, because the plan
+for today still needs making. Every dream — nightly, weekly, monthly — runs on
+the large model at extra-high effort.
+
+### Quick looks, and thinking a change through
+
+Through the day a small model takes a quick look when something happens and
+decides whether this moment calls for anything — usually not. Every contact
+has to clear a bar first: specific, grounded in something it saw, tied to
+something you said matters, carrying an offer you can take in one tap.
+Otherwise it says nothing.
+
+When a look finds that the day has changed shape, it asks for a **daytime
+run**: the nightly dream again, with the reason it was woken, to think the
+change through and, if it is warranted, move the plan. These are limited to
+a few a day, and you can ask for one yourself with *Think now*.
 
 Two conversations a day are fixed — one near the start of your day and one
 near the end — so the habit of talking to it survives. When and where they
@@ -2565,14 +2585,27 @@ the desktop at 11:32, and an evening on the couch goes to the phone.
 ### What stays as code
 
 Promises and limits. Reminders you set, event alerts and deadlines fire
-regardless. You set your night — when it never calls, and sends nothing at
-all unless you have been up in the last twenty minutes — how many contacts,
-deep passes and quick looks a day it may spend, and whether it may reach out
-at all: until you let it, it thinks and plans and keeps what it would have
-sent, so you can read a few days of it first. Its day turns over at four in
-the morning, so half past midnight is still last night, not a new morning. Every contact carries its *why now*, and
-Settings → Coach shows the day's contacts, what came of each, the picture and
-when it means to look next.
+regardless. Your night is your **Quiet hours** (22:00 to 07:00 when you have
+not set any): the assistant never calls and sends nothing at all unless you
+have been up in the last twenty minutes. Its day turns over at four in the
+morning, so half past midnight is still last night, not a new morning. Every
+contact carries its *why now*.
+
+Where to find it:
+
+- **Settings → Assistant → Your day → Reaching you** holds whether it may
+  reach out, whether it may call, how hard it pushes (gentle, steady or
+  firm), and how many contacts, thinking-it-through runs and quick looks a
+  day it may spend. *Quiet hours*, just below, is your night.
+- **Settings → About you** holds what matters now and the days it leaves you
+  be, when you are ill or away.
+- **What it remembers** shows the picture, to read or open as a note.
+- **What it did** shows today's contacts and what came of each, when it means
+  to look next, and **Think now**.
+
+Until you turn **Reach out** on, it is in *practice mode*: it thinks, plans
+and keeps every contact it would have made as held, so you can read a few
+days of it first and nothing reaches you.
 
 ### Habits that survive a bad week
 

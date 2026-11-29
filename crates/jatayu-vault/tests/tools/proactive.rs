@@ -1,4 +1,4 @@
-//! The coach's own tools, through the tools a model actually has: the picture,
+//! The assistant's own tools, through the tools a model actually has: the picture,
 //! priorities, when to look next, pauses, the record of contacts, habits,
 //! Karma, stuck tasks and preparing one.
 
@@ -22,7 +22,7 @@ fn the_picture_is_made_then_rewritten_in_place() {
     assert!(note.body.to_markdown().contains("Hired."));
     assert!(!note.body.to_markdown().contains("Hiring"));
 
-    let long = "x".repeat(jatayu_core::coach::MAX_PICTURE_CHARS + 1);
+    let long = "x".repeat(jatayu_core::agent::proactive::MAX_PICTURE_CHARS + 1);
     let said = call_err(&vault, "write_picture", json!({ "markdown": long }));
     assert!(said.contains("shorter"), "{said}");
 }
@@ -57,7 +57,7 @@ fn a_run_nobody_watches_cannot_put_words_in_their_mouth() {
         let err = tools::dispatch(&alone, tool, &args).unwrap_err().to_string();
         assert!(err.contains("ask them"), "{tool}: {err}");
     }
-    assert!(vault.coach_book().unwrap().pauses.is_empty());
+    assert!(vault.assistant_book().unwrap().pauses.is_empty());
 }
 
 #[test]
@@ -69,13 +69,13 @@ fn the_next_look_is_set_in_minutes_or_at_a_time() {
         call(&vault, "set_next_wake", json!({ "minutes": 45, "reason": "when his 2pm ends" }));
     assert_eq!(soon["reason"], "when his 2pm ends");
     assert!(soon["when"].is_string());
-    let book = vault.coach_book().unwrap();
+    let book = vault.assistant_book().unwrap();
     assert_eq!(book.next_wake.as_ref().unwrap().reason, "when his 2pm ends");
 
     let at =
         call(&vault, "set_next_wake", json!({ "at": "09:40", "reason": "if he has not answered" }));
     assert!(at["at"].as_str().unwrap().ends_with(" 09:40"), "{at}");
-    assert_eq!(vault.coach_book().unwrap().next_wake.unwrap().reason, "if he has not answered");
+    assert_eq!(vault.assistant_book().unwrap().next_wake.unwrap().reason, "if he has not answered");
 
     for (args, expect) in [
         (json!({ "minutes": 2, "reason": "x" }), "between 5 and 1440"),
@@ -100,22 +100,22 @@ fn a_pause_is_added_and_a_bad_one_refused() {
         json!({ "from": "2026-09-10", "to": "2026-09-14", "why": "visiting family" }),
     );
     assert_eq!(added["pauses"][0]["why"], "visiting family");
-    assert!(vault.coach_book().unwrap().paused_on("2026-09-12".parse().unwrap()));
+    assert!(vault.assistant_book().unwrap().paused_on("2026-09-12".parse().unwrap()));
 
     let said = call_err(&vault, "add_pause", json!({ "from": "2026-09-14", "to": "2026-09-10" }));
     assert!(said.contains("before"), "{said}");
-    assert_eq!(vault.coach_book().unwrap().pauses.len(), 1, "the bad one was not kept");
+    assert_eq!(vault.assistant_book().unwrap().pauses.len(), 1, "the bad one was not kept");
 }
 
 #[test]
 fn the_record_of_contacts_starts_empty() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());
-    let record = call(&vault, "coach_record", json!({}));
+    let record = call(&vault, "outreach_record", json!({}));
     assert_eq!(record["count"], 0);
     assert_eq!(record["days"], 3);
     assert!(record["next_wake"].is_null());
-    assert_eq!(call(&vault, "coach_record", json!({ "days": 99 }))["days"], 14);
+    assert_eq!(call(&vault, "outreach_record", json!({ "days": 99 }))["days"], 14);
 }
 
 #[test]

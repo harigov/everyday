@@ -128,6 +128,7 @@ pub(super) fn says_nothing(content: &[rig_agent::core::message::AssistantContent
 pub(super) async fn stream(
     mut agent: Agent,
     rebuild: &(dyn Fn() -> CommandResult<Agent> + Sync),
+    effort_fallback: Option<&std::sync::atomic::AtomicBool>,
     loads: &kits::Loads,
     gate: ConfirmGate,
     prompt: rig_agent::completion::Message,
@@ -266,6 +267,25 @@ pub(super) async fn stream(
             }
             Ended::Failed(failed) => failed,
         };
+
+        // A turn that asked for more thinking than its tier sets, refused it
+        // by the provider: built again at the tier's own effort and asked for
+        // the same step, once. Not a failure, so not counted as one.
+        if let Some(refused) = effort_fallback
+            && !refused.load(std::sync::atomic::Ordering::SeqCst)
+            && crate::llm::refuses_effort(&failed.to_string())
+        {
+            refused.store(true, std::sync::atomic::Ordering::SeqCst);
+            tracing::warn!(
+                error = %failed,
+                "the model refused the effort this turn asked for; asking again at its tier's own"
+            );
+            agent = rebuild()?;
+            text.truncate(finished.text_len);
+            finished.forget_step();
+            (channel)(AgentEvent::Retrying { text: text.clone() });
+            continue;
+        }
 
         failures += 1;
         // A provider that says how long to leave it is believed -- up to a

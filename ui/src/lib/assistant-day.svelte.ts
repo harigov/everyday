@@ -1,10 +1,12 @@
-// The coach, as Settings → Coach draws it: its switches, the person's
-// priorities and pauses, the picture, and the day's contacts.
+// The assistant's day: the person's priorities and pauses (About you), the
+// picture it keeps (What it remembers), and today's contacts, its next look and
+// "think now" (What it did). Its switches are `AgentSettings` fields, saved
+// with the rest of the assistant's settings.
 //
-// One `coachView` carries all of it, so there is one read and one place a
-// change lands. A `coach`, `routine` or `routineRun` change reloads it
-// (the `assistant` target in `live.svelte.ts`) once something has read it --
-// the coach wakes on its own, so a contact it makes appears without anybody
+// One `assistantDay` read carries all of it, so there is one read and one place
+// a change lands. An `assistantBook`, `routine` or `routineRun` change reloads
+// it (the `assistant` target in `live.svelte.ts`) once something has read it --
+// the assistant wakes on its own, so a contact it makes appears without anybody
 // pressing anything. Writes hand back what the backend stored; the view is
 // read again after each so the derived parts (today's priorities, the next
 // wake) are the service's word, not a guess made here. See
@@ -14,10 +16,10 @@ import { api } from './api'
 import { app, handle, isLocked } from './state.svelte'
 import { latest } from './store/latest'
 import { guardedRefresh } from './store/refresh'
-import type { CoachSettings, CoachView, Pause, PriorityHorizon } from './types'
+import type { AssistantDay, Pause, PriorityHorizon } from './types'
 
-class CoachState {
-  view = $state<CoachView | null>(null)
+class AssistantDayState {
+  view = $state<AssistantDay | null>(null)
   loading = $state(false)
   /** Why the last read did not happen; writes throw to their caller instead. */
   error = $state<string | null>(null)
@@ -33,7 +35,7 @@ class CoachState {
     app.onLock(() => this.reset())
   }
 
-  /** Whether this vault holds the assistant's records, which the coach is part of. */
+  /** Whether this vault holds the assistant's records, which its day is part of. */
   get supported(): boolean {
     return app.supportsAssistant
   }
@@ -63,7 +65,7 @@ class CoachState {
     await guardedRefresh(
       this.#generation,
       async (isCurrent) => {
-        const view = await api.coachView()
+        const view = await api.assistantDay()
         if (!isCurrent()) return
         this.view = view
         this.loaded = true
@@ -80,13 +82,6 @@ class CoachState {
     )
   }
 
-  /** Save the switches and limits. Resolves with what was stored; throws the service's own sentence. */
-  async saveSettings(settings: CoachSettings): Promise<CoachSettings> {
-    const saved = await api.saveCoachSettings(settings)
-    await this.refresh()
-    return saved
-  }
-
   /** Say a priority, or clear it with empty text. */
   async setPriority(horizon: PriorityHorizon, text: string): Promise<void> {
     await api.setPriority(horizon, text.trim())
@@ -100,12 +95,12 @@ class CoachState {
     return saved
   }
 
-  /** Wake the coach now rather than at the time it chose. */
+  /** Have it think the day through now: a daytime run of the nightly dream. */
   async thinkNow(): Promise<void> {
     if (this.thinking) return
     this.thinking = true
     try {
-      await api.coachThinkNow()
+      await api.thinkNow()
       await this.refresh()
     } finally {
       this.thinking = false
@@ -113,4 +108,4 @@ class CoachState {
   }
 }
 
-export const coach = new CoachState()
+export const assistantDay = new AssistantDayState()

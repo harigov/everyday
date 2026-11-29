@@ -57,7 +57,7 @@ rewards are for resilience rather than for never slipping.
 
 - **Return.** The first kept day of a habit with a daily target after at
   least two missed days in a row earns 5 ("Back to Walk"), at most once per
-  habit per seven days. Days inside a coach pause are skipped, neither
+  habit per seven days. Days inside one of the assistant's pauses (`AssistantBook` pauses, set in About you) are skipped, neither
   missed nor kept, and do not break the run. Nothing before the habit
   existed or before Karma started counts as a miss.
 - **Ranks.** Seven, from lifetime Karma, never lost: Shishya 0, Abhyasi 300,

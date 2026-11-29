@@ -1,11 +1,12 @@
 //! The quick look: on a small model, whether this moment calls for
-//! anything -- nothing, a contact written here, or a deep pass.
+//! anything -- nothing, a contact written here, or a daytime run of the
+//! nightly dream to think it through.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use jatayu_core::coach::prompts::CHECK_SYSTEM;
-use jatayu_core::coach::{
+use jatayu_core::agent::proactive::prompts::CHECK_SYSTEM;
+use jatayu_core::agent::proactive::{
     Act, CheckVerdict, Contact, ContactRequest, CurrentPriorities, Floor, Situation, Woke,
     check_schema,
 };
@@ -26,14 +27,16 @@ const PICTURE_CHARS: usize = 3_000;
 const THREAD_MESSAGES: usize = 12;
 /// One message of the thread, cut to this many characters.
 const MESSAGE_CHARS: usize = 400;
+/// How much of their soul -- how they want the assistant to be -- a look reads.
+const SOUL_CHARS: usize = 2_000;
 /// The window of the closing conversation is "closing" from this long before
 /// the owner's usual last sign of the day.
 const CLOSING_MINUTES: i64 = 20;
 
 /// Ask the small model (the medium one when there is none) about this
-/// moment, with [`jatayu_core::coach::prompts::CHECK_SYSTEM`], the picture's
+/// moment, with [`jatayu_core::agent::proactive::prompts::CHECK_SYSTEM`], the picture's
 /// plan for today, the situation, today's contacts and the thread so far,
-/// and what woke the coach. `Err` when no model answered.
+/// and what woke the assistant. `Err` when no model answered.
 pub async fn check(
     service: &Arc<Service>,
     vault: &Arc<Vault>,
@@ -73,7 +76,7 @@ pub async fn check(
         {
             Ok(answer) => return Ok(parse_verdict(&answer)),
             Err(e) => {
-                tracing::debug!(why = %e.message, "a model could not take the coach's quick look");
+                tracing::debug!(why = %e.message, "a model could not take the assistant's quick look");
                 last = e.message;
             }
         }
@@ -93,8 +96,8 @@ fn models_of(vault: &Vault) -> Vec<ModelAccess> {
 fn gather(vault: &Vault, woke: &Woke, situation: &Situation, now: Timestamp) -> String {
     let settings = vault.agent_settings().unwrap_or_default();
     let tz = settings.zone();
-    let today = jatayu_core::coach::owner_day(now, &tz);
-    let book = vault.coach_book().unwrap_or_default();
+    let today = jatayu_core::agent::proactive::owner_day(now, &tz);
+    let book = vault.assistant_book().unwrap_or_default();
     let priorities = book.priorities.current(today, jiff::civil::Weekday::Monday);
     let picture = vault
         .picture_note()
@@ -120,7 +123,7 @@ fn gather(vault: &Vault, woke: &Woke, situation: &Situation, now: Timestamp) -> 
         .unwrap_or_default();
     let owed = owed_note(woke, situation, now, &tz);
     prompt(&Brief {
-        settings: &settings.coach,
+        settings: &settings,
         priorities: &priorities,
         picture: picture.as_deref(),
         situation,
@@ -134,7 +137,7 @@ fn gather(vault: &Vault, woke: &Woke, situation: &Situation, now: Timestamp) -> 
 
 /// Everything the look reads, gathered.
 struct Brief<'a> {
-    settings: &'a jatayu_core::coach::CoachSettings,
+    settings: &'a jatayu_core::AgentSettings,
     priorities: &'a CurrentPriorities,
     picture: Option<&'a str>,
     situation: &'a Situation,
@@ -158,8 +161,13 @@ fn prompt(b: &Brief<'_>) -> String {
         if s.reach_out { "on" } else { "off (what you write is kept, not sent)" },
         if b.situation.calls_allowed_now { "yes" } else { "no" },
     ));
-    if !s.charter.trim().is_empty() {
-        out.push_str(&format!("\n## Charter (the owner's words)\n{}\n", s.charter.trim()));
+    // Their soul: how they want the assistant to be, in their words.
+    let soul = s.instructions.trim();
+    if !soul.is_empty() {
+        out.push_str(&format!(
+            "\n## How they want you to be (their words)\n{}\n",
+            cut(soul, SOUL_CHARS)
+        ));
     }
     out.push_str("\n## Priorities\n");
     let mut any = false;
@@ -253,8 +261,8 @@ pub(crate) fn owed_note(
     let closing = *floor == Floor::End
         && situation.usual.is_some_and(|usual| {
             // On the owner's day: a usual last sign of 00:20 is tonight's.
-            let date = jatayu_core::coach::owner_day(now, tz);
-            jatayu_core::coach::on_owner_day(date, usual.last, tz)
+            let date = jatayu_core::agent::proactive::owner_day(now, tz);
+            jatayu_core::agent::proactive::on_owner_day(date, usual.last, tz)
                 .is_some_and(|last| now.as_second() >= last.as_second() - CLOSING_MINUTES * 60)
         });
     let which = match floor {
@@ -341,7 +349,7 @@ pub(crate) fn parse_verdict(answer: &Value) -> CheckVerdict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jatayu_core::coach::{Channel, Usual};
+    use jatayu_core::agent::proactive::{Channel, Usual};
     use serde_json::json;
 
     #[test]

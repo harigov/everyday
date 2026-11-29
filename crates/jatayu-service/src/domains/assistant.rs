@@ -206,8 +206,7 @@ async fn save_agent_settings(
         // `set_pronunciation`'s: a pane opened before any changed -- "always
         // allow" answered in a chat, a switch flicked in another window, a
         // word the assistant was told how to say -- would otherwise put back
-        // what it had by saving. The coach's settings are
-        // `save_coach_settings`'s, for the same reason.
+        // what it had by saving.
         let mut dreaming_before = false;
         vault.update_agent_settings(|stored| {
             dreaming_before = stored.dreaming;
@@ -215,10 +214,9 @@ async fn save_agent_settings(
                 std::mem::take(&mut stored.safe_sites),
                 std::mem::take(&mut stored.quick_asks),
                 std::mem::take(&mut stored.pronunciations),
-                std::mem::take(&mut stored.coach),
             );
             *stored = args.settings.clone();
-            (stored.safe_sites, stored.quick_asks, stored.pronunciations, stored.coach) = kept;
+            (stored.safe_sites, stored.quick_asks, stored.pronunciations) = kept;
             Ok(())
         })?;
 

@@ -276,11 +276,14 @@ pub struct AgentSettings {
     /// back with. See [`crate::task::ReminderSettings`].
     #[serde(default)]
     pub reminders: crate::task::ReminderSettings,
-    /// When background updates are not spoken in a voice session -- a watch
-    /// saying CI has finished, at three in the morning, on a call left open.
-    /// Voice only: an update still goes to the chat and the thread at once,
-    /// quiet hours or not, and is spoken once they are over if the session is
-    /// still open. See `docs/plans/watches.md`.
+    /// The person's night. Background updates are not spoken in a voice
+    /// session in it -- a watch saying CI has finished, at three in the
+    /// morning, on a call left open -- though an update still goes to the
+    /// chat and the thread at once, and is spoken once they are over if the
+    /// session is still open (see `docs/plans/watches.md`). And the assistant
+    /// never calls in it, and sends nothing of its own unless they have been
+    /// up in the last twenty minutes -- see [`AgentSettings::night`], which
+    /// stands in 22:00 to 07:00 while these are off.
     #[serde(default)]
     pub quiet_hours: QuietHours,
     /// Whether the assistant may act on the computer somebody is talking to
@@ -299,12 +302,49 @@ pub struct AgentSettings {
     /// replaces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub search_sites: Vec<desk::SearchSite>,
-    /// The coach: the assistant as part of the person's life -- see
-    /// [`crate::coach`] and `docs/plans/behaviour-change.md`. Written by its
-    /// own command, and kept by the settings pane's save. Left out of the
-    /// record while it is the default.
-    #[serde(default, skip_serializing_if = "crate::coach::CoachSettings::is_default")]
-    pub coach: crate::coach::CoachSettings,
+    /// Whether the assistant may reach the person on its own while it is
+    /// proactive -- which it is while [`dreaming`](Self::dreaming) is on: a
+    /// card on the desktop, a message to their phone, a word in a voice
+    /// session, a call. Off, it still plans and decides, and every contact it
+    /// would have made is kept as held -- which is how somebody reads what it
+    /// would do before letting it. See [`crate::agent::proactive`].
+    #[serde(default)]
+    pub reach_out: bool,
+    /// Whether it may call their phone when something matters and a message
+    /// did not land. Never in their night ([`AgentSettings::night`]).
+    #[serde(default)]
+    pub calls: bool,
+    /// How hard it pushes.
+    #[serde(default)]
+    pub push: crate::agent::proactive::Push,
+    /// The most times a day it reaches them on its own, besides the day's two
+    /// conversations.
+    #[serde(default = "max_contacts_default")]
+    pub max_contacts: u32,
+    /// The most times a day it stops to think a change in the day through on
+    /// the large model -- a daytime run of the nightly dream. The nightly
+    /// dream itself is not counted.
+    #[serde(default = "max_deep_default")]
+    pub max_deep: u32,
+    /// The most quick looks a day: the small model deciding whether a moment
+    /// calls for anything.
+    #[serde(default = "max_checks_default")]
+    pub max_checks: u32,
+}
+
+/// The default for [`AgentSettings::max_contacts`].
+fn max_contacts_default() -> u32 {
+    8
+}
+
+/// The default for [`AgentSettings::max_deep`].
+fn max_deep_default() -> u32 {
+    3
+}
+
+/// The default for [`AgentSettings::max_checks`].
+fn max_checks_default() -> u32 {
+    48
 }
 
 /// The hours in which updates are not spoken. Local times, in the person's
@@ -416,7 +456,12 @@ impl Default for AgentSettings {
             quiet_hours: QuietHours::default(),
             desktop: true,
             search_sites: Vec::new(),
-            coach: crate::coach::CoachSettings::default(),
+            reach_out: false,
+            calls: false,
+            push: crate::agent::proactive::Push::default(),
+            max_contacts: max_contacts_default(),
+            max_deep: max_deep_default(),
+            max_checks: max_checks_default(),
         }
     }
 }
@@ -508,8 +553,29 @@ impl AgentSettings {
         if self.quiet_hours.enabled {
             self.quiet_hours.validate()?;
         }
-        self.coach.validate()?;
+        if self.max_contacts > 30 {
+            return Err(Error::Invalid("at most 30 contacts a day".into()));
+        }
+        if self.max_deep > 8 {
+            return Err(Error::Invalid("at most 8 times a day to think it through".into()));
+        }
+        if !(4..=200).contains(&self.max_checks) {
+            return Err(Error::Invalid("between 4 and 200 quick looks a day".into()));
+        }
         Ok(())
+    }
+
+    /// The person's night, as the assistant reckons it when it would reach
+    /// them on its own: their quiet hours while those are on, and 22:00 to
+    /// 07:00 while they are not. In it the assistant never calls, and sends
+    /// nothing unless they have been seen in the last twenty minutes -- a
+    /// promise kept by code, whatever a model decides. Always `enabled`.
+    pub fn night(&self) -> QuietHours {
+        if self.quiet_hours.enabled {
+            self.quiet_hours.clone()
+        } else {
+            QuietHours { enabled: true, ..QuietHours::default() }
+        }
     }
 
     /// The zone to reckon in: the person's, else the machine's.

@@ -1,4 +1,4 @@
-//! The coach's body against a real vault: a contact is recorded as held while
+//! The assistant's body against a real vault: a contact is recorded as held while
 //! reaching out is off, a phone contact goes to the chat in the day's thread
 //! and is charged, the daily limit refuses the next one but not a daily
 //! conversation, and a reply in the thread settles it.
@@ -9,12 +9,12 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
-use jatayu_core::coach::{Channel, ContactOutcome, ContactRequest, Floor};
+use jatayu_core::agent::proactive::{Channel, ContactOutcome, ContactRequest, Floor};
 use jatayu_core::{AgentSettings, ChatLinkId, Message};
 use jatayu_service::Service;
 use jatayu_service::agent::ConfirmAnswer;
+use jatayu_service::agent::proactive::contact;
 use jatayu_service::chat::{ChatOutlet, FromRun};
-use jatayu_service::coach::contact;
 
 #[derive(Default)]
 struct FakeOutlet {
@@ -65,12 +65,17 @@ fn env(reach_out: bool, max_contacts: u32) -> (Arc<Service>, tempfile::TempDir) 
     let mut settings = AgentSettings { enabled: true, ..Default::default() };
     settings.timezone = Some("UTC".into());
     settings.name = "Robin".into();
-    settings.coach.on = true;
-    settings.coach.reach_out = reach_out;
-    settings.coach.max_contacts = max_contacts;
+    settings.dreaming = true;
+    settings.reach_out = reach_out;
+    settings.max_contacts = max_contacts;
     // These run at whatever time it is: the owner's night (which holds every
     // contact back while nobody has been seen) is not what they are about.
-    settings.coach.no_calls.enabled = false;
+    // Quiet hours that cover no time at all leave no night to be in.
+    settings.quiet_hours = jatayu_core::agent::QuietHours {
+        enabled: true,
+        start: "04:00".into(),
+        end: "04:00".into(),
+    };
     vault.save_agent_settings(&settings).unwrap();
     (svc, dir)
 }
@@ -88,7 +93,7 @@ async fn with_reaching_out_off_a_contact_is_held_and_nothing_is_sent() {
     assert_eq!(made.outcome, ContactOutcome::Held);
     assert!(outlet.posts.lock().unwrap().is_empty(), "nothing leaves while held");
 
-    let book = vault.coach_book().unwrap();
+    let book = vault.assistant_book().unwrap();
     assert_eq!(book.contacts.len(), 1);
     assert_eq!(book.contacts[0].outcome, ContactOutcome::Held);
     assert_eq!(book.contacts[0].text, "How did it go?");
@@ -108,7 +113,7 @@ async fn a_phone_contact_goes_to_the_chat_in_todays_thread_and_the_limit_holds()
     assert_eq!(first.channel, Channel::Phone, "no desk, no voice: the phone");
     assert_eq!(first.outcome, ContactOutcome::Sent);
 
-    let book = vault.coach_book().unwrap();
+    let book = vault.assistant_book().unwrap();
     let thread = book.thread.clone().expect("the day's thread was made").conversation;
     assert_eq!(book.spent.contacts, 1);
     {
@@ -128,9 +133,9 @@ async fn a_phone_contact_goes_to_the_chat_in_todays_thread_and_the_limit_holds()
     let floor =
         contact::reach(&svc, &vault, request("Evening.", None, Some(Floor::End))).await.unwrap();
     assert_eq!(floor.floor, Some(Floor::End));
-    assert_eq!(vault.coach_book().unwrap().spent.contacts, 1);
+    assert_eq!(vault.assistant_book().unwrap().spent.contacts, 1);
     assert_eq!(
-        vault.coach_book().unwrap().thread.unwrap().conversation,
+        vault.assistant_book().unwrap().thread.unwrap().conversation,
         thread,
         "one thread a day"
     );
@@ -138,7 +143,7 @@ async fn a_phone_contact_goes_to_the_chat_in_todays_thread_and_the_limit_holds()
     // The owner writes back in the thread: the contact is answered.
     vault.save_message(&Message::user(thread, "Finish the proposal")).unwrap();
     contact::settle_replies(&svc, &vault);
-    let book = vault.coach_book().unwrap();
+    let book = vault.assistant_book().unwrap();
     let c = book.contacts.iter().find(|c| c.id == first.id).unwrap();
     assert_eq!(c.outcome, ContactOutcome::Answered);
     assert_eq!(c.answer.as_deref(), Some("Finish the proposal"));

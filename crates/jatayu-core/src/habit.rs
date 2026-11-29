@@ -3,7 +3,7 @@
 //! best run, and how many times they came back.
 //!
 //! The Rust mirror of `ui/src/lib/habits.ts`'s consistency rules, for the
-//! assistant's `habit_stats` tool and the coach -- the two must agree, and
+//! assistant's `habit_stats` tool and the assistant -- the two must agree, and
 //! `scripts/habits` cases are written against both. The rules:
 //!
 //! - A period is **kept** when its value keeps the target
@@ -97,7 +97,7 @@ pub struct HabitStats {
 /// `streakTarget` picks: one that counts days, else the first that is not a
 /// plain daily amount, else whatever the tracker has -- where the interface
 /// would fall back to "any day recorded", this reads the amount asked for.
-/// The `habit_stats` tool and the coach's digest both read by this, so they
+/// The `habit_stats` tool and the assistant's digest both read by this, so they
 /// never report one habit two ways.
 pub fn streak_target(tracker: &Tracker) -> Option<&Target> {
     use crate::tracker::{Period, Tally};

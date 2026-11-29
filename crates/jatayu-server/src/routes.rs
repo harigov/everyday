@@ -1483,7 +1483,7 @@ fn authenticate(
                 .into());
             }
             // Not counted as the owner being here: a window left open on a
-            // phone refetches on its own, overnight included. The coach
+            // phone refetches on its own, overnight included. The assistant
             // counts the `touch` a real keystroke or tap sends instead.
             Ok(ctx)
         }

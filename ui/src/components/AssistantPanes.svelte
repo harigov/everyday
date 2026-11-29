@@ -16,6 +16,7 @@
   import { assistant, type Pane } from '../lib/assistant.svelte'
   import { agent } from '../lib/agent.svelte'
   import { api } from '../lib/api'
+  import { assistantDay } from '../lib/assistant-day.svelte'
   import { isLive, isWatch, jobs } from '../lib/jobs.svelte'
   import { models } from '../lib/models.svelte'
   import { app } from '../lib/state.svelte'
@@ -36,7 +37,7 @@
     ordinal,
     PROPOSAL_KIND_LABELS,
   } from '../lib/dream'
-  import { COACH_ROUTINE_NAME, isBriefRoutine, isCoachRoutine } from '../lib/brief'
+  import { isBriefRoutine } from '../lib/brief'
   import { PROPOSAL_KINDS } from '../lib/types'
   import type {
     BriefKind,
@@ -50,6 +51,8 @@
     Weekday,
     ChatLinkView,
   } from '../lib/types'
+  import AssistantPicture from './AssistantPicture.svelte'
+  import AssistantToday from './AssistantToday.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -156,6 +159,8 @@
   // models as Settings → Models has them, and the assistant's own ceiling.
   void agent.loadSettings()
   void models.load()
+  // Today's contacts and the picture are the assistant's day, read once here.
+  void assistantDay.load()
 
   const TIERS: ModelTier[] = ['large', 'medium', 'small']
   const TIER_LABELS: Record<ModelTier, string> = {
@@ -212,13 +217,8 @@
   // not have. See `docs/plans/briefs.md`.
   const dreamRoutines = $derived(assistant.routines.filter((r) => r.kind?.type === 'dream'))
   const briefRoutines = $derived(assistant.routines.filter(isBriefRoutine))
-  // The coach's nightly thinking is the application's too: made and switched
-  // in Settings → Coach, never deleted from here.
-  const coachRoutines = $derived(assistant.routines.filter(isCoachRoutine))
   const customRoutines = $derived(
-    assistant.routines.filter(
-      (r) => r.kind?.type !== 'dream' && !isBriefRoutine(r) && !isCoachRoutine(r),
-    ),
+    assistant.routines.filter((r) => r.kind?.type !== 'dream' && !isBriefRoutine(r)),
   )
 
   /** A brief's kind, as the pill beside its name says it. */
@@ -235,9 +235,6 @@
     if (editing && isBriefRoutine(editing)) {
       assistant.cancelEdit()
       panels.openSettings('briefs')
-    } else if (editing && isCoachRoutine(editing)) {
-      assistant.cancelEdit()
-      panels.openSettings('coach')
     }
   })
 
@@ -447,6 +444,7 @@
 
   <div class="body">
     {#if pane === 'runs'}
+      <AssistantToday />
       {#if assistant.runs.length === 0 && jobs.jobs.length === 0}
         <EmptyState lead="{agent.displayName} has not done anything yet">
           {#snippet icon()}<Icon name="sparkle" size={34} weight={1.4} />{/snippet}
@@ -804,14 +802,13 @@
         {#snippet routineCard(routine: RoutineInfo)}
           {@const isDream = routine.kind?.type === 'dream'}
           {@const isBrief = routine.kind?.type === 'brief'}
-          {@const isCoach = routine.kind?.type === 'coach'}
           <article
             class="card"
             class:off={!routine.enabled}
             oncontextmenu={(e) => menu.show(e, [])}
           >
             <header class="cardhead">
-              <span class="name">{isCoach ? COACH_ROUTINE_NAME : routine.name}</span>
+              <span class="name">{routine.name}</span>
               {#if !routine.enabled}<span class="tag">Off</span>{/if}
               {#if isDream && routine.kind?.type === 'dream'}
                 <span class="pill dream">{DREAM_SCOPE_LABELS[routine.kind.scope]}</span>
@@ -839,16 +836,7 @@
             </header>
             {#if routine.instructions}<p class="said">{routine.instructions}</p>{/if}
             <footer class="cardfoot">
-              {#if isCoach}
-                <!-- Set up and switched on and off in Settings → Coach, and
-                     never deleted: it is the application's own routine. -->
-                <button class="link" onclick={() => panels.openSettings('coach')}>
-                  Edit in Coach
-                </button>
-                <button class="link" onclick={() => void assistant.runNow(routine.id)}>
-                  Run now
-                </button>
-              {:else if isBrief}
+              {#if isBrief}
                 <!-- Switched on and off there too, beside what it covers:
                      a brief is never deleted, only switched off. -->
                 <button class="link" onclick={() => panels.openSettings('briefs')}>
@@ -934,19 +922,9 @@
             {@render routineCard(routine)}
           {/each}
         {/if}
-        {#if coachRoutines.length > 0}
-          <p class="lead heading">Coach</p>
-          <p class="lead">
-            Made by the app, and set up under
-            <button class="link" onclick={() => panels.openSettings('coach')}>Coach</button>.
-          </p>
-          {#each coachRoutines as routine (routine.id)}
-            {@render routineCard(routine)}
-          {/each}
-        {/if}
         <!-- Under a heading of their own once there is one above them, or
-             they would read as more of the dreams, briefs or the coach. -->
-        {#if customRoutines.length > 0 && (dreamRoutines.length > 0 || briefRoutines.length > 0 || coachRoutines.length > 0)}
+             they would read as more of the dreams or briefs. -->
+        {#if customRoutines.length > 0 && (dreamRoutines.length > 0 || briefRoutines.length > 0)}
           <p class="lead heading">Your routines</p>
         {/if}
         {#each customRoutines as routine (routine.id)}
@@ -960,6 +938,8 @@
         <button class="link" onclick={() => panels.openSettings('profile')}>About you</button>
         instead.
       </p>
+
+      <AssistantPicture />
 
       {#if adding}
         <input

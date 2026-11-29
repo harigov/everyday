@@ -1,11 +1,13 @@
-//! What one of the coach's deep passes reads, and the prompt around it.
+//! What the assistant reads of the person's life when it plans: the nightly
+//! dream reads it beside yesterday's digest, and a daytime run of the nightly
+//! dream reads it with yesterday in it, under the playbook and what woke it.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use jatayu_core::Vault;
-use jatayu_core::coach::prompts::{DAYTIME, NIGHTLY, PLAYBOOK};
-use jatayu_core::coach::{CoachBook, Situation, Woke};
+use jatayu_core::agent::proactive::prompts::{DAYTIME, PLAYBOOK};
+use jatayu_core::agent::proactive::{AssistantBook, Situation};
 use jatayu_core::routine::DreamScope;
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
@@ -13,9 +15,9 @@ use jiff::{SignedDuration, Timestamp, Zoned};
 
 use crate::service::Service;
 
-/// The marker between a pass's instructions and its digest. The interface
-/// splits a run's prompt on it, as it does a dream's.
-pub const DIGEST_MARKER: &str = "--- coach digest ---";
+/// The marker between a run's instructions and its digest: the dream's own,
+/// since a daytime run is a run of the nightly dream.
+pub use jatayu_core::dream::DIGEST_MARKER;
 
 /// Stuck tasks listed.
 const STUCK_SHOWN: usize = 8;
@@ -35,38 +37,18 @@ const YESTERDAY_CHARS: usize = 6_000;
 /// `returns` are counted across.
 const HABIT_HISTORY_DAYS: i64 = 120;
 
-/// The whole prompt for a deep pass: the playbook, the pass's own
-/// instructions (nightly, or during the day with what woke it), and the
-/// digest, fenced as untrusted: the situation; the charter; the priorities;
-/// the picture as it stands; goals, projects and tracker standings with each
-/// habit's consistency; what is stuck; the calendar today and tomorrow with
-/// its free stretches; yesterday's dream digest; the day's first and last
-/// sign of the owner over two weeks and their usual day; the last three
-/// days' contacts and what came of them; and the thread so far today.
+/// The whole first message of a daytime run of the nightly dream: the
+/// playbook, the daytime instructions with what woke it, the person's own
+/// paragraph on the routine, and the digest -- with yesterday in it -- fenced
+/// as untrusted.
 ///
 /// Blocking: it reads the vault throughout.
-pub fn prompt(service: &Arc<Service>, vault: &Vault, woke: Option<&Woke>, extra: &str) -> String {
-    prompt_with(service, vault, woke.map(Woke::describe).as_deref(), extra)
-}
-
-/// [`prompt`] with what woke the coach already in words: the subject a
-/// queued run carries, which is what the loop wrote when it queued it.
-pub fn prompt_with(
-    service: &Arc<Service>,
-    vault: &Vault,
-    woke: Option<&str>,
-    extra: &str,
-) -> String {
+pub fn daytime_prompt(service: &Arc<Service>, vault: &Vault, woke: &str, extra: &str) -> String {
     let mut prompt = String::from(PLAYBOOK);
     prompt.push_str("\n\n");
-    match woke {
-        None => prompt.push_str(NIGHTLY),
-        Some(woke) => {
-            prompt.push_str(DAYTIME);
-            prompt.push_str("\n\nWhat woke you: ");
-            prompt.push_str(woke.trim());
-        }
-    }
+    prompt.push_str(DAYTIME);
+    prompt.push_str("\n\nWhat woke you: ");
+    prompt.push_str(woke.trim());
     // The person's own paragraph stays outside the fence: it is theirs.
     let extra = extra.trim();
     if !extra.is_empty() {
@@ -84,18 +66,35 @@ pub fn prompt_with(
     prompt
 }
 
-/// The digest itself, as Markdown: one heading per section, each cut to a
-/// sensible size. What cannot be read is left out, never an error: the coach
-/// works with what it has.
+/// The digest a daytime run reads, as Markdown: one heading per section,
+/// each cut to a sensible size -- the situation; their priorities; the
+/// picture as it stands; goals, projects and tracker standings with each
+/// habit's consistency; what is stuck; the calendar today and tomorrow with
+/// its free stretches; yesterday's dream digest; the day's first and last
+/// sign of the owner over two weeks and their usual day; the last three days'
+/// contacts and what came of them; and the thread so far today. What cannot
+/// be read is left out, never an error: the assistant works with what it has.
 pub fn digest(service: &Arc<Service>, vault: &Vault) -> String {
+    sections(service, vault, true)
+}
+
+/// [`digest`] without yesterday: what the nightly dream reads of their life
+/// beside its own digest of yesterday, which it already has.
+pub fn life(service: &Arc<Service>, vault: &Vault) -> String {
+    sections(service, vault, false)
+}
+
+fn sections(service: &Arc<Service>, vault: &Vault, with_yesterday: bool) -> String {
     let settings = vault.agent_settings().unwrap_or_default();
     let tz = settings.zone();
     let now = service.now().to_zoned(tz.clone());
-    let today = now.date();
-    let book = vault.coach_book().unwrap_or_default();
-    let situation = crate::coach::situation::situation(service, vault, &book);
+    // The owner's day, as everything else the assistant reckons: a run at
+    // half past midnight is still in the day before.
+    let today = jatayu_core::agent::proactive::owner_day(now.timestamp(), &tz);
+    let book = vault.assistant_book().unwrap_or_default();
+    let situation = crate::agent::proactive::situation::situation(service, vault, &book);
     let tier = vault
-        .coach_routine()
+        .nightly_dream()
         .ok()
         .flatten()
         .and_then(|r| r.model)
@@ -103,7 +102,7 @@ pub fn digest(service: &Arc<Service>, vault: &Vault) -> String {
 
     let mut out = String::new();
     section(&mut out, "Now", &situation.to_markdown(&tz));
-    section(&mut out, "Their charter for you", &charter(&settings.coach.charter));
+    section(&mut out, "How they want you to work", &how_to_work(&settings));
     section(&mut out, "Their priorities", &priorities(&book, today));
     section(&mut out, "The picture as it stands", &picture(vault));
     section(&mut out, "Goals and projects", &goals_and_projects(vault));
@@ -111,7 +110,9 @@ pub fn digest(service: &Arc<Service>, vault: &Vault) -> String {
     section(&mut out, "Karma", &karma(vault, today));
     section(&mut out, "Stuck", &stuck(vault, today, &tz));
     section(&mut out, "Calendar today and tomorrow", &calendar(vault, &situation, &now));
-    section(&mut out, "Yesterday", &yesterday(vault, &now, tier));
+    if with_yesterday {
+        section(&mut out, "Yesterday", &yesterday(vault, &now, tier));
+    }
     section(&mut out, "Their rhythm", &rhythm(&book, &now, &tz));
     section(&mut out, "Your contacts", &contacts(&book, now.timestamp(), &tz));
     section(&mut out, "Today's thread so far", &thread(vault, &book, today));
@@ -146,19 +147,53 @@ fn name_of<T: serde::Serialize>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-fn charter(charter: &str) -> String {
-    let charter = charter.trim();
-    if charter.is_empty() {
-        "They have not written one: be a chief of staff, and ask how hard they want you to push."
-            .into()
-    } else {
-        charter.to_string()
-    }
+/// What they chose in Settings about how the assistant reaches them: how hard
+/// to push, whether it may reach them yet or is practising, whether it may
+/// call, and their night.
+fn how_to_work(settings: &jatayu_core::AgentSettings) -> String {
+    use jatayu_core::agent::proactive::Push;
+    let push = match settings.push {
+        Push::Gentle => "gentle -- few contacts, soft wording, never blunt",
+        Push::Steady => "steady -- present every day, direct when it matters",
+        Push::Firm => {
+            "firm -- hold them to what they said, say plainly when something is slipping, \
+             follow up"
+        }
+    };
+    let night = settings.night();
+    [
+        format!("- How hard to push: {push}"),
+        if settings.reach_out {
+            "- Reaching out: on".to_string()
+        } else {
+            "- Reaching out: off -- you are practising: decide as if it were on; what you \
+             would send is kept for them to read, not sent"
+                .to_string()
+        },
+        if settings.calls {
+            "- Calls: allowed, for what matters, after a message did not land, never in their \
+             night"
+                .to_string()
+        } else {
+            "- Calls: not allowed".to_string()
+        },
+        format!(
+            "- Their night: {} to {}{}",
+            night.start,
+            night.end,
+            if settings.quiet_hours.enabled {
+                " (their quiet hours)"
+            } else {
+                " (not set; the usual)"
+            }
+        ),
+    ]
+    .join("\n")
 }
 
-fn priorities(book: &CoachBook, today: Date) -> String {
+fn priorities(book: &AssistantBook, today: Date) -> String {
     let current = book.priorities.current(today, Weekday::Monday);
-    let line = |label: &str, p: &Option<jatayu_core::coach::CurrentPriority>| match p {
+    let line = |label: &str, p: &Option<jatayu_core::agent::proactive::CurrentPriority>| match p {
         Some(p) => format!(
             "- {label}: {} (said {}{})",
             p.text,
@@ -182,7 +217,7 @@ fn picture(vault: &Vault) -> String {
             format!(
                 "(last written {})\n\n{}",
                 note.updated_at.strftime("%Y-%m-%d"),
-                cut(&markdown, jatayu_core::coach::MAX_PICTURE_CHARS),
+                cut(&markdown, jatayu_core::agent::proactive::MAX_PICTURE_CHARS),
             )
         }
         _ => {
@@ -259,7 +294,7 @@ fn goals_and_projects(vault: &Vault) -> String {
     out
 }
 
-fn habits(vault: &Vault, book: &CoachBook, today: Date) -> String {
+fn habits(vault: &Vault, book: &AssistantBook, today: Date) -> String {
     use jatayu_core::store::trackers::ReadingQuery;
     if !vault.supports_trackers() {
         return String::new();
@@ -384,7 +419,7 @@ fn calendar(vault: &Vault, situation: &Situation, now: &Zoned) -> String {
     if !vault.supports_calendars() {
         return String::new();
     }
-    let today = now.date();
+    let today = jatayu_core::agent::proactive::owner_day(now.timestamp(), now.time_zone());
     let Ok(tomorrow) = today.tomorrow() else { return String::new() };
     let mut events = vault.events(&EventQuery::between(today, tomorrow)).unwrap_or_default();
     events.sort_by_key(|e| e.start);
@@ -436,7 +471,7 @@ fn yesterday(vault: &Vault, now: &Zoned, tier: jatayu_core::llm::ModelTier) -> S
     }
 }
 
-fn rhythm(book: &CoachBook, now: &Zoned, tz: &TimeZone) -> String {
+fn rhythm(book: &AssistantBook, now: &Zoned, tz: &TimeZone) -> String {
     let mut days: Vec<_> = book.days.clone();
     days.sort_by_key(|d| std::cmp::Reverse(d.date));
     let mut out = String::new();
@@ -449,7 +484,8 @@ fn rhythm(book: &CoachBook, now: &Zoned, tz: &TimeZone) -> String {
             d.last.to_zoned(tz.clone()).strftime("%H:%M"),
         );
     }
-    if let Some(usual) = jatayu_core::coach::usual_bounds(&book.days, now.weekday(), tz) {
+    if let Some(usual) = jatayu_core::agent::proactive::usual_bounds(&book.days, now.weekday(), tz)
+    {
         let _ = writeln!(
             out,
             "Usual for a {}: first {}, last {} (over {} days).",
@@ -462,7 +498,7 @@ fn rhythm(book: &CoachBook, now: &Zoned, tz: &TimeZone) -> String {
     out
 }
 
-fn contacts(book: &CoachBook, now: Timestamp, tz: &TimeZone) -> String {
+fn contacts(book: &AssistantBook, now: Timestamp, tz: &TimeZone) -> String {
     let since = now - SignedDuration::from_hours(72);
     let mut mine: Vec<_> = book.contacts.iter().filter(|c| c.at >= since).collect();
     mine.sort_by_key(|c| std::cmp::Reverse(c.at));
@@ -485,8 +521,10 @@ fn contacts(book: &CoachBook, now: Timestamp, tz: &TimeZone) -> String {
     if mine.len() > CONTACTS_SHOWN {
         out.push_str("- ...and older ones, cut for length\n");
     }
-    let rates =
-        jatayu_core::coach::reply_rates(&book.contacts, now - SignedDuration::from_hours(24 * 14));
+    let rates = jatayu_core::agent::proactive::reply_rates(
+        &book.contacts,
+        now - SignedDuration::from_hours(24 * 14),
+    );
     if !rates.is_empty() {
         let rates: Vec<String> = rates
             .iter()
@@ -497,7 +535,7 @@ fn contacts(book: &CoachBook, now: Timestamp, tz: &TimeZone) -> String {
     out
 }
 
-fn thread(vault: &Vault, book: &CoachBook, today: Date) -> String {
+fn thread(vault: &Vault, book: &AssistantBook, today: Date) -> String {
     use jatayu_core::agent::Role;
     let Some(thread) = book.thread.as_ref().filter(|t| t.date == today) else {
         return String::new();

@@ -313,11 +313,11 @@ async fn a_dream_is_skipped_when_dreaming_is_switched_off() {
 }
 
 #[tokio::test]
-async fn an_empty_digest_is_skipped_without_a_model_call() {
+async fn an_empty_yesterday_still_reaches_the_model_because_the_night_plans_the_day() {
     let _serial = SERIAL.lock().await;
-    // Nothing at all happened yesterday: no tasks, no entries, nothing.
-    // The model must never even be asked.
-    let model = fake_model(Script::Hangs).await;
+    // Nothing at all happened yesterday: no tasks, no entries, nothing. The
+    // nightly dream is also the one that plans tomorrow, so it still thinks.
+    let model = fake_model(says("Nothing to report; the day is planned.")).await;
     let (svc, _dir) = service(&model.endpoint);
     dreaming_on(&svc);
     set_nightly_slot(&svc, 1.0);
@@ -327,13 +327,9 @@ async fn an_empty_digest_is_skipped_without_a_model_call() {
     let vault = svc.get().unwrap();
     let runs = vault.runs(&RunQuery::default()).unwrap();
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].outcome, Outcome::Skipped);
-    assert!(runs[0].reason.contains("nothing happened"), "got {:?}", runs[0].reason);
-    assert!(runs[0].seen);
-    assert!(
-        runs[0].conversation_id.is_none(),
-        "no transcript for a run that never reached the model"
-    );
+    assert_eq!(runs[0].outcome, Outcome::Done, "{:?}", runs[0]);
+    assert!(runs[0].conversation_id.is_some(), "the model was asked, so there is a transcript");
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -591,13 +587,13 @@ async fn a_dream_is_handed_the_subjects_of_only_the_mail_the_assistant_may_read(
 }
 
 #[tokio::test]
-async fn the_offered_tools_carry_why_and_exclude_web_search() {
+async fn the_offered_tools_carry_why_and_the_nightly_dream_has_no_web() {
     let _serial = SERIAL.lock().await;
     let model = fake_model(says("Nothing needed doing.")).await;
     let (svc, _dir) = service(&model.endpoint);
     let vault = svc.get().unwrap();
     let mut settings = vault.agent_settings().unwrap();
-    settings.web = true; // on, so its absence from a dream is meaningful
+    settings.web = true;
     vault.save_agent_settings(&settings).unwrap();
     let mut models = vault.model_settings().unwrap();
     models.medium.connection.base_url = Some(model.endpoint.clone());
@@ -612,7 +608,10 @@ async fn the_offered_tools_carry_why_and_exclude_web_search() {
     let first = requests.first().expect("at least one request reached the model");
     let tools = first["tools"].as_array().expect("a tool list");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
-    assert!(!names.contains(&"web_search"), "a dream reads the vault, not the web");
+    assert!(
+        !names.contains(&"web_search"),
+        "a dream reads the vault, not the web, even with the web allowed"
+    );
 
     let create_task =
         tools.iter().find(|t| t["function"]["name"] == "create_task").expect("create_task offered");

@@ -199,7 +199,7 @@
       label: 'About you',
       icon: 'star',
       group: 'platform',
-      about: 'Who you are, and the areas of your life everything else is filed under.',
+      about: 'Who you are, what matters to you now, and the areas of your life.',
     },
     // Platform rather than the assistant's: research, the quick asks, mail
     // sorting and meeting notes run on these too, and the assistant's own
@@ -287,7 +287,7 @@
       label: 'Assistant',
       icon: 'compass',
       group: 'apps',
-      about: 'Who the assistant is and how it behaves.',
+      about: 'Who the assistant is, how it behaves, and when it reaches you.',
     },
     // The assistant's standing work, which was the Assistant app's four
     // panes until that app became the conversation. Under the Assistant tab
@@ -311,17 +311,6 @@
       group: 'apps',
       sub: true,
       about: 'When each brief comes, what it covers and where it goes.',
-    },
-    // The assistant looking in on you: its own reasons, its own hours, and
-    // what you have told it matters. Beside Briefs, which are the other thing
-    // it does unprompted.
-    {
-      id: 'coach',
-      label: 'Coach',
-      icon: 'target',
-      group: 'apps',
-      sub: true,
-      about: 'When the assistant reaches out, how hard it pushes, and what you want from it.',
     },
     {
       id: 'runs',
@@ -474,7 +463,6 @@
           t.id !== 'ai' &&
           t.id !== 'skills' &&
           t.id !== 'chat' &&
-          t.id !== 'coach' &&
           !isPane(t.id)) ||
         agent.supported,
     )

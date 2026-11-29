@@ -228,14 +228,6 @@ export function isBriefRoutine(routine: Pick<Routine, 'kind'>): boolean {
   return routine.kind?.type === 'brief'
 }
 
-/** The coach's routine: the application's, made and switched in Settings → Coach. */
-export function isCoachRoutine(routine: Pick<Routine, 'kind'>): boolean {
-  return routine.kind?.type === 'coach'
-}
-
-/** What the coach's routine is called wherever routines are listed. */
-export const COACH_ROUTINE_NAME = 'Coach — nightly thinking'
-
 /** The routine behind one brief, if it has ever been switched on. */
 export function briefRoutineOf<R extends Pick<Routine, 'kind'>>(
   routines: R[],

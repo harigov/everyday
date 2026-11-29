@@ -46,9 +46,15 @@ pub const MAX_NAME_BYTES: usize = 200;
 /// and a few reads before it.
 pub const BRIEF_STEPS: u32 = 8;
 
-/// The most steps one of the coach's deep passes may take: it reads widely
-/// before it writes the plan.
-pub const COACH_STEPS: u32 = 40;
+/// The most steps the nightly dream may take, and a daytime run of it: it
+/// reads widely, prepares work and plans the day before it writes.
+pub const DREAM_STEPS: u32 = 40;
+
+/// How hard the model thinks on every dream: the nightly, weekly and monthly
+/// ones, and a daytime run of the nightly one. They are where the assistant
+/// works out what is going on in somebody's life and what to do about it,
+/// once a night or less, and a high setting is not enough for that.
+pub const DREAM_EFFORT: crate::llm::ReasoningEffort = crate::llm::ReasoningEffort::Xhigh;
 
 /// What a routine writes, as the whole of its last message, when it looked and
 /// found nothing worth the person's attention: a sweep over what is waiting on
@@ -307,17 +313,9 @@ pub enum RoutineKind {
         scope: DreamScope,
     },
     Brief(BriefSpec),
-    /// The coach's deep pass: nightly, and whenever the coach's loop decides
-    /// the day has changed shape. See [`crate::coach`] and
-    /// `docs/plans/behaviour-change.md`.
-    Coach,
 }
 
 impl RoutineKind {
-    pub fn is_coach(&self) -> bool {
-        matches!(self, RoutineKind::Coach)
-    }
-
     pub fn is_dream(&self) -> bool {
         matches!(self, RoutineKind::Dream { .. })
     }
@@ -355,7 +353,6 @@ impl RoutineKind {
             (RoutineKind::Custom, RoutineKind::Custom) => true,
             (RoutineKind::Dream { scope: a }, RoutineKind::Dream { scope: b }) => a == b,
             (RoutineKind::Brief(a), RoutineKind::Brief(b)) => a.brief == b.brief,
-            (RoutineKind::Coach, RoutineKind::Coach) => true,
             _ => false,
         }
     }
@@ -498,8 +495,8 @@ pub struct Routine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_steps: Option<u32>,
     /// How hard the model thinks on a run, over the tier's own setting --
-    /// see [`crate::llm::ReasoningEffort`]. `None` is the tier's. The coach's
-    /// deep pass thinks hard; nothing else sets this yet.
+    /// see [`crate::llm::ReasoningEffort`]. `None` is the tier's. Every dream
+    /// thinks at [`DREAM_EFFORT`]; nothing else sets this yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<crate::llm::ReasoningEffort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -533,26 +530,63 @@ impl Routine {
         }
     }
 
-    /// The application-owned routine for the coach's deep pass, as first
-    /// created when the coach is switched on. See `Vault::set_coach`.
-    ///
-    /// Nightly at a quarter past four -- after the nightly dream, with the
-    /// owner asleep, and just after the owner's day turns over (see
-    /// `coach::DAY_TURNS_AT_HOUR`), so the pass is the first of the day it
-    /// plans and counts against that day's limits -- on the large model,
-    /// thinking at `effort`, with room for forty steps. Disabled until
-    /// `set_coach` turns it on.
-    pub fn coach(effort: crate::llm::ReasoningEffort) -> Self {
-        let trigger =
-            Trigger::Schedule { at: time(4, 15, 0, 0), days: Vec::new(), day_of_month: None };
-        let mut routine = Routine::new("Coach", "", trigger);
-        routine.grace_minutes = 20 * 60;
-        routine.kind = RoutineKind::Coach;
-        routine.model = Some(crate::llm::ModelTier::Large);
-        routine.effort = Some(effort);
-        routine.max_steps = Some(COACH_STEPS);
-        routine.enabled = false;
-        routine
+    /// When a dream runs unless somebody moved it: 04:15 every day, 04:45 on
+    /// Sundays, 05:15 on the first of the month.
+    pub fn dream_trigger(scope: DreamScope) -> Trigger {
+        match scope {
+            DreamScope::Day => {
+                Trigger::Schedule { at: time(4, 15, 0, 0), days: Vec::new(), day_of_month: None }
+            }
+            DreamScope::Week => Trigger::Schedule {
+                at: time(4, 45, 0, 0),
+                days: vec![Weekday::Sun],
+                day_of_month: None,
+            },
+            DreamScope::Month => {
+                Trigger::Schedule { at: time(5, 15, 0, 0), days: Vec::new(), day_of_month: Some(1) }
+            }
+        }
+    }
+
+    /// When a dream ran before the nightly one planned the day: 03:00 every
+    /// day, 03:30 on Sundays, 04:00 on the first. A dream still at its old
+    /// time is moved to [`Routine::dream_trigger`] when it is brought up to
+    /// date; one somebody moved is left where they put it.
+    pub fn old_dream_trigger(scope: DreamScope) -> Trigger {
+        match scope {
+            DreamScope::Day => {
+                Trigger::Schedule { at: time(3, 0, 0, 0), days: Vec::new(), day_of_month: None }
+            }
+            DreamScope::Week => Trigger::Schedule {
+                at: time(3, 30, 0, 0),
+                days: vec![Weekday::Sun],
+                day_of_month: None,
+            },
+            DreamScope::Month => {
+                Trigger::Schedule { at: time(4, 0, 0, 0), days: Vec::new(), day_of_month: Some(1) }
+            }
+        }
+    }
+
+    /// Bring a dream made before every dream thought hard and the nightly one
+    /// planned the day up to [`Routine::dream`]'s defaults -- once, keyed on
+    /// the effort, which nothing but this and `Routine::dream` sets: the
+    /// effort, the large model and the nightly dream's room to plan where
+    /// none is set, and the new time where it is still at the old one.
+    /// Answers whether it changed anything.
+    pub fn bring_dream_up_to_date(&mut self) -> bool {
+        let Some(scope) = self.kind.dream_scope() else { return false };
+        if self.effort.is_some() {
+            return false;
+        }
+        let fresh = Routine::dream(scope);
+        self.effort = fresh.effort;
+        self.model = self.model.or(fresh.model);
+        self.max_steps = self.max_steps.or(fresh.max_steps);
+        if self.trigger == Routine::old_dream_trigger(scope) {
+            self.trigger = fresh.trigger;
+        }
+        true
     }
 
     /// The application-owned routine for one dream scope, as first created
@@ -563,37 +597,31 @@ impl Routine {
     /// and the routine starts disabled, because `set_dreaming` is what turns
     /// it on, in the same call that makes it.
     pub fn dream(scope: DreamScope) -> Self {
+        // Just after the owner's day turns over (see
+        // `agent::proactive::DAY_TURNS_AT_HOUR`), so the nightly dream plans
+        // the day that has just begun and reads everything as of it -- one
+        // that ran at three would still be in yesterday -- with the weekly and
+        // monthly ones after it, reading its account of the night.
         let (name, trigger, grace_minutes) = match scope {
-            DreamScope::Day => (
-                "Nightly dream",
-                Trigger::Schedule { at: time(3, 0, 0, 0), days: Vec::new(), day_of_month: None },
-                20 * 60,
-            ),
-            DreamScope::Week => (
-                "Weekly dream",
-                Trigger::Schedule {
-                    at: time(3, 30, 0, 0),
-                    days: vec![Weekday::Sun],
-                    day_of_month: None,
-                },
-                44 * 60,
-            ),
-            DreamScope::Month => (
-                "Monthly dream",
-                Trigger::Schedule { at: time(4, 0, 0, 0), days: Vec::new(), day_of_month: Some(1) },
-                6 * 24 * 60,
-            ),
+            DreamScope::Day => ("Nightly dream", Routine::dream_trigger(scope), 20 * 60),
+            DreamScope::Week => ("Weekly dream", Routine::dream_trigger(scope), 44 * 60),
+            DreamScope::Month => ("Monthly dream", Routine::dream_trigger(scope), 6 * 24 * 60),
         };
         let mut routine = Routine::new(name, "", trigger);
         routine.grace_minutes = grace_minutes;
         routine.kind = RoutineKind::Dream { scope };
         routine.enabled = false;
-        // The week and the month are where the inferring is done -- what
-        // holds across seven nightly accounts, what a month of weekly ones
-        // shows -- and each runs once. The large model is worth its cost
-        // there, and answers with the medium one when none is set up.
-        if scope != DreamScope::Day {
-            routine.model = Some(crate::llm::ModelTier::Large);
+        // Every dream is where the assistant works out what is going on in
+        // somebody's life: the nightly one plans their day as well, the week
+        // and the month do the inferring -- what holds across seven nightly
+        // accounts, what a month of weekly ones shows. Each runs once, so the
+        // large model thinking hard is worth its cost; it answers with the
+        // medium one when none is set up. See `Vault::upgrade_dream_routines`
+        // for dreams made before this.
+        routine.model = Some(crate::llm::ModelTier::Large);
+        routine.effort = Some(DREAM_EFFORT);
+        if scope == DreamScope::Day {
+            routine.max_steps = Some(DREAM_STEPS);
         }
         routine
     }
@@ -658,13 +686,6 @@ impl Routine {
         // morning.
         if self.kind.is_dream() && (!self.delivery.is_empty() || self.delivery.ask) {
             return Err(Error::Invalid("a dream's results stay in the Assistant app".into()));
-        }
-        // The coach reaches the owner itself, through its own judgement of
-        // when and where -- never by a routine's fixed delivery.
-        if self.kind.is_coach() && (!self.delivery.is_empty() || self.delivery.ask) {
-            return Err(Error::Invalid(
-                "the coach chooses for itself when and where to reach you".into(),
-            ));
         }
         if let Some(spec) = self.kind.brief() {
             spec.validate()?;
@@ -892,8 +913,10 @@ pub struct RoutineRun {
     /// Why it failed or was skipped. Empty when it simply worked.
     #[serde(default)]
     pub reason: String,
-    /// What it was about: the meeting, the task. Only the query triggers set
-    /// one, and it is also how a second run for the same meeting is refused.
+    /// What it was about: the meeting, the task. Set by the query triggers --
+    /// where it is also how a second run for the same meeting is refused --
+    /// and on a daytime run of the nightly dream, where it is what woke the
+    /// assistant (see [`crate::agent::proactive`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
     /// The transcript. Absent for a run that never reached the model.
@@ -1270,7 +1293,11 @@ mod tests {
             // Empty instructions must not fail validation for a dream: the
             // box is the person's optional paragraph, not the whole prompt.
             r.validate().expect("a dream with nothing added yet is still valid");
+            assert_eq!(r.effort, Some(DREAM_EFFORT), "every dream thinks hard: {scope:?}");
         }
+        // The nightly dream reads widely and plans: room for it.
+        assert_eq!(Routine::dream(DreamScope::Day).max_steps, Some(DREAM_STEPS));
+        assert_eq!(Routine::dream(DreamScope::Week).max_steps, None);
     }
 
     #[test]
@@ -1281,8 +1308,9 @@ mod tests {
         assert_eq!(Routine::dream(DreamScope::Week).model, Some(ModelTier::Large));
         assert_eq!(Routine::dream(DreamScope::Month).model, Some(ModelTier::Large));
         assert_eq!(Routine::brief(BriefKind::Weekly).model, Some(ModelTier::Large));
-        // The daily ones are the assistant's own medium model, as ever.
-        assert_eq!(Routine::dream(DreamScope::Day).model, None);
+        // So does the nightly dream, which plans the day as well.
+        assert_eq!(Routine::dream(DreamScope::Day).model, Some(ModelTier::Large));
+        // The daily briefs are the assistant's own medium model, as ever.
         for kind in [BriefKind::Morning, BriefKind::Evening, BriefKind::Podcast] {
             assert_eq!(Routine::brief(kind).model, None, "{kind:?}");
         }

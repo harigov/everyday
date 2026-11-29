@@ -1,4 +1,4 @@
-//! The coach's senses at this desk: is the window in front, has the person
+//! The assistant's senses at this desk: is the window in front, has the person
 //! touched anything lately, is the screen locked, what app has the keyboard,
 //! is a call holding the microphone, is Do Not Disturb on.
 //!
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use jatayu_service::Service;
-use jatayu_service::coach::{DeskNow, Presence};
+use jatayu_service::agent::proactive::{DeskNow, Presence};
 use tauri::{AppHandle, Manager};
 
 use crate::micwatch::MicWatch;
@@ -38,7 +38,7 @@ impl DndCache {
     }
 }
 
-/// This desk, as the coach's [`Presence`].
+/// This desk, as the assistant's [`Presence`].
 pub struct DeskPresence {
     app: AppHandle,
     dnd: Arc<DndCache>,

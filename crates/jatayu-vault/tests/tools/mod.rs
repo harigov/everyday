@@ -7,7 +7,6 @@
 mod support;
 
 mod calendar;
-mod coach;
 mod documents;
 mod health;
 mod jobs;
@@ -20,6 +19,7 @@ mod news;
 mod notes;
 mod over_mcp;
 mod partial_patch;
+mod proactive;
 mod purpose;
 mod screentime;
 mod tasks;

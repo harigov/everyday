@@ -81,8 +81,7 @@ import type {
   AgentMailAccess,
   Attachment,
   AgentSettings,
-  CoachSettings,
-  CoachView,
+  AssistantDay,
   CurrentPriorities,
   Pause,
   PriorityHorizon,
@@ -2031,14 +2030,14 @@ export const api = {
 
   /** Returns what was actually stored. */
   saveAgentSettings: (settings: AgentSettings) => call('saveAgentSettings', { settings }),
-  // The coach -- see `jatayu_core::coach` and docs/plans/behaviour-change.md.
-  coachView: (): Promise<CoachView> => call('coachView', {}),
-  saveCoachSettings: (settings: CoachSettings): Promise<CoachSettings> =>
-    call('saveCoachSettings', { settings }),
+  // The assistant's day -- see `jatayu_core::agent::proactive` and
+  // docs/plans/behaviour-change.md. Its switches are `AgentSettings` fields.
+  assistantDay: (): Promise<AssistantDay> => call('assistantDay', {}),
   setPriority: (horizon: PriorityHorizon, text: string): Promise<CurrentPriorities> =>
     call('setPriority', { horizon, text }),
   savePauses: (pauses: Pause[]): Promise<Pause[]> => call('savePauses', { pauses }),
-  coachThinkNow: (): Promise<void> => call('coachThinkNow', {}),
+  /** Queue a daytime run of the nightly dream now. */
+  thinkNow: (): Promise<void> => call('thinkNow', {}),
 
   // ── The models ────────────────────────────────────────────────────────
   //

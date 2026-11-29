@@ -467,7 +467,9 @@ Rust:
   `AgentSettings::dreaming`, and `Vault::set_dreaming(bool)`, which creates
   the three routines on first enable — *Nightly* at 03:00 every day with a
   grace of 20 hours, *Weekly* at 03:30 on Sunday with a grace of 44 hours,
-  *Monthly* at 04:00 on the first day of the month with a grace of 6 days —
+  *Monthly* at 04:00 on the first day of the month with a grace of 6 days
+  (moved on 28 November 2026 to 04:15, 04:45 and 05:15, after the owner's day
+  turns over; see "The nightly dream plans the day") —
   and enables or disables all three thereafter. The schedule is a plain
   [`Trigger::Schedule`](../../crates/jatayu-core/src/routine.rs); the long
   grace is what turns "every night" into "as soon as the vault is unlocked
@@ -636,6 +638,82 @@ Each falls out of the record existing and none is needed for the rest.
 - **The "Plan for tomorrow" card** is an Overview widget, offered in the
   widget catalogue like the others. It lists tomorrow's pending task and
   block proposals in time order, with their answers on each row.
+
+## Planning the day, daytime runs, and one effort (28 November 2026)
+
+Added after the five phases, when the assistant became part of the owner's
+day (see `behaviour-change.md`). A first version gave that its own "coach"
+routine; it was folded back into the dream instead, because planning the day
+is what the nightly dream is for.
+
+### The nightly dream plans the day
+
+The proactive assistant is on while `AgentSettings.enabled && dreaming`;
+dreaming is the one switch. While it is on, the nightly (`Day`) dream reads
+more than yesterday's digest. Its prompt is `dream::instructions(Day)`, the
+proactive playbook, the person's paragraph, and then the digest followed by a
+`# Their life now` section: priorities for the month, week and day, goals,
+projects, tasks, the calendar, the habits and what the assistant has already
+done today, built by the service's `agent::proactive::digest::life`.
+
+What it writes for real, not as proposals, is limited to a short list:
+`create_note`, `write_own_journal`, `write_picture` (the note it rewrites
+every night), `set_next_wake` and `prepare_task`. Everything else it wants is
+still proposed. Its final message has four sections, `Noticed:`, `Proposed:`,
+`Planned:` and `Confirmed memories:`; `Planned:` is today's plan and also
+goes into the picture.
+
+The nightly dream is **never skipped for an empty yesterday**. The plan for
+today does not depend on yesterday having had anything in it. (The weekly and
+monthly dreams were never skipped for an empty digest, and are not now.)
+
+It runs at **04:15**, the weekly at 04:45 on Sundays and the monthly at 05:15
+on the first: just after the owner's day turns over at 04:00
+(`agent::proactive::DAY_TURNS_AT_HOUR`), so everything the nightly dream reads
+as "today" -- the situation, the day's priority, its own limits -- is the day
+it plans. A dream still at its old time (03:00, 03:30, 04:00) is moved when it
+is brought up to date; one somebody moved stays where they put it.
+
+The large model is asked for extra-high effort. A model that refuses that
+level does not fail the dream: the turn is built again at the tier's own
+effort and the same step asked again (`agent::stream`, once per turn).
+
+### Daytime runs of the nightly dream
+
+A quick look through the day may decide a change needs thinking through. It
+queues a run of the nightly dream routine with a non-empty `subject`, the
+thing that woke it. The scheduler recognises a `Day` run with a subject and
+runs it as a daytime run:
+
+- **Budget.** `AgentSettings.max_deep` (default 3, at most 8) a day, counted
+  from the assistant book's `spent_today(owner_day).deep`. When it is spent
+  the run is skipped with "today's times to think it through are spent". The
+  nightly dream is not counted. *Think now* in What it did queues one by
+  hand and is refused unless the assistant is enabled and dreaming.
+- **Prompt and tools.** The daytime prompt, not the nightly one, with the
+  direct tools `write_picture`, `write_own_journal`, `remember`,
+  `set_next_wake` and `prepare_task`, at most five proposals, and
+  `read_situation` and `reach_owner` as well. Of the dream's runs only a
+  daytime one may reach the owner; a quick look may also send a contact it
+  wrote itself, and the nightly dream never does.
+- **Not part of the dream's record.** No dream bookkeeping (none of what a nightly run records
+  about itself), and the run is marked seen so it adds no
+  number to the app bar.
+- **Excluded from the weekly digest.** `dream::run_summaries`, which gives the
+  weekly dream the nightly runs' answers, leaves out any run with a subject,
+  and now reads up to 100 runs.
+
+### Every dream on the large model, at extra-high effort
+
+`Routine::dream(scope)` sets `model = Large` and `effort = DREAM_EFFORT`
+(`ReasoningEffort::Xhigh`) for all three scopes, and `max_steps = DREAM_STEPS`
+(40) for the day scope. Daytime runs are the same routine and think the same
+way. Dreams made before this change are brought up to date once by
+`Vault::upgrade_dream_routines()`, which acts on a dream whose `effort` is
+unset: it sets extra-high effort, the large model if none was chosen, and 40
+steps for a day dream if none were. `set_dreaming` applies it as it flips, and
+the service runs it on unlock. The cost is real money every night, which is
+the price of the quality and why daytime runs have a daily ceiling.
 
 ## What is deliberately out
 

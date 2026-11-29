@@ -129,14 +129,16 @@ pub fn steps(d: Dialect) -> Vec<Vec<String>> {
     ]
 }
 
-/// Version 37: the coach's book -- `jatayu_core::coach::CoachBook`: the
-/// person's priorities and pauses, the note the coach keeps, its contacts and
-/// what came of them, and each day's first and last sign of the person. One
-/// sealed row on [`v33`]'s pattern. Nothing in the clear. Additive.
+/// Version 37: the assistant's book --
+/// `jatayu_core::agent::proactive::AssistantBook`: the person's priorities and
+/// pauses, the note the assistant keeps on their life, each time it reached
+/// them and what came of it, and each day's first and last sign of the
+/// person. One sealed row on [`v33`]'s pattern. Nothing in the clear.
+/// Additive.
 fn v37(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
-        "CREATE TABLE IF NOT EXISTS coach_book (
+        "CREATE TABLE IF NOT EXISTS assistant_book (
              id          {int} PRIMARY KEY CHECK (id = 1),
              data        {blob} NOT NULL
          )"

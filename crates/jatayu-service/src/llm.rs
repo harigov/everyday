@@ -569,8 +569,21 @@ pub fn friendly_for(raw: &str, model: &LLMModelConfig) -> String {
 /// think, or that the level is not one it knows.
 pub fn refused_effort(raw: &str, model: &LLMModelConfig) -> Option<String> {
     model.reasoning_effort?;
+    refuses_effort(raw).then(|| {
+        "That model does not take the reasoning effort you have set. \
+         Choose another, or the provider's default, in Settings → Models."
+            .into()
+    })
+}
+
+/// Whether `raw`, a provider's own words, refuses a reasoning effort: OpenAI
+/// and OpenRouter name the parameter; Ollama says the model cannot think, or
+/// that the level is not one it knows. Read by [`refused_effort`], and by a
+/// turn that asked for more thinking than its tier sets, which then asks
+/// again at the tier's own (see `agent::stream`).
+pub fn refuses_effort(raw: &str) -> bool {
     let lower = raw.to_lowercase();
-    let refused = [
+    [
         "reasoning_effort",
         "reasoning.effort",
         "does not support thinking",
@@ -578,12 +591,7 @@ pub fn refused_effort(raw: &str, model: &LLMModelConfig) -> Option<String> {
         "invalid think value",
     ]
     .iter()
-    .any(|phrase| lower.contains(phrase));
-    refused.then(|| {
-        "That model does not take the reasoning effort you have set. \
-         Choose another, or the provider's default, in Settings → Models."
-            .into()
-    })
+    .any(|phrase| lower.contains(phrase))
 }
 
 /// The sentence for a provider refusing the pictures a turn sent `model`, if

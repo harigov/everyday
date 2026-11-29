@@ -1,10 +1,10 @@
-//! What the coach keeps, over a real SQLite backend: the book, the picture
+//! What the assistant keeps, over a real SQLite backend: the book, the picture
 //! note, the assistant's journal, and tasks being put off.
 
 mod support;
 use support::{call, vault};
 
-use jatayu_core::coach::{
+use jatayu_core::agent::proactive::{
     Channel, Contact, ContactOutcome, MAX_PICTURE_CHARS, PICTURE_TAG, PICTURE_TITLE, Place,
 };
 use jatayu_core::note::NoteOrigin;
@@ -16,12 +16,12 @@ use jiff::civil::date;
 fn the_book_round_trips_through_update() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());
-    assert_eq!(vault.coach_book().unwrap(), Default::default());
+    assert_eq!(vault.assistant_book().unwrap(), Default::default());
 
     let now = jiff::Timestamp::now();
     let tz = jiff::tz::TimeZone::UTC;
     let (book, id) = vault
-        .update_coach_book(|b| {
+        .update_assistant_book(|b| {
             b.saw(Place::Desk, now, &tz);
             b.record_contact(Contact {
                 id: "c1".into(),
@@ -42,11 +42,13 @@ fn the_book_round_trips_through_update() {
         })
         .unwrap();
     assert_eq!(id, "c1");
-    assert_eq!(vault.coach_book().unwrap(), book);
+    assert_eq!(vault.assistant_book().unwrap(), book);
     vault
-        .update_coach_book(|b| Ok(b.settle("c1", ContactOutcome::Answered, Some("hi".into()), now)))
+        .update_assistant_book(|b| {
+            Ok(b.settle("c1", ContactOutcome::Answered, Some("hi".into()), now))
+        })
         .unwrap();
-    let stored = vault.coach_book().unwrap();
+    let stored = vault.assistant_book().unwrap();
     assert_eq!(stored.contacts[0].outcome, ContactOutcome::Answered);
     assert_eq!(stored.days.len(), 1);
 }
@@ -61,7 +63,7 @@ fn the_picture_is_made_rewritten_and_made_again_after_it_is_deleted() {
     assert_eq!(first.title, PICTURE_TITLE);
     assert_eq!(first.tags, [PICTURE_TAG]);
     assert_eq!(first.origin, Some(NoteOrigin::Assistant));
-    assert_eq!(vault.coach_book().unwrap().picture, Some(first.id));
+    assert_eq!(vault.assistant_book().unwrap().picture, Some(first.id));
     assert_eq!(vault.picture_note().unwrap().unwrap().id, first.id);
 
     let second = vault.write_picture("# Them\n\n- likes evenings").unwrap();
@@ -76,7 +78,7 @@ fn the_picture_is_made_rewritten_and_made_again_after_it_is_deleted() {
     assert!(vault.picture_note().unwrap().is_none(), "gone is not an error");
     let third = vault.write_picture("# Them\n\n- again").unwrap();
     assert_ne!(third.id, first.id);
-    assert_eq!(vault.coach_book().unwrap().picture, Some(third.id));
+    assert_eq!(vault.assistant_book().unwrap().picture, Some(third.id));
 }
 
 #[test]
@@ -94,11 +96,11 @@ fn the_assistants_journal_gets_one_page_a_day_appended_to() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());
     let day = date(2026, 11, 27);
-    vault.append_assistant_journal("Coach's journal", day, "## 09:00\n\nWoke up.").unwrap();
+    vault.append_assistant_journal("The assistant's journal", day, "## 09:00\n\nWoke up.").unwrap();
     vault.append_assistant_journal("Other name", day, "## 10:00\n\nLet them be.").unwrap();
 
     let journal = vault.assistant_journal().unwrap().unwrap();
-    assert_eq!(journal.name, "Coach's journal", "made once, the first time");
+    assert_eq!(journal.name, "The assistant's journal", "made once, the first time");
     let pages = vault
         .entries(&EntryQuery {
             from: Some(day),

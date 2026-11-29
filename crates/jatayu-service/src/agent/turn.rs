@@ -337,7 +337,7 @@ pub struct Turn {
     pub read_only: bool,
     /// How hard the model thinks on this turn, over its tier's own setting.
     /// `None` is the tier's. A routine passes its own [`Routine::effort`] --
-    /// the coach's deep pass thinks hard. Ignored on a spoken turn, which
+    /// every dream thinks hard. Ignored on a spoken turn, which
     /// never reasons.
     ///
     /// [`Routine::effort`]: jatayu_core::Routine::effort
@@ -994,6 +994,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         },
         read_only,
         effort,
+        effort_refused: Arc::default(),
         kits: loads,
         counted: Arc::default(),
         kept: Arc::default(),
@@ -1154,9 +1155,15 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // rail draws every tool that ran, so a turn there that ends quietly has
     // still shown what it did.
     let last_word = nobody_watching || via.is_some();
+    // Asked to think harder than its tier sets -- every dream is -- the turn
+    // may fall back to the tier's own effort if the provider refuses it.
+    let effort_fallback =
+        (!spoken && meta.effort.is_some() && meta.effort != access.config.model.reasoning_effort)
+            .then_some(&*meta.effort_refused);
     let streamed = stream(
         agent,
         &rebuild,
+        effort_fallback,
         &meta.kits,
         gate,
         input,
@@ -1176,7 +1183,10 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         // a 404 into "check the model name", and OpenRouter refuses a picture
         // with one.
         .map_err(|mut e| {
-            let model = &access.config.model;
+            // What was actually sent: a routine's effort over the tier's,
+            // unless the provider already refused that.
+            let model =
+                &*super::prompt::model_for_turn(&access.config.model, spoken, meta.effort_now());
             e.message = crate::llm::refused_effort(&e.message, model)
                 .or_else(|| {
                     sees_pictures.then(|| crate::llm::refused_pictures(&e.message, model)).flatten()

@@ -868,7 +868,6 @@ export type DreamScope = (typeof DREAM_SCOPES)[number]
 export type RoutineKind =
   | { type: 'custom' }
   | { type: 'dream'; scope: DreamScope }
-  | { type: 'coach' }
   /** A daily brief the application owns -- see `docs/plans/briefs.md`. */
   | ({ type: 'brief' } & BriefSpec)
 
@@ -4714,8 +4713,11 @@ export interface AgentSettings {
   /** Where reminders go. Absent is the default: yours on the desktop, the assistant's in the chat. */
   reminders?: ReminderSettings
   /**
-   * When updates from background work are not spoken in a voice session. They
-   * still go to the chat and the thread. Absent is off.
+   * The person's night. Updates from background work are not spoken in a voice
+   * session in it (they still go to the chat and the thread); the assistant
+   * never calls in it, and sends nothing of its own unless they have been up in
+   * the last twenty minutes. Absent is off -- and off, the assistant still
+   * treats 22:00 to 07:00 as their night when it would reach them.
    */
   quietHours?: QuietHours
   /**
@@ -4732,8 +4734,23 @@ export interface AgentSettings {
    * it. Absent is none.
    */
   searchSites?: SearchSite[]
-  /** The coach -- see `CoachSettings`. Saved by `saveCoachSettings`, kept by this record's save. */
-  coach?: CoachSettings
+  /**
+   * Whether the assistant may reach them on its own while it is proactive
+   * (dreaming on): a card on the desktop, the phone, a word in a voice session,
+   * a call. Off, it still plans and decides, and keeps what it would have sent
+   * as held. Absent is off.
+   */
+  reachOut?: boolean
+  /** Whether it may call their phone, never in their night. Absent is off. */
+  calls?: boolean
+  /** How hard it pushes. Absent is steady. */
+  push?: Push
+  /** The most times a day it reaches them on its own, besides the day's two conversations. Absent is 8. */
+  maxContacts?: number
+  /** The most times a day it stops to think a change in the day through (the nightly dream not counted). Absent is 3. */
+  maxDeep?: number
+  /** The most quick looks a day. Absent is 48. */
+  maxChecks?: number
 }
 
 /** A website searched by putting the words into its address, where `{query}` is. */
@@ -8630,28 +8647,12 @@ export interface BegunConnectionSignIn {
   url: string
 }
 
-// ── The coach ────────────────────────────────────────────────────────────
-// `jatayu_core::coach`: the assistant as part of the person's life. See
-// docs/plans/behaviour-change.md.
+// ── The assistant's day ──────────────────────────────────────────────────
+// `jatayu_core::agent::proactive`: the assistant as part of the person's
+// life, while it dreams. See docs/plans/behaviour-change.md.
 
-/** How hard the coach pushes. */
+/** How hard the assistant pushes. */
 export type Push = 'gentle' | 'steady' | 'firm'
-
-/** The person's switches and limits for the coach. */
-export interface CoachSettings {
-  on: boolean
-  /** Off: it thinks and plans, and keeps what it would have sent as held. */
-  reachOut: boolean
-  charter: string
-  push: Push
-  calls: boolean
-  /** Hours it may never call in. */
-  noCalls: QuietHours
-  maxContacts: number
-  maxDeep: number
-  maxChecks: number
-  effort: ReasoningEffort
-}
 
 /** Which priority. */
 export type PriorityHorizon = 'month' | 'week' | 'day'
@@ -8682,7 +8683,7 @@ export interface CurrentPriorities {
   day?: CurrentPriority | null
 }
 
-/** Days when habits are not expected: they drop out of streaks, and the coach lets the person be. */
+/** Days when habits are not expected: they drop out of streaks, and the assistant lets the person be. */
 export interface Pause {
   from: string
   /** Inclusive. */
@@ -8690,22 +8691,22 @@ export interface Pause {
   why?: string
 }
 
-export type CoachChannel = 'desktop' | 'phone' | 'voice' | 'call' | 'silent'
-export type CoachFloor = 'start' | 'end'
+export type ContactChannel = 'desktop' | 'phone' | 'voice' | 'call' | 'silent'
+export type ContactFloor = 'start' | 'end'
 export type ContactOutcome = 'held' | 'sent' | 'answered' | 'ignored' | 'failed'
 
-/** One contact the coach made, and what came of it. */
+/** One time the assistant reached them, and what came of it. */
 export interface Contact {
   id: string
   at: string
-  channel: CoachChannel
+  channel: ContactChannel
   text: string
   spoken?: string | null
   choices?: string[]
-  /** The coach's own reason for this moment, place and way. */
+  /** The assistant's own reason for this moment, place and way. */
   whyNow: string
   about?: string | null
-  floor?: CoachFloor | null
+  floor?: ContactFloor | null
   expectsReply: boolean
   outcome: ContactOutcome
   answer?: string | null
@@ -8755,12 +8756,12 @@ export interface Gap {
 }
 
 export interface ChannelRate {
-  channel: CoachChannel
+  channel: ContactChannel
   sent: number
   answered: number
 }
 
-export interface CoachBudget {
+export interface DayBudget {
   checksLeft: number
   deepLeft: number
   contactsLeft: number
@@ -8771,7 +8772,7 @@ export interface FloorStatus {
   end: boolean
 }
 
-/** Everything the coach can sense right now. */
+/** Everything the assistant can sense right now. */
 export interface Situation {
   at?: string | null
   local: string
@@ -8792,7 +8793,7 @@ export interface Situation {
   answeredToday: number
   lastContact?: Contact | null
   rates: ChannelRate[]
-  budget: CoachBudget
+  budget: DayBudget
   paused: boolean
 }
 
@@ -8804,9 +8805,14 @@ export interface PictureView {
   updatedAt: string
 }
 
-/** `coachView`: everything Settings → Coach draws. */
-export interface CoachView {
-  settings: CoachSettings
+/**
+ * `assistantDay`: the assistant's day in one read -- the priorities and pauses
+ * About you draws, the picture What it remembers draws, and today's contacts,
+ * its next look and what it senses, which What it did draws.
+ */
+export interface AssistantDay {
+  /** Whether it is proactive at all: the assistant on, and dreaming. */
+  on: boolean
   stated: StatedPriorities
   priorities: CurrentPriorities
   pauses: Pause[]
@@ -8818,6 +8824,7 @@ export interface CoachView {
   days: DayBounds[]
   usual?: Usual | null
   situation: Situation
+  /** The nightly dream, whose daytime run "think now" queues. */
   routineId?: string | null
   thread?: string | null
 }

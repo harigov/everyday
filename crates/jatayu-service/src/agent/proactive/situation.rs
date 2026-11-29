@@ -1,10 +1,10 @@
-//! What the coach can sense right now -- see [`jatayu_core::coach::Situation`].
+//! What the assistant can sense right now -- see [`jatayu_core::agent::proactive::Situation`].
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use jatayu_core::coach::{
-    Budget, CoachBook, DeskSeen, EventLine, Gap, Situation, reply_rates, usual_bounds,
+use jatayu_core::agent::proactive::{
+    AssistantBook, Budget, DeskSeen, EventLine, Gap, Situation, reply_rates, usual_bounds,
 };
 use jatayu_core::{AgentSettings, EventQuery, EventStatus, Vault};
 use jiff::tz::TimeZone;
@@ -15,7 +15,7 @@ use crate::service::Service;
 
 /// The desktop counts as active when its last input was this recent.
 pub(crate) const ACTIVE_SECONDS: i64 = 120;
-/// The shortest free stretch worth telling the coach about.
+/// The shortest free stretch worth telling the assistant about.
 const MIN_GAP_MINUTES: i64 = 10;
 /// Where today's waking hours end when the owner's usual day is not known.
 const DEFAULT_DAY_ENDS_HOUR: i8 = 21;
@@ -27,8 +27,8 @@ const REACHABLE_MINUTES: i64 = 30;
 /// way, the next one, the free stretches left today), today's first sign of
 /// them and their usual day, the hours that hold voice and calls, today's
 /// two conversations, contacts and answer rates, and what is left of the
-/// day's limits. `book` is the coach's book as just read.
-pub fn situation(service: &Arc<Service>, vault: &Vault, book: &CoachBook) -> Situation {
+/// day's limits. `book` is the assistant's book as just read.
+pub fn situation(service: &Arc<Service>, vault: &Vault, book: &AssistantBook) -> Situation {
     let now = service.now();
     let settings = vault.agent_settings().unwrap_or_default();
     let tz = settings.zone();
@@ -37,7 +37,7 @@ pub fn situation(service: &Arc<Service>, vault: &Vault, book: &CoachBook) -> Sit
     // day (which turns over at four in the morning) for everything the book
     // reckons by the day.
     let today = zoned.date();
-    let day = jatayu_core::coach::owner_day(now, &tz);
+    let day = jatayu_core::agent::proactive::owner_day(now, &tz);
 
     let presence = service.presence().map(|p| p.desk());
     let screen_end = screen_last_end(vault, &settings, today);
@@ -59,22 +59,26 @@ pub fn situation(service: &Arc<Service>, vault: &Vault, book: &CoachBook) -> Sit
     let until = waking_end(usual.as_ref().map(|u| u.last), day, &tz);
     let gaps = gaps_between(&busy, now, until, MIN_GAP_MINUTES);
 
-    let quiet_now = settings.quiet_hours.contains(&zoned);
+    // Their night: the one the hard limit in `contact::asleep` keeps, so what
+    // the model is told and what the code holds it to are the same hours.
+    let quiet_now = settings.night().contains(&zoned);
     let chat_ready = service.first_outlet().is_some();
-    let calls_allowed_now =
-        settings.coach.calls && !settings.coach.no_calls_now(&zoned) && !quiet_now && chat_ready;
+    // Never in their night: their quiet hours, or 22:00 to 07:00 while those
+    // are off.
+    let calls_allowed_now = settings.calls && !settings.night().contains(&zoned) && chat_ready;
 
     let todays = book.contacts_on(day, &tz);
-    let answered_today =
-        todays.iter().filter(|c| c.outcome == jatayu_core::coach::ContactOutcome::Answered).count()
-            as u32;
+    let answered_today = todays
+        .iter()
+        .filter(|c| c.outcome == jatayu_core::agent::proactive::ContactOutcome::Answered)
+        .count() as u32;
     let since = now.checked_sub(SignedDuration::from_hours(14 * 24)).unwrap_or(now);
 
     let spent = if book.spent.date == Some(day) { book.spent } else { Default::default() };
     let budget = Budget {
-        checks_left: settings.coach.max_checks.saturating_sub(spent.checks),
-        deep_left: settings.coach.max_deep.saturating_sub(spent.deep),
-        contacts_left: settings.coach.max_contacts.saturating_sub(spent.contacts),
+        checks_left: settings.max_checks.saturating_sub(spent.checks),
+        deep_left: settings.max_deep.saturating_sub(spent.deep),
+        contacts_left: settings.max_contacts.saturating_sub(spent.contacts),
     };
 
     Situation {
@@ -117,7 +121,7 @@ pub(crate) fn screen_last_end(
     timeline.runs.iter().map(|r| r.end).max()
 }
 
-/// The desktop as the coach sees it. The app's live sense is believed over
+/// The desktop as the assistant sees it. The app's live sense is believed over
 /// screen time when it has one: it knows the input is idle right now, which
 /// thirty-second spans cannot say yet. `kept` is the book's last desk sighting,
 /// the floor under `last_active` when screen time has nothing newer.
@@ -215,9 +219,9 @@ fn waking_end(
     let default = jiff::civil::time(DEFAULT_DAY_ENDS_HOUR, 0, 0, 0);
     // A usual last sign in the small hours is the next calendar date's.
     let at = usual_last
-        .filter(|t| t.hour() >= 8 || t.hour() < jatayu_core::coach::DAY_TURNS_AT_HOUR)
+        .filter(|t| t.hour() >= 8 || t.hour() < jatayu_core::agent::proactive::DAY_TURNS_AT_HOUR)
         .unwrap_or(default);
-    jatayu_core::coach::on_owner_day(day, at, tz).unwrap_or(Timestamp::MAX)
+    jatayu_core::agent::proactive::on_owner_day(day, at, tz).unwrap_or(Timestamp::MAX)
 }
 
 /// Free stretches of at least `min_minutes` between `from` and `until`,

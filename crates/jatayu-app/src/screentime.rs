@@ -537,7 +537,7 @@ struct Shared {
     focus: Mutex<Option<(Instant, String)>>,
     /// What the latest sample read of the desktop's input: seconds since the
     /// last input (`None` when it could not tell) and whether the screen is
-    /// locked. Kept so the coach's presence can ask without a second
+    /// locked. Kept so the assistant's presence can ask without a second
     /// watcher; `None` while nothing is watched.
     input: Mutex<Option<(Instant, Option<u64>, bool)>>,
 }
@@ -642,7 +642,7 @@ impl ScreenTime {
 
     /// Seconds since the last input and whether the screen is locked, from
     /// the latest sample while it is fresh. `None` where this process cannot
-    /// watch (GNOME on Wayland, tracking off) -- the coach then goes on the
+    /// watch (GNOME on Wayland, tracking off) -- the assistant then goes on the
     /// vault's spans instead.
     pub fn input_now(&self) -> Option<(Option<u64>, bool)> {
         let slot = *self.shared.input.lock().unwrap();
@@ -931,11 +931,11 @@ fn watch(app: AppHandle, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
         let seen = sample(&mut *watcher, idle_limit, &shared);
         shared.note_focus(seen.as_ref());
         runs.observe(now, seen.as_ref());
-        // The coach sees the desk at once, before the span flushes.
+        // The assistant sees the desk at once, before the span flushes.
         if seen.is_some()
             && let Some(state) = app.try_state::<crate::state::AppState>()
         {
-            state.service().saw_owner(jatayu_core::coach::Place::Desk);
+            state.service().saw_owner(jatayu_core::agent::proactive::Place::Desk);
         }
 
         // The flag is cleared only after a failed flush's beats are in the

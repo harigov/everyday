@@ -299,8 +299,8 @@ pub async fn run_with_calls(
 /// Where the owner showed themselves by `item`: a message, picture, document
 /// or tapped choice is chat, a call is voice. Keys, endings and what could
 /// not be read say nothing about the person being there.
-fn seen_in(item: &Incoming) -> Option<jatayu_core::coach::Place> {
-    use jatayu_core::coach::Place;
+fn seen_in(item: &Incoming) -> Option<jatayu_core::agent::proactive::Place> {
+    use jatayu_core::agent::proactive::Place;
     match item {
         Incoming::Said { .. }
         | Incoming::Showed { .. }

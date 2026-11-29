@@ -206,8 +206,9 @@ pub struct Service {
     /// The timers the assistant has set, ringing through `desk`. See
     /// [`crate::desk::timers`].
     pub(crate) timers: crate::desk::timers::Timers,
-    /// The coach's loop, between ticks. See [`crate::coach`].
-    pub(crate) coach: crate::coach::CoachRuntime,
+    /// The proactive assistant's loop, between ticks. See
+    /// [`crate::agent::proactive`].
+    pub(crate) proactive: crate::agent::proactive::ProactiveRuntime,
 }
 
 impl Default for Service {
@@ -259,7 +260,7 @@ impl Service {
             desk: RwLock::new(None),
             desk_asker: RwLock::new(None),
             timers: crate::desk::timers::Timers::default(),
-            coach: crate::coach::CoachRuntime::default(),
+            proactive: crate::agent::proactive::ProactiveRuntime::default(),
             weather_cache: WeatherCache::new(),
             listen_briefings: std::sync::Mutex::default(),
             karma_settling: std::sync::Mutex::default(),
@@ -856,6 +857,13 @@ impl Service {
         // that merely reads must not answer the same phone.
         if vault.is_writable() {
             crate::chat::reconcile(self, &vault);
+            // Dreams made before every dream thought hard -- on the large
+            // model, at `DREAM_EFFORT` -- brought up to date, once each.
+            if vault.supports_routines()
+                && let Err(e) = vault.upgrade_dream_routines()
+            {
+                tracing::warn!(error = %e, "could not bring the dreams up to date");
+            }
         }
         // A recording stuck in `Stage::Recording` with nothing left to
         // capture it -- the app quit, the machine slept through a lock,

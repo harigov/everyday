@@ -1,11 +1,12 @@
-// The mock backend's coach: `jatayu_service::domains::coach`, standing in
-// for the coach's settings, the person's priorities and pauses, the picture,
-// and a day of contacts. The Rust is the authority; this is enough to drive
-// Settings → Coach and the Overview's priorities in a browser.
+// The mock backend's assistant day: `jatayu_service::domains::proactive`,
+// standing in for the person's priorities and pauses, the picture, and a day
+// of contacts. The Rust is the authority; this is enough to drive About you,
+// What it remembers, What it did and the Overview's priorities in a browser.
+// Whether it is proactive follows the mock's own agent settings (dreaming),
+// handed in by `mock.ts`, so the two cannot disagree.
 
 import type {
-  CoachSettings,
-  CoachView,
+  AssistantDay,
   Contact,
   CurrentPriorities,
   CurrentPriority,
@@ -15,12 +16,11 @@ import type {
   StatedPriorities,
 } from './types'
 
-export const MOCK_COACH_COMMANDS: ReadonlySet<string> = new Set([
-  'coach_view',
-  'save_coach_settings',
+export const MOCK_ASSISTANT_DAY_COMMANDS: ReadonlySet<string> = new Set([
+  'assistant_day',
   'set_priority',
   'save_pauses',
-  'coach_think_now',
+  'think_now',
 ])
 
 function todayIso(): string {
@@ -33,29 +33,6 @@ function at(hour: number, minute: number): string {
   const d = new Date()
   d.setHours(hour, minute, 0, 0)
   return d.toISOString()
-}
-
-export function defaultCoachSettings(): CoachSettings {
-  return {
-    on: false,
-    reachOut: false,
-    charter: '',
-    push: 'steady',
-    calls: false,
-    noCalls: { enabled: true, start: '21:30', end: '08:30' },
-    maxContacts: 8,
-    maxDeep: 3,
-    maxChecks: 48,
-    effort: 'high',
-  }
-}
-
-let settings: CoachSettings = {
-  ...defaultCoachSettings(),
-  on: true,
-  charter:
-    'Be my chief of staff and coach. Keep me honest about exercise and the AI quality work. ' +
-    'Leave me alone on Sunday mornings.',
 }
 
 let stated: StatedPriorities = {
@@ -106,9 +83,9 @@ function priorities(): CurrentPriorities {
   }
 }
 
-function view(): CoachView {
+function view(on: boolean): AssistantDay {
   return {
-    settings: { ...settings, noCalls: { ...settings.noCalls } },
+    on,
     stated: structuredClone(stated),
     priorities: priorities(),
     pauses: pauses.map((p) => ({ ...p })),
@@ -157,19 +134,26 @@ function view(): CoachView {
       budget: { checksLeft: 40, deepLeft: 2, contactsLeft: 6 },
       paused: false,
     },
-    routineId: 'r-coach',
-    thread: 'conv-coach-today',
+    routineId: 'r-dream-day',
+    thread: 'conv-assistant-today',
   }
 }
 
-export function mockCoach(cmd: string, args: Record<string, unknown>): unknown {
+let isOn: () => boolean = () => false
+
+/**
+ * How the day learns whether the assistant is proactive: `mock.ts` owns the
+ * agent settings, so it says (enabled and dreaming) rather than this keeping a
+ * second switch that could disagree with it.
+ */
+export function bindAssistantOn(on: () => boolean): void {
+  isOn = on
+}
+
+export function mockAssistantDay(cmd: string, args: Record<string, unknown>): unknown {
   switch (cmd) {
-    case 'coach_view':
-      return view()
-    case 'save_coach_settings': {
-      settings = { ...(args.settings as CoachSettings) }
-      return { ...settings }
-    }
+    case 'assistant_day':
+      return view(isOn())
     case 'set_priority': {
       const horizon = args.horizon as PriorityHorizon
       const text = typeof args.text === 'string' ? args.text.trim() : ''
@@ -183,9 +167,9 @@ export function mockCoach(cmd: string, args: Record<string, unknown>): unknown {
       pauses = (args.pauses as Pause[]).map((p) => ({ ...p }))
       return pauses.map((p) => ({ ...p }))
     }
-    case 'coach_think_now':
+    case 'think_now':
       return undefined
     default:
-      throw new Error(`mock-coach: no answer for ${cmd}`)
+      throw new Error(`mock-assistant-day: no answer for ${cmd}`)
   }
 }
