@@ -2,8 +2,8 @@
 
 use super::Vault;
 use super::helpers::{
-    check_batch, files_under, folder_path, found_entry, from_micros, not_there, once_each,
-    put_back, restore_place, set_plain_path, stamp_mtime, unique, validate_file_name,
+    check_batch, files_under, folder_path, found_entry, from_micros, is_in_folder, not_there,
+    once_each, put_back, restore_place, set_plain_path, stamp_mtime, unique, validate_file_name,
 };
 use super::prepare::Prepared;
 use super::{ENCRYPTED_DIR, HEAD_LEN, MAX_BATCH, PROP_WAS_AT, placing};
@@ -26,6 +26,9 @@ impl Vault {
         let dir = disk::validate_rel(dir)?;
         let name = validate_file_name(name)?;
         let path = disk::join(&dir, &name);
+        if crate::host::is_multi_user() {
+            return self.record_empty_folder(path);
+        }
         let folder = self.usable_folder()?;
         if folder.resolve(&path)?.exists() {
             return Err(Error::Invalid(format!("{name:?} is already there")));
@@ -291,7 +294,7 @@ impl Vault {
     pub fn trash_folder(&self, path: &str) -> Result<u64> {
         self.writable()?;
         let path = folder_path(path)?;
-        let folder = self.usable_folder()?;
+        let served = crate::host::is_multi_user();
         let prefix = format!("{path}/");
         let filter = FileFilter {
             under: Some(path.clone()),
@@ -299,37 +302,58 @@ impl Vault {
             include_hidden: true,
             ..Default::default()
         };
-        let mut entries: Vec<FileEntry> = self
-            .with_files(|s| s.query_files(&filter))?
+        let (sealed, mut entries): (Vec<FileEntry>, Vec<FileEntry>) =
+            self.with_files(|s| s.query_files(&filter))?.into_iter().partition(|f| f.is_sealed());
+        // A sealed file is in a folder only by its record's say.
+        let mut present: Vec<FileEntry> = sealed
             .into_iter()
-            .filter(|f| f.path().is_some_and(|p| p.starts_with(&prefix)))
+            .filter(|f| f.folder.as_deref().is_some_and(|d| is_in_folder(d, &path)))
             .collect();
-        // What is on disk and not in the catalog yet: the reconciler has
-        // not been round, or the person is looking at a folder a sync tool
-        // filled a moment ago. Trashing it uncatalogued would lose its
-        // place for a restore.
-        let known: HashSet<String> = self.file_index()?.into_iter().map(|row| row.path).collect();
-        let mut on_disk = Vec::new();
-        files_under(&folder, &path, &mut on_disk, 0)?;
-        let now = Timestamp::now();
-        for item in on_disk.into_iter().filter(|i| !known.contains(&i.path)) {
-            let head = folder.read_range(&item.path, 0, HEAD_LEN)?;
-            let hash = folder.hash(&item.path)?;
-            let name = disk::split(&item.path).1;
-            let mime = disk::guess_mime(name, &head);
-            entries.push(found_entry(&item.path, item.size, item.modified_us, hash, mime, now));
+        entries.retain(|f| f.path().is_some_and(|p| p.starts_with(&prefix)));
+        // On a server the disk is asked only when a plain file is under the
+        // folder: the person's folders are not directories there, and none
+        // is made just to look.
+        let scan = !served || !entries.is_empty();
+        let folder = if scan { Some(self.usable_folder()?) } else { self.files_folder()? };
+        if let (Some(folder), true) = (&folder, scan) {
+            // What is on disk and not in the catalog yet: the reconciler has
+            // not been round, or the person is looking at a folder a sync
+            // tool filled a moment ago. Trashing it uncatalogued would lose
+            // its place for a restore.
+            let known: HashSet<String> =
+                self.file_index()?.into_iter().map(|row| row.path).collect();
+            let mut on_disk = Vec::new();
+            files_under(folder, &path, &mut on_disk, 0)?;
+            let now = Timestamp::now();
+            for item in on_disk.into_iter().filter(|i| !known.contains(&i.path)) {
+                let head = folder.read_range(&item.path, 0, HEAD_LEN)?;
+                let hash = folder.hash(&item.path)?;
+                let name = disk::split(&item.path).1;
+                let mime = disk::guess_mime(name, &head);
+                entries.push(found_entry(&item.path, item.size, item.modified_us, hash, mime, now));
+            }
         }
         // A file that went since it was listed has nothing to move.
-        let mut present = Vec::with_capacity(entries.len());
         for entry in entries {
-            if let Some(p) = entry.path()
+            if let (Some(p), Some(folder)) = (entry.path(), &folder)
                 && folder.stat(p)?.is_some()
             {
                 present.push(entry);
             }
         }
         let trashed = self.trash_entries(present)?.len() as u64;
-        folder.remove_empty_dirs(&path)?;
+        if let Some(folder) = &folder
+            && (!served || folder.resolve(&path)?.exists())
+        {
+            folder.remove_empty_dirs(&path)?;
+        }
+        // Folders recorded as empty under it go with it.
+        let recorded = self.empty_folders()?;
+        let kept: Vec<String> =
+            recorded.iter().filter(|r| !is_in_folder(r, &path)).cloned().collect();
+        if kept.len() != recorded.len() {
+            self.set_empty_folders(kept)?;
+        }
         Ok(trashed)
     }
 

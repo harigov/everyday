@@ -79,7 +79,9 @@ installation is unchanged: nothing below runs unless `jatayu serve
 ## Running one
 
 - `jatayu admin init --root DIR` makes the system vault (`--adopt` takes a
-  personal installation's vault in place as its first person); `jatayu serve
+  personal installation's vault in place as its first person; it asks for that
+  vault's own password and refuses a vault with plain files in a folder --
+  seal them in the personal app first); `jatayu serve
   --multi-user --root DIR` runs the server; `jatayu admin unlock` opens the
   system vault of a running server (or `admin export-key` for
   `systemd-creds`).

@@ -897,10 +897,59 @@ pub(crate) fn format_wake_test(answer: &Value, handle: &str) -> String {
     out
 }
 
+/// Refuse a vault whose catalog holds plain files. A personal installation
+/// keeps those in a folder of the owner's choosing, named in the vault's
+/// settings; on a server the files folder is the server's own, so the adopted
+/// person would find it empty, and the first Files setting they saved would
+/// erase the old folder from the vault. Sealing them takes the vault's own
+/// password, so this opens the vault with it (asked for, or from
+/// `JATAYU_ADOPT_PASSWORD`, which is not the administrator's passphrase) and
+/// counts them; nothing is written.
+fn refuse_plain_files(source: &Path) -> Result<()> {
+    let password = match std::env::var("JATAYU_ADOPT_PASSWORD") {
+        Ok(p) if !p.is_empty() => p,
+        _ => prompt_password(
+            "That vault's own password (to check it holds no plain files; JATAYU_ADOPT_PASSWORD \
+             also works): ",
+        )?,
+    };
+    let vault = jatayu_vault::open(source)?;
+    vault.unlock(Some(&password))?;
+    let counted = plain_file_count(&vault);
+    vault.lock();
+    drop(vault);
+    if counted? > 0 {
+        return Err(Error::Invalid(
+            "that vault keeps plain files in a folder outside it, which a server cannot reach: \
+             open it in the personal app, seal those files (Files, then Seal), and adopt it \
+             again"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// How many files the catalog keeps as plain files in a folder, trash apart.
+fn plain_file_count(vault: &jatayu_core::Vault) -> Result<u64> {
+    use jatayu_core::files::{FileFilter, FileQuery, StatusFilter, StorageKind};
+    let query = FileQuery {
+        filter: FileFilter {
+            storage: Some(StorageKind::Plain),
+            status: StatusFilter::Live,
+            include_hidden: true,
+            limit: Some(1),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    Ok(vault.files(&query)?.total)
+}
+
 /// Make an existing vault the server's first person and administrator, in
 /// place: the directory names it, and a link at the place a person's vault
 /// lives points to it. Nothing is copied or moved, so the original stays
-/// where it was and opens as before.
+/// where it was and opens as before. A vault with plain files is refused
+/// ([`refuse_plain_files`]).
 fn adopt_vault(
     layout: &ServerLayout,
     path: &Path,
@@ -935,6 +984,7 @@ fn adopt_vault(
         None => vault.ensure_vault_id()?,
     };
     drop(vault);
+    refuse_plain_files(&source)?;
 
     let handle = handle
         .map(str::to_string)

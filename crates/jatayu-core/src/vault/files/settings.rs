@@ -34,18 +34,28 @@ impl Vault {
         if settings.trash_days > 3650 {
             return Err(Error::Invalid("trash days must be at most 3650".into()));
         }
+        // What a client cannot have chosen is kept as stored: the empty
+        // folders of a server's people ([`FilesSettings::empty_folders`]).
+        let stored = self.with_files(|s| s.files_settings())?;
+        settings.empty_folders = stored.empty_folders.clone();
         if let Some(layout) = self.layout() {
             // The server decides where a person's files live; what is asked
-            // for is either that place or refused, and the place itself is
-            // never stored, so it follows the layout if that moves.
+            // for is either that place or refused. The place itself is not
+            // taken from the request: what the vault already stores stays,
+            // so a vault adopted from a personal installation keeps its own
+            // folder for when it opens there again, and [`served`] overrides
+            // it only on the way out.
             if let Some(chosen) = &settings.folder
                 && Path::new(chosen.trim()) != layout.files
             {
                 return Err(chosen_elsewhere());
             }
-            settings.folder = None;
+            settings.folder = stored.folder;
         }
-        if let Some(folder) = &mut settings.folder {
+        // A stored value kept under a layout was checked when it was stored.
+        if self.layout().is_none()
+            && let Some(folder) = &mut settings.folder
+        {
             let trimmed = folder.trim().to_string();
             if trimmed.is_empty() {
                 return Err(Error::Invalid("the files folder must not be empty".into()));
@@ -134,7 +144,7 @@ impl Vault {
         let mut settings = self.files_settings()?;
         settings.folder = Some(text.to_string());
         // With a layout the place is the layout's and is not stored; the
-        // save takes it as that and keeps nothing.
+        // save takes it as that and keeps what was stored.
         self.save_files_settings(&settings)?;
         self.folder_state()
     }

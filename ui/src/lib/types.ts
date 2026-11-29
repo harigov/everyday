@@ -7364,6 +7364,9 @@ export interface FilesSettings {
   indexFolders: string[]
   /** Folders left out of the index even inside an indexed one. */
   skipFolders: string[]
+  /** On a server of several people, folders made but still empty: kept in
+   *  the sealed settings, since no directory is made for them. Read-only. */
+  emptyFolders?: string[]
 }
 
 export type FolderState =

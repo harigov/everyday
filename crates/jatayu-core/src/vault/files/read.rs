@@ -85,6 +85,8 @@ impl Vault {
     }
 
     /// One folder: its subfolders from the disk, its files from the catalog.
+    /// On a server the subfolders come from sealed data only: the folders of
+    /// the sealed files, and the folders recorded as empty.
     ///
     /// Files marked hidden are listed: this is the folder as it is, and a
     /// file that is in it should not be missing from it. When the folder is
@@ -101,7 +103,9 @@ impl Vault {
         if !state.is_available() && !served {
             return Ok(FolderListing { dir, state, folders: Vec::new(), files: Vec::new() });
         }
-        let mut folders: Vec<FolderInfo> = if state.is_available() {
+        // On a server the disk has no say in the person's folders: a
+        // directory there would be a folder name in the clear.
+        let mut folders: Vec<FolderInfo> = if state.is_available() && !served {
             self.available_folder()?
                 .list_dir(&dir)?
                 .into_iter()
@@ -129,6 +133,7 @@ impl Vault {
             };
             let listed = self.with_files(|s| s.query_files(&below))?;
             add_sealed_folders(&mut folders, &dir, &listed);
+            add_recorded_folders(&mut folders, &dir, &self.empty_folders()?);
             let here = dir.trim_matches('/');
             let files = listed
                 .into_iter()
@@ -503,6 +508,33 @@ fn add_sealed_folders(folders: &mut Vec<FolderInfo>, dir: &str, files: &[FileEnt
     folders.sort_by_key(|folder| folder.name.to_lowercase());
 }
 
+/// The folders recorded as empty that are directly in `dir`, or hold one that
+/// is, added to `folders` when nothing there already has their name.
+fn add_recorded_folders(folders: &mut Vec<FolderInfo>, dir: &str, recorded: &[String]) {
+    let here = dir.trim_matches('/');
+    for path in recorded {
+        let rest = if here.is_empty() {
+            path.as_str()
+        } else {
+            match path.strip_prefix(here).and_then(|r| r.strip_prefix('/')) {
+                Some(rest) => rest,
+                None => continue,
+            }
+        };
+        let name = rest.split('/').next().unwrap_or_default();
+        if name.is_empty() || folders.iter().any(|f| f.name == name) {
+            continue;
+        }
+        folders.push(FolderInfo {
+            name: name.to_string(),
+            path: disk::join(here, name),
+            items: 0,
+            modified_at: None,
+        });
+    }
+    folders.sort_by_key(|folder| folder.name.to_lowercase());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +552,24 @@ mod tests {
         f.storage = FileStorage::Sealed { blob: crate::id::BlobId::of(name.as_bytes()) };
         f.folder = Some(folder.to_string());
         f
+    }
+
+    #[test]
+    fn recorded_empty_folders_are_listed_without_doubling_a_real_one() {
+        let files = [sealed_in("A", "x")];
+        let recorded = ["A".to_string(), "B/C".to_string(), "Z".to_string()];
+        let mut top = Vec::new();
+        add_sealed_folders(&mut top, "", &files);
+        add_recorded_folders(&mut top, "", &recorded);
+        let names: Vec<_> = top.iter().map(|f| (f.name.as_str(), f.items)).collect();
+        assert_eq!(names, [("A", 1), ("B", 0), ("Z", 0)]);
+        let mut inside = Vec::new();
+        add_recorded_folders(&mut inside, "B", &recorded);
+        assert_eq!(inside.len(), 1);
+        assert_eq!(inside[0].path, "B/C");
+        let mut elsewhere = Vec::new();
+        add_recorded_folders(&mut elsewhere, "Q", &recorded);
+        assert!(elsewhere.is_empty());
     }
 
     #[test]

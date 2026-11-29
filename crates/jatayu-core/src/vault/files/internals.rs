@@ -2,7 +2,8 @@
 
 use super::Vault;
 use super::helpers::{
-    from_micros, hash_file, new_entry, read_head, set_plain_path, unique, validate_file_name,
+    from_micros, hash_file, is_in_folder, new_entry, read_head, recorded_after_move, reprefix,
+    set_plain_path, unique, validate_file_name,
 };
 use super::{CHUNK, HEAD_LEN, Source, new_token, placing};
 use crate::error::{Error, Result};
@@ -200,41 +201,139 @@ impl Vault {
         Ok(entries)
     }
 
-    /// Rename or move a folder on the disk, and every catalogued path under
-    /// it in one transaction; the disk goes back if the catalog refuses.
+    /// Rename or move a folder, and every catalogued path under it in one
+    /// transaction; the disk goes back if the catalog refuses.
+    ///
+    /// A plain file's folder is a directory, renamed on the disk. A sealed
+    /// file's is a field of its record, rewritten here, and it has no
+    /// directory: on a server, where every file is sealed, the disk is not
+    /// touched at all unless a plain file or a real directory is there, and a
+    /// missing directory is no error. The folders recorded as empty
+    /// ([`crate::files::FilesSettings::empty_folders`]) follow their folder.
     pub(super) fn relocate_folder(&self, from: &str, to: &str) -> Result<()> {
-        let folder = self.usable_folder()?;
-        let filter = FileFilter {
-            under: Some(from.to_string()),
+        let served = crate::host::is_multi_user();
+        let under = |dir: &str| FileFilter {
+            under: Some(dir.to_string()),
             status: StatusFilter::Live,
             include_hidden: true,
             ..Default::default()
         };
-        let rows = self.with_files(|s| s.query_files(&filter))?;
+        let rows = self.with_files(|s| s.query_files(&under(from)))?;
         let prefix = format!("{from}/");
+        let has_plain = rows.iter().any(|f| f.path().is_some_and(|p| p.starts_with(&prefix)));
+        let recorded = self.empty_folders()?;
+        if served {
+            // Folders that are only records do not clash on a disk, so the
+            // clash is looked for among the records.
+            let taken = !self.with_files(|s| s.query_files(&under(to)))?.is_empty()
+                || recorded.iter().any(|r| is_in_folder(r, to));
+            if taken {
+                return Err(Error::Invalid(format!("{to:?} is already there")));
+            }
+        }
         let _place = placing();
-        folder.rename(from, to)?;
+        let folder = if !served || has_plain {
+            Some(self.usable_folder()?)
+        } else {
+            self.files_folder()?.filter(|f| f.resolve(from).is_ok_and(|p| p.exists()))
+        };
+        if let Some(folder) = &folder {
+            folder.rename(from, to)?;
+        }
+        let back = |folder: &Option<Folder>| {
+            if let Some(folder) = folder {
+                let _ = folder.rename(to, from);
+            }
+        };
         let now = Timestamp::now();
         let mut moved = Vec::with_capacity(rows.len());
         for mut f in rows {
-            let Some(rest) = f.path().and_then(|p| p.strip_prefix(&prefix)).map(str::to_string)
-            else {
-                continue;
-            };
-            set_plain_path(&mut f, format!("{to}/{rest}"));
+            if f.is_sealed() {
+                let Some(dir) = f.folder.as_deref().and_then(|d| reprefix(d, from, to)) else {
+                    continue;
+                };
+                f.folder = Some(dir);
+            } else {
+                let Some(rest) = f.path().and_then(|p| p.strip_prefix(&prefix)).map(str::to_string)
+                else {
+                    continue;
+                };
+                set_plain_path(&mut f, format!("{to}/{rest}"));
+            }
             f.updated_at = now;
             moved.push(f);
+        }
+        let after = recorded_after_move(&recorded, from, to);
+        let recorded_moved = after != recorded;
+        if served && folder.is_none() && moved.is_empty() && !recorded_moved {
+            return Err(Error::not_found("folder", from));
+        }
+        if recorded_moved && let Err(e) = self.set_empty_folders(after) {
+            back(&folder);
+            return Err(e);
         }
         if !moved.is_empty()
             && let Err(e) = self.with_files(|s| s.put_files(&moved))
         {
-            let _ = folder.rename(to, from);
+            if recorded_moved {
+                let _ = self.set_empty_folders(recorded);
+            }
+            back(&folder);
             return Err(e);
         }
         for f in &moved {
             self.wrote(RecordKind::File, f.id);
         }
         Ok(())
+    }
+
+    /// The folders recorded as empty: those a server's person made that hold
+    /// nothing yet, kept in their sealed settings because a folder name may
+    /// not become a directory on the server's disk. Empty on a personal
+    /// installation.
+    pub(super) fn empty_folders(&self) -> Result<Vec<String>> {
+        Ok(self.with_files(|s| s.files_settings())?.empty_folders)
+    }
+
+    /// Replace the recorded empty folders. Nothing is written when they are
+    /// as they were.
+    pub(super) fn set_empty_folders(&self, folders: Vec<String>) -> Result<()> {
+        self.with_files(|s| {
+            let mut settings = s.files_settings()?;
+            if settings.empty_folders == folders {
+                return Ok(());
+            }
+            settings.empty_folders = folders;
+            s.put_files_settings(&settings)
+        })
+    }
+
+    /// Make a folder on a server: nothing is made on the disk, the folder is
+    /// recorded in the person's sealed settings until files give it a place
+    /// of its own. Answers its path.
+    pub(super) fn record_empty_folder(&self, path: String) -> Result<String> {
+        /// More than a person would ever make by hand; the list is read on
+        /// every listing.
+        const MAX_EMPTY_FOLDERS: usize = 5000;
+        let mut recorded = self.empty_folders()?;
+        let filter = FileFilter {
+            under: Some(path.clone()),
+            status: StatusFilter::Live,
+            include_hidden: true,
+            ..Default::default()
+        };
+        if recorded.iter().any(|r| is_in_folder(r, &path))
+            || !self.with_files(|s| s.query_files(&filter))?.is_empty()
+        {
+            let name = disk::split(&path).1;
+            return Err(Error::Invalid(format!("{name:?} is already there")));
+        }
+        if recorded.len() >= MAX_EMPTY_FOLDERS {
+            return Err(Error::Invalid("there are too many empty folders; use some first".into()));
+        }
+        recorded.push(path.clone());
+        self.set_empty_folders(recorded)?;
+        Ok(path)
     }
 
     /// A sealed file's contents into the folder at a free name in `dir`,

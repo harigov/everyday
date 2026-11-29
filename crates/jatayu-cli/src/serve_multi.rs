@@ -533,6 +533,35 @@ struct Inner {
     stopping: AtomicBool,
 }
 
+/// Keeps one person out of their vault for a restore; lets them back in when
+/// dropped, so no exit path -- an error, a cancelled future -- leaves them
+/// held for hours.
+struct RestoreHold<'a> {
+    held: &'a Mutex<HashMap<UserId, Instant>>,
+    user: UserId,
+    armed: bool,
+}
+
+impl<'a> RestoreHold<'a> {
+    fn take(held: &'a Mutex<HashMap<UserId, Instant>>, user: UserId) -> Self {
+        held.lock().unwrap_or_else(|e| e.into_inner()).insert(user, Instant::now());
+        Self { held, user, armed: true }
+    }
+
+    /// Leave the hold in place past this guard: a later call ends it.
+    fn keep(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RestoreHold<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.user);
+        }
+    }
+}
+
 /// Holds one person's place among those joining; gives it up when dropped.
 struct Enrolling<'a> {
     set: &'a Mutex<HashSet<UserId>>,
@@ -746,6 +775,13 @@ impl Inner {
             .ok_or_else(|| CommandError::new(codes::FORBIDDEN, "that person cannot sign in"))?;
         let cell = {
             let mut cells = self.cells.lock().unwrap_or_else(|e| e.into_inner());
+            // A cached runtime whose stop signal is set was wound down (a
+            // request cancelled part way through `retire` can leave it so):
+            // serving it would lock the person out until a restart. Drop it
+            // and open afresh.
+            if cells.get(&user).and_then(|c| c.get()).is_some_and(|rt| *rt.stop.borrow()) {
+                cells.remove(&user);
+            }
             cells.entry(user).or_default().clone()
         };
         let me = self.clone();
@@ -1154,8 +1190,12 @@ impl Inner {
     /// and their vault let go, and nobody let back in until it is over.
     async fn restore_begin(self: &Arc<Self>, handle: &str) -> std::result::Result<Value, String> {
         let record = self.person(handle)?;
-        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).insert(record.id, Instant::now());
+        // Released if this future is dropped while winding them down: the
+        // caller that never learns it began would never end it either.
+        let hold = RestoreHold::take(&self.restoring, record.id);
         self.retire(&record.id).await;
+        // Begun: `restore_end` lets them back in, or the hold lapses.
+        hold.keep();
         Ok(json!({ "id": record.id.to_string() }))
     }
 
@@ -1219,7 +1259,8 @@ impl Inner {
         let user_key = key.for_user(&record.id);
         let layout = self.layout.user(&record.id);
 
-        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).insert(record.id, Instant::now());
+        // Dropped on every way out, a cancelled request included.
+        let hold = RestoreHold::take(&self.restoring, record.id);
         self.retire(&record.id).await;
         let options = RestoreUserOptions { snapshot, use_backup_header };
         let mut result = None;
@@ -1234,7 +1275,7 @@ impl Inner {
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
-        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).remove(&record.id);
+        drop(hold);
         match result {
             Some(Ok(report)) => Ok(json!({
                 "snapshot": report.restore.snapshot,
@@ -1817,6 +1858,16 @@ mod tests {
             epochs: Mutex::new(HashMap::new()),
             stopping: AtomicBool::new(false),
         })
+    }
+
+    #[test]
+    fn a_restore_hold_is_given_up_when_dropped_unless_kept() {
+        let held = Mutex::new(HashMap::new());
+        let id = UserId::new();
+        drop(RestoreHold::take(&held, id));
+        assert!(held.lock().unwrap().is_empty(), "dropped: released");
+        RestoreHold::take(&held, id).keep();
+        assert!(held.lock().unwrap().contains_key(&id), "kept: stays for restore_end");
     }
 
     #[tokio::test]

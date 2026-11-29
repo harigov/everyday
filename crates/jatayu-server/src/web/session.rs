@@ -59,6 +59,12 @@ const MAX_SESSIONS: usize = 32;
 /// own password's worth of sessions -- cannot push the others' out. Under
 /// [`MAX_SESSIONS`], which still bounds the lot.
 pub const PER_USER: usize = 16;
+/// The global ceiling on a server holding several people. [`MAX_SESSIONS`] is
+/// one person's worth of devices; shared by everyone it would have a 33rd
+/// person's sign-in end somebody else's. [`PER_USER`] bounds each person, so
+/// this only bounds the head count times that, and when it is reached the
+/// heaviest holder pays.
+const MAX_SHARED_SESSIONS: usize = 4096;
 
 /// What every browser session's id starts with. A paired device's id is a
 /// bare UUID, so this is what tells a browser from a device in the one place
@@ -135,6 +141,9 @@ pub struct Sessions {
     /// The most sessions one person may hold. [`MAX_SESSIONS`] -- no limit of
     /// its own -- on a personal server, [`PER_USER`] on a shared one.
     per_user: usize,
+    /// The most sessions the whole server holds: [`MAX_SESSIONS`] for one
+    /// person, [`MAX_SHARED_SESSIONS`] for many.
+    max_total: usize,
 }
 
 impl Default for Sessions {
@@ -147,13 +156,18 @@ impl Sessions {
     /// The sessions of a personal server: one person, so the global limit is
     /// theirs.
     pub fn new() -> Self {
-        Self { by_cookie: Mutex::default(), vaults: Mutex::default(), per_user: MAX_SESSIONS }
+        Self {
+            by_cookie: Mutex::default(),
+            vaults: Mutex::default(),
+            per_user: MAX_SESSIONS,
+            max_total: MAX_SESSIONS,
+        }
     }
 
     /// The sessions of a server holding several people: each held to
     /// [`PER_USER`].
     pub fn for_users() -> Self {
-        Self { per_user: PER_USER, ..Self::new() }
+        Self { per_user: PER_USER, max_total: MAX_SHARED_SESSIONS, ..Self::new() }
     }
 
     /// A session for `user`, who just proved the password of the vault at
@@ -186,7 +200,7 @@ impl Sessions {
                 None => break,
             }
         }
-        while map.len() >= MAX_SESSIONS {
+        while map.len() >= self.max_total {
             let victim = if self.per_user == MAX_SESSIONS {
                 // A personal server: one person, so the oldest is theirs.
                 map.iter().min_by_key(|(_, s)| s.opened).map(|(k, _)| k.clone())
@@ -584,7 +598,9 @@ mod tests {
 
     #[test]
     fn the_global_limit_still_holds_across_people() {
-        let sessions = Sessions::for_users();
+        // At the personal ceiling, to see the bound work without opening
+        // thousands; a shared server's own is `MAX_SHARED_SESSIONS`.
+        let sessions = Sessions { max_total: MAX_SESSIONS, ..Sessions::for_users() };
         for i in 0..(MAX_SESSIONS * 2) {
             // Spread over enough people that none reaches its own limit.
             let who = UserId(uuid::Uuid::from_u128(100 + (i as u128 % 8)));
@@ -595,7 +611,7 @@ mod tests {
 
     #[test]
     fn at_the_global_limit_the_person_holding_the_most_pays_never_somebody_with_fewer() {
-        let sessions = Sessions::for_users();
+        let sessions = Sessions { max_total: MAX_SESSIONS, ..Sessions::for_users() };
         // You hold the oldest session; I hold the most; another fills the cap.
         let yours = sessions.open(&you(), here(), vault());
         let other = UserId(uuid::Uuid::from_u128(4));
@@ -613,6 +629,17 @@ mod tests {
         assert!(sessions.by_cookie(&theirs.cookie, here()).is_some());
         assert_eq!(sessions.count_user(&me()), PER_USER - 1);
         assert_eq!(sessions.count(), MAX_SESSIONS);
+    }
+
+    #[test]
+    fn a_shared_server_does_not_end_one_persons_session_for_anothers_at_thirty_two() {
+        let sessions = Sessions::for_users();
+        let first = sessions.open(&UserId(uuid::Uuid::from_u128(1000)), here(), vault());
+        for n in 0..(MAX_SESSIONS as u128 + 8) {
+            sessions.open(&UserId(uuid::Uuid::from_u128(2000 + n)), here(), vault());
+        }
+        assert!(sessions.by_cookie(&first.cookie, here()).is_some());
+        assert_eq!(sessions.count(), MAX_SESSIONS + 9);
     }
 
     #[test]

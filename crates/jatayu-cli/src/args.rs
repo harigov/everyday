@@ -652,7 +652,10 @@ pub enum AdminCmd {
     /// `JATAYU_PASSWORD`, or asks.
     Init {
         /// Adopt an existing vault -- a personal installation's, in place --
-        /// as the server's first person and administrator.
+        /// as the server's first person and administrator. Asks for that
+        /// vault's own password (or reads `JATAYU_ADOPT_PASSWORD`) and
+        /// refuses a vault with plain files in a folder: seal them in the
+        /// personal app first.
         #[arg(long, value_name = "VAULT")]
         adopt: Option<PathBuf>,
         /// What the adopted person signs in as. Defaults to `$USER`.

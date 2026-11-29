@@ -572,13 +572,13 @@ async fn login_known(
     // opened and never replaces a live one with it.
     let rt = match host.runtime_for(&entry.id).await {
         Ok(rt) => rt,
-        Err(_) => {
-            host.record_guess(&gate, &entry.id, false);
-            return Err(not_right());
-        }
+        // Not a guess, as on `/v1/login`: the person is real and active, so
+        // this is their vault being restored, stopped or unable to open, and
+        // counting their retries would lock them out of their own sign-in.
+        Err(e) => return Err(e),
     };
     let Some(vault) = rt.service.get() else {
-        host.record_guess(&gate, &entry.id, false);
+        // A runtime with no vault yet is the same, not the password's.
         return Err(not_right());
     };
     let unlocked = vault.is_unlocked();
@@ -598,7 +598,12 @@ async fn login_known(
     };
     let name = if unlocked { "verify_password" } else { "unlock" };
     let outcome = rt.service.call(ctx, name, json!({ "password": body.password })).await;
-    host.record_guess(&gate, &entry.id, outcome.is_ok());
+    // Counted only when the password was judged, as `/v1/login` does.
+    match &outcome {
+        Ok(_) => host.record_guess(&gate, &entry.id, true),
+        Err(e) if e.code == codes::BAD_PASSWORD => host.record_guess(&gate, &entry.id, false),
+        Err(_) => {}
+    }
     host.observe_sign_in(section.elapsed());
     drop(gate);
     match outcome {

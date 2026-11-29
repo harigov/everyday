@@ -479,8 +479,24 @@ async fn listed(host: &Arc<Host>, handle: &str) -> CommandResult<wire::AdminUser
         .ok_or_else(|| CommandError::new(codes::NOT_FOUND, "nobody signs in as that"))
 }
 
+/// Run `work` to the end even if the HTTP request that asked for it goes
+/// away. Axum drops a handler's future when the client disconnects (a proxy
+/// timeout, a closed tab); a wind-down or a restore dropped part way would
+/// leave a stopped runtime cached and a restore hold standing. The handler
+/// awaits the task, so the answer is unchanged when the client stays.
+async fn detached<T, F>(work: F) -> CommandResult<T>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = CommandResult<T>> + Send + 'static,
+{
+    match tokio::spawn(work).await {
+        Ok(outcome) => outcome,
+        Err(_) => Err(CommandError::new(codes::INTERNAL, "that was interrupted on the server")),
+    }
+}
+
 async fn disable(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> Response {
-    let outcome = async {
+    let outcome = detached(async move {
         let handle = checked_handle(&handle)?;
         let admin = admin_of(&host)?;
         let id = person_named(&host, &handle)?.id;
@@ -489,7 +505,7 @@ async fn disable(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> R
         stand_down(&host, &id).await;
         admin.set_active(&handle, false).await?;
         listed(&host, &handle).await
-    }
+    })
     .await;
     answer(outcome)
 }
@@ -506,7 +522,7 @@ async fn enable(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> Re
 }
 
 async fn remove(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> Response {
-    let outcome = async {
+    let outcome = detached(async move {
         let handle = checked_handle(&handle)?;
         let admin = admin_of(&host)?;
         let id = person_named(&host, &handle)?.id;
@@ -515,7 +531,7 @@ async fn remove(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> Re
         // Their files stay where they are; this says where, for the
         // sentence that tells the administrator to delete them by hand.
         Ok::<_, CommandError>(json!({ "handle": handle, "folder": format!("users/{id}") }))
-    }
+    })
     .await;
     answer(outcome)
 }
@@ -689,7 +705,7 @@ async fn restore_user(
     Path(handle): Path<String>,
     body: Option<Json<Restore>>,
 ) -> Response {
-    let outcome = async {
+    let outcome = detached(async move {
         let handle = checked_handle(&handle)?;
         let admin = admin_of(&host)?;
         let id = person_named(&host, &handle)?.id;
@@ -702,7 +718,7 @@ async fn restore_user(
             rt.service.locked().await;
         }
         admin.restore_user(&handle, snapshot, use_backup_header).await
-    }
+    })
     .await;
     answer(outcome)
 }

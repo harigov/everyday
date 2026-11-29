@@ -83,6 +83,35 @@ pub(super) fn folder_path(path: &str) -> Result<String> {
     Ok(path)
 }
 
+/// `path` with the folder `from` replaced by `to`: `from` itself, or anything
+/// under it. `None` for a path that is neither.
+pub(super) fn reprefix(path: &str, from: &str, to: &str) -> Option<String> {
+    if path == from {
+        return Some(to.to_string());
+    }
+    let rest = path.strip_prefix(from)?.strip_prefix('/')?;
+    Some(format!("{to}/{rest}"))
+}
+
+/// Whether `path` is the folder `of` or anywhere under it.
+pub(super) fn is_in_folder(path: &str, of: &str) -> bool {
+    reprefix(path, of, "").is_some()
+}
+
+/// The empty folders of a server's person
+/// ([`crate::files::FilesSettings::empty_folders`]) after `from` became `to`,
+/// each once. Those not under `from` are as they were.
+pub(super) fn recorded_after_move(recorded: &[String], from: &str, to: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(recorded.len());
+    for path in recorded {
+        let moved = reprefix(path, from, to).unwrap_or_else(|| path.clone());
+        if !out.contains(&moved) {
+            out.push(moved);
+        }
+    }
+    out
+}
+
 /// Where a trashed file goes back to: the folder and name it came from, or
 /// the top of the folder under its own name when the record's `from` is not
 /// a place inside it (a catalogue gone wrong could name one outside).
@@ -380,5 +409,32 @@ impl Tally {
             .collect();
         facets.sort_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(&b.0)));
         facets.into_iter().map(|(_, f)| f).collect()
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_and_everything_under_it_takes_the_new_prefix() {
+        assert_eq!(reprefix("Trips", "Trips", "Away").as_deref(), Some("Away"));
+        assert_eq!(reprefix("Trips/2026/Rome", "Trips", "Away").as_deref(), Some("Away/2026/Rome"));
+        assert_eq!(reprefix("Trips2", "Trips", "Away"), None);
+        assert_eq!(reprefix("Other/Trips", "Trips", "Away"), None);
+        assert!(is_in_folder("Trips/a", "Trips"));
+        assert!(!is_in_folder("Tripsa", "Trips"));
+    }
+
+    #[test]
+    fn recorded_empty_folders_follow_their_folder() {
+        let recorded = vec!["Trips".to_string(), "Trips/2027".to_string(), "Work".to_string()];
+        assert_eq!(
+            recorded_after_move(&recorded, "Trips", "Away/Trips"),
+            vec!["Away/Trips", "Away/Trips/2027", "Work"]
+        );
+        // Moving onto a folder that is already recorded leaves it once.
+        let both = vec!["A".to_string(), "B".to_string()];
+        assert_eq!(recorded_after_move(&both, "A", "B"), vec!["B"]);
     }
 }

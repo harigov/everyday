@@ -3540,6 +3540,13 @@
         "description": "Whether the assistant may find and read files it was not handed.\nWhat somebody hands it in the composer it always sees.",
         "type": "boolean"
       },
+      "emptyFolders": {
+        "description": "Folders the person made that hold no file yet, kept only on a server\nholding several people's vaults. There a folder is just a field of the\nsealed files in it, and a folder name is the person's own content, so\nit may not become a directory on the server's disk; an empty folder\nwould otherwise vanish from the listing. The settings are sealed with\nthe rest of the vault. Never set by a client: saving settings keeps\nwhat is stored.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "encrypted": {
         "default": [],
         "description": "The apps whose new files are sealed in the vault rather than written\nto the folder. Empty by default: most files are plain.",

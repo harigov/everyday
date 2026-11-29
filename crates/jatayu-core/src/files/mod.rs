@@ -609,6 +609,15 @@ pub struct FilesSettings {
     /// [`FilesSettings::index_folders`].
     #[serde(default)]
     pub skip_folders: Vec<String>,
+    /// Folders the person made that hold no file yet, kept only on a server
+    /// holding several people's vaults. There a folder is just a field of the
+    /// sealed files in it, and a folder name is the person's own content, so
+    /// it may not become a directory on the server's disk; an empty folder
+    /// would otherwise vanish from the listing. The settings are sealed with
+    /// the rest of the vault. Never set by a client: saving settings keeps
+    /// what is stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty_folders: Vec<String>,
 }
 
 fn default_trash_days() -> u32 {
@@ -630,6 +639,7 @@ impl Default for FilesSettings {
             index_documents: true,
             index_folders: Vec::new(),
             skip_folders: Vec::new(),
+            empty_folders: Vec::new(),
         }
     }
 }

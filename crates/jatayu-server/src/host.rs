@@ -411,6 +411,10 @@ const PERSON_FREE_FAILURES: u32 = 10;
 const PERSON_STEP: Duration = Duration::from_secs(1);
 /// The longest an attempt waits on a person's account of failures.
 const PERSON_MAX_WAIT: Duration = Duration::from_secs(30);
+/// The most people tallied at once. Only people the directory knows get a
+/// tally, so this is far above any server's head count and exists to bound
+/// memory, not to be reached.
+const PERSON_TALLY_CAP: usize = 4096;
 /// Failures not renewed for this long are forgotten.
 const PERSON_FORGET: Duration = Duration::from_secs(60 * 60);
 
@@ -434,10 +438,23 @@ impl PersonBackoff {
 
     fn failed(&self, user: &UserId, now: Instant) {
         let mut tallies = self.tallies.lock().unwrap_or_else(|p| p.into_inner());
-        // Bounded like every other table of guesses: made-up names are a
-        // person each.
-        if tallies.len() > 4096 {
+        // Hard-bounded. Only a new person can grow the table, so that is the
+        // only insert that makes room first: forget the stale, and if that is
+        // not enough drop the least-guessed (then least recent) down to
+        // three quarters of the cap, so the scan is paid once per few
+        // hundred inserts and never on each.
+        if tallies.len() >= PERSON_TALLY_CAP && !tallies.contains_key(user) {
             tallies.retain(|_, t| now.saturating_duration_since(t.last) < PERSON_FORGET);
+            if tallies.len() >= PERSON_TALLY_CAP {
+                let keep = PERSON_TALLY_CAP * 3 / 4;
+                let mut order: Vec<(u32, Instant, UserId)> =
+                    tallies.iter().map(|(k, t)| (t.failures, t.last, *k)).collect();
+                let drop_count = order.len() - keep;
+                order.select_nth_unstable_by_key(drop_count - 1, |(f, l, _)| (*f, *l));
+                for (_, _, k) in order.into_iter().take(drop_count) {
+                    tallies.remove(&k);
+                }
+            }
         }
         let tally = tallies.entry(*user).or_insert(PersonTally { failures: 0, last: now });
         if now.saturating_duration_since(tally.last) >= PERSON_FORGET {
@@ -773,7 +790,10 @@ impl Host {
         gate.record(ok);
         if ok {
             self.person_tries.succeeded(user);
-        } else {
+        } else if self.backend.as_ref().is_some_and(|b| b.by_id(user).is_some()) {
+            // Only somebody the directory knows is tallied: a made-up name's
+            // stand-in is already held to the per-source gate, and a tally
+            // for each would let a stranger grow this table at will.
             self.person_tries.failed(user, Instant::now());
         }
     }
@@ -1291,6 +1311,21 @@ mod tests {
         // A right password forgives half.
         backoff.succeeded(&user);
         assert!(backoff.wait(&user, now) > Duration::ZERO);
+    }
+
+    #[test]
+    fn the_tally_table_never_grows_past_its_cap_and_keeps_the_heavy_guessed() {
+        let backoff = PersonBackoff::new();
+        let now = Instant::now();
+        let target = UserId::new();
+        for _ in 0..50 {
+            backoff.failed(&target, now);
+        }
+        for _ in 0..(PERSON_TALLY_CAP * 3) {
+            backoff.failed(&UserId::new(), now);
+            assert!(backoff.tallies.lock().unwrap().len() <= PERSON_TALLY_CAP);
+        }
+        assert!(backoff.wait(&target, now) > Duration::ZERO, "the heavily guessed stays");
     }
 
     #[test]
