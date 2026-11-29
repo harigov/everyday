@@ -415,6 +415,10 @@ const PERSON_MAX_WAIT: Duration = Duration::from_secs(30);
 /// tally, so this is far above any server's head count and exists to bound
 /// memory, not to be reached.
 const PERSON_TALLY_CAP: usize = 4096;
+
+/// How many shared tallies made-up names are spread over (see
+/// [`Host::tallied_as`]): the most room strangers can take in the table.
+const STRANGER_BUCKETS: u128 = 1024;
 /// Failures not renewed for this long are forgotten.
 const PERSON_FORGET: Duration = Duration::from_secs(60 * 60);
 
@@ -781,20 +785,35 @@ impl Host {
     /// guessing already done at them from anywhere. Served by the caller
     /// before it takes the unlock gate. `user` may be a stand-in.
     pub fn person_backoff(&self, user: &UserId) -> Duration {
-        self.person_tries.wait(user, Instant::now())
+        self.person_tries.wait(&self.tallied_as(user), Instant::now())
+    }
+
+    /// Whose tally a guess at `user` is kept on: their own, for somebody
+    /// the directory knows; for a made-up name's stand-in, one of a fixed
+    /// number of shared buckets. A made-up name then waits just as a real
+    /// one does -- the delay is no tell which names exist -- while a
+    /// stranger inventing names cannot grow the table past the buckets.
+    fn tallied_as(&self, user: &UserId) -> UserId {
+        if self.backend.as_ref().is_none_or(|b| b.by_id(user).is_some()) {
+            return *user;
+        }
+        let slot = u128::from(u16::from_le_bytes([user.0.as_bytes()[0], user.0.as_bytes()[1]]))
+            % STRANGER_BUCKETS;
+        let hash = blake3::hash(format!("jatayu.v1-login.stranger-bucket:{slot}").as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&hash.as_bytes()[..16]);
+        UserId(uuid::Uuid::from_bytes(bytes))
     }
 
     /// Count the outcome of a password attempt at `user` -- on the unlock
     /// gate for this source, and on the person's own tally across sources.
     pub fn record_guess(&self, gate: &crate::auth::UnlockGuard<'_>, user: &UserId, ok: bool) {
         gate.record(ok);
+        let tally = self.tallied_as(user);
         if ok {
-            self.person_tries.succeeded(user);
-        } else if self.backend.as_ref().is_some_and(|b| b.by_id(user).is_some()) {
-            // Only somebody the directory knows is tallied: a made-up name's
-            // stand-in is already held to the per-source gate, and a tally
-            // for each would let a stranger grow this table at will.
-            self.person_tries.failed(user, Instant::now());
+            self.person_tries.succeeded(&tally);
+        } else {
+            self.person_tries.failed(&tally, Instant::now());
         }
     }
 
@@ -933,8 +952,8 @@ impl Host {
         let caller = login_caller(&counted_as, source);
         // Past a number of wrong guesses at this person from anywhere, each
         // attempt waits a little first -- before the gate, so the wait holds
-        // nothing anybody else needs. A made-up name has its stand-in's own
-        // account and waits just the same.
+        // nothing anybody else needs. A made-up name's guesses are kept in a
+        // shared stranger bucket, so it waits just as a real one would.
         let backoff = self.person_backoff(&counted_as);
         if !backoff.is_zero() {
             tokio::time::sleep(backoff).await;

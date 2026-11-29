@@ -904,14 +904,26 @@ pub(crate) fn format_wake_test(answer: &Value, handle: &str) -> String {
 /// erase the old folder from the vault. Sealing them takes the vault's own
 /// password, so this opens the vault with it (asked for, or from
 /// `JATAYU_ADOPT_PASSWORD`, which is not the administrator's passphrase) and
-/// counts them; nothing is written.
+/// counts them. Nothing of the person's is changed, though unlocking does the
+/// vault's ordinary opening work -- a key check, a step of its own schema, its
+/// identity -- as the server's first unlock of it would anyway.
 fn refuse_plain_files(source: &Path) -> Result<()> {
     let password = match std::env::var("JATAYU_ADOPT_PASSWORD") {
         Ok(p) if !p.is_empty() => p,
-        _ => prompt_password(
-            "That vault's own password (to check it holds no plain files; JATAYU_ADOPT_PASSWORD \
-             also works): ",
-        )?,
+        _ => {
+            use std::io::IsTerminal;
+            if !std::io::stdin().is_terminal() {
+                return Err(Error::Invalid(
+                    "no terminal to ask for that vault's own password on; set \
+                     JATAYU_ADOPT_PASSWORD"
+                        .into(),
+                ));
+            }
+            prompt_password(
+                "That vault's own password (to check it holds no plain files; \
+                 JATAYU_ADOPT_PASSWORD also works): ",
+            )?
+        }
     };
     let vault = jatayu_vault::open(source)?;
     vault.unlock(Some(&password))?;
@@ -948,8 +960,8 @@ fn plain_file_count(vault: &jatayu_core::Vault) -> Result<u64> {
 /// Make an existing vault the server's first person and administrator, in
 /// place: the directory names it, and a link at the place a person's vault
 /// lives points to it. Nothing is copied or moved, so the original stays
-/// where it was and opens as before. A vault with plain files is refused
-/// ([`refuse_plain_files`]).
+/// where it was and still opens on its own. A vault with plain files is
+/// refused ([`refuse_plain_files`]), before anything is recorded.
 fn adopt_vault(
     layout: &ServerLayout,
     path: &Path,
@@ -976,15 +988,18 @@ fn adopt_vault(
         ));
     }
     let display = name.map(str::to_string).unwrap_or_else(|| vault.name());
+    drop(vault);
+    refuse_plain_files(&source)?;
     // A vault made before identities existed has none; the directory and the
     // header must agree on one, so it is minted into the header now (no
-    // password needed, written atomically) and recorded from there.
+    // password needed, written atomically) and recorded from there. Read
+    // again: the unlock just above may have minted it already.
+    let vault = jatayu_vault::open_dormant(&source)?;
     let vault_id = match vault.vault_id() {
         Some(id) => id,
         None => vault.ensure_vault_id()?,
     };
     drop(vault);
-    refuse_plain_files(&source)?;
 
     let handle = handle
         .map(str::to_string)
