@@ -29,7 +29,6 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use jatayu_core::id::UserId;
 use jatayu_service::ctx::{Caller, Ctx, Scope};
 use jatayu_service::error::{CommandError, CommandResult, codes};
 use serde::Deserialize;
@@ -43,7 +42,7 @@ use super::assets::Assets;
 use super::network::{Admitted, Gate};
 use super::session::{self, Sessions};
 use crate::auth::Registry;
-use crate::host::{Host, UserRuntime};
+use crate::host::{self, Host, UserRuntime};
 use crate::routes::Server;
 use crate::wire;
 
@@ -398,31 +397,6 @@ async fn pad_failure(started: Instant) {
     tokio::time::sleep(wait.saturating_sub(started.elapsed())).await;
 }
 
-/// A stand-in for the person somebody names who is not there, to count the
-/// attempts against, so that a name nobody has gets exactly the allowance
-/// and lockout one somebody has does -- and a guesser cannot tell the two
-/// apart by when the lockout comes. Derived from the name, not shared: each
-/// made-up name is its own, as each real one is.
-fn stand_in(handle: &str) -> UserId {
-    let hash = blake3::hash(format!("jatayu.web-login.no-such-user:{handle}").as_bytes());
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&hash.as_bytes()[..16]);
-    UserId(uuid::Uuid::from_bytes(bytes))
-}
-
-/// The runtime of `id`, brought up now if nobody has asked for it yet.
-async fn runtime_of(host: &Arc<Host>, id: &UserId) -> CommandResult<Arc<UserRuntime>> {
-    if let Some(rt) = host.resolve(id) {
-        return Ok(rt);
-    }
-    let backend = host
-        .backend()
-        .ok_or_else(|| CommandError::new(codes::NOT_FOUND, "that person is not on this server"))?;
-    let rt = backend.runtime(id).await?;
-    host.insert(rt.clone());
-    Ok(rt)
-}
-
 /// The password, once: unlock a locked vault, or check it against an open
 /// one, and either way open a session.
 ///
@@ -458,7 +432,7 @@ async fn login(
     let device = admitted.device;
 
     if state.host.is_multi() {
-        return match login_multi(&state, body, ip, guesser).await {
+        return match login_multi(&state, body, ip).await {
             Ok((opened, status, handle)) => {
                 tracing::info!(%peer, %device, user = %handle, session = %opened.id, "a browser signed in");
                 signed_in_response(opened, status, Some(&handle))
@@ -543,42 +517,75 @@ async fn login_multi(
     state: &Arc<WebState>,
     body: Login,
     ip: std::net::IpAddr,
-    guesser: Caller,
 ) -> CommandResult<(session::Opened, Value, String)> {
     let handle = body.user.as_deref().map(|u| u.trim().to_lowercase()).unwrap_or_default();
     if handle.is_empty() {
         return Err(CommandError::new(codes::INVALID, "Say who is signing in."));
     }
-    let entry = state
-        .host
-        .backend()
-        .and_then(|backend| backend.by_handle(&handle))
-        .filter(|entry| entry.active);
-    let counted_as = entry.as_ref().map(|e| e.id).unwrap_or_else(|| stand_in(&handle));
-    let gate = state.registry.unlock_gate_for(&counted_as, &guesser).await?;
+    let host = &state.host;
+    let entry =
+        host.backend().and_then(|backend| backend.by_handle(&handle)).filter(|entry| entry.active);
+    let counted_as = entry.as_ref().map(|e| e.id).unwrap_or_else(|| host::stand_in(&handle));
+    // The same caller `/v1/login` counts under, so a guesser has one
+    // allowance between the two routes, not one each -- and an IPv6 client
+    // is its whole /64 (see `host::source_label`).
+    let guesser = host::login_caller(&counted_as, Some(ip));
+    // Past a number of wrong guesses at this person from anywhere, each
+    // attempt waits first -- before the gate, so nobody queues behind it.
+    let backoff = host.person_backoff(&counted_as);
+    if !backoff.is_zero() {
+        tokio::time::sleep(backoff).await;
+    }
+    let gate = state.registry.unlock_gate(&guesser).await?;
+    // Every counted failure takes as long as real sign-ins have lately
+    // taken, counted from the gate being taken (see `Host::sign_in_pad`).
+    let section = Instant::now();
+    let pad = host.sign_in_pad();
     let Some(entry) = entry else {
         // Nobody by that name: the attempt still counts, so a guesser runs
         // out of them as quickly as against somebody who is there.
-        gate.record(false);
+        host.record_guess(&gate, &counted_as, false);
         drop(gate);
+        host.pad_sign_in(section, pad).await;
         return Err(not_right());
     };
-    let rt = match runtime_of(&state.host, &entry.id).await {
+    let result = login_known(state, &entry, body, ip, guesser, gate, section).await;
+    if result.is_err() {
+        host.pad_sign_in(section, pad).await;
+    }
+    result
+}
+
+/// [`login_multi`] for a name the directory knows. Takes the gate so it is
+/// let go the moment the password is judged.
+async fn login_known(
+    state: &Arc<WebState>,
+    entry: &host::UserEntry,
+    body: Login,
+    ip: std::net::IpAddr,
+    guesser: Caller,
+    gate: crate::auth::UnlockGuard<'_>,
+    section: Instant,
+) -> CommandResult<(session::Opened, Value, String)> {
+    let host = &state.host;
+    // Through the host, which refuses a runtime that was stopped while it
+    // opened and never replaces a live one with it.
+    let rt = match host.runtime_for(&entry.id).await {
         Ok(rt) => rt,
         Err(_) => {
-            gate.record(false);
+            host.record_guess(&gate, &entry.id, false);
             return Err(not_right());
         }
     };
     let Some(vault) = rt.service.get() else {
-        gate.record(false);
+        host.record_guess(&gate, &entry.id, false);
         return Err(not_right());
     };
     let unlocked = vault.is_unlocked();
     if !unlocked && !state.config.allow_unlock {
         // Not told apart from a wrong password: that this person's vault is
         // locked is theirs to know, not a stranger's.
-        gate.record(false);
+        host.record_guess(&gate, &entry.id, false);
         return Err(not_right());
     }
     let ctx = Ctx {
@@ -591,7 +598,8 @@ async fn login_multi(
     };
     let name = if unlocked { "verify_password" } else { "unlock" };
     let outcome = rt.service.call(ctx, name, json!({ "password": body.password })).await;
-    gate.record(outcome.is_ok());
+    host.record_guess(&gate, &entry.id, outcome.is_ok());
+    host.observe_sign_in(section.elapsed());
     drop(gate);
     match outcome {
         Ok(_) => {}

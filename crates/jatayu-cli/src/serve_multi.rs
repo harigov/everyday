@@ -151,6 +151,7 @@ pub(crate) fn serve_from_cli(cli: &Cli) -> Result<()> {
 
     let layout = server_layout(cli.root.as_deref(), cli.runtime.as_deref())?;
     ensure_layout(&layout)?;
+    warn_if_scratch_on_disk(&layout);
     let ip: std::net::IpAddr =
         listen.parse().map_err(|_| Error::Invalid(format!("{listen} is not an address")))?;
     let flags = Flags {
@@ -172,6 +173,23 @@ pub(crate) fn serve_from_cli(cli: &Cli) -> Result<()> {
         .build()
         .map_err(|e| Error::Invalid(format!("could not start a runtime: {e}")))?;
     runtime.block_on(run(layout, flags))
+}
+
+/// Say loudly when decrypted scratch would land on a persistent disk. Not
+/// fatal: tests and existing setups run without a memory-backed directory,
+/// and the administrator may have good reason. Unknown (not Linux, or the
+/// mount table is unreadable) says nothing.
+fn warn_if_scratch_on_disk(layout: &ServerLayout) {
+    if layout.scratch_in_memory() == Some(false) {
+        eprintln!(
+            "WARNING: the scratch directory {} is on a persistent disk, not memory.\n\
+             Decrypted copies of sealed files, staged uploads and browser profiles are \
+             written there while people are signed in, and a crash can leave them behind.\n\
+             Name a memory-backed directory with --runtime (systemd's RuntimeDirectory=jatayu \
+             gives /run/jatayu), and pass the same --runtime to `jatayu users` and `jatayu admin`.",
+            layout.runtime().display()
+        );
+    }
 }
 
 /// Have the local engines -- the decision models, the recognisers, the
@@ -795,6 +813,7 @@ impl Inner {
             if let Some(vault) = rt.service.get() {
                 let _ = vault.flush();
                 vault.lock();
+                rt.service.locked().await;
             }
             return Err(CommandError::new(
                 codes::BUSY,
@@ -924,6 +943,9 @@ impl Inner {
         if let Some(vault) = rt.service.get() {
             let _ = vault.flush();
             vault.lock();
+            // What a lock must also do: close their web sessions, and drop
+            // the in-memory credentials and plaintext the service holds.
+            rt.service.locked().await;
         }
     }
 
@@ -964,6 +986,7 @@ impl Inner {
             if let Some(vault) = one.rt.service.get() {
                 let _ = vault.flush();
                 vault.lock();
+                one.rt.service.locked().await;
             }
         }
     }
@@ -1094,13 +1117,28 @@ impl Inner {
     fn backups_run(&self, handle: Option<&str>) -> std::result::Result<Value, String> {
         let coordinator = self.coordinator.get().ok_or(NO_SYSTEM_VAULT)?;
         let targets: Vec<UserId> = match handle {
-            Some(handle) => vec![self.person(handle)?.id],
+            Some(handle) => {
+                let id = self.person(handle)?.id;
+                // A copy taken while the folder is being swapped would be half
+                // old, half new: say why it is refused rather than "no such
+                // person".
+                if self.is_restoring(&id) {
+                    return Err(format!(
+                        "{handle} is being restored from a backup right now; \
+                         back them up once that has finished"
+                    ));
+                }
+                vec![id]
+            }
+            // Everybody who has joined, switched off or not (their data is
+            // still the server's to keep), except those mid-restore.
             None => self
                 .directory
                 .list()
                 .map_err(io_text)?
                 .into_iter()
-                .filter(|r| matches!(r.state, UserState::Active))
+                .filter(|r| !matches!(r.state, UserState::Invited { .. }))
+                .filter(|r| !self.is_restoring(&r.id))
                 .map(|r| r.id)
                 .collect(),
         };
@@ -1232,15 +1270,20 @@ impl BackupPeople for PeopleForBackup {
             .into_iter()
             // Somebody invited and never joined has no vault to copy.
             .filter(|r| !matches!(r.state, UserState::Invited { .. }))
+            // Not while their vault folder is being swapped for a restore: a
+            // copy taken now would be half old, half new. A forced run for
+            // them finds no such person and says so, as for anybody unknown.
+            .filter(|r| !self.inner.is_restoring(&r.id))
             .map(|r| BackupPerson {
                 layout: self.inner.layout.user(&r.id),
+                // Somebody switched off is backed up too: their data is still
+                // the server's to keep. Everybody who passed the filter above
+                // has joined.
+                active: r.has_joined(),
                 id: r.id,
                 handle: r.handle,
                 display_name: r.display_name,
                 is_admin: r.is_admin,
-                // Somebody switched off is backed up too: their data is still
-                // the server's to keep.
-                active: matches!(r.state, UserState::Active),
             })
             .collect()
     }

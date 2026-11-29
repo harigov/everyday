@@ -723,12 +723,16 @@ pub async fn connect_remote_login(
         return Err(CommandError::new("invalid", "enter your name and your password"));
     }
     let device_name = this_device_name().await;
+    // This device's earlier row for the same person on the same server, which
+    // the server revokes once this sign-in succeeds.
+    let replaces = remotes::previous_device(&invite.host, &invite.fingerprint, user);
     let (client, token) = RemoteClient::login(
         &invite,
         user,
         &password,
         &device_name,
         desktop.unwrap_or(cfg!(desktop)),
+        replaces,
     )
     .await?;
     remotes::remember(client.connection(), &token)?;

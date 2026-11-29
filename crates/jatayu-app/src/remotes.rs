@@ -107,14 +107,24 @@ pub fn remember(connection: &Connection, token: &str) -> CommandResult<()> {
 /// the sign-in name is part of the identity; on a personal server it is
 /// empty on both sides and nothing changes.
 fn same_server(a: &Connection, b: &Connection) -> bool {
-    if a.user != b.user {
-        return false;
-    }
-    if a.fingerprint.is_empty() || b.fingerprint.is_empty() {
-        a.host == b.host
-    } else {
-        a.fingerprint == b.fingerprint
-    }
+    a.user == b.user && same_place(&a.host, &a.fingerprint, &b.host, &b.fingerprint)
+}
+
+fn same_place(host_a: &str, print_a: &str, host_b: &str, print_b: &str) -> bool {
+    if print_a.is_empty() || print_b.is_empty() { host_a == host_b } else { print_a == print_b }
+}
+
+/// The device id this device holds on the server at `host` (pinned to
+/// `fingerprint`, when the link had one) for `user`, if it has paired or
+/// signed in there before. A sign-in sends it so the server can revoke that
+/// row: `remember` drops the old token here, and nothing else would tell the
+/// server the row is dead.
+pub fn previous_device(host: &str, fingerprint: &str, user: &str) -> Option<String> {
+    let user = user.trim().to_lowercase();
+    list()
+        .into_iter()
+        .find(|c| c.user == user && same_place(&c.host, &c.fingerprint, host, fingerprint))
+        .map(|c| c.id)
 }
 
 pub fn forget(id: &str) -> CommandResult<()> {

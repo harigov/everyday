@@ -50,6 +50,10 @@ pub(crate) fn server_layout(root: Option<&Path>, runtime: Option<&Path>) -> Resu
         Some(r) => Some(std::path::absolute(r).map_err(Error::RawIo)?),
         None => None,
     };
+    // Not guessed from the environment: the administrator's verbs, run from
+    // any shell, must find the same sockets the server made. `--runtime`
+    // names memory-backed storage (systemd's `RuntimeDirectory`), and the
+    // server warns at start when its scratch would reach the disk instead.
     Ok(ServerLayout::new(root, runtime))
 }
 

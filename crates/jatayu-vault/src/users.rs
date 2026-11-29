@@ -20,7 +20,8 @@ use jiff::{SignedDuration, Timestamp};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Where somebody is in joining.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,11 +195,44 @@ fn lock() -> MutexGuard<'static, ()> {
     WRITE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Bumped by every write this process makes, so a write that leaves the
+/// file's modification time and length as they were (two in one clock tick,
+/// of equal size) is still seen by the cache.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// What identifies one version of the file without reading it: this
+/// process's write count, and the file's length, modification time and (where
+/// there is one) inode, which an atomic replace always changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    generation: u64,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    inode: u64,
+}
+
+fn stamp_of(path: &Path, generation: u64) -> std::io::Result<Stamp> {
+    let meta = std::fs::metadata(path)?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Ok(Stamp { generation, len: meta.len(), modified: meta.modified().ok(), inode })
+}
+
 /// See the module docs.
+///
+/// Reads are served from a copy kept in memory and re-read only when the file
+/// has changed, because every authenticated request asks who somebody is.
+/// Writes always start from the file itself.
 #[derive(Debug, Clone)]
 pub struct UserDirectory {
     path: PathBuf,
+    cache: Arc<Mutex<Option<Cached>>>,
 }
+
+/// The last good reading of the file, and what it looked like on disk then.
+type Cached = (Stamp, Arc<File>);
 
 /// Whether `handle` is already in its plain form: what the administrator
 /// pages and the command line check as it is typed.
@@ -301,10 +335,10 @@ impl UserDirectory {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fsutil::create_private_dir(parent)?;
         }
-        let dir = Self { path: path.to_path_buf() };
+        let dir = Self { path: path.to_path_buf(), cache: Arc::default() };
         match std::fs::metadata(path) {
             Ok(_) => {
-                dir.read()?; // refuse a damaged file now rather than later
+                dir.cached()?; // refuse a damaged file now rather than later
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.write(&File::fresh())?,
             Err(e) => return Err(Error::io(path, e)),
@@ -325,7 +359,47 @@ impl UserDirectory {
     fn write(&self, file: &File) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(file)?;
         // Temp file, fsync, rename, fsync of the directory; born 0600.
-        fsutil::write_atomic_private(&self.path, &bytes, &fsutil::unique_tag())
+        fsutil::write_atomic_private(&self.path, &bytes, &fsutil::unique_tag())?;
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// The directory as of now, from memory unless the file changed. When the
+    /// file cannot be read -- a failing disk, a damaged half-edit by hand --
+    /// the last good copy is served and the trouble logged, so a hiccup reads
+    /// as the people it knew rather than as nobody; only a directory never
+    /// read at all is an error.
+    fn cached(&self) -> Result<Arc<File>> {
+        let mut held = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = GENERATION.load(Ordering::SeqCst);
+        let fresh = stamp_of(&self.path, generation);
+        if let (Ok(stamp), Some((was, file))) = (&fresh, held.as_ref())
+            && stamp == was
+        {
+            return Ok(file.clone());
+        }
+        let read = match &fresh {
+            Ok(_) => self.read(),
+            Err(e) => Err(Error::io(&self.path, std::io::Error::new(e.kind(), e.to_string()))),
+        };
+        match read {
+            Ok(file) => {
+                let file = Arc::new(file);
+                // The stamp taken before the read: a write landing during it
+                // makes the next look re-read, never the reverse.
+                if let Ok(stamp) = fresh {
+                    *held = Some((stamp, file.clone()));
+                }
+                Ok(file)
+            }
+            Err(e) => match held.as_ref() {
+                Some((_, file)) => {
+                    tracing::warn!(error = %e, "the directory of people could not be read; using the last good copy");
+                    Ok(file.clone())
+                }
+                None => Err(e),
+            },
+        }
     }
 
     /// Read, change, write -- under the lock, and only written if `f` says
@@ -340,18 +414,17 @@ impl UserDirectory {
 
     /// Everybody, in the order they were added.
     pub fn list(&self) -> Result<Vec<UserRecord>> {
-        let _g = lock();
-        Ok(self.read()?.users)
+        Ok(self.cached()?.users.clone())
     }
 
     pub fn by_id(&self, id: &UserId) -> Result<Option<UserRecord>> {
-        Ok(self.list()?.into_iter().find(|u| &u.id == id))
+        Ok(self.cached()?.users.iter().find(|u| &u.id == id).cloned())
     }
 
     /// The person who signs in as `handle` (compared case-insensitively).
     pub fn by_handle(&self, handle: &str) -> Result<Option<UserRecord>> {
         let wanted = handle.trim().to_lowercase();
-        Ok(self.list()?.into_iter().find(|u| u.handle == wanted))
+        Ok(self.cached()?.users.iter().find(|u| u.handle == wanted).cloned())
     }
 
     /// Invite somebody to join as `handle`, valid for `days`.
@@ -576,6 +649,22 @@ impl UserDirectory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_follow_writes_from_any_handle_and_survive_an_unreadable_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("server").join("users.json");
+        let one = UserDirectory::open(&path).unwrap();
+        let two = UserDirectory::open(&path).unwrap();
+        assert!(one.list().unwrap().is_empty());
+        let invitation = two.invite("asha", "Asha", 7).unwrap();
+        // Written through another handle: seen at once through this one.
+        let seen = one.by_handle("asha").unwrap().expect("the new person");
+        assert_eq!(seen.id, invitation.user);
+        // The file goes away: the last good copy is served, not "nobody".
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(one.by_id(&seen.id).unwrap().map(|r| r.handle), Some("asha".to_string()));
+    }
 
     #[test]
     fn codes_are_grouped_and_fold_look_alikes() {

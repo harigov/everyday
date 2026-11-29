@@ -1,9 +1,11 @@
 //! The browser routes' tests: sign-in, the media token, and what a session may reach.
 
 use super::*;
+use crate::host::stand_in;
 use crate::web::network::Network;
 use axum::body::Body;
 use axum::http::Request;
+use jatayu_core::id::UserId;
 use jatayu_service::Service;
 use tower::ServiceExt;
 

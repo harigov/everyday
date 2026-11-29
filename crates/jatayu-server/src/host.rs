@@ -389,24 +389,143 @@ async fn wait_until(deadline: Instant) {
     }
 }
 
+/// Failed password guesses at one person, from anywhere, so that guessing
+/// from many addresses (or many /64s) does not get a fresh allowance at each:
+/// past [`PERSON_FREE_FAILURES`] in an hour, each further attempt for that
+/// person waits a little longer, up to [`PERSON_MAX_WAIT`]. A wait, never a
+/// lockout, so a stranger's guessing slows the real person's sign-in by
+/// seconds and cannot shut them out; and it is served before the shared
+/// Argon2 gate is taken, so nobody else queues behind it.
+struct PersonBackoff {
+    tallies: Mutex<HashMap<UserId, PersonTally>>,
+}
+
+struct PersonTally {
+    failures: u32,
+    last: Instant,
+}
+
+/// Failures at one person, across all sources, before attempts start waiting.
+const PERSON_FREE_FAILURES: u32 = 10;
+/// How much longer each failure past the free ones makes the next attempt wait.
+const PERSON_STEP: Duration = Duration::from_secs(1);
+/// The longest an attempt waits on a person's account of failures.
+const PERSON_MAX_WAIT: Duration = Duration::from_secs(30);
+/// Failures not renewed for this long are forgotten.
+const PERSON_FORGET: Duration = Duration::from_secs(60 * 60);
+
+impl PersonBackoff {
+    fn new() -> Self {
+        Self { tallies: Mutex::default() }
+    }
+
+    /// How long an attempt at `user` should wait now.
+    fn wait(&self, user: &UserId, now: Instant) -> Duration {
+        let tallies = self.tallies.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(tally) = tallies.get(user) else {
+            return Duration::ZERO;
+        };
+        if now.saturating_duration_since(tally.last) >= PERSON_FORGET {
+            return Duration::ZERO;
+        }
+        let over = tally.failures.saturating_sub(PERSON_FREE_FAILURES);
+        (PERSON_STEP * over).min(PERSON_MAX_WAIT)
+    }
+
+    fn failed(&self, user: &UserId, now: Instant) {
+        let mut tallies = self.tallies.lock().unwrap_or_else(|p| p.into_inner());
+        // Bounded like every other table of guesses: made-up names are a
+        // person each.
+        if tallies.len() > 4096 {
+            tallies.retain(|_, t| now.saturating_duration_since(t.last) < PERSON_FORGET);
+        }
+        let tally = tallies.entry(*user).or_insert(PersonTally { failures: 0, last: now });
+        if now.saturating_duration_since(tally.last) >= PERSON_FORGET {
+            tally.failures = 0;
+        }
+        tally.failures = tally.failures.saturating_add(1);
+        tally.last = now;
+    }
+
+    /// The right password: half of what was counted is forgiven. Not all,
+    /// or whoever knows one password could wipe the account of everyone's
+    /// guessing at it -- though they could only do that with it right.
+    fn succeeded(&self, user: &UserId) {
+        let mut tallies = self.tallies.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(tally) = tallies.get_mut(user) {
+            tally.failures /= 2;
+            if tally.failures == 0 {
+                tallies.remove(user);
+            }
+        }
+    }
+}
+
+/// How long real sign-ins have lately taken, so that answering a name
+/// nobody has can take as long. A decaying maximum: each real sign-in sets
+/// it to the larger of its own time and the last maximum scaled down a
+/// little, so a slow disk or a cold open raises it at once and a run of
+/// quick ones lets it fall back over a few dozen.
+struct SignInCost {
+    slowest: Mutex<Duration>,
+}
+
+/// How much of the last maximum is kept at each real sign-in.
+const COST_DECAY: f64 = 0.97;
+/// The pad is this much more than the slowest lately, to cover the variation.
+const COST_MARGIN: f64 = 1.25;
+/// No pad is longer than this, whatever was observed.
+const COST_CAP: Duration = Duration::from_secs(20);
+
+impl SignInCost {
+    fn new() -> Self {
+        Self { slowest: Mutex::new(Duration::ZERO) }
+    }
+
+    fn observe(&self, took: Duration) {
+        let mut slowest = self.slowest.lock().unwrap_or_else(|p| p.into_inner());
+        *slowest = took.max(slowest.mul_f64(COST_DECAY));
+    }
+
+    /// How long past the gate every counted answer takes, at least.
+    fn pad(&self) -> Duration {
+        let slowest = *self.slowest.lock().unwrap_or_else(|p| p.into_inner());
+        slowest.mul_f64(COST_MARGIN).min(COST_CAP)
+    }
+}
+
 /// Where a request came from, as a key: its address, or `unknown` for the
 /// ones with none (a test, a socket).
-fn source_label(source: Option<IpAddr>) -> String {
-    source.map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".to_string())
+///
+/// An IPv6 client is a whole /64 -- a home connection is handed one, and can
+/// send from any address inside it -- so it is keyed by that prefix; counting
+/// each address on its own would give a guesser a fresh allowance per
+/// address. An IPv4 one (and an IPv4-mapped IPv6 one) is its own address.
+pub fn source_label(source: Option<IpAddr>) -> String {
+    match source.map(|ip| ip.to_canonical()) {
+        None => "unknown".to_string(),
+        Some(IpAddr::V4(ip)) => ip.to_string(),
+        Some(IpAddr::V6(ip)) => {
+            let s = ip.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+    }
 }
 
 /// Who a sign-in's password guesses are counted against, as the unlock
 /// gate's caller: the person and the address, never the device -- there is
-/// not one yet.
-fn login_caller(user: &UserId, source: Option<IpAddr>) -> Caller {
+/// not one yet. Shared by `/v1/login` and `/web/login`, so a guesser gets one
+/// allowance between them and not one each.
+pub fn login_caller(user: &UserId, source: Option<IpAddr>) -> Caller {
     Caller::Device(format!("login:{user}:{}", source_label(source)))
 }
 
 /// A stand-in for the person somebody names who is not there (or is
 /// switched off), to count sign-in attempts against, so a made-up name gets
 /// exactly the allowance and lockout a real one does. Derived from the name:
-/// each made-up name is its own, as each real one is.
-fn stand_in(handle: &str) -> UserId {
+/// each made-up name is its own, as each real one is. Shared by both sign-in
+/// routes, so the same made-up name is the same stand-in on either.
+pub fn stand_in(handle: &str) -> UserId {
     let hash = blake3::hash(format!("jatayu.v1-login.no-such-user:{handle}").as_bytes());
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&hash.as_bytes()[..16]);
@@ -421,6 +540,11 @@ pub struct Host {
     tenants: RwLock<HashMap<UserId, Arc<UserRuntime>>>,
     backend: Option<Arc<dyn UserBackend>>,
     joining: Throttle,
+    /// Wrong passwords at each person, across every address.
+    person_tries: PersonBackoff,
+    /// How long real sign-ins have taken lately: what every counted answer
+    /// is padded to.
+    sign_in_cost: SignInCost,
     /// Wrong administrator's tokens, by address.
     admin_tries: Throttle,
     /// What the administrator's listing has already measured.
@@ -477,6 +601,8 @@ impl Host {
             tenants: RwLock::default(),
             backend,
             joining: Throttle::new(ENROLL_FAILURES, ENROLL_HOLD),
+            person_tries: PersonBackoff::new(),
+            sign_in_cost: SignInCost::new(),
             admin_tries: Throttle::new(ADMIN_FAILURES, ADMIN_HOLD),
             admin_cache: crate::admin::stats::AdminCache::default(),
             notifier: std::sync::OnceLock::new(),
@@ -547,7 +673,14 @@ impl Host {
 
     /// Keep `rt` as its person's runtime. One already held for them is
     /// stopped, unless it is this very one.
+    ///
+    /// A runtime that has already been stopped is not kept: it was retired
+    /// or removed while whoever holds it was opening it, and putting it back
+    /// would hand every request a dead service in place of a live one.
     pub fn insert(&self, rt: Arc<UserRuntime>) {
+        if *rt.stop.borrow() {
+            return;
+        }
         let old = self.tenants.write().unwrap_or_else(|p| p.into_inner()).insert(rt.id, rt.clone());
         if let Some(old) = old
             && !Arc::ptr_eq(&old, &rt)
@@ -606,8 +739,59 @@ impl Host {
         let rt = backend.runtime(user).await?;
         // Two first requests may both have opened it; the backend keeps one,
         // and the first in here is the one kept.
+        //
+        // And the person may have been retired or removed while it opened:
+        // `rt` is then already stopped, and keeping it would put a dead
+        // service where the restore (or the removal) meant there to be none.
+        // A live runtime another request kept meanwhile is never replaced.
         let mut tenants = self.tenants.write().unwrap_or_else(|p| p.into_inner());
-        Ok(tenants.entry(*user).or_insert(rt).clone())
+        if let Some(held) = tenants.get(user)
+            && !*held.stop.borrow()
+        {
+            return Ok(held.clone());
+        }
+        if *rt.stop.borrow() {
+            return Err(CommandError::new(
+                codes::BUSY,
+                "this vault is being restored or changed; try again in a moment",
+            ));
+        }
+        tenants.insert(*user, rt.clone());
+        Ok(rt)
+    }
+
+    /// How long an attempt at `user`'s password should wait first, for the
+    /// guessing already done at them from anywhere. Served by the caller
+    /// before it takes the unlock gate. `user` may be a stand-in.
+    pub fn person_backoff(&self, user: &UserId) -> Duration {
+        self.person_tries.wait(user, Instant::now())
+    }
+
+    /// Count the outcome of a password attempt at `user` -- on the unlock
+    /// gate for this source, and on the person's own tally across sources.
+    pub fn record_guess(&self, gate: &crate::auth::UnlockGuard<'_>, user: &UserId, ok: bool) {
+        gate.record(ok);
+        if ok {
+            self.person_tries.succeeded(user);
+        } else {
+            self.person_tries.failed(user, Instant::now());
+        }
+    }
+
+    /// What a counted sign-in answer is padded to, measured from when the
+    /// unlock gate was taken: read once, before the work.
+    pub fn sign_in_pad(&self) -> Duration {
+        self.sign_in_cost.pad()
+    }
+
+    /// A real sign-in took `took` from the gate being taken.
+    pub fn observe_sign_in(&self, took: Duration) {
+        self.sign_in_cost.observe(took);
+    }
+
+    /// Wait until `pad` has passed since `section` began, if it has not.
+    pub async fn pad_sign_in(&self, section: Instant, pad: Duration) {
+        wait_until(section + pad).await;
     }
 
     /// A bearer token as a request from somebody, or refuse.
@@ -727,20 +911,52 @@ impl Host {
         let entry = backend.by_handle(&handle).filter(|entry| entry.active);
         let counted_as = entry.as_ref().map_or_else(|| stand_in(&handle), |e| e.id);
         let caller = login_caller(&counted_as, source);
+        // Past a number of wrong guesses at this person from anywhere, each
+        // attempt waits a little first -- before the gate, so the wait holds
+        // nothing anybody else needs. A made-up name has its stand-in's own
+        // account and waits just the same.
+        let backoff = self.person_backoff(&counted_as);
+        if !backoff.is_zero() {
+            tokio::time::sleep(backoff).await;
+        }
         let gate = self.registry.unlock_gate(&caller).await?;
+        // From here on every counted answer takes the same time: what real
+        // sign-ins have lately taken, counted from the gate being taken.
+        let section = Instant::now();
+        let pad = self.sign_in_pad();
         // A name nobody has, a person switched off and a password too long
         // to be anyone's end here, before any key is derived.
         let Some(entry) = entry.filter(|_| request.password.len() <= MAX_PASSWORD_BYTES) else {
-            gate.record(false);
+            self.record_guess(&gate, &counted_as, false);
+            drop(gate);
+            self.pad_sign_in(section, pad).await;
             return Err(not_right());
         };
+        let outcome = self.sign_in_known(request, &entry, caller, gate, section).await;
+        if matches!(&outcome, Err(e) if e.code == codes::BAD_PASSWORD) {
+            self.pad_sign_in(section, pad).await;
+        }
+        outcome
+    }
+
+    /// [`Host::sign_in`] for a name the directory knows: open their runtime,
+    /// check the password through the vault, and issue the device's token.
+    /// Takes the gate so it is let go the moment the password is judged.
+    async fn sign_in_known(
+        &self,
+        request: LoginRequest,
+        entry: &UserEntry,
+        caller: Caller,
+        gate: crate::auth::UnlockGuard<'_>,
+        section: Instant,
+    ) -> CommandResult<Paired> {
         let rt = self.runtime_for(&entry.id).await?;
         // A vault that is open is asked to confirm the password; one that is
         // not is opened by it -- network unlock is the only way in on a
         // shared server, so there is no policy to apply here.
         let sealed = rt.service.get().is_none_or(|v| !v.is_unlocked());
         let ctx = Ctx {
-            caller: caller.clone(),
+            caller,
             scopes: vec![Scope::All],
             proved_at: None,
             request_id: None,
@@ -750,17 +966,30 @@ impl Host {
         let command = if sealed { "unlock" } else { "verify_password" };
         let outcome = rt.service.call(ctx, command, json!({ "password": request.password })).await;
         match &outcome {
-            Ok(_) => gate.record(true),
-            Err(e) if e.code == codes::BAD_PASSWORD => gate.record(false),
+            Ok(_) => {
+                self.record_guess(&gate, &entry.id, true);
+                self.observe_sign_in(section.elapsed());
+            }
+            Err(e) if e.code == codes::BAD_PASSWORD => {
+                self.record_guess(&gate, &entry.id, false);
+                self.observe_sign_in(section.elapsed());
+            }
             // Not a guess: the vault could not be opened for a reason that
             // is not the password's.
             Err(_) => {}
         }
         drop(gate);
         if let Err(e) = outcome {
-            return Err(if e.code == codes::BAD_PASSWORD { not_right() } else { e });
+            return Err(if e.code == codes::BAD_PASSWORD {
+                CommandError::new(codes::BAD_PASSWORD, NOT_RIGHT)
+            } else {
+                e
+            });
         }
 
+        // `desktop` is the request's word here, and that is the one place it
+        // is: see the note in `Registry::pair_user`. The password just typed
+        // is the proof; there is nobody else to confirm a promotion.
         let (token, device_id) = self.registry.issue_for(
             &entry.id,
             &request.device_name,
@@ -768,7 +997,17 @@ impl Host {
             request.desktop,
         )?;
         self.prove(&device_id, request.desktop);
-        Ok(Paired { token, device_id, protocol: PROTOCOL, user: Some(entry.handle) })
+        // This device's last row on this server is dead now that it has a
+        // new token; leaving it would pile up a row (and any device-unlock
+        // wrap on it) per sign-in. Only the signer's own ordinary device
+        // goes, whatever id the client named, and a failure to is not the
+        // sign-in's.
+        if let Some(old) = request.replaces.as_deref().filter(|old| *old != device_id)
+            && let Err(e) = self.registry.revoke_replaced(&entry.id, old)
+        {
+            tracing::warn!(error = %e.message, "could not revoke the device a sign-in replaced");
+        }
+        Ok(Paired { token, device_id, protocol: PROTOCOL, user: Some(entry.handle.clone()) })
     }
 
     /// `/v1/enroll`: join with an invitation code, choosing a password, and
@@ -806,6 +1045,8 @@ impl Host {
                 "too many invitation attempts; try again in a few minutes",
             ));
         }
+        // `desktop` below is the request's word, as at `sign_in_known`: the
+        // invited person has just chosen the password this device holds.
         // Not a code anybody was given, and not worth asking the directory.
         if request.code.is_empty()
             || request.code.len() > 256
@@ -821,8 +1062,10 @@ impl Host {
             Err(e) => {
                 // A retry while the first try with the same invitation is
                 // still making the vault is not a guess, and must not count
-                // toward locking the person's own address out.
-                if e.code != codes::BUSY {
+                // toward locking the person's own address out. Neither is a
+                // password that is too short, or any other trouble that is
+                // not about the invitation: only a wrong or spent one is.
+                if e.code == "bad_code" || e.code == codes::FORBIDDEN {
                     self.joining.failed(&key, Instant::now());
                 }
                 return Err(e);
@@ -1007,6 +1250,84 @@ mod tests {
             "a retired person's device was revoked"
         );
         assert!(host.retire(&user).is_none());
+    }
+
+    #[test]
+    fn an_ipv6_client_is_counted_by_its_slash_64_and_an_ipv4_one_by_address() {
+        let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:bbbb::9".parse().unwrap();
+        let c: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(source_label(Some(a)), source_label(Some(b)));
+        assert_ne!(source_label(Some(a)), source_label(Some(c)));
+        let v4: IpAddr = "100.64.0.9".parse().unwrap();
+        assert_eq!(source_label(Some(v4)), "100.64.0.9");
+        // The same machine, mapped into IPv6, is the same source.
+        let mapped: IpAddr = "::ffff:100.64.0.9".parse().unwrap();
+        assert_eq!(source_label(Some(mapped)), "100.64.0.9");
+        assert_eq!(source_label(None), "unknown");
+    }
+
+    #[test]
+    fn guessing_at_a_person_from_anywhere_slows_each_further_attempt_but_never_shuts_them_out() {
+        let backoff = PersonBackoff::new();
+        let user = UserId::new();
+        let now = Instant::now();
+        for _ in 0..PERSON_FREE_FAILURES {
+            assert_eq!(backoff.wait(&user, now), Duration::ZERO);
+            backoff.failed(&user, now);
+        }
+        assert_eq!(backoff.wait(&user, now), Duration::ZERO, "the free ones are free");
+        backoff.failed(&user, now);
+        let one = backoff.wait(&user, now);
+        backoff.failed(&user, now);
+        assert!(backoff.wait(&user, now) > one, "each one waits longer");
+        for _ in 0..200 {
+            backoff.failed(&user, now);
+        }
+        assert_eq!(backoff.wait(&user, now), PERSON_MAX_WAIT, "capped, not locked");
+        // Somebody else is not slowed, and an hour's quiet forgives.
+        assert_eq!(backoff.wait(&UserId::new(), now), Duration::ZERO);
+        assert_eq!(backoff.wait(&user, now + PERSON_FORGET), Duration::ZERO);
+        // A right password forgives half.
+        backoff.succeeded(&user);
+        assert!(backoff.wait(&user, now) > Duration::ZERO);
+    }
+
+    #[test]
+    fn the_sign_in_pad_follows_the_slowest_real_sign_in_and_falls_back() {
+        let cost = SignInCost::new();
+        assert_eq!(cost.pad(), Duration::ZERO);
+        cost.observe(Duration::from_secs(4));
+        assert!(cost.pad() >= Duration::from_secs(4), "covers the slowest seen");
+        let high = cost.pad();
+        for _ in 0..200 {
+            cost.observe(Duration::from_millis(100));
+        }
+        assert!(cost.pad() < high, "a run of quick ones lets it fall");
+        cost.observe(Duration::from_secs(3600));
+        assert_eq!(cost.pad(), COST_CAP, "never longer than the cap");
+    }
+
+    #[test]
+    fn a_stopped_runtime_is_never_kept_nor_replaces_a_live_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open(dir.path().join("devices.json")).unwrap());
+        let host = Host::bare("x".into(), HostMode::Multi, registry, None);
+        let user = UserId::new();
+        let live = UserRuntime::new(user, "asha".into(), Arc::new(Service::new()));
+        host.insert(live.clone());
+        let stale = UserRuntime::new(user, "asha".into(), Arc::new(Service::new()));
+        stale.stop_now();
+        host.insert(stale);
+        let held = host.resolve(&user).expect("the live one is still held");
+        assert!(Arc::ptr_eq(&held, &live));
+        assert!(!*live.stop.borrow(), "the live one was not stopped");
+        // Nor is a stopped one kept when nothing is held.
+        host.retire(&user);
+        let stale = UserRuntime::new(user, "asha".into(), Arc::new(Service::new()));
+        stale.stop_now();
+        host.insert(stale);
+        assert!(host.resolve(&user).is_none());
     }
 
     #[test]

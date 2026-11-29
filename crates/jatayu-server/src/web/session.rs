@@ -60,6 +60,17 @@ const MAX_SESSIONS: usize = 32;
 /// [`MAX_SESSIONS`], which still bounds the lot.
 pub const PER_USER: usize = 16;
 
+/// What every browser session's id starts with. A paired device's id is a
+/// bare UUID, so this is what tells a browser from a device in the one place
+/// a request carries only a caller's id.
+pub const ID_PREFIX: &str = "web-";
+
+/// Is `id` a browser session's id (as a caller's id, with or without the
+/// tab the page named after it) and not a paired device's?
+pub fn is_session_id(id: &str) -> bool {
+    id.starts_with(ID_PREFIX)
+}
+
 /// The cookie's name. The `__Host-` prefix makes the browser refuse it
 /// unless it is `Secure`, `Path=/` and has no `Domain`, so nothing on
 /// another subdomain of the tailnet can set or shadow it.
@@ -152,7 +163,7 @@ impl Sessions {
         self.vaults.lock().unwrap().insert(*user, vault.to_path_buf());
         let cookie = random_token();
         let media = random_token();
-        let id = format!("web-{}", uuid::Uuid::now_v7());
+        let id = format!("{ID_PREFIX}{}", uuid::Uuid::now_v7());
         let now = Instant::now();
         let mut map = self.by_cookie.lock().unwrap();
         map.retain(|_, s| {
@@ -176,8 +187,13 @@ impl Sessions {
             }
         }
         while map.len() >= MAX_SESSIONS {
-            let oldest = map.iter().min_by_key(|(_, s)| s.opened).map(|(k, _)| k.clone());
-            match oldest.and_then(|k| map.remove(&k)) {
+            let victim = if self.per_user == MAX_SESSIONS {
+                // A personal server: one person, so the oldest is theirs.
+                map.iter().min_by_key(|(_, s)| s.opened).map(|(k, _)| k.clone())
+            } else {
+                Self::heaviest_holders_oldest(&map, user)
+            };
+            match victim.and_then(|k| map.remove(&k)) {
                 Some(s) => s.end(),
                 None => break,
             }
@@ -196,6 +212,36 @@ impl Sessions {
             },
         );
         Opened { id, cookie, media }
+    }
+
+    /// Whose session to end to make room on a shared server: the oldest of
+    /// whoever holds the most, so that crowding is paid for by the one who
+    /// crowded and never by somebody holding fewer. On a tie, the person
+    /// opening this session goes first (their own crowding), then whoever
+    /// holds the oldest session.
+    fn heaviest_holders_oldest(map: &HashMap<String, Session>, opening: &UserId) -> Option<String> {
+        let mut held: HashMap<UserId, (usize, Instant, &String)> = HashMap::new();
+        for (key, s) in map {
+            let entry = held.entry(s.user).or_insert((0, s.opened, key));
+            entry.0 += 1;
+            if s.opened < entry.1 {
+                entry.1 = s.opened;
+                entry.2 = key;
+            }
+        }
+        let most = held.values().map(|(n, _, _)| *n).max()?;
+        let mut best: Option<(bool, Instant, &String)> = None;
+        for (person, (n, oldest, key)) in &held {
+            if *n != most {
+                continue;
+            }
+            // `false` sorts first: the opener is preferred.
+            let candidate = (*person != *opening, *oldest, *key);
+            if best.as_ref().is_none_or(|b| (candidate.0, candidate.1) < (b.0, b.1)) {
+                best = Some(candidate);
+            }
+        }
+        best.map(|(_, _, key)| key.clone())
     }
 
     /// The session a cookie belongs to, if it is still good and came from
@@ -455,6 +501,15 @@ mod tests {
     }
 
     #[test]
+    fn a_browsers_id_is_told_from_a_devices() {
+        let sessions = Sessions::for_users();
+        let opened = sessions.open(&me(), here(), vault());
+        assert!(is_session_id(&opened.id));
+        assert!(is_session_id(&format!("{}.tab1", opened.id)));
+        assert!(!is_session_id(&uuid::Uuid::now_v7().to_string()));
+    }
+
+    #[test]
     fn signing_out_ends_one_session() {
         let sessions = Sessions::new();
         let a = sessions.open(&me(), here(), vault());
@@ -530,13 +585,33 @@ mod tests {
     #[test]
     fn the_global_limit_still_holds_across_people() {
         let sessions = Sessions::for_users();
-        let first = sessions.open(&me(), here(), vault());
-        for i in 0..MAX_SESSIONS {
+        for i in 0..(MAX_SESSIONS * 2) {
             // Spread over enough people that none reaches its own limit.
             let who = UserId(uuid::Uuid::from_u128(100 + (i as u128 % 8)));
             sessions.open(&who, here(), vault());
         }
-        assert!(sessions.by_cookie(&first.cookie, here()).is_none());
+        assert_eq!(sessions.count(), MAX_SESSIONS);
+    }
+
+    #[test]
+    fn at_the_global_limit_the_person_holding_the_most_pays_never_somebody_with_fewer() {
+        let sessions = Sessions::for_users();
+        // You hold the oldest session; I hold the most; another fills the cap.
+        let yours = sessions.open(&you(), here(), vault());
+        let other = UserId(uuid::Uuid::from_u128(4));
+        for _ in 0..(MAX_SESSIONS - 1 - PER_USER) {
+            sessions.open(&other, here(), vault());
+        }
+        for _ in 0..PER_USER {
+            sessions.open(&me(), here(), vault());
+        }
+        assert_eq!(sessions.count(), MAX_SESSIONS);
+        // A third person arriving ends one of mine, not the oldest overall.
+        let third = UserId(uuid::Uuid::from_u128(3));
+        let theirs = sessions.open(&third, here(), vault());
+        assert!(sessions.by_cookie(&yours.cookie, here()).is_some(), "yours stayed");
+        assert!(sessions.by_cookie(&theirs.cookie, here()).is_some());
+        assert_eq!(sessions.count_user(&me()), PER_USER - 1);
         assert_eq!(sessions.count(), MAX_SESSIONS);
     }
 

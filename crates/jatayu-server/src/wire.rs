@@ -244,6 +244,12 @@ pub struct LoginRequest {
     /// may use its screen and keys while they do.
     #[serde(default)]
     pub desktop: bool,
+    /// The device id of this device's previous row on this server, revoked
+    /// by the server once the new sign-in succeeds. Without it every sign-in
+    /// by name leaves the last one's device row (and any device-unlock wrap
+    /// on it) behind, dead, because the client only forgets the old token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 
 /// Joining a server with an invitation: the invited person chooses their

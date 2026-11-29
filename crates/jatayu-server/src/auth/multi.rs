@@ -125,6 +125,25 @@ impl Registry {
         Ok(true)
     }
 
+    /// Revoke the device row a fresh sign-in replaces, if it is an ordinary
+    /// device of `user`'s: never another person's, an administrator's or a
+    /// token minted for an MCP client, whatever id was named -- the id comes
+    /// from the client's own word, so it is only ever a hint about which of
+    /// the signer's own rows is theirs. `false` when nothing was revoked.
+    pub fn revoke_replaced(&self, user: &UserId, id: &str) -> CommandResult<bool> {
+        let mut devices = lock(&self.devices);
+        let Some(at) = devices
+            .iter()
+            .position(|d| d.id == id && !d.admin && !d.mcp && d.user.as_ref() == Some(user))
+        else {
+            return Ok(false);
+        };
+        devices.remove(at);
+        lock(&self.proofs).remove(id);
+        self.save_locked(&devices)?;
+        Ok(true)
+    }
+
     /// A pairing code for `user`, as a desk or not -- one outstanding per
     /// person.
     ///
@@ -215,6 +234,24 @@ mod tests {
 
     fn ip(last: u8) -> IpAddr {
         IpAddr::from([100, 64, 0, last])
+    }
+
+    #[test]
+    fn a_replaced_row_goes_only_if_it_is_the_signers_own_ordinary_device() {
+        let (registry, _dir) = registry();
+        let ada = UserId::new();
+        let bob = UserId::new();
+        let (_, mine) = registry.issue_for(&ada, "Phone", vec![Scope::All], false).unwrap();
+        let (_, his) = registry.issue_for(&bob, "Phone", vec![Scope::All], false).unwrap();
+        let (_, admin) = registry.issue_admin("Admin").unwrap();
+
+        assert!(!registry.revoke_replaced(&ada, &his).unwrap(), "not another person's");
+        assert!(!registry.revoke_replaced(&ada, &admin).unwrap(), "not an administrator's");
+        assert!(!registry.revoke_replaced(&ada, "no-such-row").unwrap());
+        assert!(registry.holds(&his) && registry.holds(&admin));
+
+        assert!(registry.revoke_replaced(&ada, &mine).unwrap());
+        assert!(!registry.holds(&mine));
     }
 
     #[test]

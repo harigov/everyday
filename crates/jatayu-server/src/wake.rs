@@ -841,11 +841,13 @@ async fn answer(
     args: &Value,
 ) -> CommandResult<Value> {
     // Only a device the person signed in on: not a token minted for an MCP
-    // client, not a browser, not an administrator (who never gets this far).
+    // client, not a browser session (its caller id is the session's, which
+    // no device row backs), not an administrator (who never gets this far).
     let device_of_a_person = matches!(
         &ctx.caller,
         Caller::Device(id) | Caller::Desktop(id)
             if !jatayu_core::agent::tools::is_mcp_device_id(id)
+                && !crate::web::session::is_session_id(id)
     );
     let Some(user) = user.filter(|_| device_of_a_person) else {
         return Err(CommandError::new(

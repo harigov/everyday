@@ -550,6 +550,16 @@ impl Registry {
         // `mcp: false` is trusted, on a call with no `caller` claimed, to be
         // the vault's owner acting directly. Whether it is a desk is the
         // code's word (`desktop`), never the request's.
+        //
+        // The one exception is on a shared server, and it is deliberate: a
+        // sign-in by name and password (`Host::login`, `Host::enroll`) has no
+        // code and no machine showing one, so the person's own password
+        // typed on the device is the word -- the desktop app signs in with
+        // `desktop: true`, and a separate promotion step would have nobody
+        // else to confirm it. The password is the only factor there, and
+        // whoever holds it already holds the whole vault (it is the key), so
+        // a desk adds nothing they could not already do. Those two callers
+        // are the only ones that pass a request's flag to `issue_for`.
         let (token, id) = self.issue_as(name, scopes, false, desktop, owner, false)?;
         Ok((token, id, owner))
     }

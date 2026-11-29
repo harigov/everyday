@@ -116,6 +116,8 @@ impl Reached {
 impl RemoteClient {
     /// Sign in to the server `invite` names (a link with no code) as `user`,
     /// pinning its certificate as pairing does, and get this device a token.
+    /// `replaces` is this device's previous device id there, if it has one,
+    /// for the server to revoke.
     /// Answers the client and the token to keep.
     pub async fn login(
         invite: &Invite,
@@ -123,6 +125,7 @@ impl RemoteClient {
         password: &str,
         device_name: &str,
         desktop: bool,
+        replaces: Option<String>,
     ) -> CommandResult<(Self, String)> {
         let reached = reach(invite).await?;
         let request = LoginRequest {
@@ -130,6 +133,7 @@ impl RemoteClient {
             password: password.to_string(),
             device_name: device_name.to_string(),
             desktop,
+            replaces,
         };
         let paired: Paired =
             protocol_headers(reached.http.post(format!("{}{}", reached.base, path::LOGIN)))

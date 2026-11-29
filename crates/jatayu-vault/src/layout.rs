@@ -79,6 +79,21 @@ impl ServerLayout {
         &self.root
     }
 
+    /// The directory scratch and the administrator's socket live under.
+    pub fn runtime(&self) -> &Path {
+        &self.runtime
+    }
+
+    /// Whether the runtime directory is on memory (tmpfs or ramfs): `Some`
+    /// where this can be told (Linux, from `/proc/self/mounts`), `None`
+    /// elsewhere or when the mount table cannot be read. `Some(false)` means
+    /// decrypted scratch would reach the disk.
+    pub fn scratch_in_memory(&self) -> Option<bool> {
+        let mounts = std::fs::read_to_string("/proc/self/mounts").ok()?;
+        let kind = filesystem_of(&self.runtime, &mounts)?;
+        Some(matches!(kind.as_str(), "tmpfs" | "ramfs"))
+    }
+
     /// The server's own directory: directory, devices, certificate, system
     /// vault, settings.
     pub fn server_dir(&self) -> PathBuf {
@@ -188,9 +203,66 @@ impl ServerLayout {
     }
 }
 
+/// `/proc/self/mounts` writes a space, tab, newline or backslash in a mount
+/// point as an octal escape.
+fn unescape_mount(field: &str) -> String {
+    field.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+}
+
+/// The type of the filesystem `path` is on, from the text of a mount table:
+/// the entry with the longest mount point that `path` is under. A path that
+/// does not exist yet is judged by its nearest ancestor that does.
+fn filesystem_of(path: &Path, mounts: &str) -> Option<String> {
+    let mut probe = path.to_path_buf();
+    let mut tail = Vec::new();
+    let mut resolved = loop {
+        match std::fs::canonicalize(&probe) {
+            Ok(real) => break real,
+            Err(_) => {
+                let name = probe.file_name()?.to_os_string();
+                tail.push(name);
+                if !probe.pop() {
+                    return None;
+                }
+            }
+        }
+    };
+    for name in tail.into_iter().rev() {
+        resolved.push(name);
+    }
+    let mut best: Option<(usize, String)> = None;
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(_), Some(point), Some(kind)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let point = PathBuf::from(unescape_mount(point));
+        if resolved.starts_with(&point) {
+            let depth = point.components().count();
+            if best.as_ref().is_none_or(|(d, _)| depth >= *d) {
+                best = Some((depth, kind.to_string()));
+            }
+        }
+    }
+    best.map(|(_, kind)| kind)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_longest_mount_point_decides_the_filesystem() {
+        let mounts =
+            "/dev/sda1 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\ntmpfs /tmp/disk\\040x ext4 rw 0 0\n";
+        assert_eq!(filesystem_of(Path::new("/usr"), mounts).as_deref(), Some("ext4"));
+        assert_eq!(
+            filesystem_of(Path::new("/tmp/not-yet-made/x"), mounts).as_deref(),
+            Some("tmpfs")
+        );
+        assert_eq!(filesystem_of(Path::new("/"), ""), None);
+    }
 
     #[test]
     fn the_new_paths_sit_in_the_server_directory() {

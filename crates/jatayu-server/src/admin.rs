@@ -454,13 +454,19 @@ async fn reinvite(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> 
 /// runtime is taken out of the host (which ends their streams and web
 /// sessions), their devices are revoked, and the key is dropped from memory.
 /// Their data is not touched.
-fn stand_down(host: &Host, user: &UserId) {
+///
+/// The service is told it locked, not only the vault: that is what closes
+/// the person's web sessions (so an old cookie cannot pass again once they
+/// are switched back on) and drops the tokens, transfers and sign-ins held
+/// in memory.
+async fn stand_down(host: &Host, user: &UserId) {
     let runtime = host.remove(user);
     let _ = host.registry().revoke_user(user);
     if let Some(rt) = runtime
         && let Some(vault) = rt.service.get()
     {
         vault.lock();
+        rt.service.locked().await;
     }
 }
 
@@ -480,7 +486,7 @@ async fn disable(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> R
         let id = person_named(&host, &handle)?.id;
         // Stopped before the directory says so, so there is no moment when
         // they are listed as off and still running.
-        stand_down(&host, &id);
+        stand_down(&host, &id).await;
         admin.set_active(&handle, false).await?;
         listed(&host, &handle).await
     }
@@ -504,7 +510,7 @@ async fn remove(State(host): State<Arc<Host>>, Path(handle): Path<String>) -> Re
         let handle = checked_handle(&handle)?;
         let admin = admin_of(&host)?;
         let id = person_named(&host, &handle)?.id;
-        stand_down(&host, &id);
+        stand_down(&host, &id).await;
         admin.remove(&handle).await?;
         // Their files stay where they are; this says where, for the
         // sentence that tells the administrator to delete them by hand.
@@ -692,6 +698,8 @@ async fn restore_user(
             && let Some(vault) = rt.service.get()
         {
             vault.lock();
+            // As a disable does: sessions and in-memory secrets go with the key.
+            rt.service.locked().await;
         }
         admin.restore_user(&handle, snapshot, use_backup_header).await
     }
