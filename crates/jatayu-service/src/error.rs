@@ -84,6 +84,10 @@ pub mod codes {
     pub const BUSY: &str = "busy";
     pub const CONFIRM_REQUIRED: &str = "confirm_required";
     pub const FORBIDDEN: &str = "forbidden";
+    /// A paired desktop asked for an owner-only change that moves a secret
+    /// without a fresh password proof. Answer: ask for the password, call
+    /// `verify_password`, and try again. See `Ctx::require_trusted`.
+    pub const PROOF_NEEDED: &str = "proof_needed";
     pub const INTERNAL: &str = "internal";
     pub const NETWORK: &str = "network";
     /// A request that never reached its server: no connection, or no answer in

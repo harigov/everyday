@@ -241,6 +241,11 @@ pub struct Vault {
     integrity_check: Mutex<Option<maintenance::IntegrityCheck>>,
     /// The per-domain write gates -- see [`Vault::write_in`].
     gates: session::Gates,
+    /// The person's time zone, read once from their assistant settings and
+    /// kept until those change or the vault locks. `None` until first read.
+    /// Only consulted on a server holding several people's vaults -- see
+    /// [`Vault::zone`].
+    person_zone: RwLock<Option<jiff::tz::TimeZone>>,
 }
 
 impl Vault {
@@ -346,6 +351,7 @@ impl Vault {
             write_lock: crate::lockfile::acquire(root)?,
             integrity_check: Mutex::new(None),
             gates: session::Gates::default(),
+            person_zone: RwLock::new(None),
         };
 
         // A backend that cannot be opened must not leave a vault behind.
@@ -462,6 +468,7 @@ impl Vault {
             write_lock,
             integrity_check: Mutex::new(None),
             gates: session::Gates::default(),
+            person_zone: RwLock::new(None),
         };
         if activate && !encrypted {
             vault.activate(None)?;

@@ -45,7 +45,7 @@ async fn fails(svc: &Arc<Service>, name: &str, args: Value) -> CommandError {
 fn strangers() -> Vec<Ctx> {
     [Caller::Device("phone".into()), Caller::Assistant("run-1".into()), Caller::Socket]
         .into_iter()
-        .map(|caller| Ctx { caller, scopes: vec![Scope::All], proved_at: None, request_id: None })
+        .map(|caller| Ctx { caller, scopes: vec![Scope::All], proved_at: None, request_id: None, window: None, user: None })
         .collect()
 }
 

@@ -537,6 +537,8 @@ impl Registry {
                 scopes: device.scopes.clone(),
                 proved_at: None,
                 request_id: None,
+                window: None,
+                user: None,
             };
             (ctx, worth_writing)
             // `devices` drops here, at the end of the block -- released

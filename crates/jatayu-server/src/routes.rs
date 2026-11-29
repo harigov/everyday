@@ -1466,6 +1466,8 @@ fn authenticate(
             scopes: vec![Scope::All],
             proved_at: None,
             request_id: None,
+            window: None,
+            user: None,
         }),
         Transport::Network => {
             let token = bearer(headers, Leniency::Exact).ok_or_else(|| {
@@ -1550,6 +1552,8 @@ fn web_session(server: &Arc<Server>, headers: &HeaderMap, media: bool) -> Result
         scopes: vec![Scope::All],
         proved_at: Some(session.proved_at),
         request_id: None,
+        window: None,
+        user: None,
     })
 }
 

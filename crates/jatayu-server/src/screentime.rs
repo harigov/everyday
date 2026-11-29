@@ -232,6 +232,8 @@ fn shared_caller(
             scopes: vec![Scope::All],
             proved_at: None,
             request_id: None,
+            window: None,
+            user: None,
         }),
         Transport::Network => authenticate(&server.registry, headers),
         // Never routed: web access's router leaves these two routes out. A

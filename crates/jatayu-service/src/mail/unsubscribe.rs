@@ -722,6 +722,14 @@ fn not_sent(e: &reqwest::Error) -> String {
     }
 }
 
+
+/// Forget every header read back out of message bytes -- called when a vault
+/// locks or closes, so none of it outlives the key that decrypted it.
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file makes it
+/// clear `READ_BACK`.
+pub fn forget_read_back() {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

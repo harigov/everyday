@@ -448,6 +448,15 @@ impl Service {
     }
 }
 
+
+/// One person's cached top-bar counts (was `NEEDS_YOU`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct GlanceCache {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

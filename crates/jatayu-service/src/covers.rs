@@ -427,6 +427,20 @@ pub fn forget_scaled() {
     MADE.lock().unwrap().clear();
 }
 
+
+/// One person's decrypted, scaled picture copies (was `MADE`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct Covers {}
+
+impl Covers {
+    /// Drop every copy. Called when the vault locks.
+    pub fn forget(&self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

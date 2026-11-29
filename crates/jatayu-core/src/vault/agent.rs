@@ -32,6 +32,58 @@ impl Vault {
         self.with_agent(|a| a.settings())
     }
 
+    // ---- the person's clock ------------------------------------------------
+
+    /// The time zone this person's days are reckoned in: what a record is
+    /// stamped with, which day "today" is, where a day's buckets start.
+    ///
+    /// On a personal installation this is the machine's own zone, exactly as
+    /// every such site read it before servers held several people -- the
+    /// person is at this machine. On a server holding several people's vaults
+    /// ([`crate::host::HostMode::MultiUser`]) the machine is somewhere else,
+    /// so it is the zone in the person's assistant settings
+    /// ([`AgentSettings::zone`]), falling back to the machine's when unset.
+    /// Never fails: a vault with no assistant support, a locked vault or a
+    /// read error all answer the machine's zone. Cached until the settings
+    /// change or the vault locks.
+    pub fn zone(&self) -> jiff::tz::TimeZone {
+        if !crate::host::is_multi_user() {
+            return jiff::tz::TimeZone::system();
+        }
+        if let Some(known) = self.person_zone.read().unwrap_or_else(|e| e.into_inner()).clone() {
+            return known;
+        }
+        let Ok(settings) = self.agent_settings() else {
+            return jiff::tz::TimeZone::system();
+        };
+        let zone = settings.zone();
+        *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = Some(zone.clone());
+        zone
+    }
+
+    /// The IANA name of [`Vault::zone`], or `"UTC"` for a zone without one:
+    /// what a record's `tz` field is stamped with.
+    pub fn zone_name(&self) -> String {
+        self.zone().iana_name().unwrap_or("UTC").to_string()
+    }
+
+    /// Today, in [`Vault::zone`], by the real clock. A service caller should
+    /// prefer `Service::today`, which goes through its injectable clock.
+    pub fn today(&self) -> jiff::civil::Date {
+        jiff::Timestamp::now().to_zoned(self.zone()).date()
+    }
+
+    /// Now, in [`Vault::zone`], by the real clock.
+    pub fn now_zoned(&self) -> jiff::Zoned {
+        jiff::Timestamp::now().to_zoned(self.zone())
+    }
+
+    /// Forget the cached zone, so the next [`Vault::zone`] reads the settings
+    /// again. Called when the settings are written and when the vault locks.
+    pub(crate) fn forget_person_zone(&self) {
+        *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// Replace the assistant's settings.
     ///
     /// Carries the models over first if unlock did not: a record from before
@@ -42,7 +94,9 @@ impl Vault {
         self.writable()?;
         settings.validate()?;
         self.carry_over_models()?;
-        self.with_agent(|a| a.put_settings(settings))
+        let saved = self.with_agent(|a| a.put_settings(settings));
+        self.forget_person_zone();
+        saved
     }
 
     /// Read the settings, change them with `change`, and save them, with no

@@ -426,6 +426,20 @@ pub fn summarise(result: &Value) -> String {
 #[cfg(test)]
 mod live;
 
+
+/// One person's browser sessions and approvals (was `SESSIONS`, `APPROVALS`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct BrowserState {}
+
+impl BrowserState {
+    /// Close every one of this person's browsers. Called when their vault locks.
+    pub fn close_all(&self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

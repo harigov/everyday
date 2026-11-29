@@ -98,6 +98,7 @@ pub(crate) mod token_cache;
 pub(crate) mod touched;
 pub(crate) mod transfers;
 pub(crate) mod trouble;
+pub(crate) mod userstate;
 pub mod voice;
 pub mod weather;
 pub(crate) mod weather_cache;

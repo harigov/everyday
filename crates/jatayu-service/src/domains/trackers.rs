@@ -359,7 +359,7 @@ mod tests {
     use jatayu_core::health::{Metric, Stat};
 
     fn holding(scopes: Vec<Scope>) -> Ctx {
-        Ctx { caller: Caller::Local, scopes, proved_at: None, request_id: None }
+        Ctx { caller: Caller::Local, scopes, proved_at: None, request_id: None, window: None, user: None }
     }
 
     fn health() -> TrackerSource {

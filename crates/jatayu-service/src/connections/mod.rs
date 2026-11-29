@@ -309,8 +309,14 @@ fn close_later(client: Arc<Client>) {
     }
 }
 
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Hub {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sign_ins: signin::ConnectionSignIns::default(),
             live: Mutex::new(HashMap::new()),

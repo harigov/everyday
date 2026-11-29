@@ -244,6 +244,13 @@ typed_id!(ChatLinkId, "chat_link");
 // one account. See `crate::connection`.
 typed_id!(ConnectionId, "connection");
 
+// A `UserId` names one person on a server that holds several people's
+// vaults. Never inside a vault's records: it is the server's directory key
+// (`jatayu_vault::users`), carried in a request's `Ctx` so a call reaches
+// the right person's service. A personal installation has exactly one
+// person and never mints one.
+typed_id!(UserId, "user");
+
 /// Content address of an attachment payload.
 ///
 /// Blobs are content-addressed with BLAKE3 so that the same photo dropped into

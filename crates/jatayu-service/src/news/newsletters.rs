@@ -912,6 +912,15 @@ async fn thread_op(
     Ok(())
 }
 
+
+/// One person's newsletter source-making turn and the sources rehomed this run (was `FILED_TURN`, `REHOMED`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct NewsletterState {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -209,6 +209,9 @@ pub struct Service {
     /// The proactive assistant's loop, between ticks. See
     /// [`crate::agent::proactive`].
     pub(crate) proactive: crate::agent::proactive::ProactiveRuntime,
+    /// What used to be process-wide and is this person's -- see
+    /// [`crate::userstate`].
+    pub(crate) state: crate::userstate::UserState,
 }
 
 impl Default for Service {
@@ -261,6 +264,7 @@ impl Service {
             desk_asker: RwLock::new(None),
             timers: crate::desk::timers::Timers::default(),
             proactive: crate::agent::proactive::ProactiveRuntime::default(),
+            state: crate::userstate::UserState::default(),
             weather_cache: WeatherCache::new(),
             listen_briefings: std::sync::Mutex::default(),
             karma_settling: std::sync::Mutex::default(),
@@ -700,6 +704,30 @@ impl Service {
         self.clock().now()
     }
 
+    /// The person's time zone: the open vault's [`Vault::zone`], or the
+    /// machine's when no vault is open. On a personal installation always the
+    /// machine's, exactly as before servers held several people.
+    pub fn zone(&self) -> jiff::tz::TimeZone {
+        self.get().map(|vault| vault.zone()).unwrap_or_else(jiff::tz::TimeZone::system)
+    }
+
+    /// The IANA name of [`Service::zone`], or `"UTC"`: what a record's `tz`
+    /// field is stamped with.
+    pub fn zone_name(&self) -> String {
+        self.zone().iana_name().unwrap_or("UTC").to_string()
+    }
+
+    /// Today in [`Service::zone`], by this service's clock -- so a test's
+    /// fake clock moves it too.
+    pub fn today(&self) -> jiff::civil::Date {
+        self.now().to_zoned(self.zone()).date()
+    }
+
+    /// Now in [`Service::zone`], by this service's clock.
+    pub fn now_zoned(&self) -> jiff::Zoned {
+        self.now().to_zoned(self.zone())
+    }
+
     /// Monotonic time, through this service's clock. What every call site
     /// that used to read `std::time::Instant::now()` directly now reads
     /// instead.
@@ -762,18 +790,20 @@ impl Service {
         self.money.on_lock();
         // A brief is the vault's own facts -- mail, notes, who somebody is.
         self.meeting_briefs.clear();
-        // Scaled copies of covers and pictures, held in memory in the clear.
-        crate::covers::forget_scaled();
+        // This person's, and only this person's: scaled copies of covers and
+        // pictures held in the clear; the assistant's browsers (whatever a
+        // page has open in one is part of a conversation the key no longer
+        // unlocks); live MCP clients, which hold tokens read out of the
+        // vault; and a backup, which holds keys derived from the vault's --
+        // it stops at its next look, and leaves what it sent for the next
+        // one. See `UserState::on_lock`.
+        self.state.on_lock();
+        // Unsubscribe headers read back out of message bytes, kept in the
+        // clear for the life of the process.
+        crate::mail::unsubscribe::forget_read_back();
+        // Answers kept for a retried write may carry what the write returned.
+        self.idempotency.clear();
         self.token_cache.clear().await;
-        // The assistant's browsers: whatever a page has open in one is part
-        // of a conversation the key no longer unlocks.
-        crate::browser::close_all();
-        // Live MCP clients hold tokens read out of the vault.
-        crate::connections::hub().close_all();
-        // A backup holds keys derived from the vault's; the lock promises
-        // none are left in memory. It stops at its next look, and leaves
-        // what it sent for the next one.
-        crate::backup::cancel();
         self.supervisor().stop_all().await;
         // After the tasks that were writing through it have stopped, never
         // before: a pack store or index pulled out from under a sync task
@@ -1044,7 +1074,7 @@ impl Service {
     pub async fn close(&self) {
         self.transfers.clear();
         self.sign_ins.clear();
-        crate::connections::hub().close_all();
+        self.state.hub.close_all();
         self.money.on_lock();
         self.token_cache.try_clear();
         self.calendar_sync.lock().unwrap().clear();
@@ -1059,12 +1089,14 @@ impl Service {
         // called anyway.
         self.meetings.on_lock();
         self.meeting_briefs.clear();
-        crate::covers::forget_scaled();
+        self.state.covers.forget();
+        self.idempotency.clear();
         self.supervisor().stop_all().await;
         self.close_mail();
         // An index open that began a moment ago holds the vault until it is
         // done; the vault must be let go before this returns.
-        let _ = tokio::task::spawn_blocking(crate::mail::sync::wiring::wait_for_opens).await;
+        let opens = self.state.search_opens.clone();
+        let _ = tokio::task::spawn_blocking(move || opens.wait()).await;
         self.documents.close();
         self.mail.on_lock();
         self.listen_briefings.lock().unwrap().clear();

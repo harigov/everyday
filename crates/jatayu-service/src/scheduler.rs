@@ -2401,6 +2401,15 @@ fn sweep_proposals(vault: &Vault, now: Timestamp) -> bool {
     closed
 }
 
+
+/// One person's scheduler wake and once-in-a-while marks (was `WAKE`, `SETTLED_VAULT`, `WHOLE_LOOK`, arrivals' `WIDE_LOOK_AT`, the spool's `LAST_EXPIRE_SWEEP`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct SchedulerMarks {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

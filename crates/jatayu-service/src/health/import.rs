@@ -276,6 +276,15 @@ fn announce(svc: &Arc<Service>, report: &HealthIngestReport) {
     }
 }
 
+
+/// One person's Apple Health import and its cancel flag (was `STATUS`, `CANCEL`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct ImportSlot {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

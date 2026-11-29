@@ -680,6 +680,8 @@ mod tests {
             scopes: vec![Scope::Accounts],
             proved_at: None,
             request_id: None,
+            window: None,
+            user: None,
         }
     }
 
@@ -721,6 +723,8 @@ mod tests {
             scopes: vec![Scope::All],
             proved_at: None,
             request_id: None,
+            window: None,
+            user: None,
         };
         type Edit = fn(&mut Account);
         let attacks: [(&str, Edit); 3] = [

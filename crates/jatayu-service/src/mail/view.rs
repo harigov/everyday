@@ -1051,6 +1051,15 @@ pub fn revoke_remote_image_allowance(
     Ok(())
 }
 
+
+/// One person's remote pictures being fetched, and their write-back queue (was `FETCHING`, `KEEPING`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct RemotePictures {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

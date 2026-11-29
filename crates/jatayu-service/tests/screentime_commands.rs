@@ -46,7 +46,7 @@ async fn fails(svc: &Arc<Service>, name: &str, args: Value) -> CommandError {
 /// A caller holding exactly `scopes`, as a paired device or a collector's
 /// token would.
 fn holding(scopes: Vec<Scope>) -> Ctx {
-    Ctx { caller: Caller::Device("a-collector".into()), scopes, proved_at: None, request_id: None }
+    Ctx { caller: Caller::Device("a-collector".into()), scopes, proved_at: None, request_id: None, window: None, user: None }
 }
 
 /// One batch with one run of a terminal, a couple of minutes ago -- well

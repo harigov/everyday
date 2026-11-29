@@ -99,6 +99,7 @@ pub mod habit;
 pub mod health;
 pub mod hex;
 pub mod hidden;
+pub mod host;
 pub mod ics;
 pub mod id;
 pub mod imagegen;

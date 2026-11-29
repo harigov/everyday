@@ -175,6 +175,8 @@ async fn what_the_journal_said_is_kept_from_a_client_without_the_journal() {
         scopes: vec![Scope::Library],
         proved_at: None,
         request_id: None,
+        window: None,
+        user: None,
     };
     let theirs = svc.call(shelf_only.clone(), "list_people_due", json!({})).await.unwrap();
     assert_eq!(theirs[0]["lastNote"], "", "{theirs}");

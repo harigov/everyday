@@ -1105,6 +1105,15 @@ fn apply_answer(vault: &Vault, record: FilingRef, accept: bool) -> CommandResult
     Ok(made)
 }
 
+
+/// One person's automatic filing in flight (was `IN_FLIGHT`, `RESTING`, `BATCH_RUNNING`).
+///
+/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
+/// the body with the state that used to live in this file's process-wide
+/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct FilingState {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

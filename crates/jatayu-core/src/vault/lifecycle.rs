@@ -251,6 +251,7 @@ impl Vault {
         // Take the state out and drop it outside the lock so that a slow
         // backend shutdown does not hold every reader.
         let previous = self.state_write().take();
+        self.forget_person_zone();
         if self.is_writable() {
             self.remove_plaintext_scratch();
         }

@@ -1187,7 +1187,7 @@ mod tests {
     use crate::ctx::Caller;
 
     fn caller(caller: Caller) -> Ctx {
-        Ctx { caller, scopes: vec![Scope::Files], proved_at: None, request_id: None }
+        Ctx { caller, scopes: vec![Scope::Files], proved_at: None, request_id: None, window: None, user: None }
     }
 
     #[test]
