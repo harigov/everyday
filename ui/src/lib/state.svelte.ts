@@ -517,6 +517,16 @@ class AppState {
     this.remotes = await api.remotes()
     this.stayAway = false
     localStorage.setItem(LAST_REMOTE, connection.id)
+    // Whether the vault opens itself is the connection's own answer (the
+    // shell keeps a device key per connection), read at bootstrap; a window
+    // that connects from inside Settings never bootstraps again, so it asks
+    // here -- otherwise the unlock switch and the auto-lock gate would read
+    // the vault this window had before.
+    try {
+      this.opensItself = (await api.bootstrap()).opensItself
+    } catch {
+      // Only the switch's starting value; the connection itself is made.
+    }
     this.error = null
     const carryOn = async () => {
       if (status.unlocked) await this.enterMain()
@@ -954,7 +964,7 @@ class AppState {
    * unlock. Both cost the same Argon2 derivation and both count against the
    * same lockout, so neither is the cheap way in.
    */
-  async unlock(password: string) {
+  async unlock(password: string, user?: string) {
     this.error = null
     // Held across the whole thing, including `enterMain`. The backend raises a
     // lock-state event for this unlock, and the live router must not answer it
@@ -965,7 +975,7 @@ class AppState {
         await api.verifyPassword(password)
         this.status = await api.status()
       } else {
-        this.status = await api.unlock(password)
+        this.status = await api.unlock(password, user)
       }
       this.screenOnly = false
       await this.enterMain()

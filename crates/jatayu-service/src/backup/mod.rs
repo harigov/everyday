@@ -230,6 +230,10 @@ pub struct Progress {
     cancelled: AtomicBool,
     /// Stopped by somebody, rather than by the vault locking.
     by_user: AtomicBool,
+    /// A server's keyless run, made from the person's sealed data under a key
+    /// the server derives: it holds nothing from the vault, so the vault
+    /// locking is no reason to stop it.
+    keyless: AtomicBool,
 }
 
 impl Progress {
@@ -246,6 +250,7 @@ impl Progress {
             uploaded_chunks: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
             by_user: AtomicBool::new(false),
+            keyless: AtomicBool::new(false),
         })
     }
 
@@ -273,6 +278,16 @@ impl Progress {
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// Say this run holds no key from the vault ([`BackupSlot::cancel`] then
+    /// leaves it be). Stopping it by hand or with the server still works.
+    pub fn mark_keyless(&self) {
+        self.keyless.store(true, Ordering::Relaxed);
+    }
+
+    fn is_keyless(&self) -> bool {
+        self.keyless.load(Ordering::Relaxed)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -589,9 +604,13 @@ impl BackupSlot {
     /// Stop the backup in progress, if there is one, because the vault is
     /// locking: a backup holds keys derived from the vault's, and the lock
     /// promises none are left in memory. Nothing is recorded; the backup is
-    /// still due, and is made after the next unlock.
+    /// still due, and is made after the next unlock. A server's keyless run
+    /// ([`Progress::mark_keyless`]) holds no such key and carries on: the
+    /// person locking must not cost them their backup.
     pub fn cancel(&self) {
-        if let Some(p) = self.current.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(p) = self.current.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && !p.is_keyless()
+        {
             p.cancel();
         }
     }
@@ -799,6 +818,23 @@ mod tests;
 #[cfg(test)]
 mod server_tests {
     use super::*;
+
+    #[test]
+    fn locking_stops_a_vault_keyed_backup_but_not_a_keyless_one() {
+        let slot = Arc::new(BackupSlot::default());
+        let keyed = slot.claim(false).unwrap();
+        slot.cancel();
+        assert!(keyed.progress().cancelled());
+        drop(keyed);
+
+        let keyless = slot.claim(false).unwrap();
+        keyless.progress().mark_keyless();
+        slot.cancel();
+        assert!(!keyless.progress().cancelled());
+        // Stopping it on purpose still works.
+        slot.stop();
+        assert!(keyless.progress().cancelled());
+    }
 
     fn folder(path: &str) -> Destination {
         Destination::Folder { path: path.into() }

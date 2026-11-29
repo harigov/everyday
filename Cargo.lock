@@ -4460,6 +4460,7 @@ dependencies = [
  "clap",
  "jatayu-chat",
  "jatayu-core",
+ "jatayu-mail",
  "jatayu-mcp",
  "jatayu-server",
  "jatayu-service",

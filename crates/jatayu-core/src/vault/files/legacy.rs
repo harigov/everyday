@@ -222,6 +222,11 @@ impl Vault {
         entry.size = size;
         entry.hash = hash;
         entry.modified_at = modified_at;
+        // As `add` does: on a server a sealed file keeps the place it would
+        // have had in a folder, or it is never mirrored and cannot be moved.
+        if folder.is_none() && crate::host::is_multi_user() {
+            entry.folder = Some(held.origin.default_dir(held.date));
+        }
         entry.caption.clone_from(&held.meta.caption);
         entry.media = MediaInfo {
             width: held.meta.width,

@@ -670,8 +670,11 @@ enum Begin {
     /// The button in Settings, or the tray's item: a press ends it.
     Command,
     /// The wake word ([`crate::wake`]), with what was said after it, which
-    /// is the conversation's first turn unless it is empty.
-    Wake { said: String },
+    /// is the conversation's first turn unless it is empty. `chime` is false
+    /// when the words after the name went to the session as audio instead (a
+    /// vault on a server) and there were some: the listening sound would play
+    /// over the person still talking.
+    Wake { said: String, chime: bool },
 }
 
 /// Open a conversation: the card goes up at once, saying it is getting ready,
@@ -681,9 +684,9 @@ enum Begin {
 /// models are still loading finds something to be let go of.
 fn begin(app: &AppHandle, how: Begin) {
     let config = load_config();
-    let said = match &how {
-        Begin::Wake { said } => Some(said.clone()),
-        _ => None,
+    let (said, chime) = match &how {
+        Begin::Wake { said, chime } => (Some(said.clone()), *chime),
+        _ => (None, false),
     };
     let (posture, now) = match how {
         Begin::Key { at, releases } => {
@@ -715,7 +718,7 @@ fn begin(app: &AppHandle, how: Begin) {
     set_live(app, &mut inner, Some(live));
     drop(inner);
     hurry_ready(app);
-    tauri::async_runtime::spawn(open(app.clone(), seq, conversation, said));
+    tauri::async_runtime::spawn(open(app.clone(), seq, conversation, said, chime));
     tauri::async_runtime::spawn(watch_idle(app.clone(), seq));
 }
 
@@ -768,7 +771,13 @@ pub fn current_typist(app: &AppHandle) -> Option<Arc<dyn Typist>> {
 /// then ask [`voice::start_for_shell`], whose events come back to
 /// [`on_event`]. If it cannot be had -- the microphone is a meeting's, speech
 /// is not set up -- the card says so for a few seconds.
-async fn open(app: AppHandle, seq: u64, conversation: ConversationId, said: Option<String>) {
+async fn open(
+    app: AppHandle,
+    seq: u64,
+    conversation: ConversationId,
+    said: Option<String>,
+    chime: bool,
+) {
     let woken = said.is_some();
     // The assistant's name, from the vault wherever it is.
     let session = app.state::<AppState>().session().as_session();
@@ -847,7 +856,9 @@ async fn open(app: AppHandle, seq: u64, conversation: ConversationId, said: Opti
                             // listening, and the quiet is counted from then.
                             Opening::Chime => {
                                 live.quiet_since = Instant::now();
-                                voice::shell_chime(&app);
+                                if chime {
+                                    voice::shell_chime(&app);
+                                }
                             }
                             Opening::Nothing => {}
                         }
@@ -1106,7 +1117,15 @@ fn answer(app: &AppHandle, action: &str) {
 /// said after the name, if anything, is its first turn, and it ends after a
 /// short quiet. See [`crate::wake`]. Nothing happens while one is going on.
 pub fn wake(app: &AppHandle, said: String) {
-    begin(app, Begin::Wake { said });
+    begin(app, Begin::Wake { said, chime: true });
+}
+
+/// [`wake`] for a vault on a server, where what followed the name is not
+/// recognised here but sent to the session as its first audio. `spoken` says
+/// whether that audio held speech: the listening sound is for the name said
+/// alone, as it is when the words are recognised on this computer.
+pub fn wake_with_prelude(app: &AppHandle, spoken: bool) {
+    begin(app, Begin::Wake { said: String::new(), chime: !spoken });
 }
 
 /// Whether a conversation is going on -- what the wake word's listener waits

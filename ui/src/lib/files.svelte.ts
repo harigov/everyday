@@ -36,7 +36,7 @@
 //
 // Members added after the skeleton are marked as such in their own comments.
 
-import { api, fileUrl, fileVersion, hasShell } from './api'
+import { api, fileUrl, fileVersion, hasShell, mobileShell } from './api'
 import { inShell } from './platform'
 import { humanBytes, plural } from './format'
 import { seen, type Showing } from './onscreen'
@@ -439,7 +439,13 @@ class FilesState {
    *  them itself and, on a vault held by a server, uploads them -- so unlike
    *  `local`, it holds on a remote vault too. A browser has neither. */
   get canPickNatively(): boolean {
-    return inShell || this.local
+    return (inShell && !mobileShell) || this.local
+  }
+
+  /** Every file here is sealed and the choice of keeping one plain in a
+   *  folder is refused, so the interface does not offer it. */
+  get sealsEverything(): boolean {
+    return this.status?.sealsEverything === true
   }
 
   get settings(): FilesSettings | null {

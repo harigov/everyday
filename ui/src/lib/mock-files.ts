@@ -1439,6 +1439,7 @@ function filesStatus(): FilesStatus {
     lastReport: s.lastReport,
     legacy: { ...s.legacy },
     local: flavour() !== 'remote',
+    sealsEverything: false,
   }
 }
 

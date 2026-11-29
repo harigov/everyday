@@ -1070,7 +1070,7 @@
           <button class="btn btn-sm btn-outline" onclick={() => void files.exportFiles([f.id])}>
             <Icon name="download" size={14} /> Export
           </button>
-          {#if !locked}
+          {#if !locked && !files.sealsEverything}
             <button
               class="btn btn-sm btn-outline"
               onclick={() => void files.setEncrypted(f.id, f.storage.kind !== 'sealed')}

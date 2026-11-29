@@ -67,8 +67,9 @@ use jatayu_vault::system::SystemVault;
 use jatayu_vault::usage::{MeteredModels, UsageLedger};
 use jatayu_vault::users::{Contact, UserDirectory, UserRecord, UserState};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -229,6 +230,9 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
         sink_sources: Mutex::new(Vec::new()),
         coordinator: OnceLock::new(),
         restoring: Mutex::new(HashMap::new()),
+        enrolling: Mutex::new(HashSet::new()),
+        epochs: Mutex::new(HashMap::new()),
+        stopping: AtomicBool::new(false),
     });
     let backend: Arc<dyn UserBackend> = Arc::new(MultiBackend { inner: inner.clone() });
     let host = Host::multi(registry.clone(), backend.clone(), SERVER_NAME.to_string());
@@ -240,9 +244,10 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
         None
     } else {
         Some(
-            jatayu_server::tls::Identity::load_or_create(
+            jatayu_server::tls::Identity::load_or_create_with(
                 &layout.tls_dir(),
                 &jatayu_server::tls::local_names(&config.listen),
+                false,
             )
             .map_err(command_error)?,
         )
@@ -378,7 +383,7 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
         Some(_) => {}
     }
     println!("Press Ctrl-C to stop.");
-    tokio::signal::ctrl_c().await.ok();
+    crate::serve::stop_requested().await;
     println!();
     println!("Stopping.");
 
@@ -496,6 +501,30 @@ struct Inner {
     /// People kept out while their vault is put back from a backup, and since
     /// when: nothing may open a vault's folder while it is being swapped.
     restoring: Mutex<HashMap<UserId, Instant>>,
+    /// Invitations being redeemed right now, by person: a joining that is
+    /// slow (Argon2, a database being made) and is retried must not run twice
+    /// over the same vault folder.
+    enrolling: Mutex<HashSet<UserId>>,
+    /// How many times each person's runtime has been wound down. A first
+    /// request that read it before opening their vault and finds it changed
+    /// afterwards was overtaken by a disable, a removal or a restore, and
+    /// drops what it opened.
+    epochs: Mutex<HashMap<UserId, u64>>,
+    /// The server is stopping: no runtime is opened from here on, so none is
+    /// missed by the shutdown that is waiting on the ones already up.
+    stopping: AtomicBool,
+}
+
+/// Holds one person's place among those joining; gives it up when dropped.
+struct Enrolling<'a> {
+    set: &'a Mutex<HashSet<UserId>>,
+    user: UserId,
+}
+
+impl Drop for Enrolling<'_> {
+    fn drop(&mut self) {
+        self.set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.user);
+    }
 }
 
 /// A listener's part of one person's event fan-out.
@@ -575,13 +604,50 @@ impl Inner {
                 "that invitation is not valid, or has run out",
             ));
         };
+        // One joining per person at a time: `redeem` does not spend the code,
+        // so a retry while the first call is still working would otherwise
+        // delete the vault the first is making.
+        if !self.enrolling.lock().unwrap_or_else(|e| e.into_inner()).insert(record.id) {
+            return Err(CommandError::new(
+                codes::BUSY,
+                "that invitation is being used right now; try again in a minute",
+            ));
+        }
+        let _turn = Enrolling { set: &self.enrolling, user: record.id };
+        // Looked at again now that the place is ours: a joining that finished
+        // between `redeem` and here has spent the code.
+        if !matches!(
+            self.directory.by_id(&record.id)?.map(|r| r.state),
+            Some(UserState::Invited { .. })
+        ) {
+            return Err(CommandError::new(
+                codes::FORBIDDEN,
+                "that invitation is not valid, or has run out",
+            ));
+        }
         let layout = self.layout.user(&record.id);
+        // Never through a link: an adopted vault is a link to somebody's data
+        // kept elsewhere, and is not this joining's to clear away.
+        if std::fs::symlink_metadata(&layout.vault).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(CommandError::new(
+                codes::CONFLICT,
+                "that person's vault is a link to a vault kept elsewhere; it cannot be joined over",
+            ));
+        }
         // A vault left by a joining that failed before it finished: the
         // person was never activated, so it holds nothing of theirs.
         if jatayu_vault::exists(&layout.vault) {
             std::fs::remove_dir_all(&layout.vault).map_err(|e| {
                 CommandError::new(codes::IO, format!("{}: {e}", layout.vault.display()))
             })?;
+        }
+        // Nothing is there now, so whatever is there after this call made it
+        // -- the only thing the error path below removes.
+        if std::fs::symlink_metadata(&layout.vault).is_ok() {
+            return Err(CommandError::new(
+                codes::CONFLICT,
+                "something other than a vault is where this person's vault goes",
+            ));
         }
         let layout = self.layout.user_dirs(&record.id)?;
 
@@ -625,7 +691,8 @@ impl Inner {
             Ok(shown) => Ok((record.id, shown)),
             Err(e) => {
                 // Not left behind: the invitation is still good, and the
-                // next try starts from nothing.
+                // next try starts from nothing. Only what this call made --
+                // the place was empty and this call held it.
                 let _ = std::fs::remove_dir_all(&layout.vault);
                 Err(e.into())
             }
@@ -634,6 +701,11 @@ impl Inner {
 
     /// `user`'s runtime, built the first time it is asked for.
     async fn runtime_of(self: Arc<Self>, user: UserId) -> CommandResult<Arc<UserRuntime>> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(CommandError::new(codes::BUSY, "The server is stopping."));
+        }
+        // Before the checks below, so a change made after them shows.
+        let epoch = self.epoch_of(&user);
         if self.is_restoring(&user) {
             return Err(CommandError::new(
                 codes::BUSY,
@@ -651,7 +723,7 @@ impl Inner {
         };
         let me = self.clone();
         let runtime = cell
-            .get_or_try_init(|| async move { me.open_runtime(user, record.handle).await })
+            .get_or_try_init(|| async move { me.open_runtime(user, record.handle, epoch).await })
             .await?;
         Ok(runtime.clone())
     }
@@ -662,6 +734,7 @@ impl Inner {
         self: Arc<Self>,
         user: UserId,
         handle: String,
+        epoch: u64,
     ) -> CommandResult<Arc<UserRuntime>> {
         let layout = self.layout.user(&user);
         let vault = {
@@ -701,11 +774,30 @@ impl Inner {
         for source in self.sink_sources.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             rt.add_sink(source(&user));
         }
+        // Taking its place among the live ones is one step with the check that
+        // nothing wound this person down, or the server up for stopping, while
+        // their vault was opening: `retire` and `shut_down_all` look at this
+        // list after changing what they change, so they find what is pushed
+        // here or this finds that they came.
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopping.load(Ordering::SeqCst) || self.epoch_of(&user) != epoch {
+            drop(live);
+            rt.stop_now();
+            if let Some(vault) = rt.service.get() {
+                let _ = vault.flush();
+                vault.lock();
+            }
+            return Err(CommandError::new(
+                codes::BUSY,
+                "That person was switched off, or the server began stopping, while their data opened.",
+            ));
+        }
         let brought = bring_up(service, rt.event_sink());
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).push(Live { rt: rt.clone(), brought });
+        live.push(Live { rt: rt.clone(), brought });
         if let Some(host) = self.host.get().and_then(Weak::upgrade) {
             host.insert(rt.clone());
         }
+        drop(live);
         Ok(rt)
     }
 
@@ -745,6 +837,11 @@ impl Inner {
             }
             None => server,
         }
+    }
+
+    /// How many times `user`'s runtime has been wound down.
+    fn epoch_of(&self, user: &UserId) -> u64 {
+        self.epochs.lock().unwrap_or_else(|e| e.into_inner()).get(user).copied().unwrap_or(0)
     }
 
     /// Whether `user` is being kept out for a restore. A hold the command
@@ -788,18 +885,24 @@ impl Inner {
     }
 
     /// Switch one person's runtime off: out of the host, their scheduler
-    /// stopped, their vault flushed and locked. Used when they are disabled
-    /// or removed.
+    /// stopped, their vault flushed and locked. Used when they are disabled,
+    /// removed or restored. Their devices are not touched: a disable or a
+    /// removal revokes them first (the route, the registry, `apply`), and a
+    /// restore leaves a person who stays who they are signed in.
     async fn retire(&self, user: &UserId) {
+        // First, so a vault opening right now sees it and drops itself.
+        *self.epochs.lock().unwrap_or_else(|e| e.into_inner()).entry(*user).or_insert(0) += 1;
         self.cells.lock().unwrap_or_else(|e| e.into_inner()).remove(user);
-        if let Some(host) = self.host.get().and_then(Weak::upgrade) {
-            let _ = host.remove(user);
-        }
         let one = {
             let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             let at = live.iter().position(|l| l.rt.id == *user);
             at.map(|i| live.swap_remove(i))
         };
+        // After the list, which an opening runtime joins together with the
+        // host: what was pushed is out of the host here too.
+        if let Some(host) = self.host.get().and_then(Weak::upgrade) {
+            let _ = host.retire(user);
+        }
         let Some(Live { rt, brought }) = one else { return };
         let _ = brought.stop.send(true);
         let mut scheduling = brought.scheduling;
@@ -819,6 +922,9 @@ impl Inner {
     /// Ctrl-C says they meant it), jobs left for the next unlock to requeue,
     /// supervised tasks stopped, vaults flushed and locked.
     async fn shut_down_all(&self) {
+        // Before the list is taken: a runtime opened after this is refused,
+        // and one opened before is in the list.
+        self.stopping.store(true, Ordering::SeqCst);
         let mut lives: Vec<Live> =
             std::mem::take(&mut *self.live.lock().unwrap_or_else(|e| e.into_inner()));
         for one in &lives {
@@ -1655,7 +1761,45 @@ mod tests {
             sink_sources: Mutex::new(Vec::new()),
             coordinator: OnceLock::new(),
             restoring: Mutex::new(HashMap::new()),
+            enrolling: Mutex::new(HashSet::new()),
+            epochs: Mutex::new(HashMap::new()),
+            stopping: AtomicBool::new(false),
         })
+    }
+
+    #[tokio::test]
+    async fn nobody_is_let_in_while_the_server_stops() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = bare_inner(tmp.path());
+        let asha = inner.directory.adopt("asha", "Asha", None, false).unwrap();
+        inner.shut_down_all().await;
+        match inner.clone().runtime_of(asha.id).await {
+            Err(e) => assert_eq!(e.code, codes::BUSY),
+            Ok(_) => panic!("a runtime was opened on a server that is stopping"),
+        }
+    }
+
+    #[tokio::test]
+    async fn winding_a_person_down_is_counted_for_whoever_was_opening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = bare_inner(tmp.path());
+        let asha = inner.directory.adopt("asha", "Asha", None, false).unwrap();
+        let before = inner.epoch_of(&asha.id);
+        inner.retire(&asha.id).await;
+        assert_ne!(inner.epoch_of(&asha.id), before);
+        assert_eq!(inner.epoch_of(&UserId::new()), 0, "it is one person's");
+    }
+
+    #[test]
+    fn one_joining_per_person_at_a_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = bare_inner(tmp.path());
+        let invited = inner.directory.invite("asha", "Asha", 7).unwrap();
+        // Somebody is already joining on this invitation.
+        inner.enrolling.lock().unwrap().insert(invited.user);
+        let e = inner.enroll_blocking(&invited.code, "a long enough password", None).unwrap_err();
+        assert_eq!(e.code, codes::BUSY);
+        assert!(inner.enrolling.lock().unwrap().contains(&invited.user), "theirs is left alone");
     }
 
     #[tokio::test]
@@ -1805,6 +1949,7 @@ mod tests {
             display_name: "Alice".into(),
             state,
             vault_id: None,
+            joined: false,
             is_admin: true,
             created_at: now,
             last_login: None,

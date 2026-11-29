@@ -5,7 +5,9 @@ own key, sharing the machine's models, storage and backup -- and the desktop
 app working exactly as well as a client of that server as it does with the
 vault in its own process.
 
-**Status: in progress** (branch `multi-user-single-server-keys`).
+**Status: built** (Nov 29, 2026). All five phases are in. A personal
+installation is unchanged: nothing below runs unless `jatayu serve
+--multi-user` is used.
 
 ## What was decided, and why
 
@@ -66,8 +68,34 @@ vault in its own process.
 | Streams | `/v1/voice` (extended), `/v1/dictation`, `/v1/listen` |
 | Host, users, login | `jatayu-server/src/host.rs`, `admin.rs`; `jatayu-vault/src/users.rs`, `layout.rs`, `system.rs` |
 | Device unlock, recovery | `jatayu-core/src/vault/{device_key,recovery}.rs` |
+| Shared models | `SharedModels` in `jatayu-service`; the administrator's offerings fill only slots a person left unset, keys never shown |
+| Usage caps | `jatayu-core/src/usage.rs` (meter, `QuotaReached` = code `quota_reached`, HTTP 402), ledger in `jatayu-vault/src/usage.rs`; counts only |
+| Server backups | `jatayu-core/src/server_backup.rs`, `jatayu-service/src/backup/{server,keyless}.rs`: one destination, a prefix per person, repository version 2, staged without a key at rest |
+| Restart notices | `jatayu-server/src/wake.rs`: ntfy and email, contacts kept outside the vault |
+| Files mirror | `jatayu-app/src/mirror/` (the desktop's copy of a server's files), `list_file_index` / `replace_file_content`, `FileEntry.folder` for sealed files |
+| Engines in their own process | `jatayu-service/src/infer/`: workers started through the hidden `__infer` subcommand, multi-user only |
+| Admin page | Settings -> Server (`ui/src/components/Admin*.svelte`); routes `jatayu-server/src/admin/`; an administrator's token reaches only those |
+
+## Running one
+
+- `jatayu admin init --root DIR` makes the system vault (`--adopt` takes a
+  personal installation's vault in place as its first person); `jatayu serve
+  --multi-user --root DIR` runs the server; `jatayu admin unlock` opens the
+  system vault of a running server (or `admin export-key` for
+  `systemd-creds`).
+- `jatayu users add HANDLE` prints an invitation link and code; `users
+  list|disable|enable|remove|usage|limits` manage people. These talk to the
+  running server over the administrator's socket (peer-credential checked)
+  and otherwise work on the files directly; none ever opens a vault.
+- `jatayu admin token` prints an administrator's token for the admin page;
+  `admin backups status|run`, `admin backup-key`, `admin restore-user`,
+  `admin restore-server` and `admin wake-test` cover the rest.
+- `JATAYU_FORCE_REMOTE=1` makes the desktop app take the network path to a
+  server on the same machine, so every feature can be checked as a client.
 
 ## Phases
+
+Every phase below is done.
 
 1. **Desktop works fully as a client**, and per-person state is split out of
    statics (still one person). Done when the desktop behaves identically with

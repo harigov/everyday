@@ -951,6 +951,7 @@ impl Recogniser {
         };
         let words = if boosts { hotwords::text(&expected.boosted) } else { String::new() };
         let recognizer = recognizer.lock().unwrap();
+        crate::infer::worker::engine_entered();
         let decode = |audio: &[f32]| {
             let stream = if words.is_empty() {
                 recognizer.create_stream()

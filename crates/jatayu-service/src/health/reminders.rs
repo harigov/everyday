@@ -196,14 +196,6 @@ fn quiet_notices(
 #[derive(Default)]
 pub struct Announced(Mutex<Option<HashMap<String, Timestamp>>>);
 
-impl Announced {
-    /// Forget everything announced. For when the vault locks: the keys name
-    /// medications, and nothing needs them once the person is away.
-    pub fn clear(&self) {
-        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

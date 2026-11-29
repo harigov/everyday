@@ -860,7 +860,7 @@ fn reject_bad_origin(headers: &HeaderMap) -> Option<Response> {
 /// response body would add, and `Result<_, Response>` would make this
 /// function's error the size of a whole HTTP response for a caller that
 /// only ever throws it straight into `into_response`.
-fn authenticate(
+async fn authenticate(
     server: &Server,
     headers: &HeaderMap,
 ) -> Result<(Ctx, Arc<UserRuntime>), StatusCode> {
@@ -873,17 +873,20 @@ fn authenticate(
         let rt = host.sole().ok_or(StatusCode::UNAUTHORIZED)?;
         return Ok((ctx, rt));
     }
-    who_is(host, token)
+    who_is(host, token).await
 }
 
 /// A token on a server holding several people: whose it is, and their
 /// runtime. Fails closed -- a row with no person, an administrator's token
 /// (for the admin routes only), and a person with no runtime (switched off,
 /// or removed) are all the same `401` as a token nobody knows.
-fn who_is(host: &Host, token: &str) -> Result<(Ctx, Arc<UserRuntime>), StatusCode> {
+async fn who_is(host: &Host, token: &str) -> Result<(Ctx, Arc<UserRuntime>), StatusCode> {
     let known = host.registry().authenticate_user(token).map_err(|_| StatusCode::UNAUTHORIZED)?;
     let user = known.user.filter(|_| !known.admin).ok_or(StatusCode::UNAUTHORIZED)?;
-    let rt = host.resolve(&user).ok_or(StatusCode::UNAUTHORIZED)?;
+    // Opened if nobody has yet, so a valid token after a restart reaches the
+    // locked vault instead of reading as unknown; a person switched off or
+    // removed is the `401` all the same.
+    let rt = host.runtime_for(&user).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
     // Said again here, whatever the registry stamped: the call is for this
     // person's service and no other's.
     let mut ctx = known.ctx;
@@ -961,7 +964,7 @@ async fn post_mcp(State(server): State<Arc<Server>>, headers: HeaderMap, body: B
     if let Some(response) = reject_bad_origin(&headers) {
         return response;
     }
-    let (ctx, rt) = match authenticate(&server, &headers) {
+    let (ctx, rt) = match authenticate(&server, &headers).await {
         Ok(authed) => authed,
         Err(status) => return status.into_response(),
     };
@@ -990,7 +993,7 @@ async fn get_mcp(State(server): State<Arc<Server>>, headers: HeaderMap) -> Respo
     if let Some(response) = reject_bad_origin(&headers) {
         return response;
     }
-    let rt = match authenticate(&server, &headers) {
+    let rt = match authenticate(&server, &headers).await {
         Ok((_, rt)) => rt,
         Err(status) => return status.into_response(),
     };

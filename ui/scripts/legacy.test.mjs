@@ -36,7 +36,7 @@ const former = (s) =>
     .sort()
 
 const { module, close } = await load('/src/lib/legacy.ts')
-const { carryOver, isPairingLink, FORMERS } = module
+const { carryOver, isPairingLink, parseEnrollLink, FORMERS } = module
 const { check, ok, finish } = makeCheck()
 
 const prefixes = FORMERS.map((f) => f.storagePrefix)
@@ -158,6 +158,13 @@ ok('wrapped in angle brackets', isPairingLink('<karmayoga://pair?host=a:1&code=X
 ok('not a web address', !isPairingLink('https://example.com/pair?host=a:1'))
 ok('not another of our addresses', !isPairingLink('jatayu://mail/img/m/t'))
 ok('not nothing', !isPairingLink(''))
+ok('an invitation link', isPairingLink('jatayu://enroll?host=a:1&code=X&user=ann&name=Home'))
+check(
+  'an invitation link is read for its code, name and server',
+  parseEnrollLink('<jatayu://enroll?host=a%3A1&fp=ab&code=C0DE&user=ann&name=Home%20Server>'),
+  { code: 'C0DE', user: 'ann', name: 'Home Server' },
+)
+check('a pairing link is not an invitation', parseEnrollLink('jatayu://pair?host=a:1&code=X'), null)
 
 // Every window's entry point imports the carry-over first: a store reads its
 // own key the moment its module loads, so anything imported before it could

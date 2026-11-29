@@ -891,10 +891,10 @@ impl Service {
             // enough to settle settled -- the only writes Karma makes, kept
             // out of the report, which is a read. Off the caller's thread,
             // since a long absence is a few weeks of records to score.
-            let now = self.now();
+            // The person's own day, not the machine's: on a server in another
+            // zone the machine's midnight would settle a day still going.
+            let today = self.today();
             let settling = tokio::task::spawn_blocking(move || {
-                let today =
-                    jatayu_core::model::local_date_in(now, &jatayu_core::model::system_tz());
                 if let Err(e) = vault.settle_karma(today) {
                     tracing::warn!(error = %e, "could not settle Karma");
                 }

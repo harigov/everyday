@@ -304,7 +304,7 @@ async fn check_bank_link(
     let vault = svc.require_unlocked()?;
     let answer = link::check(&svc, &vault, session).await?;
     if let LinkCheck::Done { link_id } = &answer {
-        let origin = ctx.caller.origin().map(str::to_string);
+        let origin = ctx.origin();
         svc.events().changed(Change {
             kind: Kind::BankLink,
             op: Op::Created,

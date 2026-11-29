@@ -415,6 +415,18 @@ impl Tail {
         Some(end)
     }
 
+    /// The room's quiet: the level of the quietest tenth of the frames kept,
+    /// which reach back to before the name.
+    fn quiet_level(&self) -> f32 {
+        let kept: Vec<i16> = self.ring.iter().copied().collect();
+        let mut levels = frame_levels(&kept);
+        if levels.is_empty() {
+            return 0.0;
+        }
+        levels.sort_by(f32::total_cmp);
+        levels[levels.len() / 10]
+    }
+
     /// What was heard after sample `end`, which is all that is ever sent:
     /// nothing from before it.
     fn after(&self, end: u64) -> Vec<i16> {
@@ -422,6 +434,42 @@ impl Tail {
         let skip = end.saturating_sub(first).min(self.ring.len() as u64) as usize;
         self.ring.iter().skip(skip).copied().collect()
     }
+}
+
+/// The loudness of each 20 ms frame of `audio`, as RMS on the sample scale.
+fn frame_levels(audio: &[i16]) -> Vec<f32> {
+    audio
+        .as_chunks::<SPEECH_FRAME>()
+        .0
+        .iter()
+        .map(|frame| {
+            let sum: f32 = frame.iter().map(|&s| f32::from(s) * f32::from(s)).sum();
+            (sum / SPEECH_FRAME as f32).sqrt()
+        })
+        .collect()
+}
+
+/// 20 ms at 16 kHz.
+const SPEECH_FRAME: usize = 320;
+
+/// Whether what was heard after the name holds speech, judged by loudness
+/// alone: no recogniser runs on this computer for a vault on a server.
+///
+/// The audio is at least [`CONFIRM`] long (the spotter waits that long to be
+/// sure), but a hit can come before the name is over, so its first 320 ms is
+/// skipped. What is left counts as speech when enough frames stand well above
+/// `quiet` -- the room's own level, from the seconds kept around the name --
+/// and above a floor no voice falls under. When in doubt it says no, which
+/// plays the listening sound: the answer to the name said alone, and
+/// harmless otherwise.
+fn holds_speech(audio: &[i16], quiet: f32) -> bool {
+    const NAME_TAIL: usize = 16 * SPEECH_FRAME;
+    const FLOOR: f32 = 300.0;
+    const RISE: f32 = 3.0;
+    const VOICED_FRAMES: usize = 5;
+    let Some(rest) = audio.get(NAME_TAIL..) else { return false };
+    let bar = (quiet * RISE).max(FLOOR);
+    frame_levels(rest).iter().filter(|&&level| level > bar).count() >= VOICED_FRAMES
 }
 
 /// This computer's own listening for the name, for a vault on a server.
@@ -436,14 +484,19 @@ impl ClientSpotter {
     }
 
     /// Hear another block of the microphone. `Some` when the name has been
-    /// heard and the spotter is sure of it: what was said after it.
-    fn hear(&mut self, block: &[i16]) -> Option<Vec<i16>> {
+    /// heard and the spotter is sure of it: what was said after it, and
+    /// whether that held speech.
+    fn hear(&mut self, block: &[i16]) -> Option<(Vec<i16>, bool)> {
         self.tail.push(block);
         for hit in self.spotter.push(block) {
             self.tail.hit(hit.end_sample);
         }
         let end = self.tail.due()?;
-        (self.spotter.peak() >= SURE).then(|| self.tail.after(end))
+        (self.spotter.peak() >= SURE).then(|| {
+            let after = self.tail.after(end);
+            let spoken = holds_speech(&after, self.tail.quiet_level());
+            (after, spoken)
+        })
     }
 }
 
@@ -456,7 +509,7 @@ async fn listen_remote(app: AppHandle) {
         Ok(model) => model,
         Err(e) => return refused(e.message),
     };
-    let (found, mut woken) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
+    let (found, mut woken) = tokio::sync::mpsc::unbounded_channel::<(Vec<i16>, bool)>();
     let spotter = Mutex::new(ClientSpotter::new(model));
     let sink: EngineSink = Arc::new(move |event| match event {
         EngineEvent::Microphone(block) => {
@@ -488,7 +541,7 @@ async fn listen_remote(app: AppHandle) {
     loop {
         tokio::select! {
             heard = woken.recv() => {
-                let Some(after) = heard else { break };
+                let Some((after, spoken)) = heard else { break };
                 // Something may have taken the microphone in the moment it
                 // took to hear the name: what was said was for that.
                 if hold_back(&app, &load_config()).is_some() {
@@ -497,7 +550,7 @@ async fn listen_remote(app: AppHandle) {
                 drop(engine);
                 listener().hearing = false;
                 crate::voice::set_prelude(after);
-                crate::talk::wake(&app, String::new());
+                crate::talk::wake_with_prelude(&app, spoken);
                 return;
             }
             _ = filters_check.tick() => {
@@ -604,6 +657,42 @@ pub async fn set_wake_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_words_after_the_name_hold_back_the_listening_sound() {
+        let quiet = |n: usize| vec![20i16; n];
+        let voice =
+            |n: usize| (0..n).map(|i| if i % 2 == 0 { 4000 } else { -4000 }).collect::<Vec<i16>>();
+        let tail = 16 * SPEECH_FRAME;
+        let room = 20.0;
+        let confirm = CONFIRM as usize;
+        // Silence after the name: the name was said alone.
+        assert!(!holds_speech(&quiet(confirm), room));
+        // Too little to judge.
+        assert!(!holds_speech(&quiet(tail + 100), room));
+        // The end of the name in the first moment, then quiet.
+        let mut name_end = voice(tail);
+        name_end.extend(quiet(confirm - tail));
+        assert!(!holds_speech(&name_end, room));
+        // The command straight after the name, filling the whole window.
+        assert!(holds_speech(&voice(confirm), room));
+        // A pause, then the command.
+        let mut command = quiet(tail + 3 * SPEECH_FRAME);
+        command.extend(voice(confirm));
+        assert!(holds_speech(&command, room));
+        // A loud room is not speech by itself.
+        assert!(!holds_speech(&voice(confirm), 4000.0));
+    }
+
+    #[test]
+    fn the_room_is_as_quiet_as_its_quietest_moments() {
+        let mut tail = Tail::default();
+        tail.push(&vec![10i16; 16_000]);
+        tail.push(
+            &(0..16_000).map(|i| if i % 2 == 0 { 3000 } else { -3000 }).collect::<Vec<i16>>(),
+        );
+        assert!(tail.quiet_level() < 50.0);
+    }
 
     fn free() -> Now {
         Now { enabled: true, unlocked: true, pause_in_calls: true, ..Now::default() }

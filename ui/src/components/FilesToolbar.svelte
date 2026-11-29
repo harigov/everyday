@@ -304,7 +304,7 @@
             run: () => files.reveal(one.id),
           },
         SEP,
-        {
+        !files.sealsEverything && {
           label: allSealed ? 'Store as a plain file' : 'Encrypt',
           icon: 'lock',
           run: async () => {

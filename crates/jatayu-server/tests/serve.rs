@@ -611,6 +611,7 @@ async fn a_link_whose_fingerprint_does_not_match_is_refused_before_anything_is_s
         fingerprint: "0".repeat(64),
         code: code.clone(),
         name: "Test".into(),
+        user: String::new(),
     };
     let e = RemoteClient::pair(&invite, "Impostor").await.err().expect("a wrong fingerprint");
     assert_eq!(e.code, "fingerprint");

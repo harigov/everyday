@@ -44,10 +44,12 @@ pub enum Seat {
     /// always asks.
     Away,
     /// A paired desktop the owner sits at, connected to this vault from
-    /// another computer and with its desk attached. In every way the
-    /// assistant cares about it is "here", only reached through that
-    /// desktop's desk. `typist` is there only for a talk-key or wake session.
-    AtDesk { desk: Arc<dyn Desk>, typist: Option<Arc<dyn Typist>> },
+    /// another computer. In every way the assistant cares about it is "here",
+    /// only reached through that desktop's desk -- `desk` is `None` while its
+    /// `/v1/desk` socket is not attached, and then nothing of the desktop is
+    /// offered but what the voice socket itself carries. `typist` is there
+    /// only for a talk-key or wake session, and comes from that voice socket.
+    AtDesk { desk: Option<Arc<dyn Desk>>, typist: Option<Arc<dyn Typist>> },
 }
 
 impl Seat {
@@ -106,17 +108,18 @@ impl VoiceAssistant for ServiceAssistant {
         // What they asked for is theirs to have done -- unless it may be an
         // echo, or they are on a call through a chat or talking from another
         // device, where a destructive call always asks.
-        let voice_approves = heard_clear && here && !matches!(self.seat, Seat::AtDesk { .. });
+        let voice_approves = heard_clear && here;
         // A session opened here -- the window's voice mode, the talk key, the
         // wake word -- is somebody at this computer, and one at a paired
         // desktop is somebody at that desk; a call through a chat, or a phone
         // paired with it, is somebody somewhere else. A desk seat is held to
-        // the phone's rule on approval, not this computer's: what was heard
-        // is not taken as the go-ahead, because the check on a remote
-        // microphone is the desktop's own word.
+        // this computer's rule on approval, as a desktop that held its own
+        // vault would be: a clearly heard request from the person at their
+        // own desk is its own go-ahead, and the owner-voice check the desktop
+        // asked for has already kept other voices out.
         let desk = match &self.seat {
             Seat::Here => here.then(|| service.desk()).flatten(),
-            Seat::AtDesk { desk, .. } => Some(desk.clone()),
+            Seat::AtDesk { desk, .. } => desk.clone(),
             Seat::Away => None,
         };
         let first_wake_turn = woken
@@ -352,14 +355,13 @@ impl Service {
     /// computer's own talk key would. Any other device is away, as
     /// [`Service::voice_open_remote`] always is.
     ///
-    /// A desk seat is as conservative as the phone's about changes: a voice
-    /// does not approve what it asks to change (`voice_approves` stays
-    /// false), so a destructive call stops and asks, on that desktop through
-    /// its desk. That is a deliberate choice and may be relaxed later.
-    /// What is heard is checked against the owner's voice with
-    /// `open.voice_check`, and `open.woken` is honoured. A desk that is not
-    /// attached yet (its `/v1/desk` socket not up) leaves the session away;
-    /// the next one picks the desk up.
+    /// A desk seat is as this computer's own about changes: what is heard
+    /// clearly from the person at their desk is its own go-ahead. What is
+    /// heard is checked against the owner's voice with `open.voice_check`,
+    /// and `open.woken` is honoured. A desk that is not attached yet (its
+    /// `/v1/desk` socket not up) does not take those away: the seat is that
+    /// desktop's all the same, with no desk to ask on and the typist the voice
+    /// socket carries.
     pub async fn voice_open_remote_with(
         self: &Arc<Self>,
         conversation: ConversationId,
@@ -372,9 +374,10 @@ impl Service {
         // the desktop lent is what reads it (`Typist::focused_app`), so it is
         // not used here.
         let desk = if ctx.is_present() { self.desk_for(&ctx.caller) } else { None };
-        let Some(desk) = desk else {
+        let desktop = matches!(ctx.caller, crate::ctx::Caller::Desktop(_));
+        if desk.is_none() && !(ctx.is_present() && desktop) {
             return self.open_voice(conversation, None, None, false, Seat::Away, None).await;
-        };
+        }
         // Only a talk-key or wake session types into the desktop.
         let typist =
             if open.typing { typist.or_else(|| self.typist_for(&ctx.caller)) } else { None };

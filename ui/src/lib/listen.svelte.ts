@@ -7,7 +7,7 @@
 //
 // See `docs/plans/listen.md`.
 
-import { api, hasShell, isMock, listenStart } from './api'
+import { api, hasShell, isMock, listenStart, mobileShell } from './api'
 import { app, errorMessage, isLocked, quietly } from './state.svelte'
 import type { ListenEvent, ListenSource, ListenState } from './types'
 
@@ -80,7 +80,7 @@ class Listening {
 
   /** This window can play aloud: the desktop app, on a vault of its own or on a server. */
   get available(): boolean {
-    return isMock || hasShell
+    return isMock || (hasShell && !mobileShell)
   }
 
   /**

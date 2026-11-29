@@ -70,8 +70,10 @@ pub(super) fn handle(state: &State, id: u64, req: Req, payload: &[u8]) -> Answer
             let Some(window) = wire::bytes_to_f32s(payload) else {
                 return err(codes::INVALID, "the audio was not whole samples");
             };
-            // Silero takes one size and stops the process on any other.
-            if !state.fake && window.len() != WINDOW {
+            // Silero takes one size and stops the process on any other. The
+            // test worker's stand-in is held to it too, so a caller sending
+            // the wrong size fails in tests rather than in a real worker.
+            if window.len() != WINDOW {
                 return err(codes::INVALID, "a window of audio is exactly 512 samples");
             }
             let mut vad = vad.lock().unwrap_or_else(|e| e.into_inner());

@@ -48,6 +48,9 @@ interface Hello {
   mediaToken: string | null
   status: VaultStatus | null
   allowUnlock: boolean
+  /** A server holding several people: nobody is described until somebody
+   *  signs in, and signing in says who. Absent from a personal server. */
+  multiUser?: boolean
 }
 
 let protocol = 0
@@ -55,6 +58,16 @@ let mediaToken: string | null = null
 /** The vault's name, from the last hello, for a status this page makes up
  *  itself once it is signed out. */
 let vaultName = 'Jatayu'
+/** Whether the server holds several people, from the last hello: the lock
+ *  screen then asks for a name as well as a password. */
+let multiUser = false
+let signedInAs: string | null = null
+
+/** Whether this browser's server holds several people, so that signing in
+ *  takes a name. Known once the page has asked `bootstrap`. */
+export function webMultiUser(): boolean {
+  return multiUser
+}
 
 // ── Addresses ────────────────────────────────────────────────────────────
 
@@ -132,18 +145,23 @@ async function hello(): Promise<Hello> {
   protocol = answer.protocol
   mediaToken = answer.mediaToken
   vaultName = answer.name
+  multiUser = answer.multiUser === true
   if (answer.signedIn) startEvents()
   return answer
 }
 
 /** The password: unlock the vault, or prove the person to an open one. */
-async function login(password: string): Promise<VaultStatus> {
+async function login(password: string, user?: string): Promise<VaultStatus> {
+  // On a server of several people the name says whose vault; the server
+  // refuses a login without one. A personal server never reads it.
+  const who = (user ?? signedInAs ?? '').trim()
   const answer = await post<{ mediaToken: string; status: VaultStatus }>(
     '/web/login',
-    JSON.stringify({ password }),
+    JSON.stringify(multiUser && who ? { user: who, password } : { password }),
     { 'Content-Type': 'application/json', 'X-Jatayu-Web': '1' },
   )
   mediaToken = answer.mediaToken
+  if (multiUser && who) signedInAs = who
   startEvents()
   return answer.status
 }
@@ -167,6 +185,7 @@ export async function signOut(): Promise<void> {
 
 function signedOut() {
   mediaToken = null
+  signedInAs = null
   stopEvents()
 }
 
@@ -215,11 +234,16 @@ const SHELL: Record<string, (args: Record<string, unknown>) => unknown> = {
 export async function webInvoke<T>(cmd: string, args?: Args, requestId?: string): Promise<T> {
   if (cmd === 'bootstrap') {
     const answer = await hello()
+    // On a server of several people a browser that is not signed in is
+    // told no status at all, yet there is a vault to open: the page shows the
+    // lock screen, which asks who.
     const status = answer.signedIn
       ? answer.status
-      : answer.status && lockedStatus(answer.name, answer.status)
+      : answer.multiUser
+        ? lockedStatus(answer.name, null)
+        : answer.status && lockedStatus(answer.name, answer.status)
     const boot: Bootstrap = {
-      vaultExists: answer.status !== null,
+      vaultExists: answer.status !== null || answer.multiUser === true,
       defaultPath: '',
       backends: [],
       status,
@@ -285,7 +309,10 @@ async function serviceCall<T>(
   // The password goes to the login, which opens a session as well as the
   // vault. `verify_password` is the same thing for a vault that never
   // closed -- the screen of this page was all that locked.
-  if (cmd === 'unlock') return (await login(text(args.password))) as T
+  if (cmd === 'unlock') {
+    const user = typeof args.user === 'string' ? args.user : undefined
+    return (await login(text(args.password), user)) as T
+  }
   if (cmd === 'verify_password') {
     await login(text(args.password))
     return undefined as T

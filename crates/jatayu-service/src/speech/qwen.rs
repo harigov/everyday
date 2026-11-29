@@ -401,6 +401,7 @@ mod run {
             tokens_a_second: Option<usize>,
         ) -> CommandResult<String> {
             let mut copy = self.copy.lock().unwrap_or_else(|e| e.into_inner());
+            crate::infer::worker::engine_entered();
             let mut said = Vec::new();
             for window in windows(samples, SAMPLE_RATE as usize) {
                 let exactly = tokens_a_second.map(|n| n * window.len() / SAMPLE_RATE as usize);

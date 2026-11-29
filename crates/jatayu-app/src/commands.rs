@@ -31,7 +31,6 @@ use jatayu_core::{Journal, VaultConfig};
 use jatayu_service::Ctx;
 use jatayu_service::agent::AgentEvent;
 use jatayu_service::error::{CommandError, CommandResult};
-#[cfg(desktop)]
 use jatayu_service::service::blocking;
 use serde::Serialize;
 use serde_json::Value;
@@ -683,28 +682,15 @@ pub async fn connect_remote(
     attach(&app, &state, client).await
 }
 
-/// A link to a server, read for signing in or joining: no pairing code in it.
+/// A link to a server, read for signing in or joining: a pairing link or an
+/// invitation link, with or without a code in it.
 ///
-/// [`jatayu_server::pairing::parse`] insists on a code, which a server holding
-/// several people's vaults has no use for in the link it gives out to sign in
-/// by (the invitation code is typed beside it, and a sign-in has none). A
-/// link that has one is read as it is -- a person's invitation link may carry
-/// its code -- and one that has none is read with a stand-in that is dropped
-/// again, so the code is whatever the link said and nothing else.
+/// [`jatayu_server::pairing::parse`] insists on a code, which a sign-in has
+/// none of; the invitation link a person is handed carries its code and the
+/// name they were invited as, and both are read so neither is typed twice.
 fn read_server_link(link: &str) -> CommandResult<jatayu_server::pairing::Invite> {
-    let invalid = |message: String| CommandError::new("invalid", message);
-    let trimmed = link.trim();
-    let has_code = trimmed
-        .split_once('?')
-        .is_some_and(|(_, query)| query.split('&').any(|pair| pair.starts_with("code=")));
-    if has_code {
-        return jatayu_server::pairing::parse(trimmed).map_err(invalid);
-    }
-    let separator = if trimmed.contains('?') { "&" } else { "?" };
-    let mut invite =
-        jatayu_server::pairing::parse(&format!("{trimmed}{separator}code=-")).map_err(invalid)?;
-    invite.code.clear();
-    Ok(invite)
+    jatayu_server::pairing::parse_server_link(link)
+        .map_err(|message| CommandError::new("invalid", message))
 }
 
 /// This computer's name for the server's device list, without blocking the
@@ -731,7 +717,8 @@ pub async fn connect_remote_login(
     desktop: Option<bool>,
 ) -> CommandResult<Connected> {
     let invite = read_server_link(&link)?;
-    let user = user.trim();
+    // An invitation link names who it is for; a sign-in typed over it wins.
+    let user = Some(user.trim()).filter(|u| !u.is_empty()).unwrap_or(&invite.user);
     if user.is_empty() || password.is_empty() {
         return Err(CommandError::new("invalid", "enter your name and your password"));
     }
@@ -775,7 +762,8 @@ pub async fn enroll_remote(
     desktop: Option<bool>,
 ) -> CommandResult<EnrolledRemote> {
     let invite = read_server_link(&link)?;
-    let code = code.trim();
+    // The code in an invitation link is used when none is typed.
+    let code = Some(code.trim()).filter(|c| !c.is_empty()).unwrap_or(&invite.code);
     if code.is_empty() || password.is_empty() {
         return Err(CommandError::new(
             "invalid",
@@ -1090,7 +1078,37 @@ pub async fn admin_call(
     let remote = this_admin_remote(&state)?;
     crate::guard::confirm_admin(&app, &op, &remote).await?;
     let client = remote.admin().await?;
-    client.send(&op).await
+    let mut answer = client.send(&op).await?;
+    if let AdminOp::Invite { host, .. } | AdminOp::Reinvite { host, .. } = &op {
+        word_invitation(&mut answer, host.as_deref(), remote.client.connection());
+    }
+    Ok(answer)
+}
+
+/// Put the link and its QR code in an invitation's answer, from the address
+/// the one inviting said people reach the server by, or else the one this
+/// computer reached it by.
+///
+/// The server cannot do it: it does not know its own public address, and what
+/// it guesses (its listen address, an interface) is often a name nobody else
+/// can reach. The certificate to pin is the one this connection pinned. An
+/// answer with no code to put in a link is left as the server sent it.
+#[cfg(desktop)]
+fn word_invitation(answer: &mut Value, host: Option<&str>, connection: &Connection) {
+    let text = |key: &str| answer.get(key).and_then(Value::as_str).map(str::to_string);
+    let (Some(code), Some(handle)) = (text("code"), text("handle")) else { return };
+    let host = host.map(str::trim).filter(|h| !h.is_empty()).unwrap_or(&connection.host);
+    let invitation = jatayu_server::pairing::enroll_invitation(
+        host,
+        &connection.fingerprint,
+        &code,
+        &handle,
+        &connection.name,
+    );
+    if let Some(object) = answer.as_object_mut() {
+        object.insert("link".into(), Value::String(invitation.url));
+        object.insert("qrSvg".into(), Value::String(invitation.qr_svg));
+    }
 }
 
 /// Reconnect to a server this copy already paired with.
@@ -1875,5 +1893,41 @@ mod tests {
         for no in [None, Some(OsStr::new("")), Some(OsStr::new("0")), Some(OsStr::new("true"))] {
             assert!(!forced(no), "{no:?}");
         }
+    }
+
+    fn connection() -> Connection {
+        Connection {
+            id: "c1".into(),
+            name: "Home server".into(),
+            host: "100.64.0.9:7397".into(),
+            fingerprint: "ab12".into(),
+            cert_pem: String::new(),
+            paired: jiff::Timestamp::UNIX_EPOCH,
+            user: "admin".into(),
+        }
+    }
+
+    /// The link is the shell's: from the address typed, or the one this
+    /// computer connected by, and it reads back as the invitation it is.
+    #[test]
+    fn an_invitation_is_worded_from_the_address_it_is_reached_by() {
+        let answer = || serde_json::json!({ "handle": "asha", "code": "CODE 1", "link": "x" });
+        let mut said = answer();
+        word_invitation(&mut said, None, &connection());
+        let invite =
+            jatayu_server::pairing::parse_server_link(said["link"].as_str().unwrap()).unwrap();
+        assert_eq!(invite.host, "100.64.0.9:7397");
+        assert_eq!(invite.fingerprint, "ab12");
+        assert_eq!((invite.code.as_str(), invite.user.as_str()), ("CODE 1", "asha"));
+        assert!(said["qrSvg"].as_str().unwrap().starts_with("<svg"));
+
+        let mut typed = answer();
+        word_invitation(&mut typed, Some(" box.tail.ts.net:7397 "), &connection());
+        assert!(typed["link"].as_str().unwrap().contains("host=box.tail.ts.net:7397&"));
+
+        // Nothing to put in a link: the answer is left as the server sent it.
+        let mut bare = serde_json::json!({ "handle": "asha", "link": "x" });
+        word_invitation(&mut bare, None, &connection());
+        assert_eq!(bare, serde_json::json!({ "handle": "asha", "link": "x" }));
     }
 }

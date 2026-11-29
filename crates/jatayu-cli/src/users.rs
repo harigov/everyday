@@ -923,7 +923,13 @@ fn adopt_vault(
         ));
     }
     let display = name.map(str::to_string).unwrap_or_else(|| vault.name());
-    let vault_id = vault.vault_id();
+    // A vault made before identities existed has none; the directory and the
+    // header must agree on one, so it is minted into the header now (no
+    // password needed, written atomically) and recorded from there.
+    let vault_id = match vault.vault_id() {
+        Some(id) => id,
+        None => vault.ensure_vault_id()?,
+    };
     drop(vault);
 
     let handle = handle
@@ -940,7 +946,7 @@ fn adopt_vault(
     }
 
     let directory = UserDirectory::open(&layout.users_file())?;
-    let record = directory.adopt(&handle, &display, vault_id, true)?;
+    let record = directory.adopt(&handle, &display, Some(vault_id), true)?;
     let target = layout.user(&record.id);
     let linked = (|| -> Result<()> {
         jatayu_core::fsutil::create_private_dir(&target.root)?;

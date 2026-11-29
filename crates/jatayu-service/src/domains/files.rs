@@ -73,6 +73,10 @@ pub struct FilesStatus {
     /// may pick files by path (`import_files`) and open them in another
     /// program. A paired device or a browser uploads instead.
     pub local: bool,
+    /// Whether this server seals every file and never keeps one plain in a
+    /// folder (a server holding several people's vaults): the "keep in
+    /// folder" choice does not exist there, and the interface hides it.
+    pub seals_everything: bool,
 }
 
 /// One file with everything said about it. Mirrors the TS `FileDetail`.
@@ -318,6 +322,7 @@ fn status_of(vault: &Vault, local: bool) -> jatayu_core::Result<FilesStatus> {
             last_report: None,
             legacy: LegacySummary::default(),
             local,
+            seals_everything: jatayu_core::host::is_multi_user(),
         });
     }
     let last = files::task::last_scan(vault);
@@ -331,6 +336,7 @@ fn status_of(vault: &Vault, local: bool) -> jatayu_core::Result<FilesStatus> {
         last_report: last.map(|(_, report)| report),
         legacy: legacy_summary(vault)?,
         local,
+        seals_everything: jatayu_core::host::is_multi_user(),
     })
 }
 

@@ -229,7 +229,8 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
             .route(path::SCREENTIME_HELLO, get(crate::screentime::shared_hello))
             .route(path::SCREENTIME_HEARTBEATS, post(crate::screentime::shared_heartbeats));
         // Only a server holding several people has a way in by name, a way
-        // to join, and a callback for the providers that send somebody back:
+        // to join, and (below, for every transport) a callback for the providers
+        // that send somebody back:
         // on a personal one none of them is a route at all, so it answers
         // what it always did. Their bodies are held to the same limit as a
         // pairing's, for the same reason.
@@ -242,9 +243,16 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
                 .route(
                     path::ENROLL,
                     post(enroll).layer(DefaultBodyLimit::max(UNAUTHENTICATED_BODY_BYTES)),
-                )
-                .route(path::OAUTH_CALLBACK, get(oauth_callback));
+                );
         }
+    }
+    // The provider sends the person's browser back to wherever the redirect
+    // was set -- web access's address on a server that has it -- so the
+    // callback is a route there too. It needs no session: `state` is the only
+    // thing that authenticates it, and the gatekeeper passes a request with no
+    // cookie through unmarked.
+    if server.host.is_multi() {
+        router = router.route(path::OAUTH_CALLBACK, get(oauth_callback));
     }
     let router = router
         // The phone's Health Auto Export pushes, on every transport -- web

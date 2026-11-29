@@ -89,24 +89,43 @@ impl Vault {
     /// Files marked hidden are listed: this is the folder as it is, and a
     /// file that is in it should not be missing from it. When the folder is
     /// not available the listing says so in `state` and is empty.
+    ///
+    /// On a server every file is sealed and its folder is kept only inside
+    /// its record, so the disk has nothing to say: the subfolders are
+    /// derived from the folders of the sealed files, and the files of this
+    /// one are found by the catalog opening them.
     pub fn list_folder(&self, dir: &str) -> Result<FolderListing> {
         let dir = disk::validate_rel(dir)?;
         let state = self.folder_state()?;
-        if !state.is_available() {
+        let served = crate::host::is_multi_user();
+        if !state.is_available() && !served {
             return Ok(FolderListing { dir, state, folders: Vec::new(), files: Vec::new() });
         }
-        let folder = self.available_folder()?;
-        let folders = folder
-            .list_dir(&dir)?
-            .into_iter()
-            .filter(|item| item.is_dir)
-            .map(|item| FolderInfo {
-                name: item.name,
-                path: item.path,
-                items: item.items,
-                modified_at: Timestamp::from_microsecond(item.modified_us).ok(),
-            })
-            .collect();
+        let mut folders: Vec<FolderInfo> = if state.is_available() {
+            self.available_folder()?
+                .list_dir(&dir)?
+                .into_iter()
+                .filter(|item| item.is_dir)
+                .map(|item| FolderInfo {
+                    name: item.name,
+                    path: item.path,
+                    items: item.items,
+                    modified_at: Timestamp::from_microsecond(item.modified_us).ok(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if served {
+            let below = FileFilter {
+                under: Some(dir.clone()),
+                status: StatusFilter::Live,
+                include_hidden: true,
+                ..Default::default()
+            };
+            let sealed = self.with_files(|s| s.query_files(&below))?;
+            add_sealed_folders(&mut folders, &dir, &sealed);
+        }
         let filter = FileFilter {
             dir: Some(dir.clone()),
             status: StatusFilter::Live,
@@ -432,5 +451,84 @@ impl Vault {
             Some(blob) => self.read(|u| u.store.get_blob(blob)).map(Some),
             None => Ok(None),
         }
+    }
+}
+
+/// Fold the folders the sealed `files` sit in (a server's, kept only inside
+/// their records) into `folders`, the subfolders of `dir`: each file counts
+/// once toward the first folder below `dir` on its way, and a folder the
+/// disk also has keeps its own entry with the count added.
+fn add_sealed_folders(folders: &mut Vec<FolderInfo>, dir: &str, files: &[FileEntry]) {
+    for file in files {
+        if !file.is_sealed() {
+            continue;
+        }
+        let Some(folder) = &file.folder else { continue };
+        let rest = if dir.is_empty() {
+            folder.as_str()
+        } else {
+            match folder.strip_prefix(dir).and_then(|r| r.strip_prefix('/')) {
+                Some(rest) => rest,
+                None => continue,
+            }
+        };
+        let name = rest.split('/').next().unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let at = file.modified_at;
+        match folders.iter_mut().find(|f| f.name == name) {
+            Some(found) => {
+                found.items += 1;
+                found.modified_at = found.modified_at.max(Some(at));
+            }
+            None => folders.push(FolderInfo {
+                name: name.to_string(),
+                path: disk::join(dir, name),
+                items: 1,
+                modified_at: Some(at),
+            }),
+        }
+    }
+    folders.sort_by_key(|folder| folder.name.to_lowercase());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::FileOrigin;
+    use crate::vault::files::helpers::new_entry;
+
+    fn sealed_in(folder: &str, name: &str) -> FileEntry {
+        let mut f = new_entry(
+            FileId::new(),
+            FileOrigin::Files,
+            name,
+            "text/plain".into(),
+            Timestamp::now(),
+        );
+        f.storage = FileStorage::Sealed { blob: crate::id::BlobId::of(name.as_bytes()) };
+        f.folder = Some(folder.to_string());
+        f
+    }
+
+    #[test]
+    fn sealed_folders_become_subfolders_of_the_one_asked_for() {
+        let files = [
+            sealed_in("A/B", "x"),
+            sealed_in("A/B/C", "y"),
+            sealed_in("A", "z"),
+            sealed_in("Q", "w"),
+        ];
+        let mut top = Vec::new();
+        add_sealed_folders(&mut top, "", &files);
+        let names: Vec<_> = top.iter().map(|f| (f.name.as_str(), f.items)).collect();
+        assert_eq!(names, [("A", 3), ("Q", 1)]);
+
+        let mut under_a = Vec::new();
+        add_sealed_folders(&mut under_a, "A", &files);
+        assert_eq!(under_a.len(), 1);
+        assert_eq!((under_a[0].name.as_str(), under_a[0].path.as_str()), ("B", "A/B"));
+        assert_eq!(under_a[0].items, 2);
     }
 }

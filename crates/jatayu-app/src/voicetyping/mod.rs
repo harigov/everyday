@@ -960,8 +960,17 @@ async fn run(
         // Said only now that `hear` has let go of the microphone: the card
         // lingers on a failure, and the slot held that long refused the next
         // press ("already dictating"), voice mode and a recording.
-        Err(why) => {
+        Err(Failure { why, heard: None }) => {
             fail(&app, seq, &why, None, FAILURE_LINGER).await;
+            return;
+        }
+        // Not typed: it may stop mid-sentence. Held to copy, as a write-up
+        // that failed is.
+        Err(Failure { why, heard: Some(heard) }) => {
+            let heard = heard.trim().to_string();
+            if hold(&app, seq, heard.clone(), None) {
+                fail(&app, seq, &why, Some(heard), COPY_LINGER).await;
+            }
             return;
         }
     };
@@ -1046,7 +1055,7 @@ async fn hear(
     mut messages: UnboundedReceiver<Msg>,
     pause: Option<Duration>,
     mut hands_free: bool,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Failure> {
     if !emit(app, seq, Phase::Starting, None, None) {
         return Ok(None);
     }
@@ -1058,7 +1067,7 @@ async fn hear(
     // mode, a recording, listening or a dictation here and this refuse each
     // other both ways. Given back when this is over, however it ends -- a
     // cancel drops this future, and the claim with it.
-    crate::dictation::claim_for(&state, pill::LABEL).map_err(|e| e.message)?;
+    crate::dictation::claim_for(&state, pill::LABEL).map_err(|e| Failure::from(e.message))?;
     let _claim = Claim(app.clone());
     // The microphone would hear the speakers.
     crate::listen::stop_listening(&state);
@@ -1102,7 +1111,7 @@ async fn hear(
     let cleanup = crate::microphone::cleanup(&state.session().as_session()).await;
     let mut engine = match AudioEngine::start(options, cleanup, sink).await {
         Ok(engine) => Some(engine),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(e.to_string().into()),
     };
     if !emit(app, seq, Phase::Listening, None, None) {
         return Ok(None);
@@ -1147,7 +1156,7 @@ async fn hear(
             }
             Err(_) => {
                 tracing::warn!("the last of a voice typing was not worked out in time");
-                return Err("The speech model did not finish in time.".to_string());
+                return Err("The speech model did not finish in time.".to_string().into());
             }
         };
         match message {
@@ -1189,8 +1198,8 @@ async fn hear(
                     let _ = input.send(DictationInput::EndAfterPause(pause));
                 }
             }
-            Msg::Opened(Err(e)) => return Err(e.message),
-            Msg::Trouble(message) => return Err(message),
+            Msg::Opened(Err(e)) => return Err(e.message.into()),
+            Msg::Trouble(message) => return Err(message.into()),
             Msg::Session(DictationEvent::Trouble { message }) => {
                 tracing::warn!(error = %message, "a piece of a voice typing was not transcribed");
             }
@@ -1225,7 +1234,24 @@ async fn hear(
         | DictationEnd::Silence
         | DictationEnd::TimeLimit => Ok(Some(text)),
         DictationEnd::Cancelled => Ok(None),
-        DictationEnd::Failed => Err(error.unwrap_or_else(|| "The speech model failed.".into())),
+        // A connection to the server that dropped part way still hands over
+        // what it had heard: worth keeping, and saying it again is not.
+        DictationEnd::Failed => Err(Failure {
+            why: error.unwrap_or_else(|| "The speech model failed.".into()),
+            heard: Some(text).filter(|text| !text.trim().is_empty()),
+        }),
+    }
+}
+
+/// Why [`hear`] failed, and what it had heard by then, if anything.
+struct Failure {
+    why: String,
+    heard: Option<String>,
+}
+
+impl From<String> for Failure {
+    fn from(why: String) -> Self {
+        Self { why, heard: None }
     }
 }
 

@@ -57,6 +57,7 @@ use std::str::FromStr;
 
 use jatayu_core::crypto::SecretKey;
 use jatayu_core::error::{Error, Result};
+use jatayu_core::files::disk;
 use jatayu_core::files::{
     Album, FileEntry, FileFilter, FileKind, FileOrigin, FileSort, FileStorage, FilesSettings,
     FilesUsage, IndexRow, KindUsage, MirrorRow, RefKind, RefOwner, StatusFilter, StorageKind,
@@ -241,6 +242,21 @@ fn under_prefix(filter: &FileFilter) -> Option<&str> {
     filter.under.as_deref().map(|u| u.trim_matches('/')).filter(|u| !u.is_empty())
 }
 
+/// Whether a listing of one folder has to open the sealed records. On a
+/// server every file is sealed and its folder is only inside its record, so
+/// no token answers "which files are in this folder"; a personal
+/// installation's sealed files have no folder and the token answers for the
+/// plain ones, as before.
+fn dir_needs_opening(filter: &FileFilter) -> bool {
+    filter.dir.is_some() && jatayu_core::host::is_multi_user()
+}
+
+/// Whether a listing is narrowed after the records are opened: everything
+/// under a folder, or one folder's sealed files on a server.
+fn needs_opening(filter: &FileFilter) -> bool {
+    under_prefix(filter).is_some() || dir_needs_opening(filter)
+}
+
 /// Whether `path` is in `folder` or anywhere under it.
 fn is_under(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
@@ -418,8 +434,15 @@ fn filter_clause(filter: &FileFilter, tokens: &Tokens) -> Result<Option<(String,
         }
         w = w.in_list("id", ids.iter().map(|id| id.to_string()));
     }
+    // On a server a sealed file with a folder has an `idx` and no `dir_key`:
+    // it is let through here and its folder is checked after it is opened.
+    let mut loose_dir = None;
     if let Some(dir) = &filter.dir {
-        w = w.eq("dir_key", tokens.dir(dir));
+        if dir_needs_opening(filter) {
+            loose_dir = Some(tokens.dir(dir));
+        } else {
+            w = w.eq("dir_key", tokens.dir(dir));
+        }
     }
     if let Some(origin) = filter.origin {
         w = w.eq("origin", origin.as_str());
@@ -441,10 +464,16 @@ fn filter_clause(filter: &FileFilter, tokens: &Tokens) -> Result<Option<(String,
     }
     let (mut sql, mut args) = w.finish();
 
+    if let Some(token) = loose_dir {
+        args.push(Value::Text(token));
+        let n = args.len();
+        sql.push_str(&format!(" AND (dir_key = ?{n} OR (dir_key IS NULL AND idx IS NOT NULL))"));
+    }
     if filter.under.is_some() {
-        // Every plain file; which of them are under a folder other than the
-        // top is decided after opening their paths.
-        sql.push_str(" AND path_key IS NOT NULL");
+        // Every plain file, and every sealed one a server gave a folder
+        // (they alone have an `idx`); which of them are under a folder other
+        // than the top is decided after opening their paths.
+        sql.push_str(" AND (path_key IS NOT NULL OR idx IS NOT NULL)");
     }
     if let Some(top) = filter.stack {
         args.push(Value::Text(top.to_string()));
@@ -616,7 +645,7 @@ impl FilesStore for SqlStore {
         let order = order_by(filter.sort, filter.descending);
         let mut sql = format!("SELECT id, data FROM files WHERE {clause}");
         let under = under_prefix(filter);
-        if under.is_none() && filter.sort != FileSort::Name {
+        if !needs_opening(filter) && filter.sort != FileSort::Name {
             self.page(&mut sql, &order, filter.limit, filter.offset);
             let rows = self.read().records(&sql, &args)?;
             return self.collect(rows, file_aad);
@@ -627,7 +656,11 @@ impl FilesStore for SqlStore {
         let rows = self.read().records(&sql, &args)?;
         let mut files: Vec<FileEntry> = self.collect(rows, file_aad)?;
         if let Some(folder) = under {
-            files.retain(|f| f.path().is_some_and(|p| is_under(p, folder)));
+            files.retain(|f| f.mirror_path().is_some_and(|p| is_under(&p, folder)));
+        }
+        if let (Some(dir), true) = (&filter.dir, dir_needs_opening(filter)) {
+            let dir = dir.trim_matches('/');
+            files.retain(|f| f.mirror_path().is_some_and(|p| disk::split(&p).0 == dir));
         }
         if filter.sort == FileSort::Name {
             sort_by_name(&mut files, filter.descending);
@@ -637,7 +670,7 @@ impl FilesStore for SqlStore {
     }
 
     fn count_files(&self, filter: &FileFilter) -> Result<u64> {
-        if under_prefix(filter).is_some() {
+        if needs_opening(filter) {
             let all = FileFilter { limit: None, offset: 0, ..filter.clone() };
             return Ok(self.query_files(&all)?.len() as u64);
         }

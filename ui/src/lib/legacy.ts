@@ -48,6 +48,9 @@ const CURRENT = 'jatayu'
 /** How a pairing link copied from a Jatayu computer begins. */
 const PAIRING_LINK = `${CURRENT}://pair?`
 
+/** How an invitation copied from the administrator of a shared server begins. */
+const ENROLL_LINK = `${CURRENT}://enroll?`
+
 /**
  * Whether `link` looks like a pairing link, in this build's spelling or any
  * former one. Only a first check, for enabling a button: the shell reads the
@@ -58,7 +61,36 @@ const PAIRING_LINK = `${CURRENT}://pair?`
  */
 export function isPairingLink(link: string): boolean {
   const text = link.trim().replace(/^</, '')
-  return [PAIRING_LINK, ...FORMERS.map((f) => f.pairingLink)].some((p) => text.startsWith(p))
+  return [PAIRING_LINK, ENROLL_LINK, ...FORMERS.map((f) => f.pairingLink)].some((p) =>
+    text.startsWith(p),
+  )
+}
+
+/** What an invitation link carries for the join form. */
+export interface EnrollLink {
+  /** The one-time invitation code; empty when the link has none. */
+  code: string
+  /** The name the person was invited as. */
+  user: string
+  /** What the server is called. */
+  name: string
+}
+
+/**
+ * Read an invitation link (`jatayu://enroll?host=..&fp=..&code=..&user=..&name=..`)
+ * for the fields the join form asks for, so the person need not retype them.
+ * Null for anything that is not one. The shell reads the same link properly
+ * (host, certificate) when Join is pressed; this only fills the form.
+ */
+export function parseEnrollLink(link: string): EnrollLink | null {
+  const text = link.trim().replace(/^</, '').replace(/>$/, '')
+  if (!text.startsWith(ENROLL_LINK)) return null
+  const query = new URLSearchParams(text.slice(ENROLL_LINK.length))
+  return {
+    code: query.get('code') ?? '',
+    user: query.get('user') ?? '',
+    name: query.get('name') ?? '',
+  }
 }
 
 /**

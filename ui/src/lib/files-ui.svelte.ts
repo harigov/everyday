@@ -419,7 +419,7 @@ export function fileMenu(file: FileEntry, hooks: MenuHooks = {}): MenuItem[] {
       run: () => importIntoHealth(file),
     },
     SEP,
-    {
+    !files.sealsEverything && {
       label: allSealed ? 'Store as a plain file' : 'Encrypt',
       icon: 'lock',
       run: async () => {

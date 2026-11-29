@@ -303,6 +303,9 @@ fn check_servers(account: &Account, stored: Option<&Account>) -> jatayu_core::Re
                 "the {what} server needs a host name and a port"
             )));
         }
+        // On a shared server a mail host on its own network is refused.
+        crate::http::refuse_private_host(host)
+            .map_err(|e| jatayu_core::Error::Invalid(e.message))?;
     }
     Ok(())
 }

@@ -7554,6 +7554,10 @@ export interface FilesStatus {
   /** This caller is the shell on the vault's own machine: it may pick files
    *  by path and open them in another program. */
   local: boolean
+  /** The server seals every file and never keeps one plain in a folder (a
+   *  server holding several people's vaults): there is no "keep in folder"
+   *  choice to offer. Absent from an older server. */
+  sealsEverything?: boolean
 }
 
 /** `get_file`. */

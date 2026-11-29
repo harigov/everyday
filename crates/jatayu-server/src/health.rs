@@ -92,7 +92,7 @@ async fn accept(
     headers: &HeaderMap,
     body: Body,
 ) -> CommandResult<Value> {
-    let (ctx, rt) = authenticate(&server.host, headers)?;
+    let (ctx, rt) = authenticate(&server.host, headers).await?;
     let source: HealthSourceId = source.trim().parse().map_err(|_| {
         CommandError::new(
             codes::INVALID,
@@ -130,7 +130,7 @@ async fn accept(
 /// their runtime. `401` without a token the registry knows, `403` with one
 /// that may not -- see the module doc for why a token minted for an MCP client
 /// has to name the scope.
-fn authenticate(host: &Host, headers: &HeaderMap) -> CommandResult<(Ctx, Arc<UserRuntime>)> {
+async fn authenticate(host: &Host, headers: &HeaderMap) -> CommandResult<(Ctx, Arc<UserRuntime>)> {
     let token = bearer(headers, Leniency::AnyCase)
         .ok_or_else(|| CommandError::new("unauthorized", "this request carried no token"))?;
     authenticate_scoped(
@@ -139,6 +139,7 @@ fn authenticate(host: &Host, headers: &HeaderMap) -> CommandResult<(Ctx, Arc<Use
         Scope::HealthIngest,
         "this token may not push health data; set the phone up again in Settings → Health",
     )
+    .await
 }
 
 /// `Registry::authenticate_for` for a [`Host`]: the token's caller if it may
@@ -150,8 +151,9 @@ fn authenticate(host: &Host, headers: &HeaderMap) -> CommandResult<(Ctx, Arc<Use
 /// row names, and it fails closed: a row with no person, an administrator's
 /// token, and a person with no runtime (switched off or removed) are all the
 /// `401` an unknown token is -- and the scope rule is the same one, so a token
-/// minted for an MCP client still has to name `scope` itself.
-pub(crate) fn authenticate_scoped(
+/// minted for an MCP client still has to name `scope` itself. A person whose
+/// runtime is not up yet has it opened here ([`Host::runtime_for`]).
+pub(crate) async fn authenticate_scoped(
     host: &Host,
     token: &str,
     scope: Scope,
@@ -165,7 +167,12 @@ pub(crate) fn authenticate_scoped(
     }
     let known = host.registry().authenticate_user(token)?;
     let user = known.user.filter(|_| !known.admin).ok_or_else(unauthorized)?;
-    let rt = host.resolve(&user).ok_or_else(unauthorized)?;
+    // Opened if nobody has yet: after a restart no person's runtime is up
+    // until something asks, and a valid token must then reach the (locked)
+    // vault and be told so, as on a personal server, not be told it is
+    // unknown -- a collector reads that as a revoked code. A person who is
+    // switched off or removed is still the `401` an unknown token gets.
+    let rt = host.runtime_for(&user).await?;
     let mut ctx = known.ctx;
     ctx.user = Some(user);
     let minted_for_mcp = matches!(

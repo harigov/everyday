@@ -1,10 +1,13 @@
 <script lang="ts">
   import { app } from '../lib/state.svelte'
-  import { isMock } from '../lib/api'
+  import { isMock, webAsksName } from '../lib/api'
   import { VaultError } from '../lib/types'
   import Logo from './Logo.svelte'
 
   let password = $state('')
+  // A browser on a server of several people says whose vault to open.
+  const asksName = webAsksName()
+  let name = $state('')
   // What to say about the last try. A wrong password and a backend that
   // could not be reached are different news and must not read alike.
   let failure = $state<string | null>(null)
@@ -56,11 +59,11 @@
 
   async function submit(e: Event) {
     e.preventDefault()
-    if (!password || busy) return
+    if (!password || busy || (asksName && !name.trim())) return
     busy = true
     failure = null
     try {
-      await app.unlock(password)
+      await app.unlock(password, asksName ? name.trim() : undefined)
       password = ''
     } catch (err) {
       // The raw message is in `app.error`; the screen words it for a person.
@@ -138,21 +141,41 @@
         }}>Back</button
       >
     {:else}
+      {#if asksName}
+        <!-- svelte-ignore a11y_autofocus -->
+        <input
+          class="field pw"
+          type="text"
+          placeholder="Your name"
+          aria-label="Your name"
+          bind:value={name}
+          autofocus
+          autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
+          disabled={busy}
+        />
+      {/if}
       <!-- svelte-ignore a11y_autofocus -->
       <input
         class="field pw"
+        class:gap={asksName}
         type="password"
         placeholder="Password"
         aria-label="Password"
         bind:value={password}
-        autofocus
+        autofocus={!asksName}
         autocomplete="current-password"
         disabled={busy}
       />
 
       {#if failure ?? app.error}<p class="error" role="alert">{failure ?? app.error}</p>{/if}
 
-      <button class="btn btn-primary wide" type="submit" disabled={busy || !password}>
+      <button
+        class="btn btn-primary wide"
+        type="submit"
+        disabled={busy || !password || (asksName && !name.trim())}
+      >
         {#if busy}
           {app.screenOnly ? 'Checking…' : 'Unlocking…'}
         {:else}

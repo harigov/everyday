@@ -197,6 +197,9 @@ fn client_for(credential: Credential, server: &Uri) -> CommandResult<Client> {
              network or your tailnet",
         ));
     }
+    if let Some(host) = server.host() {
+        crate::http::refuse_private_host(host)?;
+    }
     let https = https_connector()?;
     let raw: LegacyClient<Connector, String> =
         LegacyClient::builder(TokioExecutor::new()).build(https);

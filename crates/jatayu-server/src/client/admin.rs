@@ -146,7 +146,12 @@ mod tests {
             r#"{"code":"unauthorized","message":"This token is not an administrator's."}"#,
         )
         .await;
-        let invite = AdminOp::Invite { handle: "asha".into(), display_name: None, days: Some(3) };
+        let invite = AdminOp::Invite {
+            handle: "asha".into(),
+            display_name: None,
+            days: Some(3),
+            host: None,
+        };
         let refused = client(&base).send(&invite).await.unwrap_err();
         assert_eq!(refused.code, "unauthorized");
         let seen = seen.lock().unwrap();

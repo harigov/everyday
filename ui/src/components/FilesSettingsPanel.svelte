@@ -508,27 +508,29 @@
     <section aria-labelledby="fs-new">
       <span class="eyebrow" id="fs-new">New files</span>
 
-      <div class="fact">
-        <span class="fact-label">Keep these encrypted</span>
-        <p class="hint">
-          Files from the apps ticked here are kept encrypted inside the vault, readable only by
-          Jatayu, instead of in the folder. Other programs and sync tools cannot see them. Any file
-          can be switched either way later, from its own details.
-        </p>
-      </div>
-      {#each ORIGINS as o (o.id)}
-        <label class="check-row">
-          <input
-            type="checkbox"
-            checked={settings.encrypted.includes(o.id)}
-            onchange={(e) => setSealed(o.id, e.currentTarget.checked)}
-          />
-          <span>
-            <b>{o.label}</b>
-            <small>{o.words}</small>
-          </span>
-        </label>
-      {/each}
+      {#if !files.sealsEverything}
+        <div class="fact">
+          <span class="fact-label">Keep these encrypted</span>
+          <p class="hint">
+            Files from the apps ticked here are kept encrypted inside the vault, readable only by
+            Jatayu, instead of in the folder. Other programs and sync tools cannot see them. Any
+            file can be switched either way later, from its own details.
+          </p>
+        </div>
+        {#each ORIGINS as o (o.id)}
+          <label class="check-row">
+            <input
+              type="checkbox"
+              checked={settings.encrypted.includes(o.id)}
+              onchange={(e) => setSealed(o.id, e.currentTarget.checked)}
+            />
+            <span>
+              <b>{o.label}</b>
+              <small>{o.words}</small>
+            </span>
+          </label>
+        {/each}
+      {/if}
 
       <label class="row-setting">
         <span>

@@ -402,6 +402,17 @@ fn login_caller(user: &UserId, source: Option<IpAddr>) -> Caller {
     Caller::Device(format!("login:{user}:{}", source_label(source)))
 }
 
+/// A stand-in for the person somebody names who is not there (or is
+/// switched off), to count sign-in attempts against, so a made-up name gets
+/// exactly the allowance and lockout a real one does. Derived from the name:
+/// each made-up name is its own, as each real one is.
+fn stand_in(handle: &str) -> UserId {
+    let hash = blake3::hash(format!("jatayu.v1-login.no-such-user:{handle}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash.as_bytes()[..16]);
+    UserId(uuid::Uuid::from_bytes(bytes))
+}
+
 /// See the module docs.
 pub struct Host {
     pub name: String,
@@ -703,19 +714,29 @@ impl Host {
             ));
         };
         let not_right = || CommandError::new(codes::BAD_PASSWORD, NOT_RIGHT);
+        // Everything that goes wrong for a name reads as `not_right()`, and
+        // counts against the unlock gate whether or not anybody has that name:
+        // a made-up (or switched-off) name is counted as a stand-in person of
+        // its own, so a guesser cannot tell real handles from invented ones by
+        // when the lockout comes, nor by a `busy` that only real people give.
+        let handle = request.user.trim().to_lowercase();
+        let entry = backend.by_handle(&handle).filter(|entry| entry.active);
+        let counted_as = entry.as_ref().map_or_else(|| stand_in(&handle), |e| e.id);
+        let caller = login_caller(&counted_as, source);
+        let gate = self.registry.unlock_gate(&caller).await?;
         // A name nobody has, a person switched off and a password too long
-        // to be anyone's all end here, before any key is derived.
-        let Some(entry) = backend
-            .by_handle(request.user.trim())
-            .filter(|entry| entry.active)
-            .filter(|_| request.password.len() <= MAX_PASSWORD_BYTES)
-        else {
+        // to be anyone's end here, before any key is derived.
+        let Some(entry) = entry.filter(|_| request.password.len() <= MAX_PASSWORD_BYTES) else {
+            gate.record(false);
             return Err(not_right());
         };
-        let rt = self.runtime_for(&entry.id).await?;
-
-        let caller = login_caller(&entry.id, source);
-        let gate = self.registry.unlock_gate(&caller).await?;
+        let rt = match self.runtime_for(&entry.id).await {
+            Ok(rt) => rt,
+            Err(_) => {
+                gate.record(false);
+                return Err(not_right());
+            }
+        };
         // A vault that is open is asked to confirm the password; one that is
         // not is opened by it -- network unlock is the only way in on a
         // shared server, so there is no policy to apply here.
@@ -800,7 +821,12 @@ impl Host {
         let (user, recovery_code) = match joined {
             Ok(joined) => joined,
             Err(e) => {
-                self.joining.failed(&key, Instant::now());
+                // A retry while the first try with the same invitation is
+                // still making the vault is not a guess, and must not count
+                // toward locking the person's own address out.
+                if e.code != codes::BUSY {
+                    self.joining.failed(&key, Instant::now());
+                }
                 return Err(e);
             }
         };

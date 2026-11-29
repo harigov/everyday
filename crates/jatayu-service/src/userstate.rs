@@ -33,7 +33,9 @@ pub(crate) struct UserState {
     pub filing: Arc<crate::filing::FilingState>,
     /// Mail threads whose deadline reading is resting after a model failure.
     pub deadlines_rested: crate::mail::deadlines::Rested,
-    /// Medication-dose notices already raised.
+    /// Medication-dose and quiet-source notices already raised. Not cleared
+    /// when the vault locks: main kept it for the process, and a notice sent
+    /// once a day must not come again after a lock and an unlock.
     pub health_announced: crate::health::reminders::Announced,
     /// The Apple Health import running, and its cancel flag.
     pub health_import: Arc<crate::health::import::ImportSlot>,
@@ -67,6 +69,5 @@ impl UserState {
         self.browser.close_all();
         self.hub.close_all();
         self.backup.cancel();
-        self.health_announced.clear();
     }
 }

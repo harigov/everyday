@@ -330,9 +330,18 @@ pub enum AdminOp {
         display_name: Option<String>,
         #[serde(default)]
         days: Option<u32>,
+        /// The address the one inviting wants the link to name, when it is
+        /// not the one this computer reached the server by. Not sent to the
+        /// server, which does not know its own public address: the shell
+        /// composes the link from it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
     },
     Reinvite {
         handle: String,
+        /// As for [`AdminOp::Invite`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
     },
     Disable {
         handle: String,
@@ -410,7 +419,7 @@ impl AdminOp {
             Self::Whoami => (M::GET, admin_path("/whoami"), None),
             Self::Health => (M::GET, admin_path("/health"), None),
             Self::Users => (M::GET, admin_path("/users"), None),
-            Self::Invite { handle, display_name, days } => {
+            Self::Invite { handle, display_name, days, .. } => {
                 handle_path(handle)?;
                 if days.is_some_and(|d| d == 0 || d > MAX_INVITE_DAYS) {
                     return Err(format!("an invitation lasts 1 to {MAX_INVITE_DAYS} days"));
@@ -424,7 +433,7 @@ impl AdminOp {
                 }
                 (M::POST, admin_path("/users"), Some(body))
             }
-            Self::Reinvite { handle } => {
+            Self::Reinvite { handle, .. } => {
                 (M::POST, admin_path(&format!("/users/{}/invite", handle_path(handle)?)), None)
             }
             Self::Disable { handle } => {
@@ -518,8 +527,9 @@ mod tests {
                 handle: "asha".into(),
                 display_name: Some("Asha".into()),
                 days: Some(3),
+                host: Some("laptop.tail1234.ts.net:7397".into()),
             },
-            AdminOp::Reinvite { handle: "asha".into() },
+            AdminOp::Reinvite { handle: "asha".into(), host: None },
             AdminOp::Disable { handle: "asha".into() },
             AdminOp::Enable { handle: "asha".into() },
             AdminOp::Remove { handle: "asha".into() },
@@ -562,12 +572,17 @@ mod tests {
             (AdminOp::Health, Method::GET, "/v1/admin/health"),
             (AdminOp::Users, Method::GET, "/v1/admin/users"),
             (
-                AdminOp::Invite { handle: "asha".into(), display_name: None, days: None },
+                AdminOp::Invite {
+                    handle: "asha".into(),
+                    display_name: None,
+                    days: None,
+                    host: None,
+                },
                 Method::POST,
                 "/v1/admin/users",
             ),
             (
-                AdminOp::Reinvite { handle: "asha".into() },
+                AdminOp::Reinvite { handle: "asha".into(), host: None },
                 Method::POST,
                 "/v1/admin/users/asha/invite",
             ),
@@ -630,20 +645,28 @@ mod tests {
             handle: "asha".into(),
             display_name: Some("Asha".into()),
             days: Some(3),
+            // The address is the shell's to compose the link with; it never
+            // goes to the server.
+            host: Some("laptop.tail1234.ts.net:7397".into()),
         }
         .route()
         .unwrap();
         assert_eq!(body, Some(json!({ "handle": "asha", "displayName": "Asha", "days": 3 })));
         let (_, _, body) =
-            AdminOp::Invite { handle: "asha".into(), display_name: None, days: None }
+            AdminOp::Invite { handle: "asha".into(), display_name: None, days: None, host: None }
                 .route()
                 .unwrap();
         assert_eq!(body, Some(json!({ "handle": "asha" })));
         for days in [0, MAX_INVITE_DAYS + 1] {
             assert!(
-                AdminOp::Invite { handle: "asha".into(), display_name: None, days: Some(days) }
-                    .route()
-                    .is_err()
+                AdminOp::Invite {
+                    handle: "asha".into(),
+                    display_name: None,
+                    days: Some(days),
+                    host: None
+                }
+                .route()
+                .is_err()
             );
         }
     }
@@ -652,13 +675,13 @@ mod tests {
     fn a_name_that_is_not_plain_never_reaches_a_path() {
         for bad in ["../x", "Asha", "a/b", "", &"a".repeat(33)] {
             for op in [
-                AdminOp::Reinvite { handle: bad.into() },
+                AdminOp::Reinvite { handle: bad.into(), host: None },
                 AdminOp::Disable { handle: bad.into() },
                 AdminOp::Enable { handle: bad.into() },
                 AdminOp::Remove { handle: bad.into() },
                 AdminOp::Devices { handle: bad.into() },
                 AdminOp::RevokeDevice { handle: bad.into(), device_id: "d".into() },
-                AdminOp::Invite { handle: bad.into(), display_name: None, days: None },
+                AdminOp::Invite { handle: bad.into(), display_name: None, days: None, host: None },
             ] {
                 assert!(op.route().is_err(), "{op:?}");
             }
@@ -730,7 +753,21 @@ mod tests {
                 .unwrap();
         assert_eq!(
             invite,
-            AdminOp::Invite { handle: "asha".into(), display_name: Some("A".into()), days: None }
+            AdminOp::Invite {
+                handle: "asha".into(),
+                display_name: Some("A".into()),
+                days: None,
+                host: None
+            }
+        );
+        // The address the link names rides along, and is left out when unset.
+        let at: AdminOp =
+            serde_json::from_value(json!({ "op": "reinvite", "handle": "asha", "host": "h:1" }))
+                .unwrap();
+        assert_eq!(at, AdminOp::Reinvite { handle: "asha".into(), host: Some("h:1".into()) });
+        assert_eq!(
+            serde_json::to_value(AdminOp::Reinvite { handle: "asha".into(), host: None }).unwrap(),
+            json!({ "op": "reinvite", "handle": "asha" })
         );
         let revoke: AdminOp =
             serde_json::from_value(json!({ "op": "revokeToken", "id": "t" })).unwrap();

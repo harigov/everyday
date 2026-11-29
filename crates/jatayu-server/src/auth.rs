@@ -54,6 +54,15 @@ const CODE_TTL: Duration = Duration::from_secs(300);
 
 /// Failed pairing attempts before pairing shuts for a while.
 const PAIR_ATTEMPTS: u32 = 5;
+
+/// How many unlock-attempt counters the registry keeps before it starts to
+/// forget. Names and addresses are the guesser's to vary, so without a cap
+/// every made-up name or fresh address would be a permanent entry.
+const MAX_UNLOCK_ENTRIES: usize = 4096;
+
+/// How long a counter that is not locked is remembered once the map is
+/// full: a failure this old no longer counts toward a lockout.
+const UNLOCK_FORGET: Duration = Duration::from_secs(60 * 60);
 const PAIR_LOCKOUT: Duration = Duration::from_secs(600);
 
 /// How often a device's last-used time is written down.
@@ -228,6 +237,8 @@ struct PairingCode {
 struct Attempts {
     failures: u32,
     locked_until: Option<Instant>,
+    /// When a guess last failed, so an idle entry can be forgotten.
+    touched: Option<Instant>,
 }
 
 impl Attempts {
@@ -235,7 +246,13 @@ impl Attempts {
         self.locked_until.is_some_and(|at| Instant::now() < at)
     }
 
+    /// Neither counting nor locked: the same as having no entry at all.
+    fn idle(&self) -> bool {
+        self.failures == 0 && !self.locked()
+    }
+
     fn failed(&mut self, limit: u32, lockout: Duration) {
+        self.touched = Some(Instant::now());
         self.failures += 1;
         if self.failures >= limit {
             self.failures = 0;
@@ -931,7 +948,7 @@ impl Registry {
         let too_many = || {
             CommandError::new("too_many_attempts", "too many attempts; try again in a few minutes")
         };
-        if lock(&self.unlock_attempts).entry(who.clone()).or_default().locked() {
+        if lock(&self.unlock_attempts).get(&who).is_some_and(Attempts::locked) {
             return Err(too_many());
         }
         if !lock(&self.unlock_waiting).insert(who.clone()) {
@@ -947,6 +964,31 @@ impl Registry {
             return Err(too_many());
         }
         Ok(UnlockGuard { registry: self, waiting, _guard: guard })
+    }
+}
+
+/// Make room in the unlock-attempt counters before one more goes in. Below
+/// the cap nothing is touched, so a personal server counts exactly as it
+/// always has. Past it, entries that are neither counting nor locked go,
+/// then failures not renewed for an hour, and if the map is still full the
+/// longest idle ones, locked entries last -- an active lockout outlives the
+/// churn of made-up names.
+fn prune_attempts(attempts: &mut HashMap<String, Attempts>) {
+    if attempts.len() < MAX_UNLOCK_ENTRIES {
+        return;
+    }
+    attempts.retain(|_, a| {
+        !a.idle() && (a.locked() || a.touched.is_some_and(|at| at.elapsed() < UNLOCK_FORGET))
+    });
+    if attempts.len() < MAX_UNLOCK_ENTRIES {
+        return;
+    }
+    let mut order: Vec<(bool, Option<Instant>, String)> =
+        attempts.iter().map(|(k, a)| (a.locked(), a.touched, k.clone())).collect();
+    order.sort();
+    let excess = attempts.len() + 1 - MAX_UNLOCK_ENTRIES;
+    for (_, _, key) in order.into_iter().take(excess) {
+        attempts.remove(&key);
     }
 }
 
@@ -988,12 +1030,15 @@ pub struct UnlockGuard<'a> {
 impl UnlockGuard<'_> {
     pub fn record(&self, ok: bool) {
         let mut attempts = lock(&self.registry.unlock_attempts);
-        let entry = attempts.entry(self.waiting.who.clone()).or_default();
         if ok {
-            entry.succeeded();
-        } else {
-            entry.failed(PAIR_ATTEMPTS, PAIR_LOCKOUT);
+            // A success leaves nothing worth keeping.
+            attempts.remove(&self.waiting.who);
+            return;
         }
+        if !attempts.contains_key(&self.waiting.who) {
+            prune_attempts(&mut attempts);
+        }
+        attempts.entry(self.waiting.who.clone()).or_default().failed(PAIR_ATTEMPTS, PAIR_LOCKOUT);
     }
 }
 

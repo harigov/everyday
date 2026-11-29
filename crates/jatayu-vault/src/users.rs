@@ -34,6 +34,10 @@ pub enum UserState {
     Disabled { since: Timestamp },
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// One person, as the directory knows them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +50,13 @@ pub struct UserRecord {
     /// Their vault's identity, once they have one.
     #[serde(default)]
     pub vault_id: Option<uuid::Uuid>,
+    /// They were once active -- joined, or adopted with a vault already
+    /// made -- whatever their vault's id says. What separates somebody
+    /// switched off from somebody who never joined, which a missing
+    /// `vault_id` cannot: a vault adopted from before identities existed
+    /// had none. Read through [`UserRecord::has_joined`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub joined: bool,
     /// May administer the server (only through the admin socket or an
     /// admin token -- never through their own vault).
     #[serde(default)]
@@ -59,6 +70,14 @@ pub struct UserRecord {
     /// next write.
     #[serde(default, skip_serializing_if = "Contact::is_empty")]
     pub contact: Contact,
+}
+
+impl UserRecord {
+    /// Whether they ever joined: an id, a sign-in, or the mark all say so.
+    /// Files written before the mark existed carry the first two.
+    pub fn has_joined(&self) -> bool {
+        self.joined || self.vault_id.is_some() || self.last_login.is_some()
+    }
 }
 
 /// How the server reaches somebody while their vault is locked. The one
@@ -190,24 +209,25 @@ pub fn valid_handle(handle: &str) -> bool {
 /// The form of a handle: what people sign in as.
 ///
 /// Lower-case letters, digits, dot, dash and underscore, one to thirty-two of
-/// them, with a letter or digit among them and no dot or dash first.
+/// them, beginning with a letter or digit -- the rule the command line and the
+/// admin page check too.
 /// Deliberately plain: it appears in links, logs and file names the
 /// admin reads, and must never be confusable with another handle.
 pub fn normalise_handle(handle: &str) -> Result<String> {
     let handle = handle.trim().to_lowercase();
-    // At least one letter or digit, and not beginning with a dot or a dash:
-    // "." and ".." are directory names, "-x" reads as an option on a command
-    // line, and neither is anybody's name.
-    let ok = !handle.is_empty()
-        && handle.len() <= 32
+    // Beginning with a letter or digit: "." and ".." are directory names,
+    // "-x" reads as an option on a command line, and none of them is
+    // anybody's name.
+    let ok = handle.len() <= 32
+        && handle.bytes().next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         && handle
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
-        && handle.bytes().any(|b| b.is_ascii_alphanumeric())
-        && !handle.starts_with(['.', '-']);
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
     if !ok {
         return Err(Error::Invalid(
-            "a name to sign in as is one to 32 of a-z, 0-9, dot, dash and underscore".into(),
+            "a name to sign in as is one to 32 of a-z, 0-9, dot, dash and underscore, \
+             starting with a letter or digit"
+                .into(),
         ));
     }
     Ok(handle)
@@ -360,7 +380,7 @@ impl UserDirectory {
                 expires_at,
             };
             if let Some(existing) = file.users.iter_mut().find(|u| u.handle == handle) {
-                let never_joined = existing.vault_id.is_none()
+                let never_joined = !existing.has_joined()
                     && matches!(
                         existing.state,
                         UserState::Invited { .. } | UserState::Disabled { .. }
@@ -379,6 +399,7 @@ impl UserDirectory {
                 display_name: display,
                 state,
                 vault_id: None,
+                joined: false,
                 is_admin: false,
                 created_at: now,
                 last_login: None,
@@ -429,6 +450,7 @@ impl UserDirectory {
             }
             rec.state = UserState::Active;
             rec.vault_id = Some(vault_id);
+            rec.joined = true;
             Ok(())
         })
     }
@@ -440,6 +462,9 @@ impl UserDirectory {
         self.edit(|file| {
             let rec = file.find_mut(user)?;
             if !matches!(rec.state, UserState::Disabled { .. }) {
+                // Active before: remembered, so switching them back on works
+                // whatever their vault's id says.
+                rec.joined |= matches!(rec.state, UserState::Active);
                 rec.state = UserState::Disabled { since: Timestamp::now() };
             }
             Ok(())
@@ -453,7 +478,7 @@ impl UserDirectory {
             let rec = file.find_mut(user)?;
             match rec.state {
                 UserState::Active => Ok(()),
-                UserState::Disabled { .. } if rec.vault_id.is_some() => {
+                UserState::Disabled { .. } if rec.has_joined() => {
                     rec.state = UserState::Active;
                     Ok(())
                 }
@@ -536,6 +561,7 @@ impl UserDirectory {
                 display_name: display,
                 state: UserState::Active,
                 vault_id,
+                joined: true,
                 is_admin,
                 created_at: Timestamp::now(),
                 last_login: None,
@@ -612,6 +638,7 @@ mod tests {
             display_name: "A".into(),
             state: UserState::Active,
             vault_id: None,
+            joined: false,
             is_admin: false,
             created_at: Timestamp::now(),
             last_login: None,
@@ -625,11 +652,26 @@ mod tests {
     }
 
     #[test]
+    fn an_adopted_person_with_no_vault_id_can_be_switched_off_and_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = UserDirectory::open(&tmp.path().join("users.json")).unwrap();
+        let rec = dir.adopt("asha", "Asha", None, false).unwrap();
+        assert!(rec.has_joined());
+        dir.disable(&rec.id).unwrap();
+        // Not somebody who never joined: no re-invitation replaces them.
+        assert!(dir.invite("asha", "Asha", 7).is_err());
+        dir.enable(&rec.id).unwrap();
+        assert!(matches!(dir.by_id(&rec.id).unwrap().unwrap().state, UserState::Active));
+    }
+
+    #[test]
     fn handles_are_lower_cased_and_plain() {
         assert_eq!(normalise_handle(" Asha.K_1-x ").unwrap(), "asha.k_1-x");
         assert!(normalise_handle("").is_err());
         assert!(normalise_handle("a b").is_err());
         assert!(normalise_handle("../x").is_err());
+        assert!(normalise_handle("_a").is_err());
+        assert!(normalise_handle("-a").is_err());
         assert!(normalise_handle(&"a".repeat(33)).is_err());
         assert!(normalise_handle(&"a".repeat(32)).is_ok());
         assert!(normalise_handle("jos\u{e9}").is_err());

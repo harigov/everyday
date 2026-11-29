@@ -72,11 +72,18 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// is still painting -- or still paying for -- the picture.
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(12 * 60);
 
+/// Longest a browser sign-in may be waited on: above the service's ten
+/// minutes (`SIGN_IN_TIMEOUT`) plus the trip, so a person slow at the
+/// provider's password or consent screen is not cut off here while the
+/// server is still waiting for them.
+const SIGN_IN_CALL_TIMEOUT: Duration = Duration::from_secs(11 * 60);
+
 /// How long `name` may take, where [`CALL_TIMEOUT`] would give up on an
 /// answer the server is still working on.
 fn call_timeout(name: &str) -> Duration {
     match name {
         "generate_image" => PICTURE_TIMEOUT,
+        "await_oauth_sign_in" | "await_connection_sign_in" => SIGN_IN_CALL_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
 }
@@ -1371,6 +1378,8 @@ mod tests {
     #[test]
     fn a_picture_is_waited_for_longer_than_it_can_take_at_the_server() {
         assert!(call_timeout("generate_image") > Duration::from_secs(10 * 60));
+        assert!(call_timeout("await_oauth_sign_in") > Duration::from_secs(10 * 60));
+        assert!(call_timeout("await_connection_sign_in") > Duration::from_secs(10 * 60));
         assert_eq!(call_timeout("list_notes"), CALL_TIMEOUT);
     }
 
@@ -1429,6 +1438,7 @@ mod tests {
             fingerprint: String::new(),
             code: running.server.registry.new_pairing_code(),
             name: "Test".into(),
+            user: String::new(),
         };
         assert!(
             RemoteClient::pair(&invite, "Laptop").await.is_err(),

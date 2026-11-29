@@ -522,6 +522,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_attempt_counters_stay_bounded_and_keep_an_active_lockout() {
+        let (registry, _dir) = registry();
+        let caller = Caller::Device("web-peer:100.64.0.9".into());
+        let locked = UserId::new();
+        for _ in 0..super::super::PAIR_ATTEMPTS {
+            registry.unlock_gate_for(&locked, &caller).await.unwrap().record(false);
+        }
+        // Far more made-up people than the cap, each failing once.
+        for _ in 0..(super::super::MAX_UNLOCK_ENTRIES + 50) {
+            registry.unlock_gate_for(&UserId::new(), &caller).await.unwrap().record(false);
+        }
+        assert!(registry.unlock_attempts.lock().unwrap().len() <= super::super::MAX_UNLOCK_ENTRIES);
+        assert_eq!(
+            registry.unlock_gate_for(&locked, &caller).await.err().unwrap().code,
+            "too_many_attempts"
+        );
+        // A mere look at the gate leaves no entry behind, and a success clears one.
+        let fresh = UserId::new();
+        let before = registry.unlock_attempts.lock().unwrap().len();
+        registry.unlock_gate_for(&fresh, &caller).await.unwrap();
+        assert_eq!(registry.unlock_attempts.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
     async fn one_unlock_at_a_time_by_default_and_k_with_permits() {
         use std::time::Duration;
         let user = UserId::new();

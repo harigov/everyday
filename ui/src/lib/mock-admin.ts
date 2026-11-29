@@ -334,7 +334,7 @@ function invitation(user: AdminUser, host: string | undefined): Invited {
     displayName: user.displayName,
     code,
     expiresAt: user.inviteExpiresAt,
-    link: `jatayu://enroll?host=${encodeURIComponent(at)}&user=${user.handle}&code=${code}`,
+    link: `jatayu://enroll?host=${encodeURIComponent(at)}&code=${code}&user=${user.handle}&name=Jatayu`,
     qrSvg: QR_PLACEHOLDER,
   }
 }

@@ -507,6 +507,15 @@ impl Vault {
         if before.is_sealed() == encrypted {
             return Ok(before);
         }
+        // A server holding several people's vaults keeps every file sealed:
+        // writing one out would leave its plain bytes in a folder on the
+        // server's disk, where the person who runs the server can read them.
+        if !encrypted && crate::host::is_multi_user() {
+            return Err(Error::Invalid(
+                "this server keeps every file sealed; a file cannot be taken out of the vault"
+                    .into(),
+            ));
+        }
         match before.status {
             FileStatus::Present => {}
             FileStatus::Missing { .. } => return Err(not_there(&before)),

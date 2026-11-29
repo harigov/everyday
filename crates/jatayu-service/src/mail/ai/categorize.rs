@@ -144,6 +144,14 @@ pub async fn categorize_tick(service: &Arc<Service>) {
             crate::mail::deadlines::deadline_tick(service, &vault, &accounts, &judge).await;
             return;
         }
+        // A person on the server's shared decision model whose cap is used
+        // up has chosen where their mail is sorted, and it answers again
+        // when the cap resets: wait, as follow-ups do, rather than hand the
+        // mail to the small model or drop their older-mail sort.
+        Err(e @ jatayu_core::Error::QuotaReached(_)) => {
+            tracing::debug!(error = %e, "mail sorting is waiting on the decision model's cap");
+            return;
+        }
         Err(e) => {
             // Nothing is sorting older mail now, whatever was asked for: the
             // pane must not go on showing one as running, and turning the

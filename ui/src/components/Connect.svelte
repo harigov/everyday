@@ -14,7 +14,7 @@
   import { hasShell, mobileShell } from '../lib/api'
   import { friendlyDate } from '../lib/format'
   import { isoDate } from '../lib/time'
-  import { isPairingLink } from '../lib/legacy'
+  import { isPairingLink, parseEnrollLink } from '../lib/legacy'
   import Icon from './Icon.svelte'
 
   /** Drawn in Settings → Vault → Sharing rather than on the setup screen: a
@@ -57,6 +57,16 @@
   const joinReady = $derived(
     ready && invite.trim().length > 0 && password.length >= 8 && password === repeat,
   )
+
+  /** An invitation link pasted in: it is for joining, and it carries the
+   *  code and the name, so the join form is ready without retyping. */
+  function linkChanged() {
+    const enroll = parseEnrollLink(link)
+    if (!enroll) return
+    way = 'join'
+    if (enroll.code) invite = enroll.code
+    if (enroll.user) user = enroll.user
+  }
 
   function choose(next: 'pair' | 'login' | 'join') {
     way = next
@@ -160,6 +170,7 @@
     <input
       type="text"
       bind:value={link}
+      oninput={linkChanged}
       placeholder="jatayu://pair?host=…"
       spellcheck="false"
       autocomplete="off"

@@ -397,6 +397,7 @@ async fn backup_one(
     let slot = inner.people.slot(&person.id);
     let Some(claim) = slot.claim(manual) else { return };
     let progress = claim.progress();
+    progress.mark_keyless();
     *held(&inner.current) = Some((person.id, progress.clone()));
     let attempt = Timestamp::now();
 

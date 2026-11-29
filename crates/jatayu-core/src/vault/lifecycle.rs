@@ -261,6 +261,32 @@ impl Vault {
         }
     }
 
+    /// This vault's identity, minted and written into its header now if it
+    /// has none, without a password and without unlocking anything: for
+    /// adopting a vault made before identities existed, offline, where the
+    /// directory must record the id the header will keep. The header goes
+    /// through [`write_header`], so the write is atomic and the previous
+    /// header is kept as the spare. Refused on a read-only handle -- another
+    /// process holds the vault for writing, and a second writer of the header
+    /// loses the first one's changes.
+    pub fn ensure_vault_id(&self) -> Result<uuid::Uuid> {
+        if self.write_lock.is_none() {
+            return Err(Error::Invalid(
+                "this vault is open for writing elsewhere; close it there first".into(),
+            ));
+        }
+        let mut header = self.header_write();
+        if let Some(id) = header.vault_id {
+            return Ok(id);
+        }
+        let id = uuid::Uuid::new_v4();
+        let mut next = header.clone();
+        next.vault_id = Some(id);
+        write_header(&self.root, &next)?;
+        *header = next;
+        Ok(id)
+    }
+
     /// Lock the vault: close the backend, drop the index, zeroize the key,
     /// and -- where this process holds the vault's write lock -- delete the
     /// decrypted copies of sealed files and the staged sealed uploads this

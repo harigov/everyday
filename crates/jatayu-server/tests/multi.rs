@@ -418,6 +418,58 @@ async fn the_oauth_callback_takes_nothing_it_did_not_begin_and_echoes_nothing() 
     assert!(!page.contains("sneaky"), "the page gave back what the query carried");
 }
 
+/// The provider sends the browser to web access's address on a server that
+/// has it, so the callback has to be a route there, with no session.
+#[tokio::test]
+async fn the_oauth_callback_is_a_route_on_the_web_transport_too() {
+    let w = world().await;
+    let request = Request::builder()
+        .method("GET")
+        .uri("/v1/oauth/callback?state=nobody-began-this&code=x")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = router(w.server.clone(), Transport::Web).oneshot(request).await.unwrap();
+    // Answered by the callback (it did not begin this), not by "nothing is here".
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+/// After a restart nobody's runtime is up; a valid collector token must reach
+/// the person's (locked) vault and not be told it is unknown.
+#[tokio::test]
+async fn a_valid_token_is_not_unauthorized_while_the_runtime_is_not_up_yet() {
+    let w = world().await;
+    let (token, _) = w
+        .host
+        .registry()
+        .issue_for(&w.bob.id, "Collector", vec![Scope::Heartbeats], false)
+        .unwrap();
+    let (status, answer, _) =
+        send(&w.server, "GET", "/v1/screentime/hello", Some(&token), Value::Null).await;
+    assert_ne!(status, StatusCode::UNAUTHORIZED, "{answer}");
+    // ...and a person switched off is still the 401 an unknown token gets.
+    w.directory.switch("bob", false);
+    let (status, _, _) =
+        send(&w.server, "GET", "/v1/screentime/hello", Some(&token), Value::Null).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// A name nobody has is counted like one somebody has: the lockout comes at
+/// the same attempt, so a stranger cannot tell them apart.
+#[tokio::test]
+async fn a_made_up_name_locks_out_like_a_real_one() {
+    let w = world().await;
+    let body = |user: &str| json!({"user": user, "password": "wrong", "deviceName": "Phone"});
+    for name in ["ada", "nobody-at-all"] {
+        let mut codes = Vec::new();
+        for _ in 0..6 {
+            let (_, answer, _) = send(&w.server, "POST", "/v1/login", None, body(name)).await;
+            codes.push(answer["code"].as_str().unwrap_or("").to_string());
+        }
+        assert_eq!(codes[0], "bad_password", "{name}: {codes:?}");
+        assert_eq!(codes[5], "too_many_attempts", "{name}: {codes:?}");
+    }
+}
+
 /// A device that finds the vault locked after a restart sends its own half
 /// and gets back in; the server kept only the wrapped key.
 #[tokio::test]

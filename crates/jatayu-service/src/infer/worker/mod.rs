@@ -41,6 +41,27 @@ mod vad;
 
 use std::process::ExitCode;
 
+std::thread_local! {
+    /// What a request's thread runs when its engine's own lock is in hand --
+    /// say `Started`, for the requests that may wait for it. See
+    /// [`engine_entered`].
+    static ENTERED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Called by an engine the moment the request on this thread has the engine
+/// to itself: the decision model's turn and lock, a recogniser's lock. On a
+/// shared server requests queue for those, sometimes for a long while, and a
+/// request's hard limit must measure the work, not the wait -- otherwise a
+/// queue behind somebody's long transcription gets the whole worker killed.
+/// Does nothing on a thread that did not ask for it (every personal install,
+/// and every request that is not queued).
+pub(crate) fn engine_entered() {
+    if let Some(started) = ENTERED.with(|e| e.borrow_mut().take()) {
+        started();
+    }
+}
+
 /// The entry `jatayu __infer` runs. Returns when the server has gone.
 #[cfg(unix)]
 pub fn main() -> ExitCode {
@@ -274,7 +295,20 @@ mod unix {
             }
         };
         if answered {
-            shared.send(&Frame::bare(FrameKind::Started, id));
+            // A request that queues for its engine says it has started once
+            // it has the engine ([`engine_entered`]), so the limit does not
+            // count the wait. A crash while it is still queued then does not
+            // blame it either, which it did not cause.
+            if matches!(req, Req::DecideChoose { .. } | Req::RecTranscribe { .. }) {
+                let queued = shared.clone();
+                super::ENTERED.with(|e| {
+                    *e.borrow_mut() = Some(Box::new(move || {
+                        queued.send(&Frame::bare(FrameKind::Started, id));
+                    }));
+                });
+            } else {
+                shared.send(&Frame::bare(FrameKind::Started, id));
+            }
         }
         let number = shared.jobs.fetch_add(1, Ordering::Relaxed);
         lock(&shared.running).insert(number, Instant::now());
@@ -284,6 +318,9 @@ mod unix {
             dispatch::handle(&shared.state, shared.kind, id, req, payload)
         }));
         lock(&shared.running).remove(&number);
+        // An engine that never took its lock (a refusal, a stale handle)
+        // leaves the hook behind; this thread ends here, but be tidy.
+        super::ENTERED.with(|e| e.borrow_mut().take());
 
         if !answered {
             return;

@@ -88,6 +88,10 @@ pub(super) const CHUNK: u64 = 4 * 1024 * 1024;
 /// Uploads begun and neither finished nor cancelled, at most: a client that
 /// begins and walks away cannot fill the table.
 pub(super) const MAX_UPLOADS: usize = 256;
+/// Uploads open across every vault in the process, at most. Headroom for the
+/// machine, not a quota: each person is held to [`MAX_UPLOADS`] by their own
+/// table, so one person's tickets can never use up another's.
+pub(super) const MAX_PROCESS_UPLOADS: usize = 4096;
 /// How long an upload may sit untouched before it is forgotten.
 pub(super) const UPLOAD_LIFETIME_SECS: u64 = 24 * 3600;
 /// The longest a place's name may be, in characters.
@@ -174,8 +178,9 @@ impl UploadArea {
 
 /// Uploads begun and not yet finished or cancelled, across every vault in
 /// this process. The ceiling that protects the machine: each vault has its
-/// own table of [`MAX_UPLOADS`], and this keeps several people's tables from
-/// adding up to more than one table was ever allowed to hold.
+/// own table of [`MAX_UPLOADS`], and this, at [`MAX_PROCESS_UPLOADS`], keeps
+/// the tables together from growing without end. It is far above one table,
+/// so a person filling their own never keeps another from beginning one.
 static LIVE_UPLOADS: AtomicUsize = AtomicUsize::new(0);
 
 /// A vault's uploads in progress, by ticket. In memory only: an upload does
@@ -184,8 +189,8 @@ static LIVE_UPLOADS: AtomicUsize = AtomicUsize::new(0);
 /// [`Vault::sweep_open_copies`] for a sealed one).
 ///
 /// Held by the vault that issued the tickets, so a ticket means nothing to
-/// any other vault, and at most [`MAX_UPLOADS`] are open in it -- and in the
-/// whole process, through [`LIVE_UPLOADS`].
+/// any other vault, and at most [`MAX_UPLOADS`] are open in it -- and
+/// [`MAX_PROCESS_UPLOADS`] in the whole process, through [`LIVE_UPLOADS`].
 #[derive(Default)]
 pub(super) struct UploadTable {
     pending: Mutex<HashMap<String, PendingUpload>>,
@@ -210,7 +215,7 @@ impl UploadTable {
 
     /// Remember a new upload, first forgetting the ones left untouched for
     /// [`UPLOAD_LIFETIME_SECS`]. `false` when this vault already has
-    /// [`MAX_UPLOADS`] open, or the process does.
+    /// [`MAX_UPLOADS`] open, or the process has [`MAX_PROCESS_UPLOADS`].
     pub(super) fn insert(&self, upload: String, pending: PendingUpload) -> bool {
         let mut table = self.table();
         let before = table.len();
@@ -219,7 +224,7 @@ impl UploadTable {
         if table.len() >= MAX_UPLOADS {
             return false;
         }
-        if LIVE_UPLOADS.fetch_add(1, Ordering::Relaxed) >= MAX_UPLOADS {
+        if LIVE_UPLOADS.fetch_add(1, Ordering::Relaxed) >= MAX_PROCESS_UPLOADS {
             LIVE_UPLOADS.fetch_sub(1, Ordering::Relaxed);
             return false;
         }

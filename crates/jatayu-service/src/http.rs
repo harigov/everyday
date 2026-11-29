@@ -166,6 +166,46 @@ pub fn public_client() -> CommandResult<&'static reqwest::Client> {
         .map_err(|e| CommandError::new(codes::NETWORK, format!("could not start the fetcher: {e}")))
 }
 
+/// The client for an address a *person* typed: a calendar subscription.
+///
+/// On a personal installation the machine is the person's own, so their
+/// home network is theirs to reach and this is [`client`]. On a server
+/// holding several people it is everybody's network, and an address one of
+/// them types must not be a way to knock on its loopback, its LAN or its
+/// tailnet and read the answer in an error: it is [`public_client`], whose
+/// resolver and redirect policy stay on the open internet.
+pub fn person_client() -> CommandResult<&'static reqwest::Client> {
+    if jatayu_core::host::is_multi_user() { public_client() } else { client() }
+}
+
+/// Whether `host`, as a person typed it for a mail or calendar server, names
+/// somewhere on this computer or a private network: a numeric address in a
+/// private range ([`is_forbidden_address`]) or a name that says so
+/// ([`jatayu_core::chat::is_private_network_host`] -- `localhost`, one-label
+/// names, `.local`, `.lan`, a tailnet's `.ts.net`). Textual, so a public name
+/// pointing inward is not caught here; see [`refuse_private_host`].
+pub(crate) fn names_private_host(host: &str) -> bool {
+    literal_ip(host.trim()).is_some_and(|ip| is_forbidden_address(ip, false))
+        || jatayu_core::chat::is_private_network_host(host)
+}
+
+/// On a server holding several people, refuse a mail or calendar server a
+/// person named that is on the server's own network. Their sync connects from
+/// the server, so such an address would be a way to probe it by the errors
+/// that come back. Always `Ok` on a personal installation, where the
+/// network is the person's. A name that merely *resolves* inward is not
+/// caught: the connectors resolve it themselves.
+pub(crate) fn refuse_private_host(host: &str) -> CommandResult<()> {
+    if jatayu_core::host::is_multi_user() && names_private_host(host) {
+        return Err(CommandError::new(
+            codes::INVALID,
+            "this server is shared, so it cannot connect to an address on its own network; \
+             use a server on the internet",
+        ));
+    }
+    Ok(())
+}
+
 /// The client for an RFC 8058 one-click unsubscribe: a POST to an address a
 /// stranger's mail named, so [`public_client`]'s guards -- [`PublicOnly`],
 /// no proxy -- and one more: no redirect is followed at all. RFC 8058 has
@@ -712,5 +752,29 @@ mod tests {
         // `2002:5db8:d822::` embeds `93.184.216.34`.
         let ip: IpAddr = "2002:5db8:d822::".parse().unwrap();
         assert!(!is_forbidden_address(ip, false));
+    }
+
+    #[test]
+    fn a_typed_mail_host_on_a_private_network_is_named_as_one() {
+        for inward in [
+            "127.0.0.1",
+            "localhost",
+            "10.1.2.3",
+            "100.100.1.1",
+            "fd7a:115c:a1e0::1",
+            "nas",
+            "box.local",
+        ] {
+            assert!(names_private_host(inward), "{inward}");
+        }
+        for outward in ["imap.gmail.com", "93.184.216.34", "mail.example.org"] {
+            assert!(!names_private_host(outward), "{outward}");
+        }
+    }
+
+    #[test]
+    fn a_personal_install_may_name_its_own_network() {
+        assert!(!jatayu_core::host::is_multi_user());
+        assert!(refuse_private_host("192.168.1.5").is_ok());
     }
 }

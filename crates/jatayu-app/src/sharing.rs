@@ -195,6 +195,7 @@ impl Sharing {
             fingerprint: running.fingerprint().to_string(),
             code: running.server.registry.new_pairing_code_as(true),
             name: running.server.name.clone(),
+            user: String::new(),
         };
         *self.parts.lock().unwrap() = Some(SharedParts { broadcaster });
         self.listener.set(running);

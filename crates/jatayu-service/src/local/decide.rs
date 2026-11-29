@@ -897,6 +897,9 @@ pub(crate) mod run {
             // long as the model is.
             let _turn = self.turn.enter(jatayu_core::host::is_multi_user(), class);
             let mut processor = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+            // Running now, whatever the wait for the turn and the lock was:
+            // a server's worker starts its time limit here.
+            crate::infer::worker::engine_entered();
             let started = Instant::now();
             // Read both ways, the prompt must be one batch, and the batch
             // must hold it -- llama.cpp aborts the process otherwise. A

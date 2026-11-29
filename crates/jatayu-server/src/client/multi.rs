@@ -254,6 +254,7 @@ mod tests {
             fingerprint: "ab".into(),
             code: String::new(),
             name: "Home".into(),
+            user: String::new(),
         }
     }
 

@@ -222,7 +222,7 @@ type Shared = State<(Arc<Server>, Transport)>;
 /// Who is calling the sharing server's copy of the routes. Over its local
 /// socket nobody has to prove anything, as everywhere else on that router;
 /// over the network, a heartbeats token.
-fn shared_caller(
+async fn shared_caller(
     server: &Arc<Server>,
     transport: Transport,
     headers: &HeaderMap,
@@ -260,6 +260,7 @@ fn shared_caller(
                 "this token may not send screen-time heartbeats; issue one for a collector in \
                  Settings → Screen time",
             )
+            .await
         }
         // Never routed: web access's router leaves these two routes out. A
         // refusal rather than an `unreachable!` all the same, so a router
@@ -284,7 +285,7 @@ async fn shared_config(
     transport: Transport,
     headers: &HeaderMap,
 ) -> CommandResult<CollectorHello> {
-    let (ctx, rt) = shared_caller(server, transport, headers)?;
+    let (ctx, rt) = shared_caller(server, transport, headers).await?;
     let value = rt.service.call(ctx, "screen_time_collector", json!({})).await?;
     let config: CollectorConfig = serde_json::from_value(value).map_err(internal)?;
     Ok(CollectorHello::new(String::new(), config))
@@ -306,7 +307,7 @@ async fn shared_record(
     headers: &HeaderMap,
     body: Body,
 ) -> CommandResult<Value> {
-    let (ctx, rt) = shared_caller(server, transport, headers)?;
+    let (ctx, rt) = shared_caller(server, transport, headers).await?;
     let body = read_heartbeats(body).await?;
     // Nothing here knows which machine sent this: the server is somebody
     // else's computer, and guessing would file a laptop's day under the

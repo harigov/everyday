@@ -247,6 +247,7 @@ import {
   onWebLockState,
   onWebNotification,
   webInvoke,
+  webMultiUser,
   webSendMessage,
   webUploadChunk,
 } from './web'
@@ -770,6 +771,12 @@ const PHONE_SHELL_COMMANDS = new Set([
   'enroll_remote',
   'enable_remote_unlock',
   'disable_remote_unlock',
+  // How the server reaches this person after a restart, while their vault is
+  // locked: the phone's gap, since a closed app is told nothing.
+  'get_wake_contact',
+  'set_wake_contact',
+  'rotate_wake_topic',
+  'test_wake_contact',
   'put_blob',
   'send_message',
   'post_notification',
@@ -895,6 +902,8 @@ export const isMock = MOCK
 export const mobileShell = MOBILE_SHELL
 /** A browser on web access, with no desktop shell behind it. */
 export const isWeb = WEB
+/** A browser on a server of several people: signing in takes a name. */
+export const webAsksName = (): boolean => WEB && webMultiUser()
 /** The desktop shell is here: a tray, windows, files saved by the shell. */
 export const hasShell = SHELL
 
@@ -1505,7 +1514,13 @@ export const api = {
   dismissMeetingOffer: (calendarId: string, uid: string, series: string | null, never: boolean) =>
     call('dismissMeetingOffer', { calendarId, uid, series, never }),
 
-  unlock: (password: string) => call('unlock', { password }),
+  /** `user` is the name a browser signs in with on a server of several people. */
+  unlock: (password: string, user?: string) => {
+    // The service's `unlock` takes only the password; `user` is for the
+    // browser's own sign-in (`web.ts`), which reads it off the same call.
+    const args: { password: string } = user ? Object.assign({ password }, { user }) : { password }
+    return call('unlock', args)
+  },
   /**
    * Check a password without opening or closing anything.
    *

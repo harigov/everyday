@@ -17,6 +17,7 @@
 //!                           (and, from a desktop's talk key or wake word,
 //!                           "typing", "woken", "voiceCheck", "focusedApp")
 //!                           {"type":"played","utterance":n}, muted, screen, stop,
+//!                           focus {app} (the app with the keyboard changed),
 //!                           spoken {text}, chime (the wake word's first words),
 //!                           typeResult / selectionResult (answers, below)
 //!                   binary  microphone audio: 16 kHz mono, little-endian i16
@@ -102,6 +103,14 @@ pub enum ClientMessage {
         on_screen: Option<Value>,
     },
     Stop,
+    /// The app with focus on this desktop is now `app`: sent by a client with
+    /// a typist whenever it changes, so a later turn is told the app the
+    /// person is in now and not the one they were in as the session opened.
+    /// An older server does not know it and drops it as unreadable.
+    Focus {
+        #[serde(default)]
+        app: Option<String>,
+    },
     /// What the person said after the wake word, before the session opened,
     /// to be taken as their first turn.
     Spoken {
@@ -242,6 +251,11 @@ pub async fn relay_with(
                     Ok(ClientMessage::Stop) => {
                         let _ = input.send(VoiceInput::Stop);
                     }
+                    Ok(ClientMessage::Focus { app }) => {
+                        if let Some(typist) = &typist {
+                            typist.set_focused(app);
+                        }
+                    }
                     Ok(ClientMessage::Spoken { text: words }) => {
                         let _ = input.send(VoiceInput::Spoken(words));
                     }
@@ -329,6 +343,9 @@ pub async fn serve(
 /// How long the desktop has to type what it was asked to.
 const TYPE_WAIT: Duration = Duration::from_secs(8);
 
+/// How often a desktop looks for a change of the app with the keyboard.
+const FOCUS_POLL: Duration = Duration::from_secs(1);
+
 /// How long the desktop has to read what is selected.
 const SELECTION_WAIT: Duration = Duration::from_secs(5);
 
@@ -340,7 +357,9 @@ struct TypistInner {
     out: UnboundedSender<Frame>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Answer>>>,
     next: AtomicU64,
-    focused: Option<String>,
+    /// The app with the keyboard now: set from the first `open` and then
+    /// by each `focus` the client sends.
+    focused: Mutex<Option<String>>,
 }
 
 /// The desktop's keyboard, as the session here sees it: a [`Typist`] whose
@@ -360,7 +379,7 @@ impl RemoteTypist {
                 out,
                 pending: Mutex::new(HashMap::new()),
                 next: AtomicU64::new(1),
-                focused: focused_app,
+                focused: Mutex::new(focused_app),
             }),
         })
     }
@@ -372,6 +391,11 @@ impl RemoteTypist {
         if let Some(waiting) = waiting {
             let _ = waiting.send(answer);
         }
+    }
+
+    /// The client says the app with the keyboard is now `app`.
+    pub fn set_focused(&self, app: Option<String>) {
+        *self.inner.focused.lock().unwrap_or_else(|e| e.into_inner()) = app;
     }
 
     /// The socket is gone: every call still waiting fails now rather than at
@@ -420,7 +444,7 @@ impl Typist for RemoteTypist {
     }
 
     fn focused_app(&self) -> Option<String> {
-        self.inner.focused.clone()
+        self.inner.focused.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -444,8 +468,23 @@ pub fn link_over_with(
     let (outputs, output) = unbounded_channel::<VoiceOutput>();
     tokio::spawn(async move {
         let mut ended = false;
+        // The app with the keyboard changes while the person talks, and the
+        // server only knows the one the session opened in; so each change is
+        // sent on. Polled, because a typist is asked, not told.
+        let mut last_focus = typist.as_ref().and_then(|t| t.focused_app());
+        let mut focus_tick = tokio::time::interval(FOCUS_POLL);
+        focus_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = focus_tick.tick(), if typist.is_some() => {
+                    let now = typist.as_ref().and_then(|t| t.focused_app());
+                    if now != last_focus {
+                        last_focus = now.clone();
+                        if out.send(text(&ClientMessage::Focus { app: now })).is_err() {
+                            break;
+                        }
+                    }
+                }
                 given = inputs.recv() => match given {
                     // The transport let go of the link: the session is over
                     // for it.
@@ -684,6 +723,15 @@ mod tests {
             }
             other => panic!("expected an open, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_focus_message_reads_with_or_without_an_app() {
+        let named: ClientMessage =
+            serde_json::from_str(r#"{"type":"focus","app":"Mail"}"#).unwrap();
+        assert!(matches!(named, ClientMessage::Focus { app: Some(a) } if a == "Mail"));
+        let none: ClientMessage = serde_json::from_str(r#"{"type":"focus"}"#).unwrap();
+        assert!(matches!(none, ClientMessage::Focus { app: None }));
     }
 
     #[test]
