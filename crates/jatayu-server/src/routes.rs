@@ -537,6 +537,7 @@ async fn hello(State((server, _)): Ctxt) -> Json<Hello> {
         fingerprint: server.fingerprint.clone(),
         locked: !server.service.get().is_some_and(|v| v.is_unlocked()),
         pairing: server.registry.pairing_open(),
+        multi_user: false,
     })
 }
 
@@ -553,7 +554,7 @@ async fn pair(
         return Err(CommandError::new("forbidden", "pair over the network, not the socket").into());
     }
     let (token, device_id) = server.registry.pair(&body.code, &body.device_name, body.scopes)?;
-    Ok(Json(Paired { token, device_id, protocol: PROTOCOL }))
+    Ok(Json(Paired { token, device_id, protocol: PROTOCOL, user: None }))
 }
 
 // ---- commands ------------------------------------------------------------

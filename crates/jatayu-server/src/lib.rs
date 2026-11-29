@@ -39,12 +39,14 @@
 //! what this arrangement exists to avoid, and a client that could edit offline
 //! would be doing it.
 
+pub mod admin;
 pub mod auth;
 pub mod client;
 pub mod desk;
 pub mod dictation;
 pub mod frames;
 pub mod health;
+pub mod host;
 pub mod listen;
 pub mod mcp;
 pub mod pairing;

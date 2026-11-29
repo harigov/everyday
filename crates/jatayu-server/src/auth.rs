@@ -33,6 +33,9 @@
 //! is guessable at a few thousand attempts a second and is not at five a
 //! minute.
 
+mod multi;
+pub use multi::Authenticated;
+
 use axum::http::{HeaderMap, header};
 use jatayu_service::ctx::{Caller, Ctx, Scope};
 use jatayu_service::error::{CommandError, CommandResult};
@@ -124,6 +127,22 @@ pub struct Device {
     /// written before this field existed stays an ordinary device.
     #[serde(default)]
     pub desktop: bool,
+    /// Whose device this is, on a server holding several people's vaults;
+    /// `None` on a personal one. Fail closed: a row without a person is
+    /// refused by a multi-user server, so a token from before it held
+    /// several people cannot reach whoever `None` would have been mapped to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<jatayu_core::id::UserId>,
+    /// An administrator's token, for the admin routes only -- never a key to
+    /// anybody's vault. `false` unless issued as one.
+    #[serde(default)]
+    pub admin: bool,
+    /// The vault's data key wrapped under this device's own key, when the
+    /// person let this device unlock their vault after a restart. Useless
+    /// without the device's half; goes when the row goes. Never logged,
+    /// never in [`DeviceInfo`]. See `jatayu_core::vault::device_key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock: Option<jatayu_core::DeviceWrap>,
 }
 
 /// See [`Device::mcp`]'s doc for why an unmarked row defaults to `true`
@@ -533,6 +552,9 @@ impl Registry {
             last_seen: now,
             mcp,
             desktop,
+            user: None,
+            admin: false,
+            unlock: None,
         };
         let id = device.id.clone();
         let mut devices = lock(&self.devices);

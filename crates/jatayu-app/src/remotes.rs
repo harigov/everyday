@@ -247,6 +247,45 @@ fn keychain_unavailable(e: keyring::Error) -> CommandError {
     )
 }
 
+// ---- this device's half of the vault key ---------------------------------
+//
+// For a server that restarted: the device keeps a random key of its own in
+// the keychain, the server keeps the vault's key wrapped under it, and the
+// device sends its half back when it finds the vault locked. See
+// `jatayu_core::vault::device_key`.
+//
+// CONTRACT STUB (multi-user, wave 2): the app owner writes the keychain
+// storage (desktop: the platform keychain, account `device-unlock:...`;
+// Android: the private tokens file).
+
+/// Keep this device's half of `connection`'s vault key.
+pub fn put_unlock_key(
+    connection: &Connection,
+    key: &jatayu_core::crypto::KeyText,
+) -> CommandResult<()> {
+    let _ = (connection, key);
+    Err(jatayu_service::error::CommandError::new(
+        jatayu_service::error::codes::UNSUPPORTED,
+        "device unlock is not built yet",
+    ))
+}
+
+/// This device's half of `connection`'s vault key, when it keeps one.
+pub fn unlock_key(connection: &Connection) -> Option<jatayu_core::crypto::KeyText> {
+    let _ = connection;
+    None
+}
+
+/// Forget this device's half of `connection`'s vault key.
+pub fn forget_unlock_key(connection: &Connection) {
+    let _ = connection;
+}
+
+/// Whether this device keeps a half of `connection`'s vault key.
+pub fn has_unlock_key(connection: &Connection) -> bool {
+    unlock_key(connection).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +298,7 @@ mod tests {
             fingerprint: fingerprint.into(),
             cert_pem: String::new(),
             paired: jiff::Timestamp::UNIX_EPOCH,
+            user: String::new(),
         }
     }
 

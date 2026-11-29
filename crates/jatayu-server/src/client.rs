@@ -50,6 +50,7 @@ use crate::pairing::Invite;
 
 mod desk_link;
 mod files;
+mod multi;
 mod streams;
 
 pub use desk_link::{DeskOffer, TypistGetter};
@@ -119,6 +120,11 @@ pub struct Connection {
     /// server is checked the ordinary way instead. See `client_for`.
     pub cert_pem: String,
     pub paired: jiff::Timestamp,
+    /// Whose vault this connection is, on a server holding several people's
+    /// -- their sign-in name. Empty for a personal server, and in every
+    /// connection saved before servers held several people.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
 }
 
 pub use crate::wire::{Hello, ServerEvent};
@@ -254,6 +260,7 @@ impl RemoteClient {
             fingerprint: if pinned { hello.fingerprint } else { String::new() },
             cert_pem,
             paired: jiff::Timestamp::now(),
+            user: paired.user.clone().unwrap_or_default(),
         };
         let token = paired.token.clone();
         Ok((Self::new(http, base, paired.token, connection), token))
@@ -1535,6 +1542,7 @@ mod tests {
             fingerprint: String::new(),
             cert_pem: String::new(),
             paired: jiff::Timestamp::now(),
+            user: String::new(),
         };
         let client = RemoteClient::new(
             reqwest::Client::new(),
@@ -1575,6 +1583,7 @@ mod tests {
             fingerprint: String::new(),
             cert_pem: String::new(),
             paired: jiff::Timestamp::now(),
+            user: String::new(),
         };
         RemoteClient::new(
             reqwest::Client::new(),

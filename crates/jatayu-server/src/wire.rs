@@ -37,6 +37,16 @@ pub mod path {
     /// A paired desktop lending its desk -- opening, media, typing, asking --
     /// for as long as it is connected. See `crate::desk`.
     pub const DESK: &str = "/v1/desk";
+    /// Sign in by name and password on a server holding several people's
+    /// vaults, and get a device token. See `crate::host`.
+    pub const LOGIN: &str = "/v1/login";
+    /// Join a server with an invitation code, choosing one's own password.
+    pub const ENROLL: &str = "/v1/enroll";
+    /// Where a mail provider sends somebody back after they signed in to it
+    /// from another device: the server finishes the sign-in it began.
+    pub const OAUTH_CALLBACK: &str = "/v1/oauth/callback";
+    /// The administrator's routes, under this prefix. See `crate::admin`.
+    pub const ADMIN: &str = "/v1/admin";
     pub const SCREENTIME_HELLO: &str = "/v1/screentime/hello";
     pub const SCREENTIME_HEARTBEATS: &str = "/v1/screentime/heartbeats";
     pub const HEALTH_PUSH_ROUTE: &str = "/v1/health/hae/{source}";
@@ -182,6 +192,17 @@ pub struct Hello {
     /// whose code has expired should be told that rather than "bad code".
     #[serde(default)]
     pub pairing: bool,
+    /// A server holding several people's vaults: a client signs in by name
+    /// and password ([`LoginRequest`]) rather than pairing with a code, and
+    /// `locked` says nothing about anybody. `false` on every personal server,
+    /// and from every server older than this field -- and left out of a
+    /// personal server's answer, which stays exactly what it always was.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub multi_user: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// What a client sends to spend a pairing code.
@@ -204,6 +225,50 @@ pub struct Paired {
     /// first -- so a server that left it out is still understood.
     #[serde(default)]
     pub protocol: u32,
+    /// Whom the token belongs to on a server holding several people's
+    /// vaults -- their sign-in name -- for the client's list of connections.
+    /// `None` from a personal server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+}
+
+/// Signing in on a server holding several people's vaults: one Argon2 run
+/// against the named person's vault, and a device token for this device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginRequest {
+    pub user: String,
+    pub password: String,
+    pub device_name: String,
+    /// Pair as a desk of theirs (a desktop app they sit at): the assistant
+    /// may use its screen and keys while they do.
+    #[serde(default)]
+    pub desktop: bool,
+}
+
+/// Joining a server with an invitation: the invited person chooses their
+/// password here, and the server makes their vault under it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrollRequest {
+    pub code: String,
+    pub password: String,
+    pub device_name: String,
+    #[serde(default)]
+    pub desktop: bool,
+    /// The joining device's time zone (IANA), for the person's own days.
+    #[serde(default)]
+    pub timezone: Option<String>,
+}
+
+/// What joining answers: a device token as pairing does, and the recovery
+/// code -- shown once, never again, and never kept by the server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Enrolled {
+    #[serde(flatten)]
+    pub paired: Paired,
+    pub recovery_code: String,
 }
 
 /// One thing the server has to say, in the shape a client reads.
@@ -229,6 +294,7 @@ mod tests {
             fingerprint: "ab".into(),
             locked: true,
             pairing: true,
+            multi_user: false,
         };
         let wire =
             json!({"name":"desk","protocol":7,"fingerprint":"ab","locked":true,"pairing":true});
@@ -256,7 +322,7 @@ mod tests {
 
     #[test]
     fn paired_is_camel_case_and_tolerates_a_missing_protocol() {
-        let paired = Paired { token: "t".into(), device_id: "d".into(), protocol: 3 };
+        let paired = Paired { token: "t".into(), device_id: "d".into(), protocol: 3, user: None };
         let wire = json!({"token":"t","deviceId":"d","protocol":3});
         assert_eq!(serde_json::to_value(&paired).unwrap(), wire);
         let back: Paired = serde_json::from_value(wire).unwrap();
