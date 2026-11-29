@@ -810,7 +810,7 @@ async fn put_blob(
 struct BlobQuery {
     /// `?w=`: the picture made this wide, for a slot narrower than it -- one
     /// of the widths on offer, or else the original (see
-    /// `jatayu_service::mail::view::scaled_blob`).
+    /// `jatayu_service::Service::scaled_blob`).
     w: Option<String>,
 }
 
@@ -877,7 +877,7 @@ async fn get_blob(
     // not the blob, and a range of the blob would not be a range of it.
     if let Some(width) = q.w.as_deref().and_then(jatayu_service::mail::view::width_tier) {
         let vault = server.service.require()?;
-        if let Some(bytes) = jatayu_service::mail::view::scaled_blob(&vault, id, width).await {
+        if let Some(bytes) = server.service.scaled_blob(&vault, id, width).await {
             return Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, jatayu_core::media::sniff_mime(&bytes))
@@ -1038,9 +1038,7 @@ async fn mail_image_response(
     let vault = server.service.require()?;
     let one_off = server.service.remote_images_allowed_once(message_id);
     let client = jatayu_service::http::public_client()?;
-    let served =
-        jatayu_service::mail::view::remote_image(&vault, client, message_id, token, one_off)
-            .await?;
+    let served = server.service.remote_image(&vault, client, message_id, token, one_off).await?;
     // Never cached: a placeholder answered before permission was granted
     // must not shadow the real picture once it is.
     mail_bytes_response(served, "no-store")
@@ -1147,7 +1145,7 @@ async fn get_news_image(
 
     let vault = server.service.require()?;
     let client = jatayu_service::http::public_client()?;
-    let served = jatayu_service::news::view::image(&vault, client, story, &token).await?;
+    let served = server.service.story_image(&vault, client, story, &token).await?;
     // Never cached, for the reason `get_mail_image` gives.
     mail_bytes_response(served, "no-store")
 }

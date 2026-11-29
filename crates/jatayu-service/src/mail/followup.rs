@@ -1102,7 +1102,7 @@ async fn look_at_account(
             Plan::Remark => remark(vault, &thread, mark).await,
             Plan::MarkOnly => {
                 look.marked += 1;
-                changed |= record(vault, &thread, mark, None).await;
+                changed |= record(service, vault, &thread, mark, None).await;
             }
             Plan::Ask(kind) => asks.push(Ask { thread, messages, newest, kind }),
         }
@@ -1142,7 +1142,7 @@ async fn look_at_account(
             Ok(answer) => {
                 look.asked += 1;
                 look.found += u32::from(answer.follow_up.is_some());
-                changed |= record(vault, &thread, answer.mark, answer.follow_up).await;
+                changed |= record(service, vault, &thread, answer.mark, answer.follow_up).await;
             }
             Err(e) => {
                 // Rested, so that a thread the model fails on every time is
@@ -1370,7 +1370,7 @@ async fn ask_reply(
 ) -> CommandResult<bool> {
     let answer = put(vault, judge, own, contacts, &ask, service.now()).await?;
     let waits = answer.follow_up.is_some();
-    if keep && record(vault, &ask.thread, answer.mark, answer.follow_up).await {
+    if keep && record(service, vault, &ask.thread, answer.mark, answer.follow_up).await {
         let change = Change {
             id: Some(ask.thread.id.to_string()),
             ..Change::new(Kind::Thread, Op::Updated)
@@ -1387,6 +1387,7 @@ async fn ask_reply(
 /// the top again, and the next tick asks afresh. A failed write is passed
 /// over as sorting's are; the worst it costs is asking once more.
 async fn record(
+    service: &Service,
     vault: &Arc<Vault>,
     thread: &Thread,
     mark: FollowUpMark,
@@ -1399,7 +1400,7 @@ async fn record(
     if changed {
         // The top bar's "needs you" count is kept for a while; this is what
         // it counts, so it is counted afresh.
-        crate::glance::forget_needs_you();
+        service.state.glance.forget_needs_you();
     }
     changed
 }

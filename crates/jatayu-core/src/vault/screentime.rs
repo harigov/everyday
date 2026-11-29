@@ -40,10 +40,9 @@ use crate::screentime::{
 };
 use crate::store::screentime::ScreenTimeStore;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 
 /// The longest range one report adds up: a year and a bit, enough for "this
 /// year against last" without a request that reads a decade of spans.
@@ -60,12 +59,6 @@ const MAX_BROWSER_ID: usize = 200;
 const MAX_TITLE_DAYS: u32 = 3650;
 /// How often heartbeats may trigger the retention sweep.
 const PRUNE_EVERY_SECS: i64 = 3600;
-
-/// When the retention sweep last ran from [`Vault::record_heartbeats`], in
-/// seconds since the epoch. Process-wide rather than per vault: a process
-/// has one vault open in practice, and the worst a second one costs is a
-/// sweep an hour late.
-static LAST_PRUNE: AtomicI64 = AtomicI64::new(0);
 
 impl Vault {
     /// Does this vault's backend store screen time?
@@ -114,11 +107,24 @@ impl Vault {
                 }
                 report.spans = spans.len() as u32;
             }
-            if settings.title_days > 0 && prune_due(now) {
+            if settings.title_days > 0 && self.prune_due(now) {
                 clear_old_titles(screen, settings, now)?;
             }
             Ok(report)
         })
+    }
+
+    /// Has an hour passed since this vault's last retention sweep? Claims
+    /// the next one if so, so two batches arriving together do not both
+    /// sweep. Per vault, so one person's sweep never starves another's.
+    fn prune_due(&self, now: Timestamp) -> bool {
+        let now = now.as_second();
+        let last = self.last_prune.load(Ordering::Relaxed);
+        now - last >= PRUNE_EVERY_SECS
+            && self
+                .last_prune
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
     }
 
     /// What a collector is told when it connects.
@@ -140,7 +146,7 @@ impl Vault {
     /// cannot make "compared with last week" compare two different moments.
     pub fn screen_report(&self, query: &ScreenQuery) -> Result<ScreenReport> {
         let days = range_days(query.from, query.to)?;
-        let tz = report::zone(&query.tz)?;
+        let tz = report::zone_in(&query.tz, &self.zone())?;
         let previous_from = query
             .from
             .checked_sub(jiff::Span::new().days(days))
@@ -163,7 +169,7 @@ impl Vault {
         tz: &str,
         devices: &[String],
     ) -> Result<ScreenTimeline> {
-        let tz = report::zone(tz)?;
+        let tz = report::zone_in(tz, &self.zone())?;
         let (start, end) = report::day_bounds(date, date, &tz);
         self.with_screen(|s| {
             let spans = s.spans(start, end)?;
@@ -193,8 +199,8 @@ impl Vault {
         })
     }
 
-    /// Minutes per day for a tracker with a screen-time source, in this
-    /// machine's time zone. `item` is an item key (`site:youtube.com`); one
+    /// Minutes per day for a tracker with a screen-time source, in the
+    /// person's time zone ([`Vault::zone`]). `item` is an item key (`site:youtube.com`); one
     /// nothing was recorded under counts nothing.
     ///
     /// A tracker may ask about any window, including one open at both ends,
@@ -208,7 +214,7 @@ impl Vault {
         category: Option<ScreenCategoryId>,
         item: Option<&str>,
     ) -> Result<BTreeMap<Date, f64>> {
-        let tz = TimeZone::system();
+        let tz = self.zone();
         self.with_screen(|s| {
             let Some(earliest) = s.earliest_span()? else { return Ok(BTreeMap::new()) };
             let (apps, categories, settings) = labels_of(s)?;
@@ -604,15 +610,6 @@ fn clear_old_titles(
 fn stream_key(key: &SecretKey, device: &str, collector: &str) -> String {
     let identity = format!("{device}\0{collector}");
     key.keyed_id(&identity)
-}
-
-/// Has an hour passed since the last sweep? Claims the next one if so, so
-/// two batches arriving together do not both sweep.
-fn prune_due(now: Timestamp) -> bool {
-    let now = now.as_second();
-    let last = LAST_PRUNE.load(Ordering::Relaxed);
-    now - last >= PRUNE_EVERY_SECS
-        && LAST_PRUNE.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
 }
 
 fn days_before(now: Timestamp, days: i64) -> Timestamp {

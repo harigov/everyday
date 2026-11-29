@@ -223,6 +223,10 @@ impl Vault {
         {
             tracing::warn!(error = %e, "could not ask account calendars to read their alerts");
         }
+        // The person's zone, read once now -- outside every lock -- so that
+        // `Vault::zone` never has to read the store, wherever it is called
+        // from. Only a server holding several people's vaults reads it.
+        self.prefill_person_zone();
         Ok(())
     }
 

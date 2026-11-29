@@ -3620,6 +3620,7 @@ fn test_gate(vault: Arc<Vault>, conversation: ConversationId) -> ConfirmGate {
         job: false,
         research: None,
         vault,
+        browser: Arc::default(),
         today: jiff::civil::date(2026, 9, 16),
         tz: "UTC".into(),
         conversation,

@@ -20,7 +20,7 @@ use jatayu_mail::oauth::{Loopback, LoopbackError};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, WWW_AUTHENTICATE};
 use tokio::sync::watch;
 
-use super::{HubError, OAuthHttp, core_token_auth, hub, read_connection, vault_task};
+use super::{Hub, HubError, OAuthHttp, core_token_auth, read_connection, vault_task};
 use crate::error::codes;
 
 /// How long the browser has to come back.
@@ -60,7 +60,16 @@ impl ConnectionSignIns {
     /// use the connection's own client or register one, bind the loopback
     /// (on the connection's `redirect_port`, if set), and answer the address
     /// to open. The wait for the browser starts at once in the background.
-    pub async fn begin(&self, vault: &Arc<Vault>, id: ConnectionId) -> Result<Begun, HubError> {
+    ///
+    /// `hub` is the person's own hub, which these sign-ins belong to: the
+    /// background task drops the connection's old client from it once the
+    /// new grant is sealed.
+    pub async fn begin(
+        &self,
+        hub: Arc<Hub>,
+        vault: &Arc<Vault>,
+        id: ConnectionId,
+    ) -> Result<Begun, HubError> {
         self.sweep();
         let (connection, secret) = read_connection(vault, id).await?;
         let (Transport::Http { url, .. }, AuthMethod::OAuth { client_id, scopes, redirect_port }) =
@@ -153,6 +162,7 @@ impl ConnectionSignIns {
         // the map after it speaks, so a caller late to ask still hears it.
         tokio::spawn(async move {
             let result = finish(
+                &hub,
                 &vault,
                 id,
                 loopback,
@@ -308,6 +318,7 @@ async fn challenge(http: &reqwest::Client, url: &str) -> (Option<String>, Option
 /// with the old one.
 #[allow(clippy::too_many_arguments)]
 async fn finish(
+    hub: &Hub,
     vault: &Arc<Vault>,
     id: ConnectionId,
     loopback: Loopback,
@@ -361,7 +372,7 @@ async fn finish(
         })
     })
     .await?;
-    hub().forget(id);
+    hub.forget(id);
     Ok(id)
 }
 

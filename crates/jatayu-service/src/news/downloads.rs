@@ -559,8 +559,7 @@ async fn download(
     let mime =
         if enclosure.mime.trim().is_empty() { &fetched.content_type } else { &enclosure.mime };
     let extension = extension_for(&enclosure.url, mime, enclosure.kind());
-    let date =
-        jatayu_core::model::local_date_in(story.published_at, &jatayu_core::model::system_tz());
+    let date = jatayu_core::model::local_date_in(story.published_at, &vault.zone_name());
     let options = ImportOptions {
         dir: Some(show_dir(&show)),
         name: Some(episode_name(date, &story.title, extension)),

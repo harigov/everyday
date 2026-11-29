@@ -674,7 +674,7 @@ async fn money_recurring(
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<Vec<Recurring>> {
-    let today = jiff::Zoned::now().date();
+    let today = svc.today();
     svc.on_vault(move |vault| vault.money_recurring(today)).await
 }
 

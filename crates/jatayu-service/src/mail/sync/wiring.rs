@@ -117,7 +117,12 @@ pub(crate) fn open(svc: &Arc<Service>, vault: &Arc<Vault>) -> Option<tokio::task
     };
     let index = Arc::new(DeferredIndex::default());
     let previous = succeed_index(&index_dir(vault), &index.released);
-    let opening = Opening { slot: Arc::downgrade(&index), vault: Arc::downgrade(vault), previous };
+    let opening = Opening {
+        slot: Arc::downgrade(&index),
+        vault: Arc::downgrade(vault),
+        previous,
+        opens: svc.state.search_opens.clone(),
+    };
     // One small sealed row, read once here -- see `ContactIndex`'s own docs
     // on why this is not a scan of every message on unlock.
     let contacts = Arc::new(crate::mail::sync::contacts::ContactIndex::load(vault));
@@ -138,15 +143,6 @@ pub(crate) fn open(svc: &Arc<Service>, vault: &Arc<Vault>) -> Option<tokio::task
     }
     opened
 }
-
-/// Serialises every open of the search index in this process, and the drop
-/// of one opened for a state that was replaced while it opened. Without it,
-/// a lock and a quick unlock could start the second open while the first
-/// still held tantivy's writer lock, and the second would come up dead
-/// until the next unlock. An index dropped by `close` itself needs no help:
-/// that drop is over before `close` returns. One something else still held
-/// when `close` let go of it is waited for -- see [`succeed_index`].
-static OPENS: Mutex<()> = Mutex::new(());
 
 /// The [`Released`] of the last [`DeferredIndex`] made for each index folder
 /// in this process -- see [`succeed_index`].
@@ -209,12 +205,14 @@ struct Opening {
     slot: Weak<DeferredIndex>,
     /// Weak too: an open still waiting its turn when the vault is closed must
     /// not keep it -- and its write lock -- alive past the close. Held strong
-    /// only for the open itself, which [`wait_for_opens`] lets a close wait
+    /// only for the open itself, which [`Opens::wait`] lets a close wait
     /// out.
     vault: Weak<Vault>,
     /// The index this one follows in the same folder, if something may still
     /// hold it -- see [`succeed_index`].
     previous: Option<Arc<Released>>,
+    /// This person's opens, which this one takes its turn in -- see [`Opens`].
+    opens: Arc<Opens>,
 }
 
 impl Opening {
@@ -253,7 +251,7 @@ impl Opening {
     /// already been replaced. Returns the index when the open self-healed it
     /// and this process should refill it -- see [`reindex_after_self_heal`].
     fn run(&self) -> Option<Arc<DeferredIndex>> {
-        let _opening = OPENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _opening = self.opens.take();
         if let Some(previous) = &self.previous {
             previous.wait(PREVIOUS_INDEX_WAIT, || self.slot.strong_count() > 0);
         }
@@ -293,15 +291,6 @@ impl Opening {
     }
 }
 
-/// Wait for an index open already under way to finish, and so to let go of
-/// its vault: what a close does after dropping mail's state, so the vault it
-/// closes is not kept open -- and locked for writing -- by an open that
-/// started a moment before. An open that has not started yet finds the state
-/// gone and does nothing.
-pub(crate) fn wait_for_opens() {
-    drop(OPENS.lock().unwrap_or_else(PoisonError::into_inner));
-}
-
 impl Drop for Opening {
     /// Answers whoever is waiting with an error if the open never finished
     /// -- it panicked, or a runtime shutting down dropped it unstarted --
@@ -309,7 +298,7 @@ impl Drop for Opening {
     fn drop(&mut self) {
         // Under the lock, for the same reason as the drops in `run`: the
         // hold taken here may turn out to be the last.
-        let _opening = OPENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _opening = self.opens.take();
         if let Some(index) = self.slot.upgrade()
             && index.opened.get().is_none()
         {
@@ -732,10 +721,10 @@ pub(crate) mod tests {
 
     /// A second handle on `vault`'s own index, holding its writer lock --
     /// standing in for another process that has the vault unlocked.
-    pub(crate) fn hold_index(vault: &Vault) -> MailIndex {
+    pub(crate) fn hold_index(opens: &Opens, vault: &Vault) -> MailIndex {
         // After any open still running in the background, which would
         // otherwise be the one holding the lock.
-        let _opening = OPENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _opening = opens.take();
         open_index(vault).unwrap()
     }
 
@@ -749,7 +738,7 @@ pub(crate) mod tests {
         let vault = Arc::new(vault);
 
         // Holding the open lock keeps the background open from starting.
-        let held = OPENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = svc.state.search_opens.take();
         let _ = open(&svc, &vault);
         assert!(svc.packs().is_some(), "the pack store opens on the spot");
         let index = svc.mail_index().expect("the index is installed before it opens");
@@ -786,12 +775,15 @@ pub(crate) mod tests {
 
         // And a lock before the open even started leaves nothing behind
         // holding the writer lock.
-        let held = OPENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = svc.state.search_opens.take();
         close(&svc);
         let _ = open(&svc, &vault);
         close(&svc);
         drop(held);
-        assert!(!hold_index(&vault).rebuild_needed(), "the writer lock must be free");
+        assert!(
+            !hold_index(&svc.state.search_opens, &vault).rebuild_needed(),
+            "the writer lock must be free"
+        );
     }
 
     /// A job that outlived the lock -- a batch of bodies still being indexed
@@ -856,8 +848,12 @@ pub(crate) mod tests {
         let (_vdir, vault) = test_vault();
         let index = Arc::new(DeferredIndex::default());
         let vault = Arc::new(vault);
-        let opening =
-            Opening { slot: Arc::downgrade(&index), vault: Arc::downgrade(&vault), previous: None };
+        let opening = Opening {
+            slot: Arc::downgrade(&index),
+            vault: Arc::downgrade(&vault),
+            previous: None,
+            opens: Arc::default(),
+        };
         drop(opening);
         assert!(index.rebuild_needed());
         assert!(index.search(&MailQuery::parse("anything"), 10, None).is_err());
@@ -981,15 +977,37 @@ pub(crate) mod tests {
     }
 }
 
-/// One person's search-index opens in flight (was `OPENS`).
+/// One person's search-index opens in flight.
 ///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+/// Serialises every open of this person's search index, and the drop of one
+/// opened for a state that was replaced while it opened. Without it, a lock
+/// and a quick unlock could start the second open while the first still held
+/// tantivy's writer lock, and the second would come up dead until the next
+/// unlock. An index dropped by `close` itself needs no help: that drop is over
+/// before `close` returns. One something else still held when `close` let go
+/// of it is waited for -- see [`succeed_index`].
+///
+/// Held per `Service` in [`crate::userstate::UserState`], not once per
+/// process: two people's indexes are in two folders and never share a writer
+/// lock, so one person's open has no reason to wait for another's, and a
+/// close waits only for its own person's.
 #[derive(Default)]
-pub struct Opens {}
+pub struct Opens {
+    turn: Mutex<()>,
+}
 
 impl Opens {
-    /// Wait for every search-index open in flight to finish. Blocking.
-    pub fn wait(&self) {}
+    /// Take the turn to open (or drop) an index; held until the guard goes.
+    fn take(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait for an index open already under way to finish, and so to let go
+    /// of its vault: what a close does after dropping mail's state, so the
+    /// vault it closes is not kept open -- and locked for writing -- by an
+    /// open that started a moment before. An open that has not started yet
+    /// finds the state gone and does nothing. Blocking.
+    pub fn wait(&self) {
+        drop(self.take());
+    }
 }

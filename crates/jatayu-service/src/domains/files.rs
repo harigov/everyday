@@ -361,10 +361,10 @@ async fn save_files_settings(
     .await?;
     // A new folder is a folder to watch and to look through; a different
     // trash period is nothing to wait five minutes for.
-    files::task::wake();
+    files::task::wake(&svc);
     // And what is indexed -- on or off, which folders -- is in these settings:
     // the documents' index has a pass to make now, not in five minutes.
-    crate::documents::task::wake();
+    crate::documents::task::wake(&svc);
     Ok(status)
 }
 
@@ -384,7 +384,7 @@ async fn set_up_files_folder(
         Ok(status_of(&vault, local)?)
     })
     .await?;
-    files::task::wake();
+    files::task::wake(&svc);
     Ok(status)
 }
 
@@ -1187,7 +1187,14 @@ mod tests {
     use crate::ctx::Caller;
 
     fn caller(caller: Caller) -> Ctx {
-        Ctx { caller, scopes: vec![Scope::Files], proved_at: None, request_id: None, window: None, user: None }
+        Ctx {
+            caller,
+            scopes: vec![Scope::Files],
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     #[test]

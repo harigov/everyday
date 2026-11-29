@@ -265,7 +265,7 @@ impl Progress {
         self.cancelled.load(Ordering::Relaxed)
     }
 
-    /// Stopped because somebody asked: [`stop`] rather than [`cancel`].
+    /// Stopped because somebody asked: [`BackupSlot::stop`] rather than [`BackupSlot::cancel`].
     pub fn stopped_by_user(&self) -> bool {
         self.by_user.load(Ordering::Relaxed)
     }
@@ -285,78 +285,99 @@ impl Progress {
     }
 }
 
-/// The one backup this process may have going. One at a time, because two
-/// would race for the destination's lock and stage the same databases.
-static CURRENT: Mutex<Option<Arc<Progress>>> = Mutex::new(None);
-
 /// Holding the slot. Dropping it frees the slot.
-pub struct Claim(Arc<Progress>);
+pub struct Claim {
+    slot: Arc<BackupSlot>,
+    progress: Arc<Progress>,
+}
 
 impl Claim {
     pub fn progress(&self) -> Arc<Progress> {
-        self.0.clone()
+        self.progress.clone()
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-        if current.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) {
+        let mut current = self.slot.current.lock().unwrap_or_else(|e| e.into_inner());
+        if current.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.progress)) {
             *current = None;
         }
     }
 }
 
-/// Take the slot for a backup, or `None` if one is already running.
-pub fn claim(manual: bool) -> Option<Claim> {
-    let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    if current.is_some() {
-        return None;
+/// One person's backup: the one they may have going, the scheduler's wake and
+/// whether a failure has been said. One `Service` holds one, in
+/// [`crate::userstate::UserState`]; the command line, which has no `Service`,
+/// makes its own.
+///
+/// One backup at a time per person, because two would race for the
+/// destination's lock and stage the same databases. Two people's backups do
+/// not contend: each has their own vault, destination and staging folder.
+#[derive(Default)]
+pub struct BackupSlot {
+    current: Mutex<Option<Arc<Progress>>>,
+    /// Rings the backup scheduler: the settings changed. `notify_one`, so a
+    /// ring while the scheduler is busy is kept for its next wait.
+    wake: tokio::sync::Notify,
+    /// Whether a failure has been said and not yet taken back.
+    said: std::sync::atomic::AtomicBool,
+}
+
+impl BackupSlot {
+    /// Take the slot for a backup, or `None` if one is already running.
+    pub fn claim(self: &Arc<Self>, manual: bool) -> Option<Claim> {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        if current.is_some() {
+            return None;
+        }
+        let progress = Progress::new(manual);
+        *current = Some(progress.clone());
+        Some(Claim { slot: self.clone(), progress })
     }
-    let progress = Progress::new(manual);
-    *current = Some(progress.clone());
-    Some(Claim(progress))
-}
 
-/// The backup this process is making, if it is making one.
-pub fn progress() -> Option<BackupProgress> {
-    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot())
-}
-
-/// Whether a backup is running in this process. Mail's compaction waits for
-/// it: a pack rewritten and dropped between the database being copied and
-/// the packs being read would be messages the copy names and does not hold.
-pub fn running() -> bool {
-    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-}
-
-/// Stop the backup in progress, if there is one, because the vault is
-/// locking: a backup holds keys derived from the vault's, and the lock
-/// promises none are left in memory. Nothing is recorded; the backup is
-/// still due, and is made after the next unlock.
-pub fn cancel() {
-    if let Some(p) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        p.cancel();
+    /// The backup being made, if one is.
+    pub fn progress(&self) -> Option<BackupProgress> {
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot())
     }
-}
 
-/// Stop the backup in progress because somebody pressed Stop. Recorded, so
-/// the schedule waits a whole interval instead of starting it again at its
-/// next look.
-pub fn stop() {
-    if let Some(p) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        p.by_user.store(true, Ordering::Relaxed);
-        p.cancel();
+    /// Whether a backup is running for this person. Mail's compaction waits
+    /// for it: a pack rewritten and dropped between the database being copied
+    /// and the packs being read would be messages the copy names and does not
+    /// hold.
+    pub fn running(&self) -> bool {
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
-}
 
-/// Whether a backup is running of the vault at `vault_root`, in this process
-/// or any other -- `jatayu backups run` on the command line while the app
-/// is open. Mail's compaction asks, before it drops a pack a backup may
-/// still be about to read. Another process is seen by its staging folder;
-/// see [`repo::staging_in_use`].
-pub fn running_on(vault_root: &std::path::Path) -> bool {
-    running() || repo::staging_in_use(vault_root)
+    /// Stop the backup in progress, if there is one, because the vault is
+    /// locking: a backup holds keys derived from the vault's, and the lock
+    /// promises none are left in memory. Nothing is recorded; the backup is
+    /// still due, and is made after the next unlock.
+    pub fn cancel(&self) {
+        if let Some(p) = self.current.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            p.cancel();
+        }
+    }
+
+    /// Stop the backup in progress because somebody pressed Stop. Recorded, so
+    /// the schedule waits a whole interval instead of starting it again at its
+    /// next look.
+    pub fn stop(&self) {
+        if let Some(p) = self.current.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            p.by_user.store(true, Ordering::Relaxed);
+            p.cancel();
+        }
+    }
+
+    /// Whether a backup is running of the vault at `vault_root`, by this
+    /// person here or by any process at all -- `jatayu backups run` on the
+    /// command line while the app is open. Mail's compaction asks, before it
+    /// drops a pack a backup may still be about to read. Another process is
+    /// seen by its staging folder; see [`repo::staging_in_use`], which is
+    /// keyed by the vault's folder and so is the same for everybody.
+    pub fn running_on(&self, vault_root: &std::path::Path) -> bool {
+        self.running() || repo::staging_in_use(vault_root)
+    }
 }
 
 /// How long after a failed backup the next is tried: half an hour, or the
@@ -516,20 +537,6 @@ pub fn parse_location(raw: &str, options: &LocationOptions) -> Result<Destinatio
 /// copy, or is making one now.
 pub fn host_name() -> String {
     gethostname::gethostname().to_string_lossy().into_owned()
-}
-
-
-/// One person's running backup, its wake and what was said (was `CURRENT`, `WAKE`, `SAID`).
-///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
-#[derive(Default)]
-pub struct BackupSlot {}
-
-impl BackupSlot {
-    /// Stop this person's backup, if one is running. Called when their vault locks.
-    pub fn cancel(&self) {}
 }
 
 #[cfg(test)]

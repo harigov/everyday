@@ -50,7 +50,7 @@
 //! it is, not the size it is drawn: eight hundred pixels square is two and a
 //! half megabytes of memory for an icon. So a blob's address may ask for one
 //! of [`WIDTHS`] with `?w=`, and gets the picture made that wide
-//! ([`scaled_blob`]) -- made when first asked for and kept in memory only,
+//! ([`Covers::scaled`]) -- made when first asked for and kept in memory only,
 //! since what comes out of the vault is plaintext and must not be written
 //! anywhere it was not sealed.
 
@@ -297,7 +297,7 @@ fn narrowed(image: &DynamicImage, width: u32) -> DynamicImage {
     from.resize_exact(width, height, FilterType::Lanczos3)
 }
 
-/// The largest blob [`scaled_blob`] reads to make a smaller copy of. A cover
+/// The largest blob [`Covers::scaled`] reads to make a smaller copy of. A cover
 /// is far under it; past it, the original is served as it always was.
 const MAX_SCALED_INPUT: u64 = 32 * 1024 * 1024;
 
@@ -368,8 +368,6 @@ impl Made {
     }
 }
 
-static MADE: LazyLock<Mutex<Made>> = LazyLock::new(Mutex::default);
-
 /// A few at a time -- half the processors, two to four: making a copy is ten or
 /// twenty milliseconds of one, a grid scrolled into view asks for forty at
 /// once, and the rest of the application wants the others meanwhile.
@@ -378,67 +376,81 @@ static MAKING: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
     tokio::sync::Semaphore::new((processors / 2).clamp(2, 4))
 });
 
-/// Blob `id` made `width` across ([`scaled`]), from memory when it was made
-/// before -- or `None` to serve the original: for a vault that is locked, a
-/// blob that is not a picture or is already that narrow, and anything that
-/// could not be read (whose original then answers with the error it has).
-pub async fn scaled_blob(vault: &Arc<Vault>, id: BlobId, width: u32) -> Option<Arc<Vec<u8>>> {
-    if !vault.is_unlocked() {
-        return None;
-    }
-    let key = (id, width);
-    if let Some(known) = MADE.lock().unwrap().get(key) {
-        return known;
-    }
-    let _turn = MAKING.acquire().await.ok()?;
-    // Made by whoever had the turn before this one, asking for the same.
-    let generation = {
-        let mut made = MADE.lock().unwrap();
-        if let Some(known) = made.get(key) {
-            return known;
-        }
-        made.generation
-    };
-    let store = vault.clone();
-    let made = blocking(move || {
-        if store.with_store(|s| s.blob_len(id))? > MAX_SCALED_INPUT {
-            return Ok(None);
-        }
-        let head = store.with_store(|s| s.get_blob_range(id, 0, 16))?;
-        if !scalable(media::sniff_mime(&head)) {
-            return Ok(None);
-        }
-        let bytes = store.with_store(|s| s.get_blob(id))?;
-        Ok(scaled(&bytes, width).map(Arc::new))
-    })
-    .await
-    .ok()?;
-    // A copy finished after the vault locked goes to whoever asked for it,
-    // and is not kept: `forget_scaled` has already been and gone.
-    if vault.is_unlocked() {
-        MADE.lock().unwrap().put_from(generation, key, made.clone());
-    }
-    made
-}
-
-/// Forget every smaller copy made: pictures out of the vault, in the clear,
-/// which should not outlive its being unlocked.
-pub fn forget_scaled() {
-    MADE.lock().unwrap().clear();
-}
-
-
-/// One person's decrypted, scaled picture copies (was `MADE`).
-///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+/// One person's decrypted, scaled picture copies. Held per `Service` in
+/// [`crate::userstate::UserState`]: the cache is keyed by blob and width only,
+/// so a cache shared by several people would answer one with another's
+/// picture. The generation counter that refuses a copy finished after a lock
+/// lives in it too, so one person locking cannot make another's copies be
+/// kept (or dropped) wrongly. What is shared is [`MAKING`], the arbiter of
+/// processor time, which is the machine's.
 #[derive(Default)]
-pub struct Covers {}
+pub struct Covers {
+    made: Mutex<Made>,
+}
 
 impl Covers {
-    /// Drop every copy. Called when the vault locks.
-    pub fn forget(&self) {}
+    /// Blob `id` made `width` across ([`scaled`]), from memory when it was
+    /// made before -- or `None` to serve the original: for a vault that is
+    /// locked, a blob that is not a picture or is already that narrow, and
+    /// anything that could not be read (whose original then answers with the
+    /// error it has).
+    pub async fn scaled(&self, vault: &Arc<Vault>, id: BlobId, width: u32) -> Option<Arc<Vec<u8>>> {
+        if !vault.is_unlocked() {
+            return None;
+        }
+        let key = (id, width);
+        if let Some(known) = self.made.lock().unwrap().get(key) {
+            return known;
+        }
+        let _turn = MAKING.acquire().await.ok()?;
+        // Made by whoever had the turn before this one, asking for the same.
+        let generation = {
+            let mut made = self.made.lock().unwrap();
+            if let Some(known) = made.get(key) {
+                return known;
+            }
+            made.generation
+        };
+        let store = vault.clone();
+        let made = blocking(move || {
+            if store.with_store(|s| s.blob_len(id))? > MAX_SCALED_INPUT {
+                return Ok(None);
+            }
+            let head = store.with_store(|s| s.get_blob_range(id, 0, 16))?;
+            if !scalable(media::sniff_mime(&head)) {
+                return Ok(None);
+            }
+            let bytes = store.with_store(|s| s.get_blob(id))?;
+            Ok(scaled(&bytes, width).map(Arc::new))
+        })
+        .await
+        .ok()?;
+        // A copy finished after the vault locked goes to whoever asked for it,
+        // and is not kept: `forget` has already been and gone.
+        if vault.is_unlocked() {
+            self.made.lock().unwrap().put_from(generation, key, made.clone());
+        }
+        made
+    }
+
+    /// Forget every smaller copy made: pictures out of the vault, in the
+    /// clear, which should not outlive its being unlocked. Called when the
+    /// vault locks.
+    pub fn forget(&self) {
+        self.made.lock().unwrap().clear();
+    }
+}
+
+impl crate::service::Service {
+    /// [`Covers::scaled`] on this person's own cache.
+    pub async fn scaled_blob(
+        &self,
+        vault: &std::sync::Arc<jatayu_core::Vault>,
+        id: jatayu_core::BlobId,
+        width: u32,
+    ) -> Option<std::sync::Arc<Vec<u8>>> {
+        self.state.covers.scaled(vault, id, width).await
+    }
 }
 
 #[cfg(test)]
@@ -695,14 +707,20 @@ mod tests {
             vault.put_blob(&jpeg_at(&gradient(600, 900, |x, y| (x ^ y) as u8), 90)).unwrap();
         let text = vault.put_blob(b"a note, not a picture").unwrap();
 
-        let small = scaled_blob(&vault, cover, 200).await.expect("a picture wider than asked");
+        let covers = Covers::default();
+        let small = covers.scaled(&vault, cover, 200).await.expect("a picture wider than asked");
         assert_eq!(size(&small), (200, 300));
         // The second time is the same copy, from memory.
-        let again = scaled_blob(&vault, cover, 200).await.unwrap();
+        let again = covers.scaled(&vault, cover, 200).await.unwrap();
         assert!(Arc::ptr_eq(&small, &again));
-        assert!(scaled_blob(&vault, text, 200).await.is_none());
+        assert!(covers.scaled(&vault, text, 200).await.is_none());
+
+        // Another person's cache does not hold it: nothing is shared.
+        let other = Covers::default();
+        let theirs = other.scaled(&vault, cover, 200).await.unwrap();
+        assert!(!Arc::ptr_eq(&small, &theirs));
 
         vault.lock();
-        assert!(scaled_blob(&vault, cover, 200).await.is_none(), "a locked vault serves nothing");
+        assert!(covers.scaled(&vault, cover, 200).await.is_none(), "a locked vault serves nothing");
     }
 }

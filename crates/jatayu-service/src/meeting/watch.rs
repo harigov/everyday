@@ -64,7 +64,7 @@ use jatayu_core::meeting::{
 use jatayu_core::store::calendars::EventQuery;
 use jatayu_core::store::meetings::RecordingQuery;
 use jatayu_core::{Result as CoreResult, Vault};
-use jiff::{Span, Timestamp, tz::TimeZone};
+use jiff::{Span, Timestamp};
 
 use crate::domains::meetings::{MeetingNow, ResumeHint};
 use crate::error::CommandResult;
@@ -153,7 +153,7 @@ fn offer_for(
 /// starting just after midnight, looked at just before it, must not fall
 /// outside the query's own window.
 fn nearby_events(vault: &Vault, now: Timestamp) -> CoreResult<Vec<Event>> {
-    let today = now.to_zoned(TimeZone::system()).date();
+    let today = now.to_zoned(vault.zone()).date();
     vault.events(&EventQuery {
         from: today.checked_sub(Span::new().days(1)).ok(),
         to: today.checked_add(Span::new().days(1)).ok(),
@@ -497,6 +497,7 @@ mod tests {
     use jatayu_core::id::{AccountId, EventId, TemplateId};
     use jatayu_core::meeting::{EventRef, MeetingSettings, Recording, Stage, TranscriberConfig};
     use jatayu_core::speech::SpeechConfig;
+    use jiff::tz::TimeZone;
     use std::sync::Mutex as StdMutex;
 
     fn env() -> (Arc<Service>, Arc<Vault>, tempfile::TempDir) {

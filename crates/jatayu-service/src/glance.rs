@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jatayu_core::mail::FollowUpKind;
-use jatayu_core::model::{local_date_in, system_tz};
+use jatayu_core::model::local_date_in;
 use jatayu_core::store::mail::ThreadFilter;
 use jatayu_core::store::tasks::{ParentScope, ProjectScope, TaskQuery};
 use jatayu_core::task::{Assignee, Task};
@@ -169,21 +169,9 @@ pub async fn glance(
 /// bar's minute-by-minute (and on-every-change) asking cannot afford.
 const NEEDS_YOU_TTL: Duration = Duration::from_secs(120);
 
-/// The last count of mail needing a reply: when it was made, for which open
-/// vault (by address, so locking or switching vaults never serves another's
-/// number), and what it was.
-static NEEDS_YOU: Mutex<Option<(Instant, usize, u64)>> = Mutex::new(None);
-
-/// Drop the remembered count, so the next glance counts afresh. Called when
-/// something changes it that the glance would otherwise not see for two
-/// minutes: a follow-up dismissed.
-pub(crate) fn forget_needs_you() {
-    *NEEDS_YOU.lock().unwrap() = None;
-}
-
 async fn needs_you(service: &Arc<Service>, vault: &Arc<Vault>) -> Option<u64> {
     let key = Arc::as_ptr(vault) as usize;
-    if let Some((at, of, n)) = *NEEDS_YOU.lock().unwrap()
+    if let Some((at, of, n)) = *service.state.glance.needs_you.lock().unwrap()
         && of == key
         && at.elapsed() < NEEDS_YOU_TTL
     {
@@ -195,7 +183,7 @@ async fn needs_you(service: &Arc<Service>, vault: &Arc<Vault>) -> Option<u64> {
                 .iter()
                 .filter(|t| t.follow_up.as_ref().is_some_and(|f| f.kind == FollowUpKind::Reply))
                 .count() as u64;
-            *NEEDS_YOU.lock().unwrap() = Some((Instant::now(), key, n));
+            *service.state.glance.needs_you.lock().unwrap() = Some((Instant::now(), key, n));
             Some(n)
         }
         Err(e) => {
@@ -213,7 +201,7 @@ fn read_all(
     now: Timestamp,
     week_start: Option<Date>,
 ) -> Glance {
-    let tz = system_tz();
+    let tz = vault.zone_name();
     let today = local_date_in(now, &tz);
     let mut out = Glance::default();
     let has = |s: GlanceStat| wants.contains(&s);
@@ -448,14 +436,28 @@ impl Service {
     }
 }
 
-
-/// One person's cached top-bar counts (was `NEEDS_YOU`).
+/// One person's cached top-bar counts.
 ///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+/// The count of mail needing a reply walks and decrypts pages of threads, so
+/// it is kept for [`NEEDS_YOU_TTL`]. It was one slot for the whole process,
+/// keyed by the open vault's address, which with several people's vaults open
+/// at once would have been refilled by each in turn and served to none.
 #[derive(Default)]
-pub struct GlanceCache {}
+pub struct GlanceCache {
+    /// The last count of mail needing a reply: when it was made, for which
+    /// open vault (by address, so locking or switching vaults never serves
+    /// another's number), and what it was.
+    needs_you: Mutex<Option<(Instant, usize, u64)>>,
+}
+
+impl GlanceCache {
+    /// Drop the remembered count, so the next glance counts afresh. Called
+    /// when something changes it that the glance would otherwise not see for
+    /// two minutes: a follow-up dismissed.
+    pub(crate) fn forget_needs_you(&self) {
+        *self.needs_you.lock().unwrap() = None;
+    }
+}
 
 #[cfg(test)]
 mod tests {

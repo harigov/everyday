@@ -235,7 +235,7 @@ async fn propose(
         }
     };
 
-    let read = read_answer(&answer, document, jatayu_core::model::today_local(), svc.now());
+    let read = read_answer(&answer, document, svc.today(), svc.now());
     if read.labs.is_empty() {
         return Err(CommandError::new(
             codes::UNREADABLE,
@@ -254,7 +254,7 @@ async fn propose(
 /// it. No name and no city go: the model needs neither to read a table.
 async fn about_line(vault: &Arc<Vault>) -> String {
     let vault = vault.clone();
-    let today = jatayu_core::model::today_local();
+    let today = vault.today();
     let basics = blocking(move || Ok(vault.profile().ok().and_then(|p| p.basics(today))))
         .await
         .ok()

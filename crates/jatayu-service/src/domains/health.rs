@@ -618,7 +618,7 @@ async fn import_apple_health_file(
         }
         // Asked before a sealed export is decrypted, which can be gigabytes
         // of somebody's health written out in the clear only to be refused.
-        if import::status().state == "running" {
+        if import::status(&svc.state.health_import).state == "running" {
             return Err(CommandError::new(
                 codes::BUSY,
                 "an Apple Health import is already running",
@@ -665,17 +665,17 @@ async fn import_apple_health_file(
 }
 
 async fn apple_import_status(
-    _svc: Arc<Service>,
+    svc: Arc<Service>,
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<ImportStatus> {
-    Ok(import::status())
+    Ok(import::status(&svc.state.health_import))
 }
 
 /// Stop the running import at its next batch. Answers whether one was
 /// running.
-async fn cancel_apple_import(_svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<bool> {
-    Ok(import::cancel())
+async fn cancel_apple_import(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<bool> {
+    Ok(import::cancel(&svc.state.health_import))
 }
 
 // ---- the food-lookup key ---------------------------------------------------

@@ -19,7 +19,7 @@ use crate::karma::{
     RETURN_AFTER_MISSED, RETURN_POINTS, RULES_VERSION, Rank, RankReached, RankStanding, SettledDay,
     Siddhi, SiddhiEarned, habit_points,
 };
-use crate::model::{local_date_in, system_tz};
+use crate::model::local_date_in;
 use crate::purpose::GoalStatus;
 use crate::store::EntryQuery;
 use crate::store::library::LogQuery;
@@ -317,7 +317,7 @@ impl Vault {
 
     /// Every deed from `from` to `to`, by day.
     fn deeds(&self, from: Date, to: Date) -> Result<BTreeMap<Date, Vec<Deed>>> {
-        let tz = system_tz();
+        let tz = self.zone_name();
         let mut out: BTreeMap<Date, Vec<Deed>> = BTreeMap::new();
         let mut add = |date: Date, deed: Deed| {
             if date >= from && date <= to && deed.points != 0 {

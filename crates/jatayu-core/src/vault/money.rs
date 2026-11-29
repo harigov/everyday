@@ -359,7 +359,7 @@ impl Vault {
     pub fn save_bank_account(&self, account: &BankAccount) -> Result<()> {
         self.writable()?;
         let name = name_text("an account's name", &account.name)?;
-        let today = today();
+        let today = self.today();
         self.write_in(&self.gates.money, |u| {
             let money = u.money()?;
             let mut stored = money.get_account(account.id)?;
@@ -798,7 +798,7 @@ impl Vault {
     /// a rule's or a person's choice is not.
     pub fn apply_bank_sync(&self, link: BankLinkId, delta: &SyncDelta) -> Result<SyncOutcome> {
         self.writable()?;
-        let today = today();
+        let today = self.today();
         let applied = self.write_in(&self.gates.money, |u| {
             // Derived here, not through `money_key`: that takes the state
             // lock this closure already holds.
@@ -1173,11 +1173,6 @@ fn hint(client_id: &str) -> String {
         return String::new();
     }
     chars[chars.len() - 4..].iter().collect()
-}
-
-/// Today, where this computer is: the day a balance snapshot is filed under.
-fn today() -> Date {
-    jiff::Zoned::now().date()
 }
 
 /// A string a person typed, trimmed and no longer than `max` characters.

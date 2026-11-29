@@ -15,10 +15,8 @@ use crate::command;
 use crate::ctx::Ctx;
 use crate::error::CommandResult;
 use crate::service::{Service, blocking};
-use jatayu_core::model::{local_date_in, system_tz};
 use jatayu_core::template::{self, Context, Rendered, Template, TemplateUse};
 use jatayu_core::{JournalId, TemplateId};
-use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -110,8 +108,9 @@ async fn render_template(
     args: RenderTemplate,
 ) -> CommandResult<Rendered> {
     let vault = svc.require()?;
+    let today = svc.today();
     blocking(move || {
-        let date = args.date.unwrap_or_else(|| local_date_in(Timestamp::now(), &system_tz()));
+        let date = args.date.unwrap_or(today);
         let journal = match args.journal_id {
             Some(id) => Some(vault.journal(id)?.name),
             None => None,

@@ -34,14 +34,12 @@ const WINDOW: SignedDuration = SignedDuration::from_mins(5);
 /// in -- and short enough that a long-running process does not collect them.
 const REMEMBER: SignedDuration = SignedDuration::from_hours(24);
 
-/// What has been announced, by notification key, and the time each was for.
-static ANNOUNCED: Mutex<Option<HashMap<String, Timestamp>>> = Mutex::new(None);
-
 /// One pass. Never fails the scheduler: what goes wrong is logged.
 pub async fn sweep(svc: &Arc<Service>, vault: &Arc<Vault>, now: Timestamp) {
     let looked = blocking({
         let vault = vault.clone();
-        move || Ok(look(&vault, now))
+        let svc = svc.clone();
+        move || Ok(look(&vault, &svc.state.health_announced, now))
     })
     .await;
     let notices = match looked {
@@ -58,7 +56,7 @@ pub async fn sweep(svc: &Arc<Service>, vault: &Arc<Vault>, now: Timestamp) {
 
 /// Everything to say this minute. A failure to look at one thing is logged
 /// and does not cost the other.
-fn look(vault: &Vault, now: Timestamp) -> Vec<Notification> {
+fn look(vault: &Vault, memory: &Announced, now: Timestamp) -> Vec<Notification> {
     if !vault.supports_health() {
         return Vec::new();
     }
@@ -69,9 +67,9 @@ fn look(vault: &Vault, now: Timestamp) -> Vec<Notification> {
             return Vec::new();
         }
     };
-    let tz = jatayu_core::model::system_tz();
+    let tz = vault.zone_name();
     let zone = TimeZone::get(&tz).unwrap_or(TimeZone::UTC);
-    let mut announced = ANNOUNCED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut announced = memory.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let announced = announced.get_or_insert_with(HashMap::new);
     announced.retain(|_, at| now.duration_since(*at) < REMEMBER);
 
@@ -191,14 +189,20 @@ fn quiet_notices(
     notices
 }
 
-
-/// One person's medication-dose notices already raised (was `ANNOUNCED`).
-///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+/// What has been announced, by notification key, and the time each was for.
+/// One per person's `Service`: it was a `static`, which on a server holding
+/// several people would have grown with all of their keys and outlived each
+/// of their sessions.
 #[derive(Default)]
-pub struct Announced {}
+pub struct Announced(Mutex<Option<HashMap<String, Timestamp>>>);
+
+impl Announced {
+    /// Forget everything announced. For when the vault locks: the keys name
+    /// medications, and nothing needs them once the person is away.
+    pub fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
 
 #[cfg(test)]
 mod tests {

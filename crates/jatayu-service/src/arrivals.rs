@@ -590,16 +590,22 @@ pub fn select_fresh(
 /// Notifications for [`select_fresh`]'s answer. A few events are named
 /// individually; more than that is one line, or a calendar that gained a
 /// conference's worth of sessions would post a conference's worth of banners.
+///
+/// `zone` is the person's: a time is read out in their day, not the machine's.
 pub fn fresh_notices(
     calendar_id: &str,
     calendar_name: &str,
     events: &[FreshEvent],
+    zone: &TimeZone,
 ) -> Vec<Notification> {
     if events.is_empty() {
         return Vec::new();
     }
     if events.len() <= FRESH_INDIVIDUAL_CAP {
-        return events.iter().map(|event| one_fresh(calendar_id, calendar_name, event)).collect();
+        return events
+            .iter()
+            .map(|event| one_fresh(calendar_id, calendar_name, event, zone))
+            .collect();
     }
     let listed =
         events.iter().take(FRESH_INDIVIDUAL_CAP).map(event_title).collect::<Vec<_>>().join(", ");
@@ -613,8 +619,13 @@ pub fn fresh_notices(
     ]
 }
 
-fn one_fresh(calendar_id: &str, calendar_name: &str, event: &FreshEvent) -> Notification {
-    let when = when_label(event);
+fn one_fresh(
+    calendar_id: &str,
+    calendar_name: &str,
+    event: &FreshEvent,
+    zone: &TimeZone,
+) -> Notification {
+    let when = when_label(event, zone);
     let body = match calendar_name.trim() {
         "" => when,
         name => format!("{when} · {name}"),
@@ -636,11 +647,11 @@ fn calendar_label(name: &str) -> String {
     if name.is_empty() { "your calendar".to_string() } else { name.to_string() }
 }
 
-fn when_label(event: &FreshEvent) -> String {
+fn when_label(event: &FreshEvent, zone: &TimeZone) -> String {
     if event.all_day {
         event.local_date.strftime("%a %-d %b, all day").to_string()
     } else {
-        event.start.to_zoned(jiff::tz::TimeZone::system()).strftime("%a %-d %b, %H:%M").to_string()
+        event.start.to_zoned(zone.clone()).strftime("%a %-d %b, %H:%M").to_string()
     }
 }
 
@@ -652,7 +663,8 @@ pub fn event_identities(
     calendar: &Calendar,
     now: Timestamp,
 ) -> CoreResult<HashSet<String>> {
-    let events = vault.events(&window_query(calendar.id, now, BEFORE_AHEAD_DAYS))?;
+    let zone = vault.zone();
+    let events = vault.events(&window_query(calendar.id, now, BEFORE_AHEAD_DAYS, &zone))?;
     Ok(events
         .iter()
         .map(|event| event_identity(&calendar.origin, &event.uid).to_string())
@@ -669,22 +681,24 @@ pub fn announce_fresh_events(
     before: &HashSet<String>,
 ) {
     let now = svc.now();
-    let Ok(events) = vault.events(&window_query(calendar.id, now, FRESH_HORIZON_SECS / 86_400 + 1))
+    let zone = vault.zone();
+    let Ok(events) =
+        vault.events(&window_query(calendar.id, now, FRESH_HORIZON_SECS / 86_400 + 1, &zone))
     else {
         return;
     };
     let events = events.iter().map(|event| fresh_from(calendar, event)).collect::<Vec<_>>();
     let fresh = select_fresh(before, &events, now);
-    for notice in fresh_notices(&calendar.id.to_string(), &calendar.name, &fresh) {
+    for notice in fresh_notices(&calendar.id.to_string(), &calendar.name, &fresh, &zone) {
         svc.events().notify(notice);
     }
 }
 
-/// `id`'s events from yesterday to `ahead` days from now, in this machine's
+/// `id`'s events from yesterday to `ahead` days from now, in the person's
 /// days -- a day either side of the exact window, which the filters after
 /// it settle.
-fn window_query(id: CalendarId, now: Timestamp, ahead: i64) -> EventQuery {
-    let today = now.to_zoned(jiff::tz::TimeZone::system()).date();
+fn window_query(id: CalendarId, now: Timestamp, ahead: i64, zone: &TimeZone) -> EventQuery {
+    let today = now.to_zoned(zone.clone()).date();
     EventQuery {
         calendar_id: Some(id),
         from: today.checked_sub(jiff::Span::new().days(1)).ok(),
@@ -904,10 +918,9 @@ const REMIND_NEAR_DAYS: i64 = 2;
 const REMIND_AHEAD_DAYS: i64 = (jatayu_core::calendar::MAX_ALERT_MINUTES / (24 * 60)) as i64 + 1;
 const REMIND_WIDE_EVERY_SECS: i64 = 10 * 60;
 
-/// When the reminder tick last looked [`REMIND_AHEAD_DAYS`] ahead, in seconds
-/// of the service's clock. Process-wide like the scheduler's own markers; a
-/// vault switched to looks a week ahead at its first chance regardless.
-static WIDE_LOOK_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+// When the reminder tick last looked [`REMIND_AHEAD_DAYS`] ahead is kept per
+// person in `SchedulerMarks` (`crate::scheduler`): a process-wide mark made
+// the second person's tick think the first's look was its own.
 
 /// One pass of "something on the calendar is coming up".
 ///
@@ -925,14 +938,15 @@ pub fn tick_calendars(svc: &Service, vault: &Vault) {
 }
 
 fn tick_calendars_inner(svc: &Service, vault: &Vault) -> CoreResult<()> {
-    use std::sync::atomic::Ordering;
-
     let settings = vault.agent_settings().map(|s| s.reminders.events).unwrap_or_default();
     let now = svc.now();
-    let zone = TimeZone::system();
+    let zone = svc.zone();
     let today = now.to_zoned(zone.clone()).date();
-    let last_wide = WIDE_LOOK_AT.load(Ordering::Relaxed);
-    let wide = last_wide == i64::MIN || now.as_second() - last_wide >= REMIND_WIDE_EVERY_SECS;
+    let wide = svc
+        .state
+        .sched
+        .last_wide_look()
+        .is_none_or(|last| now.as_second() - last >= REMIND_WIDE_EVERY_SECS);
     let ahead = if wide { REMIND_AHEAD_DAYS } else { REMIND_NEAR_DAYS };
     let events = vault.events(&EventQuery {
         from: today.checked_sub(jiff::Span::new().days(1)).ok(),
@@ -941,7 +955,7 @@ fn tick_calendars_inner(svc: &Service, vault: &Vault) -> CoreResult<()> {
         ..Default::default()
     })?;
     if wide {
-        WIDE_LOOK_AT.store(now.as_second(), Ordering::Relaxed);
+        svc.state.sched.wide_look_made(now.as_second());
     }
     let all: Vec<ReminderEvent> = events
         .iter()
@@ -1461,7 +1475,7 @@ mod tests {
         let mut holiday = fresh("day", 1_792_713_600, 1_792_800_000);
         holiday.all_day = true;
         holiday.local_date = jiff::civil::date(2026, 10, 23);
-        assert_eq!(when_label(&holiday), "Fri 23 Oct, all day");
+        assert_eq!(when_label(&holiday, &TimeZone::system()), "Fri 23 Oct, all day");
     }
 
     #[test]
@@ -1470,12 +1484,12 @@ mod tests {
         let events: Vec<_> = (0..4)
             .map(|i| fresh(&format!("e{i}"), now.as_second() + i, now.as_second() + 60))
             .collect();
-        let notices = fresh_notices("cal", "Work", &events);
+        let notices = fresh_notices("cal", "Work", &events, &TimeZone::system());
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].title, "4 new events on Work");
         assert_eq!(notices[0].key.as_deref(), Some("calendar-new:cal"));
 
-        let one = fresh_notices("cal", "Work", &events[..1]);
+        let one = fresh_notices("cal", "Work", &events[..1], &TimeZone::system());
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].title, "Event e0");
         assert_eq!(one[0].key.as_deref(), Some("event-new:cal:e0"));

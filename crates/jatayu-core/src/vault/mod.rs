@@ -69,6 +69,7 @@ pub mod upnext_entry;
 mod writing;
 
 pub use backup::BACKUP_STAGING_DIRNAME;
+pub use files::UploadState;
 pub use header::VaultHeader;
 pub use listening::{MAX_AUTOFILL, MAX_CRITERIA, MAX_CRITERION_CHARS, QueuePlace};
 
@@ -114,7 +115,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use session::Unlocked;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
@@ -246,6 +247,34 @@ pub struct Vault {
     /// Only consulted on a server holding several people's vaults -- see
     /// [`Vault::zone`].
     person_zone: RwLock<Option<jiff::tz::TimeZone>>,
+    /// Uploads begun here and neither finished nor cancelled, by ticket. A
+    /// ticket belongs to the vault that issued it: another person's vault in
+    /// the same process neither sees it nor counts against its table.
+    uploads: files::UploadTable,
+    /// When the screen-time retention sweep last ran from this vault, in
+    /// seconds since the epoch -- see `Vault::record_heartbeats`.
+    last_prune: AtomicI64,
+    /// The locks that make a read-change-write of one record whole.
+    edit_locks: EditLocks,
+}
+
+/// One lock for each record this vault changes by reading it whole, changing
+/// it and writing it back, held across those three steps so two changes at
+/// once cannot each write over what the other added. Per vault, because the
+/// records are: a process may hold several people's vaults open, and one
+/// person's save must not wait for another's.
+#[derive(Default)]
+struct EditLocks {
+    /// A brief's routine found or made -- see `Vault::set_brief`.
+    set_brief: Mutex<()>,
+    /// The keep-in-touch record -- see `Vault::update_keep_in_touch`.
+    keep_in_touch: Mutex<()>,
+    /// The connections row -- see the connections module.
+    connections: Mutex<()>,
+    /// The assistant's settings -- see `Vault::update_agent_settings`.
+    agent_settings: Mutex<()>,
+    /// The assistant's book -- see `Vault::update_assistant_book`.
+    assistant_book: Mutex<()>,
 }
 
 impl Vault {
@@ -352,6 +381,9 @@ impl Vault {
             integrity_check: Mutex::new(None),
             gates: session::Gates::default(),
             person_zone: RwLock::new(None),
+            uploads: files::UploadTable::default(),
+            last_prune: AtomicI64::new(0),
+            edit_locks: EditLocks::default(),
         };
 
         // A backend that cannot be opened must not leave a vault behind.
@@ -469,6 +501,9 @@ impl Vault {
             integrity_check: Mutex::new(None),
             gates: session::Gates::default(),
             person_zone: RwLock::new(None),
+            uploads: files::UploadTable::default(),
+            last_prune: AtomicI64::new(0),
+            edit_locks: EditLocks::default(),
         };
         if activate && !encrypted {
             vault.activate(None)?;

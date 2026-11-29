@@ -59,7 +59,14 @@ async fn fails(svc: &Arc<Service>, name: &str, args: Value) -> CommandError {
 /// A caller holding exactly `scopes`, as a paired device or the phone's
 /// token would.
 fn holding(scopes: Vec<Scope>) -> Ctx {
-    Ctx { caller: Caller::Device("a-phone".into()), scopes, proved_at: None, request_id: None, window: None, user: None }
+    Ctx {
+        caller: Caller::Device("a-phone".into()),
+        scopes,
+        proved_at: None,
+        request_id: None,
+        window: None,
+        user: None,
+    }
 }
 
 /// A source of `connector`, as the interface would save a new one.

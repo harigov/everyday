@@ -14,7 +14,7 @@ use jatayu_core::meeting::{EventRef, Recording, SAMPLE_RATE, Stage, Track, Track
 use jatayu_core::store::calendars::EventQuery;
 use jatayu_core::store::meetings::RecordingQuery;
 use jatayu_core::{RecordingId, Vault};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::Timestamp;
 
 use crate::error::CommandResult;
 use crate::meeting::{spool, watch};
@@ -145,7 +145,7 @@ fn load(vault: &Vault, id: RecordingId) -> CommandResult<Option<Loaded>> {
         return Ok(None);
     }
     let span = span_of(&recording);
-    let zone = TimeZone::system();
+    let zone = vault.zone();
     let day = |t: Timestamp, by: i64| {
         t.to_zoned(zone.clone()).date().checked_add(jiff::Span::new().days(by)).ok()
     };

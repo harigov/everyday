@@ -2,8 +2,10 @@
 //! own, batch by batch through `Vault::ingest_health`, with progress the
 //! interface polls and a cancel that stops at the next batch.
 //!
-//! The status is process-wide -- one vault is open, one import runs -- and
-//! answered by [`status`] to `apple_import_status`. A change of
+//! The status is one person's -- an [`ImportSlot`] held per `Service` -- and
+//! answered by [`status`] to `apple_import_status`. One import runs at a time
+//! for a person; another person's import is neither seen by this one's status
+//! nor stopped by its cancel. A change of
 //! `HealthSample` is raised after each batch so the screens fill in as it
 //! goes.
 //!
@@ -41,29 +43,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// What the source an import creates is called.
 const SOURCE_NAME: &str = "Apple Health export";
 
-/// What the reader answers, as `Error::Invalid`, when [`CANCEL`] stopped it.
+/// What the reader answers, as `Error::Invalid`, when [`ImportSlot::cancel`] stopped it.
 const CANCELLED: &str = "cancelled";
 
 const RUNNING: &str = "running";
-
-/// Where the current (or last) import is. `None` until the first starts.
-static STATUS: Mutex<Option<ImportStatus>> = Mutex::new(None);
-
-/// Set by [`cancel`], read by the reader at each batch boundary.
-static CANCEL: AtomicBool = AtomicBool::new(false);
-
-fn current() -> MutexGuard<'static, Option<ImportStatus>> {
-    // A panic while the status was held could only have been in the one-line
-    // closures below, which leave it whole; carry on with what is there.
-    STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Change the status, if there is one.
-fn update(change: impl FnOnce(&mut ImportStatus)) {
-    if let Some(status) = current().as_mut() {
-        change(status);
-    }
-}
 
 /// Start importing the export at `path` into `source` (an Apple export
 /// source; one is created, named "Apple Health export", if `None`).
@@ -100,6 +83,7 @@ pub fn start(
         }
     }
 
+    let slot = &svc.state.health_import;
     let started = ImportStatus {
         state: RUNNING.into(),
         file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -107,14 +91,14 @@ pub fn start(
         ..ImportStatus::default()
     };
     {
-        let mut status = current();
+        let mut status = slot.current();
         if status.as_ref().is_some_and(|s| s.state == RUNNING) {
             return Err(CommandError::new(
                 codes::BUSY,
                 "an Apple Health import is already running",
             ));
         }
-        CANCEL.store(false, Ordering::SeqCst);
+        slot.cancel.store(false, Ordering::SeqCst);
         *status = Some(started.clone());
     }
 
@@ -127,7 +111,7 @@ pub fn start(
     if let Err(e) = worker {
         tracing::warn!(error = %e, "could not start the Apple Health import's thread");
         let now = svc.now();
-        update(|s| {
+        slot.update(|s| {
             s.state = "failed".into();
             s.error = "the import could not be started".into();
             s.finished_at = Some(now);
@@ -138,16 +122,16 @@ pub fn start(
 }
 
 /// Where the current (or last) import is.
-pub fn status() -> ImportStatus {
+pub fn status(slot: &ImportSlot) -> ImportStatus {
     let idle = || ImportStatus { state: "idle".into(), ..ImportStatus::default() };
-    current().clone().unwrap_or_else(idle)
+    slot.current().clone().unwrap_or_else(idle)
 }
 
 /// Ask the running import to stop. Answers whether one was running.
-pub fn cancel() -> bool {
-    let running = current().as_ref().is_some_and(|s| s.state == RUNNING);
+pub fn cancel(slot: &ImportSlot) -> bool {
+    let running = slot.current().as_ref().is_some_and(|s| s.state == RUNNING);
     if running {
-        CANCEL.store(true, Ordering::SeqCst);
+        slot.cancel.store(true, Ordering::SeqCst);
     }
     running
 }
@@ -179,7 +163,7 @@ fn run(
         }
     }
     let now = svc.now();
-    update(|s| {
+    svc.state.health_import.update(|s| {
         s.state = state.into();
         s.error = error;
         s.finished_at = Some(now);
@@ -215,16 +199,21 @@ fn read(
     let mut sink = |batch: HealthBatch| -> jatayu_core::Result<()> {
         let report = vault.ingest_health(source, batch, None)?;
         announce(svc, &report);
-        update(|s| s.report.absorb(report));
+        svc.state.health_import.update(|s| s.report.absorb(report));
         Ok(())
     };
     let mut progress = |p: Progress| {
-        update(|s| {
+        svc.state.health_import.update(|s| {
             s.read = p.read;
             s.total = p.total;
         })
     };
-    apple::read_export(BufReader::new(file), &mut sink, &mut progress, &CANCEL)
+    apple::read_export(
+        BufReader::new(file),
+        &mut sink,
+        &mut progress,
+        &svc.state.health_import.cancel,
+    )
 }
 
 /// The source to file under: the one asked for, else an Apple export source
@@ -276,14 +265,33 @@ fn announce(svc: &Arc<Service>, report: &HealthIngestReport) {
     }
 }
 
-
-/// One person's Apple Health import and its cancel flag (was `STATUS`, `CANCEL`).
-///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+/// One person's Apple Health import and its cancel flag. Held as an `Arc` per
+/// `Service` in [`crate::userstate::UserState`]. These were `static`s, which
+/// with several people on one server let one read another's file name and
+/// report and stop their import.
 #[derive(Default)]
-pub struct ImportSlot {}
+pub struct ImportSlot {
+    /// Where the current (or last) import is. `None` until the first starts.
+    status: Mutex<Option<ImportStatus>>,
+    /// Set by [`cancel`], read by the reader at each batch boundary.
+    cancel: AtomicBool,
+}
+
+impl ImportSlot {
+    fn current(&self) -> MutexGuard<'_, Option<ImportStatus>> {
+        // A panic while the status was held could only have been in the
+        // one-line closures of `update`, which leave it whole; carry on with
+        // what is there.
+        self.status.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Change the status, if there is one.
+    fn update(&self, change: impl FnOnce(&mut ImportStatus)) {
+        if let Some(status) = self.current().as_mut() {
+            change(status);
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -301,6 +309,18 @@ mod tests {
     }
 
     #[test]
+    fn one_persons_import_is_not_anothers_to_see_or_stop() {
+        let (mine, theirs) = (ImportSlot::default(), ImportSlot::default());
+        *mine.current() = Some(ImportStatus { state: RUNNING.into(), ..ImportStatus::default() });
+        assert_eq!(status(&mine).state, RUNNING);
+        assert_eq!(status(&theirs).state, "idle");
+        assert!(!cancel(&theirs));
+        assert!(!mine.cancel.load(Ordering::SeqCst));
+        assert!(cancel(&mine));
+        assert!(mine.cancel.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn a_read_that_broke_is_failed_and_says_why() {
         let (state, error) = settle(Err(Error::Invalid("not a zip".into())));
         assert_eq!(state, "failed");
@@ -315,10 +335,13 @@ mod tests {
 
     #[test]
     fn what_has_never_run_is_idle_and_cannot_be_cancelled() {
-        // Nothing in this binary starts an import, so the status is as the
-        // process began.
-        assert_eq!(status().state, "idle");
-        assert!(!cancel());
-        assert!(!CANCEL.load(Ordering::SeqCst), "cancelling nothing must not leave a flag set");
+        // A slot of its own: nothing in it has ever run.
+        let slot = ImportSlot::default();
+        assert_eq!(status(&slot).state, "idle");
+        assert!(!cancel(&slot));
+        assert!(
+            !slot.cancel.load(Ordering::SeqCst),
+            "cancelling nothing must not leave a flag set"
+        );
     }
 }

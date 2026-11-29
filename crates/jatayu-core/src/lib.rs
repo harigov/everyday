@@ -261,6 +261,6 @@ pub use timestamped::Timestamped;
 pub use tracker::{
     Aggregate, Period, Reading, Standing, Tally, Target, Tracker, TrackerKind, TrackerSource,
 };
-pub use vault::{QueuePlace, Vault, VaultConfig, VaultHeader, VaultStatus};
+pub use vault::{QueuePlace, UploadState, Vault, VaultConfig, VaultHeader, VaultStatus};
 pub use websearch::{Fetcher, SearchRequest, SearchResult, Source, WebSearch};
 pub use writing::{WritingAction, WritingAssist, WritingOutcome};

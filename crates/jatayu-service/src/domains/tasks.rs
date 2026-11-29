@@ -13,7 +13,6 @@ use crate::command;
 use crate::ctx::Ctx;
 use crate::error::CommandResult;
 use crate::service::{Service, blocking};
-use jatayu_core::model::{system_tz, today_local};
 use jatayu_core::recurrence::Recurrence;
 use jatayu_core::store::tasks::{BlockQuery, TaskQuery};
 use jatayu_core::task::{
@@ -197,12 +196,12 @@ async fn list_blocks(svc: Arc<Service>, _ctx: Ctx, args: Blocks) -> CommandResul
 
 /// Mint a block of time, without saving it.
 ///
-/// The time zone is the machine's, resolved here rather than in a webview, so
+/// The time zone is the person's, resolved here rather than in a webview, so
 /// that `local_date` -- the column a calendar's week query scans -- is decided
 /// by the same code that decides an entry's.
 async fn new_block(svc: Arc<Service>, _ctx: Ctx, args: NewBlock) -> CommandResult<TimeBlock> {
     let _ = svc.require()?;
-    let tz = system_tz();
+    let tz = svc.zone_name();
     let mut block = TimeBlock::new(args.subject, args.start, args.minutes, &tz);
     if let Some(kind) = args.kind {
         block.kind = kind;
@@ -246,13 +245,14 @@ async fn task_tags(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResul
     .await
 }
 
-/// Counts for the sidebar, as of the machine's own calendar day.
+/// Counts for the sidebar, as of the person's own calendar day.
 ///
 /// The day is resolved here rather than in the core, and here rather than in a
 /// webview, so that "overdue" is decided by the same code that decides which
 /// day an entry is filed under.
 async fn task_stats(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<TaskStats> {
-    svc.on_vault(move |vault| vault.task_stats(today_local())).await
+    let today = svc.today();
+    svc.on_vault(move |vault| vault.task_stats(today)).await
 }
 
 pub static COMMANDS: &[crate::command::Command] = &[

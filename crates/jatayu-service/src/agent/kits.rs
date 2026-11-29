@@ -891,7 +891,11 @@ mod tests {
                 Kit::Places,
                 vec![
                     crate::maps::search_places_tool("Seattle".into()),
-                    crate::maps::get_directions_tool("Seattle".into(), "UTC".into()),
+                    crate::maps::get_directions_tool_in(
+                        "Seattle".into(),
+                        "UTC".into(),
+                        jiff::tz::TimeZone::UTC,
+                    ),
                 ],
             ),
             (
@@ -912,8 +916,14 @@ mod tests {
                     ),
                 ],
             ),
-            (Kit::Browser, crate::browser::tools(ConversationId::new())),
-            (Kit::Connections, crate::connections::tools::tools(vault.clone(), false)),
+            (
+                Kit::Browser,
+                crate::browser::tools(service.state.browser.clone(), ConversationId::new()),
+            ),
+            (
+                Kit::Connections,
+                crate::connections::tools::tools(vault.clone(), service.state.hub.clone(), false),
+            ),
         ];
         for kit in Kit::ALL {
             let from_catalogue: Vec<_> =

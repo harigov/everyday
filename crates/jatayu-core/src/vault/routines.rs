@@ -23,9 +23,6 @@ const DREAM_IS_THE_APPLICATIONS: &str =
 const BRIEF_IS_THE_APPLICATIONS: &str =
     "a brief belongs to the application; switch it on or off in Settings \u{2192} Briefs instead";
 
-/// Held while [`Vault::set_brief`] looks for a brief's routine and saves it.
-static SET_BRIEF: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// The refusal for making, unmaking or deleting `kind` by hand.
 fn owned_refusal(kind: &RoutineKind) -> Error {
     if kind.brief().is_some() {
@@ -175,7 +172,8 @@ impl Vault {
         // double click, the switch and "make one now" together -- cannot each
         // find no routine and make one apiece: an owned routine cannot be
         // deleted, so a second would run every day for ever.
-        let _held = SET_BRIEF.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _held =
+            self.edit_locks.set_brief.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut routine = self.brief_routine(kind)?.unwrap_or_else(|| Routine::brief(kind));
         routine.enabled = on;
         routine.touch();

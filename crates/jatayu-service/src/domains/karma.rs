@@ -13,7 +13,6 @@ use crate::ctx::Ctx;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
 use jatayu_core::karma::KarmaReport;
-use jatayu_core::model::{local_date_in, system_tz};
 use jiff::civil::Date;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -40,7 +39,7 @@ async fn karma(svc: Arc<Service>, _ctx: Ctx, args: KarmaWindow) -> CommandResult
         ));
     }
     let vault = svc.require()?;
-    let today = local_date_in(svc.now(), &system_tz());
+    let today = svc.today();
     blocking(move || Ok(vault.karma(args.from, args.to, today)?)).await
 }
 

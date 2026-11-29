@@ -11,7 +11,6 @@ use crate::files::{FileEntry, FileFilter, FileStatus, FileStorage, ImportOptions
 use crate::id::{BlobId, FileId};
 use crate::record::RecordKind;
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
@@ -30,7 +29,7 @@ impl Vault {
         let name = validate_file_name(opts.name.as_deref().unwrap_or(name))?;
         let sealed = self.is_sealed(opts)?;
         let now = Timestamp::now();
-        let today = now.to_zoned(TimeZone::system()).date();
+        let today = now.to_zoned(self.zone()).date();
         // A sealed file never touches the folder, not even as an upload: that
         // was staged in a private place of its own (see `UploadArea`).
         let folder = if sealed { None } else { Some(self.usable_folder()?) };

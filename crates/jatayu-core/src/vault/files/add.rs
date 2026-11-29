@@ -2,10 +2,7 @@
 
 use super::Vault;
 use super::helpers::validate_file_name;
-use super::{
-    MAX_UPLOADS, PROP_TAKEN_BY_FILE, PendingUpload, Source, UPLOAD_LIFETIME_SECS, UploadArea,
-    new_token, uploads,
-};
+use super::{PROP_TAKEN_BY_FILE, PendingUpload, Source, UploadArea, UploadState, new_token};
 use crate::error::{Error, Result};
 use crate::files::disk;
 use crate::files::{FileEntry, FileKind, ImportOptions, MediaInfo, PropValue, UploadTicket};
@@ -69,29 +66,24 @@ impl Vault {
         let area = self.upload_area(sealed)?;
         let upload = new_token();
         let received = area.begin(&upload)?;
-        let mut pending = uploads();
-        pending.retain(|_, p| p.begun.elapsed().as_secs() < UPLOAD_LIFETIME_SECS);
-        if pending.len() >= MAX_UPLOADS {
-            drop(pending);
+        let pending = PendingUpload {
+            name,
+            size,
+            opts: ImportOptions { encrypted: Some(sealed), ..opts.clone() },
+            begun: Instant::now(),
+        };
+        if !self.uploads.insert(upload.clone(), pending) {
             let _ = area.cancel(&upload);
             return Err(Error::Invalid("too many uploads are in progress".into()));
         }
-        pending.insert(
-            upload.clone(),
-            PendingUpload {
-                name,
-                size,
-                opts: ImportOptions { encrypted: Some(sealed), ..opts.clone() },
-                begun: Instant::now(),
-            },
-        );
         Ok(UploadTicket { upload, received })
     }
 
     /// Append a chunk at `offset`. Answers the bytes received so far.
     pub fn upload_chunk(&self, upload: &str, offset: u64, bytes: &[u8]) -> Result<u64> {
         self.writable()?;
-        let (size, sealed) = uploads()
+        let (size, sealed) = self
+            .uploads
             .get(upload)
             .map(|p| (p.size, p.sealed()))
             .ok_or_else(|| Error::not_found("upload", upload))?;
@@ -107,8 +99,7 @@ impl Vault {
     /// received size is not the size it was begun with.
     pub fn finish_upload(&self, upload: &str) -> Result<FileEntry> {
         self.writable()?;
-        let pending =
-            uploads().get(upload).cloned().ok_or_else(|| Error::not_found("upload", upload))?;
+        let pending = self.uploads.get(upload).ok_or_else(|| Error::not_found("upload", upload))?;
         // Begun again, an upload answers what it has: the one way to learn
         // the staging file's length without reaching into it.
         let received = self.upload_area(pending.sealed())?.begin(upload)?;
@@ -119,13 +110,30 @@ impl Vault {
             )));
         }
         let entry = self.add(Source::Upload(upload), &pending.name, &pending.opts)?;
-        uploads().remove(upload);
+        self.uploads.remove(upload);
         Ok(entry)
+    }
+
+    /// Where an upload begun in this vault stands: how much of it has
+    /// arrived, what size it was begun with and the name it will get. What a
+    /// client asks after a dropped connection, to send only the rest. Refuses
+    /// a ticket this vault did not issue.
+    pub fn upload_state(&self, upload: &str) -> Result<UploadState> {
+        self.writable()?;
+        let pending = self.uploads.get(upload).ok_or_else(|| Error::not_found("upload", upload))?;
+        // Begun again, an upload answers what it has -- see `finish_upload`.
+        let received = self.upload_area(pending.sealed())?.begin(upload)?;
+        Ok(UploadState {
+            upload: upload.to_string(),
+            received,
+            size: pending.size,
+            name: pending.name,
+        })
     }
 
     pub fn cancel_upload(&self, upload: &str) -> Result<()> {
         self.writable()?;
-        uploads().remove(upload);
+        self.uploads.remove(upload);
         // Whatever the ticket was, the staging file under that name goes,
         // from wherever it was kept: the ticket may be one this run never
         // heard of. A folder that is not there has nothing staged.

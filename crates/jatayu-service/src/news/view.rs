@@ -37,7 +37,7 @@ use crate::error::{CommandError, CommandResult, codes};
 // rules -- public addresses only, raster only, capped -- whichever app's
 // body named it.
 use crate::mail::view::{
-    self as mailview, BodyDocument, CSP, Fetched, Fetches, Keeping, PartResponse, SharedFetch,
+    self as mailview, BodyDocument, CSP, Fetched, PartResponse, RemotePictures, SharedFetch,
     fetch_remote_image, let_go, placeholder_pixel, shared_fetch,
 };
 use crate::service::blocking;
@@ -48,7 +48,7 @@ use jatayu_core::media;
 use jatayu_core::news::transcript::{TimedText, format_clock, parse_markdown};
 use jatayu_core::news::{BodyOrigin, Story, StoryBody};
 use pulldown_cmark::{Options, Parser};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 /// What a story starts from. Plain CSS in the document, not a `<link>`:
 /// there is nowhere for a stylesheet to load from inside the policy above.
@@ -541,13 +541,29 @@ fn escape(text: &str) -> String {
 /// nothing was fetched is visible from outside. Then the token, which must be
 /// one the stored body names -- the address is never taken from the request.
 /// Then the cache, and only then the network.
-pub async fn image(
+///
+/// `pictures` is the asking person's own [`RemotePictures`] for stories.
+pub(crate) async fn image(
+    pictures: &RemotePictures,
     vault: &Arc<Vault>,
     client: &reqwest::Client,
     story: StoryId,
     token: &str,
 ) -> CommandResult<PartResponse> {
-    image_inner(vault, client, story, token, false).await
+    image_inner(pictures, vault, client, story, token, false).await
+}
+
+impl crate::service::Service {
+    /// [`image`] over this person's own fetches and write-backs.
+    pub async fn story_image(
+        &self,
+        vault: &Arc<Vault>,
+        client: &reqwest::Client,
+        story: StoryId,
+        token: &str,
+    ) -> CommandResult<PartResponse> {
+        image(&self.state.news_pictures, vault, client, story, token).await
+    }
 }
 
 /// The one door a test walks a real fetch through a server on `127.0.0.1`
@@ -559,7 +575,7 @@ async fn image_allowing_loopback_for_test(
     story: StoryId,
     token: &str,
 ) -> CommandResult<PartResponse> {
-    image_inner(vault, client, story, token, true).await
+    image_inner(&TEST_PICTURES, vault, client, story, token, true).await
 }
 
 enum Plan {
@@ -569,6 +585,7 @@ enum Plan {
 }
 
 async fn image_inner(
+    pictures: &RemotePictures,
     vault: &Arc<Vault>,
     client: &reqwest::Client,
     story: StoryId,
@@ -599,8 +616,8 @@ async fn image_inner(
         Plan::Pixel => return Ok(placeholder_pixel()),
         Plan::Cached(bytes) => bytes,
         Plan::Fetch { url } => {
-            shared_fetch(&FETCHING, (story, token.to_string()), |shared| {
-                fetch_once(vault, client, story, token, url, allow_loopback, shared)
+            shared_fetch(&pictures.fetching, (*story.as_uuid(), token.to_string()), |shared| {
+                fetch_once(pictures, vault, client, story, token, url, allow_loopback, shared)
             })
             .await?
         }
@@ -609,16 +626,18 @@ async fn image_inner(
     Ok(PartResponse { content_type, bytes, attachment: false, filename: None })
 }
 
-/// Fetches out, shared with whoever else asks while they are, as mail's are:
-/// a story's frame and the pane measuring it ask for its pictures together.
-static FETCHING: LazyLock<Fetches<(StoryId, String)>> = LazyLock::new(Mutex::default);
-
-/// Pictures waiting to be written into their story's body, a body at a time.
-static KEEPING: LazyLock<Keeping<StoryId>> = LazyLock::new(Keeping::new);
+/// The state the tests share, as the process-wide statics once were: the
+/// tests below look at it directly. In use, fetches out and pictures waiting
+/// to be written are [`RemotePictures`], one set per person.
+#[cfg(test)]
+static TEST_PICTURES: std::sync::LazyLock<RemotePictures> =
+    std::sync::LazyLock::new(RemotePictures::default);
 
 /// The fetch itself. Looks once more first, as mail's does: this may have been
 /// decided on just as somebody else's fetch was kept.
+#[allow(clippy::too_many_arguments)] // the person's pictures joined the seven it had
 async fn fetch_once(
+    pictures: &RemotePictures,
     vault: &Arc<Vault>,
     client: &reqwest::Client,
     story: StoryId,
@@ -643,7 +662,7 @@ async fn fetch_once(
         return Ok(Fetched { bytes, keeping: false });
     }
     let fetched = fetch_remote_image(client, &url, allow_loopback).await?;
-    keep(vault, story, token.to_string(), fetched.clone(), shared);
+    keep(pictures, vault, story, token.to_string(), fetched.clone(), shared);
     Ok(Fetched { bytes: fetched, keeping: true })
 }
 
@@ -656,14 +675,23 @@ async fn fetch_once(
 /// Best effort. A vault that cannot be written -- a read-only copy, a full
 /// disk -- should still show the picture it just fetched, and only pay for
 /// it again next time.
-fn keep(vault: &Arc<Vault>, story: StoryId, token: String, bytes: Vec<u8>, shared: SharedFetch) {
+fn keep(
+    pictures: &RemotePictures,
+    vault: &Arc<Vault>,
+    story: StoryId,
+    token: String,
+    bytes: Vec<u8>,
+    shared: SharedFetch,
+) {
     let vault = vault.clone();
+    let fetching = pictures.fetching.clone();
+    let keeping = pictures.keeping.clone();
     tokio::spawn(async move {
         let kept = async {
             let stored = vault.clone();
             let blob = blocking(move || Ok(stored.put_blob(&bytes)?)).await?;
-            KEEPING
-                .keep(story, token.clone(), blob, move |batch| {
+            keeping
+                .keep(*story.as_uuid(), token.clone(), blob, move |batch| {
                     let Some(mut body) = vault.story_body(story)? else { return Ok(()) };
                     for (token, blob) in batch {
                         if let Some(image) = body.images.iter_mut().find(|i| i.token == token) {
@@ -678,7 +706,7 @@ fn keep(vault: &Arc<Vault>, story: StoryId, token: String, bytes: Vec<u8>, share
         if let Err(e) = kept {
             tracing::info!(error = %e, "could not keep a story's picture");
         }
-        let_go(&FETCHING, &(story, token), &shared);
+        let_go(&fetching, &(*story.as_uuid(), token), &shared);
     });
 }
 
@@ -1323,7 +1351,7 @@ mod tests {
         let (id, _) = seeded(&vault, true, Some("<p>x</p>"), "https://cdn.example/a.png");
         let client = http::client().unwrap();
 
-        let served = image(&vault, client, id, "not-a-token").await.unwrap();
+        let served = image(&TEST_PICTURES, &vault, client, id, "not-a-token").await.unwrap();
         assert_eq!(served.bytes, placeholder_pixel().bytes);
     }
 
@@ -1401,7 +1429,7 @@ mod tests {
     /// Until every picture of `story` that was fetched has been kept.
     async fn kept(story: StoryId) {
         for _ in 0..1000 {
-            if FETCHING.lock().unwrap().keys().all(|(s, _)| *s != story) {
+            if TEST_PICTURES.fetching.lock().unwrap().keys().all(|(s, _)| s != story.as_uuid()) {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -1450,7 +1478,7 @@ mod tests {
         let client = http::client().unwrap();
 
         // The real door, not the test one: loopback is a private address.
-        let e = image(&vault, client, id, &token).await.unwrap_err();
+        let e = image(&TEST_PICTURES, &vault, client, id, &token).await.unwrap_err();
         assert_eq!(e.code, codes::FORBIDDEN);
         assert_eq!(server.hits(), 0);
     }
@@ -1461,7 +1489,7 @@ mod tests {
         // picture that was refused, not for a story that does not exist.
         let (_dir, vault) = test_vault();
         let client = http::client().unwrap();
-        let e = image(&vault, client, StoryId::new(), "t").await.unwrap_err();
+        let e = image(&TEST_PICTURES, &vault, client, StoryId::new(), "t").await.unwrap_err();
         assert_eq!(e.code, codes::NOT_FOUND);
     }
 

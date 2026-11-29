@@ -587,10 +587,7 @@ fn subject(vault: &Vault, job: Job) -> CommandResult<Subject> {
             let story = vault.story(id)?;
             let show = vault.news_source(story.source_id).map(|s| s.title).unwrap_or_default();
             let media = story.files.media.and_then(live);
-            let date = jatayu_core::model::local_date_in(
-                story.published_at,
-                &jatayu_core::model::system_tz(),
-            );
+            let date = jatayu_core::model::local_date_in(story.published_at, &vault.zone_name());
             let date = format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day());
             let (dir, stem) = match media.as_ref().and_then(|m| m.dir().map(|d| (d, &m.name))) {
                 Some((dir, name)) => (Some(dir.to_string()), without_extension(name).to_string()),
@@ -636,7 +633,7 @@ fn subject(vault: &Vault, job: Job) -> CommandResult<Subject> {
                 .unwrap_or("Files")
                 .to_string();
             let date = entry.when();
-            let date = jatayu_core::model::local_date_in(date, &jatayu_core::model::system_tz());
+            let date = jatayu_core::model::local_date_in(date, &vault.zone_name());
             Ok(Subject {
                 title: without_extension(&entry.name).to_string(),
                 source,

@@ -67,5 +67,6 @@ impl UserState {
         self.browser.close_all();
         self.hub.close_all();
         self.backup.cancel();
+        self.health_announced.clear();
     }
 }

@@ -736,7 +736,7 @@ fn a_staging_folder_is_in_use_while_its_process_lives() {
     assert!(!parent.join("999999999-deadbeef").exists(), "the dead one is swept");
     assert!(parent.join("1-00000001").exists(), "a live one is left alone");
     assert!(mine.is_dir());
-    assert!(super::running_on(home.path()));
+    assert!(super::BackupSlot::default().running_on(home.path()));
 }
 
 #[test]
@@ -1468,4 +1468,23 @@ mod hostile_destinations {
         // Not there at all is still `None`, not an error.
         assert!(target.get("chunks/ab/nothing").await.unwrap().is_none());
     }
+}
+
+#[test]
+fn two_slots_do_not_share_a_running_backup() {
+    let (mine, yours) = (
+        std::sync::Arc::new(super::BackupSlot::default()),
+        std::sync::Arc::new(super::BackupSlot::default()),
+    );
+    let claim = mine.claim(true).expect("the slot was free");
+    assert!(mine.running() && mine.progress().is_some());
+    assert!(mine.claim(false).is_none(), "one backup at a time for one person");
+    assert!(!yours.running() && yours.progress().is_none(), "nobody else's is running");
+    let theirs = yours.claim(false).expect("another person's slot is their own");
+    // Locking one person's vault stops theirs and no one else's.
+    mine.cancel();
+    assert!(claim.progress().cancelled());
+    assert!(!theirs.progress().cancelled());
+    drop(claim);
+    assert!(!mine.running() && yours.running());
 }

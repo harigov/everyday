@@ -35,7 +35,7 @@ use crate::events::{Kind, Op};
 use crate::service::{PROTOCOL, Service, blocking};
 use jatayu_core::agent::tools::{self, Caller as ToolCaller};
 use jatayu_core::mail::Origin as MailOrigin;
-use jatayu_core::model::{local_date_in, system_tz};
+use jatayu_core::model::local_date_in;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
@@ -387,8 +387,8 @@ async fn run_tool(svc: Arc<Service>, ctx: Ctx, args: RunTool) -> CommandResult<V
         let arguments = args.arguments.clone();
         let withheld = withheld.clone();
         let caller = caller.clone();
+        let tz = svc.zone_name();
         blocking(move || {
-            let tz = system_tz();
             let today = local_date_in(jiff::Timestamp::now(), &tz);
             let mut ctx = tools::ToolContext::new(&vault, today, &tz).with_withheld(&withheld);
             if let Some(caller) = caller {
@@ -421,8 +421,8 @@ async fn run_tool(svc: Arc<Service>, ctx: Ctx, args: RunTool) -> CommandResult<V
         None
     };
 
+    let tz = svc.zone_name();
     blocking(move || {
-        let tz = system_tz();
         // Held for the call: `Service::mail_index` hands back an `Arc`, and
         // `mail_search` below borrows from it.
         let mail_index = svc.mail_index();
@@ -618,7 +618,14 @@ mod tests {
     }
 
     fn token(scopes: Vec<Scope>) -> Ctx {
-        Ctx { caller: Caller::Device("mcp:test".into()), scopes, proved_at: None, request_id: None, window: None, user: None }
+        Ctx {
+            caller: Caller::Device("mcp:test".into()),
+            scopes,
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     fn an_mcp_client() -> Option<ToolCaller> {

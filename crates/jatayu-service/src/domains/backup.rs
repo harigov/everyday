@@ -50,7 +50,7 @@ pub struct BackupView {
     pub config_dir: String,
 }
 
-pub(crate) fn view(vault: &Vault) -> jatayu_core::Result<BackupView> {
+pub(crate) fn view(slot: &backup::BackupSlot, vault: &Vault) -> jatayu_core::Result<BackupView> {
     let settings = vault.backup_settings()?;
     let status = match &settings.destination {
         Some(d) => vault.backup_status()?.for_destination(d),
@@ -62,7 +62,7 @@ pub(crate) fn view(vault: &Vault) -> jatayu_core::Result<BackupView> {
         supported: vault.supports_backup(),
         encrypted: vault.is_encrypted(),
         config_dir: jatayu_vault::config_dir().display().to_string(),
-        running: backup::progress(),
+        running: slot.progress(),
         next_due,
         status,
         settings,
@@ -93,7 +93,8 @@ async fn backup_settings(
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<BackupView> {
-    svc.on_vault(view).await
+    let slot = svc.state.backup.clone();
+    svc.on_vault(move |vault| view(&slot, vault)).await
 }
 
 async fn save_backup_settings(
@@ -101,14 +102,15 @@ async fn save_backup_settings(
     _ctx: Ctx,
     args: SaveBackupSettings,
 ) -> CommandResult<BackupView> {
+    let slot = svc.state.backup.clone();
     let view = svc
         .on_vault(move |vault| {
             vault.save_backup_settings(&args.settings)?;
-            view(vault)
+            view(&slot, vault)
         })
         .await?;
     // Turning backups on, or changing how often, can make one due now.
-    backup::task::wake();
+    backup::task::wake(&svc);
     Ok(view)
 }
 
@@ -117,12 +119,13 @@ async fn set_backup_keys(
     _ctx: Ctx,
     args: SetBackupKeys,
 ) -> CommandResult<BackupView> {
+    let slot = svc.state.backup.clone();
     svc.on_vault(move |vault| {
         vault.set_backup_s3_keys(Some(&S3Keys {
             access_key_id: args.access_key_id,
             secret_access_key: args.secret_access_key,
         }))?;
-        view(vault)
+        view(&slot, vault)
     })
     .await
 }
@@ -132,9 +135,10 @@ async fn clear_backup_keys(
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<BackupView> {
+    let slot = svc.state.backup.clone();
     svc.on_vault(move |vault| {
         vault.set_backup_s3_keys(None)?;
-        view(vault)
+        view(&slot, vault)
     })
     .await
 }
@@ -152,7 +156,8 @@ async fn run_backup(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResu
     }
     backup::task::start(&svc, &vault, backup::Trigger::Now)
         .map_err(|why| CommandError::new(codes::BUSY, why))?;
-    blocking(move || Ok(view(&vault)?)).await
+    let slot = svc.state.backup.clone();
+    blocking(move || Ok(view(&slot, &vault)?)).await
 }
 
 /// Stop the backup in progress. What it had sent stays where it is and is
@@ -160,8 +165,9 @@ async fn run_backup(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResu
 /// a whole interval before trying again rather than starting it over at its
 /// next look.
 async fn cancel_backup(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<BackupView> {
-    backup::stop();
-    svc.on_vault(view).await
+    svc.state.backup.stop();
+    let slot = svc.state.backup.clone();
+    svc.on_vault(move |vault| view(&slot, vault)).await
 }
 
 /// The copies kept at the chosen destination, newest first. Asks the

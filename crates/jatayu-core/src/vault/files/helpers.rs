@@ -15,10 +15,10 @@ use std::io::Read;
 use std::path::Path;
 
 /// A meal as "used in" names it: its own name, else what kind of meal it
-/// was, with the day it was eaten (in this machine's zone, as the Files app
-/// shows every time).
-pub(super) fn meal_title(meal: &crate::health::Meal) -> String {
-    let day = meal.at.to_zoned(TimeZone::system()).date().strftime("%-d %B %Y");
+/// was, with the day it was eaten (in `zone`, the person's own, as the Files
+/// app shows every time).
+pub(super) fn meal_title(meal: &crate::health::Meal, zone: &TimeZone) -> String {
+    let day = meal.at.to_zoned(zone.clone()).date().strftime("%-d %B %Y");
     let name = match meal.name.trim() {
         "" => meal.slot.word(),
         name => name,

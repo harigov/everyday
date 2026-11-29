@@ -967,7 +967,14 @@ mod tests {
     use jatayu_service::Caller;
 
     fn token(scopes: Vec<Scope>) -> Ctx {
-        Ctx { caller: Caller::Device("mcp:test".into()), scopes, proved_at: None, request_id: None, window: None, user: None }
+        Ctx {
+            caller: Caller::Device("mcp:test".into()),
+            scopes,
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     fn a_tool_of(domain: Domain) -> &'static str {

@@ -310,7 +310,7 @@ impl Vault {
         self.writable()?;
         let mut medication = medication.clone();
         clean_medication(&mut medication)?;
-        let today = today();
+        let today = self.today();
         let saved = self.write_in(&self.gates.health, |u| {
             let health = health_of(u.store.as_ref())?;
             existing_conditions(health, &medication.condition_ids)?;
@@ -436,9 +436,9 @@ impl Vault {
         Ok(())
     }
 
-    /// Every due time on `date` (`tz` empty is the system's).
+    /// Every due time on `date` (`tz` empty is the person's own zone).
     pub fn doses_due(&self, date: Date, tz: &str) -> Result<Vec<DueDose>> {
-        let zone = zone_of(tz)?;
+        let zone = zone_of(tz, &self.zone())?;
         let now = Timestamp::now();
         let (start, end) = day_bounds(date, date, &zone);
         let (from, to) = padded(start, end);
@@ -451,7 +451,7 @@ impl Vault {
 
     pub fn medication_alerts(&self, from: Date, to: Date, tz: &str) -> Result<Vec<RuleAlert>> {
         range_days(from, to)?;
-        let zone = zone_of(tz)?;
+        let zone = zone_of(tz, &self.zone())?;
         self.with_health(|h| {
             let medications = h.list_medications()?;
             alerts_in(h, &medications, from, to, &zone)
@@ -466,7 +466,7 @@ impl Vault {
         tz: &str,
     ) -> Result<Adherence> {
         range_days(from, to)?;
-        let zone = zone_of(tz)?;
+        let zone = zone_of(tz, &self.zone())?;
         let now = Timestamp::now();
         self.with_health(|h| {
             let medications = match medication {
@@ -672,7 +672,7 @@ impl Vault {
         date: Date,
         tz: &str,
     ) -> Result<ConditionReport> {
-        let zone = zone_of(tz)?;
+        let zone = zone_of(tz, &self.zone())?;
         let now = Timestamp::now();
         let (condition, all, labs) = self
             .with_health(|h| Ok((h.get_condition(id)?, h.list_medications()?, h.list_labs()?)))?;
@@ -1201,7 +1201,7 @@ impl Vault {
     /// apps wrote to the phone (each dietary metric's daily sum).
     pub fn health_nutrition(&self, from: Date, to: Date, tz: &str) -> Result<Vec<NutritionDay>> {
         range_days(from, to)?;
-        let zone = zone_of(tz)?;
+        let zone = zone_of(tz, &self.zone())?;
         let (start, end) = day_bounds(from, to, &zone);
         // A day either side, so a meal near midnight is read whichever way
         // the local day falls; `nutrition::days` cuts them to the local days.
@@ -1244,7 +1244,7 @@ impl Vault {
         tz: &str,
     ) -> Result<VisitFacts> {
         range_days(since, until)?;
-        zone_of(tz)?;
+        zone_of(tz, &self.zone())?;
         let ids: Vec<ConditionId> = match condition {
             Some(id) => vec![id],
             None => self
@@ -1376,16 +1376,11 @@ fn mean(values: impl IntoIterator<Item = f64>) -> Option<f64> {
 
 // ---- time ----------------------------------------------------------------
 
-/// Today, where this computer is: the day a dose change is dated.
-fn today() -> Date {
-    jiff::Zoned::now().date()
-}
-
-/// A time zone by IANA name; empty is the system's.
-fn zone_of(tz: &str) -> Result<TimeZone> {
+/// A time zone by IANA name; empty is `default`, the person's own zone.
+fn zone_of(tz: &str, default: &TimeZone) -> Result<TimeZone> {
     let tz = tz.trim();
     if tz.is_empty() {
-        return Ok(TimeZone::system());
+        return Ok(default.clone());
     }
     TimeZone::get(tz).map_err(|_| {
         Error::Invalid(format!("{tz:?} is not a time zone; name one like Europe/London"))

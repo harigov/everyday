@@ -17,7 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jatayu_core::filing::{
@@ -84,66 +84,81 @@ impl From<FilingRef> for Key {
     }
 }
 
-/// Records being filed now, so that a sweep and a save, or a burst of saves of
-/// one task, never file it twice at once.
-static IN_FLIGHT: LazyLock<Mutex<HashSet<Key>>> = LazyLock::new(Default::default);
+/// One person's automatic filing in flight. Per `Service`, held as an `Arc`
+/// in [`crate::userstate::UserState`] because the holds below outlive the
+/// call that took them: a [`Claim`] or [`Batch`] rides in a spawned task and
+/// gives itself back from there.
+///
+/// These were process-wide `static`s. For one person that was the same as
+/// per-person, but a batch of one person's records asking the model would
+/// have made every other person's sweep skip its turn.
+#[derive(Default)]
+pub struct FilingState {
+    /// Records being filed now, so that a sweep and a save, or a burst of
+    /// saves of one task, never file it twice at once.
+    in_flight: Mutex<HashSet<Key>>,
+    /// Records left alone until the time given, after a failure of the
+    /// model's. In memory only: a restart is a fresh start, which is what is
+    /// wanted of a model that may have been fixed meanwhile.
+    resting: Mutex<HashMap<Key, Instant>>,
+    /// Whether a sweep's batch is being asked about now.
+    batch_running: AtomicBool,
+}
 
-/// Records left alone until the time given, after a failure of the model's.
-/// In memory only: a restart is a fresh start, which is what is wanted of a
-/// model that may have been fixed meanwhile.
-static RESTING: LazyLock<Mutex<HashMap<Key, Instant>>> = LazyLock::new(Default::default);
+impl FilingState {
+    fn rest(&self, key: Key) {
+        self.resting.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Instant::now() + REST);
+    }
+
+    fn is_resting(&self, key: Key) -> bool {
+        let mut resting = self.resting.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        resting.retain(|_, until| *until > now);
+        resting.contains_key(&key)
+    }
+}
 
 /// A hold on one record, given back on drop -- also when the task asking
-/// panics or is cancelled.
-struct Claim(Key);
+/// panics or is cancelled. Holds the state by `Arc`, so it may be carried
+/// into a spawned task.
+struct Claim(Key, Arc<FilingState>);
 
 impl Claim {
-    fn take(key: Key) -> Option<Claim> {
-        if is_resting(key) {
+    fn take(state: &Arc<FilingState>, key: Key) -> Option<Claim> {
+        if state.is_resting(key) {
             return None;
         }
-        let mut held = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = state.in_flight.lock().unwrap_or_else(|e| e.into_inner());
         // Lazily: a `Claim` made and dropped for a record already held would
         // take this lock again, and let go of the other's hold besides.
-        held.insert(key).then(|| Claim(key))
+        held.insert(key).then(|| Claim(key, state.clone()))
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        self.1.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
     }
 }
 
-/// Whether a sweep's batch is being asked about now.
-static BATCH_RUNNING: AtomicBool = AtomicBool::new(false);
-
-/// The hold on [`BATCH_RUNNING`], given back on drop -- also when the batch
-/// panics or is cancelled.
-struct Batch;
+/// The hold on [`FilingState::batch_running`], given back on drop -- also
+/// when the batch panics or is cancelled.
+struct Batch(Arc<FilingState>);
 
 impl Batch {
-    fn begin() -> Option<Batch> {
-        BATCH_RUNNING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok()?;
-        Some(Batch)
+    fn begin(state: &Arc<FilingState>) -> Option<Batch> {
+        state
+            .batch_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()?;
+        Some(Batch(state.clone()))
     }
 }
 
 impl Drop for Batch {
     fn drop(&mut self) {
-        BATCH_RUNNING.store(false, Ordering::Release);
+        self.0.batch_running.store(false, Ordering::Release);
     }
-}
-
-fn rest(key: Key) {
-    RESTING.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Instant::now() + REST);
-}
-
-fn is_resting(key: Key) -> bool {
-    let mut resting = RESTING.lock().unwrap_or_else(|e| e.into_inner());
-    let now = Instant::now();
-    resting.retain(|_, until| *until > now);
-    resting.contains_key(&key)
 }
 
 // ---- who is looked at -------------------------------------------------------
@@ -218,8 +233,12 @@ pub(crate) async fn sweep(service: &Arc<Service>) {
     // One batch at a time: on a slow model the last minute's may still be
     // asking, and a second loop beside it would put the model several
     // questions at once.
-    let Some(batch) = Batch::begin() else { return };
-    let claims: Vec<Claim> = waiting.into_iter().filter_map(Claim::take).take(PER_SWEEP).collect();
+    let Some(batch) = Batch::begin(&service.state.filing) else { return };
+    let claims: Vec<Claim> = waiting
+        .into_iter()
+        .filter_map(|key| Claim::take(&service.state.filing, key))
+        .take(PER_SWEEP)
+        .collect();
     if claims.is_empty() {
         return;
     }
@@ -254,7 +273,7 @@ pub(crate) fn saw_project(service: &Arc<Service>, project: &Project) {
 /// the settings is not for the command's path.
 fn spawn(service: &Arc<Service>, key: Key) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
-    let Some(claim) = Claim::take(key) else { return };
+    let Some(claim) = Claim::take(&service.state.filing, key) else { return };
     let service = service.clone();
     runtime.spawn(async move {
         file_one(&service, claim.0).await;
@@ -704,7 +723,7 @@ async fn file_one(service: &Arc<Service>, key: Key) {
         Err(e) if decision::about_this_request(&e) => Decided::Left,
         Err(e) => {
             tracing::debug!(error = %e.message, "filing: the model could not answer; resting");
-            rest(key);
+            service.state.filing.rest(key);
             return;
         }
     };
@@ -1105,34 +1124,41 @@ fn apply_answer(vault: &Vault, record: FilingRef, accept: bool) -> CommandResult
     Ok(made)
 }
 
-
-/// One person's automatic filing in flight (was `IN_FLIGHT`, `RESTING`, `BATCH_RUNNING`).
-///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
-#[derive(Default)]
-pub struct FilingState {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn only_one_batch_runs_and_a_dropped_or_panicked_one_gives_way() {
-        let first = Batch::begin().expect("none is running");
-        assert!(Batch::begin().is_none(), "a second must wait");
+        // A state of its own, so the test shares nothing with the others.
+        let state = Arc::new(FilingState::default());
+        let first = Batch::begin(&state).expect("none is running");
+        assert!(Batch::begin(&state).is_none(), "a second must wait");
         drop(first);
-        let again = Batch::begin();
+        let again = Batch::begin(&state);
         assert!(again.is_some(), "the hold is given back on drop");
         drop(again);
 
-        // One test, not two: the hold is process-wide, and tests run together.
-        let result = std::panic::catch_unwind(|| {
-            let _batch = Batch::begin().expect("none is running");
+        let held = state.clone();
+        let result = std::panic::catch_unwind(move || {
+            let _batch = Batch::begin(&held).expect("none is running");
             panic!("the model fell over");
         });
         assert!(result.is_err());
-        assert!(Batch::begin().is_some());
+        assert!(Batch::begin(&state).is_some());
+    }
+
+    #[test]
+    fn two_people_do_not_share_a_batch_or_a_claim() {
+        let (one, two) = (Arc::new(FilingState::default()), Arc::new(FilingState::default()));
+        let _batch = Batch::begin(&one).expect("none is running");
+        assert!(Batch::begin(&two).is_some(), "another person's batch is no hold on this one");
+
+        let key = Key::Task(TaskId::new());
+        let claim = Claim::take(&one, key).expect("free");
+        assert!(Claim::take(&one, key).is_none(), "held for the same person");
+        assert!(Claim::take(&two, key).is_some(), "not held for the other");
+        drop(claim);
+        assert!(Claim::take(&one, key).is_some(), "given back on drop");
     }
 }

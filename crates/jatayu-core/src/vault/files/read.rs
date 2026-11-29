@@ -15,7 +15,6 @@ use crate::files::{
 use crate::id::{EntryId, FileId, HealthDocumentId, ItemId, MealId, NoteId, StoryId};
 use crate::store::agent::ConversationQuery;
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -128,6 +127,9 @@ impl Vault {
     /// conversations newest first until every message is placed -- the
     /// store has no way to ask which conversation a message is in.
     pub fn file_uses(&self, id: FileId) -> Result<Vec<FileUse>> {
+        // Read before the vault's lock is taken: the zone may need a read of
+        // its own.
+        let zone = self.zone();
         self.read(|u| {
             let files = u.files()?;
             let mut uses = Vec::new();
@@ -196,7 +198,7 @@ impl Vault {
                         match health.get_meal(meal_id) {
                             Ok(m) => uses.push(FileUse {
                                 owner,
-                                title: meal_title(&m),
+                                title: meal_title(&m, &zone),
                                 when: Some(m.at),
                                 parent: None,
                             }),
@@ -308,7 +310,7 @@ impl Vault {
     pub fn files_facets(&self) -> Result<FilesFacets> {
         let filter = FileFilter { status: StatusFilter::Live, ..Default::default() };
         let files = self.with_files(|s| s.query_files(&filter))?;
-        let zone = TimeZone::system();
+        let zone = self.zone();
         let mut tags = Tally::default();
         let mut people = Tally::default();
         let mut places = Tally::default();

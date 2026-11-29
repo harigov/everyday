@@ -1091,6 +1091,9 @@ impl Service {
         self.meeting_briefs.clear();
         self.state.covers.forget();
         self.idempotency.clear();
+        // The scheduler's once-in-a-while marks belong to the vault being let
+        // go: the next one looks a week ahead and sweeps at its first chance.
+        self.state.sched.reset();
         self.supervisor().stop_all().await;
         self.close_mail();
         // An index open that began a moment ago holds the vault until it is

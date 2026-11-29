@@ -164,7 +164,7 @@ impl Vault {
     pub fn update_files(&self, ids: &[FileId], update: &FileUpdate) -> Result<Vec<FileEntry>> {
         self.writable()?;
         check_batch(ids.len())?;
-        let prepared = Prepared::new(update)?;
+        let prepared = Prepared::new_in(update, &self.zone())?;
         let mut entries = self.entries_of(ids)?;
         let now = Timestamp::now();
         for entry in &mut entries {

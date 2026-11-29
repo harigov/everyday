@@ -16,7 +16,6 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use jatayu_service::connections::hub;
 use jatayu_service::ctx::{Caller, Ctx, Scope};
 use jatayu_service::{Service, error::CommandError};
 use serde_json::{Value, json};
@@ -45,7 +44,14 @@ async fn fails(svc: &Arc<Service>, name: &str, args: Value) -> CommandError {
 fn strangers() -> Vec<Ctx> {
     [Caller::Device("phone".into()), Caller::Assistant("run-1".into()), Caller::Socket]
         .into_iter()
-        .map(|caller| Ctx { caller, scopes: vec![Scope::All], proved_at: None, request_id: None, window: None, user: None })
+        .map(|caller| Ctx {
+            caller,
+            scopes: vec![Scope::All],
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        })
         .collect()
 }
 
@@ -474,31 +480,32 @@ async fn a_server_on_this_computer_is_checked_listed_and_called() {
 
     let vault = svc.get().unwrap();
     let connection_id: jatayu_core::ConnectionId = id.as_str().unwrap().parse().unwrap();
-    let usable = hub().usable(&vault, false).await;
+    let hub = svc.hub();
+    let usable = hub.usable(&vault, false).await;
     assert!(usable.connections.iter().any(|(c, s)| c.id == connection_id && s.tools.len() == 1));
     assert!(usable.unavailable.is_empty(), "{:?}", usable.unavailable);
     // Not for a routine until the connection says it may be.
-    assert!(hub().usable(&vault, true).await.connections.is_empty());
+    assert!(hub.usable(&vault, true).await.connections.is_empty());
 
-    let result = hub().call(&vault, connection_id, "echo", json!({})).await.unwrap();
+    let result = hub.call(&vault, connection_id, "echo", json!({})).await.unwrap();
     assert!(!result.is_error);
     assert!(result.text.contains("echoed"), "{}", result.text);
 
     // An edit drops the open client, so the next use connects afresh.
     call(&svc, "update_connection", json!({ "connection": checked["connection"] })).await;
-    assert!(!hub().is_live(connection_id));
-    hub().call(&vault, connection_id, "echo", json!({})).await.unwrap();
-    assert!(hub().is_live(connection_id));
+    assert!(!hub.is_live(connection_id));
+    hub.call(&vault, connection_id, "echo", json!({})).await.unwrap();
+    assert!(hub.is_live(connection_id));
 
     // Switched off, it is refused with the reason.
     let mut off = checked["connection"].clone();
     off["enabled"] = json!(false);
     call(&svc, "update_connection", json!({ "connection": off })).await;
-    let e = hub().call(&vault, connection_id, "echo", json!({})).await.unwrap_err();
+    let e = hub.call(&vault, connection_id, "echo", json!({})).await.unwrap_err();
     assert!(e.message.contains("switched off"), "{}", e.message);
 
-    hub().close_all();
-    assert!(!hub().is_live(connection_id));
+    hub.close_all();
+    assert!(!hub.is_live(connection_id));
 }
 
 #[tokio::test]

@@ -70,20 +70,35 @@ const PDF_SCAN: u64 = 1024 * 1024;
 const UNIX_FROM_1904: u64 = 2_082_844_800;
 
 /// Read what `path` says about itself. `mime` is what the catalog believes
-/// the file is; the reader also looks at the first bytes.
-pub fn probe(path: &Path, mime: &str) -> MediaInfo {
+/// the file is; the reader also looks at the first bytes. A photo's time
+/// written with no offset is read in `zone`, which is the person's own: see
+/// [`moment`].
+pub fn probe_in(path: &Path, mime: &str, zone: &TimeZone) -> MediaInfo {
     guarded(|| {
         let file = File::open(path).ok()?;
         let size = file.metadata().ok()?.len();
-        Some(read(&mut BufReader::new(file), size, mime))
+        Some(read(&mut BufReader::new(file), size, mime, zone))
     })
     .flatten()
     .unwrap_or_default()
 }
 
 /// The same, from bytes in memory: a sealed file, opened.
+pub fn probe_bytes_in(bytes: &[u8], mime: &str, zone: &TimeZone) -> MediaInfo {
+    guarded(|| read(&mut io::Cursor::new(bytes), bytes.len() as u64, mime, zone))
+        .unwrap_or_default()
+}
+
+/// [`probe_in`] in this computer's zone, for the tests, which have no person.
+#[cfg(test)]
+pub fn probe(path: &Path, mime: &str) -> MediaInfo {
+    probe_in(path, mime, &TimeZone::system())
+}
+
+/// [`probe_bytes_in`] in this computer's zone, for the tests.
+#[cfg(test)]
 pub fn probe_bytes(bytes: &[u8], mime: &str) -> MediaInfo {
-    guarded(|| read(&mut io::Cursor::new(bytes), bytes.len() as u64, mime)).unwrap_or_default()
+    probe_bytes_in(bytes, mime, &TimeZone::system())
 }
 
 /// A better MIME type than the extension gave, when the first bytes say
@@ -211,13 +226,13 @@ pub(super) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
 
 /// A file's metadata, from a reader over it. The first bytes decide what it
 /// is, ahead of `mime`, which is only the name's guess.
-fn read<R: BufRead + Seek>(reader: &mut R, size: u64, mime: &str) -> MediaInfo {
+fn read<R: BufRead + Seek>(reader: &mut R, size: u64, mime: &str, zone: &TimeZone) -> MediaInfo {
     let mut head = Vec::new();
     if reader.by_ref().take(HEAD).read_to_end(&mut head).is_err() || reader.rewind().is_err() {
         return MediaInfo::default();
     }
     match Family::of(sniff(&head).unwrap_or(mime)) {
-        Family::Photo => photo(reader, &head, size),
+        Family::Photo => photo(reader, &head, size, zone),
         Family::Film => film(reader, size),
         Family::Pdf => MediaInfo { pages: pdf_pages(reader, size), ..MediaInfo::default() },
         Family::Other => MediaInfo::default(),
@@ -251,10 +266,10 @@ impl Family {
 // -- Photographs ------------------------------------------------------------
 
 /// A picture's metadata: its EXIF, and its size from its header.
-fn photo<R: BufRead + Seek>(reader: &mut R, head: &[u8], size: u64) -> MediaInfo {
+fn photo<R: BufRead + Seek>(reader: &mut R, head: &[u8], size: u64, zone: &TimeZone) -> MediaInfo {
     let mut info = MediaInfo::default();
     if let Some(exif) = read_exif(reader, head, size) {
-        describe(&mut info, &exif);
+        describe(&mut info, &exif, zone);
     }
     // The picture's own header is the better witness of its size where
     // `image` can read one: EXIF's pixel dimensions are copied by software
@@ -298,9 +313,9 @@ pub(super) fn read_exif<R: BufRead + Seek>(reader: &mut R, head: &[u8], size: u6
 }
 
 /// Everything a camera wrote that [`MediaInfo`] has a place for.
-fn describe(info: &mut MediaInfo, exif: &Exif) {
-    let taken = moment(exif, Tag::DateTimeOriginal, Tag::OffsetTimeOriginal)
-        .or_else(|| moment(exif, Tag::DateTimeDigitized, Tag::OffsetTimeDigitized));
+fn describe(info: &mut MediaInfo, exif: &Exif, zone: &TimeZone) {
+    let taken = moment(exif, Tag::DateTimeOriginal, Tag::OffsetTimeOriginal, zone)
+        .or_else(|| moment(exif, Tag::DateTimeDigitized, Tag::OffsetTimeDigitized, zone));
     if let Some((local, at)) = taken {
         info.taken_local = Some(local);
         info.taken_at = at;
@@ -330,17 +345,23 @@ fn describe(info: &mut MediaInfo, exif: &Exif) {
 /// When a picture was taken, as the camera wrote it (`2024-03-01T14:22:05`)
 /// and, where it can be worked out, as an instant: with the offset the
 /// camera wrote beside it when it wrote one (most written since 2016 do),
-/// else read in this computer's time zone, which is the best guess a photo
-/// from the person's own camera allows.
+/// else read in `zone` -- the person's own time zone, which is the best guess
+/// a photo from their own camera allows (on a personal installation, this
+/// computer's).
 ///
 /// `None` for a date that is not one -- cameras with an unset clock write
 /// `0000:00:00 00:00:00`, and a blank is spaces.
-fn moment(exif: &Exif, when: Tag, zone: Tag) -> Option<(String, Option<Timestamp>)> {
+fn moment(
+    exif: &Exif,
+    when: Tag,
+    offset_tag: Tag,
+    zone: &TimeZone,
+) -> Option<(String, Option<Timestamp>)> {
     let Value::Ascii(parts) = &exif.get_field(when, In::PRIMARY)?.value else {
         return None;
     };
     let mut written = exif::DateTime::from_ascii(parts.first()?).ok()?;
-    if let Some(Field { value: Value::Ascii(parts), .. }) = exif.get_field(zone, In::PRIMARY)
+    if let Some(Field { value: Value::Ascii(parts), .. }) = exif.get_field(offset_tag, In::PRIMARY)
         && let Some(raw) = parts.first()
     {
         // A malformed offset leaves the time without one.
@@ -367,7 +388,7 @@ fn moment(exif: &Exif, when: Tag, zone: Tag) -> Option<(String, Option<Timestamp
         written.offset.and_then(|minutes| Offset::from_seconds(i32::from(minutes) * 60).ok());
     let at = match offset {
         Some(offset) => offset.to_timestamp(wall).ok(),
-        None => TimeZone::system().to_timestamp(wall).ok(),
+        None => zone.to_timestamp(wall).ok(),
     };
     Some((local, at))
 }

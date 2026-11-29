@@ -18,14 +18,14 @@
 //! looking at Settings. The next one that works says it is working again,
 //! under the same key, replacing the warning.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use jatayu_core::Vault;
 use jatayu_core::backup::{BackupReport, BackupStatus};
 use jiff::{SignedDuration, Timestamp};
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 
 use super::{BackupError, Claim, Plan, Trigger};
 use crate::events::{Change, Kind, Level, Notification, Op};
@@ -47,17 +47,9 @@ const SETTLE_FIRST: Duration = Duration::from_secs(90);
 /// other.
 const NOTICE_KEY: &str = "backup";
 
-fn wake_signal() -> &'static Arc<Notify> {
-    static WAKE: OnceLock<Arc<Notify>> = OnceLock::new();
-    WAKE.get_or_init(|| Arc::new(Notify::new()))
-}
-
-/// Whether a failure has been said and not yet taken back.
-static SAID: AtomicBool = AtomicBool::new(false);
-
-/// Look again now: the settings changed.
-pub fn wake() {
-    wake_signal().notify_one();
+/// Look again now: the settings changed. Rings this person's scheduler only.
+pub fn wake(svc: &Service) {
+    svc.state.backup.wake.notify_one();
 }
 
 /// Start the scheduler if it is not already running. Idempotent; called
@@ -79,7 +71,7 @@ pub fn ensure_task(svc: &Arc<Service>, vault: &Arc<Vault>) {
 }
 
 async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<bool>) -> TaskResult {
-    let wake = wake_signal().clone();
+    let slot = svc.state.backup.clone();
     let mut look = tokio::time::Instant::now() + SETTLE_FIRST;
     loop {
         if *stop.borrow() {
@@ -91,14 +83,14 @@ async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<boo
                     return Ok(Outcome::Done);
                 }
             }
-            () = wake.notified() => {
+            () = slot.wake.notified() => {
                 // A save that turned backups on: look soon, not at once, so
                 // somebody still choosing settings is not overtaken by a run.
                 look = look.min(tokio::time::Instant::now() + Duration::from_secs(5));
             }
             () = tokio::time::sleep_until(look) => {
                 look = tokio::time::Instant::now() + LOOK_EVERY;
-                if !vault.is_unlocked() || super::running() {
+                if !vault.is_unlocked() || slot.running() {
                     continue;
                 }
                 let due = {
@@ -125,7 +117,10 @@ fn is_due(vault: &Vault) -> bool {
 /// Start a backup of `vault`, in the background. Fails at once, with why,
 /// if one is already running.
 pub fn start(svc: &Arc<Service>, vault: &Arc<Vault>, trigger: Trigger) -> Result<(), String> {
-    let claim = super::claim(trigger == Trigger::Now)
+    let claim = svc
+        .state
+        .backup
+        .claim(trigger == Trigger::Now)
         .ok_or_else(|| "a backup is already running".to_string())?;
     let (svc, vault) = (svc.clone(), vault.clone());
     tokio::spawn(async move { run_and_record(svc, vault, claim, trigger).await });
@@ -302,7 +297,7 @@ fn record(
     };
     match result {
         Ok(_) => {
-            if SAID.swap(false, Ordering::Relaxed) {
+            if svc.state.backup.said.swap(false, Ordering::Relaxed) {
                 svc.events().notify(
                     Notification::new(Level::Success, "Backups are working again")
                         .body(format!("A backup was made to {}.", destination.label()))
@@ -316,7 +311,7 @@ fn record(
             let since = status.failing_since.unwrap_or(attempt);
             if trigger == Trigger::Schedule
                 && falling_behind(vault, since)
-                && !SAID.swap(true, Ordering::Relaxed)
+                && !svc.state.backup.said.swap(true, Ordering::Relaxed)
             {
                 let last = status
                     .last_success

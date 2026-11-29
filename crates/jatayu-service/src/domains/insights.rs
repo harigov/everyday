@@ -30,13 +30,13 @@ pub struct ActivityWindow {
     pub to: Date,
     /// The IANA zone the days are reckoned in -- the interface's own, so a
     /// message at half past midnight lands on the day the calendar beside it
-    /// shows. The machine's when absent.
+    /// shows. The person's own when absent.
     #[serde(default)]
     pub tz: Option<String>,
 }
 
 impl ActivityWindow {
-    fn window(self) -> CommandResult<Window> {
+    fn window(self, default: TimeZone) -> CommandResult<Window> {
         if !window_is_reasonable(self.from, self.to) {
             return Err(CommandError::new(
                 codes::INVALID,
@@ -50,7 +50,7 @@ impl ActivityWindow {
             Some(tz) => TimeZone::get(tz).map_err(|_| {
                 CommandError::new(codes::INVALID, format!("{tz:?} is not a time zone"))
             })?,
-            None => TimeZone::system(),
+            None => default,
         };
         Ok(Window { from: self.from, to: self.to, zone })
     }
@@ -72,7 +72,7 @@ async fn mail_activity(
     _ctx: Ctx,
     args: ActivityWindow,
 ) -> CommandResult<MailActivity> {
-    let window = args.window()?;
+    let window = args.window(svc.zone())?;
     let vault = svc.require()?;
     blocking(move || {
         let me = me(&vault)?;
@@ -92,7 +92,7 @@ async fn meeting_activity(
     _ctx: Ctx,
     args: ActivityWindow,
 ) -> CommandResult<MeetingActivity> {
-    let window = args.window()?;
+    let window = args.window(svc.zone())?;
     let vault = svc.require()?;
     blocking(move || {
         let me = me(&vault)?;

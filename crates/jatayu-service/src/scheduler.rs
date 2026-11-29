@@ -100,17 +100,22 @@ const WHOLE_LOOK_EVERY: Duration = Duration::from_secs(30 * 60);
 /// window. See [`already_about`].
 const ABOUT_SPAN: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
 
-/// What [`wake`] rings. One per process, as the scheduler is. Were there
-/// ever two, a wake the other took up would cost this one nothing worse than
-/// the tick it always had, and a spare wake costs one short read.
-static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
-
 /// Have the scheduler take up what somebody has just queued by hand, now
 /// rather than at the next tick. Only the queued runs: the clock's passes
 /// keep their minute. A wake while a tick is going on is kept, and taken up
 /// as soon as it ends.
-pub fn wake() {
-    WAKE.notify_one();
+///
+/// It rings this person's own scheduler: each `Service` has one, and a wake
+/// that went to somebody else's would leave the run waiting for its minute.
+pub fn wake(svc: &Service) {
+    svc.state.sched.wake.notify_one();
+}
+
+impl Service {
+    /// [`wake`], for callers that hold the service.
+    pub fn wake_scheduler(&self) {
+        wake(self);
+    }
 }
 
 /// Run the scheduler until `stop` says otherwise.
@@ -127,7 +132,7 @@ pub async fn run(service: Arc<Service>, mut stop: tokio::sync::watch::Receiver<b
     loop {
         let woken = tokio::select! {
             _ = tokio::time::sleep_until(next_tick) => false,
-            _ = WAKE.notified() => true,
+            _ = service.state.sched.wake.notified() => true,
             _ = stop.changed() => break,
         };
         if *stop.borrow() {
@@ -171,11 +176,11 @@ pub async fn tick(service: &Arc<Service>) {
     if !vault.is_unlocked() {
         // The first tick after it opens again looks through the whole run
         // log, as the first tick of a process does.
-        forget_whole_look();
+        service.state.sched.forget_whole_look();
         return;
     }
     if vault.forget_key_if_idle() {
-        forget_whole_look();
+        service.state.sched.forget_whole_look();
         service.locked().await;
         return;
     }
@@ -246,7 +251,7 @@ pub async fn tick(service: &Arc<Service>) {
         let _ = blocking(move || {
             if vault.supports_tasks() {
                 let this = Arc::as_ptr(&vault) as usize;
-                let whole = *SETTLED_VAULT.lock().unwrap() != this;
+                let whole = *service.state.sched.settled_vault.lock().unwrap() != this;
                 let since = if whole {
                     None
                 } else {
@@ -256,7 +261,7 @@ pub async fn tick(service: &Arc<Service>) {
                 match vault.settle_blocks(now, since) {
                     Ok(changed) => {
                         if whole {
-                            *SETTLED_VAULT.lock().unwrap() = this;
+                            *service.state.sched.settled_vault.lock().unwrap() = this;
                         }
                         if changed > 0 {
                             service.events().changed(Change::new(Kind::Block, Op::Updated));
@@ -438,12 +443,12 @@ pub async fn tick(service: &Arc<Service>) {
     // from one read: the whole log on the first tick after the vault opens
     // and every so often after that, and otherwise only its recent end --
     // see `RECENT_RUNS`.
-    let whole = whole_look_due(&vault);
+    let whole = service.state.sched.whole_look_due(&vault);
     let Some(open) = open_runs(&vault, &[Outcome::Running, Outcome::Queued], whole).await else {
         return;
     };
     if whole {
-        whole_look_done(&vault);
+        service.state.sched.whole_look_done(&vault);
     }
     let (running, queued): (Vec<_>, Vec<_>) =
         open.into_iter().partition(|run| run.outcome == Outcome::Running);
@@ -1114,7 +1119,7 @@ async fn run_brief(
 ///
 /// # The idle guard
 ///
-/// "No conversation turn in flight" -- [`crate::agent::turn_in_flight`] -- is
+/// "No conversation turn in flight" -- [`Service::turn_in_flight`] -- is
 /// the cheap definition of idle, read exactly as the module doc for that
 /// function states. A dream that finds one running does not stamp its slot,
 /// so `Routine::is_due` says the same thing on the very next tick and it is
@@ -1157,7 +1162,7 @@ async fn run_dream(
         return;
     }
 
-    if crate::agent::turn_in_flight() {
+    if service.turn_in_flight() {
         return;
     }
 
@@ -2314,37 +2319,6 @@ fn pretty_minutes(seconds: i64) -> String {
     format!("{} days", (hours + 12) / 24)
 }
 
-/// The vault whose whole history of time blocks has been settled this
-/// process, by address. Every later tick only looks back two days:
-/// nothing older can have just ended.
-static SETTLED_VAULT: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
-
-/// The vault whose whole run log was last looked through for open runs, and
-/// when. Held weakly, which also keeps its address from being handed to the
-/// next vault opened, so a new vault is never taken for one already seen.
-static WHOLE_LOOK: std::sync::Mutex<Option<(std::sync::Weak<Vault>, std::time::Instant)>> =
-    std::sync::Mutex::new(None);
-
-/// Whether this tick should look through the whole run log: the first tick
-/// on this vault, the first after it was seen locked, or
-/// [`WHOLE_LOOK_EVERY`] since the last.
-fn whole_look_due(vault: &Arc<Vault>) -> bool {
-    let last = WHOLE_LOOK.lock().unwrap();
-    !matches!(
-        &*last,
-        Some((seen, at)) if std::ptr::eq(seen.as_ptr(), Arc::as_ptr(vault))
-            && at.elapsed() < WHOLE_LOOK_EVERY
-    )
-}
-
-fn whole_look_done(vault: &Arc<Vault>) {
-    *WHOLE_LOOK.lock().unwrap() = Some((Arc::downgrade(vault), std::time::Instant::now()));
-}
-
-fn forget_whole_look() {
-    *WHOLE_LOOK.lock().unwrap() = None;
-}
-
 /// Close whatever a pending proposal's own clock, or an event only mail can
 /// raise, has already decided -- called from `tick`, beside
 /// `release_due_snoozes`. Returns whether anything closed, so the caller
@@ -2401,14 +2375,88 @@ fn sweep_proposals(vault: &Vault, now: Timestamp) -> bool {
     closed
 }
 
-
-/// One person's scheduler wake and once-in-a-while marks (was `WAKE`, `SETTLED_VAULT`, `WHOLE_LOOK`, arrivals' `WIDE_LOOK_AT`, the spool's `LAST_EXPIRE_SWEEP`).
+/// One person's scheduler wake and once-in-a-while marks.
 ///
-/// CONTRACT STUB (multi-user, wave 1a): the agent owning this file replaces
-/// the body with the state that used to live in this file's process-wide
-/// `static`s. It is held per `Service` in [`crate::userstate::UserState`].
+/// These were `static`s while a process held one vault, which made "one per
+/// process" and "one per person" the same thing. With a `Service` per person
+/// a shared mark is wrong in the quiet way: the second person's calendar
+/// tick finds the first's recent look-ahead and skips its own, their spool
+/// expiry waits out the other's hour, and a wake rung for one scheduler is
+/// taken up by whichever happens to be waiting. Each person's scheduler now
+/// has its own, held in [`crate::userstate::UserState`].
 #[derive(Default)]
-pub struct SchedulerMarks {}
+pub struct SchedulerMarks {
+    /// What [`wake`] rings. A spare wake costs one short read of the queued
+    /// runs; a wake while a tick runs is kept (`notify_one` stores a permit).
+    pub(crate) wake: tokio::sync::Notify,
+    /// The vault whose whole history of time blocks has been settled, by
+    /// address. Every later tick only looks back two days: nothing older can
+    /// have just ended.
+    pub(crate) settled_vault: std::sync::Mutex<usize>,
+    /// The vault whose whole run log was last looked through for open runs,
+    /// and when. Held weakly, which also keeps its address from being handed
+    /// to the next vault opened, so a new vault is never taken for one
+    /// already seen.
+    whole_look: std::sync::Mutex<Option<(std::sync::Weak<Vault>, std::time::Instant)>>,
+    /// When the calendar reminder tick last looked a week ahead, in seconds
+    /// of the service's clock. Only meaningful once `wide_look_seeded` is set.
+    wide_look_at: std::sync::atomic::AtomicI64,
+    /// When the spool's failed-recording expiry last ran.
+    pub(crate) last_expire_sweep: std::sync::Mutex<Option<std::time::Instant>>,
+    /// Set once `wide_look_at` has been given its "never" value, so the
+    /// derived `Default` (which would say 0, a look at the epoch) is not
+    /// mistaken for a recent look.
+    wide_look_seeded: std::sync::atomic::AtomicBool,
+}
+
+impl SchedulerMarks {
+    /// The last wide look, or `None` for never. `Default` leaves the atomic at
+    /// 0, so "never" is spelled by `wide_look_seeded` being unset.
+    pub(crate) fn last_wide_look(&self) -> Option<i64> {
+        use std::sync::atomic::Ordering;
+        self.wide_look_seeded
+            .load(Ordering::Relaxed)
+            .then(|| self.wide_look_at.load(Ordering::Relaxed))
+    }
+
+    /// Note a wide look made at `at` seconds.
+    pub(crate) fn wide_look_made(&self, at: i64) {
+        use std::sync::atomic::Ordering;
+        self.wide_look_at.store(at, Ordering::Relaxed);
+        self.wide_look_seeded.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether this tick should look through the whole run log: the first
+    /// tick on this vault, the first after it was seen locked, or
+    /// [`WHOLE_LOOK_EVERY`] since the last.
+    fn whole_look_due(&self, vault: &Arc<Vault>) -> bool {
+        let last = self.whole_look.lock().unwrap();
+        !matches!(
+            &*last,
+            Some((seen, at)) if std::ptr::eq(seen.as_ptr(), Arc::as_ptr(vault))
+                && at.elapsed() < WHOLE_LOOK_EVERY
+        )
+    }
+
+    fn whole_look_done(&self, vault: &Arc<Vault>) {
+        *self.whole_look.lock().unwrap() = Some((Arc::downgrade(vault), std::time::Instant::now()));
+    }
+
+    fn forget_whole_look(&self) {
+        *self.whole_look.lock().unwrap() = None;
+    }
+
+    /// The person's vault was closed: forget every mark made against it, so
+    /// the next one opened gets its first-tick looks again. The wake is kept;
+    /// it belongs to the scheduler, not to a vault.
+    pub fn reset(&self) {
+        use std::sync::atomic::Ordering;
+        *self.settled_vault.lock().unwrap() = 0;
+        self.forget_whole_look();
+        self.wide_look_seeded.store(false, Ordering::Relaxed);
+        *self.last_expire_sweep.lock().unwrap() = None;
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -357,7 +357,14 @@ async fn login(
         Ok(gate) => gate,
         Err(e) => return failure(e),
     };
-    let ctx = Ctx { caller: guesser, scopes: vec![Scope::All], proved_at: None, request_id: None, window: None, user: None };
+    let ctx = Ctx {
+        caller: guesser,
+        scopes: vec![Scope::All],
+        proved_at: None,
+        request_id: None,
+        window: None,
+        user: None,
+    };
     let name = if unlocked { "verify_password" } else { "unlock" };
     let outcome = state.server.service.call(ctx, name, json!({ "password": body.password })).await;
     gate.record(outcome.is_ok());

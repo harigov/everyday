@@ -50,15 +50,27 @@ impl Vault {
         if !crate::host::is_multi_user() {
             return jiff::tz::TimeZone::system();
         }
-        if let Some(known) = self.person_zone.read().unwrap_or_else(|e| e.into_inner()).clone() {
-            return known;
+        // Never a store read here: this is called from inside other reads,
+        // and a read under a held lock waits for itself once a writer
+        // queues. The cache is filled when the vault unlocks and whenever the
+        // settings are saved; until then, the machine's.
+        self.person_zone
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(jiff::tz::TimeZone::system)
+    }
+
+    /// Read the person's zone into the cache [`Vault::zone`] answers from.
+    /// Called once the vault has unlocked, outside every lock. Personal
+    /// installations never read it.
+    pub(crate) fn prefill_person_zone(&self) {
+        if !crate::host::is_multi_user() {
+            return;
         }
-        let Ok(settings) = self.agent_settings() else {
-            return jiff::tz::TimeZone::system();
-        };
-        let zone = settings.zone();
-        *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = Some(zone.clone());
-        zone
+        if let Ok(settings) = self.agent_settings() {
+            *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = Some(settings.zone());
+        }
     }
 
     /// The IANA name of [`Vault::zone`], or `"UTC"` for a zone without one:
@@ -94,9 +106,11 @@ impl Vault {
         self.writable()?;
         settings.validate()?;
         self.carry_over_models()?;
-        let saved = self.with_agent(|a| a.put_settings(settings));
-        self.forget_person_zone();
-        saved
+        self.with_agent(|a| a.put_settings(settings))?;
+        if crate::host::is_multi_user() {
+            *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = Some(settings.zone());
+        }
+        Ok(())
     }
 
     /// Read the settings, change them with `change`, and save them, with no
@@ -106,14 +120,17 @@ impl Vault {
     /// save, a quick ask switched, a website trusted from a question while
     /// the pane is saving. Each reads the whole record and writes it back, so
     /// two at once would each write over what the other added. One lock for
-    /// the process rather than per vault: these are rare, quick, and a
-    /// process has one vault open at a time.
+    /// each vault: these are rare and quick, and another person's vault in the
+    /// same process has a record of its own.
     pub fn update_agent_settings(
         &self,
         change: impl FnOnce(&mut AgentSettings) -> Result<()>,
     ) -> Result<AgentSettings> {
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _writing = self
+            .edit_locks
+            .agent_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut settings = self.agent_settings()?;
         let before = settings.clone();
         change(&mut settings)?;

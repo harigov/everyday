@@ -194,7 +194,11 @@ fn run(
         host: backup::host_name(),
     };
     drop(keys);
-    let Some(claim) = backup::claim(true) else {
+    // No `Service` here, so no person's slot to hold: a slot of its own. A
+    // backup the app is making in another process is seen by its staging
+    // folder, not by this slot; see `backup::repo::prepare`.
+    let slot = Arc::new(backup::BackupSlot::default());
+    let Some(claim) = slot.claim(true) else {
         return Err(Error::Invalid("a backup is already running".into()));
     };
     let progress = claim.progress();

@@ -1271,6 +1271,37 @@ fn begin_staged(path: &Path) -> Result<u64> {
     Ok(file.metadata().map_err(|e| Error::io(path, e))?.len())
 }
 
+/// The staging files being appended to right now, by path. A path is in the
+/// set while one chunk is being written to it. Process-wide because paths
+/// are: two people's staging files never share one, so keying by path keeps
+/// each upload's appends in order without making one person's upload wait
+/// for another's.
+static APPENDING: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static APPEND_DONE: std::sync::Condvar = std::sync::Condvar::new();
+
+/// Holding one staging file's turn to be appended to; dropped, it gives the
+/// turn to the next chunk waiting for the same file.
+struct AppendTurn(PathBuf);
+
+impl AppendTurn {
+    fn take(path: &Path) -> Self {
+        let mut busy = APPENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while busy.contains(path) {
+            busy = APPEND_DONE.wait(busy).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        busy.insert(path.to_path_buf());
+        AppendTurn(path.to_path_buf())
+    }
+}
+
+impl Drop for AppendTurn {
+    fn drop(&mut self) {
+        APPENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&self.0);
+        APPEND_DONE.notify_all();
+    }
+}
+
 /// Append `bytes` at `offset` to the staging file at `path`, which must be
 /// exactly the bytes received so far (a repeated chunk at an earlier offset
 /// is accepted and ignored, so a retried request is harmless). Answers the
@@ -1280,9 +1311,10 @@ fn append_staged(path: &Path, upload: &str, offset: u64, bytes: &[u8]) -> Result
     // chunk arriving while the first copy is still being written would
     // otherwise see the same length, and be appended twice -- an upload
     // longer than it was begun with, which finishing then refuses.
-    // Appends to every upload take turns; a chunk is a few megabytes.
-    static APPENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = APPENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Appends to one staging file take turns; a chunk is a few megabytes.
+    // Appends to different files, whoever's they are, do not wait for each
+    // other.
+    let _turn = AppendTurn::take(path);
     let mut file = match OpenOptions::new().append(true).open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => {

@@ -310,7 +310,7 @@ impl Command {
             // index's business too; the reconciler wakes it for what arrives
             // on disk by itself.
             if kind == crate::events::Kind::File {
-                crate::documents::task::wake();
+                crate::documents::task::wake(&svc);
             }
         }
         Ok(out.value)
@@ -854,7 +854,7 @@ mod tests {
             "sort_older_mail",
             "stop_sorting_older_mail",
             // Starting or stopping a backup writes session state (the one run
-            // a process may have; see `crate::backup::claim`), not a record.
+            // a person may have; see `crate::backup::BackupSlot::claim`), not a record.
             // The pane follows a run through `backup_settings`' `running`, and
             // the run raises `Settings` itself when it lands, having written
             // its status. See `crate::backup::task`.

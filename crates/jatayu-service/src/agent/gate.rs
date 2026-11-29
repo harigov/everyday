@@ -442,7 +442,7 @@ impl ConfirmGate {
                 (verdict, Approval::open(url))
             }
             _ => {
-                let facts = browser::facts(self.conversation, &action).await;
+                let facts = self.browser.facts(self.conversation, &action).await;
                 let verdict = browser::action::judge(&action, &facts, mail_read, self.confirm_web);
                 (verdict, Approval::of(&facts))
             }
@@ -472,7 +472,7 @@ impl ConfirmGate {
             }
         };
         if matches!(approved, ToolCallAction::Run) {
-            browser::approve(self.conversation, &name, &arguments, approval);
+            self.browser.approve(self.conversation, &name, &arguments, approval);
         }
         approved
     }

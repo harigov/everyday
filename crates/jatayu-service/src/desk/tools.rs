@@ -772,13 +772,11 @@ fn cancel_timer_tool(here: Here) -> PortableDynamicTool {
     )
 }
 
-/// Now, where the person is: their own zone, or the machine's when theirs
-/// is not one jiff knows.
+/// Now, where the person is: their own zone, or the one the service reckons
+/// their day in when theirs is not one jiff knows.
 fn zoned_now(here: &Here) -> Zoned {
     let now = here.service.now();
-    now.in_tz(&here.zone)
-        .or_else(|_| now.in_tz(&jatayu_core::model::system_tz()))
-        .unwrap_or_else(|_| now.to_zoned(jiff::tz::TimeZone::UTC))
+    now.in_tz(&here.zone).unwrap_or_else(|_| now.to_zoned(here.service.zone()))
 }
 
 /// A timer as the model is told it: its id, what it is for, when it rings

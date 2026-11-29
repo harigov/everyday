@@ -600,8 +600,7 @@ async fn queue_deep_pass(service: &Arc<Service>, vault: &Arc<Vault>, woke: &Woke
     .await;
     match queued {
         Ok(true) => {
-            crate::scheduler::wake();
-            let _ = service;
+            service.wake_scheduler();
             true
         }
         Ok(false) => false,
