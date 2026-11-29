@@ -52,6 +52,7 @@ pub mod ranking;
 pub mod rendering;
 pub mod routines;
 pub mod screentime;
+pub mod shellview;
 pub mod signin;
 pub mod speech;
 pub mod summaries;
@@ -130,6 +131,7 @@ pub fn catalog() -> &'static [&'static Command] {
             trackers::COMMANDS,
             karma::COMMANDS,
             glance::COMMANDS,
+            shellview::COMMANDS,
             filing::COMMANDS,
             purpose::COMMANDS,
             routines::COMMANDS,

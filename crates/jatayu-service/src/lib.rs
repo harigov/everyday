@@ -90,6 +90,7 @@ pub(crate) mod runtime;
 pub mod scheduler;
 pub(crate) mod scratch;
 pub mod service;
+pub mod shellview;
 pub mod signin;
 pub mod speech;
 pub mod supervisor;
