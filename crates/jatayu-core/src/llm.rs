@@ -1108,6 +1108,28 @@ pub fn model_settings_aad() -> Vec<u8> {
     b"everyday.model-settings.v1".to_vec()
 }
 
+/// The server's own models, for the slots a person on a server holding
+/// several people's vaults has left to it.
+///
+/// On such a server the administrator configures models once, in the
+/// server's own vault, with the server's keys; each person's vault is handed
+/// this ([`crate::Vault::set_shared_models`]) and its five doors -- model,
+/// decision, speech, voice, image -- answer from it for any slot the person
+/// has not set themselves. The keys stay in the server's vault: a person's
+/// vault never holds them, and [`ModelAccess`] is never serialised. A
+/// personal installation never has one, and every door reads only the
+/// vault's own settings, exactly as before.
+pub trait SharedModels: Send + Sync {
+    fn model_access(&self, tier: ModelTier) -> crate::error::Result<ModelAccess>;
+    fn decision_access(&self) -> crate::error::Result<DecisionAccess>;
+    fn speech_access(&self) -> crate::error::Result<crate::speech::SpeechAccess>;
+    fn voice_access(&self) -> crate::error::Result<crate::speech::VoiceAccess>;
+    fn image_access(&self) -> crate::error::Result<crate::imagegen::ImageAccess>;
+    /// The server's settings, keyless, for drawing which slots are the
+    /// server's.
+    fn model_settings(&self) -> crate::error::Result<ModelSettings>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,3 +40,23 @@ pub fn host_mode() -> HostMode {
 pub fn is_multi_user() -> bool {
     host_mode() == HostMode::MultiUser
 }
+
+/// Where one person's files live on a server holding several people's
+/// vaults: handed to their vault ([`crate::Vault::set_layout`]) and service
+/// before it opens. A personal installation never makes one, and everything
+/// keeps reading the folders it always read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserLayout {
+    /// This person's own directory on the server (`<root>/users/<id>`).
+    pub root: std::path::PathBuf,
+    /// Their vault directory.
+    pub vault: std::path::PathBuf,
+    /// Their Files folder: sealed files only, on a multi-user server.
+    pub files: std::path::PathBuf,
+    /// Where decrypted copies, upload staging, downloads, transcripts,
+    /// browser profiles and the like live while in use: memory-backed on a
+    /// server (the service's runtime directory), owner-only, wiped at lock.
+    pub scratch: std::path::PathBuf,
+    /// The backup's local manifest cache.
+    pub backup_cache: std::path::PathBuf,
+}

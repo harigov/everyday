@@ -296,3 +296,40 @@ pub static COMMANDS: &[crate::command::Command] = &[
         run: flush,
     },
 ];
+
+// ---- device unlock: the server's half -----------------------------------
+//
+// Not commands: they need the server's device registry, which holds the
+// wrap beside the device's row, so `jatayu-server` intercepts the three
+// calls (`enable_device_unlock`, `unlock_device`, `disable_device_unlock`)
+// and calls these. See `jatayu_core::vault::device_key`.
+
+/// Wrap this person's data key for `device_id`'s key, proving `password`.
+///
+/// CONTRACT STUB (multi-user, wave 2): the service owner writes it.
+pub async fn wrap_device_key(
+    svc: &Arc<Service>,
+    password: String,
+    device_key_hex: String,
+    user: String,
+    device_id: String,
+) -> CommandResult<jatayu_core::DeviceWrap> {
+    let _ = (svc, password, device_key_hex, user, device_id);
+    Err(CommandError::new(crate::error::codes::UNSUPPORTED, "device unlock is not built yet"))
+}
+
+/// Unlock with a device's key and the wrap the server kept for it, then
+/// start everything an unlock starts -- as `unlock` does, without the
+/// keychain.
+///
+/// CONTRACT STUB (multi-user, wave 2): the service owner writes it.
+pub async fn unlock_with_device_wrap(
+    svc: &Arc<Service>,
+    wrap: jatayu_core::DeviceWrap,
+    device_key_hex: String,
+    user: String,
+    device_id: String,
+) -> CommandResult<VaultStatus> {
+    let _ = (svc, wrap, device_key_hex, user, device_id);
+    Err(CommandError::new(crate::error::codes::UNSUPPORTED, "device unlock is not built yet"))
+}

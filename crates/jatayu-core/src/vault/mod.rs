@@ -33,6 +33,7 @@ mod backup;
 mod calendars;
 mod chat;
 mod connections;
+mod device_key;
 mod files;
 mod header;
 mod health;
@@ -50,12 +51,14 @@ mod mail;
 mod maintenance;
 mod meetings;
 mod money;
+mod multiuser;
 mod news;
 mod notes;
 mod proactive;
 mod profile;
 mod proposals;
 mod purpose;
+mod recovery;
 mod routines;
 mod screentime;
 mod session;
@@ -69,9 +72,11 @@ pub mod upnext_entry;
 mod writing;
 
 pub use backup::BACKUP_STAGING_DIRNAME;
+pub use device_key::DeviceWrap;
 pub use files::UploadState;
 pub use header::VaultHeader;
 pub use listening::{MAX_AUTOFILL, MAX_CRITERIA, MAX_CRITERION_CHARS, QueuePlace};
+pub use recovery::RecoveryCode;
 
 /// Unwrap `header`'s data key with `password`, without a vault: what
 /// [`Vault::unlock`] does first, and all a restore from a backup has to go on
@@ -256,6 +261,12 @@ pub struct Vault {
     last_prune: AtomicI64,
     /// The locks that make a read-change-write of one record whole.
     edit_locks: EditLocks,
+    /// Where this person's files live on a server holding several people's
+    /// vaults; `None` on a personal installation. See [`Vault::set_layout`].
+    layout: RwLock<Option<crate::host::UserLayout>>,
+    /// The server's models, for the slots this person left to the server;
+    /// `None` on a personal installation. See [`Vault::set_shared_models`].
+    shared_models: RwLock<Option<Arc<dyn crate::llm::SharedModels>>>,
 }
 
 /// One lock for each record this vault changes by reading it whole, changing
@@ -384,6 +395,8 @@ impl Vault {
             uploads: files::UploadTable::default(),
             last_prune: AtomicI64::new(0),
             edit_locks: EditLocks::default(),
+            layout: RwLock::new(None),
+            shared_models: RwLock::new(None),
         };
 
         // A backend that cannot be opened must not leave a vault behind.
@@ -504,6 +517,8 @@ impl Vault {
             uploads: files::UploadTable::default(),
             last_prune: AtomicI64::new(0),
             edit_locks: EditLocks::default(),
+            layout: RwLock::new(None),
+            shared_models: RwLock::new(None),
         };
         if activate && !encrypted {
             vault.activate(None)?;

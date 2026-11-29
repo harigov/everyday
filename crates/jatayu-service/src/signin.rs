@@ -401,6 +401,21 @@ fn scrub_tokens(tokens: &mut Tokens) {
     }
 }
 
+impl crate::service::Service {
+    /// A provider's redirect reached the server's own callback
+    /// (`/v1/oauth/callback`) with `state` and `code`: hand them to the sign-in
+    /// this service began with that `state`, and answer whether it was this
+    /// service's. On a server holding several people, the router asks each
+    /// person's service in turn; only one began it.
+    ///
+    /// CONTRACT STUB (multi-user, wave 2): the service owner writes the
+    /// fixed-redirect sign-in and this delivery.
+    pub fn deliver_oauth(&self, state: &str, code: &str) -> bool {
+        let _ = (state, code);
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

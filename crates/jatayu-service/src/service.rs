@@ -214,6 +214,15 @@ pub struct Service {
     /// What used to be process-wide and is this person's -- see
     /// [`crate::userstate`].
     pub(crate) state: crate::userstate::UserState,
+    /// Whose service this is, on a server holding several people's vaults;
+    /// `None` on a personal installation. See [`Service::set_user`].
+    user: RwLock<Option<jatayu_core::id::UserId>>,
+    /// Where this person's files live on such a server, handed to each vault
+    /// this service opens. See [`Service::set_layout`].
+    layout: RwLock<Option<jatayu_core::host::UserLayout>>,
+    /// The server's models, for the slots this person left to the server.
+    /// See [`Service::set_shared_models`].
+    shared_models: RwLock<Option<Arc<dyn jatayu_core::llm::SharedModels>>>,
 }
 
 impl Default for Service {
@@ -268,6 +277,9 @@ impl Service {
             timers: crate::desk::timers::Timers::default(),
             proactive: crate::agent::proactive::ProactiveRuntime::default(),
             state: crate::userstate::UserState::default(),
+            user: RwLock::new(None),
+            layout: RwLock::new(None),
+            shared_models: RwLock::new(None),
             weather_cache: WeatherCache::new(),
             listen_briefings: std::sync::Mutex::default(),
             karma_settling: std::sync::Mutex::default(),
@@ -707,6 +719,39 @@ impl Service {
         self.clock().now()
     }
 
+    /// Make this the service of `user`, on a server holding several people's
+    /// vaults. Set once, before the vault is opened; a personal installation
+    /// never calls it.
+    pub fn set_user(&self, user: jatayu_core::id::UserId) {
+        *self.user.write().unwrap() = Some(user);
+    }
+
+    /// Whose service this is, or `None` on a personal installation.
+    pub fn user(&self) -> Option<jatayu_core::id::UserId> {
+        *self.user.read().unwrap()
+    }
+
+    /// Where this person's files live on a server -- see
+    /// [`jatayu_core::host::UserLayout`]. Set before the vault is opened.
+    pub fn set_layout(&self, layout: jatayu_core::host::UserLayout) {
+        *self.layout.write().unwrap() = Some(layout);
+    }
+
+    /// This person's layout, or `None` on a personal installation.
+    pub fn layout(&self) -> Option<jatayu_core::host::UserLayout> {
+        self.layout.read().unwrap().clone()
+    }
+
+    /// The server's models, for the slots this person has not set -- see
+    /// [`jatayu_core::llm::SharedModels`]. Handed to the vault now if one is
+    /// open, and to every vault opened after.
+    pub fn set_shared_models(&self, shared: Option<Arc<dyn jatayu_core::llm::SharedModels>>) {
+        if let Some(vault) = self.get() {
+            vault.set_shared_models(shared.clone());
+        }
+        *self.shared_models.write().unwrap() = shared;
+    }
+
     /// The person's time zone: the open vault's [`Vault::zone`], or the
     /// machine's when no vault is open. On a personal installation always the
     /// machine's, exactly as before servers held several people.
@@ -1018,6 +1063,15 @@ impl Service {
     /// calls this. Only the desktop shell reopens a vault from the pointer, so
     /// only the desktop shell writes it -- see [`Service::remember`].
     pub fn set(self: &Arc<Self>, vault: Vault) -> Arc<Vault> {
+        // On a server holding several people's vaults: where this person's
+        // files go, and whose models fill the slots they left -- told to the
+        // vault before anything below reads a path or a model.
+        if let Some(layout) = self.layout() {
+            vault.set_layout(layout);
+        }
+        if let Some(shared) = self.shared_models.read().unwrap().clone() {
+            vault.set_shared_models(Some(shared));
+        }
         let vault = Arc::new(vault);
         *self.vault.write().unwrap() = Some(vault.clone());
         // Decrypted copies of sealed files, and staged sealed uploads, that a
@@ -1514,6 +1568,14 @@ impl Service {
     /// here rather than in any command body, which is what stops the eighty-first
     /// command forgetting one of them.
     pub async fn call(self: &Arc<Self>, ctx: Ctx, name: &str, args: Value) -> CommandResult<Value> {
+        // On a server holding several people's vaults the router picks the
+        // service from the caller's device; a call naming somebody else is a
+        // routing mistake, refused rather than served from the wrong vault.
+        if let (Some(mine), Some(theirs)) = (self.user(), ctx.user)
+            && mine != theirs
+        {
+            return Err(CommandError::new(codes::FORBIDDEN, "this call is for another person"));
+        }
         let Some(command) = command::find(name) else {
             return Err(CommandError::new(
                 codes::UNKNOWN_COMMAND,

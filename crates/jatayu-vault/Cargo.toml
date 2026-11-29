@@ -19,6 +19,13 @@ directories = "6"
 # `legacy`: reading an old vault's header, and saying what it moved.
 serde_json.workspace = true
 tracing.workspace = true
+# `users`, `layout`, `system`: the directory of people on a server holding
+# several people's vaults.
+jiff.workspace = true
+serde.workspace = true
+uuid.workspace = true
+rand.workspace = true
+blake3.workspace = true
 
 [dev-dependencies]
 # `testing` for `Vault::put_meeting_settings_as_an_older_build_did`, which
