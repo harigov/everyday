@@ -315,6 +315,47 @@ impl Service {
         links.into_iter().map(|(_, outlet)| outlet).collect()
     }
 
+    /// The first running chat link, for the coach: the owner's phone. `None`
+    /// when no chat is running here.
+    pub(crate) fn first_outlet(&self) -> Option<Arc<dyn ChatOutlet>> {
+        self.running_outlets().into_iter().next()
+    }
+
+    /// Say `spoken` in every voice session open now, at once -- not held for
+    /// quiet hours, which the coach has already weighed. Whether any session
+    /// was handed it.
+    pub(crate) fn speak_in_open_voices(&self, spoken: &str) -> bool {
+        let voices = self.open_voices();
+        self.hand_to_voices(&voices, spoken, false).0
+    }
+
+    /// Post `markdown` to the owner's chat on `outlet` as `from`, bounded as
+    /// an update's post is. What the coach's phone contact uses, with the
+    /// day's thread as `from.conversation` so a reply carries on in it.
+    pub(crate) async fn post_to_chat(
+        outlet: Arc<dyn ChatOutlet>,
+        from: FromRun,
+        markdown: String,
+    ) -> Result<(), String> {
+        match tokio::time::timeout(POST_TIMEOUT, outlet.post(from, markdown)).await {
+            Ok(result) => result,
+            Err(_) => Err("the chat did not take the message in time".into()),
+        }
+    }
+
+    /// Ring the owner through `outlet`, bounded as a routine's call is.
+    pub(crate) async fn call_through_chat(
+        outlet: Arc<dyn ChatOutlet>,
+        from: FromRun,
+        markdown: String,
+        spoken: String,
+    ) -> Result<CallDelivered, String> {
+        match tokio::time::timeout(CALL_TIMEOUT, outlet.call(from, markdown, spoken)).await {
+            Ok(result) => result,
+            Err(_) => Err("the chat did not call or write in time".into()),
+        }
+    }
+
     /// Note an open voice session, so updates can be said in it. Called by
     /// [`Service::voice_open_via`] for every session it starts; `input` is the
     /// session's own sender, and only a weak hold on it is kept, so the entry

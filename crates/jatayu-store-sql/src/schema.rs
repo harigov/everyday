@@ -25,7 +25,7 @@ use crate::dialect::Dialect;
 use jatayu_core::error::{Error, Result};
 
 /// Schema the code in this crate expects. Bumped by adding a step below.
-pub const SCHEMA_VERSION: i64 = 36;
+pub const SCHEMA_VERSION: i64 = 37;
 
 /// How a driver remembers which step a database has reached.
 ///
@@ -125,7 +125,22 @@ pub fn steps(d: Dialect) -> Vec<Vec<String>> {
         v34(),
         v35(d),
         v36(),
+        v37(d),
     ]
+}
+
+/// Version 37: the coach's book -- `jatayu_core::coach::CoachBook`: the
+/// person's priorities and pauses, the note the coach keeps, its contacts and
+/// what came of them, and each day's first and last sign of the person. One
+/// sealed row on [`v33`]'s pattern. Nothing in the clear. Additive.
+fn v37(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS coach_book (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             data        {blob} NOT NULL
+         )"
+    )]
 }
 
 /// Version 36: two indexes mail's hot reads were missing. Nothing in the

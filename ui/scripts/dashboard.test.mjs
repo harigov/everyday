@@ -281,9 +281,11 @@ check(
   ['library', 'taskStats'],
 )
 check(
-  'two widgets wanting the same thing ask for it once',
+  'two widgets wanting the same things ask for each once',
   [...needsOf(addWidget(addWidget([], 'habitStreaks'), 'habitsToday'))],
-  ['trackerDays'],
+  // The coach's read carries the pauses that keep a week off sick from
+  // counting as misses.
+  ['trackerDays', 'coach'],
 )
 // The whole catalogue at once is still a handful of queries, not one per card.
 // Twelve since the weather card, whose one need is a forecast rather than
@@ -297,10 +299,10 @@ check(
 // not decrypt the other two's threads. The three shelf cards share `going`.
 // Twenty-four since the brief, whose one need is the briefs store's own load;
 // twenty-seven since Money, Health and Screen time each brought one small
-// read of their own.
+// read of their own; twenty-eight since the coach's priorities.
 ok(
   'the union of every need is bounded',
-  needsOf(WIDGET_TYPES.reduce((list, t) => addWidget(list, t), [])).size <= 27,
+  needsOf(WIDGET_TYPES.reduce((list, t) => addWidget(list, t), [])).size <= 28,
 )
 check(
   'the three shelf cards share one read with "What\'s going on"',
@@ -624,12 +626,14 @@ check('an empty list means nobody has arranged one', parseLayout('[]'), null)
       'watchingNow',
       'playingNow',
       'brief',
+      'priorities',
       'whatsGoingOn',
       'areaBalance',
     ],
   )
   // A page that had already been shown every home card is shown the brief
-  // alone, on top -- the one card it has not seen.
+  // alone, on top -- the one card it has not seen. (The coach's priorities
+  // card came later still, and counts as seen here.)
   const homed = [widget('karma'), widget('todayEvents')]
   const seenHome = INTRODUCED.filter((t) => t !== 'brief')
   check(

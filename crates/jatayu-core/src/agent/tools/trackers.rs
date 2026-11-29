@@ -254,6 +254,16 @@ pub(super) static TOOLS: &[Tool] = &[
                 ("min", decimal("At least this much per period. In the tracker's unit.")),
                 ("max", decimal("At most this much per period. In the tracker's unit.")),
                 (
+                    "tiny",
+                    decimal(
+                        "The tiny version of a target with a `min`: a smaller amount, above \
+                         zero and below `min`, that still keeps the habit alive on a hard day \
+                         (5 minutes of a 30-minute walk). It counts as kept for streaks, \
+                         consistency and Karma. 0 or null clears it; leave it out to keep \
+                         what is there."
+                    )
+                ),
+                (
                     "count_days",
                     flag(
                         "Count days with something recorded rather than adding values up \
@@ -385,6 +395,13 @@ pub(super) fn progress_json(tracker: &Tracker, target: &Target, p: &TargetProgre
             Standing::Over => "over",
         },
     });
+    let map = out.as_object_mut().expect("just built an object");
+    if let Some(tiny) = target.tiny {
+        map.insert("tiny".into(), json!(round(tiny)));
+    }
+    // Whether the period is kept so far: within the bounds, or at least the
+    // tiny version. `standing` stays the bounds-only answer.
+    map.insert("kept".into(), json!(p.kept));
     if let Some(pace) = p.on_pace {
         out.as_object_mut()
             .expect("just built an object")
@@ -694,9 +711,14 @@ fn run_set_target(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let tally =
         if count_days || tracker.kind == TrackerKind::Check { Tally::Days } else { Tally::Value };
     // One target per period and tally: saying it again is changing it.
+    let previous_tiny =
+        tracker.targets.iter().find(|g| g.per == per && g.tally == tally).and_then(|g| g.tiny);
     tracker.targets.retain(|g| !(g.per == per && g.tally == tally));
     if !remove {
-        let mut target = Target { min, max, per, tally };
+        // Left out keeps the tiny version there; 0 or null clears it.
+        let tiny =
+            if args.value.get("tiny").is_some() { args.opt_f64("tiny") } else { previous_tiny };
+        let mut target = Target { min, max, per, tally, tiny };
         if !target.normalize() {
             return Err(args.bad("`min` and `max` must be numbers, and not both zero or empty"));
         }

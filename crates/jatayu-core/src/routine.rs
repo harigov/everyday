@@ -46,6 +46,10 @@ pub const MAX_NAME_BYTES: usize = 200;
 /// and a few reads before it.
 pub const BRIEF_STEPS: u32 = 8;
 
+/// The most steps one of the coach's deep passes may take: it reads widely
+/// before it writes the plan.
+pub const COACH_STEPS: u32 = 40;
+
 /// What a routine writes, as the whole of its last message, when it looked and
 /// found nothing worth the person's attention: a sweep over what is waiting on
 /// them that finds none of it, say. Such a run is kept in the log -- with that
@@ -303,9 +307,17 @@ pub enum RoutineKind {
         scope: DreamScope,
     },
     Brief(BriefSpec),
+    /// The coach's deep pass: nightly, and whenever the coach's loop decides
+    /// the day has changed shape. See [`crate::coach`] and
+    /// `docs/plans/behaviour-change.md`.
+    Coach,
 }
 
 impl RoutineKind {
+    pub fn is_coach(&self) -> bool {
+        matches!(self, RoutineKind::Coach)
+    }
+
     pub fn is_dream(&self) -> bool {
         matches!(self, RoutineKind::Dream { .. })
     }
@@ -343,6 +355,7 @@ impl RoutineKind {
             (RoutineKind::Custom, RoutineKind::Custom) => true,
             (RoutineKind::Dream { scope: a }, RoutineKind::Dream { scope: b }) => a == b,
             (RoutineKind::Brief(a), RoutineKind::Brief(b)) => a.brief == b.brief,
+            (RoutineKind::Coach, RoutineKind::Coach) => true,
             _ => false,
         }
     }
@@ -484,6 +497,11 @@ pub struct Routine {
     /// about it should have to change for that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_steps: Option<u32>,
+    /// How hard the model thinks on a run, over the tier's own setting --
+    /// see [`crate::llm::ReasoningEffort`]. `None` is the tier's. The coach's
+    /// deep pass thinks hard; nothing else sets this yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::llm::ReasoningEffort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -508,10 +526,33 @@ impl Routine {
             delivery: Delivery::default(),
             model: None,
             max_steps: None,
+            effort: None,
             last_run_at: None,
             created_at: now,
             updated_at: now,
         }
+    }
+
+    /// The application-owned routine for the coach's deep pass, as first
+    /// created when the coach is switched on. See `Vault::set_coach`.
+    ///
+    /// Nightly at a quarter past four -- after the nightly dream, with the
+    /// owner asleep, and just after the owner's day turns over (see
+    /// `coach::DAY_TURNS_AT_HOUR`), so the pass is the first of the day it
+    /// plans and counts against that day's limits -- on the large model,
+    /// thinking at `effort`, with room for forty steps. Disabled until
+    /// `set_coach` turns it on.
+    pub fn coach(effort: crate::llm::ReasoningEffort) -> Self {
+        let trigger =
+            Trigger::Schedule { at: time(4, 15, 0, 0), days: Vec::new(), day_of_month: None };
+        let mut routine = Routine::new("Coach", "", trigger);
+        routine.grace_minutes = 20 * 60;
+        routine.kind = RoutineKind::Coach;
+        routine.model = Some(crate::llm::ModelTier::Large);
+        routine.effort = Some(effort);
+        routine.max_steps = Some(COACH_STEPS);
+        routine.enabled = false;
+        routine
     }
 
     /// The application-owned routine for one dream scope, as first created
@@ -617,6 +658,13 @@ impl Routine {
         // morning.
         if self.kind.is_dream() && (!self.delivery.is_empty() || self.delivery.ask) {
             return Err(Error::Invalid("a dream's results stay in the Assistant app".into()));
+        }
+        // The coach reaches the owner itself, through its own judgement of
+        // when and where -- never by a routine's fixed delivery.
+        if self.kind.is_coach() && (!self.delivery.is_empty() || self.delivery.ask) {
+            return Err(Error::Invalid(
+                "the coach chooses for itself when and where to reach you".into(),
+            ));
         }
         if let Some(spec) = self.kind.brief() {
             spec.validate()?;

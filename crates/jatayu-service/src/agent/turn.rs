@@ -335,6 +335,13 @@ pub struct Turn {
     /// vault, writes its answer, and does nothing else. See
     /// `docs/plans/briefs.md`.
     pub read_only: bool,
+    /// How hard the model thinks on this turn, over its tier's own setting.
+    /// `None` is the tier's. A routine passes its own [`Routine::effort`] --
+    /// the coach's deep pass thinks hard. Ignored on a spoken turn, which
+    /// never reasons.
+    ///
+    /// [`Routine::effort`]: jatayu_core::Routine::effort
+    pub effort: Option<jatayu_core::llm::ReasoningEffort>,
 }
 
 /// What a job's own turn needs to know about the job.
@@ -662,6 +669,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         max_steps,
         tier,
         read_only,
+        effort,
     } = turn;
     // The application's own words never come with a picture, or a file.
     let (pictures, files) =
@@ -985,6 +993,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
             mail_read: mail_read.clone(),
         },
         read_only,
+        effort,
         kits: loads,
         counted: Arc::default(),
         kept: Arc::default(),

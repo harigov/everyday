@@ -53,6 +53,8 @@ const SETTINGS_PAGES: Record<SettingsTab, string> = {
   profile: 'the About you tab, their profile and areas',
   accounts: 'the Accounts tab',
   briefs: 'the Briefs tab, when each brief comes, what it covers and where it goes',
+  coach:
+    'the Coach tab, how the coach works with them: its charter, how hard it pushes, calls, their priorities and pauses, and what it did today',
   sorting: 'the Mail sorting tab, the categories their mail is sorted into',
   writing: 'the Mail writing tab, how they want mail written for them to sound',
   models: 'the Models tab, which model each kind of work runs on',

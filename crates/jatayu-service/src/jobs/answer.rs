@@ -214,6 +214,7 @@ pub async fn answer_now(
         max_steps: None,
         tier: None,
         read_only: false,
+        effort: None,
         // A person's own conversation, not a scheduled run: nobody to reach
         // beyond the chat this turn's reply is already sent to.
         reach: Reach::default(),

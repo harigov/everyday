@@ -299,6 +299,12 @@ pub struct AgentSettings {
     /// replaces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub search_sites: Vec<desk::SearchSite>,
+    /// The coach: the assistant as part of the person's life -- see
+    /// [`crate::coach`] and `docs/plans/behaviour-change.md`. Written by its
+    /// own command, and kept by the settings pane's save. Left out of the
+    /// record while it is the default.
+    #[serde(default, skip_serializing_if = "crate::coach::CoachSettings::is_default")]
+    pub coach: crate::coach::CoachSettings,
 }
 
 /// The hours in which updates are not spoken. Local times, in the person's
@@ -410,6 +416,7 @@ impl Default for AgentSettings {
             quiet_hours: QuietHours::default(),
             desktop: true,
             search_sites: Vec::new(),
+            coach: crate::coach::CoachSettings::default(),
         }
     }
 }
@@ -501,6 +508,7 @@ impl AgentSettings {
         if self.quiet_hours.enabled {
             self.quiet_hours.validate()?;
         }
+        self.coach.validate()?;
         Ok(())
     }
 

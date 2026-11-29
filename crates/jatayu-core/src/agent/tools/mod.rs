@@ -117,6 +117,7 @@ macro_rules! tool {
 }
 
 mod calendar;
+mod coach;
 mod conversations;
 // `pub(crate)` for one reader outside the catalogue: `agent::onscreen`, which
 // describes the document open in the reader under the same gate these tools
@@ -700,6 +701,13 @@ pub const NOT_OVER_MCP: &[&str] = &[
     "delete_skill",
     // Its own notes to itself, which the next run reads as instructions.
     "write_own_journal",
+    // What the coach keeps and decides on its own: the note it reads back at
+    // every pass, the priorities and pauses that steer it, when it looks in
+    // next, and what it has said to the person and why.
+    "write_picture",
+    "set_priority",
+    "set_next_wake",
+    "add_pause",
     // The person's answer to the assistant's own work.
     "accept_proposal",
     "decline_proposal",
@@ -897,6 +905,9 @@ pub struct Drafting {
     /// How many proposals this source may make in total. `None` is no cap
     /// beyond the vault's own on pending proposals.
     pub max_proposals: Option<usize>,
+    /// A coach pass -- see [`crate::coach`]: the service offers it the
+    /// coach's own tools (the situation, reaching the owner) and the web.
+    pub coach: bool,
 }
 
 /// The name of the optional argument every writing tool accepts while
@@ -1560,6 +1571,7 @@ fn all() -> &'static [Tool] {
             files::TOOLS,
             documents::TOOLS,
             health::TOOLS,
+            coach::TOOLS,
         ]
         .concat()
     })

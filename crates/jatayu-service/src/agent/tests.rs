@@ -2171,6 +2171,7 @@ fn turn_meta(spoken: bool, typist: Option<Arc<dyn Typist>>) -> TurnMeta {
         desk: None,
         typing: TypingRule::default(),
         read_only: false,
+        effort: None,
         kits: kits::Loads::everything(),
         counted: Arc::default(),
         kept: Arc::default(),
@@ -4870,7 +4871,7 @@ fn a_spoken_turn_sends_no_reasoning_effort_whatever_the_tier_says() {
         max_tokens: Some(900),
         reasoning_effort: Some(ReasoningEffort::High),
     };
-    let spoken = model_for_turn(&tier, true);
+    let spoken = model_for_turn(&tier, true, None);
     assert_eq!(spoken.reasoning_effort, None);
     assert_eq!(
         (spoken.model.as_str(), spoken.temperature, spoken.max_tokens),
@@ -4878,9 +4879,9 @@ fn a_spoken_turn_sends_no_reasoning_effort_whatever_the_tier_says() {
         "nothing else about the model changes"
     );
     // Typed turns keep what the tier says, as does a tier that says nothing.
-    assert_eq!(model_for_turn(&tier, false).reasoning_effort, Some(ReasoningEffort::High));
+    assert_eq!(model_for_turn(&tier, false, None).reasoning_effort, Some(ReasoningEffort::High));
     let unset = LLMModelConfig { reasoning_effort: None, ..tier };
-    assert_eq!(model_for_turn(&unset, true).reasoning_effort, None);
+    assert_eq!(model_for_turn(&unset, true, None).reasoning_effort, None);
 }
 
 // ---- background jobs: what a turn is told about them -------------------------

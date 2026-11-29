@@ -15,13 +15,15 @@ use super::Vault;
 use crate::error::{Error, Result};
 use crate::id::ItemId;
 use crate::karma::{
-    self, Deed, DeedKind, GRACE_DAYS, KarmaBook, KarmaDay, KarmaReport, RULES_VERSION, SettledDay,
-    habit_points,
+    self, Deed, DeedKind, GOOD_DAY, GRACE_DAYS, KarmaBook, KarmaDay, KarmaReport,
+    RETURN_AFTER_MISSED, RETURN_POINTS, RULES_VERSION, Rank, RankReached, RankStanding, SettledDay,
+    Siddhi, SiddhiEarned, habit_points,
 };
 use crate::model::{local_date_in, system_tz};
+use crate::purpose::GoalStatus;
 use crate::store::EntryQuery;
 use crate::store::library::LogQuery;
-use crate::store::purpose::PurposeWindow;
+use crate::store::purpose::{GoalQuery, PurposeWindow};
 use crate::store::tasks::{TaskQuery, TaskSort};
 use crate::store::trackers::{ReadingQuery, TrackerDay};
 use crate::task::{Assignee, TaskStatus};
@@ -31,6 +33,11 @@ use std::collections::{BTreeMap, HashMap};
 /// How many finished tasks are read at a time, newest first, while walking
 /// back to the start of the span.
 const TASK_PAGE: u32 = 200;
+
+/// How far before a window the habit readings are read, for returns: the
+/// missed days a return looks back over, and the week in which a second one
+/// for the same habit is not offered.
+const RETURN_LOOKBACK_DAYS: i64 = 21;
 
 impl Vault {
     /// The book as it stands, or `None` before Karma has started.
@@ -56,7 +63,13 @@ impl Vault {
         if first > last {
             return Ok(book);
         }
-        for (date, deeds) in self.deeds(first, last)? {
+        let mut by_day = self.deeds(first, last)?;
+        let mut date = first;
+        while date <= last {
+            let deeds = by_day.remove(&date).unwrap_or_default();
+            let returns = deeds.iter().filter(|d| d.kind == DeedKind::Return).count();
+            let tasks = deeds.iter().filter(|d| d.kind == DeedKind::Task).count();
+            let wrote = deeds.iter().any(|d| d.kind == DeedKind::Journal);
             let day = KarmaDay::score(date, deeds);
             if day.earned != 0 || day.lost != 0 {
                 book.settled.push(SettledDay {
@@ -66,10 +79,143 @@ impl Vault {
                     net: day.net,
                 });
             }
+            // Counted on the way in: a settled day keeps no deeds, and the
+            // Siddhis are earned from what they came to.
+            let counts = &mut book.counts;
+            counts.returns += u32::try_from(returns).unwrap_or(u32::MAX);
+            counts.tasks += u32::try_from(tasks).unwrap_or(u32::MAX);
+            counts.journal_days += u32::from(wrote);
+            if day.net > 0 {
+                counts.good_days += 1;
+                counts.run += 1;
+            } else {
+                counts.run = 0;
+            }
+            Self::earn_counted(&mut book, date, day.net);
+            let Ok(next) = date.tomorrow() else { break };
+            date = next;
         }
         book.settled_through = Some(last);
+        // Ranks: every one the settled total has reached, dated the last day
+        // settled. Shishya is where everyone starts, not a rank reached.
+        let total = book.settled_total();
+        for rank in Rank::ALL {
+            if rank != Rank::Shishya
+                && rank.threshold() <= total
+                && !book.ranks.iter().any(|r| r.rank == rank)
+            {
+                book.ranks.push(RankReached { rank, on: last });
+            }
+        }
+        self.earn_looked_up(&mut book, last)?;
         self.read(|u| u.store.put_karma_book(&book))?;
         Ok(book)
+    }
+
+    /// Were the [`RETURN_AFTER_MISSED`] days before `date` that were not
+    /// paused all missed? Paused days are skipped without ending the run,
+    /// and the days looked at must not be before `floor` (the habit's own
+    /// start, or Karma's): a habit does not miss days before it existed.
+    fn missed_before(
+        date: Date,
+        kept: impl Fn(Date) -> bool,
+        paused: impl Fn(Date) -> bool,
+        floor: Date,
+    ) -> bool {
+        let (mut missed, mut day) = (0, date);
+        // A pause longer than the lookback is not a run of misses.
+        for _ in 0..RETURN_LOOKBACK_DAYS {
+            let Ok(before) = day.yesterday() else { return false };
+            day = before;
+            if day < floor || kept(day) {
+                return false;
+            }
+            if paused(day) {
+                continue;
+            }
+            missed += 1;
+            if missed >= RETURN_AFTER_MISSED {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The Siddhis the running counts decide, as `date` settles with `net`.
+    /// Each is earned once and never taken back.
+    fn earn_counted(book: &mut KarmaBook, date: Date, net: i32) {
+        let counts = book.counts;
+        let mut earn = |siddhi: Siddhi, due: bool, evidence: &dyn Fn() -> String| {
+            if due && !book.siddhis.iter().any(|s| s.siddhi == siddhi) {
+                book.siddhis.push(SiddhiEarned { siddhi, on: date, evidence: evidence() });
+            }
+        };
+        earn(Siddhi::FirstGoodDay, net >= GOOD_DAY, &|| {
+            format!("{} came to {net}", date.strftime("%-d %b"))
+        });
+        earn(Siddhi::ThreeReturns, counts.returns >= 3, &|| format!("{} returns", counts.returns));
+        earn(Siddhi::ThirtyEntries, counts.journal_days >= 30, &|| {
+            format!("{} days in the journal", counts.journal_days)
+        });
+        earn(Siddhi::FiftyGoodDays, counts.good_days >= 50, &|| {
+            format!("{} good days", counts.good_days)
+        });
+        earn(Siddhi::FullWeek, counts.run >= 7, &|| format!("{} days in a row", counts.run));
+        earn(Siddhi::HundredTasks, counts.tasks >= 100, &|| {
+            format!("{} tasks finished", counts.tasks)
+        });
+    }
+
+    /// The Siddhis that need a look at the records rather than a count: a
+    /// goal marked done, a habit kept on 24 of the 28 days ending `last`.
+    /// Dated `last`, the day the pass settled through.
+    fn earn_looked_up(&self, book: &mut KarmaBook, last: Date) -> Result<()> {
+        let held = |book: &KarmaBook, s: Siddhi| book.siddhis.iter().any(|e| e.siddhi == s);
+        if !held(book, Siddhi::GoalDone) && self.supports_purpose() {
+            let done = self
+                .goals(&GoalQuery { statuses: vec![GoalStatus::Done], ..GoalQuery::default() })?;
+            if let Some(goal) = done.first() {
+                book.siddhis.push(SiddhiEarned {
+                    siddhi: Siddhi::GoalDone,
+                    on: last,
+                    evidence: goal.title.clone(),
+                });
+            }
+        }
+        // Only once Karma has run the whole 28 days: a habit kept before it
+        // started is no deed of Karma's.
+        let window_start = last.checked_sub(jiff::Span::new().days(27)).unwrap_or(last);
+        if !held(book, Siddhi::FourWeeks) && self.supports_trackers() && window_start >= book.since
+        {
+            let scoring: Vec<_> = self
+                .trackers()?
+                .into_iter()
+                .filter(|t| karma::points_for(t) > 0 && karma::is_daily_habit(t))
+                .collect();
+            if !scoring.is_empty() {
+                let query = ReadingQuery {
+                    tracker_ids: scoring.iter().map(|t| t.id).collect(),
+                    ..ReadingQuery::between(window_start, last)
+                };
+                let days = self.tracker_days_among(&query, Some(&scoring))?;
+                for tracker in &scoring {
+                    let kept = days
+                        .iter()
+                        .filter(|d| d.tracker_id == tracker.id)
+                        .filter(|d| habit_points(tracker, Some(d)) > 0)
+                        .count();
+                    if kept >= 24 {
+                        book.siddhis.push(SiddhiEarned {
+                            siddhi: Siddhi::FourWeeks,
+                            on: last,
+                            evidence: format!("{}, {kept} of 28 days", tracker.name),
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Karma since it started, with the days between `from` and `to` given
@@ -94,6 +240,8 @@ impl Vault {
             today: 0,
             days: Vec::new(),
             rules: RULES_VERSION,
+            standing: Some(Self::standing(&book, book.settled_total())),
+            siddhis: book.siddhis.clone(),
         };
         if since > today {
             return Ok(empty);
@@ -144,12 +292,27 @@ impl Vault {
             }
             days.sort_by_key(|d| d.date);
         }
+        let total = book.settled_total() + open_total;
         Ok(KarmaReport {
-            total: book.settled_total() + open_total,
+            total,
+            standing: Some(Self::standing(&book, total)),
             today: scored.get(&today).filter(|_| today >= open).map_or(0, |d| d.net),
             days,
             ..empty
         })
+    }
+
+    /// Where `total` puts the person: never below the highest rank written
+    /// in the book, however a bad week has since moved the total.
+    fn standing(book: &KarmaBook, total: i64) -> RankStanding {
+        let reached = book.rank_reached();
+        let rank = reached.map_or(Rank::Shishya, |r| r.rank).max(Rank::for_total(total));
+        RankStanding {
+            rank,
+            since: reached.filter(|r| r.rank == rank).map(|r| r.on),
+            next: rank.next(),
+            to_next: rank.next().map(|n| n.threshold() - total),
+        }
     }
 
     /// Every deed from `from` to `to`, by day.
@@ -215,16 +378,25 @@ impl Vault {
             let scoring: Vec<_> =
                 self.trackers()?.into_iter().filter(|t| karma::points_for(t) != 0).collect();
             if !scoring.is_empty() {
+                // Back far enough to see what came before the first day: a
+                // return looks two days back, and not repeating one looks a
+                // week further.
+                let back = RETURN_LOOKBACK_DAYS;
+                let read_from = from.checked_sub(jiff::Span::new().days(back)).unwrap_or(from);
                 let query = ReadingQuery {
                     tracker_ids: scoring.iter().map(|t| t.id).collect(),
-                    ..ReadingQuery::between(from, to)
+                    ..ReadingQuery::between(read_from, to)
                 };
                 let mut by_tracker: HashMap<_, Vec<TrackerDay>> = HashMap::new();
                 for day in self.tracker_days_among(&query, Some(&scoring))? {
                     by_tracker.entry(day.tracker_id).or_default().push(day);
                 }
+                let book = self.karma_book()?;
+                let since = book.as_ref().map_or(from, |b| b.since);
+                let pauses = self.coach_book()?;
                 for tracker in &scoring {
-                    for day in by_tracker.get(&tracker.id).into_iter().flatten() {
+                    let days = by_tracker.get(&tracker.id).map(Vec::as_slice).unwrap_or_default();
+                    for day in days {
                         add(
                             day.date,
                             Deed {
@@ -233,6 +405,38 @@ impl Vault {
                                 points: habit_points(tracker, Some(day)),
                             },
                         );
+                    }
+                    if karma::points_for(tracker) <= 0 || !karma::is_daily_habit(tracker) {
+                        continue;
+                    }
+                    let created = local_date_in(tracker.created_at, &tz);
+                    let kept: BTreeMap<Date, bool> =
+                        days.iter().map(|d| (d.date, habit_points(tracker, Some(d)) > 0)).collect();
+                    let mut last_return: Option<Date> = None;
+                    let mut date =
+                        from.checked_sub(jiff::Span::new().days(back - 7)).unwrap_or(from);
+                    while date <= to {
+                        let is_return = kept.get(&date).copied().unwrap_or(false)
+                            && last_return.is_none_or(|r| (date - r).get_days() > 7)
+                            && Self::missed_before(
+                                date,
+                                |d| kept.get(&d).copied().unwrap_or(false),
+                                |d| pauses.paused_on(d),
+                                created.max(since),
+                            );
+                        if is_return {
+                            last_return = Some(date);
+                            add(
+                                date,
+                                Deed {
+                                    kind: DeedKind::Return,
+                                    label: format!("Back to {}", tracker.name),
+                                    points: RETURN_POINTS,
+                                },
+                            );
+                        }
+                        let Ok(next) = date.tomorrow() else { break };
+                        date = next;
                     }
                 }
             }

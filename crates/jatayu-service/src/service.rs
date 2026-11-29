@@ -206,6 +206,8 @@ pub struct Service {
     /// The timers the assistant has set, ringing through `desk`. See
     /// [`crate::desk::timers`].
     pub(crate) timers: crate::desk::timers::Timers,
+    /// The coach's loop, between ticks. See [`crate::coach`].
+    pub(crate) coach: crate::coach::CoachRuntime,
 }
 
 impl Default for Service {
@@ -257,6 +259,7 @@ impl Service {
             desk: RwLock::new(None),
             desk_asker: RwLock::new(None),
             timers: crate::desk::timers::Timers::default(),
+            coach: crate::coach::CoachRuntime::default(),
             weather_cache: WeatherCache::new(),
             listen_briefings: std::sync::Mutex::default(),
             karma_settling: std::sync::Mutex::default(),
@@ -1585,6 +1588,7 @@ impl Service {
             max_steps: None,
             tier: None,
             read_only: false,
+            effort: None,
         })
         .await?;
         self.announce_turn(&turned, args.conversation_id, ctx.caller.origin().map(str::to_string));

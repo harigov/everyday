@@ -122,6 +122,7 @@ const KINDS = [
   'recording',
   'voiceprint',
   'transcript',
+  'coach',
 ]
 
 for (const kind of KINDS) {

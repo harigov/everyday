@@ -375,6 +375,11 @@ export interface Target {
   max?: number | null
   per: Period
   tally: Tally
+  /**
+   * The tiny version: a value below `min` that still counts as keeping the
+   * target, for streaks, consistency and Karma. Only with a `min`.
+   */
+  tiny?: number | null
 }
 
 /**
@@ -490,7 +495,7 @@ export interface TrackerDay {
 }
 
 /** Where a deed came from -- `jatayu_core::karma::DeedKind`. */
-export const DEED_KINDS = ['task', 'habit', 'journal', 'time', 'finished'] as const
+export const DEED_KINDS = ['task', 'habit', 'journal', 'time', 'finished', 'return'] as const
 export type DeedKind = (typeof DEED_KINDS)[number]
 
 /** One thing done, or slipped into, and what it was worth before any cap. */
@@ -527,6 +532,44 @@ export interface KarmaReport {
   days: KarmaDay[]
   /** Which version of the rules scored it. */
   rules: number
+  /** The rank, never lower than the highest reached. */
+  standing?: RankStanding | null
+  /** Every Siddhi earned, oldest first. */
+  siddhis?: SiddhiEarned[]
+}
+
+/** The seven ranks, in order -- `jatayu_core::karma::Rank`. */
+export const RANKS = ['shishya', 'abhyasi', 'sadhaka', 'tapasvi', 'yogi', 'muni', 'siddha'] as const
+export type Rank = (typeof RANKS)[number]
+
+/** Where the person stands -- `jatayu_core::karma::RankStanding`. */
+export interface RankStanding {
+  rank: Rank
+  /** The day the rank was reached; absent for the first. */
+  since?: string | null
+  next?: Rank | null
+  /** Lifetime Karma still to go to the next rank. */
+  toNext?: number | null
+}
+
+/** The Siddhis -- `jatayu_core::karma::Siddhi`. */
+export const SIDDHIS = [
+  'firstGoodDay',
+  'threeReturns',
+  'fourWeeks',
+  'thirtyEntries',
+  'fiftyGoodDays',
+  'goalDone',
+  'fullWeek',
+  'hundredTasks',
+] as const
+export type Siddhi = (typeof SIDDHIS)[number]
+
+/** A Siddhi, the day it was earned, and what earned it. */
+export interface SiddhiEarned {
+  siddhi: Siddhi
+  on: string
+  evidence: string
 }
 
 export interface ReadingQuery {
@@ -781,6 +824,8 @@ export interface Routine {
    * ceiling, `AgentSettings.maxSteps`.
    */
   maxSteps?: number | null
+  /** How hard the model thinks on a run, over its tier's setting. */
+  effort?: ReasoningEffort | null
   lastRunAt?: string | null
   createdAt: string
   updatedAt: string
@@ -823,6 +868,7 @@ export type DreamScope = (typeof DREAM_SCOPES)[number]
 export type RoutineKind =
   | { type: 'custom' }
   | { type: 'dream'; scope: DreamScope }
+  | { type: 'coach' }
   /** A daily brief the application owns -- see `docs/plans/briefs.md`. */
   | ({ type: 'brief' } & BriefSpec)
 
@@ -1822,6 +1868,8 @@ export interface Task {
   source?: TaskSource | null
   /** What filing did with it when it was new -- see `FilingMark`. Absent: never looked at. */
   filed?: FilingMark | null
+  /** How many times it has been put off (its due date moved later). Counted by the vault. */
+  deferrals?: number
 }
 
 /** Where a task came from -- `jatayu_core::task::TaskSource`. `subject` and
@@ -4684,6 +4732,8 @@ export interface AgentSettings {
    * it. Absent is none.
    */
   searchSites?: SearchSite[]
+  /** The coach -- see `CoachSettings`. Saved by `saveCoachSettings`, kept by this record's save. */
+  coach?: CoachSettings
 }
 
 /** A website searched by putting the words into its address, where `{query}` is. */
@@ -8578,4 +8628,196 @@ export interface ConnectionSecretsPatch {
 export interface BegunConnectionSignIn {
   signInId: string
   url: string
+}
+
+// ── The coach ────────────────────────────────────────────────────────────
+// `jatayu_core::coach`: the assistant as part of the person's life. See
+// docs/plans/behaviour-change.md.
+
+/** How hard the coach pushes. */
+export type Push = 'gentle' | 'steady' | 'firm'
+
+/** The person's switches and limits for the coach. */
+export interface CoachSettings {
+  on: boolean
+  /** Off: it thinks and plans, and keeps what it would have sent as held. */
+  reachOut: boolean
+  charter: string
+  push: Push
+  calls: boolean
+  /** Hours it may never call in. */
+  noCalls: QuietHours
+  maxContacts: number
+  maxDeep: number
+  maxChecks: number
+  effort: ReasoningEffort
+}
+
+/** Which priority. */
+export type PriorityHorizon = 'month' | 'week' | 'day'
+
+/** One priority as said, and when. */
+export interface Stated {
+  text: string
+  setOn: string
+  at: string
+}
+
+export interface StatedPriorities {
+  month?: Stated | null
+  week?: Stated | null
+  day?: Stated | null
+}
+
+/** A priority as it reads today. `fresh` is false when left over from an earlier month/week/day. */
+export interface CurrentPriority {
+  text: string
+  setOn: string
+  fresh: boolean
+}
+
+export interface CurrentPriorities {
+  month?: CurrentPriority | null
+  week?: CurrentPriority | null
+  day?: CurrentPriority | null
+}
+
+/** Days when habits are not expected: they drop out of streaks, and the coach lets the person be. */
+export interface Pause {
+  from: string
+  /** Inclusive. */
+  to: string
+  why?: string
+}
+
+export type CoachChannel = 'desktop' | 'phone' | 'voice' | 'call' | 'silent'
+export type CoachFloor = 'start' | 'end'
+export type ContactOutcome = 'held' | 'sent' | 'answered' | 'ignored' | 'failed'
+
+/** One contact the coach made, and what came of it. */
+export interface Contact {
+  id: string
+  at: string
+  channel: CoachChannel
+  text: string
+  spoken?: string | null
+  choices?: string[]
+  /** The coach's own reason for this moment, place and way. */
+  whyNow: string
+  about?: string | null
+  floor?: CoachFloor | null
+  expectsReply: boolean
+  outcome: ContactOutcome
+  answer?: string | null
+  settledAt?: string | null
+}
+
+export interface NextWake {
+  at: string
+  reason: string
+}
+
+export interface DayBounds {
+  date: string
+  first: string
+  last: string
+}
+
+export interface Usual {
+  /** `HH:MM:SS` */
+  first: string
+  last: string
+  days: number
+}
+
+export interface DeskSeen {
+  lastActive?: string | null
+  activeNow: boolean
+  idleMinutes?: number | null
+  windowFocused: boolean
+  app?: string | null
+  locked: boolean
+  micInUse: boolean
+  dnd: boolean
+}
+
+export interface EventLine {
+  title: string
+  start: string
+  end: string
+  attendees: number
+}
+
+export interface Gap {
+  start: string
+  end: string
+  minutes: number
+}
+
+export interface ChannelRate {
+  channel: CoachChannel
+  sent: number
+  answered: number
+}
+
+export interface CoachBudget {
+  checksLeft: number
+  deepLeft: number
+  contactsLeft: number
+}
+
+export interface FloorStatus {
+  start: boolean
+  end: boolean
+}
+
+/** Everything the coach can sense right now. */
+export interface Situation {
+  at?: string | null
+  local: string
+  desk: DeskSeen
+  remoteSeen?: string | null
+  chatSeen?: string | null
+  voiceOpen: boolean
+  chatReady: boolean
+  inEvent?: EventLine | null
+  nextEvent?: EventLine | null
+  gaps: Gap[]
+  today?: DayBounds | null
+  usual?: Usual | null
+  quietNow: boolean
+  callsAllowedNow: boolean
+  floor: FloorStatus
+  contactsToday: number
+  answeredToday: number
+  lastContact?: Contact | null
+  rates: ChannelRate[]
+  budget: CoachBudget
+  paused: boolean
+}
+
+/** The picture note, as shown. */
+export interface PictureView {
+  noteId: string
+  title: string
+  markdown: string
+  updatedAt: string
+}
+
+/** `coachView`: everything Settings → Coach draws. */
+export interface CoachView {
+  settings: CoachSettings
+  stated: StatedPriorities
+  priorities: CurrentPriorities
+  pauses: Pause[]
+  picture?: PictureView | null
+  /** Today's and yesterday's, newest first. */
+  contacts: Contact[]
+  nextWake?: NextWake | null
+  /** Newest first. */
+  days: DayBounds[]
+  usual?: Usual | null
+  situation: Situation
+  routineId?: string | null
+  thread?: string | null
 }

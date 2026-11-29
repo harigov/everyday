@@ -163,6 +163,12 @@ export const NEEDS = [
    */
   'karma',
   /**
+   * What the coach holds that the page draws: the month's, week's and day's
+   * priorities as they read today, as said, and the pauses (days habits are
+   * not expected). One read of the coach's view; nothing else of it is used.
+   */
+  'coach',
+  /**
    * The daily briefs: the routines behind them and what they last wrote.
    * Not one of the reads `refresh`'s `Promise.all` fetches, for the reason
    * `proposals` is not: the briefs store loads and reloads itself, since the
@@ -263,6 +269,19 @@ export const WIDGETS = {
     sizes: ['medium', 'large'],
     needs: ['karma'],
   },
+  // The three things said to matter -- this month, this week, today --
+  // beside the brief that reads the day: the coach's own picture of what to
+  // protect, which the person writes and may change here as readily as in chat.
+  priorities: {
+    label: 'Priorities',
+    note: 'What matters this month, this week and today, in your own words. Click one to change it.',
+    group: 'Today',
+    app: 'assistant',
+    icon: 'flag',
+    size: 'medium',
+    sizes: ['small', 'medium', 'large'],
+    needs: ['coach'],
+  },
   todayEvents: {
     label: "Today's events",
     note: 'What is on the calendar today, with the one under way picked out.',
@@ -331,7 +350,8 @@ export const WIDGETS = {
     icon: 'tick',
     size: 'large',
     sizes: ['medium', 'large'],
-    needs: ['trackerDays'],
+    // The coach's pauses, so a week off sick is not a run of misses.
+    needs: ['trackerDays', 'coach'],
   },
   planTomorrow: {
     label: 'Plan for tomorrow',
@@ -437,7 +457,8 @@ export const WIDGETS = {
     icon: 'refresh',
     size: 'medium',
     sizes: ['medium', 'large'],
-    needs: ['trackerDays'],
+    // The coach's pauses, so a week off sick is not a run of misses.
+    needs: ['trackerDays', 'coach'],
   },
   habitHeatmap: {
     label: 'A habit, day by day',
@@ -883,7 +904,7 @@ export function addWidget(
  * cards that make the Overview a home page -- and in the order listed, which is the order
  * they land in at the top of the page: see `introduce`. "Today's brief"
  * came after them, with the briefs themselves, so it lands alone on top of
- * a page that has already seen the rest.
+ * a page that has already seen the rest. "Priorities" came with the coach.
  */
 export const INTRODUCED: WidgetType[] = [
   'whatsGoingOn',
@@ -897,6 +918,7 @@ export const INTRODUCED: WidgetType[] = [
   'watchingNow',
   'playingNow',
   'brief',
+  'priorities',
 ]
 
 /**
@@ -1103,6 +1125,8 @@ const STALE_AFTER: Readonly<Record<string, readonly Need[]>> = {
   file: [],
   album: [],
   backgroundTask: [],
+  // The coach's own writes (a priority said, a pause kept) move one card.
+  coach: ['coach'],
 }
 
 /**

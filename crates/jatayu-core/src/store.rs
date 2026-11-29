@@ -907,6 +907,20 @@ pub trait JournalStore: Send + Sync {
         Err(Error::Unsupported("keeping Karma"))
     }
 
+    // ---- coach ------------------------------------------------------------
+
+    /// What the coach keeps -- see [`crate::coach::CoachBook`] -- or `None`
+    /// before it has kept anything. On the base trait, as Karma's book is:
+    /// the coach reads every domain and belongs to none of them.
+    fn coach_book(&self) -> Result<Option<crate::coach::CoachBook>> {
+        Ok(None)
+    }
+
+    fn put_coach_book(&self, book: &crate::coach::CoachBook) -> Result<()> {
+        let _ = book;
+        Err(Error::Unsupported("keeping the coach's book"))
+    }
+
     // ---- connections ------------------------------------------------------
 
     /// The MCP servers the assistant may use -- see [`crate::connection`] --

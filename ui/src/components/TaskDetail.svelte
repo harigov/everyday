@@ -423,6 +423,15 @@
           {/if}
         </div>
 
+        {#if (task.deferrals ?? 0) > 0}
+          <!-- Said plainly and once: how often it has been moved on, not a
+               verdict on why. Past one, the assistant may ask about it. -->
+          <span></span>
+          <p class="hint">
+            Put off {task.deferrals === 1 ? 'once' : `${task.deferrals} times`}
+          </p>
+        {/if}
+
         <span></span>
         <label class="check-row ts" class:disabled={!task.dueDate && !task.timeSensitive}>
           <input

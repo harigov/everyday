@@ -54,6 +54,8 @@ import type {
   ChatLink,
   ChatLinkId,
   ChatLinkView,
+  CoachSettings,
+  CoachView,
   CollectorConfig,
   Condition,
   ConditionId,
@@ -73,6 +75,7 @@ import type {
   ConversationId,
   ConversationSummary,
   CsvMapping,
+  CurrentPriorities,
   DayTimeline,
   DecisionBenchmark,
   DeclineReason,
@@ -241,12 +244,14 @@ import type {
   OutboxItem,
   PartInfo,
   PassReport,
+  Pause,
   PersonDue,
   PlaidEnvironment,
   PlaidSetup,
   PodcastBrief,
   PodcastGenre,
   PodcastHit,
+  PriorityHorizon,
   Profile,
   ProgressReport,
   Project,
@@ -511,6 +516,8 @@ export interface Commands {
   clearHealthKeys: { args: Record<string, never>; result: void }
   clearModelKey: { args: { tier: ModelSlot }; result: ModelSettingsView }
   clearPlaidCredentials: { args: Record<string, never>; result: void }
+  coachThinkNow: { args: Record<string, never>; result: void }
+  coachView: { args: Record<string, never>; result: CoachView }
   collectGarbage: { args: Record<string, never>; result: number }
   conditionReport: { args: { id: ConditionId; date: string; tz: string }; result: ConditionReport }
   conditionTemplates: { args: Record<string, never>; result: TemplateInfo[] }
@@ -1050,6 +1057,7 @@ export interface Commands {
   }
   saveCalendar: { args: { calendar: Calendar }; result: void }
   saveChatLink: { args: { link: ChatLink; password?: string | null }; result: ChatLinkView }
+  saveCoachSettings: { args: { settings: CoachSettings }; result: CoachSettings }
   saveCondition: { args: { condition: Condition }; result: Condition }
   saveDraft: { args: { draft: Draft }; result: void }
   saveEntry: { args: { entry: Entry; expect?: string | null }; result: void }
@@ -1086,6 +1094,7 @@ export interface Commands {
   saveNewsSource: { args: { source: NewsSource }; result: void }
   saveNote: { args: { note: Note; expect?: string | null }; result: void }
   saveNoteForce: { args: { note: Note }; result: void }
+  savePauses: { args: { pauses: Pause[] }; result: Pause[] }
   savePlaidCredentials: {
     args: { clientId: string; secret: string; environment: PlaidEnvironment }
     result: PlaidSetup
@@ -1188,6 +1197,7 @@ export interface Commands {
   setItemStatus: { args: { id: ItemId; status: ItemStatus; log: boolean }; result: Item }
   setMemoryOrigin: { args: { id: MemoryId; origin: MemoryOrigin }; result: Memory }
   setModelKey: { args: { tier: ModelSlot; key: string }; result: ModelSettingsView }
+  setPriority: { args: { horizon: PriorityHorizon; text: string }; result: CurrentPriorities }
   setPronunciation: { args: { word: string; say: string }; result: AgentSettings }
   setQuickAsk: { args: { name: string; on: boolean }; result: QuickAskRow[] }
   setSenderCategory: { args: { senders: SenderRef[]; category: MailCategory }; result: number }
@@ -1346,6 +1356,8 @@ export const COMMAND_NAMES = {
   clearHealthKeys: 'clear_health_keys',
   clearModelKey: 'clear_model_key',
   clearPlaidCredentials: 'clear_plaid_credentials',
+  coachThinkNow: 'coach_think_now',
+  coachView: 'coach_view',
   collectGarbage: 'collect_garbage',
   conditionReport: 'condition_report',
   conditionTemplates: 'condition_templates',
@@ -1712,6 +1724,7 @@ export const COMMAND_NAMES = {
   saveBlockSeries: 'save_block_series',
   saveCalendar: 'save_calendar',
   saveChatLink: 'save_chat_link',
+  saveCoachSettings: 'save_coach_settings',
   saveCondition: 'save_condition',
   saveDraft: 'save_draft',
   saveEntry: 'save_entry',
@@ -1745,6 +1758,7 @@ export const COMMAND_NAMES = {
   saveNewsSource: 'save_news_source',
   saveNote: 'save_note',
   saveNoteForce: 'save_note_force',
+  savePauses: 'save_pauses',
   savePlaidCredentials: 'save_plaid_credentials',
   saveProfile: 'save_profile',
   saveProject: 'save_project',
@@ -1794,6 +1808,7 @@ export const COMMAND_NAMES = {
   setItemStatus: 'set_item_status',
   setMemoryOrigin: 'set_memory_origin',
   setModelKey: 'set_model_key',
+  setPriority: 'set_priority',
   setPronunciation: 'set_pronunciation',
   setQuickAsk: 'set_quick_ask',
   setSenderCategory: 'set_sender_category',
@@ -1950,6 +1965,8 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
+  'coach_think_now',
+  'coach_view',
   'collect_garbage',
   'condition_report',
   'condition_templates',
@@ -2316,6 +2333,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'save_block_series',
   'save_calendar',
   'save_chat_link',
+  'save_coach_settings',
   'save_condition',
   'save_draft',
   'save_entry',
@@ -2349,6 +2367,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'save_news_source',
   'save_note',
   'save_note_force',
+  'save_pauses',
   'save_plaid_credentials',
   'save_profile',
   'save_project',
@@ -2397,6 +2416,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'set_item_status',
   'set_memory_origin',
   'set_model_key',
+  'set_priority',
   'set_pronunciation',
   'set_quick_ask',
   'set_sender_category',
@@ -2532,6 +2552,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
+  'coach_think_now',
   'collect_garbage',
   'confirm_tool_call',
   'create_event',
@@ -2690,6 +2711,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'save_block_series',
   'save_calendar',
   'save_chat_link',
+  'save_coach_settings',
   'save_condition',
   'save_draft',
   'save_entry',
@@ -2723,6 +2745,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'save_news_source',
   'save_note',
   'save_note_force',
+  'save_pauses',
   'save_plaid_credentials',
   'save_profile',
   'save_project',
@@ -2759,6 +2782,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'set_item_status',
   'set_memory_origin',
   'set_model_key',
+  'set_priority',
   'set_pronunciation',
   'set_quick_ask',
   'set_sender_category',
@@ -2847,6 +2871,7 @@ export const CHANGE_KINDS = {
   clear_health_keys: 'settings',
   clear_model_key: 'settings',
   clear_plaid_credentials: 'settings',
+  coach_think_now: 'routineRun',
   create_event: 'event',
   create_folder: 'file',
   create_item_from_file: 'item',
@@ -2985,6 +3010,7 @@ export const CHANGE_KINDS = {
   save_block_series: 'block',
   save_calendar: 'calendar',
   save_chat_link: 'settings',
+  save_coach_settings: 'settings',
   save_condition: 'condition',
   save_draft: 'draft',
   save_entry: 'entry',
@@ -3018,6 +3044,7 @@ export const CHANGE_KINDS = {
   save_news_source: 'newsSource',
   save_note: 'note',
   save_note_force: 'note',
+  save_pauses: 'coach',
   save_plaid_credentials: 'settings',
   save_profile: 'settings',
   save_project: 'project',
@@ -3053,6 +3080,7 @@ export const CHANGE_KINDS = {
   set_item_status: 'item',
   set_memory_origin: 'memory',
   set_model_key: 'settings',
+  set_priority: 'coach',
   set_pronunciation: 'settings',
   set_quick_ask: 'settings',
   set_sender_category: 'thread',

@@ -448,6 +448,10 @@ pub async fn tick(service: &Arc<Service>) {
         open.into_iter().partition(|run| run.outcome == Outcome::Running);
     sweep_abandoned(service, &vault, running).await;
     carry_out_queued(service, &vault, queued).await;
+
+    // The coach's minute: whether anything happened worth a look. Returns at
+    // once while it is off; a look runs beside the tick. See `crate::coach`.
+    crate::coach::tick(service).await;
 }
 
 /// What [`wake`] has the loop do between ticks: the runs somebody has just
@@ -563,6 +567,12 @@ async fn carry_out_queued(service: &Arc<Service>, vault: &Arc<Vault>, queued: Ve
         // kept on the run.
         if let Some(spec) = routine.kind.brief().cloned() {
             run_brief(service, vault, &routine, None, spec, Some(run)).await;
+            continue;
+        }
+        // The coach's deep pass, asked for by its loop (or by hand): its
+        // digest, its drafting turn on the large model.
+        if routine.kind.is_coach() {
+            run_coach(service, vault, &routine, None, Some(run)).await;
             continue;
         }
         let prompt = routine.instructions.clone();
@@ -899,6 +909,10 @@ async fn execute(
         run_brief(service, vault, routine, slot, spec, None).await;
         return;
     }
+    if routine.kind.is_coach() {
+        run_coach(service, vault, routine, slot, None).await;
+        return;
+    }
 
     let saved = blocking({
         let vault = vault.clone();
@@ -955,6 +969,147 @@ async fn carry_out(
     });
 }
 
+/// One of the coach's deep passes: the digest and playbook from
+/// `crate::coach::digest`, a drafting turn on the large model at the coach's
+/// effort that may write the picture, its journal, memories, its next wake
+/// and task preparation for real and propose everything else, with the
+/// coach's own tools offered. `queued` is the row its loop (or "run now")
+/// already wrote; its subject says what woke it. See
+/// `docs/plans/behaviour-change.md`.
+async fn run_coach(
+    service: &Arc<Service>,
+    vault: &Arc<Vault>,
+    routine: &Routine,
+    slot: Option<jiff::Timestamp>,
+    queued: Option<RoutineRun>,
+) {
+    let skip_this = |reason: &'static str| {
+        let queued = queued.clone();
+        async move {
+            match queued {
+                Some(run) => skip_queued(service, vault, run, reason).await,
+                None => skip_dream(service, vault, routine, slot, reason).await,
+            }
+        }
+    };
+    let Ok(settings) = blocking({
+        let vault = vault.clone();
+        move || Ok(vault.agent_settings().unwrap_or_default())
+    })
+    .await
+    else {
+        return;
+    };
+
+    if !settings.coach.on {
+        skip_this("the coach is switched off in Settings").await;
+        return;
+    }
+    if !settings.enabled {
+        skip_this("the assistant is switched off in Settings").await;
+        return;
+    }
+
+    // The day's deep passes are a budget the person set. Looked at before the
+    // digest is made, which reads half the vault; charged after it, so a
+    // digest that could not be made costs nothing.
+    let today = jatayu_core::coach::owner_day(settings.now().timestamp(), &settings.zone());
+    let max_deep = settings.coach.max_deep;
+    let spent = blocking({
+        let vault = vault.clone();
+        move || Ok(vault.coach_book().map(|mut book| book.spent_today(today).deep).unwrap_or(0))
+    })
+    .await
+    .unwrap_or(0);
+    if spent >= max_deep {
+        skip_this("today's deep passes are spent").await;
+        return;
+    }
+
+    // What woke it, from the row its loop (or "run now") queued. A pass the
+    // clock started has no subject: it is the nightly one.
+    let woke = queued.as_ref().map(|run| {
+        run.subject
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("you were asked to think it through")
+            .to_string()
+    });
+    let Ok(prompt) = blocking({
+        let (service, vault) = (service.clone(), vault.clone());
+        let (woke, extra) = (woke.clone(), routine.instructions.clone());
+        move || Ok(crate::coach::digest::prompt_with(&service, &vault, woke.as_deref(), &extra))
+    })
+    .await
+    else {
+        skip_this("could not build the digest").await;
+        return;
+    };
+
+    let charged = blocking({
+        let vault = vault.clone();
+        move || {
+            let (_, charged) = vault.update_coach_book(|book| {
+                let spent = book.spent_today(today);
+                if spent.deep >= max_deep {
+                    return Ok(false);
+                }
+                spent.deep += 1;
+                Ok(true)
+            })?;
+            Ok(charged)
+        }
+    })
+    .await;
+    match charged {
+        Ok(true) => {}
+        Ok(false) => {
+            skip_this("today's deep passes are spent").await;
+            return;
+        }
+        Err(_) => {
+            skip_this("could not keep count of today's deep passes").await;
+            return;
+        }
+    }
+
+    let saved = match queued {
+        Some(run) => Ok(run),
+        None => {
+            blocking({
+                let vault = vault.clone();
+                let routine = routine.clone();
+                move || {
+                    let run = RoutineRun::new(&routine, slot);
+                    vault.save_run(&run)?;
+                    Ok(run)
+                }
+            })
+            .await
+        }
+    };
+    let Ok(run) = saved else { return };
+
+    // What it writes for real: its picture, its own journal, what it learns,
+    // when to think next, a task made ready, a pause. Everything else it
+    // wants done is a proposal, as a dream's is -- a coach that could change
+    // their goals on its own would be a coach nobody could leave on.
+    let drafting = Drafting {
+        source: Some(ProposalSource::Run { run_id: run.id }),
+        direct: vec![
+            "write_picture",
+            jatayu_core::agent::tools::WRITE_OWN_JOURNAL,
+            "remember",
+            "set_next_wake",
+            "prepare_task",
+        ],
+        max_proposals: Some(5),
+        coach: true,
+    };
+    resume(service, vault, routine, run, prompt, Mode::Coach(drafting)).await;
+}
+
 /// What kind of run [`resume`] is carrying out, beyond the routine itself.
 enum Mode {
     /// A person's routine: the whole catalogue, the result delivered.
@@ -962,6 +1117,10 @@ enum Mode {
     /// A dream: everything it writes becomes a proposal, and nothing is
     /// delivered. See `docs/plans/dreaming.md`.
     Dream(Drafting),
+    /// The coach's deep pass: drafting like a dream -- nothing delivered, no
+    /// outlet or desk -- with the coach's own tools and context (see
+    /// `Drafting::coach`).
+    Coach(Drafting),
     /// A brief: a read-only turn, and its answer taken apart and kept on the
     /// run before it is delivered. Carries the digest it was written from.
     /// See `docs/plans/briefs.md`.
@@ -1210,6 +1369,7 @@ async fn run_dream(
         source: Some(ProposalSource::Run { run_id }),
         direct: vec!["create_note", jatayu_core::agent::tools::WRITE_OWN_JOURNAL],
         max_proposals: Some(max_per_run(scope)),
+        coach: false,
     };
 
     resume(service, vault, routine, run, prompt, Mode::Dream(drafting)).await;
@@ -1397,7 +1557,7 @@ async fn resume(
 ) -> Option<Rendering> {
     let (drafting, read_only) = match &mode {
         Mode::Routine => (None, false),
-        Mode::Dream(drafting) => (Some(drafting.clone()), false),
+        Mode::Dream(drafting) | Mode::Coach(drafting) => (Some(drafting.clone()), false),
         Mode::Brief(_) => (None, true),
     };
     // Claimed for as long as this call is on the stack, so the sweep above can
@@ -1487,6 +1647,7 @@ async fn resume(
         max_steps: routine.max_steps,
         tier: Some(tier),
         read_only,
+        effort: routine.effort,
     };
 
     let mut wrote = Vec::new();
@@ -1528,6 +1689,13 @@ async fn resume(
     // News or not -- the first failure of a streak is, the rest are not --
     // decided once, for the notification and the deliveries alike.
     let news = is_news(service, routine, &run);
+    // The coach's account of a pass is the app's own record, in its log: not
+    // a message to the person, who hears from the coach by what it chooses
+    // to send. A pass that failed is news, once.
+    let news = news && !(routine.kind.is_coach() && run.outcome == Outcome::Done);
+    if routine.kind.is_coach() && run.outcome == Outcome::Done {
+        run.seen = true;
+    }
     if news {
         run.delivered = crate::delivery::deliver(service, vault, routine, &run, outlet).await;
     }
@@ -1693,7 +1861,7 @@ async fn render_podcast(
 /// The running chat link `routine` sends its result to, if it names one and
 /// that link's relay is up in this process.
 fn outlet_for(service: &Arc<Service>, routine: &Routine) -> Option<Arc<dyn ChatOutlet>> {
-    if routine.kind.is_dream() {
+    if routine.kind.is_dream() || routine.kind.is_coach() {
         return None;
     }
     routine.delivery.chat.and_then(|link| service.chat_outlet(link))
@@ -1703,7 +1871,7 @@ fn outlet_for(service: &Arc<Service>, routine: &Routine) -> Option<Arc<dyn ChatO
 /// ([`crate::asking`]): whenever the app has handed a desk over, for every
 /// routine but a dream, whose work is proposals decided in the app.
 fn desk_for(service: &Arc<Service>, routine: &Routine) -> Option<Arc<dyn DeskAsker>> {
-    if routine.kind.is_dream() {
+    if routine.kind.is_dream() || routine.kind.is_coach() {
         return None;
     }
     service.desk_asker()

@@ -146,9 +146,20 @@ async fn set_forget_key(svc: Arc<Service>, _ctx: Ctx, args: AutoLock) -> Command
 /// holding it has an idle keyboard would be a strange thing to do. Not
 /// counted for the assistant, which is why [`crate::command::Command::invoke`]
 /// calls this rather than the vault's own read and write paths.
-async fn touch(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<()> {
+async fn touch(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<()> {
     if let Some(v) = svc.get() {
         v.touch();
+    }
+    // A window's activity ping is the surest sign the owner is at the
+    // application, which the coach folds into the day's first and last sign
+    // of them. A paired device's is the phone. Anything else (the command
+    // line, a socket) says nothing about where they are.
+    match ctx.caller {
+        crate::ctx::Caller::Local | crate::ctx::Caller::Window(_) => {
+            svc.saw_owner(jatayu_core::coach::Place::App);
+        }
+        crate::ctx::Caller::Device(_) => svc.saw_owner(jatayu_core::coach::Place::Remote),
+        _ => {}
     }
     Ok(())
 }

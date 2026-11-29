@@ -278,7 +278,14 @@ pub async fn run_with_calls(
             biased;
             () = stopped(&mut stop) => break End::Stopped,
             item = inbox.recv() => match item {
-                Some(item) => chats.dispatch(item),
+                Some(item) => {
+                    // Connectors hand over the owner's messages only, so
+                    // anything they say or ring is the owner, seen in chat.
+                    if let Some(place) = seen_in(&item) {
+                        chats.context.service.saw_owner(place);
+                    }
+                    chats.dispatch(item)
+                }
                 None => break End::InboxClosed,
             },
             Some((chat, job)) = outbound.recv() => chats.routine(chat, job),
@@ -287,4 +294,19 @@ pub async fn run_with_calls(
 
     chats.wind_down(ended).await;
     tracing::info!("a chat relay is down");
+}
+
+/// Where the owner showed themselves by `item`: a message, picture, document
+/// or tapped choice is chat, a call is voice. Keys, endings and what could
+/// not be read say nothing about the person being there.
+fn seen_in(item: &Incoming) -> Option<jatayu_core::coach::Place> {
+    use jatayu_core::coach::Place;
+    match item {
+        Incoming::Said { .. }
+        | Incoming::Showed { .. }
+        | Incoming::Handed { .. }
+        | Incoming::Chose { .. } => Some(Place::Chat),
+        Incoming::Called { .. } => Some(Place::Voice),
+        _ => None,
+    }
 }

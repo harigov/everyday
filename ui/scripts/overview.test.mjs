@@ -20,9 +20,9 @@
 import { load, makeCheck } from './harness.mjs'
 
 const {
-  modules: [habits, balance],
+  modules: [habits, balance, dashboard],
   close,
-} = await load(['/src/lib/habits.ts', '/src/lib/balance.ts'])
+} = await load(['/src/lib/habits.ts', '/src/lib/balance.ts', '/src/lib/dashboard.ts'])
 const {
   DAILY,
   describeStreak,
@@ -488,6 +488,34 @@ check('no report at all still draws the rows', byArea(null, areas, goals).length
     ['r-parent', 'r-work'],
   )
   check('and reports no age rather than a made-up one', found[0].days, null)
+}
+
+// ── the Priorities card ────────────────────────────────────────────────
+
+{
+  const { INTRODUCED, WIDGETS, WIDGET_TYPES, needsOf, addWidget, staleAfter, introduce } = dashboard
+  check('Priorities is in the catalogue', WIDGET_TYPES.includes('priorities'), true)
+  check(
+    'it wears the assistant and reads only the coach',
+    [WIDGETS.priorities.app, WIDGETS.priorities.needs],
+    ['assistant', ['coach']],
+  )
+  check(
+    'a page asks for the coach only when the card is on it',
+    [...needsOf([])].includes('coach'),
+    false,
+  )
+  check('...and the card is what asks', [...needsOf(addWidget([], 'priorities'))], ['coach'])
+  check('it is introduced once, last', INTRODUCED[INTRODUCED.length - 1], 'priorities')
+  check(
+    'an older page that has seen everything else is shown it alone, on top',
+    introduce(
+      [],
+      INTRODUCED.filter((t) => t !== 'priorities'),
+    ).widgets.map((w) => w.type),
+    ['priorities'],
+  )
+  check('a coach change moves only that card', staleAfter('coach'), ['coach'])
 }
 
 await close()

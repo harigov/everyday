@@ -14,6 +14,7 @@ import type {
   FileId,
   Deed,
   KarmaReport,
+  SiddhiEarned,
   Glance,
   GlanceStat,
   AreaSuggestion,
@@ -241,7 +242,15 @@ import {
   mockListeningWork,
   mockFeedFile,
 } from './mock-feed'
-import { FINISHED_POINTS, JOURNAL_POINTS, habitPoints, scoreDay, taskPoints } from './karma'
+import {
+  FINISHED_POINTS,
+  JOURNAL_POINTS,
+  RETURN_POINTS,
+  habitPoints,
+  scoreDay,
+  standingFor,
+  taskPoints,
+} from './karma'
 import { MOCK_SECTIONS, mockBrief, mockBriefRoutine, mockBriefRun } from './mock-brief'
 import { isMockDocumentsCommand, mockDocumentFields, mockDocumentsInvoke } from './mock-documents'
 import { mockDomainFor } from './mock-registry'
@@ -5199,8 +5208,25 @@ function mockKarma(from: string, to: string): KarmaReport {
   }
   const days = trackerDaysOf({ from: since, to: today })
   for (const tracker of trackers) {
-    for (const d of days.filter((d) => d.trackerId === tracker.id)) {
-      add(d.date, { kind: 'habit', label: tracker.name, points: habitPoints(tracker, d) })
+    // A return: the first kept day after two or more missed in a row, once a
+    // week per tracker, and only once there was something to come back to.
+    const keptOn = new Set<string>()
+    let lastReturn = ''
+    let seen = false
+    const mine = days
+      .filter((d) => d.trackerId === tracker.id)
+      .sort((a, b) => a.date.localeCompare(b.date))
+    for (const d of mine) {
+      const points = habitPoints(tracker, d)
+      add(d.date, { kind: 'habit', label: tracker.name, points })
+      if (points <= 0) continue
+      const missed = !keptOn.has(addDays(d.date, -1)) && !keptOn.has(addDays(d.date, -2))
+      if (seen && missed && (!lastReturn || d.date > addDays(lastReturn, 7))) {
+        add(d.date, { kind: 'return', label: tracker.name, points: RETURN_POINTS })
+        lastReturn = d.date
+      }
+      keptOn.add(d.date)
+      seen = true
     }
   }
   const wrote = new Set(
@@ -5215,12 +5241,24 @@ function mockKarma(from: string, to: string): KarmaReport {
     add(log.date, { kind: 'finished', label: item?.title ?? '', points: FINISHED_POINTS })
   }
   const scored = [...byDay].sort(([a], [b]) => a.localeCompare(b)).map(([d, l]) => scoreDay(d, l))
+  const total = scored.reduce((sum, d) => sum + d.net, 0)
+  const siddhis: SiddhiEarned[] = []
+  const good = scored.find((d) => d.net >= 50)
+  if (good) {
+    siddhis.push({
+      siddhi: 'firstGoodDay',
+      on: good.date,
+      evidence: `${good.net} Karma on one day.`,
+    })
+  }
   return {
     since,
-    total: scored.reduce((sum, d) => sum + d.net, 0),
+    total,
     today: scored.find((d) => d.date === today)?.net ?? 0,
     days: scored.filter((d) => d.date >= from && d.date <= to),
-    rules: 1,
+    rules: 2,
+    standing: standingFor(total),
+    siddhis,
   }
 }
 
@@ -7874,6 +7912,9 @@ export const mockInvoke = async <T>(
       if (agentSettings.pronunciations?.length)
         next.pronunciations = agentSettings.pronunciations.map((p) => ({ ...p }))
       else delete next.pronunciations
+      // And the coach's settings `save_coach_settings`'s.
+      if (agentSettings.coach) next.coach = { ...agentSettings.coach }
+      else delete next.coach
       agentSettings = next
       // The real one makes the three dream routines the first time dreaming
       // is turned on, and switches them with it after that.

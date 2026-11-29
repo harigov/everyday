@@ -1917,6 +1917,61 @@
       ]
     },
     {
+      "command": "save_coach_settings",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "routine",
+          "op": "updated",
+          "origin": "local"
+        },
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "settings",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "set_priority",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "coach",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_pauses",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "coach",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "coach_think_now",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "routineRun",
+          "op": "created",
+          "origin": "local"
+        }
+      ]
+    },
+    {
       "command": "trust_site",
       "events": [
         {

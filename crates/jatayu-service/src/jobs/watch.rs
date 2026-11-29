@@ -962,6 +962,7 @@ impl Look {
             max_steps: Some(steps),
             tier: Some(tier),
             read_only,
+            effort: None,
             // A watch asks nobody: it is refused what it would need somebody for.
             reach: Reach::default(),
         };

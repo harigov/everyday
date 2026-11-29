@@ -2511,6 +2511,80 @@ lapse when it stops. Press *That's right* and one becomes **confirmed**; press
 can learn it again. It never records a judgment about your mood, your health
 or the people in your life.
 
+## The coach
+
+Dreaming prepares; the **coach** keeps in touch. Turned on in Settings →
+Coach, the assistant stops waiting to be spoken to and becomes part of the
+day: it asks how the day went and what you are planning, what came up that
+needs attention, why you are working on this right now, how the dinner was.
+It notices that four interviews with BDR candidates in a week means you are
+probably hiring one, and asks. It works out that the thing you keep putting
+off is three forms and ten minutes, and brings you the forms.
+
+The idea is one sentence: **code gives the assistant a body, and the model
+makes every judgement.** There are no question lists, no fixed check-in
+times and no escalation ladder. What the code provides is what a person in
+that role would need to do the job themselves:
+
+- **Senses.** Which device you are on and how long since you were active on
+  each, whether you are in a meeting or on a call, what is next on the
+  calendar and where the free stretches are, and each day's first and last
+  sign of you — so it learns when your day really starts and ends.
+- **Hands.** A card on the desktop's panel with answers to pick and room to
+  reply, a message on your phone, a word in a voice session, or a call — or
+  saying nothing. Each reports back what came of it.
+- **A memory of you.** What it learns goes into its memories, a dated record
+  goes into its own journal, and one note it rewrites every night — *the
+  picture* — holds what is true now: your priorities, the efforts under way,
+  guesses it has not checked, the questions it has, and the plan for today.
+- **Its own alarm clock.** It decides when to look next ("when the 2pm
+  ends"), and the day wakes it too: a meeting ending, you coming back to the
+  desk, an answer.
+
+Your priorities for the month, the week and today — said in your own words,
+and expected to change — guide it, with your goals, projects, tasks, habits
+and calendar, and a **charter** you write: who it is to you, how hard to
+push, what to leave alone.
+
+### Thinking and talking are separate
+
+A few times a day it thinks hard: overnight, on the large model at high
+effort, it reads everything, reflects on yesterday, prepares stuck work,
+rewrites the picture and plans the day; and again when the day changes
+shape. Between those, a small model takes a quick look when something
+happens and decides whether this moment calls for anything — usually not.
+Every contact has to clear a bar first: specific, grounded in something it
+saw, tied to something you said matters, carrying an offer you can take in
+one tap. Otherwise it says nothing.
+
+Two conversations a day are fixed — one near the start of your day and one
+near the end — so the habit of talking to it survives. When and where they
+happen is its call: on a morning of meetings the first one is two lines on
+the desktop at 11:32, and an evening on the couch goes to the phone.
+
+### What stays as code
+
+Promises and limits. Reminders you set, event alerts and deadlines fire
+regardless. You set your night — when it never calls, and sends nothing at
+all unless you have been up in the last twenty minutes — how many contacts,
+deep passes and quick looks a day it may spend, and whether it may reach out
+at all: until you let it, it thinks and plans and keeps what it would have
+sent, so you can read a few days of it first. Its day turns over at four in
+the morning, so half past midnight is still last night, not a new morning. Every contact carries its *why now*, and
+Settings → Coach shows the day's contacts, what came of each, the picture and
+when it means to look next.
+
+### Habits that survive a bad week
+
+Habits are read the way a person reads them: *12 of the last 14 days*
+first, the streak second. A target can have a **tiny version** — five minutes
+of a thirty-minute walk — that counts as kept. Kept streaks earn **shields**
+that cover a missed day, **pauses** (ill, travelling) drop out of the maths,
+and coming back after a miss earns Karma of its own. A day can lose at most
+40 Karma. Lifetime Karma earns seven **ranks**, from Shishya to Siddha, that
+never fall, and **Siddhis** mark real change — a goal reached, four weeks
+kept, coming back three times — never time spent in the application.
+
 ## One vault, many windows
 
 A vault can be served to other copies of this application. A client is not a

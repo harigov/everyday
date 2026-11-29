@@ -535,6 +535,11 @@ struct Shared {
     /// being watched (tracking off, or GNOME, where the Shell extension reports
     /// instead and this process cannot see focus at all).
     focus: Mutex<Option<(Instant, String)>>,
+    /// What the latest sample read of the desktop's input: seconds since the
+    /// last input (`None` when it could not tell) and whether the screen is
+    /// locked. Kept so the coach's presence can ask without a second
+    /// watcher; `None` while nothing is watched.
+    input: Mutex<Option<(Instant, Option<u64>, bool)>>,
 }
 
 impl Shared {
@@ -613,6 +618,7 @@ impl Default for ScreenTime {
                 idle_minutes: AtomicU32::new(DEFAULT_IDLE_MINUTES),
                 idle_known: AtomicBool::new(false),
                 focus: Mutex::new(None),
+                input: Mutex::new(None),
             }),
             listener: Listener::default(),
             listen_error: Mutex::new(None),
@@ -632,6 +638,16 @@ impl ScreenTime {
     /// reply" in Slack is a chat message: see `jatayu_service::agent::Typist`.
     pub fn focused_app(&self) -> Option<String> {
         self.shared.focused_app()
+    }
+
+    /// Seconds since the last input and whether the screen is locked, from
+    /// the latest sample while it is fresh. `None` where this process cannot
+    /// watch (GNOME on Wayland, tracking off) -- the coach then goes on the
+    /// vault's spans instead.
+    pub fn input_now(&self) -> Option<(Option<u64>, bool)> {
+        let slot = *self.shared.input.lock().unwrap();
+        let (at, idle, locked) = slot?;
+        (at.elapsed() <= FOCUS_FRESH).then_some((idle, locked))
     }
 
     /// Change the config: on disk first, in memory only once that worked.
@@ -915,6 +931,12 @@ fn watch(app: AppHandle, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
         let seen = sample(&mut *watcher, idle_limit, &shared);
         shared.note_focus(seen.as_ref());
         runs.observe(now, seen.as_ref());
+        // The coach sees the desk at once, before the span flushes.
+        if seen.is_some()
+            && let Some(state) = app.try_state::<crate::state::AppState>()
+        {
+            state.service().saw_owner(jatayu_core::coach::Place::Desk);
+        }
 
         // The flag is cleared only after a failed flush's beats are in the
         // channel, so once it reads false they can all be taken back here,
@@ -938,6 +960,7 @@ fn watch(app: AppHandle, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     // the person's, so it goes out, once, without waiting for an answer.
     // Nothing is watched from here on, so nobody is told what had focus.
     shared.note_focus(None);
+    *shared.input.lock().unwrap() = None;
     runs.close();
     while let Ok(older) = back_rx.try_recv() {
         requeue(&mut pending, older);
@@ -991,10 +1014,13 @@ fn sample(watcher: &mut dyn Watcher, idle_limit: Duration, shared: &Shared) -> O
             return None;
         }
     };
-    if watcher.locked().unwrap_or(false) {
+    let locked = watcher.locked().unwrap_or(false);
+    let idle = watcher.idle().ok();
+    *shared.input.lock().unwrap() = Some((Instant::now(), idle.map(|d| d.as_secs()), locked));
+    if locked {
         return None;
     }
-    if watcher.idle().is_ok_and(|idle| idle >= idle_limit) {
+    if idle.is_some_and(|idle| idle >= idle_limit) {
         return None;
     }
     Some(focused)

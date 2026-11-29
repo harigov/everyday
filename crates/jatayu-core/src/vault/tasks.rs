@@ -13,7 +13,9 @@ use crate::record::RecordKind;
 use crate::recurrence::Recurrence;
 use crate::store::EntryQuery;
 use crate::store::tasks::{BlockQuery, TaskQuery, TaskStore};
-use crate::task::{BlockKind, BlockSeries, Project, SeriesScope, Task, TaskStats, TimeBlock};
+use crate::task::{
+    BlockKind, BlockSeries, Project, SeriesScope, Task, TaskStats, TaskStatus, TimeBlock,
+};
 
 /// How far ahead of its first block a repeating block of your own is
 /// written out -- the same two years an account calendar's sync reaches
@@ -101,6 +103,7 @@ impl Vault {
             let mut task = task.clone();
             if let Ok(stored) = t.get_task(task.id) {
                 task.keep_server_fields(&stored);
+                count_deferral(&mut task, &stored);
             }
             t.put_task(&task)
         })?;
@@ -123,6 +126,7 @@ impl Vault {
             for task in &mut tasks {
                 if let Ok(stored) = s.get_task(task.id) {
                     task.keep_server_fields(&stored);
+                    count_deferral(task, &stored);
                 }
             }
             s.put_tasks(&tasks)
@@ -483,5 +487,21 @@ impl Vault {
             out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             Ok(out)
         })
+    }
+}
+
+/// Count a deadline pushed later: when the saved copy has a due date and this
+/// one has a later one, the task has been put off once more. Counted here, in
+/// the one place every save passes, so no caller has to remember; the coach
+/// reads the count to see that something is stuck. A task being finished or
+/// dropped is not being put off, and neither is one whose date moved earlier
+/// or was never set.
+fn count_deferral(task: &mut Task, stored: &Task) {
+    let finishing = matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled);
+    if let (Some(was), Some(now)) = (stored.due_date, task.due_date)
+        && now > was
+        && !finishing
+    {
+        task.deferrals = task.deferrals.max(stored.deferrals.saturating_add(1));
     }
 }

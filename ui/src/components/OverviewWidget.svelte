@@ -27,7 +27,15 @@
   import { calendar } from '../lib/calendar.svelte'
   import { api } from '../lib/api'
   import { KARMA_DAYS, overview } from '../lib/overview.svelte'
-  import { DEED_LABELS, karmaSummary, signed } from '../lib/karma'
+  import {
+    DEED_LABELS,
+    karmaSummary,
+    RANK_NAMES,
+    SIDDHI_EARNED_BY,
+    SIDDHI_TITLES,
+    signed,
+    standingFor,
+  } from '../lib/karma'
   import { ask, quick } from '../lib/quick.svelte'
   import { purpose } from '../lib/purpose.svelte'
   import { proposals, recordAs } from '../lib/proposals.svelte'
@@ -51,7 +59,7 @@
     touchpoints,
   } from '../lib/insights'
   import { byArea, type AreaTotals } from '../lib/balance'
-  import { describeStreak, streakTarget } from '../lib/habits'
+  import { describeStreak, MAX_SHIELDS, streakTarget } from '../lib/habits'
   import { addDays, localeWeekStart, startOfDay, startOfWeek } from '../lib/time'
   import { currentDay } from '../lib/today.svelte'
   import { formatValue } from '../lib/tracker'
@@ -72,10 +80,12 @@
   import { briefDay, KIND_INFO } from '../lib/brief'
   import { listening } from '../lib/listen.svelte'
   import { renderMarkdown } from '../lib/markdown'
+  import { SIDDHIS } from '../lib/types'
   import type {
     BriefKind,
     CalendarEvent,
     Item,
+    PriorityHorizon,
     Proposal,
     RoutineRun,
     ScreenItem,
@@ -332,6 +342,64 @@
       key: `habit:${tracker.id}`,
       action: { label: 'Undo', run: () => void result.undo() },
     })
+  }
+
+  /**
+   * The tiny version of a habit, logged: what keeps the day on a hard one.
+   * A check has no amount, so its tiny is a plain tick -- and a habit already
+   * lit is left alone rather than logged twice.
+   */
+  async function tapTiny(tracker: Tracker, tiny: number) {
+    await tracking.log(tracker, tracker.kind === 'check' ? 1 : tiny)
+  }
+
+  /** The tiny amount of the tracker's habit target, when it has one. */
+  function tinyOf(tracker: Tracker): number | null {
+    const tiny = streakTarget(tracker).tiny
+    // The streak target is a days target; the amount's own target (the ring)
+    // can be the one with the tiny, so look at every target with a minimum.
+    const own = (tracker.targets ?? []).find((t) => t.tiny != null && t.min != null)
+    return tiny ?? own?.tiny ?? null
+  }
+
+  /** "12 of last 14 days" -- how a habit has gone, before any streak. */
+  function keptLine(trackerId: string): string | null {
+    const c = overview.consistency(trackerId)
+    if (!c || c.of === 0) return null
+    return `${c.kept} of last ${c.of} ${c.unit}`
+  }
+
+  // ── Priorities ───────────────────────────────────────────────────────
+
+  const HORIZONS: { key: PriorityHorizon; label: string; blank: string }[] = [
+    { key: 'month', label: 'This month', blank: 'What matters most this month?' },
+    { key: 'week', label: 'This week', blank: 'What matters most this week?' },
+    { key: 'day', label: 'Today', blank: 'What is today for?' },
+  ]
+
+  /** The priority being written, and the words so far. */
+  let editingPriority = $state<PriorityHorizon | null>(null)
+  let priorityDraft = $state('')
+
+  function editPriority(horizon: PriorityHorizon) {
+    editingPriority = horizon
+    priorityDraft = overview.priorities[horizon]?.text ?? ''
+  }
+
+  /** Save what was written -- unless nothing changed -- and close the field. */
+  async function savePriority() {
+    const horizon = editingPriority
+    if (!horizon) return
+    // Closed first: Enter and the blur it causes must not save twice.
+    editingPriority = null
+    if (priorityDraft.trim() === (overview.priorities[horizon]?.text ?? '')) return
+    await overview.setPriority(horizon, priorityDraft)
+  }
+
+  /** Focus the field the moment it appears. */
+  function focusOnMount(node: HTMLInputElement) {
+    node.focus()
+    node.select()
   }
 
   /** The Todo app's goals page, for a card that has none to show. */
@@ -937,6 +1005,43 @@
     {#if briefs.error}<p class="footnote">{briefs.error}</p>{/if}
   {/if}
 
+  <!-- ── Priorities ────────────────────────────────────────────────── -->
+{:else if widget.type === 'priorities'}
+  <ul class="plain priorities">
+    {#each HORIZONS as h (h.key)}
+      {@const p = overview.priorities[h.key]}
+      <li class="priority">
+        <span class="priority-when">{h.label}</span>
+        {#if editingPriority === h.key}
+          <input
+            class="priority-input"
+            aria-label="{h.label}: what matters"
+            placeholder={h.blank}
+            bind:value={priorityDraft}
+            use:focusOnMount
+            onblur={() => void savePriority()}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') void savePriority()
+              else if (e.key === 'Escape') editingPriority = null
+            }}
+          />
+        {:else}
+          <button
+            class="priority-text"
+            class:blank={!p}
+            title="Click to change"
+            onclick={() => editPriority(h.key)}
+          >
+            {p ? p.text : h.key === 'day' ? 'Set today’s priority' : h.blank}
+          </button>
+          {#if p && !p.fresh}
+            <span class="priority-old">left over from {friendlyDate(p.setOn)}</span>
+          {/if}
+        {/if}
+      </li>
+    {/each}
+  </ul>
+
   <!-- ── Karma ─────────────────────────────────────────────────────── -->
 {:else if widget.type === 'karma'}
   {#if !overview.karma}
@@ -948,6 +1053,8 @@
   {:else}
     {@const k = overview.karma}
     {@const sum = karmaSummary(k.days, today, weekStart)}
+    {@const stand = k.standing ?? standingFor(k.total)}
+    {@const earned = k.siddhis ?? []}
     <!-- The total and its few companions in a column of their own, beside
          the squares on a wide card and above them on a narrow one. It was a
          heading over a fixed-size grid, which on a full-width card left two
@@ -955,31 +1062,78 @@
     <div class="karma">
       <div class="karma-grid">
         <div class="karma-sum">
-          <p class="karma-total" class:neg={k.total < 0}>
-            <span class="karma-num">{signed(k.total)}</span>
-            <span class="karma-unit">Karma</span>
+          <!-- The rank leads, because it only ever goes up; the number is
+               information and can be put away without losing the card. -->
+          <p class="karma-rank">
+            <span class="karma-rank-name">{RANK_NAMES[stand.rank]}</span>
+            {#if stand.next && stand.toNext != null}
+              {#if !overview.hidePoints}
+                <span class="karma-rank-next">
+                  · {stand.toNext.toLocaleString()} to {RANK_NAMES[stand.next]}
+                </span>
+              {/if}
+            {:else if !stand.next}
+              <span class="karma-rank-next">· the highest rank</span>
+            {/if}
           </p>
+          {#if !overview.hidePoints}
+            <p class="karma-total" class:neg={k.total < 0}>
+              <span class="karma-num">{signed(k.total)}</span>
+              <span class="karma-unit">Karma</span>
+            </p>
+          {/if}
           <p class="karma-since">
             Counting since {k.since === today ? 'today' : friendlyDate(k.since)}
           </p>
-          <dl class="karma-stats">
-            <div>
-              <dt>Today</dt>
-              <dd>{signed(k.today)}</dd>
-            </div>
-            <div>
-              <dt>This week</dt>
-              <dd>{signed(sum.week)}</dd>
-            </div>
-            <div>
-              <dt>Best day</dt>
-              <dd>{sum.best === null ? '—' : signed(sum.best)}</dd>
-            </div>
-            <div>
-              <dt>Streak</dt>
-              <dd>{plural(sum.streak, 'day')}</dd>
-            </div>
-          </dl>
+          {#if !overview.hidePoints}
+            <dl class="karma-stats">
+              <div>
+                <dt>Today</dt>
+                <dd>{signed(k.today)}</dd>
+              </div>
+              <div>
+                <dt>This week</dt>
+                <dd>{signed(sum.week)}</dd>
+              </div>
+              <div>
+                <dt>Best day</dt>
+                <dd>{sum.best === null ? '—' : signed(sum.best)}</dd>
+              </div>
+              <div>
+                <dt>Streak</dt>
+                <dd>{plural(sum.streak, 'day')}</dd>
+              </div>
+            </dl>
+          {/if}
+          {#if earned.length > 0 || SIDDHIS.length > 0}
+            <ul class="siddhis" aria-label="Siddhis earned">
+              {#each earned as s (s.siddhi)}
+                <li
+                  class="siddhi"
+                  title="{SIDDHI_EARNED_BY[s.siddhi]}{s.evidence ? ` ${s.evidence}` : ''}"
+                >
+                  <span>{SIDDHI_TITLES[s.siddhi]}</span>
+                  <span class="siddhi-on">{friendlyDate(s.on)}</span>
+                </li>
+              {/each}
+            </ul>
+            <p class="karma-since">
+              {#if earned.length >= SIDDHIS.length}
+                Every Siddhi earned.
+              {:else}
+                {earned.length === 0 ? '' : `${earned.length} earned, `}{SIDDHIS.length -
+                  earned.length} to find
+              {/if}
+            </p>
+          {/if}
+          <label class="karma-hide">
+            <input
+              type="checkbox"
+              checked={overview.hidePoints}
+              onchange={(e) => overview.setHidePoints(e.currentTarget.checked)}
+            />
+            Hide points
+          </label>
         </div>
         <div class="karma-map">
           <KarmaHeatmap
@@ -1078,22 +1232,40 @@
       {#each tracking.loggable as tracker (tracker.id)}
         {@const summary = overview.habit(tracker.id)}
         {@const done = summary.days.includes(today)}
-        <button
-          class="habit-chip"
-          class:on={done}
-          style="--c: {tracker.color}"
-          title={done
-            ? tracker.kind === 'check'
-              ? `${tracker.name} — done today. Tap to take it back`
-              : `${tracker.name} — logged today. Tap to log another`
-            : `Log ${tracker.name}`}
-          aria-pressed={tracker.kind === 'check' ? done : undefined}
-          onclick={() => void tapHabit(tracker, done)}
-        >
-          <TrackerIcon name={tracker.icon} color={tracker.color} size={22} solid={done} />
-          <span class="cname">{tracker.name}</span>
-          {#if summary.streak > 0}<span class="streak">{summary.streak}</span>{/if}
-        </button>
+        {@const tiny = tinyOf(tracker)}
+        {@const kept = keptLine(tracker.id)}
+        <span class="habit-wrap">
+          <button
+            class="habit-chip"
+            class:on={done}
+            style="--c: {tracker.color}"
+            title={done
+              ? tracker.kind === 'check'
+                ? `${tracker.name} — done today. Tap to take it back`
+                : `${tracker.name} — logged today. Tap to log another`
+              : `Log ${tracker.name}`}
+            aria-pressed={tracker.kind === 'check' ? done : undefined}
+            onclick={() => void tapHabit(tracker, done)}
+          >
+            <TrackerIcon name={tracker.icon} color={tracker.color} size={22} solid={done} />
+            <span class="cname">{tracker.name}</span>
+            {#if summary.streak > 0}<span class="streak">{summary.streak}</span>{/if}
+          </button>
+          {#if tiny != null && !done}
+            <button
+              class="tiny-act"
+              title="The tiny version, {formatValue(
+                tracker,
+                tiny,
+              )}: it counts as kept on a hard day"
+              aria-label="Log the tiny version of {tracker.name}"
+              onclick={() => void tapTiny(tracker, tiny)}
+            >
+              tiny
+            </button>
+          {/if}
+          {#if kept}<span class="kept-line">{kept}</span>{/if}
+        </span>
       {/each}
     </div>
   {/if}
@@ -1299,15 +1471,36 @@
   {:else}
     <ul class="plain">
       {#each streaks as row (row.tracker.id)}
+        {@const c = overview.consistency(row.tracker.id)}
         <li class="streak-row">
           <TrackerIcon name={row.tracker.icon} color={row.tracker.color} size={18} />
           <span class="sname">{row.tracker.name}</span>
-          {#if row.summary.rate !== null}
+          {#if c && c.of > 0}
+            <span class="kept-line">{c.kept} of last {c.of} {c.unit}</span>
+          {:else if row.summary.rate !== null}
             <span class="dim">{Math.round(row.summary.rate * 100)}% kept</span>
           {/if}
           <span class="chain">
-            {describeStreak(row.summary.streak, streakTarget(row.tracker).per)}
+            {describeStreak(c?.streak ?? row.summary.streak, streakTarget(row.tracker).per)}
           </span>
+          {#if c && c.shields > 0}
+            <span
+              class="shields"
+              title="{c.shields} of {MAX_SHIELDS} shields: a missed {c.unit === 'days'
+                ? 'day'
+                : 'week'} is covered"
+              role="img"
+              aria-label="{c.shields} shield{c.shields === 1 ? '' : 's'} held"
+            >
+              {#each { length: c.shields } as _, i (i)}
+                <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                  <path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z" />
+                </svg>
+              {/each}
+            </span>
+          {/if}
+          {#if c && c.best > 0}<span class="dim">best {c.best}</span>{/if}
+          {#if c && c.returns > 0}<span class="dim">came back {c.returns}×</span>{/if}
         </li>
       {/each}
     </ul>
@@ -1902,8 +2095,125 @@
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
   }
+  /* Below zero is the day's net being honest, not a failure: no red. */
   .karma-total.neg .karma-num {
-    color: var(--danger);
+    color: var(--fg-muted);
+  }
+  .karma-rank {
+    margin: 0 0 var(--sp-2);
+    color: var(--fg);
+    font-size: var(--text-md);
+  }
+  .karma-rank-name {
+    font-weight: 650;
+  }
+  .karma-rank-next {
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+  .siddhis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+    margin: var(--sp-3) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .siddhi {
+    display: flex;
+    gap: var(--sp-2);
+    padding: 1px var(--sp-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    color: var(--fg);
+    font-size: var(--text-xs);
+  }
+  .siddhi-on {
+    color: var(--fg-subtle);
+  }
+  .karma-hide {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-top: var(--sp-3);
+    color: var(--fg-subtle);
+    font-size: var(--text-xs);
+  }
+
+  /* Priorities: a label, and the words, which are a button that opens a field. */
+  .priority {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sp-1) var(--sp-3);
+    padding: var(--sp-1) 0;
+  }
+  .priority-when {
+    flex: none;
+    width: 5.5rem;
+    color: var(--fg-faint);
+    font-size: var(--text-xs);
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .priority-text {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font-size: var(--text-base);
+    text-align: left;
+    cursor: text;
+  }
+  .priority-text.blank {
+    color: var(--fg-subtle);
+  }
+  .priority-input {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--text-base);
+  }
+  .priority-old {
+    color: var(--fg-subtle);
+    font-size: var(--text-xs);
+  }
+
+  .habit-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  .tiny-act {
+    padding: 0 var(--sp-2);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: none;
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+  }
+  .tiny-act:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .kept-line {
+    flex: none;
+    color: var(--fg-subtle);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .shields {
+    display: inline-flex;
+    gap: 2px;
+    color: var(--accent);
+  }
+  .shields svg {
+    fill: color-mix(in oklab, currentColor 25%, transparent);
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linejoin: round;
   }
   .karma-unit {
     color: var(--fg-muted);
@@ -2229,6 +2539,7 @@
   .quiet-row,
   .streak-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-2);
     font-size: var(--text-base);
