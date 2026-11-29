@@ -85,7 +85,6 @@ pub mod blobstore;
 pub mod brief;
 pub mod calendar;
 pub mod chat;
-pub mod coach;
 pub mod completable;
 pub mod connection;
 pub mod crypto;

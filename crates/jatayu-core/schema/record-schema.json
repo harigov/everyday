@@ -12041,7 +12041,7 @@
                 "type": "null"
               }
             ],
-            "description": "How hard the model thinks on a run, over the tier's own setting --\nsee [`crate::llm::ReasoningEffort`]. `None` is the tier's. The coach's\ndeep pass thinks hard; nothing else sets this yet."
+            "description": "How hard the model thinks on a run, over the tier's own setting --\nsee [`crate::llm::ReasoningEffort`]. `None` is the tier's. Every dream\nthinks at [`DREAM_EFFORT`]; nothing else sets this yet."
           },
           "enabled": {
             "type": "boolean"
@@ -12160,19 +12160,6 @@
               "type"
             ],
             "type": "object"
-          },
-          {
-            "description": "The coach's deep pass: nightly, and whenever the coach's loop decides\nthe day has changed shape. See [`crate::coach`] and\n`docs/plans/behaviour-change.md`.",
-            "properties": {
-              "type": {
-                "const": "coach",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -12264,7 +12251,7 @@
             "type": "string"
           },
           "deferrals": {
-            "description": "How many times the task has been put off: its due date moved later.\nCounted by the vault when a task is saved, never set by hand; what the\ncoach reads to see that something is stuck. See\n`docs/plans/behaviour-change.md`.",
+            "description": "How many times the task has been put off: its due date moved later.\nCounted by the vault when a task is saved, never set by hand; what the\nassistant reads to see that something is stuck. See\n`docs/plans/behaviour-change.md`.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -13687,19 +13674,6 @@
               "type"
             ],
             "type": "object"
-          },
-          {
-            "description": "The coach's deep pass: nightly, and whenever the coach's loop decides\nthe day has changed shape. See [`crate::coach`] and\n`docs/plans/behaviour-change.md`.",
-            "properties": {
-              "type": {
-                "const": "coach",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -13865,7 +13839,7 @@
             "type": "null"
           }
         ],
-        "description": "How hard the model thinks on a run, over the tier's own setting --\nsee [`crate::llm::ReasoningEffort`]. `None` is the tier's. The coach's\ndeep pass thinks hard; nothing else sets this yet."
+        "description": "How hard the model thinks on a run, over the tier's own setting --\nsee [`crate::llm::ReasoningEffort`]. `None` is the tier's. Every dream\nthinks at [`DREAM_EFFORT`]; nothing else sets this yet."
       },
       "enabled": {
         "type": "boolean"
@@ -15460,7 +15434,7 @@
         "type": "integer"
       },
       "subject": {
-        "description": "What it was about: the meeting, the task. Only the query triggers set\none, and it is also how a second run for the same meeting is refused.",
+        "description": "What it was about: the meeting, the task. Set by the query triggers --\nwhere it is also how a second run for the same meeting is refused --\nand on a daytime run of the nightly dream, where it is what woke the\nassistant (see [`crate::agent::proactive`]).",
         "type": [
           "string",
           "null"
@@ -16384,7 +16358,7 @@
         "type": "string"
       },
       "deferrals": {
-        "description": "How many times the task has been put off: its due date moved later.\nCounted by the vault when a task is saved, never set by hand; what the\ncoach reads to see that something is stuck. See\n`docs/plans/behaviour-change.md`.",
+        "description": "How many times the task has been put off: its due date moved later.\nCounted by the vault when a task is saved, never set by hand; what the\nassistant reads to see that something is stuck. See\n`docs/plans/behaviour-change.md`.",
         "format": "uint32",
         "minimum": 0,
         "type": "integer"

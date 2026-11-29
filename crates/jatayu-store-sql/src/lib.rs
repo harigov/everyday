@@ -171,9 +171,9 @@ pub mod keyset;
 pub mod schema;
 
 mod agent;
+mod assistant_book;
 mod backup;
 mod calendars;
-mod coach;
 mod connections;
 mod files;
 mod health;

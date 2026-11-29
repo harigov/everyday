@@ -172,6 +172,7 @@ mod confirm;
 mod gate;
 mod notes;
 mod own_tools;
+pub mod proactive;
 mod prompt;
 mod replay;
 mod stream;

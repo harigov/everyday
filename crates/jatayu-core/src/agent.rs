@@ -80,6 +80,7 @@
 
 pub mod desk;
 pub mod onscreen;
+pub mod proactive;
 pub mod sites;
 pub mod tools;
 
@@ -114,6 +115,81 @@ mod tests {
         assert!(s.confirm_web, "a search or a page open still asks until this is turned off");
         assert!(!s.dreaming, "dreaming reads the journal and must not begin on its own");
         assert!(!s.park_unattended, "a routine must give up on the spot until this is turned on");
+    }
+
+    #[test]
+    fn the_proactive_settings_default_to_practice_and_round_trip_in_camel_case() {
+        let s = AgentSettings::default();
+        assert!(!s.reach_out && !s.calls, "nothing is sent and nobody is called until asked");
+        assert_eq!(s.push, crate::agent::proactive::Push::Steady);
+        assert_eq!((s.max_contacts, s.max_deep, s.max_checks), (8, 3, 48));
+
+        let set = AgentSettings {
+            reach_out: true,
+            calls: true,
+            push: crate::agent::proactive::Push::Firm,
+            max_contacts: 12,
+            max_deep: 5,
+            max_checks: 100,
+            ..AgentSettings::default()
+        };
+        let json = serde_json::to_value(&set).unwrap();
+        assert_eq!(json["reachOut"], true);
+        assert_eq!(json["calls"], true);
+        assert_eq!(json["push"], "firm");
+        assert_eq!(json["maxContacts"], 12);
+        assert_eq!(json["maxDeep"], 5);
+        assert_eq!(json["maxChecks"], 100);
+        let back: AgentSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(back, set);
+    }
+
+    #[test]
+    fn a_record_written_without_the_proactive_settings_reads_their_defaults() {
+        let mut json = serde_json::to_value(AgentSettings::default()).unwrap();
+        let object = json.as_object_mut().unwrap();
+        for key in ["reachOut", "calls", "push", "maxContacts", "maxDeep", "maxChecks"] {
+            object.remove(key);
+        }
+        let read: AgentSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(read, AgentSettings::default());
+    }
+
+    #[test]
+    fn the_proactive_limits_are_bounded() {
+        let ok = |edit: &dyn Fn(&mut AgentSettings)| {
+            let mut s = AgentSettings::default();
+            edit(&mut s);
+            s.validate().is_ok()
+        };
+        assert!(ok(&|_| {}));
+        assert!(ok(&|s| s.max_contacts = 30));
+        assert!(!ok(&|s| s.max_contacts = 31));
+        assert!(ok(&|s| s.max_deep = 8));
+        assert!(!ok(&|s| s.max_deep = 9));
+        assert!(ok(&|s| s.max_deep = 0), "no daytime thinking is allowed");
+        assert!(ok(&|s| s.max_checks = 4));
+        assert!(ok(&|s| s.max_checks = 200));
+        assert!(!ok(&|s| s.max_checks = 3));
+        assert!(!ok(&|s| s.max_checks = 201));
+    }
+
+    #[test]
+    fn the_night_is_their_quiet_hours_when_on_and_ten_to_seven_when_not() {
+        let mut s = AgentSettings::default();
+        let off = s.night();
+        assert!(off.enabled, "the night always applies");
+        assert_eq!((off.start.as_str(), off.end.as_str()), ("22:00", "07:00"));
+
+        s.quiet_hours = QuietHours { enabled: true, start: "23:30".into(), end: "06:15".into() };
+        let on = s.night();
+        assert!(on.enabled);
+        assert_eq!((on.start.as_str(), on.end.as_str()), ("23:30", "06:15"));
+
+        // Written but switched off: the stored times are not the night.
+        s.quiet_hours.enabled = false;
+        let again = s.night();
+        assert_eq!((again.start.as_str(), again.end.as_str()), ("22:00", "07:00"));
     }
 
     #[test]

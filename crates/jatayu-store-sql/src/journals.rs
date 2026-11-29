@@ -207,12 +207,15 @@ impl JournalStore for SqlStore {
         self.write_karma_book(book)
     }
 
-    fn coach_book(&self) -> Result<Option<jatayu_core::coach::CoachBook>> {
-        self.read_coach_book()
+    fn assistant_book(&self) -> Result<Option<jatayu_core::agent::proactive::AssistantBook>> {
+        self.read_assistant_book()
     }
 
-    fn put_coach_book(&self, book: &jatayu_core::coach::CoachBook) -> Result<()> {
-        self.write_coach_book(book)
+    fn put_assistant_book(
+        &self,
+        book: &jatayu_core::agent::proactive::AssistantBook,
+    ) -> Result<()> {
+        self.write_assistant_book(book)
     }
 
     fn connection_settings(&self) -> Result<Option<jatayu_core::connection::ConnectionSettings>> {

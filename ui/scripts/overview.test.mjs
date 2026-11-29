@@ -496,16 +496,16 @@ check('no report at all still draws the rows', byArea(null, areas, goals).length
   const { INTRODUCED, WIDGETS, WIDGET_TYPES, needsOf, addWidget, staleAfter, introduce } = dashboard
   check('Priorities is in the catalogue', WIDGET_TYPES.includes('priorities'), true)
   check(
-    'it wears the assistant and reads only the coach',
+    "it wears the assistant and reads only the assistant's day",
     [WIDGETS.priorities.app, WIDGETS.priorities.needs],
-    ['assistant', ['coach']],
+    ['assistant', ['assistantDay']],
   )
   check(
-    'a page asks for the coach only when the card is on it',
-    [...needsOf([])].includes('coach'),
+    "a page asks for the assistant's day only when the card is on it",
+    [...needsOf([])].includes('assistantDay'),
     false,
   )
-  check('...and the card is what asks', [...needsOf(addWidget([], 'priorities'))], ['coach'])
+  check('...and the card is what asks', [...needsOf(addWidget([], 'priorities'))], ['assistantDay'])
   check('it is introduced once, last', INTRODUCED[INTRODUCED.length - 1], 'priorities')
   check(
     'an older page that has seen everything else is shown it alone, on top',
@@ -515,7 +515,9 @@ check('no report at all still draws the rows', byArea(null, areas, goals).length
     ).widgets.map((w) => w.type),
     ['priorities'],
   )
-  check('a coach change moves only that card', staleAfter('coach'), ['coach'])
+  check('an assistantBook change moves only that card', staleAfter('assistantBook'), [
+    'assistantDay',
+  ])
 }
 
 await close()

@@ -1,22 +1,29 @@
-//! The coach: the assistant as part of the owner's life.
+//! The assistant being proactive: part of the owner's life rather than a
+//! tool they open.
 //!
 //! Code gives the assistant a body; the model makes every judgement. See
 //! `docs/plans/behaviour-change.md`, whose first section this module follows.
-//! What lives here is the body's records and the pure rules over them:
+//! It is switched on with dreaming ([`crate::agent::AgentSettings::dreaming`]):
+//! the nightly dream plans the day ahead, a quick look on the small model
+//! decides through the day whether a moment calls for anything, and a daytime
+//! run of the same nightly dream thinks a change in the day through. Its
+//! switches and limits -- whether it may reach out, whether it may call, how
+//! hard it pushes, how often -- are fields of
+//! [`crate::agent::AgentSettings`], and its night is the assistant's quiet
+//! hours ([`crate::agent::AgentSettings::night`]). What lives here is the
+//! body's records and the pure rules over them:
 //!
-//! - [`CoachSettings`] -- the owner's switches and limits, kept inside
-//!   [`crate::agent::AgentSettings`] (and written by their own command, so a
-//!   settings pane opened earlier cannot write a stale copy over them).
-//! - [`CoachBook`] -- one sealed row the coach keeps: the owner's priorities
-//!   for the month, the week and the day; pause periods; the note it keeps
-//!   ("the picture"); the day's conversation; when it means to think next;
-//!   every contact it made and what came of it; and each day's first and last
-//!   sign of the owner.
-//! - [`Situation`] -- what the coach can sense right now, built by the service
-//!   from the vault and the desktop, and handed to the model as it is.
+//! - [`AssistantBook`] -- one sealed row the assistant keeps: the owner's
+//!   priorities for the month, the week and the day; pause periods; the note
+//!   it keeps on their life ("the picture"); the day's conversation; when it
+//!   means to look next; every time it reached them and what came of it; and
+//!   each day's first and last sign of the owner.
+//! - [`Situation`] -- what the assistant can sense right now, built by the
+//!   service from the vault and the desktop, and handed to the model as it is.
 //! - [`CheckVerdict`] / [`ContactRequest`] -- what a quick look decides.
 //!
-//! The prompts the model reasons with are in [`prompts`].
+//! The prompts the model reasons with are in [`prompts`] and, for the nightly
+//! plan, in [`crate::dream`].
 
 pub mod prompts;
 
@@ -24,19 +31,14 @@ use jiff::Timestamp;
 use jiff::civil::{Date, Time, Weekday};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::QuietHours;
-use crate::llm::ReasoningEffort;
 use crate::{ConversationId, Error, NoteId, Result};
 
 // ---- limits -----------------------------------------------------------------
 
-/// The longest charter, in bytes. It is read into every prompt while the
-/// coach is on.
-pub const MAX_CHARTER_BYTES: usize = 4_000;
 /// The longest one priority (the month's, the week's or the day's), in
 /// characters.
 pub const MAX_PRIORITY_CHARS: usize = 600;
-/// The longest thing the coach may say in one contact, in characters.
+/// The longest thing the assistant may say in one contact, in characters.
 pub const MAX_CONTACT_CHARS: usize = 1_200;
 /// The longest "why now", in characters.
 pub const MAX_WHY_CHARS: usize = 400;
@@ -54,7 +56,7 @@ pub const MAX_PAUSES: usize = 50;
 pub const MAX_PAUSE_DAYS: i32 = 120;
 /// The longest reason for a pause, in characters.
 pub const MAX_PAUSE_WHY_CHARS: usize = 200;
-/// The tag on the note the coach keeps.
+/// The tag on the note the assistant keeps.
 pub const PICTURE_TAG: &str = "picture";
 /// The title the picture note is made with.
 pub const PICTURE_TITLE: &str = "The picture";
@@ -74,7 +76,7 @@ pub const DAY_TURNS_AT_HOUR: i8 = 4;
 
 /// The owner's day `at` falls on: its local date, with the small hours --
 /// before [`DAY_TURNS_AT_HOUR`] -- counted as the night before. Every "today"
-/// the coach reckons (the day's bounds, its two conversations, its limits)
+/// the assistant reckons (the day's bounds, its two conversations, its limits)
 /// is this one.
 pub fn owner_day(at: Timestamp, tz: &jiff::tz::TimeZone) -> Date {
     let local = at.to_zoned(tz.clone());
@@ -95,12 +97,12 @@ pub fn on_owner_day(day: Date, time: Time, tz: &jiff::tz::TimeZone) -> Option<Ti
 
 /// The AAD the book is sealed under. Pinned in `tests/pinned_strings.rs`.
 pub fn book_aad() -> Vec<u8> {
-    b"jatayu.coach-book.v1".to_vec()
+    b"jatayu.assistant-book.v1".to_vec()
 }
 
 // ---- settings ---------------------------------------------------------------
 
-/// How hard the coach pushes.
+/// How hard the assistant pushes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Push {
@@ -114,107 +116,42 @@ pub enum Push {
     Firm,
 }
 
-/// The owner's switches and limits for the coach. Inside
-/// [`crate::agent::AgentSettings::coach`]; left out of that record while it is
-/// the default.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CoachSettings {
-    /// Whether the coach runs at all.
-    pub on: bool,
-    /// Whether it may contact the owner. Off, it still thinks, plans and keeps
-    /// its record -- every contact it would have made is kept as held -- which
-    /// is how somebody reads what it would do before letting it.
-    pub reach_out: bool,
-    /// Who the coach is to the owner and how it should work, in their words.
-    pub charter: String,
-    pub push: Push,
-    /// Whether it may call the owner's phone.
-    pub calls: bool,
-    /// The owner's night: hours it may never call in, and in which it sends
-    /// nothing unless they have been seen in the last twenty minutes.
-    /// Reuses [`QuietHours`]: `enabled` on means the span applies.
-    pub no_calls: QuietHours,
-    /// The most contacts a day it may start, besides the two daily
-    /// conversations.
-    pub max_contacts: u32,
-    /// The most deep thinking passes a day, the nightly one included.
-    pub max_deep: u32,
-    /// The most quick looks a day.
-    pub max_checks: u32,
-    /// How hard the large model thinks in a deep pass.
-    pub effort: ReasoningEffort,
-}
+/// What a daytime run of the nightly dream is called in the log, in its
+/// transcript's title and when it is announced: it is a run of the nightly
+/// dream's routine, but "Nightly dream" at two in the afternoon would say the
+/// wrong thing about it.
+pub const DAYTIME_RUN_NAME: &str = "Thinking the day through";
 
-impl Default for CoachSettings {
-    fn default() -> Self {
-        Self {
-            on: false,
-            reach_out: false,
-            charter: String::new(),
-            push: Push::Steady,
-            calls: false,
-            no_calls: QuietHours { enabled: true, start: "21:30".into(), end: "08:30".into() },
-            max_contacts: 8,
-            max_deep: 3,
-            max_checks: 48,
-            effort: ReasoningEffort::High,
-        }
-    }
-}
-
-impl CoachSettings {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-
-    /// Whether `now` falls in the hours it may never call.
-    pub fn no_calls_now(&self, now: &jiff::Zoned) -> bool {
-        self.no_calls.contains(now)
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        if self.charter.len() > MAX_CHARTER_BYTES {
-            return Err(Error::Invalid(format!(
-                "the charter is {} bytes; the limit is {MAX_CHARTER_BYTES}",
-                self.charter.len()
-            )));
-        }
-        if self.max_contacts > 30 {
-            return Err(Error::Invalid("at most 30 contacts a day".into()));
-        }
-        if !(1..=8).contains(&self.max_deep) {
-            return Err(Error::Invalid("between 1 and 8 deep passes a day".into()));
-        }
-        if !(4..=200).contains(&self.max_checks) {
-            return Err(Error::Invalid("between 4 and 200 quick looks a day".into()));
-        }
-        if self.no_calls.enabled {
-            self.no_calls.validate()?;
-        }
-        Ok(())
-    }
+/// One of the runs in which the assistant thinks the person's day through:
+/// a run of the nightly dream. See [`crate::agent::tools::Drafting::pass`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
+    /// The nightly dream itself: yesterday, and the plan for the day ahead.
+    Nightly,
+    /// A daytime run of it: something happened that a quick look could not
+    /// settle on its own.
+    Daytime,
 }
 
 // ---- the book ---------------------------------------------------------------
 
-/// Everything the coach keeps, in one sealed row. Written by the coach's loop
+/// Everything the assistant keeps, in one sealed row. Written by the assistant's loop
 /// and by the owner's own commands (priorities, pauses), always through
-/// `Vault::update_coach_book`, so neither writes a stale copy over the other.
+/// `Vault::update_assistant_book`, so neither writes a stale copy over the other.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct CoachBook {
+pub struct AssistantBook {
     pub priorities: StatedPriorities,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pauses: Vec<Pause>,
-    /// The note the coach keeps -- see [`PICTURE_TAG`]. `None` until it
+    /// The note the assistant keeps -- see [`PICTURE_TAG`]. `None` until it
     /// writes one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<NoteId>,
     /// Today's conversation: where contacts are written and replies land.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub thread: Option<CoachThread>,
-    /// When the coach means to look next, and why.
+    pub thread: Option<DayThread>,
+    /// When the assistant means to look next, and why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_wake: Option<NextWake>,
     /// Every contact, oldest first, capped at [`MAX_CONTACTS_KEPT`].
@@ -283,7 +220,7 @@ pub struct CurrentPriorities {
 }
 
 /// Days when habits are not expected -- sick, travelling, a holiday. They
-/// drop out of streaks and consistency, and the coach leaves the owner be.
+/// drop out of streaks and consistency, and the assistant leaves the owner be.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pause {
@@ -297,12 +234,12 @@ pub struct Pause {
 /// Today's conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CoachThread {
+pub struct DayThread {
     pub date: Date,
     pub conversation: ConversationId,
 }
 
-/// When the coach means to look next, and why, in its own words.
+/// When the assistant means to look next, and why, in its own words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NextWake {
@@ -322,11 +259,11 @@ pub enum Channel {
     Voice,
     /// A call to the owner's phone.
     Call,
-    /// Nothing sent: the coach decided to say nothing, and kept why.
+    /// Nothing sent: the assistant decided to say nothing, and kept why.
     Silent,
 }
 
-/// The two conversations the coach has every day.
+/// The two conversations the assistant has every day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Floor {
@@ -340,8 +277,9 @@ pub enum Floor {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ContactOutcome {
-    /// Not sent: the coach may not reach out yet ([`CoachSettings::reach_out`]
-    /// is off), so it is kept to be read.
+    /// Not sent: the assistant may not reach out yet
+    /// ([`crate::agent::AgentSettings::reach_out`] is off), so it is kept to
+    /// be read.
     Held,
     /// Sent; nothing back yet.
     #[default]
@@ -354,7 +292,7 @@ pub enum ContactOutcome {
     Failed,
 }
 
-/// One contact the coach made, and what came of it.
+/// One contact the assistant made, and what came of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contact {
@@ -370,7 +308,7 @@ pub struct Contact {
     /// Answers offered to pick from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
-    /// Why now, here, this way -- the coach's own reason.
+    /// Why now, here, this way -- the assistant's own reason.
     pub why_now: String,
     /// What it is about, in a few words: "exercise", "the BDR hire".
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -469,7 +407,7 @@ pub struct ChannelRate {
     pub answered: u32,
 }
 
-impl CoachBook {
+impl AssistantBook {
     /// Add `contact`, keeping the newest [`MAX_CONTACTS_KEPT`].
     pub fn record_contact(&mut self, contact: Contact) {
         self.contacts.push(contact);
@@ -736,7 +674,7 @@ pub fn reply_rates(contacts: &[Contact], since: Timestamp) -> Vec<ChannelRate> {
         .collect()
 }
 
-// ---- what the coach senses --------------------------------------------------
+// ---- what the assistant senses --------------------------------------------------
 
 /// The desktop as it is now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -758,7 +696,7 @@ pub struct DeskSeen {
     pub dnd: bool,
 }
 
-/// One calendar event, as the coach needs it.
+/// One calendar event, as the assistant needs it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventLine {
@@ -787,7 +725,7 @@ pub struct Budget {
     pub contacts_left: u32,
 }
 
-/// Everything the coach can sense right now.
+/// Everything the assistant can sense right now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Situation {
@@ -809,7 +747,8 @@ pub struct Situation {
     pub gaps: Vec<Gap>,
     pub today: Option<DayBounds>,
     pub usual: Option<Usual>,
-    /// Inside the assistant's quiet hours.
+    /// Inside the owner's night ([`crate::agent::AgentSettings::night`]):
+    /// their quiet hours, or 22:00 to 07:00 while those are off.
     pub quiet_now: bool,
     /// A call is allowed now: calls on, outside the no-call hours and quiet
     /// hours, and a chat link running.
@@ -924,7 +863,7 @@ impl Situation {
             ));
         }
         if self.quiet_now {
-            out.push("- quiet hours: yes, now".into());
+            out.push("- their night (quiet hours): yes, now".into());
         }
         out.push(format!(
             "- calls allowed now: {}",
@@ -934,7 +873,7 @@ impl Situation {
             out.push("- paused: today is in a pause; leave them be".into());
         }
 
-        // What the coach has done today.
+        // What the assistant has done today.
         let done = |b: bool| if b { "done" } else { "not yet" };
         out.push(format!(
             "- today's conversations: first {}, closing {}",
@@ -968,7 +907,7 @@ impl Situation {
             out.push(format!("- answered lately: {}", rates.join(", ")));
         }
         out.push(format!(
-            "- budget left today: {} contacts, {} quick looks, {} deep passes",
+            "- budget left today: {} contacts, {} quick looks, {} times to think it through",
             self.budget.contacts_left, self.budget.checks_left, self.budget.deep_left
         ));
         out.join("\n")
@@ -995,7 +934,7 @@ fn outcome_word(outcome: ContactOutcome) -> &'static str {
     }
 }
 
-/// What woke the coach.
+/// What woke the assistant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Woke {
@@ -1051,7 +990,7 @@ pub enum Act {
     Think,
 }
 
-/// A contact the coach wants to make.
+/// A contact the assistant wants to make.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactRequest {
@@ -1167,11 +1106,14 @@ pub struct PictureView {
     pub updated_at: Timestamp,
 }
 
-/// Everything Settings → Coach draws, in one read.
+/// The assistant's day as the interface draws it, in one read: the person's
+/// priorities and pauses (About you), the picture (What it remembers), and
+/// today's contacts, its next look and what it senses (What it did).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CoachView {
-    pub settings: CoachSettings,
+pub struct AssistantDay {
+    /// Whether it is proactive at all: the assistant on, and dreaming.
+    pub on: bool,
     /// The three priorities as said.
     pub stated: StatedPriorities,
     /// The three as they read today.
@@ -1187,7 +1129,8 @@ pub struct CoachView {
     /// Their usual day, for today's weekday.
     pub usual: Option<Usual>,
     pub situation: Situation,
-    /// The coach's routine, once it has been switched on.
+    /// The nightly dream, whose run "think now" queues, once dreaming has
+    /// been switched on.
     pub routine_id: Option<crate::RoutineId>,
     /// Today's conversation, when there is one.
     pub thread: Option<ConversationId>,
@@ -1229,7 +1172,7 @@ mod tests {
     #[test]
     fn settle_sets_the_outcome_once_and_never_over_an_answer_or_a_held_one() {
         let d = date(2026, 11, 27);
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         book.record_contact(contact("a", at(d, 9, 0), Channel::Phone, ContactOutcome::Sent));
         book.record_contact(contact("h", at(d, 9, 5), Channel::Desktop, ContactOutcome::Held));
         let now = at(d, 10, 0);
@@ -1245,7 +1188,7 @@ mod tests {
     #[test]
     fn saw_moves_forward_only_and_widens_the_local_day() {
         let d = date(2026, 11, 27);
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         book.saw(Place::Desk, at(d, 10, 0), &la());
         book.saw(Place::Desk, at(d, 8, 30), &la());
         book.saw(Place::Chat, at(d, 21, 0), &la());
@@ -1261,7 +1204,7 @@ mod tests {
 
     #[test]
     fn days_stay_sorted_and_capped_dropping_the_oldest() {
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         let start = date(2026, 1, 1);
         for i in (0..(MAX_DAYS_KEPT as i64 + 10)).rev() {
             let d = start.checked_add(jiff::Span::new().days(i)).unwrap();
@@ -1275,7 +1218,7 @@ mod tests {
     #[test]
     fn floors_count_unless_failed_and_contacts_are_by_local_day() {
         let d = date(2026, 11, 27);
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         let mut start = contact("s", at(d, 8, 0), Channel::Desktop, ContactOutcome::Failed);
         start.floor = Some(Floor::Start);
         let mut end = contact("e", at(d, 22, 0), Channel::Phone, ContactOutcome::Held);
@@ -1532,7 +1475,7 @@ mod tests {
             "- contacts today: 2, answered 1",
             "- last contact: 09:05, phone, answered: xxxx",
             "desktop 7 of 9",
-            "5 contacts, 40 quick looks, 2 deep passes",
+            "5 contacts, 40 quick looks, 2 times to think it through",
         ] {
             assert!(md.contains(want), "missing {want:?} in\n{md}");
         }
@@ -1548,7 +1491,7 @@ mod tests {
         assert!(md.contains("calls allowed now: no"));
         let paused = Situation { paused: true, quiet_now: true, ..Default::default() };
         let md = paused.to_markdown(&la());
-        assert!(md.contains("paused") && md.contains("quiet hours: yes"));
+        assert!(md.contains("paused") && md.contains("their night (quiet hours): yes, now"));
     }
 
     #[test]
@@ -1565,7 +1508,7 @@ mod tests {
         assert_eq!(on_owner_day(fri, Time::new(0, 20, 0, 0).unwrap(), &tz), Some(ts(sat, 0, 20)));
         assert_eq!(on_owner_day(fri, Time::new(22, 0, 0, 0).unwrap(), &tz), Some(ts(fri, 22, 0)));
         // A sighting at 00:30 widens Friday's bounds, not Saturday's.
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         book.saw(Place::Desk, ts(fri, 9, 0), &tz);
         book.saw(Place::Desk, ts(sat, 0, 30), &tz);
         assert_eq!(book.days.len(), 1);

@@ -50,9 +50,6 @@ export const SETTINGS_TABS = [
   // edited here rather than in Routines -- see BriefSettingsPanel and
   // `docs/plans/briefs.md`.
   'briefs',
-  // The assistant as part of the person's life: when it reaches out, how
-  // hard it pushes, what it is told to keep in view -- see CoachPanel.
-  'coach',
   'memory',
   'proposals',
   // Not one of `assistant.svelte.ts`'s four panes -- skills are managed only

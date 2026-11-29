@@ -253,25 +253,6 @@
       "title": "Categorize transactions"
     },
     {
-      "domain": "agent",
-      "effect": "read",
-      "name": "coach_record",
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "days": {
-            "description": "How many days back, 1 to 14. Defaults to 3.",
-            "type": "integer"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "scope": "agent",
-      "sensitivity": "ordinary",
-      "title": "Coach record"
-    },
-    {
       "domain": "health",
       "effect": "read",
       "name": "condition_status",
@@ -3752,6 +3733,25 @@
       "scope": "files",
       "sensitivity": "ordinary",
       "title": "Organize files"
+    },
+    {
+      "domain": "agent",
+      "effect": "read",
+      "name": "outreach_record",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "How many days back, 1 to 14. Defaults to 3.",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Outreach record"
     },
     {
       "domain": "journals",

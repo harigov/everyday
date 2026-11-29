@@ -687,10 +687,10 @@ fn catalogue_kit(name: &str, domain: Domain) -> Option<Kit> {
         | "search_conversations"
         | "read_conversation" => return None,
         "list_memories" | "confirm_memory" | "forget" => return Some(Kit::Assistant),
-        // The coach's tools. What the person tells you matters, and the days
+        // The assistant's tools. What the person tells you matters, and the days
         // they are away, are said in any conversation, so those two are
         // core; Karma is part of where they stand, with the goals; the
-        // picture, when to look in next and what was said are the coach's own
+        // picture, when to look in next and what was said are the assistant's own
         // housekeeping, in the assistant kit by their domain.
         "set_priority" | "add_pause" => return None,
         "read_karma" => return Some(Kit::Goals),

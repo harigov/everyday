@@ -50,19 +50,19 @@ const deps: AppDeps = {
  *  which page it is. */
 const SETTINGS_PAGES: Record<SettingsTab, string> = {
   general: 'the General tab',
-  profile: 'the About you tab, their profile and areas',
+  profile:
+    'the About you tab, their profile, areas, what matters to them this month, week and today, and the days the assistant leaves them be',
   accounts: 'the Accounts tab',
   briefs: 'the Briefs tab, when each brief comes, what it covers and where it goes',
-  coach:
-    'the Coach tab, how the coach works with them: its charter, how hard it pushes, calls, their priorities and pauses, and what it did today',
   sorting: 'the Mail sorting tab, the categories their mail is sorted into',
   writing: 'the Mail writing tab, how they want mail written for them to sound',
   models: 'the Models tab, which model each kind of work runs on',
   ai: 'the AI features tab, what the models are used for: mail sorting and drafting, the quick asks in each app, writing help and voice typing',
-  assistant: "the Assistant tab, the assistant's own settings",
-  runs: 'the list of what the assistant did on its own',
+  assistant:
+    "the Assistant tab, the assistant's own settings, including dreaming and whether, when and how hard it reaches out to them",
+  runs: "the list of what the assistant did on its own, with today's contacts and its next look",
   routines: "the assistant's routines",
-  memory: 'what the assistant remembers about them',
+  memory: 'what the assistant remembers about them, and its picture of their life',
   proposals: 'the proposals waiting for them to accept or decline',
   skills: "the assistant's skills",
   chat: 'the Chat tab, where the assistant is reached from a chat app',

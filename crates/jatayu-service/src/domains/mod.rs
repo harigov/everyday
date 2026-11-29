@@ -14,7 +14,6 @@ pub mod backup;
 pub mod briefs;
 pub mod calendars;
 pub mod chat;
-pub mod coach;
 pub mod connections;
 pub mod documents;
 pub mod downloads;
@@ -45,6 +44,7 @@ pub mod news;
 pub mod newsmail;
 pub mod notes;
 pub mod podcasts;
+pub mod proactive;
 pub mod proposals;
 pub mod purpose;
 pub mod quick;
@@ -145,7 +145,7 @@ pub fn catalog() -> &'static [&'static Command] {
             web::COMMANDS,
             weather::COMMANDS,
             assistant::COMMANDS,
-            coach::COMMANDS,
+            proactive::COMMANDS,
             models::COMMANDS,
             chat::COMMANDS,
             quick::COMMANDS,

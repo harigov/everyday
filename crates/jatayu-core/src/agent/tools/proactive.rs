@@ -1,9 +1,9 @@
-//! The coach's own tools -- see [`crate::coach`] and
+//! The assistant's own tools -- see [`crate::agent::proactive`] and
 //! `docs/plans/behaviour-change.md`: keeping the picture, the person's
 //! priorities, when to look next, what came of its contacts, how each habit
 //! is going, Karma, what is stuck, and preparing stuck work.
 //!
-//! Tools that need the service -- what the coach senses right now, and
+//! Tools that need the service -- what the assistant senses right now, and
 //! reaching the person -- are declared in `jatayu_service::agent::own_tools`.
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::trackers::is_out_of_reach;
 use super::{Args, Tool, ToolContext, day, number, one_of, schema, text};
-use crate::coach::{
+use crate::agent::proactive::{
     Horizon, MAX_PAUSE_WHY_CHARS, MAX_PICTURE_CHARS, MAX_PRIORITY_CHARS, MAX_WAKE_REASON_CHARS,
     NextWake, Pause, reply_rates, validate_pauses,
 };
@@ -132,7 +132,7 @@ pub(super) static TOOLS: &[Tool] = &[
         run_add_pause
     ),
     tool!(
-        "coach_record",
+        "outreach_record",
         Read,
         Agent,
         schema(vec![("days", number("How many days back, 1 to 14. Defaults to 3."))], &[]),
@@ -141,7 +141,7 @@ pub(super) static TOOLS: &[Tool] = &[
          it was answered, with their answer; how often each channel is answered over the \
          last two weeks; and when you meant to look next. Read it before you reach out, so \
          you do not repeat yourself or lean on a channel that is going unanswered.",
-        run_coach_record
+        run_outreach_record
     ),
     tool!(
         "habit_stats",
@@ -274,11 +274,11 @@ fn run_set_priority(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     }
     let now = ctx.now().timestamp();
     // The owner's day, which turns over at four in the morning, as every
-    // day the coach reckons is: "today's" said at half past midnight is the
+    // day the assistant reckons is: "today's" said at half past midnight is the
     // day still being lived.
-    let today = crate::coach::owner_day(now, &ctx.zone());
+    let today = crate::agent::proactive::owner_day(now, &ctx.zone());
     let (book, ()) =
-        ctx.vault.update_coach_book(|b| b.priorities.set(horizon, words, today, now))?;
+        ctx.vault.update_assistant_book(|b| b.priorities.set(horizon, words, today, now))?;
     let current = book.priorities.current(today, Weekday::Monday);
     Ok(json!({
         "ok": true,
@@ -363,7 +363,7 @@ fn run_set_next_wake(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
             at
         }
     };
-    ctx.vault.update_coach_book(|b| {
+    ctx.vault.update_assistant_book(|b| {
         b.next_wake = Some(NextWake { at, reason: reason.clone() });
         Ok(())
     })?;
@@ -393,7 +393,7 @@ fn run_add_pause(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     }
     let pause = Pause { from, to, why };
     pause.validate().map_err(|e| args.bad(e))?;
-    let (book, ()) = ctx.vault.update_coach_book(|b| {
+    let (book, ()) = ctx.vault.update_assistant_book(|b| {
         b.pauses.push(pause.clone());
         validate_pauses(&b.pauses)
     })?;
@@ -411,16 +411,16 @@ fn run_add_pause(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     }))
 }
 
-// ---- coach_record -------------------------------------------------------------
+// ---- outreach_record -------------------------------------------------------------
 
 /// A serde unit-variant enum as the word it is written as.
 fn word<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-fn run_coach_record(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
+fn run_outreach_record(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let days = args.opt_u32("days").unwrap_or(3).clamp(1, 14);
-    let book = ctx.vault.coach_book()?;
+    let book = ctx.vault.assistant_book()?;
     let now = ctx.now().timestamp();
     let since = now - jiff::SignedDuration::from_hours(24 * i64::from(days));
     let fortnight = now - jiff::SignedDuration::from_hours(24 * 14);
@@ -497,7 +497,7 @@ fn run_habit_stats(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     for day in ctx.vault.tracker_days(&query)? {
         by_tracker.entry(day.tracker_id).or_default().push(day);
     }
-    let book = ctx.vault.coach_book()?;
+    let book = ctx.vault.assistant_book()?;
     let paused = |date: Date| book.paused_on(date);
 
     let mut rows = Vec::new();

@@ -62,7 +62,7 @@ pub fn install(app: &AppHandle, service: &Service) {
     // disk.
     let _ = settings::get();
     service.set_desk_asker(Arc::new(PanelAsker { app: app.clone() }));
-    // The coach's senses at this desk, handed over in the same breath.
+    // The assistant's senses at this desk, handed over in the same breath.
     crate::presence::install(app, service);
 }
 

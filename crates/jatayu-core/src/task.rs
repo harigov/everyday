@@ -422,7 +422,7 @@ pub struct Task {
     pub filed: Option<crate::filing::FilingMark>,
     /// How many times the task has been put off: its due date moved later.
     /// Counted by the vault when a task is saved, never set by hand; what the
-    /// coach reads to see that something is stuck. See
+    /// assistant reads to see that something is stuck. See
     /// `docs/plans/behaviour-change.md`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub deferrals: u32,

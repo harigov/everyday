@@ -616,6 +616,17 @@
       "streams": false
     },
     {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "assistant_day",
+      "orScope": null,
+      "returns": "AssistantDay",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [
         {
           "name": "id",
@@ -1371,31 +1382,6 @@
       "returns": "void",
       "scope": "all",
       "sensitive": true,
-      "streams": false
-    },
-    {
-      "args": [],
-      "changes": {
-        "kind": "routineRun",
-        "op": "created"
-      },
-      "effect": "write",
-      "name": "coach_think_now",
-      "orScope": null,
-      "returns": "void",
-      "scope": "agent",
-      "sensitive": false,
-      "streams": false
-    },
-    {
-      "args": [],
-      "changes": null,
-      "effect": "read",
-      "name": "coach_view",
-      "orScope": null,
-      "returns": "CoachView",
-      "scope": "agent",
-      "sensitive": false,
       "streams": false
     },
     {
@@ -8437,26 +8423,6 @@
     {
       "args": [
         {
-          "name": "settings",
-          "required": true,
-          "type": "CoachSettings"
-        }
-      ],
-      "changes": {
-        "kind": "settings",
-        "op": "updated"
-      },
-      "effect": "write",
-      "name": "save_coach_settings",
-      "orScope": null,
-      "returns": "CoachSettings",
-      "scope": "agent",
-      "sensitive": false,
-      "streams": false
-    },
-    {
-      "args": [
-        {
           "name": "condition",
           "required": true,
           "type": "Condition"
@@ -9143,7 +9109,7 @@
         }
       ],
       "changes": {
-        "kind": "coach",
+        "kind": "assistantBook",
         "op": "updated"
       },
       "effect": "write",
@@ -10317,7 +10283,7 @@
         }
       ],
       "changes": {
-        "kind": "coach",
+        "kind": "assistantBook",
         "op": "updated"
       },
       "effect": "write",
@@ -11104,6 +11070,20 @@
       "orScope": null,
       "returns": "void",
       "scope": "meetings",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": {
+        "kind": "routineRun",
+        "op": "created"
+      },
+      "effect": "write",
+      "name": "think_now",
+      "orScope": null,
+      "returns": "void",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },

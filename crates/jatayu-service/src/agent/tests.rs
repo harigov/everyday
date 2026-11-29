@@ -2172,6 +2172,7 @@ fn turn_meta(spoken: bool, typist: Option<Arc<dyn Typist>>) -> TurnMeta {
         typing: TypingRule::default(),
         read_only: false,
         effort: None,
+        effort_refused: Arc::default(),
         kits: kits::Loads::everything(),
         counted: Arc::default(),
         kept: Arc::default(),

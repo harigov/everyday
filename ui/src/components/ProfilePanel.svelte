@@ -29,6 +29,7 @@
   import { api } from '../lib/api'
   import { app } from '../lib/state.svelte'
   import AreasPanel from './AreasPanel.svelte'
+  import WhatMatters from './WhatMatters.svelte'
   import SubTabs from './SubTabs.svelte'
   import type { Profile } from '../lib/types'
 
@@ -36,12 +37,23 @@
   let notice = $state<string | null>(null)
   let saving = $state(false)
   let noticeTimer: ReturnType<typeof setTimeout> | null = null
-  let sub = $state<'about' | 'areas'>('about')
+  type Sub = 'about' | 'areas' | 'matters'
+  let sub = $state<Sub>('about')
   // What was last read or written, to tell whether the fields have a change
   // waiting. The Save is on the About you tab only, so a name typed there and
   // then left for Areas would otherwise wait unsaved with nothing to say so.
   let saved = $state('')
   const unsaved = $derived(!!draft && JSON.stringify(draft) !== saved)
+
+  // Which tabs there are: Areas where the Overview is, and what matters now
+  // where the assistant is. With one left there is nothing to pick between.
+  const tabs = $derived<{ id: Sub; label: string }[]>([
+    { id: 'about', label: unsaved ? 'About you (unsaved)' : 'About you' },
+    ...(app.supportsAssistant ? [{ id: 'matters' as Sub, label: 'What matters now' }] : []),
+    ...(app.supportsOverview ? [{ id: 'areas' as Sub, label: 'Areas' }] : []),
+  ])
+  // A tab that has gone away (a vault switched under the page) falls back.
+  const shown = $derived(tabs.some((t) => t.id === sub) ? sub : 'about')
 
   // Loaded here rather than in a store: nothing else in the interface draws
   // it yet, and a store would be a singleton kept in memory for one dialog.
@@ -88,20 +100,14 @@
 </script>
 
 {#if draft}
-  <!-- Areas only where the Overview is, as before: with no tabs to pick
-       between, the fields are the whole page. -->
-  {#if app.supportsOverview}
-    <SubTabs
-      tabs={[
-        { id: 'about', label: unsaved ? 'About you (unsaved)' : 'About you' },
-        { id: 'areas', label: 'Areas' },
-      ]}
-      bind:value={sub}
-      label="About you"
-    />
+  <!-- Areas only where the Overview is, and what matters now only where the
+       assistant is, as before: with no tabs to pick between, the fields are
+       the whole page. -->
+  {#if tabs.length > 1}
+    <SubTabs {tabs} bind:value={sub} label="About you" />
   {/if}
 
-  {#if sub === 'about' || !app.supportsOverview}
+  {#if shown === 'about'}
     <section>
       <p class="lead">
         The assistant reads all of this, every time you talk to it and every time one of its
@@ -177,6 +183,10 @@
         {saving ? 'Saving…' : 'Save'}
       </button>
     </div>
+  {:else if shown === 'matters'}
+    <!-- Priorities and pauses write as they are said, each with its own
+         control, so this tab has no Save either; see WhatMatters. -->
+    <WhatMatters />
   {:else}
     <!-- A tab of its own, with no Save: an area writes as it is edited, and
          a Save button beside a list that has already saved itself would be

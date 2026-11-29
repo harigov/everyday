@@ -1,25 +1,25 @@
-//! The coach's tools that need the service: what it senses right now
+//! The assistant's tools that need the service: what it senses right now
 //! (`read_situation`), and reaching the owner where it chooses
-//! (`reach_owner`). Offered only to a coach pass (`Drafting::coach`). See
-//! `crate::coach` and `docs/plans/behaviour-change.md`.
+//! (`reach_owner`). Offered only to a daytime run of the nightly dream (`Drafting::pass`). See
+//! `crate::agent::proactive` and `docs/plans/behaviour-change.md`.
 
 use super::*;
 
-/// The tool name the coach reads the situation by.
+/// The tool name the assistant reads the situation by.
 pub(in crate::agent) const READ_SITUATION: &str = "read_situation";
-/// The tool name the coach reaches the owner by.
+/// The tool name the assistant reaches the owner by.
 pub(in crate::agent) const REACH_OWNER: &str = "reach_owner";
 
-/// The coach's own tools for one pass: [`READ_SITUATION`] and
+/// The assistant's own tools for one pass: [`READ_SITUATION`] and
 /// [`REACH_OWNER`].
 ///
 /// Neither is in the core's catalogue, which has no service to sense with or
 /// channel to send through. They are not gated either: the gate asks about
 /// what a tool *is* in the catalogue, and a name it does not know runs. The
-/// limits on reaching out are `crate::coach::contact::reach`'s, which is the
+/// limits on reaching out are `crate::agent::proactive::contact::reach`'s, which is the
 /// one place they are kept -- here every refusal comes back as a result the
 /// model reads, never as an error that would stop the pass.
-pub(in crate::agent) fn coach_tools(service: Arc<Service>) -> Vec<PortableDynamicTool> {
+pub(in crate::agent) fn proactive_tools(service: Arc<Service>) -> Vec<PortableDynamicTool> {
     vec![read_situation_tool(service.clone()), reach_owner_tool(service)]
 }
 
@@ -48,8 +48,9 @@ fn read_situation_tool(service: Arc<Service>) -> PortableDynamicTool {
                 let read = {
                     let service = service.clone();
                     crate::service::blocking(move || {
-                        let book = vault.coach_book().unwrap_or_default();
-                        let situation = crate::coach::situation::situation(&service, &vault, &book);
+                        let book = vault.assistant_book().unwrap_or_default();
+                        let situation =
+                            crate::agent::proactive::situation::situation(&service, &vault, &book);
                         let tz = vault.agent_settings().unwrap_or_default().zone();
                         Ok((situation.to_markdown(&tz), situation))
                     })
@@ -132,7 +133,7 @@ fn reach_owner_tool(service: Arc<Service>) -> PortableDynamicTool {
                     return Ok(ToolOutput::json(refused("no vault is open")));
                 };
                 Ok(ToolOutput::json(
-                    match crate::coach::contact::reach(&service, &vault, request).await {
+                    match crate::agent::proactive::contact::reach(&service, &vault, request).await {
                         Ok(contact) => serde_json::json!({
                             "id": contact.id,
                             "channel": contact.channel,
@@ -155,9 +156,11 @@ fn refused(why: &str) -> serde_json::Value {
     })
 }
 
-/// A [`jatayu_core::coach::ContactRequest`] from a call's arguments, which
+/// A [`jatayu_core::agent::proactive::ContactRequest`] from a call's arguments, which
 /// the model writes in snake_case (`whyNow` is accepted too).
-fn contact_request(arguments: &Value) -> Result<jatayu_core::coach::ContactRequest, String> {
+fn contact_request(
+    arguments: &Value,
+) -> Result<jatayu_core::agent::proactive::ContactRequest, String> {
     let Some(object) = arguments.as_object() else {
         return Err("the arguments must be an object".into());
     };
@@ -173,7 +176,7 @@ fn contact_request(arguments: &Value) -> Result<jatayu_core::coach::ContactReque
             camel.insert(key.to_string(), value.clone());
         }
     }
-    let request: jatayu_core::coach::ContactRequest =
+    let request: jatayu_core::agent::proactive::ContactRequest =
         serde_json::from_value(Value::Object(camel)).map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
     Ok(request)
@@ -194,7 +197,7 @@ mod tests {
             "spoken": null,
         }))
         .unwrap();
-        assert_eq!(request.channel, Some(jatayu_core::coach::Channel::Desktop));
+        assert_eq!(request.channel, Some(jatayu_core::agent::proactive::Channel::Desktop));
         assert_eq!(request.why_now, "Meeting over, first gap of the day");
         assert!(request.expects_reply);
         assert_eq!(request.choices, ["Now", "Later"]);

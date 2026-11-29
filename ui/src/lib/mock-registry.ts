@@ -17,7 +17,7 @@
 // its `*_SHELL_COMMANDS`.
 
 import { MOCK_BACKUP_COMMANDS, MOCK_BACKUP_SHELL_COMMANDS, mockBackup } from './mock-backup'
-import { MOCK_COACH_COMMANDS, mockCoach } from './mock-coach'
+import { MOCK_ASSISTANT_DAY_COMMANDS, mockAssistantDay } from './mock-assistant-day'
 import { MOCK_CONNECTION_COMMANDS, mockConnections } from './mock-connections'
 import { MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth } from './mock-health'
 import { MOCK_MONEY_COMMANDS, mockMoney } from './mock-money'
@@ -55,7 +55,7 @@ const NONE: ReadonlySet<string> = new Set()
 export const MOCK_DOMAINS: readonly MockDomain[] = [
   domain(MOCK_BACKUP_COMMANDS, MOCK_BACKUP_SHELL_COMMANDS, mockBackup),
   domain(MOCK_CONNECTION_COMMANDS, NONE, mockConnections),
-  domain(MOCK_COACH_COMMANDS, NONE, mockCoach),
+  domain(MOCK_ASSISTANT_DAY_COMMANDS, NONE, mockAssistantDay),
   domain(MOCK_MONEY_COMMANDS, NONE, mockMoney),
   domain(MOCK_SCREENTIME_COMMANDS, MOCK_SCREENTIME_SHELL_COMMANDS, mockScreenTime),
   domain(MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth),

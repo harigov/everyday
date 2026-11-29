@@ -37,6 +37,7 @@
   import { agent } from '../lib/agent.svelte'
   import { app } from '../lib/state.svelte'
   import { assistant } from '../lib/assistant.svelte'
+  import { assistantDay } from '../lib/assistant-day.svelte'
   import {
     DEFAULT_LOOK,
     PLUMAGES,
@@ -54,6 +55,7 @@
     AgentSettings,
     EventReminders,
     ProposalKind,
+    Push,
     QuietHours,
     ReminderSettings,
     ReminderTo,
@@ -113,12 +115,37 @@
     { value: 'both', label: 'Both' },
   ]
 
+  // ── Reaching you ─────────────────────────────────────────────────────
+  //
+  // Plain fields of the draft, saved with the rest. Whether the assistant is
+  // proactive at all is dreaming's switch, so these only show while it is on.
+
+  const PUSHES: { id: Push; label: string; about: string }[] = [
+    { id: 'gentle', label: 'Gentle', about: 'Mentions things once, and lets them go.' },
+    { id: 'steady', label: 'Steady', about: 'Comes back to what matters, without nagging.' },
+    { id: 'firm', label: 'Firm', about: 'Holds you to what you said, and says so.' },
+  ]
+  /** The service's defaults, which a vault that has never said gets. */
+  const DEFAULT_PUSH: Push = 'steady'
+  const DEFAULT_MAX_CONTACTS = 8
+  const DEFAULT_MAX_DEEP = 3
+  const DEFAULT_MAX_CHECKS = 48
+  const push = $derived(draft?.push ?? DEFAULT_PUSH)
+
+  function clampTo(n: number, lo: number, hi: number, fallback: number): number {
+    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback
+  }
+
   // ── Quiet hours ──────────────────────────────────────────────────────
   //
-  // When what the assistant has to say on its own -- a watch that saw its
-  // build finish, a project that reached a milestone -- is not said aloud in
-  // a voice session. It still goes to the chat and the thread at once, and is
-  // said once the hours are over if the session is still open.
+  // The person's night. What the assistant has to say on its own -- a watch
+  // that saw its build finish, a project that reached a milestone -- is not
+  // said aloud in a voice session; it still goes to the chat and the thread
+  // at once, and is said once the hours are over if the session is still
+  // open. While it is proactive it also never calls in these hours, and
+  // sends nothing of its own unless the person was up in the last twenty
+  // minutes. Unset, the service treats ten at night to seven as the night
+  // for that.
 
   /** What the service assumes while a vault has never said: off, ten at night to seven. */
   const DEFAULT_QUIET_HOURS: QuietHours = { enabled: false, start: '22:00', end: '07:00' }
@@ -386,6 +413,14 @@
           .map((s) => ({ name: s.name.trim(), url: s.url.trim() }))
           .filter((s) => s.name || s.url)
       }
+      // Numbers typed into a box can be anything; the service's bounds are
+      // the limits, so put them back inside rather than have the save refused.
+      if (settings.maxContacts != null)
+        settings.maxContacts = clampTo(settings.maxContacts, 0, 30, DEFAULT_MAX_CONTACTS)
+      if (settings.maxDeep != null)
+        settings.maxDeep = clampTo(settings.maxDeep, 0, 8, DEFAULT_MAX_DEEP)
+      if (settings.maxChecks != null)
+        settings.maxChecks = clampTo(settings.maxChecks, 4, 200, DEFAULT_MAX_CHECKS)
       await agent.saveSettings(settings)
       draft = structuredClone($state.snapshot(agent.settings!))
       // The three dream routines are made the moment dreaming is switched on
@@ -393,6 +428,9 @@
       // to go and look, or "Dreams" would not appear until something else
       // happened to reload it.
       if (draft.dreaming && !wasDreaming) await assistant.refresh()
+      // Whether it is proactive at all follows these settings (on, and
+      // dreaming), and What it did and About you draw from its day.
+      if (assistantDay.loaded) void assistantDay.refresh()
       say('Saved.')
     } catch (e) {
       notice = e instanceof Error ? e.message : String(e)
@@ -585,8 +623,12 @@
               <small>
                 Overnight, the assistant reads yesterday's journal entries, tasks, calendar, time,
                 readings, notes, meeting notes and mail headers, revises what it has noticed about
-                you, and leaves proposals for you to accept or decline. All of that is sent to the
-                assistant's model.
+                you, and leaves proposals for you to accept or decline. It also plans your day: it
+                prepares what you keep putting off and decides when and where to talk with you. All
+                of that is sent to the large model, which is asked to think hard. Through the day it
+                looks in when something happens, sending the small model what it can see of the
+                moment -- the app in front, whether the microphone is in use, how long you have been
+                away -- and, if you let it, reaches out.
               </small>
             </span>
           </label>
@@ -611,8 +653,8 @@
             </div>
             <p class="hint">
               Switched off, a kind is never proposed — the assistant behaves as though it had
-              nothing to say about it. The three dream routines themselves are edited under
-              Routines, just below this tab.
+              nothing to say about it. The dream routines themselves are edited under Routines, just
+              below this tab. How it reaches you is under Your day.
             </p>
           {/if}
 
@@ -921,6 +963,104 @@
       </section>
 
       <section>
+        <span class="eyebrow">Reaching you</span>
+        {#if draft.dreaming}
+          <label class="check-row">
+            <input
+              type="checkbox"
+              checked={draft.reachOut ?? false}
+              onchange={(e) => draft && (draft.reachOut = e.currentTarget.checked)}
+            />
+            <span>
+              <b>Reach out</b>
+              <small>
+                Off, it practises: it plans and keeps what it would have said, and sends nothing.
+                You can read those under What it did before letting it.
+              </small>
+            </span>
+          </label>
+          <label class="check-row">
+            <input
+              type="checkbox"
+              checked={draft.calls ?? false}
+              onchange={(e) => draft && (draft.calls = e.currentTarget.checked)}
+            />
+            <span>
+              <b>Let it call</b>
+              <small>
+                Only for what matters, after a message did not land, and never at night.
+              </small>
+            </span>
+          </label>
+
+          <span class="eyebrow" id="push-label">How hard it pushes</span>
+          <div class="seg-group" role="radiogroup" aria-labelledby="push-label">
+            {#each PUSHES as p (p.id)}
+              <button
+                class="seg-opt"
+                class:on={push === p.id}
+                role="radio"
+                aria-checked={push === p.id}
+                onclick={() => draft && (draft.push = p.id)}
+              >
+                {p.label}
+              </button>
+            {/each}
+          </div>
+          <p class="hint">{PUSHES.find((p) => p.id === push)?.about}</p>
+
+          <label class="setting narrow">
+            <span>Contacts a day</span>
+            <input
+              type="number"
+              min="0"
+              max="30"
+              value={draft.maxContacts ?? DEFAULT_MAX_CONTACTS}
+              oninput={(e) => draft && (draft.maxContacts = e.currentTarget.valueAsNumber)}
+            />
+          </label>
+          <p class="hint">
+            The most times a day it reaches out on its own, every way together, besides the day's
+            two conversations. At 0 it keeps to those two.
+          </p>
+          <label class="setting narrow">
+            <span>Times a day to think it through</span>
+            <input
+              type="number"
+              min="0"
+              max="8"
+              value={draft.maxDeep ?? DEFAULT_MAX_DEEP}
+              oninput={(e) => draft && (draft.maxDeep = e.currentTarget.valueAsNumber)}
+            />
+          </label>
+          <p class="hint">
+            How often, through the day, it stops to think hard and rewrite its picture of your day,
+            Think now included. The night's planning is not counted. These cost the most.
+          </p>
+          <label class="setting narrow">
+            <span>Quick looks a day</span>
+            <input
+              type="number"
+              min="4"
+              max="200"
+              value={draft.maxChecks ?? DEFAULT_MAX_CHECKS}
+              oninput={(e) => draft && (draft.maxChecks = e.currentTarget.valueAsNumber)}
+            />
+          </label>
+          <p class="hint">
+            How often the small model takes a quick look when something happens -- a meeting ends,
+            you come back to the desk, a time it chose comes. Cheap, and most end in doing nothing.
+          </p>
+        {:else}
+          <p class="hint">
+            It reaches out only while it is dreaming. Switch on Let it dream under
+            <button class="link" onclick={() => (sub = 'behaviour')}>Behaviour</button>, in
+            Dreaming, to choose when and how.
+          </p>
+        {/if}
+      </section>
+
+      <section>
         <span class="eyebrow">Quiet hours</span>
         <label class="check-row">
           <input
@@ -931,8 +1071,10 @@
           <span>
             <b>Keep updates quiet at night</b>
             <small>
-              Updates aren't spoken in a voice session during these hours. They still come to your
-              chat.
+              In these hours voice updates are not spoken and the assistant never calls you. It
+              sends nothing of its own either, unless you have been up in the last twenty minutes.
+              Background updates still come to your chat. Left off, it still treats 22:00 to 07:00
+              as your night when it would reach you.
             </small>
           </span>
         </label>

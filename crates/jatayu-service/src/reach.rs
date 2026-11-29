@@ -315,14 +315,14 @@ impl Service {
         links.into_iter().map(|(_, outlet)| outlet).collect()
     }
 
-    /// The first running chat link, for the coach: the owner's phone. `None`
+    /// The first running chat link, for the assistant: the owner's phone. `None`
     /// when no chat is running here.
     pub(crate) fn first_outlet(&self) -> Option<Arc<dyn ChatOutlet>> {
         self.running_outlets().into_iter().next()
     }
 
     /// Say `spoken` in every voice session open now, at once -- not held for
-    /// quiet hours, which the coach has already weighed. Whether any session
+    /// quiet hours, which the assistant has already weighed. Whether any session
     /// was handed it.
     pub(crate) fn speak_in_open_voices(&self, spoken: &str) -> bool {
         let voices = self.open_voices();
@@ -330,7 +330,7 @@ impl Service {
     }
 
     /// Post `markdown` to the owner's chat on `outlet` as `from`, bounded as
-    /// an update's post is. What the coach's phone contact uses, with the
+    /// an update's post is. What the assistant's phone contact uses, with the
     /// day's thread as `from.conversation` so a reply carries on in it.
     pub(crate) async fn post_to_chat(
         outlet: Arc<dyn ChatOutlet>,

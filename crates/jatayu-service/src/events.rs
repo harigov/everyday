@@ -394,9 +394,10 @@ pub enum Kind {
     HealthSample,
     /// The vault's own settings: auto-lock, the assistant's configuration.
     Settings,
-    /// What the coach keeps: the person's priorities and pauses, the
-    /// picture, its contacts. Never with an id. See `crate::coach`.
-    Coach,
+    /// The assistant's book: the person's priorities and pauses, the
+    /// picture, each time it reached them. Never with an id. See
+    /// `crate::agent::proactive`.
+    AssistantBook,
     /// One of [`crate::supervisor::Supervisor`]'s long-lived keyed tasks --
     /// today nothing but the tests, since phase 0 registers no factories;
     /// later, one IMAP account's sync.
@@ -447,7 +448,7 @@ impl Kind {
             | Kind::Proposal
             | Kind::Memory
             | Kind::Skill
-            | Kind::Coach => Some(Scope::Agent),
+            | Kind::AssistantBook => Some(Scope::Agent),
             Kind::Recording | Kind::Transcript | Kind::Voiceprint => Some(Scope::Meetings),
             Kind::NewsSource | Kind::Story | Kind::Queue | Kind::Consumption => Some(Scope::News),
             Kind::BankLink
@@ -545,8 +546,8 @@ impl TryFrom<Kind> for RecordKind {
             Kind::HealthSample => Err(()),
             // Not a record: the vault's own settings.
             Kind::Settings => Err(()),
-            // Not a record either: the coach's book is one sealed row.
-            Kind::Coach => Err(()),
+            // Not a record either: the assistant's book is one sealed row.
+            Kind::AssistantBook => Err(()),
             // Not a record: a supervisor task's status.
             Kind::BackgroundTask => Err(()),
         }

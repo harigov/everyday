@@ -163,11 +163,12 @@ export const NEEDS = [
    */
   'karma',
   /**
-   * What the coach holds that the page draws: the month's, week's and day's
-   * priorities as they read today, as said, and the pauses (days habits are
-   * not expected). One read of the coach's view; nothing else of it is used.
+   * What the assistant holds of the day that the page draws: the month's,
+   * week's and day's priorities as they read today, as said, and the pauses
+   * (days habits are not expected). One read of its day; nothing else of it
+   * is used.
    */
-  'coach',
+  'assistantDay',
   /**
    * The daily briefs: the routines behind them and what they last wrote.
    * Not one of the reads `refresh`'s `Promise.all` fetches, for the reason
@@ -270,7 +271,7 @@ export const WIDGETS = {
     needs: ['karma'],
   },
   // The three things said to matter -- this month, this week, today --
-  // beside the brief that reads the day: the coach's own picture of what to
+  // beside the brief that reads the day: the assistant's own picture of what to
   // protect, which the person writes and may change here as readily as in chat.
   priorities: {
     label: 'Priorities',
@@ -280,7 +281,7 @@ export const WIDGETS = {
     icon: 'flag',
     size: 'medium',
     sizes: ['small', 'medium', 'large'],
-    needs: ['coach'],
+    needs: ['assistantDay'],
   },
   todayEvents: {
     label: "Today's events",
@@ -350,8 +351,8 @@ export const WIDGETS = {
     icon: 'tick',
     size: 'large',
     sizes: ['medium', 'large'],
-    // The coach's pauses, so a week off sick is not a run of misses.
-    needs: ['trackerDays', 'coach'],
+    // The assistant's pauses, so a week off sick is not a run of misses.
+    needs: ['trackerDays', 'assistantDay'],
   },
   planTomorrow: {
     label: 'Plan for tomorrow',
@@ -457,8 +458,8 @@ export const WIDGETS = {
     icon: 'refresh',
     size: 'medium',
     sizes: ['medium', 'large'],
-    // The coach's pauses, so a week off sick is not a run of misses.
-    needs: ['trackerDays', 'coach'],
+    // The assistant's pauses, so a week off sick is not a run of misses.
+    needs: ['trackerDays', 'assistantDay'],
   },
   habitHeatmap: {
     label: 'A habit, day by day',
@@ -904,7 +905,7 @@ export function addWidget(
  * cards that make the Overview a home page -- and in the order listed, which is the order
  * they land in at the top of the page: see `introduce`. "Today's brief"
  * came after them, with the briefs themselves, so it lands alone on top of
- * a page that has already seen the rest. "Priorities" came with the coach.
+ * a page that has already seen the rest. "Priorities" came with the assistant's day.
  */
 export const INTRODUCED: WidgetType[] = [
   'whatsGoingOn',
@@ -1125,8 +1126,8 @@ const STALE_AFTER: Readonly<Record<string, readonly Need[]>> = {
   file: [],
   album: [],
   backgroundTask: [],
-  // The coach's own writes (a priority said, a pause kept) move one card.
-  coach: ['coach'],
+  // The assistant's own writes (a priority said, a pause kept) move one card.
+  assistantBook: ['assistantDay'],
 }
 
 /**

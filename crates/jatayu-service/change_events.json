@@ -1917,11 +1917,35 @@
       ]
     },
     {
-      "command": "save_coach_settings",
+      "command": "set_priority",
       "events": [
         {
-          "idPresent": true,
+          "idPresent": false,
           "idsLen": 0,
+          "kind": "assistantBook",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_pauses",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "assistantBook",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_agent_settings",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 3,
           "kind": "routine",
           "op": "updated",
           "origin": "local"
@@ -1936,31 +1960,7 @@
       ]
     },
     {
-      "command": "set_priority",
-      "events": [
-        {
-          "idPresent": false,
-          "idsLen": 0,
-          "kind": "coach",
-          "op": "updated",
-          "origin": "local"
-        }
-      ]
-    },
-    {
-      "command": "save_pauses",
-      "events": [
-        {
-          "idPresent": false,
-          "idsLen": 0,
-          "kind": "coach",
-          "op": "updated",
-          "origin": "local"
-        }
-      ]
-    },
-    {
-      "command": "coach_think_now",
+      "command": "think_now",
       "events": [
         {
           "idPresent": false,

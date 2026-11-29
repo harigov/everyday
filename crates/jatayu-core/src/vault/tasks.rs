@@ -492,7 +492,7 @@ impl Vault {
 
 /// Count a deadline pushed later: when the saved copy has a due date and this
 /// one has a later one, the task has been put off once more. Counted here, in
-/// the one place every save passes, so no caller has to remember; the coach
+/// the one place every save passes, so no caller has to remember; the assistant
 /// reads the count to see that something is stuck. A task being finished or
 /// dropped is not being put off, and neither is one whose date moved earlier
 /// or was never set.

@@ -26,18 +26,9 @@ const BRIEF_IS_THE_APPLICATIONS: &str =
 /// Held while [`Vault::set_brief`] looks for a brief's routine and saves it.
 static SET_BRIEF: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// The same for the coach: made by switching the coach on in Settings.
-const COACH_IS_THE_APPLICATIONS: &str =
-    "the coach belongs to the application; switch it on or off in Settings \u{2192} Coach instead";
-
-/// Held while [`Vault::set_coach`] looks for the coach's routine and saves it.
-static SET_COACH: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// The refusal for making, unmaking or deleting `kind` by hand.
 fn owned_refusal(kind: &RoutineKind) -> Error {
-    if kind.is_coach() {
-        Error::Invalid(COACH_IS_THE_APPLICATIONS.into())
-    } else if kind.brief().is_some() {
+    if kind.brief().is_some() {
         Error::Invalid(BRIEF_IS_THE_APPLICATIONS.into())
     } else {
         Error::Invalid(DREAM_IS_THE_APPLICATIONS.into())
@@ -161,6 +152,9 @@ impl Vault {
                 .find(|r| r.kind.dream_scope() == Some(scope))
                 .cloned()
                 .unwrap_or_else(|| Routine::dream(scope));
+            // One made before every dream thought hard: brought up to date
+            // as it is switched, as `upgrade_dream_routines` does on unlock.
+            routine.bring_dream_up_to_date();
             routine.enabled = on;
             routine.touch();
             self.put_routine_unchecked(&routine)?;
@@ -189,24 +183,34 @@ impl Vault {
         Ok(routine)
     }
 
-    /// Switch the coach's deep pass on or off, thinking at `effort`, and hand
-    /// back its routine as saved. Made the first time through the one path
-    /// that may give a routine the `Coach` kind; after that only `enabled`
-    /// and the effort move.
-    pub fn set_coach(&self, on: bool, effort: crate::llm::ReasoningEffort) -> Result<Routine> {
-        self.writable()?;
-        let _held = SET_COACH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut routine = self.coach_routine()?.unwrap_or_else(|| Routine::coach(effort));
-        routine.enabled = on;
-        routine.effort = Some(effort);
-        routine.touch();
-        self.put_routine_unchecked(&routine)?;
-        Ok(routine)
+    /// The nightly dream, if dreaming has ever been switched on: the routine
+    /// that plans the day, and whose daytime runs think a change in it
+    /// through -- see [`crate::agent::proactive`].
+    pub fn nightly_dream(&self) -> Result<Option<Routine>> {
+        Ok(self.routines()?.into_iter().find(|r| r.kind.dream_scope() == Some(DreamScope::Day)))
     }
 
-    /// The coach's routine, if the coach has ever been switched on.
-    pub fn coach_routine(&self) -> Result<Option<Routine>> {
-        Ok(self.routines()?.into_iter().find(|r| r.kind.is_coach()))
+    /// Bring dreams made before every dream thought hard up to
+    /// [`Routine::dream`]'s defaults -- see [`Routine::bring_dream_up_to_date`]:
+    /// the large model, thinking at [`crate::routine::DREAM_EFFORT`], the
+    /// nightly one's room to plan, and the time after the owner's day turns
+    /// over for one still at the old time.
+    ///
+    /// Once per routine: a dream with an effort has been brought up to date,
+    /// and its model, steps and time are the person's from then on. Answers
+    /// with how many it changed; saves nothing when there is nothing to do.
+    pub fn upgrade_dream_routines(&self) -> Result<usize> {
+        self.writable()?;
+        let mut changed = 0;
+        for mut routine in self.routines()? {
+            if !routine.bring_dream_up_to_date() {
+                continue;
+            }
+            routine.touch();
+            self.put_routine_unchecked(&routine)?;
+            changed += 1;
+        }
+        Ok(changed)
     }
 
     /// The routine behind one brief, if it has ever been switched on.

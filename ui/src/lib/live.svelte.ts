@@ -43,7 +43,7 @@ import { library } from './library.svelte'
 import { mail } from './mail.svelte'
 import { assistant } from './assistant.svelte'
 import { briefs } from './brief.svelte'
-import { coach } from './coach.svelte'
+import { assistantDay } from './assistant-day.svelte'
 import { meetings } from './meetings.svelte'
 import { money } from './money.svelte'
 import { applierFor, registerApply, type ChangeWithIds } from './live-apply'
@@ -320,16 +320,17 @@ registerApply(
   'briefs',
 )
 
-// The coach wakes on its own and writes what it did as a run, so Settings →
-// Coach reads again whenever the coach or a routine moves -- once something
-// has read it. Its own owner, so it never answers for the assistant's lists.
+// The assistant wakes on its own and writes what it did as a run and a contact,
+// so its day (About you, What it remembers, What it did) reads again whenever
+// its book or a routine moves -- once something has read it. Its own owner, so
+// it never answers for the assistant's lists.
 registerApply(
   'assistant',
   () => {
-    if (coach.loaded) void coach.refresh()
+    if (assistantDay.loaded) void assistantDay.refresh()
     return true
   },
-  'coach',
+  'assistantDay',
 )
 
 /**
@@ -449,7 +450,7 @@ export const RELOADS: Record<ChangeKind, ReloadTarget | null> = {
   // the assistant reads them fresh on every turn.
   skill: null,
   settings: 'status',
-  coach: 'assistant',
+  assistantBook: 'assistant',
   // A mailbox provider signed in to. Settings → Accounts registered an
   // `apply` for this target (see `accounts.svelte.ts`), so most changes are
   // patched in place; a batch wider than one record falls back to this.
@@ -662,7 +663,7 @@ class Live {
     const target = RELOADS[kind]
     if (target == null) return
     if (target === 'assistant' && briefs.loaded) void briefs.refresh()
-    if (target === 'assistant' && coach.loaded) void coach.refresh()
+    if (target === 'assistant' && assistantDay.loaded) void assistantDay.refresh()
     for (const held of HELD) {
       if (held.targets.includes(target) && !onScreen(held.section)) held.markStale()
     }

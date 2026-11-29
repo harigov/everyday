@@ -393,7 +393,7 @@ impl Vault {
                 }
                 let book = self.karma_book()?;
                 let since = book.as_ref().map_or(from, |b| b.since);
-                let pauses = self.coach_book()?;
+                let pauses = self.assistant_book()?;
                 for tracker in &scoring {
                     let days = by_tracker.get(&tracker.id).map(Vec::as_slice).unwrap_or_default();
                     for day in days {

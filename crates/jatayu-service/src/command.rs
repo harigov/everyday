@@ -359,7 +359,7 @@ fn assert_declared_matches_touched(
     // Not a record at all -- the vault's own settings, or a supervisor
     // task's status -- so there is nothing in `touched` that could ever
     // name one. See `Kind`'s own `TryFrom<Kind> for RecordKind`.
-    if matches!(kind, Kind::Settings | Kind::BackgroundTask | Kind::Coach) {
+    if matches!(kind, Kind::Settings | Kind::BackgroundTask | Kind::AssistantBook) {
         return;
     }
     if KNOWN_MISMATCHES.contains(&name) {

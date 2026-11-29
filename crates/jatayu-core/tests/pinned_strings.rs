@@ -555,11 +555,11 @@ fn karma_book_aad_label_is_pinned() {
     assert_eq!(jatayu_core::karma::book_aad(), b"karmayoga.karma-book.v1");
 }
 
-// ---- coach (crate::coach) ---------------------------------------------------
+// ---- the assistant's book (crate::agent::proactive) -------------------------
 
 #[test]
-fn coach_book_aad_label_is_pinned() {
-    assert_eq!(jatayu_core::coach::book_aad(), b"jatayu.coach-book.v1");
+fn assistant_book_aad_label_is_pinned() {
+    assert_eq!(jatayu_core::agent::proactive::book_aad(), b"jatayu.assistant-book.v1");
 }
 
 // ---- backups (crate::backup) ------------------------------------------------

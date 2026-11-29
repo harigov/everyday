@@ -235,7 +235,7 @@ const REFUSED_WHILE_DRAFTING: &[&str] = &[
     // `Drafting::direct` -- see the scheduler -- and a drafting caller that
     // has not is refused like any other write with no builder.
     "write_own_journal",
-    // What the coach keeps is its own, and the deep pass writes it for real by
+    // What the assistant keeps is its own, and the deep pass writes it for real by
     // naming these in `Drafting::direct`, which bypasses drafting. Priorities
     // and pauses are only ever the person's own words, so a drafting caller
     // is refused them; so is writing steps onto a task, which is a change to
@@ -606,7 +606,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
         source: Some(ProposalSource::Run { run_id }),
         direct: Vec::new(),
         max_proposals: Some(2),
-        coach: false,
+        pass: None,
     };
     let drafting_ctx = ctx_drafting(&v, drafting);
 
@@ -637,7 +637,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
             }),
             direct: Vec::new(),
             max_proposals: Some(1),
-            coach: false,
+            pass: None,
         },
     );
     tools::dispatch(&unbounded, "remember", &json!({ "fact": "Not a run" }))

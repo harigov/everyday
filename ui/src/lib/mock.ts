@@ -251,6 +251,7 @@ import {
   standingFor,
   taskPoints,
 } from './karma'
+import { bindAssistantOn } from './mock-assistant-day'
 import { MOCK_SECTIONS, mockBrief, mockBriefRoutine, mockBriefRun } from './mock-brief'
 import { isMockDocumentsCommand, mockDocumentFields, mockDocumentsInvoke } from './mock-documents'
 import { mockDomainFor } from './mock-registry'
@@ -4191,7 +4192,17 @@ let agentSettings: AgentSettings = {
   quietHours: { enabled: false, start: '22:00', end: '07:00' },
   desktop: true,
   companion: {},
+  // Reaching out is off until said, as in the service: practice only.
+  reachOut: false,
+  calls: false,
+  push: 'steady',
+  maxContacts: 8,
+  maxDeep: 3,
+  maxChecks: 48,
 }
+
+// The assistant's day is proactive while it is enabled and dreaming.
+bindAssistantOn(() => agentSettings.enabled && agentSettings.dreaming === true)
 
 /**
  * The models, and which endpoints have a key. Keys by endpoint, as the core
@@ -4886,9 +4897,9 @@ function dreamRoutines(): Routine[] {
     updatedAt: iso(0),
   })
   return [
-    make('day', 'Nightly dream', '03:00', [], 20 * 60),
-    make('week', 'Weekly dream', '03:30', ['sun'], 44 * 60),
-    make('month', 'Monthly dream', '04:00', [], 6 * 24 * 60, 1),
+    make('day', 'Nightly dream', '04:15', [], 20 * 60),
+    make('week', 'Weekly dream', '04:45', ['sun'], 44 * 60),
+    make('month', 'Monthly dream', '05:15', [], 6 * 24 * 60, 1),
   ]
 }
 
@@ -7912,9 +7923,6 @@ export const mockInvoke = async <T>(
       if (agentSettings.pronunciations?.length)
         next.pronunciations = agentSettings.pronunciations.map((p) => ({ ...p }))
       else delete next.pronunciations
-      // And the coach's settings `save_coach_settings`'s.
-      if (agentSettings.coach) next.coach = { ...agentSettings.coach }
-      else delete next.coach
       agentSettings = next
       // The real one makes the three dream routines the first time dreaming
       // is turned on, and switches them with it after that.

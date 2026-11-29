@@ -117,8 +117,8 @@ macro_rules! tool {
 }
 
 mod calendar;
-mod coach;
 mod conversations;
+mod proactive;
 // `pub(crate)` for one reader outside the catalogue: `agent::onscreen`, which
 // describes the document open in the reader under the same gate these tools
 // answer to.
@@ -701,7 +701,7 @@ pub const NOT_OVER_MCP: &[&str] = &[
     "delete_skill",
     // Its own notes to itself, which the next run reads as instructions.
     "write_own_journal",
-    // What the coach keeps and decides on its own: the note it reads back at
+    // What the assistant keeps and decides on its own: the note it reads back at
     // every pass, the priorities and pauses that steer it, when it looks in
     // next, and what it has said to the person and why.
     "write_picture",
@@ -905,9 +905,12 @@ pub struct Drafting {
     /// How many proposals this source may make in total. `None` is no cap
     /// beyond the vault's own on pending proposals.
     pub max_proposals: Option<usize>,
-    /// A coach pass -- see [`crate::coach`]: the service offers it the
-    /// coach's own tools (the situation, reaching the owner) and the web.
-    pub coach: bool,
+    /// Which run of the nightly dream this is, when it is one that plans the
+    /// person's day -- see [`crate::agent::proactive`]. The service offers
+    /// either the web, to prepare work with; a daytime one also senses the
+    /// moment and may reach the person. `None` for every other drafting run,
+    /// the weekly and monthly dreams among them.
+    pub pass: Option<crate::agent::proactive::Pass>,
 }
 
 /// The name of the optional argument every writing tool accepts while
@@ -1571,7 +1574,7 @@ fn all() -> &'static [Tool] {
             files::TOOLS,
             documents::TOOLS,
             health::TOOLS,
-            coach::TOOLS,
+            proactive::TOOLS,
         ]
         .concat()
     })

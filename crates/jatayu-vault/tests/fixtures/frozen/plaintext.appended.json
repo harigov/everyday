@@ -141,6 +141,7 @@
     "record": {
       "settings": {
         "browser": false,
+        "calls": false,
         "companion": {},
         "confirmDestructive": true,
         "confirmWeb": true,
@@ -148,16 +149,21 @@
         "dreaming": false,
         "enabled": true,
         "instructions": "Be a fixture.",
+        "maxChecks": 48,
+        "maxContacts": 8,
+        "maxDeep": 3,
         "maxSteps": 24,
         "name": "Fixture Assistant f4240",
         "parkUnattended": false,
         "proposals": {},
+        "push": "steady",
         "quickAsks": {},
         "quietHours": {
           "enabled": false,
           "end": "07:00",
           "start": "22:00"
         },
+        "reachOut": false,
         "remember": true,
         "reminders": {
           "assistants": "chat",

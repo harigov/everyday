@@ -27,6 +27,7 @@ import type {
   AreaId,
   AreaInfo,
   AreaSuggestion,
+  AssistantDay,
   Attachment,
   AttachmentPreview,
   AwaitedSignIn,
@@ -54,8 +55,6 @@ import type {
   ChatLink,
   ChatLinkId,
   ChatLinkView,
-  CoachSettings,
-  CoachView,
   CollectorConfig,
   Condition,
   ConditionId,
@@ -451,6 +450,7 @@ export interface Commands {
   applyMoneyRules: { args: { ruleId?: MoneyRuleId | null }; result: number }
   archive: { args: { threads: ThreadId[] }; result: Op[] }
   askRecording: { args: { id: RecordingId; question: string }; result: RecordingAnswer }
+  assistantDay: { args: Record<string, never>; result: AssistantDay }
   attachOauthSignIn: {
     args: { id: AccountId; signInId: string; clientSecret?: string; scopes?: string[] }
     result: void
@@ -516,8 +516,6 @@ export interface Commands {
   clearHealthKeys: { args: Record<string, never>; result: void }
   clearModelKey: { args: { tier: ModelSlot }; result: ModelSettingsView }
   clearPlaidCredentials: { args: Record<string, never>; result: void }
-  coachThinkNow: { args: Record<string, never>; result: void }
-  coachView: { args: Record<string, never>; result: CoachView }
   collectGarbage: { args: Record<string, never>; result: number }
   conditionReport: { args: { id: ConditionId; date: string; tz: string }; result: ConditionReport }
   conditionTemplates: { args: Record<string, never>; result: TemplateInfo[] }
@@ -1057,7 +1055,6 @@ export interface Commands {
   }
   saveCalendar: { args: { calendar: Calendar }; result: void }
   saveChatLink: { args: { link: ChatLink; password?: string | null }; result: ChatLinkView }
-  saveCoachSettings: { args: { settings: CoachSettings }; result: CoachSettings }
   saveCondition: { args: { condition: Condition }; result: Condition }
   saveDraft: { args: { draft: Draft }; result: void }
   saveEntry: { args: { entry: Entry; expect?: string | null }; result: void }
@@ -1243,6 +1240,7 @@ export interface Commands {
   taskStats: { args: Record<string, never>; result: TaskStats }
   taskTags: { args: Record<string, never>; result: TagCount[] }
   testTranscriber: { args: Record<string, never>; result: void }
+  thinkNow: { args: Record<string, never>; result: void }
   threadsListed: {
     args: { mailboxes: MailboxId[]; filter?: ThreadFilter; threads: ThreadId[] }
     result: ThreadId[]
@@ -1316,6 +1314,7 @@ export const COMMAND_NAMES = {
   applyMoneyRules: 'apply_money_rules',
   archive: 'archive',
   askRecording: 'ask_recording',
+  assistantDay: 'assistant_day',
   attachOauthSignIn: 'attach_oauth_sign_in',
   awaitConnectionSignIn: 'await_connection_sign_in',
   awaitOauthSignIn: 'await_oauth_sign_in',
@@ -1356,8 +1355,6 @@ export const COMMAND_NAMES = {
   clearHealthKeys: 'clear_health_keys',
   clearModelKey: 'clear_model_key',
   clearPlaidCredentials: 'clear_plaid_credentials',
-  coachThinkNow: 'coach_think_now',
-  coachView: 'coach_view',
   collectGarbage: 'collect_garbage',
   conditionReport: 'condition_report',
   conditionTemplates: 'condition_templates',
@@ -1724,7 +1721,6 @@ export const COMMAND_NAMES = {
   saveBlockSeries: 'save_block_series',
   saveCalendar: 'save_calendar',
   saveChatLink: 'save_chat_link',
-  saveCoachSettings: 'save_coach_settings',
   saveCondition: 'save_condition',
   saveDraft: 'save_draft',
   saveEntry: 'save_entry',
@@ -1848,6 +1844,7 @@ export const COMMAND_NAMES = {
   taskStats: 'task_stats',
   taskTags: 'task_tags',
   testTranscriber: 'test_transcriber',
+  thinkNow: 'think_now',
   threadsListed: 'threads_listed',
   timeByPurpose: 'time_by_purpose',
   topPodcasts: 'top_podcasts',
@@ -1925,6 +1922,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'apply_money_rules',
   'archive',
   'ask_recording',
+  'assistant_day',
   'attach_oauth_sign_in',
   'await_connection_sign_in',
   'await_oauth_sign_in',
@@ -1965,8 +1963,6 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
-  'coach_think_now',
-  'coach_view',
   'collect_garbage',
   'condition_report',
   'condition_templates',
@@ -2333,7 +2329,6 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'save_block_series',
   'save_calendar',
   'save_chat_link',
-  'save_coach_settings',
   'save_condition',
   'save_draft',
   'save_entry',
@@ -2456,6 +2451,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'task_stats',
   'task_tags',
   'test_transcriber',
+  'think_now',
   'threads_listed',
   'time_by_purpose',
   'top_podcasts',
@@ -2552,7 +2548,6 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
-  'coach_think_now',
   'collect_garbage',
   'confirm_tool_call',
   'create_event',
@@ -2711,7 +2706,6 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'save_block_series',
   'save_calendar',
   'save_chat_link',
-  'save_coach_settings',
   'save_condition',
   'save_draft',
   'save_entry',
@@ -2810,6 +2804,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'sync_bank_links',
   'sync_calendar',
   'sync_due_calendars',
+  'think_now',
   'touch',
   'transcribe_episode',
   'transcribe_file',
@@ -2871,7 +2866,6 @@ export const CHANGE_KINDS = {
   clear_health_keys: 'settings',
   clear_model_key: 'settings',
   clear_plaid_credentials: 'settings',
-  coach_think_now: 'routineRun',
   create_event: 'event',
   create_folder: 'file',
   create_item_from_file: 'item',
@@ -3010,7 +3004,6 @@ export const CHANGE_KINDS = {
   save_block_series: 'block',
   save_calendar: 'calendar',
   save_chat_link: 'settings',
-  save_coach_settings: 'settings',
   save_condition: 'condition',
   save_draft: 'draft',
   save_entry: 'entry',
@@ -3044,7 +3037,7 @@ export const CHANGE_KINDS = {
   save_news_source: 'newsSource',
   save_note: 'note',
   save_note_force: 'note',
-  save_pauses: 'coach',
+  save_pauses: 'assistantBook',
   save_plaid_credentials: 'settings',
   save_profile: 'settings',
   save_project: 'project',
@@ -3080,7 +3073,7 @@ export const CHANGE_KINDS = {
   set_item_status: 'item',
   set_memory_origin: 'memory',
   set_model_key: 'settings',
-  set_priority: 'coach',
+  set_priority: 'assistantBook',
   set_pronunciation: 'settings',
   set_quick_ask: 'settings',
   set_sender_category: 'thread',
@@ -3100,6 +3093,7 @@ export const CHANGE_KINDS = {
   sync_bank_links: 'txn',
   sync_calendar: 'event',
   sync_due_calendars: 'event',
+  think_now: 'routineRun',
   trash: 'thread',
   trash_files: 'file',
   trash_folder: 'file',

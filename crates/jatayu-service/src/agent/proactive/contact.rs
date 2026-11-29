@@ -1,9 +1,9 @@
-//! Reaching the owner where the coach chose, and hearing what came of it.
+//! Reaching the owner where the assistant chose, and hearing what came of it.
 
 use std::sync::Arc;
 
-use jatayu_core::coach::{
-    Channel, CoachBook, CoachSettings, CoachThread, Contact, ContactOutcome, ContactRequest, Floor,
+use jatayu_core::agent::proactive::{
+    AssistantBook, Channel, Contact, ContactOutcome, ContactRequest, DayThread, Floor,
     PHONE_REPLY_HOURS, Place, Situation,
 };
 use jatayu_core::{Conversation, ConversationId, Message, Vault};
@@ -15,7 +15,7 @@ use crate::chat::{CallDelivered, FromRun};
 use crate::events::{Change, Kind, Op};
 use crate::service::{Service, blocking};
 
-/// Who the coach is called when the owner has not named the assistant.
+/// Who the assistant is called when the owner has not named the assistant.
 const DEFAULT_NAME: &str = "Jatayu";
 /// A card on the panel nobody answered for this long is lost: a restart took
 /// the question that was waiting for it.
@@ -33,11 +33,10 @@ const DESK_RECENT_SECONDS: i64 = 10 * 60;
 ///
 /// The code keeps only promises and hard limits; everything else was the
 /// model's choice:
-/// - not reaching out yet ([`jatayu_core::coach::CoachSettings::reach_out`]
-///   off): kept as held, nothing sent;
+/// - not reaching out yet ([`jatayu_core::AgentSettings::reach_out`] off): kept as held, nothing sent;
 /// - over the day's limit of contacts (the two daily conversations are not
 ///   counted): refused;
-/// - a call outside what [`jatayu_core::coach::Situation::calls_allowed_now`]
+/// - a call outside what [`jatayu_core::agent::proactive::Situation::calls_allowed_now`]
 ///   allows becomes a message to the phone; voice with no session open, or
 ///   the desktop with nobody at it or no panel to ask on, likewise falls back
 ///   to the phone; no channel named picks by the situation.
@@ -63,7 +62,7 @@ pub async fn reach(
     };
     let Prepared { contact, thread, name, send } = prepared;
     // The hours the thread and the book were written, said once.
-    service.events().changed(Change::new(Kind::Coach, Op::Updated));
+    service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
     let Some(thread) = thread.filter(|_| send) else {
         return Ok(contact);
     };
@@ -97,7 +96,7 @@ pub async fn reach(
         let (id, now) = (contact.id.clone(), service.now());
         let (v, a) = (vault.clone(), answer.clone());
         let settled = blocking(move || {
-            let (_, _) = v.update_coach_book(|book| Ok(book.settle(&id, outcome, a, now)))?;
+            let (_, _) = v.update_assistant_book(|book| Ok(book.settle(&id, outcome, a, now)))?;
             Ok(())
         })
         .await;
@@ -107,7 +106,7 @@ pub async fn reach(
         contact.outcome = outcome;
         contact.answer = answer;
         contact.settled_at = Some(now);
-        service.events().changed(Change::new(Kind::Coach, Op::Updated));
+        service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
     }
     Ok(contact)
 }
@@ -135,11 +134,11 @@ fn prepare(
     let settings = vault.agent_settings().map_err(|e| e.to_string())?;
     let tz = settings.zone();
     let now = service.now();
-    let today = jatayu_core::coach::owner_day(now, &tz);
-    let book = vault.coach_book().map_err(|e| e.to_string())?;
+    let today = jatayu_core::agent::proactive::owner_day(now, &tz);
+    let book = vault.assistant_book().map_err(|e| e.to_string())?;
     let situation = super::situation::situation(service, vault, &book);
-    let channel = resolve_channel(request.channel, &situation, &settings.coach, has_desk);
-    let held = !settings.coach.reach_out;
+    let channel = resolve_channel(request.channel, &situation, has_desk);
+    let held = !settings.reach_out;
     // One of the day's two conversations is free of the daily limit -- once
     // each. A second "start of the day" is an ordinary contact.
     let floor_free = request.floor.is_some_and(|f| match f {
@@ -157,7 +156,7 @@ fn prepare(
         return Err(format!(
             "that is already {} contacts today, the most the settings allow besides the two daily \
              conversations; keep this for tomorrow or fold it into the next one",
-            settings.coach.max_contacts
+            settings.max_contacts
         ));
     }
     let name = assistant_name(&settings.name);
@@ -180,9 +179,9 @@ fn prepare(
     let charged = will_send && !floor_free;
     let title = format!("{name} \u{b7} {}", today.strftime("%a %-d %b"));
     let (_, thread) = vault
-        .update_coach_book(|book| {
-            // Only a contact that is sent makes the day's thread: a coach
-            // that is practising (or chose silence) leaves no empty
+        .update_assistant_book(|book| {
+            // Only a contact that is sent makes the day's thread: an
+            // assistant that is practising (or chose silence) leaves no empty
             // conversation behind it every day.
             let thread = if will_send {
                 let thread = ensure_thread(vault, book, today, &title)?;
@@ -212,22 +211,25 @@ fn prepare(
 /// to go: twenty minutes.
 const AWAKE_WITHIN_MINUTES: i64 = 20;
 
-/// Whether it is the owner's night -- the hours the coach may never call in,
-/// or the assistant's quiet hours, whichever are on -- and nothing has been
-/// seen of them for [`AWAKE_WITHIN_MINUTES`]. A hard limit, not a judgement:
+/// Whether it is the owner's night -- [`jatayu_core::AgentSettings::night`]:
+/// their quiet hours, or 22:00 to 07:00 while those are off -- and nothing has
+/// been seen of them for [`AWAKE_WITHIN_MINUTES`]. A hard limit, not a judgement:
 /// a model that misjudged three in the morning must not buzz a phone on a
 /// nightstand. Somebody still at their desk at eleven is awake, and is asked.
 pub(crate) fn asleep(
     settings: &jatayu_core::AgentSettings,
-    book: &CoachBook,
+    book: &AssistantBook,
     situation: &Situation,
     local: &jiff::Zoned,
     now: jiff::Timestamp,
 ) -> bool {
-    let night = settings.coach.no_calls_now(local) || settings.quiet_hours.contains(local);
-    if !night {
-        return false;
-    }
+    settings.night().contains(local) && !awake(book, situation, now)
+}
+
+/// Whether the owner is plainly up: at the desk now, in a voice session, or
+/// seen anywhere in the last [`AWAKE_WITHIN_MINUTES`]. What [`asleep`] and
+/// the loop's own night rule (`detect`) both go by, so they never disagree.
+pub(crate) fn awake(book: &AssistantBook, situation: &Situation, now: jiff::Timestamp) -> bool {
     let seen = [
         book.last_seen.desk,
         book.last_seen.app,
@@ -239,17 +241,16 @@ pub(crate) fn asleep(
     .into_iter()
     .flatten()
     .max();
-    let awake = situation.desk.active_now
+    situation.desk.active_now
         || situation.voice_open
-        || seen.is_some_and(|at| now.duration_since(at).as_mins() < AWAKE_WITHIN_MINUTES);
-    !awake
+        || seen.is_some_and(|at| now.duration_since(at).as_mins() < AWAKE_WITHIN_MINUTES)
 }
 
 /// Today's thread: the one in the book if it is today's and still there,
 /// else a new conversation titled for the day, kept in the book.
 fn ensure_thread(
     vault: &Vault,
-    book: &mut CoachBook,
+    book: &mut AssistantBook,
     today: jiff::civil::Date,
     title: &str,
 ) -> jatayu_core::Result<ConversationId> {
@@ -262,7 +263,7 @@ fn ensure_thread(
     let mut conversation = Conversation::new();
     conversation.title = title.to_string();
     vault.save_conversation(&conversation)?;
-    book.thread = Some(CoachThread { date: today, conversation: conversation.id });
+    book.thread = Some(DayThread { date: today, conversation: conversation.id });
     Ok(conversation.id)
 }
 
@@ -315,10 +316,8 @@ fn announce(service: &Arc<Service>, thread: ConversationId) {
 pub fn resolve_channel(
     requested: Option<Channel>,
     situation: &Situation,
-    settings: &CoachSettings,
     has_desk_asker: bool,
 ) -> Channel {
-    let _ = settings;
     let now = situation.at;
     let at_desk = has_desk_asker
         && situation.desk.last_active.is_some_and(|t| {
@@ -398,7 +397,7 @@ async fn send_to_phone(
     match Service::post_to_chat(outlet, from, chat_text(contact)).await {
         Ok(()) => (ContactOutcome::Sent, None),
         Err(why) => {
-            tracing::warn!(%why, "the coach could not write to the owner's chat");
+            tracing::warn!(%why, "the assistant could not write to the owner's chat");
             (ContactOutcome::Failed, None)
         }
     }
@@ -418,11 +417,11 @@ async fn ring(
     match Service::call_through_chat(outlet, from, chat_text(contact), spoken).await {
         Ok(CallDelivered::PickedUp) => (ContactOutcome::Answered, Some("picked up".into())),
         Ok(CallDelivered::Messaged { why }) => {
-            tracing::info!(%why, "the coach wrote instead of calling");
+            tracing::info!(%why, "the assistant wrote instead of calling");
             (ContactOutcome::Sent, None)
         }
         Err(why) => {
-            tracing::warn!(%why, "the coach could not call or write");
+            tracing::warn!(%why, "the assistant could not call or write");
             (ContactOutcome::Failed, None)
         }
     }
@@ -472,7 +471,13 @@ async fn desk_conversation(
         };
         settle(&service, &vault, &card.id, ContactOutcome::Answered, Some(cut(&answer))).await;
         service.saw_owner(Place::Desk);
-        service.coach.last.lock().unwrap_or_else(|e| e.into_inner()).answered.push(card.id.clone());
+        service
+            .proactive
+            .last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .answered
+            .push(card.id.clone());
         if round + 1 == DESK_ROUNDS {
             // The last turn still runs; its reply stays in the thread.
             let _ = answer_turn(&service, &vault, thread, answer, &name).await;
@@ -501,7 +506,7 @@ async fn desk_conversation(
         let recorded = {
             let (vault, follow) = (vault.clone(), follow.clone());
             blocking(move || {
-                vault.update_coach_book(|book| {
+                vault.update_assistant_book(|book| {
                     book.record_contact(follow);
                     Ok(())
                 })?;
@@ -512,7 +517,7 @@ async fn desk_conversation(
         if recorded.is_err() {
             return;
         }
-        service.events().changed(Change::new(Kind::Coach, Op::Updated));
+        service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
         card = follow;
     }
 }
@@ -529,7 +534,7 @@ async fn move_to_phone(
     let (outcome, _) = send_to_phone(service, card, thread, name).await;
     let (vault, id, now) = (vault.clone(), card.id.clone(), service.now());
     let _ = blocking(move || {
-        vault.update_coach_book(|book| {
+        vault.update_assistant_book(|book| {
             if let Some(c) = book.contacts.iter_mut().find(|c| c.id == id) {
                 c.channel = Channel::Phone;
                 if outcome == ContactOutcome::Failed {
@@ -542,7 +547,7 @@ async fn move_to_phone(
         Ok(())
     })
     .await;
-    service.events().changed(Change::new(Kind::Coach, Op::Updated));
+    service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
 }
 
 async fn settle(
@@ -554,14 +559,14 @@ async fn settle(
 ) {
     let (vault, id, now) = (vault.clone(), id.to_string(), service.now());
     let done = blocking(move || {
-        vault.update_coach_book(|book| Ok(book.settle(&id, outcome, answer, now)))?;
+        vault.update_assistant_book(|book| Ok(book.settle(&id, outcome, answer, now)))?;
         Ok(())
     })
     .await;
     if let Err(e) = done {
         tracing::warn!(error = %e.message, "could not settle a contact");
     }
-    service.events().changed(Change::new(Kind::Coach, Op::Updated));
+    service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
 }
 
 /// Run an attended assistant turn in the thread with the owner's answer as
@@ -620,7 +625,7 @@ async fn answer_turn(
             (!text.is_empty()).then_some(text)
         }
         Err(e) => {
-            tracing::warn!(error = %e.message, "the coach's turn on an answer failed");
+            tracing::warn!(error = %e.message, "the assistant's turn on an answer failed");
             None
         }
     }
@@ -695,13 +700,13 @@ pub fn settle_decision(
 /// Settle contacts whose answer came back in the thread (a chat reply) or
 /// whose time ran out. Called on every tick.
 pub fn settle_replies(service: &Arc<Service>, vault: &Vault) {
-    let Ok(book) = vault.coach_book() else { return };
+    let Ok(book) = vault.assistant_book() else { return };
     if !book.contacts.iter().any(|c| c.outcome == ContactOutcome::Sent) {
         return;
     }
     let now = service.now();
     let tz = vault.agent_settings().map(|s| s.zone()).unwrap_or(TimeZone::UTC);
-    let today = jatayu_core::coach::owner_day(now, &tz);
+    let today = jatayu_core::agent::proactive::owner_day(now, &tz);
     let day: Vec<Contact> = book.contacts_on(today, &tz).into_iter().cloned().collect();
     let lines = thread_lines(vault, &book, today);
     // A reply can only answer a contact of the thread's own day.
@@ -712,7 +717,7 @@ pub fn settle_replies(service: &Arc<Service>, vault: &Vault) {
     if decided.is_empty() {
         return;
     }
-    let settled = vault.update_coach_book(|book| {
+    let settled = vault.update_assistant_book(|book| {
         for (id, outcome, answer) in &decided {
             book.settle(id, *outcome, answer.clone(), now);
         }
@@ -720,16 +725,19 @@ pub fn settle_replies(service: &Arc<Service>, vault: &Vault) {
     });
     match settled {
         Ok(_) => {
-            tracing::debug!(settled = decided.len(), "the coach heard what came of its contacts");
-            service.events().changed(Change::new(Kind::Coach, Op::Updated));
+            tracing::debug!(
+                settled = decided.len(),
+                "the assistant heard what came of its contacts"
+            );
+            service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
         }
-        Err(e) => tracing::warn!(error = %e, "could not settle the coach's contacts"),
+        Err(e) => tracing::warn!(error = %e, "could not settle the assistant's contacts"),
     }
 }
 
 /// Today's thread as settling reads it: the owner's messages and the
 /// assistant's, with their times. Empty when there is no thread today.
-fn thread_lines(vault: &Vault, book: &CoachBook, today: jiff::civil::Date) -> Vec<ThreadLine> {
+fn thread_lines(vault: &Vault, book: &AssistantBook, today: jiff::civil::Date) -> Vec<ThreadLine> {
     let Some(thread) = book.thread.as_ref().filter(|t| t.date == today) else {
         return Vec::new();
     };
@@ -745,7 +753,7 @@ fn thread_lines(vault: &Vault, book: &CoachBook, today: jiff::civil::Date) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jatayu_core::coach::DeskSeen;
+    use jatayu_core::agent::proactive::DeskSeen;
 
     fn at(s: i64) -> Timestamp {
         Timestamp::from_second(s).unwrap()
@@ -761,78 +769,68 @@ mod tests {
         s
     }
 
-    fn settings() -> CoachSettings {
-        CoachSettings::default()
-    }
-
     #[test]
     fn a_call_is_a_call_only_when_calls_are_allowed() {
         let mut s = situation();
         s.chat_ready = true;
-        assert_eq!(resolve_channel(Some(Channel::Call), &s, &settings(), false), Channel::Phone);
+        assert_eq!(resolve_channel(Some(Channel::Call), &s, false), Channel::Phone);
         s.calls_allowed_now = true;
-        assert_eq!(resolve_channel(Some(Channel::Call), &s, &settings(), false), Channel::Call);
+        assert_eq!(resolve_channel(Some(Channel::Call), &s, false), Channel::Call);
         s.chat_ready = false;
         s.calls_allowed_now = false;
-        assert_eq!(resolve_channel(Some(Channel::Call), &s, &settings(), false), Channel::Silent);
+        assert_eq!(resolve_channel(Some(Channel::Call), &s, false), Channel::Silent);
         // With nobody on the phone but somebody at the desk: the desk.
         let s = at_desk(s);
-        assert_eq!(resolve_channel(Some(Channel::Call), &s, &settings(), true), Channel::Desktop);
+        assert_eq!(resolve_channel(Some(Channel::Call), &s, true), Channel::Desktop);
     }
 
     #[test]
     fn voice_needs_a_session() {
         let mut s = at_desk(situation());
         s.chat_ready = true;
-        assert_eq!(resolve_channel(Some(Channel::Voice), &s, &settings(), true), Channel::Desktop);
+        assert_eq!(resolve_channel(Some(Channel::Voice), &s, true), Channel::Desktop);
         s.voice_open = true;
-        assert_eq!(resolve_channel(Some(Channel::Voice), &s, &settings(), true), Channel::Voice);
+        assert_eq!(resolve_channel(Some(Channel::Voice), &s, true), Channel::Voice);
     }
 
     #[test]
     fn the_desktop_needs_somebody_at_it_and_a_panel() {
         let mut s = at_desk(situation());
         s.chat_ready = true;
-        assert_eq!(
-            resolve_channel(Some(Channel::Desktop), &s, &settings(), true),
-            Channel::Desktop
-        );
+        assert_eq!(resolve_channel(Some(Channel::Desktop), &s, true), Channel::Desktop);
         // No panel to ask on.
-        assert_eq!(resolve_channel(Some(Channel::Desktop), &s, &settings(), false), Channel::Phone);
+        assert_eq!(resolve_channel(Some(Channel::Desktop), &s, false), Channel::Phone);
         // Gone from the desk for an hour.
         s.desk.last_active = Some(at(96_000));
-        assert_eq!(resolve_channel(Some(Channel::Desktop), &s, &settings(), true), Channel::Phone);
+        assert_eq!(resolve_channel(Some(Channel::Desktop), &s, true), Channel::Phone);
         // And no chat either: nothing is sent.
         s.chat_ready = false;
-        assert_eq!(resolve_channel(Some(Channel::Desktop), &s, &settings(), true), Channel::Silent);
+        assert_eq!(resolve_channel(Some(Channel::Desktop), &s, true), Channel::Silent);
         // A locked screen is nobody at it.
         let mut locked = at_desk(situation());
         locked.desk.locked = true;
-        assert_eq!(
-            resolve_channel(Some(Channel::Desktop), &locked, &settings(), true),
-            Channel::Silent
-        );
+        assert_eq!(resolve_channel(Some(Channel::Desktop), &locked, true), Channel::Silent);
     }
 
     #[test]
     fn the_phone_needs_a_chat_and_silent_stays_silent() {
         let mut s = situation();
-        assert_eq!(resolve_channel(Some(Channel::Phone), &s, &settings(), false), Channel::Silent);
+        assert_eq!(resolve_channel(Some(Channel::Phone), &s, false), Channel::Silent);
         s.chat_ready = true;
-        assert_eq!(resolve_channel(Some(Channel::Phone), &s, &settings(), false), Channel::Phone);
-        assert_eq!(resolve_channel(Some(Channel::Silent), &s, &settings(), false), Channel::Silent);
+        assert_eq!(resolve_channel(Some(Channel::Phone), &s, false), Channel::Phone);
+        assert_eq!(resolve_channel(Some(Channel::Silent), &s, false), Channel::Silent);
     }
 
     #[test]
     fn no_channel_picks_by_the_situation() {
         let mut s = situation();
-        assert_eq!(resolve_channel(None, &s, &settings(), true), Channel::Silent);
+        assert_eq!(resolve_channel(None, &s, true), Channel::Silent);
         s.chat_ready = true;
-        assert_eq!(resolve_channel(None, &s, &settings(), true), Channel::Phone);
+        assert_eq!(resolve_channel(None, &s, true), Channel::Phone);
         let mut s2 = at_desk(s.clone());
-        assert_eq!(resolve_channel(None, &s2, &settings(), true), Channel::Desktop);
+        assert_eq!(resolve_channel(None, &s2, true), Channel::Desktop);
         s2.voice_open = true;
-        assert_eq!(resolve_channel(None, &s2, &settings(), true), Channel::Voice);
+        assert_eq!(resolve_channel(None, &s2, true), Channel::Voice);
     }
 
     fn sent(id: &str, channel: Channel, at_s: i64) -> Contact {
@@ -911,7 +909,7 @@ mod tests {
         let local =
             |h: i8| jiff::civil::date(2026, 11, 28).at(h, 0, 0, 0).to_zoned(tz.clone()).unwrap();
         let settings = jatayu_core::AgentSettings::default();
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let mut situation = Situation::default();
         // Three in the morning, nothing seen: asleep.
         let three = local(3);
@@ -925,11 +923,11 @@ mod tests {
         assert!(!asleep(&settings, &book, &situation, &eleven, eleven.timestamp()));
         // Eleven at night, last seen in the chat five minutes ago: awake.
         situation.desk.active_now = false;
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         book.saw(Place::Chat, eleven.timestamp() - jiff::SignedDuration::from_mins(5), &tz);
         assert!(!asleep(&settings, &book, &situation, &eleven, eleven.timestamp()));
         // ...an hour ago: asleep.
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         book.saw(Place::Chat, eleven.timestamp() - jiff::SignedDuration::from_mins(60), &tz);
         assert!(asleep(&settings, &book, &situation, &eleven, eleven.timestamp()));
     }

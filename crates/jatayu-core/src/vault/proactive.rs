@@ -1,12 +1,12 @@
-//! What the coach keeps -- see [`crate::coach`].
+//! What the assistant keeps -- see [`crate::agent::proactive`].
 //!
-//! One sealed row, [`CoachBook`], written by the coach's loop in the service
+//! One sealed row, [`AssistantBook`], written by the assistant's loop in the service
 //! and by the person's own commands (priorities, pauses). Every write goes
-//! through [`Vault::update_coach_book`], read-change-write under one lock, so
+//! through [`Vault::update_assistant_book`], read-change-write under one lock, so
 //! neither writes a stale copy over the other.
 
 use super::Vault;
-use crate::coach::{CoachBook, MAX_PICTURE_CHARS, PICTURE_TAG, PICTURE_TITLE};
+use crate::agent::proactive::{AssistantBook, MAX_PICTURE_CHARS, PICTURE_TAG, PICTURE_TITLE};
 use crate::error::{Error, Result};
 use crate::model::{Entry, Journal};
 use crate::note::{Note, NoteOrigin};
@@ -24,31 +24,31 @@ pub struct JournalAppend {
 }
 
 impl Vault {
-    /// What the coach keeps; the empty book before it has kept anything.
-    pub fn coach_book(&self) -> Result<CoachBook> {
-        Ok(self.read(|u| u.store.coach_book())?.unwrap_or_default())
+    /// What the assistant keeps; the empty book before it has kept anything.
+    pub fn assistant_book(&self) -> Result<AssistantBook> {
+        Ok(self.read(|u| u.store.assistant_book())?.unwrap_or_default())
     }
 
     /// Read the book, change it with `change`, and save it, with no other
     /// such change in between -- and answer with what was stored. Saves only
     /// when `change` changed something.
-    pub fn update_coach_book<T>(
+    pub fn update_assistant_book<T>(
         &self,
-        change: impl FnOnce(&mut CoachBook) -> Result<T>,
-    ) -> Result<(CoachBook, T)> {
+        change: impl FnOnce(&mut AssistantBook) -> Result<T>,
+    ) -> Result<(AssistantBook, T)> {
         static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.writable()?;
-        let mut book = self.coach_book()?;
+        let mut book = self.assistant_book()?;
         let before = book.clone();
         let out = change(&mut book)?;
         if book != before {
-            self.read(|u| u.store.put_coach_book(&book))?;
+            self.read(|u| u.store.put_assistant_book(&book))?;
         }
         Ok((book, out))
     }
 
-    /// Add `text` to the assistant's own journal on `date` -- the coach's
+    /// Add `text` to the assistant's own journal on `date` -- the assistant's
     /// dated record of what it did and why -- making the journal (named
     /// `journal_name`) the first time. Appends to the day's page, as the
     /// `write_own_journal` tool does (the tool calls the same code).
@@ -118,10 +118,10 @@ impl Vault {
         }
     }
 
-    /// The picture note the coach keeps, when it has written one and it
+    /// The picture note the assistant keeps, when it has written one and it
     /// still exists.
     pub fn picture_note(&self) -> Result<Option<Note>> {
-        let Some(id) = self.coach_book()?.picture else {
+        let Some(id) = self.assistant_book()?.picture else {
             return Ok(None);
         };
         match self.note(id) {
@@ -131,7 +131,7 @@ impl Vault {
         }
     }
 
-    /// Write the picture: rewrite the note the coach keeps, or make it (an
+    /// Write the picture: rewrite the note the assistant keeps, or make it (an
     /// assistant's note, tagged [`PICTURE_TAG`]) the first time or when the
     /// old one was deleted, and keep its id in the book. Refuses a picture
     /// over [`MAX_PICTURE_CHARS`].
@@ -158,7 +158,7 @@ impl Vault {
         note.tags.push(PICTURE_TAG.to_string());
         self.save_note(&note, None)?;
         let id = note.id;
-        self.update_coach_book(|book| {
+        self.update_assistant_book(|book| {
             book.picture = Some(id);
             Ok(())
         })?;

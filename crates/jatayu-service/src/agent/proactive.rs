@@ -1,19 +1,21 @@
-//! The coach's loop: the assistant as part of the owner's life.
+//! The assistant's loop: the assistant as part of the owner's life.
 //!
 //! Code gives the assistant a body; the model makes every judgement. This
 //! module is the body's moving parts -- see `docs/plans/behaviour-change.md`
-//! and `jatayu_core::coach` for the records:
+//! and `jatayu_core::agent::proactive` for the records:
 //!
 //! - [`tick`], called by the scheduler every minute: notices what happened
-//!   (a wake the coach chose came due, a meeting ended, the owner came back,
+//!   (a wake the assistant chose came due, a meeting ended, the owner came back,
 //!   the first sign of them today, an answer, a daily conversation still
 //!   owed, a long silence) and, when something did, takes a quick look on a
 //!   small model ([`check`]): nothing, a contact it can send as written, or
-//!   a deep pass on the large model (the coach's routine, queued).
-//! - [`situation`] -- what the coach can sense right now.
-//! - [`contact`] -- reaching the owner where the coach chose, and hearing
+//!   a daytime run of the nightly dream on the large model, queued with what
+//!   woke it as its subject.
+//! - [`situation`] -- what the assistant can sense right now.
+//! - [`contact`] -- reaching the owner where the assistant chose, and hearing
 //!   what came of it; an answer at the desk runs a turn in the day's thread.
-//! - [`digest`] -- what a deep pass reads.
+//! - [`digest`] -- what the nightly dream and a daytime run of it read of
+//!   the person's life.
 //!
 //! Presence comes from three places: the vault (screen time, conversations),
 //! [`Presence`] -- the desktop's own live sense, handed over by the app --
@@ -29,8 +31,8 @@ pub mod situation;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
 
-use jatayu_core::coach::{
-    Act, Channel, CheckVerdict, CoachBook, CoachSettings, ContactOutcome, EventLine, Floor,
+use jatayu_core::agent::proactive::{
+    Act, AssistantBook, Channel, CheckVerdict, ContactOutcome, EventLine, Floor,
     MAX_WAKE_REASON_CHARS, NextWake, Place, Situation, Woke,
 };
 use jatayu_core::{RoutineRun, RunQuery, Vault};
@@ -67,7 +69,7 @@ pub trait Presence: Send + Sync {
 
 /// What the loop keeps between ticks, in memory.
 #[derive(Default)]
-pub struct CoachRuntime {
+pub struct ProactiveRuntime {
     pub(crate) presence: RwLock<Option<Arc<dyn Presence>>>,
     /// Where the owner was last seen, stamped as it happens and folded into
     /// the book on the next tick.
@@ -90,30 +92,30 @@ pub struct TickMemory {
     pub last_check: Option<Timestamp>,
     /// Contacts already reported answered.
     pub answered: Vec<String>,
-    /// When a conversation still owed last woke the coach, to leave half an
+    /// When a conversation still owed last woke the assistant, to leave half an
     /// hour between those.
     pub floor_woke: Option<Timestamp>,
-    /// The day the long silence last woke the coach: once a day.
+    /// The day the long silence last woke the assistant: once a day.
     pub quiet_woke: Option<jiff::civil::Date>,
 }
 
 impl Service {
     /// Hand over the desktop's live sense. The app's, once, as it starts.
     pub fn set_presence(&self, presence: Arc<dyn Presence>) {
-        *self.coach.presence.write().unwrap_or_else(|e| e.into_inner()) = Some(presence);
+        *self.proactive.presence.write().unwrap_or_else(|e| e.into_inner()) = Some(presence);
     }
 
     /// The desktop's live sense, when the app handed one over.
     pub fn presence(&self) -> Option<Arc<dyn Presence>> {
-        self.coach.presence.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.proactive.presence.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// The owner was seen in `place` just now: the coach folds it into each
+    /// The owner was seen in `place` just now: the assistant folds it into each
     /// day's first and last sign of them, and into where they were last seen.
     /// Cheap; call it wherever the owner shows themselves.
     pub fn saw_owner(&self, place: Place) {
         let now = self.now();
-        let mut seen = self.coach.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = self.proactive.seen.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(last) = seen.iter_mut().find(|(p, _)| *p == place) {
             last.1 = now;
         } else {
@@ -123,7 +125,7 @@ impl Service {
 }
 
 /// How soon after the last quick look another may be taken, when what woke
-/// the coach is not a time it chose or an answer.
+/// the assistant is not a time it chose or an answer.
 const LOOKS_APART_MINUTES: i64 = 10;
 /// How long a meeting that just ended stays news.
 const ENDED_MINUTES: i64 = 3;
@@ -131,11 +133,11 @@ const ENDED_MINUTES: i64 = 3;
 const FIRST_SIGN_MINUTES: i64 = 3;
 /// Away from the desk this long, and back, is worth a look.
 const BACK_AFTER_MINUTES: i64 = 45;
-/// A conversation still owed wakes the coach at most this often.
+/// A conversation still owed wakes the assistant at most this often.
 const FLOOR_AGAIN_MINUTES: i64 = 30;
 /// An answer this recent is news.
 const ANSWER_NEWS_MINUTES: i64 = 30;
-/// Nothing seen of the owner anywhere for this long wakes the coach, once a
+/// Nothing seen of the owner anywhere for this long wakes the assistant, once a
 /// day.
 const QUIET_AFTER_HOURS: i64 = 24;
 /// When a look that failed tries again, in minutes.
@@ -145,9 +147,9 @@ const ANSWERS_REMEMBERED: usize = 100;
 /// Events remembered as ended.
 const ENDED_REMEMBERED: usize = 50;
 
-/// One minute's look at whether anything happened that the coach should
+/// One minute's look at whether anything happened that the assistant should
 /// think about. Called by the scheduler after its routines; returns at once
-/// when the coach is off, the vault is closed, or a look is already under
+/// when the assistant is off, the vault is closed, or a look is already under
 /// way. A look itself runs beside the tick.
 pub async fn tick(service: &Arc<Service>) {
     let Some(vault) = service.get() else { return };
@@ -161,7 +163,9 @@ pub async fn tick(service: &Arc<Service>) {
             _ => return,
         }
     };
-    if !settings.enabled || !settings.coach.on {
+    // Proactive while the assistant is on and dreams: the nightly dream is
+    // what plans the day this loop keeps to.
+    if !settings.enabled || !settings.dreaming {
         return;
     }
     let tz = settings.zone();
@@ -170,7 +174,7 @@ pub async fn tick(service: &Arc<Service>) {
     // What the owner did since the last minute, into the book; then what
     // came of the contacts waiting on an answer; then the picture as it is.
     let seen: Vec<(Place, Timestamp)> =
-        std::mem::take(&mut *service.coach.seen.lock().unwrap_or_else(|e| e.into_inner()));
+        std::mem::take(&mut *service.proactive.seen.lock().unwrap_or_else(|e| e.into_inner()));
     let looked = {
         let (service, vault, settings, tz) =
             (service.clone(), vault.clone(), settings.clone(), tz.clone());
@@ -179,7 +183,7 @@ pub async fn tick(service: &Arc<Service>) {
     };
     let Ok(Some(observed)) = looked else {
         // Not written: put it back for the next minute.
-        let mut again = service.coach.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut again = service.proactive.seen.lock().unwrap_or_else(|e| e.into_inner());
         for (place, at) in seen {
             if !again.iter().any(|(p, _)| *p == place) {
                 again.push((place, at));
@@ -188,28 +192,28 @@ pub async fn tick(service: &Arc<Service>) {
         return;
     };
     // Where the owner was seen is not announced: nothing a window draws
-    // changes by the minute with it, and a change event would have Settings
-    // → Coach and the Overview read the whole view again every minute.
+    // changes by the minute with it, and a change event would have every
+    // window drawing the assistant's day read it again every minute.
     let Observed { book, situation, events } = observed;
 
     // What to do about it: nothing, mostly.
     let woke = {
-        let mut memory = service.coach.last.lock().unwrap_or_else(|e| e.into_inner());
-        let woke = if service.coach.busy.load(Ordering::SeqCst) {
+        let mut memory = service.proactive.last.lock().unwrap_or_else(|e| e.into_inner());
+        let woke = if service.proactive.busy.load(Ordering::SeqCst) {
             None
         } else {
-            detect(&book, &situation, &events, &memory, now, &settings.coach, &tz)
+            detect(&book, &situation, &events, &memory, now, &tz)
         };
         remember(&mut memory, &woke, &book, &situation, &events, now, &tz);
         woke
     };
     let Some(woke) = woke else { return };
-    tracing::info!(woke = %woke.describe(), "the coach was woken");
+    tracing::info!(woke = %woke.describe(), "the assistant was woken");
     start_look(service, &vault, woke);
 }
 
 /// How far a place's last-seen must move before the book is written again.
-/// The owner is seen every few seconds while they work; the coach reasons in
+/// The owner is seen every few seconds while they work; the assistant reasons in
 /// minutes, and a sealed write of the whole book every minute would be
 /// writing for its own sake.
 const SEEN_GRAIN_MINUTES: i64 = 5;
@@ -218,7 +222,7 @@ const SEEN_GRAIN_MINUTES: i64 = 5;
 /// [`SEEN_GRAIN_MINUTES`] or more after the book last has it, or seen on a
 /// day the book has no bounds for yet.
 fn worth_writing(
-    book: &CoachBook,
+    book: &AssistantBook,
     seen: &[(Place, Timestamp)],
     tz: &TimeZone,
 ) -> Vec<(Place, Timestamp)> {
@@ -233,7 +237,7 @@ fn worth_writing(
                 Place::Remote => book.last_seen.remote,
                 Place::Voice => book.last_seen.voice,
             };
-            let new_day = book.day(jatayu_core::coach::owner_day(*at, tz)).is_none();
+            let new_day = book.day(jatayu_core::agent::proactive::owner_day(*at, tz)).is_none();
             new_day || last.is_none_or(|last| *at >= last + grain)
         })
         .collect()
@@ -241,7 +245,7 @@ fn worth_writing(
 
 /// What the tick read.
 struct Observed {
-    book: CoachBook,
+    book: AssistantBook,
     situation: Situation,
     events: Vec<EventLine>,
 }
@@ -260,7 +264,7 @@ fn observe(
     let today = now.to_zoned(tz.clone()).date();
     // The desk: the live sense when there is one, else the last screen-time
     // run -- but only what is newer than the book already holds.
-    let stored = vault.coach_book().ok()?;
+    let stored = vault.assistant_book().ok()?;
     let kept = stored.last_seen.desk;
     let live = service
         .presence()
@@ -279,7 +283,7 @@ fn observe(
     let seen = worth_writing(&stored, &seen, tz);
     if !seen.is_empty() {
         vault
-            .update_coach_book(|book| {
+            .update_assistant_book(|book| {
                 for (place, at) in &seen {
                     book.saw(*place, *at, tz);
                 }
@@ -289,7 +293,7 @@ fn observe(
             .ok()?;
     }
     contact::settle_replies(service, vault);
-    let book = vault.coach_book().ok()?;
+    let book = vault.assistant_book().ok()?;
     let situation = situation::situation(service, vault, &book);
     let events = situation::events_on(vault, today).into_iter().map(|(line, _)| line).collect();
     Some(Observed { book, situation, events })
@@ -299,7 +303,7 @@ fn observe(
 fn remember(
     memory: &mut TickMemory,
     woke: &Option<Woke>,
-    book: &CoachBook,
+    book: &AssistantBook,
     situation: &Situation,
     events: &[EventLine],
     now: Timestamp,
@@ -311,7 +315,7 @@ fn remember(
     }
     // Only the answer this tick actually woke for counts as heard: one that
     // came while a look was running, or in a minute something else woke the
-    // coach, is still news on the next tick (within ANSWER_NEWS_MINUTES).
+    // assistant, is still news on the next tick (within ANSWER_NEWS_MINUTES).
     // The desk flow marks its own answers as it hears them.
     if let Some(Woke::Answered { contact, .. }) = woke
         && !memory.answered.contains(contact)
@@ -331,7 +335,7 @@ fn remember(
         }
         Some(Woke::FloorDue { .. }) => memory.floor_woke = Some(now),
         Some(Woke::Quiet { .. }) => {
-            memory.quiet_woke = Some(jatayu_core::coach::owner_day(now, tz));
+            memory.quiet_woke = Some(jatayu_core::agent::proactive::owner_day(now, tz));
         }
         _ => {}
     }
@@ -355,26 +359,27 @@ fn just_ended<'a>(
         .collect()
 }
 
-/// Whether anything happened that the coach should look at, and what. Pure:
+/// Whether anything happened that the assistant should look at, and what. Pure:
 /// the book, the situation, today's events, what the last tick saw, the
 /// time and the owner's settings are all it reads.
 ///
-/// In order: a time the coach chose that has come (always -- quiet hours and
+/// In order: a time the assistant chose that has come (always -- quiet hours and
 /// all); then, outside quiet hours and pauses, an answer, a meeting that
 /// ended, the first sign of the day, the owner back at the desk, a daily
-/// conversation owed, a long silence. Everything but a chosen time or an
-/// answer keeps the quick looks ten minutes apart and within the day's limit.
+/// conversation owed, a long silence. On a day they are away, or in their
+/// night while they are not plainly up, only a chosen time or an answer wakes
+/// it. Everything but a chosen
+/// time or an answer keeps the quick looks ten minutes apart and within the
+/// day's limit.
 pub(crate) fn detect(
-    book: &CoachBook,
+    book: &AssistantBook,
     situation: &Situation,
     events: &[EventLine],
     memory: &TickMemory,
     now: Timestamp,
-    settings: &CoachSettings,
     tz: &TimeZone,
 ) -> Option<Woke> {
-    let _ = settings;
-    // The day's quick looks are a limit the person set, and a wake the coach
+    // The day's quick looks are a limit the person set, and a wake the assistant
     // chose itself is a look like any other: once they are spent, it waits
     // for tomorrow's.
     if situation.budget.checks_left == 0 {
@@ -385,12 +390,11 @@ pub(crate) fn detect(
     {
         return Some(Woke::Asked { reason: wake.reason.clone() });
     }
-    if situation.quiet_now || situation.paused {
-        return None;
-    }
     let minutes_since = |t: Timestamp| (now.as_second() - t.as_second()) / 60;
 
-    // An answer on the phone, new.
+    // An answer on the phone, new -- in their night too: somebody who has
+    // just replied is awake, and an answer left until the morning would have
+    // gone stale by then.
     if let Some(c) = book.contacts.iter().find(|c| {
         c.outcome == ContactOutcome::Answered
             && c.channel != Channel::Desktop
@@ -401,6 +405,12 @@ pub(crate) fn detect(
             contact: c.id.clone(),
             answer: c.answer.clone().unwrap_or_default(),
         });
+    }
+    // Their night stops the rest -- unless they are plainly up, in which
+    // case a night owl's evening goes on like anybody's: the same rule
+    // `contact::asleep` holds a contact to.
+    if situation.paused || (situation.quiet_now && !contact::awake(book, situation, now)) {
+        return None;
     }
 
     if memory.last_check.is_some_and(|t| minutes_since(t) < LOOKS_APART_MINUTES) {
@@ -429,13 +439,14 @@ pub(crate) fn detect(
     if floor_rested {
         // On the owner's day, which turns over at four: a usual last sign of
         // 00:20 is tonight's, not this morning's.
-        let date = jatayu_core::coach::owner_day(now, tz);
+        let date = jatayu_core::agent::proactive::owner_day(now, tz);
         let at = |t: jiff::civil::Time| {
-            jatayu_core::coach::on_owner_day(date, t, tz).map(|z| z.as_second())
+            jatayu_core::agent::proactive::on_owner_day(date, t, tz).map(|z| z.as_second())
         };
         if !situation.floor.end {
             let due = match situation.usual.filter(|u| {
-                u.last.hour() >= 12 || u.last.hour() < jatayu_core::coach::DAY_TURNS_AT_HOUR
+                u.last.hour() >= 12
+                    || u.last.hour() < jatayu_core::agent::proactive::DAY_TURNS_AT_HOUR
             }) {
                 Some(u) => at(u.last).map(|t| t - 75 * 60),
                 None => at(jiff::civil::time(21, 0, 0, 0)),
@@ -471,7 +482,7 @@ pub(crate) fn detect(
     .max();
     if let Some(last) = last {
         let hours = minutes_since(last) / 60;
-        let today = jatayu_core::coach::owner_day(now, tz);
+        let today = jatayu_core::agent::proactive::owner_day(now, tz);
         if hours >= QUIET_AFTER_HOURS && memory.quiet_woke != Some(today) {
             return Some(Woke::Quiet { hours: hours as u32 });
         }
@@ -484,13 +495,13 @@ struct Busy(Arc<Service>);
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        self.0.coach.busy.store(false, Ordering::SeqCst);
+        self.0.proactive.busy.store(false, Ordering::SeqCst);
     }
 }
 
 /// Take a look beside the tick, unless one is under way.
 fn start_look(service: &Arc<Service>, vault: &Arc<Vault>, woke: Woke) {
-    if service.coach.busy.swap(true, Ordering::SeqCst) {
+    if service.proactive.busy.swap(true, Ordering::SeqCst) {
         return;
     }
     let busy = Busy(service.clone());
@@ -508,8 +519,8 @@ async fn look(service: &Arc<Service>, vault: &Arc<Vault>, woke: Woke) {
         let (service, vault) = (service.clone(), vault.clone());
         blocking(move || {
             let tz = vault.agent_settings().map(|s| s.zone()).unwrap_or(TimeZone::UTC);
-            let today = jatayu_core::coach::owner_day(now, &tz);
-            let (book, _) = vault.update_coach_book(|book| {
+            let today = jatayu_core::agent::proactive::owner_day(now, &tz);
+            let (book, _) = vault.update_assistant_book(|book| {
                 book.spent_today(today).checks += 1;
                 Ok(())
             })?;
@@ -520,7 +531,7 @@ async fn look(service: &Arc<Service>, vault: &Arc<Vault>, woke: Woke) {
     let situation = match prepared {
         Ok(situation) => situation,
         Err(e) => {
-            tracing::warn!(error = %e.message, "the coach could not prepare a look");
+            tracing::warn!(error = %e.message, "the assistant could not prepare a look");
             return;
         }
     };
@@ -528,7 +539,7 @@ async fn look(service: &Arc<Service>, vault: &Arc<Vault>, woke: Woke) {
     let verdict = match verdict {
         Ok(verdict) => verdict,
         Err(why) => {
-            tracing::warn!(%why, "the coach's quick look failed");
+            tracing::warn!(%why, "the assistant's quick look failed");
             // A time it chose must not come due again every minute.
             if matches!(woke, Woke::Asked { .. }) {
                 let retry = CheckVerdict {
@@ -542,7 +553,7 @@ async fn look(service: &Arc<Service>, vault: &Arc<Vault>, woke: Woke) {
             return;
         }
     };
-    tracing::info!(act = ?verdict.act, reason = %verdict.reason, "the coach decided");
+    tracing::info!(act = ?verdict.act, reason = %verdict.reason, "the assistant decided");
     let mut verdict = verdict;
     match verdict.act {
         Act::Nothing => {}
@@ -550,12 +561,12 @@ async fn look(service: &Arc<Service>, vault: &Arc<Vault>, woke: Woke) {
             if let Some(request) = verdict.contact.clone()
                 && let Err(why) = contact::reach(service, vault, request).await
             {
-                tracing::warn!(%why, "the coach's contact was not made");
+                tracing::warn!(%why, "the assistant's contact was not made");
             }
         }
         Act::Think => {
             if situation.budget.deep_left == 0 {
-                tracing::info!("no deep pass is left today; nothing done");
+                tracing::info!("no time to think it through is left today; nothing done");
                 verdict.act = Act::Nothing;
             } else if !queue_deep_pass(service, vault, &woke).await {
                 verdict.act = Act::Nothing;
@@ -565,14 +576,15 @@ async fn look(service: &Arc<Service>, vault: &Arc<Vault>, woke: Woke) {
     write_wake(service, vault, &woke, &verdict, now).await;
 }
 
-/// Queue a run of the coach's routine about what woke it, and have the
-/// scheduler take it up now. Nothing is made if there is no such routine, and
-/// a run already waiting is enough.
+/// Queue a daytime run of the nightly dream about what woke the assistant --
+/// its subject is what woke it, which is how the scheduler tells it from the
+/// night's -- and have the scheduler take it up now. Nothing is made if
+/// dreaming has never made the routine, and a run already waiting is enough.
 async fn queue_deep_pass(service: &Arc<Service>, vault: &Arc<Vault>, woke: &Woke) -> bool {
     let (vault, subject) = (vault.clone(), woke.describe());
     let queued = blocking(move || {
-        let Some(routine) = vault.coach_routine()? else {
-            tracing::warn!("the coach wanted to think, and has no routine to do it with");
+        let Some(routine) = vault.nightly_dream()? else {
+            tracing::warn!("the assistant wanted to think, and has no nightly dream to do it with");
             return Ok(false);
         };
         let waiting = vault.runs(&RunQuery::for_routine(routine.id))?;
@@ -581,6 +593,7 @@ async fn queue_deep_pass(service: &Arc<Service>, vault: &Arc<Vault>, woke: &Woke
         }
         let mut run = RoutineRun::new(&routine, None);
         run.subject = Some(subject);
+        run.routine_name = jatayu_core::agent::proactive::DAYTIME_RUN_NAME.into();
         vault.save_run(&run)?;
         Ok(true)
     })
@@ -593,7 +606,7 @@ async fn queue_deep_pass(service: &Arc<Service>, vault: &Arc<Vault>, woke: &Woke
         }
         Ok(false) => false,
         Err(e) => {
-            tracing::warn!(error = %e.message, "could not queue the coach's deep pass");
+            tracing::warn!(error = %e.message, "could not queue a daytime run of the nightly dream");
             false
         }
     }
@@ -609,7 +622,7 @@ async fn write_wake(
 ) {
     let (vault, woke, verdict) = (vault.clone(), woke.clone(), verdict.clone());
     let written = blocking(move || {
-        vault.update_coach_book(|book| {
+        vault.update_assistant_book(|book| {
             apply_wake(book, &woke, &verdict, now);
             Ok(())
         })?;
@@ -617,17 +630,17 @@ async fn write_wake(
     })
     .await;
     if let Err(e) = written {
-        tracing::warn!(error = %e.message, "could not write the coach's next wake");
+        tracing::warn!(error = %e.message, "could not write the assistant's next wake");
     }
-    service.events().changed(Change::new(Kind::Coach, Op::Updated));
+    service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
 }
 
 /// What a verdict does to the next wake: it sets one when it names a time;
-/// when it names none and what woke the coach was the time it had chosen,
+/// when it names none and what woke the assistant was the time it had chosen,
 /// that time is spent and cleared; otherwise a later wake already chosen
 /// stays.
 pub(crate) fn apply_wake(
-    book: &mut CoachBook,
+    book: &mut AssistantBook,
     woke: &Woke,
     verdict: &CheckVerdict,
     now: Timestamp,
@@ -646,7 +659,7 @@ pub(crate) fn apply_wake(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jatayu_core::coach::{Budget, Contact, DayBounds, DeskSeen, FloorStatus, Usual};
+    use jatayu_core::agent::proactive::{Budget, Contact, DayBounds, DeskSeen, FloorStatus, Usual};
 
     const TZ: TimeZone = TimeZone::UTC;
 
@@ -666,13 +679,13 @@ mod tests {
     }
 
     fn run(
-        book: &CoachBook,
+        book: &AssistantBook,
         s: &Situation,
         events: &[EventLine],
         memory: &TickMemory,
         now: Timestamp,
     ) -> Option<Woke> {
-        detect(book, s, events, memory, now, &CoachSettings::default(), &TZ)
+        detect(book, s, events, memory, now, &TZ)
     }
 
     fn meeting(end: Timestamp, attendees: u32) -> EventLine {
@@ -682,9 +695,9 @@ mod tests {
     #[test]
     fn a_time_it_chose_wakes_it_even_in_quiet_hours() {
         let now = at(3, 0);
-        let mut book = CoachBook {
+        let mut book = AssistantBook {
             next_wake: Some(NextWake { at: minutes_ago(now, 1), reason: "if no answer".into() }),
-            ..CoachBook::default()
+            ..AssistantBook::default()
         };
         let mut s = situation();
         s.quiet_now = true;
@@ -704,7 +717,7 @@ mod tests {
     #[test]
     fn nothing_wakes_it_in_quiet_hours_or_a_pause_or_with_no_looks_left() {
         let now = at(10, 0);
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let events = [meeting(minutes_ago(now, 1), 2)];
         let mut s = situation();
         assert!(matches!(
@@ -724,7 +737,7 @@ mod tests {
     #[test]
     fn a_meeting_with_people_that_just_ended_wakes_it_once() {
         let now = at(10, 0);
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let s = situation();
         let mut mem = TickMemory::default();
         let solo = [meeting(minutes_ago(now, 1), 0)];
@@ -743,7 +756,7 @@ mod tests {
     #[test]
     fn the_first_sign_of_the_day_wakes_it_unless_the_start_is_done() {
         let now = at(8, 30);
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let mut s = situation();
         s.today = Some(DayBounds {
             date: jiff::civil::date(2026, 11, 28),
@@ -761,7 +774,7 @@ mod tests {
     #[test]
     fn back_at_the_desk_after_three_quarters_of_an_hour() {
         let now = at(14, 0);
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let mut s = situation();
         s.desk = DeskSeen { active_now: true, last_active: Some(now), ..DeskSeen::default() };
         let mut mem = TickMemory::default();
@@ -776,7 +789,7 @@ mod tests {
 
     #[test]
     fn the_start_conversation_is_owed_half_an_hour_into_the_usual_day() {
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let mut s = situation();
         s.usual = Some(Usual {
             first: jiff::civil::time(9, 0, 0, 0),
@@ -803,7 +816,7 @@ mod tests {
 
     #[test]
     fn with_no_usual_day_the_start_follows_the_first_sign_by_twenty_minutes() {
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let mut s = situation();
         s.desk = DeskSeen { active_now: true, ..DeskSeen::default() };
         s.today = Some(DayBounds {
@@ -821,7 +834,7 @@ mod tests {
 
     #[test]
     fn the_closing_conversation_is_due_seventy_five_minutes_before_the_usual_end() {
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let mut s = situation();
         s.floor.start = true;
         s.usual = Some(Usual {
@@ -852,7 +865,7 @@ mod tests {
     #[test]
     fn looks_are_kept_ten_minutes_apart_but_an_answer_goes_through() {
         let now = at(10, 0);
-        let book = CoachBook::default();
+        let book = AssistantBook::default();
         let s = situation();
         let events = [meeting(minutes_ago(now, 1), 2)];
         let mut mem = TickMemory { last_check: Some(minutes_ago(now, 5)), ..TickMemory::default() };
@@ -860,7 +873,7 @@ mod tests {
         mem.last_check = Some(minutes_ago(now, 11));
         assert!(run(&book, &s, &events, &mem, now).is_some());
 
-        let mut answered = CoachBook::default();
+        let mut answered = AssistantBook::default();
         answered.contacts.push(Contact {
             id: "c1".into(),
             at: minutes_ago(now, 20),
@@ -886,9 +899,41 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_on_the_phone_wakes_it_in_their_night_and_on_a_paused_day() {
+        let now = at(2, 0);
+        let mut book = AssistantBook::default();
+        book.contacts.push(Contact {
+            id: "c1".into(),
+            at: minutes_ago(now, 20),
+            channel: Channel::Phone,
+            text: "t".into(),
+            spoken: None,
+            choices: vec![],
+            why_now: "w".into(),
+            about: None,
+            floor: None,
+            expects_reply: true,
+            outcome: ContactOutcome::Answered,
+            answer: Some("yes".into()),
+            settled_at: Some(minutes_ago(now, 1)),
+        });
+        let mut s = situation();
+        s.quiet_now = true;
+        let woke = Some(Woke::Answered { contact: "c1".into(), answer: "yes".into() });
+        assert_eq!(run(&book, &s, &[], &TickMemory::default(), now), woke);
+        s.quiet_now = false;
+        s.paused = true;
+        assert_eq!(run(&book, &s, &[], &TickMemory::default(), now), woke);
+        // Anything else stays quiet in the night.
+        s.quiet_now = true;
+        book.contacts.clear();
+        assert_eq!(run(&book, &s, &[], &TickMemory::default(), now), None);
+    }
+
+    #[test]
     fn a_day_of_silence_wakes_it_once() {
         let now = at(12, 0);
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         book.last_seen.desk = Some(minutes_ago(now, 25 * 60));
         let s = situation();
         let mut mem = TickMemory::default();
@@ -896,7 +941,7 @@ mod tests {
         mem.quiet_woke = Some(jiff::civil::date(2026, 11, 28));
         assert_eq!(run(&book, &s, &[], &mem, now), None);
         // Never seen at all: nothing to be quiet about.
-        assert_eq!(run(&CoachBook::default(), &s, &[], &TickMemory::default(), now), None);
+        assert_eq!(run(&AssistantBook::default(), &s, &[], &TickMemory::default(), now), None);
     }
 
     fn verdict(minutes: Option<u32>, reason: &str) -> CheckVerdict {
@@ -911,7 +956,7 @@ mod tests {
     #[test]
     fn a_verdict_sets_the_next_wake_and_a_spent_one_is_cleared() {
         let now = at(10, 0);
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         apply_wake(&mut book, &Woke::FirstActivity, &verdict(Some(30), "see if he starts"), now);
         let wake = book.next_wake.clone().unwrap();
         assert_eq!(wake.at, now + SignedDuration::from_mins(30));
@@ -927,7 +972,7 @@ mod tests {
     #[test]
     fn a_sighting_is_written_only_when_it_moves_far_enough() {
         let now = at(10, 0);
-        let mut book = CoachBook::default();
+        let mut book = AssistantBook::default();
         // Never seen there: written.
         assert_eq!(worth_writing(&book, &[(Place::Desk, now)], &TZ).len(), 1);
         book.saw(Place::Desk, now, &TZ);
