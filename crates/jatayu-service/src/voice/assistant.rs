@@ -274,6 +274,30 @@ impl Service {
         self.open_voice(conversation, None, None, false, true).await
     }
 
+    /// [`Service::voice_open_remote`], for a session a device opened saying
+    /// more about itself (`/v1/voice`'s opening message): whether the talk key
+    /// or the wake word began it (`open.typing`, `open.woken`), how strictly
+    /// that desktop checks the owner's voice, and which app has focus there.
+    ///
+    /// A paired desktop the person is sitting at ([`crate::ctx::Ctx::is_present`])
+    /// with its desk attached gets that desk -- and, for a talk-key or wake
+    /// session, `typist`, which types into that desktop -- exactly as this
+    /// computer's own talk key would. Any other device is away, as
+    /// [`Service::voice_open_remote`] always is.
+    pub async fn voice_open_remote_with(
+        self: &Arc<Self>,
+        conversation: ConversationId,
+        ctx: &crate::ctx::Ctx,
+        open: RemoteOpen,
+        typist: Option<Arc<dyn Typist>>,
+    ) -> CommandResult<VoiceLink> {
+        // CONTRACT STUB (multi-user, wave 1b): the speech/voice owner replaces
+        // the boolean `away` in `open_voice` with a seat that can be at a
+        // remote desk, and honours `open` and `typist` here.
+        let _ = (open, typist);
+        self.voice_open_remote(conversation, ctx).await
+    }
+
     /// [`Service::voice_open`], for a conversation started on this
     /// computer's desktop rather than in a window -- the talk key -- where
     /// "type that ..." types into whatever the person was typing in, through
@@ -326,6 +350,26 @@ impl Service {
         self.register_voice(conversation, via, link.input.clone());
         Ok(link)
     }
+}
+
+/// What a device says about a voice session it opens from another computer
+/// -- see [`Service::voice_open_remote_with`]. Every field defaults to what an
+/// older client, which says none of it, meant: away, not typing, not woken.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteOpen {
+    /// The talk key began it: "type that" types into the desktop.
+    #[serde(default)]
+    pub typing: bool,
+    /// The wake word began it.
+    #[serde(default)]
+    pub woken: bool,
+    /// That desktop's "only my voice" strictness, `None` for not checking.
+    #[serde(default)]
+    pub voice_check: Option<crate::speech::owner::Strictness>,
+    /// The app with focus on that desktop when the session began.
+    #[serde(default)]
+    pub focused_app: Option<String>,
 }
 
 #[cfg(test)]

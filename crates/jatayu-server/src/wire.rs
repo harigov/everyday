@@ -28,6 +28,15 @@ pub mod path {
     pub const PAIR: &str = "/v1/pair";
     pub const EVENTS: &str = "/v1/events";
     pub const VOICE: &str = "/v1/voice";
+    /// Dictation from a desktop connected from another computer: its
+    /// microphone up, the words down. See `crate::dictation`.
+    pub const DICTATION: &str = "/v1/dictation";
+    /// Listen: something read aloud by this computer's voice, played on the
+    /// connected desktop's speakers. See `crate::listen`.
+    pub const LISTEN: &str = "/v1/listen";
+    /// A paired desktop lending its desk -- opening, media, typing, asking --
+    /// for as long as it is connected. See `crate::desk`.
+    pub const DESK: &str = "/v1/desk";
     pub const SCREENTIME_HELLO: &str = "/v1/screentime/hello";
     pub const SCREENTIME_HEARTBEATS: &str = "/v1/screentime/heartbeats";
     pub const HEALTH_PUSH_ROUTE: &str = "/v1/health/hae/{source}";
@@ -112,6 +121,24 @@ pub mod headers {
     pub const CLIENT: &str = "x-jatayu-client";
     /// Present on a browser's mutating requests: a cross-site form cannot send it.
     pub const WEB: &str = "x-jatayu-web";
+    /// Which window of a paired device made a call -- `local` for its main
+    /// window, `window:app-todo` for an app's own -- so the change it makes is
+    /// stamped `{device}#{window}` and reaches the device's other windows
+    /// (see `jatayu_service::Ctx::origin`). Only an origin suffix: never an
+    /// identity, never a scope. Validated by [`window_value`].
+    pub const WINDOW: &str = "x-jatayu-window";
+
+    /// A [`WINDOW`] header's value, if it is one a window could have sent:
+    /// 1 to 48 characters of `[A-Za-z0-9:_.-]`. Anything else -- empty, too
+    /// long, a `#` that could forge another device's prefix -- is ignored.
+    pub fn window_value(raw: &str) -> Option<&str> {
+        let ok = !raw.is_empty()
+            && raw.len() <= 48
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'.' | b'-'));
+        ok.then_some(raw)
+    }
 
     /// Every name the protocol header has had, the current one first and then
     /// each former name's, newest first.

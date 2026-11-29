@@ -72,6 +72,11 @@ pub enum HeardFrom {
     /// sounds nothing like the one their voice was recorded on, from a chat
     /// only they can call from. Never checked.
     Call,
+    /// The person's own desktop, connected to this vault from another
+    /// computer: its microphone is the desk's, so the voice is checked with
+    /// the strictness that desktop's own Settings chose (`None`: that
+    /// desktop does not check). See `Service::dictation_open_from`.
+    Client(Option<super::owner::Strictness>),
 }
 
 impl Service {

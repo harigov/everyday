@@ -203,6 +203,8 @@ pub struct Service {
     desk: RwLock<Option<Arc<dyn crate::desk::Desk>>>,
     /// The person at this computer, to ask -- see [`crate::asking`].
     desk_asker: RwLock<Option<Arc<dyn crate::asking::DeskAsker>>>,
+    /// The desks of the person's other computers -- see [`crate::desk::hub`].
+    pub(crate) desk_hub: crate::desk::hub::DeskHub,
     /// The timers the assistant has set, ringing through `desk`. See
     /// [`crate::desk::timers`].
     pub(crate) timers: crate::desk::timers::Timers,
@@ -262,6 +264,7 @@ impl Service {
             money: crate::money::MoneyRuntime::default(),
             desk: RwLock::new(None),
             desk_asker: RwLock::new(None),
+            desk_hub: crate::desk::hub::DeskHub::default(),
             timers: crate::desk::timers::Timers::default(),
             proactive: crate::agent::proactive::ProactiveRuntime::default(),
             state: crate::userstate::UserState::default(),
@@ -1613,16 +1616,12 @@ impl Service {
             spoken: false,
             voice_approves: false,
             woken: false,
-            // Not a scheduled run. The desktop only for somebody typing in a
-            // window of this process -- not a paired device or the web over
-            // the tailnet, which is somebody at another computer.
+            // Not a scheduled run. A desk only for somebody sitting at one:
+            // typing in a window of this process, or at a paired desktop that
+            // lent its desk -- that desktop's, and nobody else's. Never a
+            // phone or the web over the tailnet. See `Service::desk_for`.
             reach: crate::agent::Reach {
-                desk: matches!(
-                    ctx.caller,
-                    crate::ctx::Caller::Local | crate::ctx::Caller::Window(_)
-                )
-                .then(|| self.desk())
-                .flatten(),
+                desk: self.desk_for(&ctx.caller),
                 ..crate::agent::Reach::default()
             },
             job: None,

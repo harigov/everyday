@@ -48,6 +48,13 @@ use std::time::Duration;
 
 use crate::pairing::Invite;
 
+mod desk_link;
+mod files;
+mod streams;
+
+pub use desk_link::DeskOffer;
+pub use streams::VoiceOpen;
+
 /// Longest a single command may take.
 ///
 /// Generous, because a calendar sync and a turn of the assistant both happen
@@ -455,10 +462,14 @@ impl RemoteClient {
     /// `jatayu_service::domains::files::upload_chunk`.
     pub async fn upload_chunk(
         &self,
+        ctx: &Ctx,
         upload: &str,
         offset: u64,
         bytes: Vec<u8>,
     ) -> CommandResult<u64> {
+        // The window that uploads is named (`x-jatayu-window`) once the
+        // server side stamps it; see `Ctx::origin`.
+        let _ = ctx;
         let response = self
             .request(
                 reqwest::Method::POST,
@@ -651,8 +662,9 @@ impl RemoteClient {
     }
 
     /// A turn of the assistant, read a line at a time.
-    pub async fn send_message(&self, args: Value, sink: Sink) -> CommandResult<()> {
+    pub async fn send_message(&self, ctx: &Ctx, args: Value, sink: Sink) -> CommandResult<()> {
         use futures::StreamExt;
+        let _ = ctx;
 
         let response = self
             .request(reqwest::Method::POST, &path::stream("send_message"))

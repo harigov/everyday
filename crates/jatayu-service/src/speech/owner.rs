@@ -143,12 +143,36 @@ pub const MIN_RUN: usize = 2;
 const JOIN_MS: u64 = 250;
 
 /// The owner's voice as the microphone's listeners need it.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Serialised for a desktop connected from another computer, whose
+/// microphone filter needs it (the `owner_voice` command): biometric data,
+/// so that command is for the owner's own devices only. The sample travels
+/// as base64 of little-endian 16-bit samples, as the voiceprint stores it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OwnerVoice {
     /// Embeddings of it, by the speech kit's embedding model.
     pub centroids: Vec<Vec<f32>>,
     /// Their voice itself, at [`SAMPLE_RATE`], for taking other voices out.
+    #[serde(default, with = "sample_b64")]
     pub sample: Option<Vec<i16>>,
+}
+
+/// [`OwnerVoice::sample`] on the wire: [`encode_sample`]'s base64.
+mod sample_b64 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(sample: &Option<Vec<i16>>, s: S) -> Result<S::Ok, S::Error> {
+        match sample {
+            Some(samples) => s.serialize_some(&super::encode_sample(samples)),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<i16>>, D::Error> {
+        let text: Option<String> = Option::deserialize(d)?;
+        Ok(text.as_deref().and_then(super::decode_sample))
+    }
 }
 
 impl OwnerVoice {

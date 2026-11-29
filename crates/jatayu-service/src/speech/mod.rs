@@ -61,3 +61,13 @@ pub mod wav;
 /// The rate of everything that is listened to: 16 kHz mono, as every speech
 /// model here wants it.
 pub const SAMPLE_RATE: u32 = jatayu_core::meeting::SAMPLE_RATE;
+
+/// What a desktop connected from another computer says about how it listens,
+/// when it opens a dictation there (`/v1/dictation`): its own Settings'
+/// "only my voice" strictness, or `None` for not checking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechOpts {
+    #[serde(default)]
+    pub voice_check: Option<owner::Strictness>,
+}

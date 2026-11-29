@@ -39,6 +39,7 @@
 //! `ConfirmGate::search_question` and the `copy` question in
 //! [`crate::agent`].
 
+pub mod hub;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod timers;

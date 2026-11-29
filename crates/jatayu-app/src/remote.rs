@@ -240,7 +240,9 @@ impl Session {
                 )
                 .await
             }
-            Session::Remote(remote) => remote.client.upload_chunk(upload, offset, bytes).await,
+            Session::Remote(remote) => {
+                remote.client.upload_chunk(&ctx, upload, offset, bytes).await
+            }
         }
     }
 
@@ -253,7 +255,7 @@ impl Session {
     ) -> CommandResult<()> {
         match self {
             Session::Local(service) => service.send_message(ctx, args, sink).await,
-            Session::Remote(remote) => remote.client.send_message(args, sink).await,
+            Session::Remote(remote) => remote.client.send_message(&ctx, args, sink).await,
         }
     }
 
