@@ -34,6 +34,10 @@ pub struct Remote {
     pub client: Arc<RemoteClient>,
     /// Cancels the events task when the session is replaced.
     stop: tokio::sync::watch::Sender<bool>,
+    /// Whether the vault at the other end is unlocked, as its event stream
+    /// last said -- `false` until it says otherwise, so a gate that asks
+    /// before the first word fails closed. See [`Remote::unlocked`].
+    unlocked: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for Remote {
@@ -96,7 +100,11 @@ impl Remote {
     pub fn start(client: RemoteClient, sink: Arc<dyn EventSink>) -> Arc<Self> {
         let client = Arc::new(client);
         let (stop, mut rx) = tokio::sync::watch::channel(false);
-        let remote = Arc::new(Self { client: client.clone(), stop });
+        let remote = Arc::new(Self {
+            client: client.clone(),
+            stop,
+            unlocked: std::sync::atomic::AtomicBool::new(false),
+        });
 
         tauri::async_runtime::spawn(async move {
             let mut failures = 0u32;
@@ -196,7 +204,92 @@ impl Remote {
     }
 }
 
+impl Remote {
+    /// Whether the vault at the other end is unlocked, as last heard.
+    pub fn unlocked(&self) -> bool {
+        self.unlocked.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Record what the other end said about its lock.
+    pub fn set_unlocked(&self, unlocked: bool) {
+        self.unlocked.store(unlocked, std::sync::atomic::Ordering::Release);
+    }
+}
+
 impl Session {
+    /// Whether this is a vault on another computer.
+    pub fn is_remote(&self) -> bool {
+        matches!(self, Session::Remote(_))
+    }
+
+    /// Whether the vault is unlocked, wherever it is (unknown: locked).
+    pub fn unlocked(&self) -> bool {
+        match self {
+            Session::Local(service) => service.get().is_some_and(|vault| vault.is_unlocked()),
+            Session::Remote(remote) => remote.unlocked(),
+        }
+    }
+
+    /// Start dictating, wherever the vault is: the speech models of the
+    /// computer holding it, this computer's microphone either way.
+    pub async fn dictation_open(
+        &self,
+        opts: jatayu_service::speech::SpeechOpts,
+    ) -> CommandResult<jatayu_service::speech::dictate::DictationLink> {
+        match self {
+            Session::Local(service) => service.dictation_open().await,
+            Session::Remote(remote) => remote.client.dictation_open(opts).await,
+        }
+    }
+
+    /// Read `source` aloud, wherever the vault is: the voice of the computer
+    /// holding it, this computer's speakers either way.
+    pub async fn listen_open(
+        &self,
+        source: jatayu_service::listen::ListenSource,
+        speed: f32,
+    ) -> CommandResult<jatayu_service::listen::ListenOpened> {
+        match self {
+            Session::Local(service) => service.listen_open(source, speed).await,
+            Session::Remote(remote) => remote.client.listen_open(source, speed).await,
+        }
+    }
+
+    /// Talk to the assistant, wherever the vault is. With `open.typist` (the
+    /// talk key or the wake word began it) the session may type into this
+    /// computer; without, it is the microphone button in a window.
+    pub async fn voice_open(
+        &self,
+        conversation: jatayu_core::ConversationId,
+        open: jatayu_server::client::VoiceOpen,
+    ) -> CommandResult<jatayu_service::voice::VoiceLink> {
+        match self {
+            Session::Local(service) => match open.typist {
+                Some(typist) => service.voice_open_typing(conversation, typist, open.woken).await,
+                None => service.voice_open(conversation).await,
+            },
+            Session::Remote(remote) => remote.client.voice_open_with(conversation, open).await,
+        }
+    }
+
+    /// The owner's recorded voice, wherever the vault is, for this computer's
+    /// microphone filter. Biometric: asked of the owner's own vault only.
+    #[cfg(desktop)]
+    pub async fn owner_voice(
+        &self,
+    ) -> CommandResult<Option<jatayu_service::speech::owner::OwnerVoice>> {
+        match self {
+            Session::Local(service) => service.owner_voice().await,
+            Session::Remote(remote) => {
+                let value =
+                    remote.client.call(&Ctx::local(), "owner_voice", serde_json::json!({})).await?;
+                serde_json::from_value(value).map_err(|e| {
+                    CommandError::new("internal", format!("the owner's voice did not read: {e}"))
+                })
+            }
+        }
+    }
+
     /// Run a command, wherever the vault is.
     pub async fn call(
         &self,
