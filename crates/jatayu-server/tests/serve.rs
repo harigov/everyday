@@ -1033,11 +1033,18 @@ async fn a_phone_cannot_open_the_desk_and_a_desktop_can() {
     let (desktop, _) = h.pair_as("Laptop", true).await;
     assert_eq!(h.open_desk(&desktop).await.status(), 101);
 
-    // And nobody at all is nobody.
-    let anonymous = h
-        .http
+    // And nobody at all is nobody: a well-formed upgrade with no token.
+    let anonymous = reqwest::Client::builder()
+        .http1_only()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
         .get(h.url(jatayu_server::wire::path::DESK))
         .header("x-jatayu-protocol", PROTOCOL.to_string())
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
         .send()
         .await
         .unwrap();
