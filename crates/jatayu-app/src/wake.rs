@@ -13,7 +13,15 @@
 //! model trained on the one name hears it, and the recogniser voice mode
 //! uses writes down what came after it, with nothing kept and nothing said
 //! without the name ever leaving it. The name is the same for everybody and
-//! cannot be changed. This module decides when to listen
+//! cannot be changed.
+//!
+//! A window looking at a vault on another computer listens too, but the
+//! listening cannot be the server's: that would send everything said in this
+//! room across the connection. The same small model that spots the name for
+//! the service ([`jatayu_service::speech::spotter`]) runs here instead, over
+//! the microphone, and only when it is sure ([`SURE`]) does anything leave:
+//! the audio that came after the name, and then the conversation as the talk
+//! key's is ([`listen_remote`]). This module decides when to listen
 //! -- [`hold_back`] -- and holds the microphone while it does. It never claims
 //! the microphone from anything: voice mode, voice typing, a meeting being
 //! recorded, write-by-voice, something being read aloud and the talk key's
@@ -26,12 +34,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use jatayu_service::error::{CommandError, CommandResult};
+use jatayu_service::speech::spotter::{Model, Spotter};
 use jatayu_service::speech::wake::{NAME, WakeLink, Woken};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::audio::engine::{AudioEngine, EngineEvent, EngineOptions, EngineSink};
-use crate::state::AppState;
+use crate::state::{AppState, SessionHandle};
 
 // ---- the per-machine setting -------------------------------------------------
 
@@ -91,9 +100,6 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reason {
     Off,
-    /// The window is looking at a vault on another computer, whose
-    /// microphone this is not.
-    Remote,
     Locked,
     /// Something of this application's has the microphone, or the speakers
     /// are reading something aloud that the microphone would hear.
@@ -109,7 +115,6 @@ enum Reason {
 #[derive(Debug, Clone, Copy, Default)]
 struct Now {
     enabled: bool,
-    remote: bool,
     unlocked: bool,
     busy: bool,
     talking: bool,
@@ -121,8 +126,6 @@ struct Now {
 fn reason(now: Now) -> Option<Reason> {
     if !now.enabled {
         Some(Reason::Off)
-    } else if now.remote {
-        Some(Reason::Remote)
     } else if !now.unlocked {
         Some(Reason::Locked)
     } else if now.busy {
@@ -145,8 +148,7 @@ fn hold_back(app: &AppHandle, config: &Config) -> Option<Reason> {
         || state.listen().lock().unwrap().is_some();
     reason(Now {
         enabled: config.enabled,
-        remote: state.is_remote(),
-        unlocked: state.service().get().is_some_and(|v| v.is_unlocked()),
+        unlocked: state.is_unlocked(),
         busy,
         talking: crate::talk::is_talking(),
         pause_in_calls: config.pause_in_calls,
@@ -166,6 +168,9 @@ struct Listener {
     problem: Option<String>,
     /// Not tried again before this, after it could not listen.
     retry_at: Option<Instant>,
+    /// The listening that is running (or last ran) is this computer's own
+    /// spotter for a vault on another computer, not the service's.
+    remote: bool,
     /// When the vault was first seen open since it was last seen locked:
     /// listening starts [`crate::talk::SETTLE_AFTER_UNLOCK`] after it.
     unlocked_since: Option<Instant>,
@@ -176,6 +181,7 @@ static LISTENER: Mutex<Listener> = Mutex::new(Listener {
     hearing: false,
     problem: None,
     retry_at: None,
+    remote: false,
     unlocked_since: None,
 });
 
@@ -210,7 +216,8 @@ fn look(app: &AppHandle) {
     let held_back = if config.enabled { hold_back(app, &config) } else { Some(Reason::Off) };
     // Followed whether or not it is switched on, so that switching it on in
     // Settings long after an unlock starts it at once.
-    let unlocked = app.state::<AppState>().service().get().is_some_and(|v| v.is_unlocked());
+    let unlocked = app.state::<AppState>().is_unlocked();
+    let remote = app.state::<AppState>().is_remote();
     let mut listener = listener();
     listener.unlocked_since = match listener.unlocked_since {
         _ if !unlocked => None,
@@ -220,6 +227,12 @@ fn look(app: &AppHandle) {
     if listener.task.as_ref().is_some_and(|task| task.inner().is_finished()) {
         listener.task = None;
         listener.hearing = false;
+    }
+    // Listening that was begun for the other kind of vault -- the window was
+    // pointed at a server, or back -- is over: its listener has nothing to
+    // hear from any more.
+    if listener.task.is_some() && listener.remote != remote {
+        stop(&mut listener);
     }
     match (held_back, listener.task.is_some()) {
         (Some(_), true) => stop(&mut listener),
@@ -236,6 +249,7 @@ fn look(app: &AppHandle) {
                 return;
             }
             listener.retry_at = None;
+            listener.remote = remote;
             listener.task = Some(tauri::async_runtime::spawn(listen(app.clone())));
         }
         _ => {}
@@ -282,7 +296,14 @@ fn refused(why: String) {
 /// conversation. Aborted when listening must stop; the microphone and the
 /// listener go with it.
 async fn listen(app: AppHandle) {
-    let service = app.state::<AppState>().service();
+    match app.state::<AppState>().session() {
+        SessionHandle::Local(service) => listen_local(app, service).await,
+        SessionHandle::Remote(_) => listen_remote(app).await,
+    }
+}
+
+/// [`listen`] over the service in this process, which hears the name itself.
+async fn listen_local(app: AppHandle, service: Arc<jatayu_service::service::Service>) {
     let WakeLink { input, mut woken } = match service.wake_open().await {
         Ok(link) => link,
         Err(e) => return refused(e.message),
@@ -298,7 +319,7 @@ async fn listen(app: AppHandle) {
     });
     let options = EngineOptions { microphone: true, speaker: false, echo_cancellation: false };
     let filters = crate::microphone::filters();
-    let cleanup = crate::microphone::cleanup(&service).await;
+    let cleanup = crate::microphone::cleanup(&crate::remote::Session::Local(service.clone())).await;
     let engine = match AudioEngine::start(options, cleanup, sink).await {
         Ok(engine) => engine,
         Err(e) => return refused(e.to_string()),
@@ -340,6 +361,158 @@ async fn listen(app: AppHandle) {
     refused("Listening for the name stopped unexpectedly.".into());
 }
 
+// ---- a vault on another computer ---------------------------------------------
+
+/// How sure of the name the spotter must have grown ([`Spotter::peak`]) for
+/// this computer to wake the assistant on a server. The service's own
+/// listening lets its recogniser agree and asks this much only when it does
+/// not; here there is no recogniser to ask, and a false wake sends a stranger's
+/// sentence off the machine, so it is always this strict: 0.04 false wakes an
+/// hour, against 0.31 at the model's own threshold.
+const SURE: f32 = 0.99;
+
+/// How much audio is kept, so that what followed the name is still in hand
+/// when the spotter has grown sure of it.
+const KEEP: usize = 3 * 16_000;
+
+/// How long after a hit the spotter's score is let grow before it is judged:
+/// a hit is reported as soon as a step reaches the model's threshold, often
+/// before the name is over. Eight steps of 80 ms.
+const CONFIRM: u64 = 8 * jatayu_service::speech::spotter::STEP as u64;
+
+/// What is kept of the microphone, and the one hit being waited on. Plain
+/// counting, apart from the spotter, so that it can be tested without a model.
+#[derive(Default)]
+struct Tail {
+    /// The newest [`KEEP`] samples heard.
+    ring: std::collections::VecDeque<i16>,
+    /// How many samples have been heard in all, on the spotter's clock.
+    fed: u64,
+    /// The sample a hit says the name ended by, until it is judged.
+    pending: Option<u64>,
+}
+
+impl Tail {
+    fn push(&mut self, block: &[i16]) {
+        self.fed += block.len() as u64;
+        self.ring.extend(block.iter().copied());
+        let over = self.ring.len().saturating_sub(KEEP);
+        self.ring.drain(..over);
+    }
+
+    /// The spotter heard the name, ending by `end`. One is judged at a time.
+    fn hit(&mut self, end: u64) {
+        if self.pending.is_none() {
+            self.pending = Some(end);
+        }
+    }
+
+    /// The hit that has waited long enough to be judged, now no longer
+    /// waited on.
+    fn due(&mut self) -> Option<u64> {
+        let end = self.pending.filter(|end| self.fed >= end + CONFIRM)?;
+        self.pending = None;
+        Some(end)
+    }
+
+    /// What was heard after sample `end`, which is all that is ever sent:
+    /// nothing from before it.
+    fn after(&self, end: u64) -> Vec<i16> {
+        let first = self.fed - self.ring.len() as u64;
+        let skip = end.saturating_sub(first).min(self.ring.len() as u64) as usize;
+        self.ring.iter().skip(skip).copied().collect()
+    }
+}
+
+/// This computer's own listening for the name, for a vault on a server.
+struct ClientSpotter {
+    spotter: Spotter,
+    tail: Tail,
+}
+
+impl ClientSpotter {
+    fn new(model: Arc<Model>) -> Self {
+        Self { spotter: Spotter::new(model), tail: Tail::default() }
+    }
+
+    /// Hear another block of the microphone. `Some` when the name has been
+    /// heard and the spotter is sure of it: what was said after it.
+    fn hear(&mut self, block: &[i16]) -> Option<Vec<i16>> {
+        self.tail.push(block);
+        for hit in self.spotter.push(block) {
+            self.tail.hit(hit.end_sample);
+        }
+        let end = self.tail.due()?;
+        (self.spotter.peak() >= SURE).then(|| self.tail.after(end))
+    }
+}
+
+/// [`listen`] for a vault on another computer: the name is spotted here, and
+/// nothing leaves this computer until it is. Then the conversation opens as
+/// the talk key's does, over the connection, and what followed the name is
+/// its first audio.
+async fn listen_remote(app: AppHandle) {
+    let model = match Model::jatayu() {
+        Ok(model) => model,
+        Err(e) => return refused(e.message),
+    };
+    let (found, mut woken) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
+    let spotter = Mutex::new(ClientSpotter::new(model));
+    let sink: EngineSink = Arc::new(move |event| match event {
+        EngineEvent::Microphone(block) => {
+            let after = spotter.lock().unwrap_or_else(|e| e.into_inner()).hear(&block);
+            if let Some(after) = after {
+                let _ = found.send(after);
+            }
+        }
+        EngineEvent::Failed(message) => {
+            tracing::info!(error = %message, "wake word: the microphone failed");
+        }
+        EngineEvent::Played(_) => {}
+    });
+    let options = EngineOptions { microphone: true, speaker: false, echo_cancellation: false };
+    let filters = crate::microphone::filters();
+    let session = app.state::<AppState>().session().as_session();
+    let cleanup = crate::microphone::cleanup(&session).await;
+    let engine = match AudioEngine::start(options, cleanup, sink).await {
+        Ok(engine) => engine,
+        Err(e) => return refused(e.to_string()),
+    };
+    {
+        let mut listener = listener();
+        listener.hearing = true;
+        listener.problem = None;
+    }
+    let mut filters_check = tokio::time::interval(FILTERS_CHECK);
+    filters_check.tick().await;
+    loop {
+        tokio::select! {
+            heard = woken.recv() => {
+                let Some(after) = heard else { break };
+                // Something may have taken the microphone in the moment it
+                // took to hear the name: what was said was for that.
+                if hold_back(&app, &load_config()).is_some() {
+                    continue;
+                }
+                drop(engine);
+                listener().hearing = false;
+                crate::voice::set_prelude(after);
+                crate::talk::wake(&app, String::new());
+                return;
+            }
+            _ = filters_check.tick() => {
+                if crate::microphone::filters() != filters {
+                    drop(engine);
+                    listener().hearing = false;
+                    return;
+                }
+            }
+        }
+    }
+    drop(engine);
+    refused("Listening for the name stopped unexpectedly.".into());
+}
+
 // ---- commands ----------------------------------------------------------------
 
 /// What Settings draws for the wake word.
@@ -365,9 +538,6 @@ impl Reason {
     fn waiting(self) -> Option<&'static str> {
         match self {
             Reason::Off => None,
-            Reason::Remote => {
-                Some("Not listening: this window is looking at a vault on another computer.")
-            }
             Reason::Locked => Some("Not listening while the vault is locked."),
             Reason::Busy => Some("Waiting while the microphone is in use here."),
             Reason::Talking => Some("Waiting for the conversation to end."),
@@ -416,7 +586,9 @@ pub async fn set_wake_settings(
     if !enabled {
         // Voice mode and voice typing were told to expect the name it
         // listened for; switched off, it is nothing to expect.
-        app.state::<AppState>().service().forget_wake_names();
+        if let Some(service) = app.state::<AppState>().local_service() {
+            service.forget_wake_names();
+        }
     }
     {
         // A refusal is worth trying again now that something has changed.
@@ -441,10 +613,45 @@ mod tests {
     fn it_listens_only_when_on_unlocked_here_and_nothing_else_needs_the_microphone() {
         assert_eq!(reason(free()), None);
         assert_eq!(reason(Now { enabled: false, ..free() }), Some(Reason::Off));
-        assert_eq!(reason(Now { remote: true, ..free() }), Some(Reason::Remote));
         assert_eq!(reason(Now { unlocked: false, ..free() }), Some(Reason::Locked));
         assert_eq!(reason(Now { busy: true, ..free() }), Some(Reason::Busy));
         assert_eq!(reason(Now { talking: true, ..free() }), Some(Reason::Talking));
+    }
+
+    #[test]
+    fn nothing_before_the_name_is_ever_kept_for_sending() {
+        let mut tail = Tail::default();
+        tail.push(&(0..1000).map(|i| i as i16).collect::<Vec<_>>());
+        tail.hit(600);
+        assert_eq!(tail.due(), None, "the score is let grow first");
+        tail.push(&vec![7; CONFIRM as usize]);
+        let end = tail.due().expect("waited long enough");
+        assert_eq!(end, 600);
+        let after = tail.after(end);
+        assert_eq!(after.len(), 1000 + CONFIRM as usize - 600);
+        assert_eq!(after[0], 600, "the first sample after the name");
+        assert_eq!(tail.due(), None, "judged once");
+    }
+
+    #[test]
+    fn only_the_newest_three_seconds_are_held() {
+        let mut tail = Tail::default();
+        tail.push(&vec![1; KEEP]);
+        tail.push(&[2; 100]);
+        assert_eq!(tail.ring.len(), KEEP);
+        assert_eq!(tail.fed, KEEP as u64 + 100);
+        // A name that ended before what is held: only what is held can go.
+        assert_eq!(tail.after(0).len(), KEEP);
+        assert!(tail.after(u64::MAX).is_empty());
+    }
+
+    #[test]
+    fn a_second_hit_waits_for_the_first_to_be_judged() {
+        let mut tail = Tail::default();
+        tail.hit(10);
+        tail.hit(20);
+        tail.push(&vec![0; 10 + CONFIRM as usize]);
+        assert_eq!(tail.due(), Some(10));
     }
 
     #[test]

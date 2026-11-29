@@ -551,9 +551,18 @@ fn import_options(
 
 async fn begin_upload(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: BeginUpload,
 ) -> CommandResult<UploadTicket> {
+    // A file marked as Health's is hidden from a connection without Health's
+    // scope (see `sees_health`): it may not make one either, or it could
+    // file anything under a name nobody who could read it would look for.
+    if args.origin == Some(FileOrigin::Health) && !sees_health(&ctx) {
+        return Err(CommandError::new(
+            codes::FORBIDDEN,
+            "files that belong to Health are added only by a connection allowed Health's data",
+        ));
+    }
     let options = import_options(args.dir, args.origin, args.encrypted);
     svc.on_vault(move |vault| vault.begin_upload(&args.name, args.size, &options)).await
 }
@@ -581,6 +590,16 @@ pub async fn upload_chunk(
         ));
     }
     svc.on_vault(move |vault| vault.upload_chunk(&upload, offset, &bytes)).await
+}
+
+/// Where an upload stands -- how much has arrived -- so a client whose
+/// connection dropped sends only the rest.
+async fn upload_status(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: UploadRef,
+) -> CommandResult<jatayu_core::UploadState> {
+    svc.on_vault(move |vault| vault.upload_state(&args.upload)).await
 }
 
 async fn finish_upload(svc: Arc<Service>, _ctx: Ctx, args: UploadRef) -> CommandResult<FileEntry> {
@@ -979,6 +998,12 @@ pub static COMMANDS: &[crate::command::Command] = &[
         run: begin_upload,
     },
     command! {
+        name: "upload_status", scope: Files, effect: Read,
+        args: UploadRef, returns: "UploadState",
+        signature: &[("upload", "string", true)],
+        run: upload_status,
+    },
+    command! {
         name: "finish_upload", scope: Files, effect: Write,
         change: File / Created,
         args: UploadRef, returns: "FileEntry",
@@ -1201,9 +1226,14 @@ mod tests {
     fn only_the_shell_on_this_machine_is_local() {
         assert!(Ctx::local().is_local());
         assert!(Ctx::window("app-files").is_local());
-        for other in
-            [Caller::Socket, Caller::Device("phone".into()), Caller::Assistant("run-1".into())]
-        {
+        // A paired desktop is a person at a desk, but not on this machine: the
+        // folder and the paths are the server's own.
+        for other in [
+            Caller::Socket,
+            Caller::Device("phone".into()),
+            Caller::Desktop("laptop".into()),
+            Caller::Assistant("run-1".into()),
+        ] {
             assert!(!caller(other.clone()).is_local(), "{other:?}");
         }
     }

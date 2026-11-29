@@ -33,6 +33,7 @@ import type {
   AwaitedSignIn,
   BackupSettings,
   BackupView,
+  BadgeSources,
   BalanceReport,
   BankAccount,
   BankAccountId,
@@ -241,6 +242,7 @@ import type {
   Op,
   OpmlImportReport,
   OutboxItem,
+  OwnerVoice,
   PartInfo,
   PassReport,
   Pause,
@@ -362,6 +364,7 @@ import type {
   TrackerId,
   TrackerKind,
   Transcript,
+  TraySummary,
   Txn,
   TxnId,
   TxnPage,
@@ -371,6 +374,7 @@ import type {
   UnreadTarget,
   UnsubscribeOffer,
   UnsubscribeOutcome,
+  UploadState,
   UploadTicket,
   VaultStatus,
   VerificationAnswer,
@@ -459,6 +463,7 @@ export interface Commands {
   awaitOauthSignIn: { args: { signInId: string }; result: AwaitedSignIn }
   backupSettings: { args: Record<string, never>; result: BackupView }
   backupSnapshots: { args: Record<string, never>; result: SnapshotInfo[] }
+  badgeCount: { args: { sources?: BadgeSources }; result: number }
   beginConnectionSignIn: { args: { id: ConnectionId }; result: BegunConnectionSignIn }
   beginOauthSignIn: {
     args: {
@@ -922,6 +927,7 @@ export interface Commands {
   newsletterSenders: { args: { days?: number | null }; result: NewsletterSender[] }
   noteTags: { args: Record<string, never>; result: NoteTag[] }
   outbox: { args: { account?: AccountId | null }; result: OutboxItem[] }
+  ownerVoice: { args: Record<string, never>; result: OwnerVoice | null }
   plaidSetup: { args: Record<string, never>; result: PlaidSetup }
   podcastGenres: { args: Record<string, never>; result: PodcastGenre[] }
   pollAutoLock: { args: Record<string, never>; result: boolean }
@@ -1254,6 +1260,7 @@ export interface Commands {
   trash: { args: { threads: ThreadId[] }; result: Op[] }
   trashFiles: { args: { ids: string[] }; result: FileEntry[] }
   trashFolder: { args: { path: string }; result: number }
+  traySummary: { args: { meeting?: boolean }; result: TraySummary }
   trustSite: { args: { site: string }; result: AgentSettings }
   undoSend: { args: { draftId: DraftId }; result: Draft }
   unlabel: { args: { threads: ThreadId[]; label: string }; result: Op[] }
@@ -1275,6 +1282,7 @@ export interface Commands {
   updateEvent: { args: { id: EventId; draft: EventDraft; scope?: EventScope }; result: void }
   updateFiles: { args: { ids: string[]; update: FileUpdate }; result: FileEntry[] }
   updateTransactions: { args: { ids: TxnId[]; patch: TxnPatch }; result: TxnId[] }
+  uploadStatus: { args: { upload: string }; result: UploadState }
   vaultStats: { args: Record<string, never>; result: StoreStats }
   verifyPassword: { args: { password: string }; result: void }
   voiceLearning: { args: Record<string, never>; result: VoiceLearningView }
@@ -1320,6 +1328,7 @@ export const COMMAND_NAMES = {
   awaitOauthSignIn: 'await_oauth_sign_in',
   backupSettings: 'backup_settings',
   backupSnapshots: 'backup_snapshots',
+  badgeCount: 'badge_count',
   beginConnectionSignIn: 'begin_connection_sign_in',
   beginOauthSignIn: 'begin_oauth_sign_in',
   beginRecording: 'begin_recording',
@@ -1638,6 +1647,7 @@ export const COMMAND_NAMES = {
   newsletterSenders: 'newsletter_senders',
   noteTags: 'note_tags',
   outbox: 'outbox',
+  ownerVoice: 'owner_voice',
   plaidSetup: 'plaid_setup',
   podcastGenres: 'podcast_genres',
   pollAutoLock: 'poll_auto_lock',
@@ -1855,6 +1865,7 @@ export const COMMAND_NAMES = {
   trash: 'trash',
   trashFiles: 'trash_files',
   trashFolder: 'trash_folder',
+  traySummary: 'tray_summary',
   trustSite: 'trust_site',
   undoSend: 'undo_send',
   unlabel: 'unlabel',
@@ -1873,6 +1884,7 @@ export const COMMAND_NAMES = {
   updateEvent: 'update_event',
   updateFiles: 'update_files',
   updateTransactions: 'update_transactions',
+  uploadStatus: 'upload_status',
   vaultStats: 'vault_stats',
   verifyPassword: 'verify_password',
   voiceLearning: 'voice_learning',
@@ -1928,6 +1940,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'await_oauth_sign_in',
   'backup_settings',
   'backup_snapshots',
+  'badge_count',
   'begin_connection_sign_in',
   'begin_oauth_sign_in',
   'begin_recording',
@@ -2246,6 +2259,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'newsletter_senders',
   'note_tags',
   'outbox',
+  'owner_voice',
   'plaid_setup',
   'podcast_genres',
   'poll_auto_lock',
@@ -2462,6 +2476,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'trash',
   'trash_files',
   'trash_folder',
+  'tray_summary',
   'trust_site',
   'undo_send',
   'unlabel',
@@ -2480,6 +2495,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'update_event',
   'update_files',
   'update_transactions',
+  'upload_status',
   'vault_stats',
   'verify_password',
   'voice_learning',

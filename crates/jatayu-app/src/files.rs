@@ -20,12 +20,15 @@
 //! interface itself for a paste or a browser's drop, which has bytes and no path
 //! ([`upload_chunk`]).
 //!
-//! # Local only, and why
+//! # A vault on another machine
 //!
 //! Opening a file in another program and showing it in a file manager are
 //! things done to a file on *this* disk. A vault on another machine has no such
-//! file here, and what it would be asked to open there is its own business, so
-//! both refuse rather than guess.
+//! file here, so the file is brought down first -- by ranges, into a private
+//! folder of this computer's cache that is emptied when the vault locks, when
+//! the connection ends, when the app quits and after an hour -- and the copy is
+//! what is opened or shown. Which files may be opened at all is decided the same
+//! way on both: [`runs_a_program`] first, by name, before anything is fetched.
 
 use jatayu_core::files::{FileEntry, FileOrigin, UploadTicket};
 use jatayu_core::id::FileId;
@@ -39,8 +42,8 @@ use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::remote::{Remote, Session};
-use crate::state::{AppState, SessionHandle};
+use crate::remote::{Placement, Remote, Session};
+use crate::state::AppState;
 
 /// How much of a file goes in one piece of an upload, and comes down in one
 /// piece of a copy. Four megabytes: few enough round trips that a film is not
@@ -50,23 +53,14 @@ use crate::state::{AppState, SessionHandle};
 /// short.
 const CHUNK: usize = 4 * 1024 * 1024;
 
-/// Where a file the person is adding should go, as the interface asked.
-/// All of it optional: the service has a folder and a sealing rule for every
-/// origin, and these only say otherwise.
-struct Placement {
-    /// Relative to the files folder; `""` is the top.
-    dir: Option<String>,
-    origin: Option<FileOrigin>,
-    encrypted: Option<bool>,
-}
-
 // ---- adding ------------------------------------------------------------------
 
 /// Ask the system's picker for files, and add them. Answers `[]` when the
 /// picker was dismissed, which is not an error and must not be drawn as one.
 ///
-/// On the vault's own machine the paths go to the service's `import_files`,
-/// which copies from where the files are. Anywhere else each is uploaded.
+/// Through [`Session::import_paths`]: on the vault's own machine the paths go
+/// to the service's `import_files`, which copies from where the files are;
+/// anywhere else each is read here and uploaded.
 #[tauri::command]
 pub async fn pick_and_import_files(
     app: tauri::AppHandle,
@@ -82,8 +76,62 @@ pub async fn pick_and_import_files(
     }
     let ctx = crate::windows::ctx_for(webview.label());
     let placement = Placement { dir, origin, encrypted };
-    let session = state.session().as_session();
-    match &session {
+    state.session().as_session().import_paths(ctx, &paths, &placement).await
+}
+
+/// Add files by path -- what a drop of files onto a window gives, where the
+/// picker is not asked. The same as [`pick_and_import_files`] after the
+/// picking, and through the same door, so a vault on another computer takes
+/// them too: read here, uploaded there.
+///
+/// Only absolute paths, and only files: whatever a window names is read by
+/// this process, so what it may name is kept to what a drop can.
+#[tauri::command]
+pub async fn import_paths(
+    webview: tauri::Webview,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    dir: Option<String>,
+    origin: Option<FileOrigin>,
+    encrypted: Option<bool>,
+) -> CommandResult<Vec<FileEntry>> {
+    let paths = dropped_paths(paths)?;
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ctx = crate::windows::ctx_for(webview.label());
+    let placement = Placement { dir, origin, encrypted };
+    state.session().as_session().import_paths(ctx, &paths, &placement).await
+}
+
+/// The paths a window handed over, as paths to read: absolute, not empty.
+fn dropped_paths(paths: Vec<String>) -> CommandResult<Vec<PathBuf>> {
+    paths
+        .into_iter()
+        .map(|p| {
+            let path = PathBuf::from(&p);
+            if p.is_empty() || !path.is_absolute() {
+                return Err(CommandError::new(
+                    codes::INVALID,
+                    "files are added from where they are on this computer, by their full path",
+                ));
+            }
+            Ok(path)
+        })
+        .collect()
+}
+
+/// [`Session::import_paths`]'s work. A vault in this process copies from
+/// where the files are, as it always has; one on another computer is sent each
+/// file in chunks, and a chunk lost to the network is asked after and sent
+/// again from where the other end has got to.
+pub(crate) async fn import_paths_via(
+    session: &Session,
+    ctx: Ctx,
+    paths: &[PathBuf],
+    placement: &Placement,
+) -> CommandResult<Vec<FileEntry>> {
+    match session {
         Session::Local(_) => {
             let paths: Vec<String> =
                 paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
@@ -95,22 +143,35 @@ pub async fn pick_and_import_files(
             });
             from_value(session.call(ctx, "import_files", args).await?)
         }
-        Session::Remote(_) => {
+        Session::Remote(remote) => {
             let mut added = Vec::with_capacity(paths.len());
-            for path in &paths {
-                added.push(upload_path(&session, &ctx, path, &placement).await?);
+            for path in paths {
+                added.push(upload_path(session, remote, &ctx, path, placement).await?);
             }
             Ok(added)
         }
     }
 }
 
+/// How many times one upload is picked up again after the network dropped it.
+const RESUMES: u32 = 3;
+
+/// Whether an error is the connection and not the request: what resuming an
+/// upload can help with.
+fn is_network(e: &CommandError) -> bool {
+    matches!(e.code.as_str(), codes::NETWORK | codes::UNREACHABLE | codes::TIMED_OUT)
+}
+
 /// Upload one file from this machine to the vault the session is looking at:
-/// `begin_upload`, the chunks, `finish_upload`. A chunk that fails cancels the
-/// upload, so what was staged for it does not sit on the other machine's disk
-/// until something sweeps it.
+/// `begin_upload`, the chunks, `finish_upload`. A chunk that fails for the
+/// network's sake is not the end: the other end is asked how much it has
+/// (`upload_status`) and the file is read on from there, a few times over.
+/// Any other failure -- or the last of those -- cancels the upload, so what was
+/// staged for it does not sit on the other machine's disk until something
+/// sweeps it.
 async fn upload_path(
     session: &Session,
+    remote: &Remote,
     ctx: &Ctx,
     path: &Path,
     placement: &Placement,
@@ -124,6 +185,7 @@ async fn upload_path(
     if !metadata.is_file() {
         return Err(CommandError::new(codes::INVALID, format!("{name} is not a file")));
     }
+    drop(file);
 
     let begun = session
         .call(
@@ -140,27 +202,54 @@ async fn upload_path(
         .await?;
     let ticket: UploadTicket = from_value(begun)?;
 
-    if let Err(e) = send_chunks(session, ctx, &ticket.upload, file, path).await {
-        let cancel = json!({ "upload": ticket.upload });
-        let _ = session.call(ctx.clone(), "cancel_upload", cancel).await;
-        return Err(e);
+    let mut from = 0u64;
+    let mut resumed = 0u32;
+    loop {
+        match send_chunks(session, ctx, &ticket.upload, path, from).await {
+            Ok(()) => break,
+            Err(e) if is_network(&e) && resumed < RESUMES => {
+                resumed += 1;
+                tokio::time::sleep(std::time::Duration::from_secs(u64::from(resumed))).await;
+                // Where the other end got to, which is not necessarily where
+                // this end last heard: the chunk that failed may have landed.
+                match remote.client.upload_state(ctx, &ticket.upload).await {
+                    Ok(state) => from = state.received,
+                    Err(_) => {
+                        cancel_upload(session, ctx, &ticket.upload).await;
+                        return Err(e);
+                    }
+                }
+            }
+            Err(e) => {
+                cancel_upload(session, ctx, &ticket.upload).await;
+                return Err(e);
+            }
+        }
     }
     let finished = session.call(ctx.clone(), "finish_upload", json!({ "upload": ticket.upload }));
     from_value(finished.await?)
 }
 
-/// Read `file` a chunk at a time and send each where the upload has got to.
-/// What the vault answers is the bytes it holds so far, which has to be exactly
-/// what was sent so far: anything else is a chunk that did not land, and
-/// carrying on would build a file with a hole in it.
+async fn cancel_upload(session: &Session, ctx: &Ctx, upload: &str) {
+    let _ = session.call(ctx.clone(), "cancel_upload", json!({ "upload": upload })).await;
+}
+
+/// Read the file at `path` from byte `from` a chunk at a time and send each
+/// where the upload has got to. What the vault answers is the bytes it holds
+/// so far, which has to be exactly what was sent so far: anything else is a
+/// chunk that did not land, and carrying on would build a file with a hole in
+/// it.
 async fn send_chunks(
     session: &Session,
     ctx: &Ctx,
     upload: &str,
-    mut file: std::fs::File,
     path: &Path,
+    from: u64,
 ) -> CommandResult<()> {
-    let mut offset = 0u64;
+    use std::io::{Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).map_err(|e| io(path, e))?;
+    file.seek(SeekFrom::Start(from)).map_err(|e| io(path, e))?;
+    let mut offset = from;
     loop {
         let (back, bytes) = read_chunk(file, path).await?;
         file = back;
@@ -251,45 +340,68 @@ pub async fn pick_files_folder(app: tauri::AppHandle) -> CommandResult<Option<St
 
 /// Open a file in the program the system uses for it. A sealed file is
 /// decrypted into a private folder outside the files folder first (the vault's
-/// `open_file_copy`), which is why this is not left to the interface to do with
-/// a path.
+/// `open_file_copy`), and one in a vault on another computer is brought down
+/// into a private folder here -- which is why this is not left to the interface
+/// to do with a path.
 ///
 /// Refuses what would *run* rather than be shown -- see [`runs_a_program`].
 #[tauri::command]
 pub async fn open_file_externally(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     id: FileId,
 ) -> CommandResult<()> {
-    open_in_program(app, here(&state)?, id).await
+    let ctx = crate::windows::ctx_for(webview.label());
+    open_in_program(app, state.session().as_session(), ctx, id).await
 }
 
-/// [`open_file_externally`]'s work, for whoever has the service in hand
-/// rather than a window's state: the assistant opening a file for somebody
-/// at this computer (`crate::desk`) is held to exactly the refusal and the
+/// The refusal for a file that would run when opened.
+fn refuse_program(name: &str) -> CommandError {
+    CommandError::new(
+        codes::FORBIDDEN,
+        format!(
+            "{name} is a program, script or web page that can run code when it is opened, \
+             and Jatayu will not open one for you. Show it in its folder to open it \
+             yourself."
+        ),
+    )
+}
+
+/// What a file is called, asked of whichever vault the session is on.
+async fn entry_name(session: &Session, ctx: &Ctx, id: FileId) -> CommandResult<String> {
+    match session {
+        Session::Local(service) => {
+            let vault = service.require_unlocked()?;
+            jatayu_service::blocking(move || Ok(vault.file(id)?.name)).await
+        }
+        Session::Remote(_) => {
+            let detail = session.call(ctx.clone(), "get_file", json!({ "id": id })).await?;
+            detail
+                .pointer("/file/name")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| CommandError::new(codes::NOT_FOUND, "there is no such file"))
+        }
+    }
+}
+
+/// [`open_file_externally`]'s work, for whoever has a session in hand rather
+/// than a window's state: the assistant opening a file for somebody at this
+/// computer (`crate::desk`) is held to exactly the refusal and the
 /// sealed-file copy Files' own "Open" has, because it is the same code.
 pub(crate) async fn open_in_program(
     app: tauri::AppHandle,
-    service: std::sync::Arc<jatayu_service::Service>,
+    session: Session,
+    ctx: Ctx,
     id: FileId,
 ) -> CommandResult<()> {
-    let vault = service.require_unlocked()?;
-    let path = jatayu_service::blocking(move || {
-        let entry = vault.file(id)?;
-        if runs_a_program(&entry.name) {
-            return Err(CommandError::new(
-                codes::FORBIDDEN,
-                format!(
-                    "{} is a program, script or web page that can run code when it is opened, \
-                     and Jatayu will not open one for you. Show it in its folder to open it \
-                     yourself.",
-                    entry.name
-                ),
-            ));
-        }
-        Ok(vault.open_file_copy(id)?)
-    })
-    .await?;
+    // By name, before anything is fetched: a program is not worth a download.
+    let name = entry_name(&session, &ctx, id).await?;
+    if runs_a_program(&name) {
+        return Err(refuse_program(&name));
+    }
+    let path = session.open_copy(ctx, id).await?;
     // A process to start, and on some systems a round trip to a service:
     // neither is for the thread the window is running on.
     jatayu_service::blocking(move || {
@@ -301,15 +413,28 @@ pub(crate) async fn open_in_program(
 }
 
 /// Show a plain file in the system's file manager. A sealed file has no place
-/// on this disk to show.
+/// on this disk to show, and nor has one in a vault on another computer: for
+/// those the private copy this computer makes to open it is what is shown.
 #[tauri::command]
 pub async fn reveal_file(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     id: FileId,
 ) -> CommandResult<()> {
-    let vault = here(&state)?.require_unlocked()?;
-    let path = jatayu_service::blocking(move || Ok(vault.plain_path(id)?)).await?;
+    let session = state.session().as_session();
+    let path = match &session {
+        Session::Local(service) => {
+            let vault = service.require_unlocked()?;
+            jatayu_service::blocking(move || Ok(vault.plain_path(id)?)).await?
+        }
+        Session::Remote(_) => {
+            let ctx = crate::windows::ctx_for(webview.label());
+            // Not refused when it is a program, as it is not when it is plain
+            // and here: showing a file is the way to open one yourself.
+            session.open_copy(ctx, id).await?
+        }
+    };
     // On Linux this is a call to the desktop's file manager over D-Bus, made
     // with zbus's own blocking runtime, which panics when it is started from
     // inside an async task -- hence a thread of its own, as `notice.rs` has to
@@ -326,15 +451,57 @@ pub async fn reveal_file(
     .await
 }
 
-/// The service, if this window's vault is in this process; an error that says
-/// what to do instead if it is on another machine.
-fn here(state: &AppState) -> CommandResult<std::sync::Arc<jatayu_service::Service>> {
-    match state.session() {
-        SessionHandle::Local(service) => Ok(service),
-        SessionHandle::Remote(_) => Err(CommandError::new(
-            codes::UNSUPPORTED,
-            "That file is on another computer. Save a copy of it to open it here.",
-        )),
+/// [`Session::open_copy`]'s work. In this process the vault's own
+/// `open_file_copy`; on another computer the file is downloaded into a private
+/// folder of this one's cache ([`crate::remote::copies`]) that is emptied
+/// when the vault locks, the connection ends, the app quits, and an hour
+/// after it was made. The same trade a sealed file's decrypted copy is on the
+/// vault's own machine, and documented the same.
+pub(crate) async fn open_copy(session: &Session, ctx: &Ctx, id: FileId) -> CommandResult<PathBuf> {
+    match session {
+        Session::Local(service) => {
+            let vault = service.require_unlocked()?;
+            jatayu_service::blocking(move || Ok(vault.open_file_copy(id)?)).await
+        }
+        Session::Remote(remote) => {
+            let name = entry_name(session, ctx, id).await?;
+            let dir = crate::remote::copies::fresh_dir(&remote.client.connection().id, id)?;
+            download(remote, id, &dir, &name).await
+        }
+    }
+}
+
+/// [`Session::download_file`]'s work: a copy of file `id` in `dir`, under its
+/// own name or a free one beside it, never over anything. `name_hint` is what
+/// the caller already knows it is called, to save asking a vault on another
+/// computer; empty to ask.
+pub(crate) async fn download_file(
+    session: &Session,
+    ctx: &Ctx,
+    id: FileId,
+    dir: &Path,
+    name_hint: &str,
+) -> CommandResult<PathBuf> {
+    match session {
+        Session::Local(service) => {
+            let vault = service.require_unlocked()?;
+            let dir = dir.to_path_buf();
+            jatayu_service::blocking(move || {
+                let entry = vault.file(id)?;
+                let dest = free_name(&dir, &entry.name);
+                vault.export_file(id, &dest)?;
+                Ok(dest)
+            })
+            .await
+        }
+        Session::Remote(remote) => {
+            let name = if name_hint.is_empty() {
+                entry_name(session, ctx, id).await?
+            } else {
+                name_hint.to_string()
+            };
+            download(remote, id, dir, &name).await
+        }
     }
 }
 
@@ -483,13 +650,13 @@ pub async fn export_files(
     }
     let Some(dir) = ask_folder(&app, "Save copies to").await else { return Ok(0) };
     let ctx = crate::windows::ctx_for(webview.label());
-    let handle = state.session();
+    let session = state.session().as_session();
 
     let mut saved = 0u64;
     let mut first_failure: Option<CommandError> = None;
     for id in &ids {
-        match export_one(&handle, &ctx, *id, &dir).await {
-            Ok(()) => saved += 1,
+        match session.download_file(ctx.clone(), *id, &dir, "").await {
+            Ok(_) => saved += 1,
             Err(e) => {
                 tracing::warn!(%id, error = %e, "could not save a copy of a file");
                 if first_failure.is_none() {
@@ -508,36 +675,10 @@ pub async fn export_files(
     }
 }
 
-async fn export_one(
-    handle: &SessionHandle,
-    ctx: &Ctx,
-    id: FileId,
-    dir: &Path,
-) -> CommandResult<()> {
-    match handle {
-        SessionHandle::Local(service) => {
-            let vault = service.require_unlocked()?;
-            let dir = dir.to_path_buf();
-            jatayu_service::blocking(move || {
-                let entry = vault.file(id)?;
-                vault.export_file(id, &free_name(&dir, &entry.name))?;
-                Ok(())
-            })
-            .await
-        }
-        SessionHandle::Remote(remote) => {
-            let session = handle.as_session();
-            let detail = session.call(ctx.clone(), "get_file", json!({ "id": id })).await?;
-            let name = detail.pointer("/file/name").and_then(Value::as_str).unwrap_or("file");
-            download(remote, id, dir, name).await
-        }
-    }
-}
-
 /// Copy a file from the vault on the other end of `remote` into `dir`, a range
 /// at a time, by way of a neighbouring file that is renamed once it is whole, so
 /// a connection lost half way cannot leave half a film under the film's name.
-async fn download(remote: &Remote, id: FileId, dir: &Path, name: &str) -> CommandResult<()> {
+async fn download(remote: &Remote, id: FileId, dir: &Path, name: &str) -> CommandResult<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     // `create_new`: whatever is already called this is somebody's, not ours.
@@ -555,7 +696,8 @@ async fn download(remote: &Remote, id: FileId, dir: &Path, name: &str) -> Comman
         // The name is chosen now, not when the copy began: another file may
         // have taken it in the time a film takes to arrive.
         let dest = free_name(dir, name);
-        std::fs::rename(&temp, &dest).map_err(|e| io(&dest, e))
+        std::fs::rename(&temp, &dest).map_err(|e| io(&dest, e))?;
+        Ok(dest)
     });
     if finished.is_err() {
         let _ = std::fs::remove_file(&temp);

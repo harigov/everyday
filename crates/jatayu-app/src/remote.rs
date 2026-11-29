@@ -13,12 +13,32 @@
 //! after a few failures says so as a *condition* rather than a toast -- the
 //! vault being unreachable is true until it is not, which is what
 //! `Notices.svelte` is for.
+//!
+//! # What else a connection carries
+//!
+//! The stream's changes arrive stamped with where they were made, and the
+//! server names this shell's own windows `"<device>#<window>"`
+//! ([`localize_origin`] turns that back into what the interface compares
+//! with). The lock state is kept as a flag the shell's gates read
+//! ([`Remote::unlocked`]). A desktop paired as a desk also lends its desk to
+//! the computer it is connected to (`jatayu_server::client::DeskOffer`), so
+//! the assistant there can open a link here, ask a question on this panel and
+//! type where this keyboard has focus. And files cross by upload and download
+//! ([`Session::import_paths`], [`Session::download_file`],
+//! [`Session::open_copy`]), since a path on this computer means nothing on
+//! that one.
 
+#[cfg(desktop)]
+use jatayu_core::files::{FileEntry, FileOrigin};
+#[cfg(desktop)]
+use jatayu_core::id::FileId;
 use jatayu_server::client::{Connection, RemoteClient, ServerEvent};
 use jatayu_service::error::{CommandError, CommandResult};
 use jatayu_service::events::EventSink;
 use jatayu_service::{Ctx, Service};
-use std::sync::Arc;
+#[cfg(desktop)]
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 /// What this window is looking at.
@@ -27,6 +47,18 @@ pub enum Session {
     Local(Arc<Service>),
     /// A vault on another machine.
     Remote(Arc<Remote>),
+}
+
+/// Where a file being added should go, as the interface asked. All of it
+/// optional: the service has a folder and a sealing rule for every origin, and
+/// these only say otherwise.
+#[cfg(desktop)]
+#[derive(Debug, Clone, Default)]
+pub struct Placement {
+    /// Relative to the files folder; `None` is the top.
+    pub dir: Option<String>,
+    pub origin: Option<FileOrigin>,
+    pub encrypted: Option<bool>,
 }
 
 /// A connection, and the task watching it.
@@ -44,6 +76,8 @@ impl Drop for Remote {
     fn drop(&mut self) {
         let _ = self.stop.send(true);
         self.client.clear_cache();
+        // The connection is over: so are the copies of its files made to open.
+        copies::wipe(&self.client.connection().id);
     }
 }
 
@@ -95,36 +129,99 @@ fn should_warn(failures: u32, told: bool) -> bool {
     failures >= QUIET_FAILURES && !told
 }
 
+/// What a connection's origin means in this shell's own scheme: the one the
+/// interface compares a change's `origin` with its own to decide whether to
+/// reload.
+///
+/// - `"<me>#<window>"` is this shell's own window (`"local"`, `"window:app-todo"`
+///   ...), as the server stamped it from the window header: `"<window>"`.
+/// - `"local"` and `"window:*"` from the server are the *server's* own windows
+///   -- when that is a desktop app too -- and must not equal ours, or the main
+///   window would take the host's writes for its own and not reload: `"host:..."`.
+/// - Everything else (other devices, `"socket"`, `"assistant"`, web sessions)
+///   is unchanged, as is no origin.
+pub(crate) fn localize_origin(me: &str, origin: Option<String>) -> Option<String> {
+    let origin = origin?;
+    if !me.is_empty()
+        && let Some(window) = origin.strip_prefix(me).and_then(|rest| rest.strip_prefix('#'))
+        && !window.is_empty()
+    {
+        return Some(window.to_string());
+    }
+    if origin == "local" || origin.starts_with("window:") {
+        return Some(format!("host:{origin}"));
+    }
+    Some(origin)
+}
+
 impl Remote {
     /// Connect, and start listening for what the server says.
-    pub fn start(client: RemoteClient, sink: Arc<dyn EventSink>) -> Arc<Self> {
+    ///
+    /// `app` is for the desk this desktop lends the computer it connects to;
+    /// a phone has none to lend.
+    pub fn start(
+        client: RemoteClient,
+        sink: Arc<dyn EventSink>,
+        app: &tauri::AppHandle,
+    ) -> Arc<Self> {
         let client = Arc::new(client);
         let (stop, mut rx) = tokio::sync::watch::channel(false);
+        let desk_stop = stop.subscribe();
         let remote = Arc::new(Self {
             client: client.clone(),
             stop,
             unlocked: std::sync::atomic::AtomicBool::new(false),
         });
+        // The device's id is what the server prefixes this shell's windows'
+        // origins with.
+        let me = client.connection().id.clone();
+        let weak = Arc::downgrade(&remote);
+
+        #[cfg(desktop)]
+        {
+            let offer = desk_offer(app);
+            let client = client.clone();
+            // In the runtime, because starting the link spawns on it.
+            tauri::async_runtime::spawn(async move {
+                // Detached: the link ends when `desk_stop` turns true, with the session.
+                drop(client.start_desk_link(offer, desk_stop));
+            });
+        }
+        #[cfg(mobile)]
+        let _ = (app, desk_stop);
 
         tauri::async_runtime::spawn(async move {
             let mut failures = 0u32;
             let mut told = false;
+            // What the other end says about its lock, now: the stream only
+            // says when it *changes*.
+            seed_unlocked(&weak, &client).await;
             loop {
                 if *rx.borrow() {
                     return;
                 }
                 let sink_for_stream = sink.clone();
                 let cache_owner = client.clone();
+                let lock_owner = weak.clone();
+                let me = me.clone();
                 let stream = client.events(move |event| match event {
                     ServerEvent::Notify(notification) => sink_for_stream.notify(notification),
-                    ServerEvent::Changed(change) => sink_for_stream.changed(change),
+                    ServerEvent::Changed(mut change) => {
+                        change.origin = localize_origin(&me, change.origin.take());
+                        sink_for_stream.changed(change)
+                    }
                     ServerEvent::LockState { locked } => {
+                        if let Some(remote) = lock_owner.upgrade() {
+                            remote.set_unlocked(!locked);
+                        }
                         if locked {
                             // Every cached byte belongs to a vault that is no
                             // longer open. This is the one place a client holds
                             // plaintext, and the lock screen must mean it holds
-                            // none.
+                            // none -- the pictures and blobs in memory, and the
+                            // copies of files made to open in other programs.
                             cache_owner.clear_cache();
+                            copies::wipe(&cache_owner.connection().id);
                         }
                         sink_for_stream.lock_state(locked);
                     }
@@ -185,6 +282,9 @@ impl Remote {
                 // it back to zero.
                 if client.reachable().await {
                     failures = 0;
+                    // It may have locked, or been unlocked, while nobody could
+                    // hear: the stream said nothing about an outage.
+                    seed_unlocked(&weak, &client).await;
                     if told {
                         told = false;
                         sink.notify(
@@ -201,6 +301,41 @@ impl Remote {
         });
 
         remote
+    }
+}
+
+/// Ask the other end whether its vault is unlocked and remember the answer.
+/// An answer that does not come leaves what was there: the stream's own
+/// lock-state events keep it right from then on, and unknown is locked.
+async fn seed_unlocked(remote: &Weak<Remote>, client: &RemoteClient) {
+    let Ok(value) = client.call(&Ctx::local(), "status", serde_json::json!({})).await else {
+        return;
+    };
+    let unlocked = serde_json::from_value::<jatayu_core::VaultStatus>(value)
+        .map(|status| status.unlocked)
+        .unwrap_or(false);
+    if let Some(remote) = remote.upgrade() {
+        remote.set_unlocked(unlocked);
+    }
+}
+
+/// This desktop's desk, panel, typist and presence, as lent to the computer
+/// holding the vault.
+///
+/// The typist is a getter because it is the talk key's session's, which comes
+/// and goes -- and is only ever offered to a conversation the talk key or the
+/// wake word began (`crate::talk::current_typist` answers `None` otherwise).
+#[cfg(desktop)]
+fn desk_offer(app: &tauri::AppHandle) -> jatayu_server::client::DeskOffer {
+    use jatayu_service::agent::Typist;
+    let for_typist = app.clone();
+    let typist: Arc<dyn Fn() -> Option<Arc<dyn Typist>> + Send + Sync> =
+        Arc::new(move || crate::talk::current_typist(&for_typist));
+    jatayu_server::client::DeskOffer {
+        desk: Arc::new(crate::desk::AppDesk::new(app.clone())),
+        asker: Some(Arc::new(crate::askcard::PanelAsker::new(app.clone()))),
+        typist: Some(typist),
+        presence: Some(Arc::new(crate::presence::DeskPresence::new(app))),
     }
 }
 
@@ -290,6 +425,44 @@ impl Session {
         }
     }
 
+    /// Add files from this computer, wherever the vault is. In this process the
+    /// service copies them from where they are, as it always did; on another
+    /// computer each is read here and uploaded, resuming after a dropped
+    /// connection. Either way one entry per path, in order.
+    #[cfg(desktop)]
+    pub async fn import_paths(
+        &self,
+        ctx: Ctx,
+        paths: &[PathBuf],
+        placement: &Placement,
+    ) -> CommandResult<Vec<FileEntry>> {
+        crate::files::import_paths_via(self, ctx, paths, placement).await
+    }
+
+    /// Save a copy of file `id` in `dest_dir`, wherever the vault is, under
+    /// its own name or a free one beside it (never over anything), and answer
+    /// where it went. `name_hint` is what the caller knows it is called;
+    /// empty to have it looked up.
+    #[cfg(desktop)]
+    pub async fn download_file(
+        &self,
+        ctx: Ctx,
+        id: FileId,
+        dest_dir: &Path,
+        name_hint: &str,
+    ) -> CommandResult<PathBuf> {
+        crate::files::download_file(self, &ctx, id, dest_dir, name_hint).await
+    }
+
+    /// A path on this computer for file `id` to be opened from: the vault's
+    /// own copy in this process; for another computer's, a download into a
+    /// private cache folder that is emptied when the vault locks, the
+    /// connection ends, the app quits, and an hour after it was made.
+    #[cfg(desktop)]
+    pub async fn open_copy(&self, ctx: Ctx, id: FileId) -> CommandResult<PathBuf> {
+        crate::files::open_copy(self, &ctx, id).await
+    }
+
     /// Run a command, wherever the vault is.
     pub async fn call(
         &self,
@@ -373,6 +546,125 @@ impl Session {
     }
 }
 
+/// The copies of files from a vault on another computer, made so they can be
+/// opened in programs of this one.
+///
+/// `<cache>/jatayu/open-copies/<connection id>/<file id>/<name>`, every level
+/// `0700`. Plaintext of a vault that is not here, so it is kept as briefly as
+/// being opened allows: wiped when that vault locks, when its connection
+/// ends, at start and quit, and by an hour's age ([`STALE`]).
+#[cfg_attr(mobile, allow(dead_code))]
+pub(crate) mod copies {
+    use jatayu_core::id::FileId;
+    use jatayu_service::error::{CommandError, CommandResult, codes};
+    use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
+
+    /// How long a copy lives however it is used, as on the vault's own machine.
+    pub(crate) const STALE: Duration = Duration::from_secs(60 * 60);
+
+    /// The user's cache directory, by the platform's convention.
+    fn cache_dir() -> PathBuf {
+        let from_env =
+            |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        #[cfg(target_os = "macos")]
+        let found = from_env("HOME").map(|h| h.join("Library").join("Caches"));
+        #[cfg(windows)]
+        let found = from_env("LOCALAPPDATA");
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let found =
+            from_env("XDG_CACHE_HOME").or_else(|| from_env("HOME").map(|h| h.join(".cache")));
+        found.unwrap_or_else(std::env::temp_dir)
+    }
+
+    /// Where every connection's copies live.
+    pub(crate) fn root() -> PathBuf {
+        cache_dir().join("jatayu").join("open-copies")
+    }
+
+    /// A connection's own folder. Its id is a device id the server minted, but
+    /// is kept to a single plain path component all the same.
+    fn connection_dir(connection: &str) -> PathBuf {
+        let clean: String =
+            connection.chars().filter(|c| c.is_ascii_alphanumeric() || "-_".contains(*c)).collect();
+        root().join(if clean.is_empty() { "_".to_string() } else { clean })
+    }
+
+    /// An empty private folder for file `id` of `connection`, anything there
+    /// from before gone: a copy is always made anew, so it is never stale.
+    pub(crate) fn fresh_dir(connection: &str, id: FileId) -> CommandResult<PathBuf> {
+        sweep_stale(STALE);
+        let dir = connection_dir(connection).join(id.to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        for level in [root(), connection_dir(connection), dir.clone()] {
+            jatayu_core::fsutil::create_private_dir(&level)
+                .map_err(|e| CommandError::new(codes::IO, format!("{}: {e}", level.display())))?;
+        }
+        Ok(dir)
+    }
+
+    /// Delete everything made for `connection`.
+    pub(crate) fn wipe(connection: &str) {
+        let _ = std::fs::remove_dir_all(connection_dir(connection));
+    }
+
+    /// Delete every connection's copies. At start, to clear what a crash left,
+    /// and at quit.
+    pub(crate) fn wipe_all() {
+        let _ = std::fs::remove_dir_all(root());
+    }
+
+    /// Delete the copies older than `older_than`, in every connection's folder.
+    pub(crate) fn sweep_stale(older_than: Duration) {
+        let Ok(connections) = std::fs::read_dir(root()) else { return };
+        for connection in connections.flatten() {
+            let Ok(files) = std::fs::read_dir(connection.path()) else { continue };
+            for file in files.flatten() {
+                let old = file
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|made| SystemTime::now().duration_since(made).ok())
+                    .is_some_and(|age| age >= older_than);
+                if old {
+                    let _ = std::fs::remove_dir_all(file.path());
+                }
+            }
+        }
+    }
+}
+
+/// Run a command from code that is not `async` -- a menu rebuild, a recount on
+/// a blocking thread -- and wait for it, at most `wait`; `None` for a failure
+/// or a vault that did not answer in time.
+///
+/// On a thread of its own, so it is never the async runtime blocking on
+/// itself, which is what calling `block_on` from one of its workers is. The
+/// tray and the badge ask this way: they are drawn by threads that cannot
+/// `await`, and what they ask is the same wherever the vault is.
+#[cfg(desktop)]
+pub(crate) fn call_blocking(
+    session: Session,
+    name: &'static str,
+    args: serde_json::Value,
+    wait: Duration,
+) -> Option<serde_json::Value> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                tauri::async_runtime::block_on(async move {
+                    tokio::time::timeout(wait, session.call(Ctx::local(), name, args))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                })
+            })
+            .join()
+            .ok()
+            .flatten()
+    })
+}
+
 /// Reconnect to a server this copy has paired with before.
 pub async fn resume(id: &str) -> CommandResult<RemoteClient> {
     let connection = crate::remotes::list()
@@ -443,5 +735,80 @@ mod tests {
             should_warn(QUIET_FAILURES, false),
             "told reset by a reconnect: the same threshold warns again on a later streak"
         );
+    }
+
+    fn localized(me: &str, origin: &str) -> Option<String> {
+        localize_origin(me, Some(origin.to_string()))
+    }
+
+    /// The origin scheme the interface compares with: this shell's own
+    /// windows come back as the names it knows them by, the server's own
+    /// windows are made not to equal ours, and nobody else's is touched.
+    #[test]
+    fn an_origin_from_the_server_is_put_into_this_shells_own_scheme() {
+        let me = "dev-1";
+        assert_eq!(localized(me, "dev-1#local").as_deref(), Some("local"));
+        assert_eq!(localized(me, "dev-1#window:app-todo").as_deref(), Some("window:app-todo"));
+        // The host's own windows, when it is a desktop app too.
+        assert_eq!(localized(me, "local").as_deref(), Some("host:local"));
+        assert_eq!(localized(me, "window:app-todo").as_deref(), Some("host:window:app-todo"));
+        // Other devices, the assistant, the socket, web sessions: unchanged.
+        for other in ["dev-2", "dev-2#local", "socket", "assistant", "abc.tab1", "dev-10#local"] {
+            assert_eq!(localized(me, other).as_deref(), Some(other), "{other}");
+        }
+        // The bare device id is its own echo, which the server never sends;
+        // were it to, it is not a window name.
+        assert_eq!(localized(me, "dev-1").as_deref(), Some("dev-1"));
+        // Nothing stays nothing, and an empty window is not a window.
+        assert_eq!(localize_origin(me, None), None);
+        assert_eq!(localized(me, "dev-1#").as_deref(), Some("dev-1#"));
+        // An unknown device id cannot make everything look like ours.
+        assert_eq!(localized("", "#local").as_deref(), Some("#local"));
+    }
+
+    /// A copy made to open is put in a folder of its own and wiped by
+    /// connection, and the connection's id cannot reach out of its folder.
+    #[test]
+    fn copies_are_kept_per_connection_and_wiped_with_it() {
+        let cache = tempfile::tempdir().unwrap();
+        // The only test in this crate that points the cache somewhere: set
+        // before anything reads it, and the other tests here never do.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            std::env::set_var("XDG_CACHE_HOME", cache.path());
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = &cache;
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let id = FileId::new();
+            let a = copies::fresh_dir("conn-a", id).unwrap();
+            let b = copies::fresh_dir("../conn-b", id).unwrap();
+            assert!(a.starts_with(cache.path()) && b.starts_with(cache.path()));
+            assert!(b.starts_with(copies::root()), "a hostile id stays inside the root");
+            std::fs::write(a.join("x.txt"), b"plaintext").unwrap();
+            std::fs::write(b.join("y.txt"), b"plaintext").unwrap();
+
+            copies::wipe("conn-a");
+            assert!(!a.exists());
+            assert!(b.exists(), "another connection's copies are not touched");
+
+            // Made anew every time: nothing from before is left in the folder.
+            let again = copies::fresh_dir("../conn-b", id).unwrap();
+            assert_eq!(again, b);
+            assert!(!again.join("y.txt").exists());
+
+            // Nothing is older than an hour yet, and everything is older than zero.
+            std::fs::write(again.join("z.txt"), b"x").unwrap();
+            copies::sweep_stale(copies::STALE);
+            assert!(again.join("z.txt").exists());
+            copies::sweep_stale(Duration::ZERO);
+            assert!(!again.exists());
+            copies::wipe_all();
+            assert!(!copies::root().exists());
+        }
     }
 }

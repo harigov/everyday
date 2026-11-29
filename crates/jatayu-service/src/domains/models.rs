@@ -122,7 +122,7 @@ async fn save_model_settings(
 
     // One batch `Change` for every account that lost its acknowledgement --
     // the collector saw the vault's own writes, in order.
-    let origin = ctx.caller.origin().map(str::to_string);
+    let origin = ctx.origin();
     let touched = crate::touched::current();
     crate::events::emit_touched(
         svc.events().as_ref(),

@@ -171,7 +171,7 @@ async fn save_account(svc: Arc<Service>, ctx: Ctx, args: SaveAccount) -> Command
     let account_id = account.id;
     let mail_on = account.services.mail;
     let now = svc.now();
-    let local = ctx.is_local();
+    let may_retarget = may_retarget(&ctx, now);
     let (signatures_changed, reconnect) = blocking({
         let vault = vault.clone();
         move || {
@@ -183,8 +183,8 @@ async fn save_account(svc: Arc<Service>, ctx: Ctx, args: SaveAccount) -> Command
                 *username = username.trim().to_string();
             }
             let stored = vault.account(account_id).ok();
-            if !local && stored.as_ref().is_some_and(|old| retargets_credential(old, &account)) {
-                return Err(CommandError::new(codes::FORBIDDEN, SERVERS_ARE_LOCAL));
+            if stored.as_ref().is_some_and(|old| retargets_credential(old, &account)) {
+                may_retarget?;
             }
             check_servers(&account, stored.as_ref())?;
             account.check_signatures(stored.as_ref())?;
@@ -233,8 +233,23 @@ async fn save_account(svc: Arc<Service>, ctx: Ctx, args: SaveAccount) -> Command
 }
 
 const SERVERS_ARE_LOCAL: &str = "the servers an account signs in to can be changed only from \
-    the computer that holds the vault: from anywhere else the stored password or sign-in \
-    would be sent to whatever address was typed. Change it there";
+    a computer of your own: from anywhere else the stored password or sign-in would be sent \
+    to whatever address was typed. Change it there";
+
+/// Whether this caller may move an existing account's credential to another
+/// server: the owner at a computer of their own. The vault's own window may;
+/// a paired desktop may once it has shown the vault password again
+/// ([`Ctx::require_trusted`], else `proof_needed`); a phone, a browser
+/// session, the socket and the assistant may not.
+fn may_retarget(ctx: &Ctx, now: jiff::Timestamp) -> CommandResult<()> {
+    if ctx.is_local() {
+        Ok(())
+    } else if ctx.is_present() {
+        ctx.require_trusted(now)
+    } else {
+        Err(CommandError::new(codes::FORBIDDEN, SERVERS_ARE_LOCAL))
+    }
+}
 
 /// The address a sign-in is begun at and exchanged with, for an OAuth
 /// account; nothing for a password one, which has no such address.
@@ -738,7 +753,7 @@ mod tests {
                 edit(&mut moved);
                 let refused = save(&svc, caller.clone(), &moved).await.unwrap_err();
                 assert_eq!(refused.code, codes::FORBIDDEN, "{what} from {:?}", caller.caller);
-                assert!(refused.message.contains("computer that holds the vault"), "{refused}");
+                assert!(refused.message.contains("computer of your own"), "{refused}");
                 let kept = vault.account(account.id).unwrap();
                 assert_eq!(
                     (&kept.imap, &kept.smtp, &kept.caldav),
@@ -747,6 +762,25 @@ mod tests {
                 );
             }
         }
+
+        // A paired desktop is the owner at a computer of their own, but this
+        // moves a stored password: it must have shown the vault password.
+        let desktop = Ctx {
+            caller: Caller::Desktop("laptop".into()),
+            scopes: vec![Scope::Accounts],
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        };
+        let mut moved_by_desktop = tidied.clone();
+        moved_by_desktop.imap.host = "imap.desktop-host.example".into();
+        let refused = save(&svc, desktop.clone(), &moved_by_desktop).await.unwrap_err();
+        assert_eq!(refused.code, codes::PROOF_NEEDED);
+        assert_eq!(vault.account(account.id).unwrap().imap, tidied.imap);
+        let proved = Ctx { proved_at: Some(svc.now()), ..desktop };
+        save(&svc, proved, &moved_by_desktop).await.unwrap();
+        assert_eq!(vault.account(account.id).unwrap().imap.host, "imap.desktop-host.example");
 
         let mut moved = tidied.clone();
         moved.imap.host = "imap.new-host.example".into();

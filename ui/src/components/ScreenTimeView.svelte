@@ -15,7 +15,6 @@
 
   import { formatDuration, type RangeKind } from '../lib/screentime'
   import { screentime, type ScreenView as Pane } from '../lib/screentime.svelte'
-  import { app } from '../lib/state.svelte'
   import { panels } from '../lib/panels.svelte'
   import { friendlyDate, plural } from '../lib/format'
   import { addDays, todayIso } from '../lib/time'
@@ -36,10 +35,11 @@
   const nothing = $derived(ready && screentime.knownDevices.length === 0)
   const blank = $derived(nothing && (view === 'summary' || view === 'timeline'))
   const status = $derived(screentime.status)
-  // On a remote client, or where the status question got no answer, this
-  // device records nothing and Settings has nothing to set up: say where
-  // recording is turned on instead of offering buttons that go nowhere.
-  const elsewhere = $derived(app.remote || (!status && !!screentime.statusError))
+  // Where the status question got no answer, this device records nothing and
+  // Settings has nothing to set up: say where recording is turned on instead
+  // of offering buttons that go nowhere. A window on a server's vault is not
+  // that case: this computer's collector reports to the server.
+  const elsewhere = $derived(!status && !!screentime.statusError)
   const gnomeWaiting = $derived(
     status?.backend === 'gnome' && !!status.extension && !status.extension.active,
   )
@@ -167,7 +167,7 @@
     {/if}
   </header>
 
-  {#if status?.tracking === false && !blank && !app.remote}
+  {#if status?.tracking === false && !blank}
     <p class="note" role="status">
       This computer is not recording its screen time.
       <button class="inline" onclick={openSettings}>Turn it on</button>

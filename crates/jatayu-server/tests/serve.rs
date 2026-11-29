@@ -103,6 +103,44 @@ impl Harness {
         body["token"].as_str().unwrap().to_string()
     }
 
+    /// [`Harness::pair`], with a choice of what the device becomes: a desk of
+    /// the owner's own (`desktop`, from a code minted as one) or an ordinary
+    /// device. Answers the token and the device's id.
+    async fn pair_as(&self, name: &str, desktop: bool) -> (String, String) {
+        let code = self.running.server.registry.new_pairing_code_as(desktop);
+        let response = self
+            .http
+            .post(self.url("/v1/pair"))
+            .header("x-jatayu-protocol", PROTOCOL.to_string())
+            // A request cannot ask to be a desk: this is ignored on purpose.
+            .json(&json!({ "code": code, "deviceName": name, "scopes": [], "desktop": true }))
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "pairing failed: {}", response.status());
+        let body: Value = response.json().await.unwrap();
+        (body["token"].as_str().unwrap().to_string(), body["deviceId"].as_str().unwrap().into())
+    }
+
+    /// `GET /v1/desk` as a WebSocket upgrade, over HTTP/1.1 as one must be.
+    async fn open_desk(&self, token: &str) -> reqwest::Response {
+        let http = reqwest::Client::builder()
+            .http1_only()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+        http.get(self.url(jatayu_server::wire::path::DESK))
+            .header("x-jatayu-protocol", PROTOCOL.to_string())
+            .header("authorization", format!("Bearer {token}"))
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap()
+    }
+
     async fn call(&self, token: &str, name: &str, args: Value) -> reqwest::Response {
         self.http
             .post(self.url(&format!("/v1/call/{name}")))
@@ -926,4 +964,201 @@ async fn a_device_without_the_agent_scope_cannot_open_a_voice_session() {
         .await
         .unwrap();
     assert_eq!(response.status(), 403, "refused before any socket is opened");
+}
+
+/// What a desktop paired as a desk may do and a phone may not, over the real
+/// wire: its window is part of the origin its changes are stamped with, and
+/// it alone may open the desk socket.
+#[tokio::test]
+async fn a_desktops_window_is_stamped_on_its_changes_and_reaches_its_own_events() {
+    let h = Harness::start().await;
+    let (token, id) = h.pair_as("Laptop", true).await;
+
+    // The device's event stream, the way its main window holds one.
+    let events: Arc<std::sync::Mutex<String>> = Arc::default();
+    {
+        let (http, url, token, events) =
+            (h.http.clone(), h.url("/v1/events"), token.clone(), events.clone());
+        tokio::spawn(async move {
+            let mut response = http
+                .get(url)
+                .header("x-jatayu-protocol", PROTOCOL.to_string())
+                .header("authorization", format!("Bearer {token}"))
+                .send()
+                .await
+                .unwrap();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                events.lock().unwrap().push_str(&String::from_utf8_lossy(&chunk));
+            }
+        });
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    // A write from an app's own window, naming it.
+    let minted = h.ok(&token, "new_journal", json!({ "name": "From a window" })).await;
+    let response = h
+        .http
+        .post(h.url("/v1/call/save_journal"))
+        .header("x-jatayu-protocol", PROTOCOL.to_string())
+        .header("authorization", format!("Bearer {token}"))
+        .header("x-jatayu-window", "window:app-todo")
+        .json(&json!({ "journal": minted }))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "{}", response.status());
+
+    let stamped = format!("{id}#window:app-todo");
+    for _ in 0..50 {
+        if events.lock().unwrap().contains(&stamped) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("no change stamped {stamped}: {}", events.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_phone_cannot_open_the_desk_and_a_desktop_can() {
+    let h = Harness::start().await;
+
+    // Paired with an ordinary code, however it asks: not a desk.
+    let (phone, _) = h.pair_as("Phone", false).await;
+    let refused = h.open_desk(&phone).await;
+    assert_eq!(refused.status(), 403);
+    let body: Value = refused.json().await.unwrap();
+    assert_eq!(body["code"], "forbidden");
+
+    // Paired from a code minted as a desk's: upgraded.
+    let (desktop, _) = h.pair_as("Laptop", true).await;
+    assert_eq!(h.open_desk(&desktop).await.status(), 101);
+
+    // And nobody at all is nobody.
+    let anonymous = h
+        .http
+        .get(h.url(jatayu_server::wire::path::DESK))
+        .header("x-jatayu-protocol", PROTOCOL.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), 401);
+}
+
+/// The desk, end to end: a desktop paired as one lends a desk through
+/// `start_desk_link`, and this computer's service works it.
+#[tokio::test]
+async fn a_paired_desktop_lends_its_desk_to_the_computer_holding_the_vault() {
+    use futures::future::BoxFuture;
+    use jatayu_core::id::FileId;
+    use jatayu_server::client::{DeskOffer, RemoteClient};
+    use jatayu_service::ctx::Caller;
+    use jatayu_service::desk::{
+        Abilities, Desk, DeskSetting, InstalledApp, MediaAction, NowPlaying, Timer, Volume,
+        VolumeChange,
+    };
+
+    struct Here(std::sync::Mutex<Vec<u32>>);
+    fn no<T: Send + 'static>() -> BoxFuture<'static, Result<T, String>> {
+        Box::pin(async { Err("Not on this test desk.".to_string()) })
+    }
+    impl Desk for Here {
+        fn abilities(&self) -> Abilities {
+            Abilities { volume: true, ..Abilities::default() }
+        }
+        fn open_url(&self, _: String) -> BoxFuture<'static, Result<(), String>> {
+            no()
+        }
+        fn open_file(&self, _: FileId) -> BoxFuture<'static, Result<(), String>> {
+            no()
+        }
+        fn show_section(&self, _: String) -> BoxFuture<'static, Result<(), String>> {
+            no()
+        }
+        fn apps(&self) -> BoxFuture<'static, Result<Vec<InstalledApp>, String>> {
+            no()
+        }
+        fn launch(&self, _: String) -> BoxFuture<'static, Result<(), String>> {
+            no()
+        }
+        fn media(&self, _: MediaAction) -> BoxFuture<'static, Result<Option<NowPlaying>, String>> {
+            no()
+        }
+        fn volume(&self, _: VolumeChange) -> BoxFuture<'static, Result<Volume, String>> {
+            Box::pin(async { Ok(Volume { percent: 61, muted: false }) })
+        }
+        fn setting(
+            &self,
+            _: DeskSetting,
+            _: Option<bool>,
+        ) -> BoxFuture<'static, Result<bool, String>> {
+            no()
+        }
+        fn lock_screen(&self) -> BoxFuture<'static, Result<(), String>> {
+            no()
+        }
+        fn copy(&self, _: String) -> BoxFuture<'static, Result<(), String>> {
+            no()
+        }
+        fn ring(&self, timer: Timer) {
+            self.0.lock().unwrap().push(timer.id);
+        }
+    }
+
+    let h = Harness::start().await;
+    let code = h.running.server.registry.new_pairing_code_as(true);
+    let invitation = pairing::invitation(
+        &format!("localhost:{}", h.running.address.port()),
+        h.running.fingerprint(),
+        &code,
+        "Test",
+    );
+    let (client, _) =
+        RemoteClient::pair(&pairing::parse(&invitation.url).unwrap(), "Laptop").await.unwrap();
+    let client = Arc::new(client);
+    let id = h.running.server.registry.devices()[0].id.clone();
+    let who = Caller::Desktop(id);
+
+    let desk = Arc::new(Here(Default::default()));
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let link = client.start_desk_link(
+        DeskOffer { desk: desk.clone(), asker: None, typist: None, presence: None },
+        stopped,
+    );
+
+    let mut remote = None;
+    for _ in 0..100 {
+        remote = h.service.desk_for(&who);
+        if remote.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let remote = remote.expect("the desk never reached the server");
+    assert!(remote.abilities().volume);
+    assert_eq!(remote.volume(VolumeChange::Status).await.unwrap().percent, 61);
+    remote.ring(Timer {
+        id: 5,
+        label: None,
+        set: jiff::Timestamp::UNIX_EPOCH,
+        ends: jiff::Timestamp::UNIX_EPOCH,
+        zone: "UTC".into(),
+    });
+    for _ in 0..50 {
+        if !desk.0.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(*desk.0.lock().unwrap(), vec![5]);
+
+    // Told to stop, the link ends and the desk goes with the socket.
+    stop.send(true).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), link).await.unwrap().unwrap();
+    for _ in 0..50 {
+        if h.service.desk_for(&who).is_none() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the desk stayed after its link stopped");
 }

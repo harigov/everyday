@@ -131,7 +131,7 @@
   // right machine. A browser on web access has no shell to ask; a desktop
   // looking at another computer's vault has one, but its picker would offer
   // this computer's folders for a backup that runs on that one. Both get the
-  // text field alone. The mock answers with a made-up disk.
+  // text field alone, with a line saying whose paths it takes. The mock answers with a made-up disk.
   const canPick = $derived(!isWeb && !app.remote)
   /** Restoring is a command typed where the vault is: not on a phone, nor in
    *  a browser, nor on a computer looking at another's vault. */
@@ -402,6 +402,12 @@
             </div>
           </div>
           {#if pickProblem}<p class="problem">{pickProblem}</p>{/if}
+          {#if app.remote}
+            <p class="hint">
+              Type the folder's path as the server sees it: the backup runs there, so this
+              computer's folders are not on offer.
+            </p>
+          {/if}
           <p class="hint">
             Another disk, a network share, or a folder that syncs somewhere else. A disk that is
             sometimes unplugged is fine: nothing is written while it is away, backups try again

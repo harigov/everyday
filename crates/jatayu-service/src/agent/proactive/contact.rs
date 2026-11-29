@@ -52,7 +52,7 @@ pub async fn reach(
     request: ContactRequest,
 ) -> Result<Contact, String> {
     request.validate().map_err(|e| e.to_string())?;
-    let asker = service.desk_asker();
+    let asker = service.desk_asker_any();
     let prepared = {
         let (service, vault, request, has_desk) =
             (service.clone(), vault.clone(), request.clone(), asker.is_some());
@@ -606,7 +606,7 @@ async fn answer_turn(
         woken: false,
         reach: crate::agent::Reach {
             asker,
-            desk: service.desk(),
+            desk: service.desk_any(),
             ..crate::agent::Reach::default()
         },
         job: None,

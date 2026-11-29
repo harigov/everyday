@@ -132,7 +132,7 @@ pub struct Range {
 /// batch too long to be worth reading.
 async fn record_screen_time(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: HeartbeatBatch,
 ) -> CommandResult<IngestReport> {
     if args.beats.len() > MAX_BEATS {
@@ -142,6 +142,14 @@ async fn record_screen_time(
         ));
     }
     let vault = svc.require_unlocked()?;
+    // A paired desktop sending its own focus: the assistant sees the owner at
+    // the desk at once, as this process's own collector tells it when the
+    // vault is here (`jatayu-app`'s screen time). Only a desktop paired as a
+    // desk counts -- a browser extension's token is not somebody at a desk --
+    // and only an application or site that had focus, which every beat is.
+    if matches!(ctx.caller, crate::ctx::Caller::Desktop(_)) && !args.beats.is_empty() {
+        svc.saw_owner(jatayu_core::agent::proactive::Place::Desk);
+    }
     blocking(move || Ok(vault.record_heartbeats(&args)?)).await
 }
 

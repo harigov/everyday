@@ -8,6 +8,7 @@
 
 use super::{BoxFuture, TurnOutcome, VoiceAssistant, VoiceLink, VoiceParts, session};
 use crate::agent::{ConfirmAnswer, Reach, Sink, Turn, Typist};
+use crate::desk::Desk;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::listen::ReadAloud;
 use crate::service::{Service, blocking};
@@ -19,6 +20,7 @@ use jatayu_core::agent::onscreen::OnScreen;
 use jatayu_core::chat::Via;
 use jatayu_core::{ConversationId, MessageId, Vault};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a session's changes are announced under, so the window that is
 /// talking can tell them from somebody else's.
@@ -27,6 +29,33 @@ const ORIGIN: &str = "voice";
 /// The same, for a session on a call through a chat: no window is talking, so
 /// every window refreshes, as for a typed turn from a chat.
 const CALL_ORIGIN: &str = "chat";
+
+/// Where the person talking is, as far as the assistant is concerned: which
+/// decides whether the turn is offered a desktop, a typist and a say over
+/// destructive calls.
+#[derive(Clone)]
+pub enum Seat {
+    /// This computer's own session -- a window's voice mode, the talk key, the
+    /// wake word: this process's desk, its typist if one was lent, and the
+    /// owner's voice checked as Settings says.
+    Here,
+    /// A call through a chat, or a phone or browser paired with this
+    /// computer: no desk, no typist, no voice check, and a destructive call
+    /// always asks.
+    Away,
+    /// A paired desktop the owner sits at, connected to this vault from
+    /// another computer and with its desk attached. In every way the
+    /// assistant cares about it is "here", only reached through that
+    /// desktop's desk. `typist` is there only for a talk-key or wake session.
+    AtDesk { desk: Arc<dyn Desk>, typist: Option<Arc<dyn Typist>> },
+}
+
+impl Seat {
+    /// Whether the person is at a computer of their own, rather than away.
+    fn is_here(&self) -> bool {
+        !matches!(self, Seat::Away)
+    }
+}
 
 /// [`VoiceAssistant`] over a [`Service`] and one conversation.
 pub struct ServiceAssistant {
@@ -43,9 +72,15 @@ pub struct ServiceAssistant {
     /// Opened by the wake word, not a key or a click: see
     /// [`Turn::woken`](crate::agent::Turn::woken).
     pub woken: bool,
-    /// Somebody talking from another device paired with this one -- a phone
-    /// -- rather than at this computer: see [`Service::voice_open_remote`].
-    pub away: bool,
+    /// Where the person is: see [`Seat`].
+    pub seat: Seat,
+    /// Whether the first turn of a conversation the wake word opened on a
+    /// remote desktop has been taken yet. The desktop's own spotter hears
+    /// the name and may send it on with what follows; the first transcript
+    /// has it taken off, as a local wake session's is
+    /// ([`crate::speech::wake::heard`]). Once, because later turns are said
+    /// to a conversation that is already going.
+    pub first_turn_done: AtomicBool,
 }
 
 impl VoiceAssistant for ServiceAssistant {
@@ -59,19 +94,36 @@ impl VoiceAssistant for ServiceAssistant {
         let service = self.service.clone();
         let conversation = self.conversation;
         let via = self.via.clone();
-        let typist = self.typist.clone();
+        let typist = match &self.seat {
+            Seat::Here => self.typist.clone(),
+            Seat::AtDesk { typist, .. } => typist.clone(),
+            Seat::Away => None,
+        }
+        .filter(|_| via.is_none());
         let woken = self.woken;
         let origin = if via.is_some() { CALL_ORIGIN } else { ORIGIN };
-        let here = via.is_none() && !self.away;
+        let here = via.is_none() && self.seat.is_here();
         // What they asked for is theirs to have done -- unless it may be an
         // echo, or they are on a call through a chat or talking from another
         // device, where a destructive call always asks.
-        let voice_approves = heard_clear && here;
+        let voice_approves = heard_clear && here && !matches!(self.seat, Seat::AtDesk { .. });
         // A session opened here -- the window's voice mode, the talk key, the
-        // wake word -- is somebody at this computer; a call through a chat,
-        // or a phone paired with it, is somebody somewhere else.
-        let desk = here.then(|| service.desk()).flatten();
+        // wake word -- is somebody at this computer, and one at a paired
+        // desktop is somebody at that desk; a call through a chat, or a phone
+        // paired with it, is somebody somewhere else. A desk seat is held to
+        // the phone's rule on approval, not this computer's: what was heard
+        // is not taken as the go-ahead, because the check on a remote
+        // microphone is the desktop's own word.
+        let desk = match &self.seat {
+            Seat::Here => here.then(|| service.desk()).flatten(),
+            Seat::AtDesk { desk, .. } => Some(desk.clone()),
+            Seat::Away => None,
+        };
+        let first_wake_turn = woken
+            && matches!(self.seat, Seat::AtDesk { .. })
+            && !self.first_turn_done.swap(true, Ordering::AcqRel);
         Box::pin(async move {
+            let prompt = if first_wake_turn { without_the_name(prompt) } else { prompt };
             let vault = service.require()?;
             let turned = crate::agent::run_turn_routed(Turn {
                 service: service.clone(),
@@ -157,7 +209,11 @@ impl VoiceAssistant for ServiceAssistant {
     /// so it lands where that would. In a conversation the wake word opened
     /// no line break is typed ([`without_line_breaks`]).
     fn type_text(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
-        let typist = self.typist.clone();
+        let typist = match &self.seat {
+            Seat::Here => self.typist.clone(),
+            Seat::AtDesk { typist, .. } => typist.clone(),
+            Seat::Away => None,
+        };
         let woken = self.woken;
         Box::pin(async move {
             let Some(typist) = typist else {
@@ -166,6 +222,17 @@ impl VoiceAssistant for ServiceAssistant {
             let text = if woken { without_line_breaks(&text) } else { text };
             typist.type_text(text).await
         })
+    }
+}
+
+/// `prompt` without the wake word at its start, as a local wake session's
+/// first turn is handed over ([`crate::speech::wake::heard`]). Only the name
+/// said leaves nothing to take it off to, and an empty turn is worse than one
+/// that begins with the name, so that is left as it is.
+fn without_the_name(prompt: String) -> String {
+    match crate::speech::wake::heard(&prompt, &[crate::speech::wake::NAME.to_string()]) {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => prompt,
     }
 }
 
@@ -251,7 +318,7 @@ impl Service {
         conversation: ConversationId,
         via: Option<Via>,
     ) -> CommandResult<VoiceLink> {
-        self.open_voice(conversation, via, None, false, false).await
+        self.open_voice(conversation, via, None, false, Seat::Here, None).await
     }
 
     /// [`Service::voice_open`], for somebody talking from another device
@@ -271,7 +338,7 @@ impl Service {
         ctx: &crate::ctx::Ctx,
     ) -> CommandResult<VoiceLink> {
         ctx.require(crate::ctx::Scope::Agent)?;
-        self.open_voice(conversation, None, None, false, true).await
+        self.open_voice(conversation, None, None, false, Seat::Away, None).await
     }
 
     /// [`Service::voice_open_remote`], for a session a device opened saying
@@ -284,6 +351,15 @@ impl Service {
     /// session, `typist`, which types into that desktop -- exactly as this
     /// computer's own talk key would. Any other device is away, as
     /// [`Service::voice_open_remote`] always is.
+    ///
+    /// A desk seat is as conservative as the phone's about changes: a voice
+    /// does not approve what it asks to change (`voice_approves` stays
+    /// false), so a destructive call stops and asks, on that desktop through
+    /// its desk. That is a deliberate choice and may be relaxed later.
+    /// What is heard is checked against the owner's voice with
+    /// `open.voice_check`, and `open.woken` is honoured. A desk that is not
+    /// attached yet (its `/v1/desk` socket not up) leaves the session away;
+    /// the next one picks the desk up.
     pub async fn voice_open_remote_with(
         self: &Arc<Self>,
         conversation: ConversationId,
@@ -291,11 +367,26 @@ impl Service {
         open: RemoteOpen,
         typist: Option<Arc<dyn Typist>>,
     ) -> CommandResult<VoiceLink> {
-        // CONTRACT STUB (multi-user, wave 1b): the speech/voice owner replaces
-        // the boolean `away` in `open_voice` with a seat that can be at a
-        // remote desk, and honours `open` and `typist` here.
-        let _ = (open, typist);
-        self.voice_open_remote(conversation, ctx).await
+        ctx.require(crate::ctx::Scope::Agent)?;
+        // `open.focused_app` has no place of its own on a turn: the typist
+        // the desktop lent is what reads it (`Typist::focused_app`), so it is
+        // not used here.
+        let desk = if ctx.is_present() { self.desk_for(&ctx.caller) } else { None };
+        let Some(desk) = desk else {
+            return self.open_voice(conversation, None, None, false, Seat::Away, None).await;
+        };
+        // Only a talk-key or wake session types into the desktop.
+        let typist =
+            if open.typing { typist.or_else(|| self.typist_for(&ctx.caller)) } else { None };
+        self.open_voice(
+            conversation,
+            None,
+            None,
+            open.woken,
+            Seat::AtDesk { desk, typist },
+            open.voice_check,
+        )
+        .await
     }
 
     /// [`Service::voice_open`], for a conversation started on this
@@ -309,7 +400,7 @@ impl Service {
         typist: Arc<dyn Typist>,
         woken: bool,
     ) -> CommandResult<VoiceLink> {
-        self.open_voice(conversation, None, Some(typist), woken, false).await
+        self.open_voice(conversation, None, Some(typist), woken, Seat::Here, None).await
     }
 
     async fn open_voice(
@@ -318,14 +409,23 @@ impl Service {
         via: Option<Via>,
         typist: Option<Arc<dyn Typist>>,
         woken: bool,
-        away: bool,
+        seat: Seat,
+        voice_check: Option<crate::speech::owner::Strictness>,
     ) -> CommandResult<VoiceLink> {
         self.require_unlocked()?;
         // The voice first: listening starts a recogniser loading, which a
         // voice that is missing would leave running for a session that never
         // opened.
         let synthesiser = self.speech_synthesiser().await?;
-        let from = if via.is_some() || away { HeardFrom::Call } else { HeardFrom::ThisComputer };
+        // A desk is checked as that desktop's own Settings say; a call, a phone
+        // or a browser never is; this computer's own is checked by this
+        // process's Settings.
+        let from = match &seat {
+            _ if via.is_some() => HeardFrom::Call,
+            Seat::Away => HeardFrom::Call,
+            Seat::Here => HeardFrom::ThisComputer,
+            Seat::AtDesk { .. } => HeardFrom::Client(voice_check),
+        };
         let live =
             self.live_transcription(Tuning::CONVERSATION, Occasion::Conversation, from).await?;
         let link = session::spawn(VoiceParts {
@@ -341,9 +441,10 @@ impl Service {
                 conversation,
                 via: via.clone(),
                 // A call, or another device, has no desktop to type on.
-                typist: typist.filter(|_| via.is_none() && !away),
+                typist: typist.filter(|_| via.is_none() && matches!(seat, Seat::Here)),
                 woken,
-                away,
+                seat,
+                first_turn_done: AtomicBool::new(false),
             }),
         });
         // So background updates can be said in it. See `crate::reach`.
@@ -375,6 +476,16 @@ pub struct RemoteOpen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_is_taken_off_the_first_turn() {
+        assert_eq!(without_the_name("Jatayu, what's next?".into()), "what's next?");
+        assert_eq!(without_the_name("hey Jatayu what's next".into()), "what's next");
+        // Not at the start: somebody talking about it, not to it.
+        assert_eq!(without_the_name("I asked Jatayu".into()), "I asked Jatayu");
+        // Only the name.
+        assert_eq!(without_the_name("Jatayu".into()), "Jatayu");
+    }
 
     #[test]
     fn a_run_of_line_breaks_is_one_space() {

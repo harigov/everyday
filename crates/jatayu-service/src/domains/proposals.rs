@@ -119,7 +119,7 @@ async fn accept_proposal(svc: Arc<Service>, ctx: Ctx, args: Accept) -> CommandRe
         // touched announces the evicted memories as though this accept had
         // created them. What this event is for is the one record the
         // proposal saved, which is exactly what `saved_as` names.
-        let origin = ctx.caller.origin().map(str::to_string);
+        let origin = ctx.origin();
         // A catch-up with somebody new made their card too, and the shelf is
         // as much in need of reloading as the log.
         if let Payload::Create { record: ProposedRecord::Log(log) } = &accepted.payload

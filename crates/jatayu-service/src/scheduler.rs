@@ -1881,7 +1881,7 @@ fn desk_for(service: &Arc<Service>, routine: &Routine) -> Option<Arc<dyn DeskAsk
     if routine.kind.is_dream() {
         return None;
     }
-    service.desk_asker()
+    service.desk_asker_any()
 }
 
 /// Whether a run of `routine` may wait on somebody -- their answer to a

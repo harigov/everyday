@@ -195,14 +195,21 @@ impl Service {
         transcriber: Arc<dyn UtteranceTranscriber>,
         from: HeardFrom,
     ) -> Arc<dyn UtteranceTranscriber> {
-        if from != HeardFrom::ThisComputer {
-            return transcriber;
-        }
+        // Where the strictness comes from: this process's Settings for its own
+        // microphone, the connected desktop's own choice (carried in its
+        // opening message) for a desk, and nowhere for a call.
+        let check = match from {
+            HeardFrom::ThisComputer => self.voice_check(),
+            HeardFrom::Client(Some(strictness)) => {
+                Arc::new(std::sync::Mutex::new(Some(strictness)))
+            }
+            HeardFrom::Client(None) | HeardFrom::Call => return transcriber,
+        };
         match self.owner_voice().await {
             Ok(Some(voice)) if !voice.centroids.is_empty() => Arc::new(super::owner::OwnerOnly {
                 inner: transcriber,
                 voice: Arc::new(voice),
-                check: self.voice_check(),
+                check,
             }),
             Ok(_) => transcriber,
             Err(e) => {

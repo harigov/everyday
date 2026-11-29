@@ -9,8 +9,8 @@
 //! sampled on its own thread and the last answer cached: [`Presence::desk`]
 //! is called every minute and on demand, and must never wait on a desktop.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use jatayu_service::Service;
@@ -63,22 +63,44 @@ impl Presence for DeskPresence {
     }
 }
 
+/// The one Do Not Disturb cache this process samples into, started on first
+/// use. One thread however many presences are handed out -- this computer's
+/// own, and one for each computer it lends its desk to.
+fn shared_dnd() -> Arc<DndCache> {
+    static SHARED: OnceLock<Arc<DndCache>> = OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            let dnd = Arc::new(DndCache::default());
+            let cache = dnd.clone();
+            // Its own thread: the read waits on the settings daemon.
+            let spawned =
+                std::thread::Builder::new().name("presence-dnd".into()).spawn(move || {
+                    loop {
+                        cache.set(crate::events::desktop_quiet());
+                        std::thread::sleep(DND_EVERY);
+                    }
+                });
+            if let Err(e) = spawned {
+                tracing::warn!(error = %e, "presence: Do Not Disturb will read as off");
+            }
+            dnd
+        })
+        .clone()
+}
+
+impl DeskPresence {
+    /// This desk's presence, for lending to the computer holding a vault this
+    /// window looks at (`crate::remote`'s desk link): the person's own
+    /// keyboard and screen are the evidence, wherever the assistant is.
+    pub fn new(app: &AppHandle) -> Self {
+        Self { app: app.clone(), dnd: shared_dnd() }
+    }
+}
+
 /// Hand the local service the desk's presence, and start sampling Do Not
 /// Disturb. Once, as the app starts, beside the desk asker.
 pub fn install(app: &AppHandle, service: &Service) {
-    let dnd = Arc::new(DndCache::default());
-    let cache = dnd.clone();
-    // Its own thread: the read waits on the settings daemon.
-    let spawned = std::thread::Builder::new().name("presence-dnd".into()).spawn(move || {
-        loop {
-            cache.set(crate::events::desktop_quiet());
-            std::thread::sleep(DND_EVERY);
-        }
-    });
-    if let Err(e) = spawned {
-        tracing::warn!(error = %e, "presence: Do Not Disturb will read as off");
-    }
-    service.set_presence(Arc::new(DeskPresence { app: app.clone(), dnd }));
+    service.set_presence(Arc::new(DeskPresence::new(app)));
 }
 
 #[cfg(test)]

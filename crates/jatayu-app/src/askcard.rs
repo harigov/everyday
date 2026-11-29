@@ -61,7 +61,7 @@ pub fn install(app: &AppHandle, service: &Service) {
     // asks the settings from inside the turn, which must never wait on the
     // disk.
     let _ = settings::get();
-    service.set_desk_asker(Arc::new(PanelAsker { app: app.clone() }));
+    service.set_desk_asker(Arc::new(PanelAsker::new(app.clone())));
     // The assistant's senses at this desk, handed over in the same breath.
     crate::presence::install(app, service);
 }
@@ -70,6 +70,15 @@ pub fn install(app: &AppHandle, service: &Service) {
 /// computer. See the module docs.
 pub struct PanelAsker {
     app: AppHandle,
+}
+
+impl PanelAsker {
+    /// The panel as an asker, for lending to the computer holding a vault
+    /// this window looks at (`crate::remote`'s desk link): the same cards,
+    /// answered the same way, whichever computer's assistant is asking.
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
 }
 
 impl DeskAsker for PanelAsker {
@@ -130,10 +139,11 @@ fn puts_questions(app: &AppHandle) -> bool {
     settings::get().asks == Route::Panel && unlocked(app)
 }
 
+/// Through the window's own session, so a vault on another computer -- whose
+/// assistant asks over the desk link -- counts as open when it is, and not as
+/// the closed local one it would read as through the service.
 fn unlocked(app: &AppHandle) -> bool {
-    app.try_state::<AppState>()
-        .and_then(|state| state.service().get())
-        .is_some_and(|vault| vault.is_unlocked())
+    app.try_state::<AppState>().is_some_and(|state| state.is_unlocked())
 }
 
 /// A question from the service's card id.

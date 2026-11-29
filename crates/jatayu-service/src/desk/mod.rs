@@ -15,9 +15,11 @@
 //! # Only at this computer
 //!
 //! A turn is handed the desk in its [`Reach`](crate::agent::Reach) only when
-//! the person is at this computer: typed in the window (a [`Caller::Local`]
-//! or [`Caller::Window`] turn), voice mode in it, the talk key or the wake
-//! word. Never from a chat or a call through one -- "pause the music" said
+//! the person is at a computer that lends one: typed in the window (a
+//! [`Caller::Local`] or [`Caller::Window`] turn), voice mode in it, the talk
+//! key or the wake word -- or the same on a paired desktop the owner paired
+//! as their own desk ([`Caller::Desktop`]), whose desk reaches this service
+//! over the wire ([`hub`]). Never from a chat or a call through one -- "pause the music" said
 //! to a phone on a train has nobody at the desk to hear it -- never from the
 //! web over the tailnet, which is somebody at another computer, and never in
 //! a routine, a job, a dream or a brief. And only with
@@ -25,6 +27,7 @@
 //!
 //! [`Caller::Local`]: crate::ctx::Caller::Local
 //! [`Caller::Window`]: crate::ctx::Caller::Window
+//! [`Caller::Desktop`]: crate::ctx::Caller::Desktop
 //!
 //! # What asks first
 //!

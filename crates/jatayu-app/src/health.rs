@@ -26,14 +26,19 @@
 //! before anything else is changed, so a failure leaves the old one working;
 //! revoking clears the binding as well as the registry row.
 //!
-//! # Both commands are about this machine
-//!
+//! # Setting up the phone is about this machine
 //!
 //! The token is a row in this machine's device list and the address is this
 //! machine's own tailnet name, so a window looking at another machine's vault
 //! has nothing to set up here: the phone would be pushing into the wrong
-//! computer's vault. An export is read from a path on the machine that holds
-//! the vault, for the same reason. Both are refused, in words, in that case.
+//! computer's vault. That is refused, in words, in that case.
+//!
+//! # Importing an export is not
+//!
+//! The export is on *this* computer, wherever the vault is. A vault in this
+//! process is told its path; one on another computer is sent the file --
+//! sealed, in the Health origin, so it is never in the clear in a folder
+//! there -- and then asked to read it from the catalog and trash it after.
 //!
 //! [`Scope::HealthIngest`]: jatayu_service::Scope::HealthIngest
 
@@ -265,14 +270,40 @@ fn binding(source: HealthSourceId, token_id: &str) -> Value {
 /// path never touches the webview, as an archive import's does not.
 #[tauri::command]
 pub async fn health_import_apple(app: AppHandle) -> CommandResult<Option<serde_json::Value>> {
-    require_local(&app, "Importing an Apple Health export")?;
     let Some(path) = ask_which(&app).await else { return Ok(None) };
-    let path = path.to_str().ok_or_else(|| {
-        CommandError::new(codes::INVALID, "that file's name cannot be read by this app")
-    })?;
     let session = app.state::<AppState>().session().as_session();
-    let status = session.call(Ctx::local(), "import_apple_health", json!({ "path": path })).await?;
-    Ok(Some(status))
+    if !session.is_remote() {
+        let path = path.to_str().ok_or_else(|| {
+            CommandError::new(codes::INVALID, "that file's name cannot be read by this app")
+        })?;
+        let status =
+            session.call(Ctx::local(), "import_apple_health", json!({ "path": path })).await?;
+        return Ok(Some(status));
+    }
+
+    // A vault on another computer cannot read this one's path: send it the
+    // file, sealed and in Health's own origin, then have it read the upload
+    // and put it in the trash when the import ends.
+    let placement = crate::remote::Placement {
+        dir: None,
+        origin: Some(jatayu_core::files::FileOrigin::Health),
+        encrypted: Some(true),
+    };
+    let uploaded = session.import_paths(Ctx::local(), &[path], &placement).await?;
+    let file = uploaded
+        .first()
+        .map(|entry| entry.id)
+        .ok_or_else(|| CommandError::new(codes::INTERNAL, "the export did not arrive"))?;
+    let args = json!({ "file": file, "trashAfter": true });
+    match session.call(Ctx::local(), "import_apple_health_file", args).await {
+        Ok(status) => Ok(Some(status)),
+        Err(e) => {
+            // It was uploaded only to be read; do not leave it behind.
+            let ids = json!({ "ids": [file] });
+            let _ = session.call(Ctx::local(), "trash_files", ids).await;
+            Err(e)
+        }
+    }
 }
 
 async fn ask_which(app: &AppHandle) -> Option<std::path::PathBuf> {

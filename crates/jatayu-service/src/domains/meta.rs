@@ -353,7 +353,7 @@ async fn run_tool(svc: Arc<Service>, ctx: Ctx, args: RunTool) -> CommandResult<V
     // this write itself does not reload because of it. Read off `ctx` here,
     // before it is shadowed below by the `ToolContext` built for the tool
     // itself, which has no `Ctx` of its own to read this from.
-    let origin = ctx.caller.origin().map(str::to_string);
+    let origin = ctx.origin();
     let caller = resolve_caller(&ctx, args.caller.clone())?;
     // Which domains this caller may not see through another's tool: held for
     // both `ToolContext`s below, the one that judges the call's effect and the
@@ -630,6 +630,14 @@ mod tests {
 
     fn an_mcp_client() -> Option<ToolCaller> {
         Some(ToolCaller::Mcp { client: "mcp:test".into() })
+    }
+
+    #[test]
+    fn a_paired_desktop_is_never_an_mcp_client() {
+        let desktop = Ctx { caller: Caller::Desktop("mcp:test".into()), ..token(vec![Scope::All]) };
+        assert!(resolve_caller(&desktop, None).unwrap().is_none());
+        let claim = Some(WireCaller::Mcp { client: "mcp:test".into() });
+        assert!(resolve_caller(&desktop, claim).is_err());
     }
 
     #[test]

@@ -1057,7 +1057,7 @@
               {making ? 'Adding…' : 'Add to library'}
             </button>
           {/if}
-          {#if files.local}
+          {#if files.canPickNatively}
             <button class="btn btn-sm btn-outline" onclick={() => void files.openExternally(f.id)}>
               <Icon name="share" size={14} /> Open in another program
             </button>

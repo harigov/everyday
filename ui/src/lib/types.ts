@@ -3579,6 +3579,9 @@ export interface DeviceInfo {
   lastSeen: string
   /** Unused for a month: it has to pair again. */
   expired: boolean
+  /** Paired as a desk of the owner's: the assistant may use its screen and
+   *  keys while the owner sits at it. Absent from an older server. */
+  desktop?: boolean
 }
 
 /**
@@ -7381,6 +7384,14 @@ export interface UploadTicket {
   received: number
 }
 
+/** How far an upload got, for resuming it after a dropped connection. */
+export interface UploadState {
+  upload: string
+  received: number
+  size: number
+  name: string
+}
+
 /** A change to what the person added. Fields left out are left alone. */
 export interface FileUpdate {
   caption?: string | null
@@ -8827,4 +8838,28 @@ export interface AssistantDay {
   /** The nightly dream, whose daytime run "think now" queues. */
   routineId?: string | null
   thread?: string | null
+}
+
+/**
+ * The owner's recorded voice, for the desktop's microphone filter: a desk of
+ * theirs connected from another computer asks for it (`owner_voice`).
+ * Biometric -- never shown, only handed to the shell.
+ */
+export interface OwnerVoice {
+  centroids: number[][]
+  /** Base64 of little-endian 16-bit samples. */
+  sample?: string | null
+}
+
+/** The tray's current or next meeting (`tray_summary`). */
+export interface MeetingLine {
+  text: string
+  title: string
+  joinUrl?: string | null
+}
+
+/** The tray's lines, worked out where the vault is (`tray_summary`). */
+export interface TraySummary {
+  assistant?: string | null
+  meeting?: MeetingLine | null
 }

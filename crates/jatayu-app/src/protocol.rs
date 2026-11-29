@@ -1007,7 +1007,12 @@ fn serve<R: Runtime>(app: &tauri::AppHandle<R>, request: &Request<Vec<u8>>) -> R
     let Some(state) = app.try_state::<AppState>() else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "application state is missing");
     };
-    let Some(vault) = state.service().get() else {
+    // The vault in this process. A window looking at one on another computer
+    // is served by `serve_remote`, never by this.
+    let Some(service) = state.local_service() else {
+        return error(StatusCode::NOT_FOUND, "no vault is open");
+    };
+    let Some(vault) = service.get() else {
         return error(StatusCode::NOT_FOUND, "no vault is open");
     };
     // A locked vault must not serve media. Without this the lock screen would
@@ -1021,7 +1026,6 @@ fn serve<R: Runtime>(app: &tauri::AppHandle<R>, request: &Request<Vec<u8>>) -> R
         return error(StatusCode::BAD_REQUEST, "not a blob address");
     };
 
-    let service = state.service();
     let total = match service.blob_len(id) {
         Ok(n) => n,
         Err(e) => {

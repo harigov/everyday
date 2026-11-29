@@ -152,11 +152,17 @@ async fn touch(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<()>
     }
     // A window's activity ping is the surest sign the owner is at the
     // application, which the assistant folds into the day's first and last sign
-    // of them. A paired device's is the phone. Anything else (the command
-    // line, a socket) says nothing about where they are.
-    match ctx.caller {
+    // of them, and so is a paired desktop's (the person is at that copy of the
+    // application, and its desk is the one background work should prefer
+    // now). A paired device's is the phone. Anything else (the command line,
+    // a socket) says nothing about where they are.
+    match &ctx.caller {
         crate::ctx::Caller::Local | crate::ctx::Caller::Window(_) => {
             svc.saw_owner(jatayu_core::agent::proactive::Place::App);
+        }
+        crate::ctx::Caller::Desktop(id) => {
+            svc.saw_owner(jatayu_core::agent::proactive::Place::App);
+            svc.note_desk_used(id);
         }
         crate::ctx::Caller::Device(_) => {
             svc.saw_owner(jatayu_core::agent::proactive::Place::Remote)

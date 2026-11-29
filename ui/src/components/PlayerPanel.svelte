@@ -271,7 +271,7 @@
     {#if player.error}
       <p class="error" role="alert">
         {player.error}
-        {#if files.local && current.what.type === 'file'}
+        {#if files.canPickNatively && current.what.type === 'file'}
           <button class="link" onclick={() => void files.openExternally(current.fileId)}>
             Open in another program
           </button>

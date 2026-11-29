@@ -479,7 +479,7 @@ async fn name_speaker(svc: Arc<Service>, ctx: Ctx, args: NameSpeaker) -> Command
             op: crate::events::Op::Updated,
             id: Some(id.to_string()),
             ids: Vec::new(),
-            origin: ctx.caller.origin().map(str::to_string),
+            origin: ctx.origin(),
         });
     }
 

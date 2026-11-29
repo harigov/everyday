@@ -515,7 +515,7 @@ fn failed(job: JobId, error: CommandError) -> CommandError {
 /// somebody to ask: the owner, on their phone, through the link's
 /// [`ChatOutlet`] -- the same yes, no or later a turn they started in that
 /// chat would put to them. When the app has handed over a desk
-/// ([`Service::desk_asker`]) the person at this computer is asked too, on the
+/// ([`Service::desk_asker_any`]) the person at this computer is asked too, on the
 /// panel, and the first answer is taken ([`ask_at_desk`]); the panel waits
 /// only [`FOLLOW_UP_DESK_WAIT`] for it. Anything else has nobody listening,
 /// and [`decline_questions`] says no for them -- as does a desk that does not
@@ -528,7 +528,7 @@ fn questions_for(
 ) -> Sink {
     let outlet = conversation.via.as_ref().and_then(|via| service.chat_outlet(via.link));
     let from = from_job(job.kind.label(), job.id, asked_in);
-    if let Some(desk) = service.desk_asker() {
+    if let Some(desk) = service.desk_asker_any() {
         let chat = outlet.map(|outlet| service.chat_asker(outlet, from));
         let asker = follow_up_asker(desk, chat, job);
         return ask_at_desk(service.pending(), Arc::new(asker));

@@ -511,7 +511,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     whileTyping: true,
     // From the main window only: a window of one app is already that. Nor
     // for a vault on another computer -- see `appwindow.ts`.
-    when: () => canOpenWindows && !app.remote && inAnyApp(),
+    when: () => canOpenWindows && inAnyApp(),
     run: () => void api.openAppWindow(app.section).catch(() => {}),
   },
   {

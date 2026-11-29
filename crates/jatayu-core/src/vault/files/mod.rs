@@ -238,6 +238,7 @@ impl Drop for UploadTable {
 /// Where an upload stands, for a client that lost its connection and has to
 /// learn how much of the file arrived before it sends the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UploadState {
     /// The ticket, as [`Vault::begin_upload`] handed it out.

@@ -268,7 +268,7 @@ impl Command {
             Some(other) if ctx.holds(other) => {}
             _ => ctx.require(self.scope)?,
         }
-        let origin = ctx.caller.origin().map(str::to_string);
+        let origin = ctx.origin();
         // A person using the vault is what defers the moment its key is
         // dropped. The assistant is not a person: its scheduler reads and
         // writes every minute of every day, and a vault with one routine on

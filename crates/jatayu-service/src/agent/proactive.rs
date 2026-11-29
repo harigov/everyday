@@ -43,8 +43,10 @@ use crate::events::{Change, Kind, Op};
 use crate::service::{Service, blocking};
 
 /// The desktop as it is right now, from the app: what the vault's
-/// thirty-second screen-time spans cannot say yet.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// thirty-second screen-time spans cannot say yet. Serde for the wire: a paired
+/// desktop reports it over `/v1/desk`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct DeskNow {
     /// This application's main window is visible and focused.
     pub window_focused: bool,
@@ -105,8 +107,16 @@ impl Service {
         *self.proactive.presence.write().unwrap_or_else(|e| e.into_inner()) = Some(presence);
     }
 
-    /// The desktop's live sense, when the app handed one over.
+    /// The desktop's live sense: this computer's when the app handed one
+    /// over, else the paired desktop the person used last (a server holds no
+    /// desktop of its own, but the person may be sitting at one that lent its
+    /// sense over `/v1/desk`). `None` when neither exists.
     pub fn presence(&self) -> Option<Arc<dyn Presence>> {
+        self.local_presence().or_else(|| self.desk_hub.presence_any())
+    }
+
+    /// Only this computer's own live sense, as [`Service::set_presence`] set it.
+    pub fn local_presence(&self) -> Option<Arc<dyn Presence>> {
         self.proactive.presence.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 

@@ -7,8 +7,10 @@
 //! one number: an icon has room for one, and the question it answers is "how
 //! much is waiting for me", not "how much of which kind".
 //!
-//! Counted here rather than sent by the interface, for the reason the tray's
-//! meeting line is (see `tray.rs`): the window can be hidden with the process
+//! Counted by the service where the vault is (`jatayu_service::shellview`'s
+//! `badge_count`, asked through the window's session, so a vault on another
+//! computer shows the same number) rather than sent by the interface, for the
+//! reason the tray's meeting line is (see `tray.rs`): the window can be hidden with the process
 //! still resident, and mail arriving at three in the afternoon has to reach
 //! the icon whether or not a webview is awake to count it. The same three
 //! things keep it current as keep that line current: a change the service
@@ -45,42 +47,11 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jatayu_core::model::today_local;
-use jatayu_service::Service;
-use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
-/// Which tasks the badge counts, if any.
-///
-/// One three-way choice rather than two switches, because the tasks due
-/// today are a subset of the open ones: with both switched on, every task
-/// due today would be counted twice.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TaskCount {
-    #[default]
-    Off,
-    /// Open tasks due today or already overdue.
-    Due,
-    /// Every open task.
-    Open,
-}
-
-/// What the badge adds up, as Settings sends it. Everything off -- the
-/// default -- means no badge at all.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct BadgeSources {
-    pub tasks: TaskCount,
-    pub mail: bool,
-    pub assistant: bool,
-}
-
-impl BadgeSources {
-    fn any(&self) -> bool {
-        self.tasks != TaskCount::Off || self.mail || self.assistant
-    }
-}
+pub use jatayu_service::shellview::BadgeSources;
+#[cfg(test)]
+use jatayu_service::shellview::TaskCount;
 
 /// The badge's choice of sources, and what it last put on the icon.
 #[derive(Default)]
@@ -155,8 +126,14 @@ impl Badge {
     fn refresh(&self, app: &AppHandle) {
         let mut shown = self.shown.lock().unwrap();
         let sources = *self.sources.lock().unwrap();
+        // A vault that does not answer leaves the badge as it was: a number
+        // that vanished for a network hiccup and came back is worse than one
+        // a few seconds stale.
         let n = match app.try_state::<crate::state::AppState>() {
-            Some(state) => count(&state.service(), sources),
+            Some(state) => match count(&state, sources) {
+                Some(n) => n,
+                None => return,
+            },
             None => 0,
         };
         let again = self.reannounce.swap(false, Ordering::AcqRel);
@@ -241,52 +218,26 @@ impl Badge {
 }
 
 /// What the badge should say: `sources` added up, or 0 -- no badge -- with
-/// nothing chosen, no vault open, or the vault locked.
-fn count(service: &Service, sources: BadgeSources) -> u64 {
+/// nothing chosen, no vault open, the vault locked, or a vault that did not
+/// answer. Counted where the vault is (`jatayu_service::shellview`, the
+/// `badge_count` command), so a window on a vault on another computer shows
+/// the same number a local one does.
+///
+/// Waits for the answer, which is why this is called from a blocking thread;
+/// and keeps the last number if the vault was slow, rather than flashing the
+/// badge off for a network hiccup -- see [`Badge::refresh`].
+fn count(state: &crate::state::AppState, sources: BadgeSources) -> Option<u64> {
     if !sources.any() {
-        return 0;
+        return Some(0);
     }
-    let Some(vault) = service.get() else {
-        return 0;
-    };
-    if !vault.is_unlocked() {
-        return 0;
-    }
-
-    let mut total = 0;
-    if vault.supports_tasks() {
-        total += match sources.tasks {
-            TaskCount::Off => 0,
-            TaskCount::Due => read("tasks", vault.task_stats(today_local()).map(|s| s.due_today)),
-            TaskCount::Open => read("tasks", vault.task_stats(today_local()).map(|s| s.open_tasks)),
-        };
-    }
-    if sources.mail && vault.supports_mail() && vault.supports_accounts() {
-        total += service.unread_inbox_count(&vault);
-    }
-    if sources.assistant {
-        if vault.supports_routines() {
-            total += read("runs", vault.unseen_runs());
-        }
-        if vault.supports_jobs() {
-            total += read("jobs", vault.unseen_jobs());
-        }
-        if vault.supports_proposals() {
-            total += read("proposals", vault.unseen_proposals());
-        }
-    }
-    total
+    let args = serde_json::json!({ "sources": sources });
+    let value =
+        crate::remote::call_blocking(state.session().as_session(), "badge_count", args, WAIT)?;
+    serde_json::from_value(value).ok()
 }
 
-/// A count, or nothing for a source that could not be read. One domain
-/// failing to answer must not take the rest of the number with it, and must
-/// not put an error anywhere a person would see it.
-fn read(what: &str, n: jatayu_core::Result<u64>) -> u64 {
-    n.unwrap_or_else(|e| {
-        tracing::debug!(error = %e, what, "the badge could not count this");
-        0
-    })
-}
+/// How long a recount waits for the vault's answer.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 // ---- Linux: the LauncherEntry signal ---------------------------------------
 
@@ -420,10 +371,6 @@ fn overlay_rgba(text: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jatayu_core::task::{Task, TaskStatus};
-    use jatayu_core::{Vault, VaultConfig, crypto::KdfParams};
-    use jiff::ToSpan;
-    use std::sync::Arc;
 
     // ---- the choice, as Settings sends it ----------------------------------
 
@@ -441,85 +388,6 @@ mod tests {
         assert_eq!(sources, BadgeSources { tasks: TaskCount::Due, mail: true, assistant: false });
         assert!(sources.any());
     }
-
-    // ---- counting against a real vault -------------------------------------
-
-    /// A fresh encrypted vault in a temporary directory, behind a service.
-    /// The directory goes with the returned guard.
-    fn vault() -> (tempfile::TempDir, Arc<Service>, Arc<Vault>) {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = jatayu_vault::create(
-            &dir.path().join("vault"),
-            VaultConfig {
-                password: Some("badge".into()),
-                kdf: KdfParams::insecure_fast(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let service = Arc::new(Service::new());
-        let vault = service.set(vault);
-        (dir, service, vault)
-    }
-
-    fn task(title: &str, due: Option<jiff::civil::Date>, status: TaskStatus) -> Task {
-        let mut task = Task::new(title);
-        task.due_date = due;
-        task.status = status;
-        task
-    }
-
-    fn tasks_only(tasks: TaskCount) -> BadgeSources {
-        BadgeSources { tasks, ..Default::default() }
-    }
-
-    #[test]
-    fn tasks_count_what_the_sidebar_shows() {
-        let (_dir, service, vault) = vault();
-        let today = today_local();
-        vault
-            .save_tasks(&[
-                task("overdue", Some(today - 2.days()), TaskStatus::Todo),
-                task("due today", Some(today), TaskStatus::Doing),
-                task("next week", Some(today + 7.days()), TaskStatus::Todo),
-                task("someday", None, TaskStatus::Backlog),
-                task("finished", Some(today), TaskStatus::Done),
-            ])
-            .unwrap();
-
-        // "Today": the overdue one and today's, not the finished one.
-        assert_eq!(count(&service, tasks_only(TaskCount::Due)), 2);
-        // "All tasks": every one still open.
-        assert_eq!(count(&service, tasks_only(TaskCount::Open)), 4);
-        assert_eq!(count(&service, tasks_only(TaskCount::Off)), 0);
-    }
-
-    #[test]
-    fn sources_are_added_together() {
-        let (_dir, service, vault) = vault();
-        vault.save_tasks(&[task("due today", Some(today_local()), TaskStatus::Todo)]).unwrap();
-        // A vault with no mail account and an assistant that has done
-        // nothing adds nothing to the task, and does not fail to.
-        let all = BadgeSources { tasks: TaskCount::Due, mail: true, assistant: true };
-        assert_eq!(count(&service, all), 1);
-    }
-
-    #[test]
-    fn a_locked_vault_shows_no_badge() {
-        let (_dir, service, vault) = vault();
-        vault.save_tasks(&[task("due today", Some(today_local()), TaskStatus::Todo)]).unwrap();
-        vault.lock();
-        assert_eq!(count(&service, tasks_only(TaskCount::Due)), 0);
-    }
-
-    #[test]
-    fn no_vault_shows_no_badge() {
-        let service = Arc::new(Service::new());
-        let all = BadgeSources { tasks: TaskCount::Open, mail: true, assistant: true };
-        assert_eq!(count(&service, all), 0);
-    }
-
-    // ---- Linux's desktop file ids --------------------------------------------
 
     #[test]
     fn both_installed_names_are_told_when_the_launcher_said_nothing() {

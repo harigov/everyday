@@ -5745,6 +5745,17 @@ export const mockInvoke = async <T>(
         'a browser has no keychain to keep a key in. This works in the desktop app.',
       )
 
+    case 'owner_voice':
+      return null as T
+    case 'badge_count':
+      return 0 as T
+    case 'tray_summary':
+      return {} as T
+    case 'share_invite_desktop':
+      // Nobody pairs in a browser preview; an invitation that could never be
+      // taken would only be a screen to look at.
+      throw new VaultError('unsupported', 'Pairing another desktop works in the desktop app.')
+
     case 'verify_password':
       if (args.password !== PASSWORD) throw new VaultError('bad_password', 'incorrect password')
       return undefined as T

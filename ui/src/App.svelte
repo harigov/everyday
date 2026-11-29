@@ -68,6 +68,7 @@
   import MailSendUndo from './components/MailSendUndo.svelte'
   import ContextMenu from './components/ContextMenu.svelte'
   import ChoiceDialog from './components/ChoiceDialog.svelte'
+  import ProofDialog from './components/ProofDialog.svelte'
   import ChatPanel from './components/ChatPanel.svelte'
   import Symbol from './components/Symbol.svelte'
   import MeetingOfferBanner from './components/MeetingOfferBanner.svelte'
@@ -489,6 +490,9 @@
 <!-- Also outside the screen switch, and mounted once: there is one context
      menu in the window, and every list opens it through the store. -->
 <ContextMenu />
+<!-- The password, when a server asks for it again before a change that would
+     outlast a paired desktop (see `lib/proof.svelte.ts`). -->
+<ProofDialog />
 <!-- A calendar event dragged somewhere that has to ask first: which of a
      series it means, or whether its guests are to be told. Here rather than
      in the calendar, because the server can answer after you have gone to

@@ -771,6 +771,9 @@ mod tests {
             (Caller::Window("window:app-notes".into()), true),
             (Caller::Socket, false),
             (Caller::Device("phone".into()), false),
+            // A paired desktop is a person at a desk, not a process on this
+            // machine: the program would run here, as the server's user.
+            (Caller::Desktop("laptop".into()), false),
             (Caller::Assistant("run-1".into()), false),
         ] {
             let ctx = Ctx { caller: caller.clone(), ..Ctx::local() };

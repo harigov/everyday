@@ -45,9 +45,9 @@ class Dictation {
     app.onLock(() => this.#lock())
   }
 
-  /** This window can listen: the desktop app, on a vault of its own. */
+  /** This window can listen: the desktop app, on a vault of its own or on a server (the server hears the microphone through the shell). */
   get available(): boolean {
-    return isMock || (hasShell && app.remote === null)
+    return isMock || hasShell
   }
 
   /**

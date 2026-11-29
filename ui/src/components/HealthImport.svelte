@@ -43,7 +43,7 @@
   })
   /** Not on the vault's machine, and so no picker to use: the file is
    *  uploaded. Until the files status is known the picker is what is offered. */
-  const uploading = $derived(app.supportsFiles && files.status !== null && !files.local)
+  const uploading = $derived(app.supportsFiles && files.status !== null && !files.canPickNatively)
 
   /** How far through `export.xml` it is, or `null` before the size is known. */
   const percent = $derived(

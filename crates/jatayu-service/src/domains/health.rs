@@ -511,19 +511,22 @@ fn bound(vault: &Vault, source: HealthSourceId, caller: &Caller) -> CommandResul
 }
 
 /// Bind a source to the token minted for its phone, or clear the binding.
-/// Only from this computer, where the shell mints the token: a paired
-/// device binding a token of its choosing would defeat the binding.
+/// Only from the owner at a computer of their own (this one's window, the
+/// local socket, or a paired desktop with a fresh password proof): a paired
+/// phone binding a token of its choosing would defeat the binding. The token
+/// itself is minted by the host's registry, which is why the shell asks.
 async fn set_health_source_token(
     svc: Arc<Service>,
     ctx: Ctx,
     args: SourceToken,
 ) -> CommandResult<()> {
-    if !matches!(ctx.caller, Caller::Local | Caller::Window(_) | Caller::Socket) {
+    if !ctx.is_operator() {
         return Err(CommandError::new(
             codes::FORBIDDEN,
-            "a source's phone token is set up on the computer that holds the vault",
+            "a source's phone token is set up from a computer of your own",
         ));
     }
+    ctx.require_trusted(svc.now())?;
     if args.token_id.chars().count() > 200 {
         return Err(CommandError::new(codes::INVALID, "that is not a token id"));
     }
@@ -1225,7 +1228,7 @@ fn scrub_timeline(mut timeline: DayTimeline) -> DayTimeline {
 fn also(svc: &Arc<Service>, ctx: &Ctx, kind: Kind, op: Op) {
     crate::events::emit_touched(
         svc.events().as_ref(),
-        ctx.caller.origin().map(str::to_string),
+        ctx.origin(),
         &crate::touched::current(),
         kind,
         op,

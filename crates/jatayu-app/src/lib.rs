@@ -202,6 +202,8 @@ fn desktop_setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         .on_new_window(navigation::new_window(app.handle().clone()))
         .build()?;
 
+    // Whatever a crash left of another computer's files, made to open here.
+    remote::copies::wipe_all();
     let handle = app.handle().clone();
     // The service exists before Tauri does -- `AppState` builds it --
     // but it cannot emit anywhere until there is an app to emit
@@ -435,8 +437,11 @@ fn desktop_window_event(window: &tauri::Window, event: &WindowEvent) {
             let window = window.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(CLOSE_GRACE);
+                // Only a vault in this process: the one on another computer
+                // keeps its own lock policy -- see `ready_to_close`.
                 if let Some(state) = window.try_state::<AppState>()
-                    && let Some(vault) = state.service().get()
+                    && let Some(service) = state.local_service()
+                    && let Some(vault) = service.get()
                 {
                     vault.lock();
                 }
@@ -449,7 +454,8 @@ fn desktop_window_event(window: &tauri::Window, event: &WindowEvent) {
         // lingers with a decrypted key in memory, and so the search
         // index -- which holds plaintext -- is dropped.
         if let Some(state) = window.try_state::<AppState>()
-            && let Some(vault) = state.service().get()
+            && let Some(service) = state.local_service()
+            && let Some(vault) = service.get()
         {
             vault.lock();
         }
@@ -583,6 +589,7 @@ pub fn run() {
             commands::share_start,
             commands::share_stop,
             commands::new_pairing_code,
+            commands::share_invite_desktop,
             commands::cancel_pairing,
             commands::revoke_device,
             commands::set_remote_unlock,
@@ -657,6 +664,7 @@ pub fn run() {
             // raw bytes, so a command of its own like `put_blob`. See
             // `files.rs`.
             files::pick_and_import_files,
+            files::import_paths,
             files::pick_files_folder,
             files::open_file_externally,
             files::reveal_file,
@@ -714,6 +722,11 @@ pub fn run() {
         .build(context())
         .expect("failed to start Jatayu")
         .run(|_app, _event| {
+            // Copies of another computer's files made to open here do not
+            // outlast the app. See `remote::copies`.
+            if matches!(_event, tauri::RunEvent::Exit) {
+                remote::copies::wipe_all();
+            }
             // A click on the Dock icon, or opening the app again, while the
             // window is hidden -- which closing it does now, see the close
             // handler above. macOS hands the running instance a reopen

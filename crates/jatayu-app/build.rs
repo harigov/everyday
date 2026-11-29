@@ -61,6 +61,7 @@ const APP_COMMANDS: &[&str] = &[
     "share_start",
     "share_stop",
     "new_pairing_code",
+    "share_invite_desktop",
     "cancel_pairing",
     "revoke_device",
     "set_remote_unlock",
@@ -122,6 +123,7 @@ const APP_COMMANDS: &[&str] = &[
     "save_mail_part",
     // The files catalog's desktop half.
     "pick_and_import_files",
+    "import_paths",
     "pick_files_folder",
     "open_file_externally",
     "reveal_file",

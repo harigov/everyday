@@ -78,9 +78,9 @@ class Listening {
     app.onLock(() => this.#lock())
   }
 
-  /** This window can play aloud: the desktop app, on a vault of its own. */
+  /** This window can play aloud: the desktop app, on a vault of its own or on a server. */
   get available(): boolean {
-    return isMock || (hasShell && app.remote === null)
+    return isMock || hasShell
   }
 
   /**

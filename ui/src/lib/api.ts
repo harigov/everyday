@@ -806,6 +806,49 @@ if (MOBILE_SHELL) {
 }
 
 /**
+ * The error code a server answers with when a paired desktop asks for
+ * something that wants the password typed just now (see `Ctx::require_trusted`
+ * in the service): changing a Matrix trusted device, an account's server, a
+ * health token. Matches `codes::PROOF_NEEDED` there.
+ */
+export const PROOF_NEEDED = 'proof_needed'
+
+/** Asks the person for the password and answers whether it was proved. */
+let proofAsker: (() => Promise<boolean>) | null = null
+
+/**
+ * Say how to ask for the password; `ProofDialog` does. Kept out of this file
+ * so the call path has no view in it.
+ */
+export function onProofNeeded(ask: () => Promise<boolean>): void {
+  proofAsker = ask
+}
+
+// The one place a `proof_needed` is answered: ask, and if the password proved
+// try the command once more. Not for `verify_password` itself, whose failure
+// is a wrong password, and only once, so a server that keeps asking surfaces
+// its error instead of a loop. The mock never raises it.
+{
+  const inner = invoke
+  invoke = async <T>(cmd: string, args?: InvokeArgs, requestId?: string): Promise<T> => {
+    try {
+      return await inner<T>(cmd, args, requestId)
+    } catch (e) {
+      if (
+        !(e instanceof VaultError) ||
+        e.code !== PROOF_NEEDED ||
+        cmd === 'verify_password' ||
+        !proofAsker
+      ) {
+        throw e
+      }
+      if (!(await proofAsker())) throw e
+      return inner<T>(cmd, args, requestId)
+    }
+  }
+}
+
+/**
  * An id for one *logical* write, so a retry of it is answered from the first
  * attempt rather than applied twice.
  *
@@ -1006,6 +1049,12 @@ export const api = {
   shareStop: () => invoke<ShareStatus>('share_stop'),
   /** Offer to pair, for the next five minutes. */
   newPairingCode: () => invoke<ShareStatus>('new_pairing_code'),
+  /**
+   * Offer to pair another desktop as a desk of this person's: the same
+   * invitation, but the computer that takes it becomes one the assistant can
+   * use the screen and keys of while its owner sits at it.
+   */
+  shareInviteDesktop: () => invoke<ShareStatus>('share_invite_desktop'),
   cancelPairing: () => invoke<ShareStatus>('cancel_pairing'),
   /** Take a computer's access away. It has to pair again to get it back. */
   revokeDevice: (id: string) => invoke<ShareStatus>('revoke_device', { id }),
@@ -2799,14 +2848,6 @@ export const api = {
   listFolder: (dir: string) => call('listFolder', { dir }),
   getFile: (id: FileId) => call('getFile', { id }),
   filesFacets: () => call('filesFacets', {}),
-  /**
-   * Copy files from paths on the vault's own machine. Only the shell on that
-   * machine may (`FilesStatus.local`); everything else uploads.
-   */
-  importFiles: (
-    paths: string[],
-    opts: { dir?: string; origin?: FileOrigin; encrypted?: boolean } = {},
-  ) => call('importFiles', { paths, ...opts }),
   beginUpload: (
     name: string,
     size: number,
@@ -2855,6 +2896,15 @@ export const api = {
   // This machine's half: pickers, a drop's paths, opening a file in another
   // program. By name, not through `call`: they are the shell's own, and only
   // a window on the vault's machine (`FilesStatus.local`) can use them.
+  /**
+   * Import files from paths on this computer, a drop's. The shell reads them
+   * and, on a vault held by a server, uploads them; the vault never reads a
+   * path of its own for a caller that is not its host.
+   */
+  importPaths: (
+    paths: string[],
+    opts: { dir?: string; origin?: FileOrigin; encrypted?: boolean } = {},
+  ) => invoke<FileEntry[]>('import_paths', { paths, ...opts }),
   /** Ask the system file picker for files and import them; `[]` if cancelled. */
   pickAndImportFiles: (opts: { dir?: string; origin?: FileOrigin; encrypted?: boolean } = {}) =>
     invoke<FileEntry[]>('pick_and_import_files', opts),

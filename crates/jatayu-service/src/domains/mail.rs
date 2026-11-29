@@ -1441,7 +1441,7 @@ async fn respond_to_invite(
         op: crate::events::Op::Updated,
         id: Some(thread_id.to_string()),
         ids: Vec::new(),
-        origin: ctx.caller.origin().map(str::to_string),
+        origin: ctx.origin(),
     });
     Ok(())
 }

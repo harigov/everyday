@@ -284,6 +284,27 @@ mod tests {
         assert_eq!(headers::PROTOCOL, "x-jatayu-protocol");
     }
 
+    /// A window header is an origin suffix a window could have sent, and
+    /// nothing that could forge another device's origin or break a header.
+    #[test]
+    fn a_window_value_is_only_what_a_window_could_have_sent() {
+        assert_eq!(headers::window_value("local"), Some("local"));
+        assert_eq!(headers::window_value("window:app-todo"), Some("window:app-todo"));
+        assert_eq!(headers::window_value("a_b.c-d:9"), Some("a_b.c-d:9"));
+        let longest = "x".repeat(48);
+        assert_eq!(headers::window_value(&longest), Some(longest.as_str()));
+        let too_long = "x".repeat(49);
+        for refused in
+            ["", "device#local", "has space", "new\nline", "ünï", "a/b", too_long.as_str()]
+        {
+            assert_eq!(headers::window_value(refused), None, "{refused:?}");
+        }
+        assert_eq!(headers::WINDOW, "x-jatayu-window");
+        assert_eq!(path::DESK, "/v1/desk");
+        assert_eq!(path::DICTATION, "/v1/dictation");
+        assert_eq!(path::LISTEN, "/v1/listen");
+    }
+
     /// A server reads a header under every name it has had, the current one
     /// first; a client also says its protocol under the previous name, which
     /// is the one a server not yet updated looks for.

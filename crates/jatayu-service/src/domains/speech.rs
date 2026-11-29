@@ -210,6 +210,33 @@ async fn benchmark_speech_model(
     Err(CommandError::new(codes::UNSUPPORTED, "this copy of Jatayu was built without local speech"))
 }
 
+/// The owner's recorded voice, for a desktop that is a client of this vault:
+/// its isolation filter takes other voices out against it, and Settings shows
+/// whether one is recorded. It is biometric, so it goes only to a desk of the
+/// owner's own -- this process's windows and a paired desktop
+/// ([`Ctx::is_present`]) -- never to a token, a phone or the web.
+async fn owner_voice(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    _args: super::Nothing,
+) -> CommandResult<Option<crate::speech::owner::OwnerVoice>> {
+    if !ctx.is_present() {
+        return Err(CommandError::new(
+            codes::FORBIDDEN,
+            "the owner's recorded voice only goes to a desk of their own",
+        ));
+    }
+    #[cfg(feature = "speech")]
+    {
+        svc.owner_voice().await
+    }
+    #[cfg(not(feature = "speech"))]
+    {
+        let _ = svc;
+        Ok(None)
+    }
+}
+
 pub static COMMANDS: &[crate::command::Command] = &[
     command! {
         name: "speech_models", scope: Meetings, effect: Read,
@@ -233,6 +260,11 @@ pub static COMMANDS: &[crate::command::Command] = &[
         change: Settings / Deleted,
         args: ModelRef, returns: "void", signature: MODEL_REF_SIG,
         run: delete_speech_model,
+    },
+    command! {
+        name: "owner_voice", scope: Meetings, effect: Read,
+        args: super::Nothing, returns: "OwnerVoice | null", signature: &[],
+        run: owner_voice,
     },
     command! {
         name: "benchmark_speech_model", scope: Meetings, effect: Read,

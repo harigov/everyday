@@ -114,6 +114,16 @@ pub struct Device {
     /// account's MCP access, the filtered catalogue) are not on `/v1/call`.
     #[serde(default = "default_mcp_unmarked")]
     pub mcp: bool,
+    /// Whether the owner paired this device *as a desk*: a copy of the
+    /// desktop app the person sits at, whose presence the assistant may
+    /// trust ([`Caller::Desktop`]) and whose desk it may use.
+    ///
+    /// Decided here, on the server, when the pairing code was minted
+    /// ([`Registry::new_pairing_code_as`]); nothing a client sends can set
+    /// it. `#[serde(default)]` is `false`, the safe direction, so every row
+    /// written before this field existed stays an ordinary device.
+    #[serde(default)]
+    pub desktop: bool,
 }
 
 /// See [`Device::mcp`]'s doc for why an unmarked row defaults to `true`
@@ -140,6 +150,8 @@ pub struct DeviceInfo {
     pub created: jiff::Timestamp,
     pub last_seen: jiff::Timestamp,
     pub expired: bool,
+    /// Paired as a desk: see [`Device::desktop`].
+    pub desktop: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -151,6 +163,10 @@ struct DeviceFile {
 struct PairingCode {
     code: String,
     issued: Instant,
+    /// What the device that spends this code becomes: a desk of the person's
+    /// own ([`Device::desktop`]) or an ordinary device. Decided by whoever
+    /// minted the code, on the machine showing it.
+    desktop: bool,
 }
 
 #[derive(Default)]
@@ -221,6 +237,11 @@ pub struct Registry {
     /// in the same moment schedules one write rather than one each -- see
     /// [`Registry::persist_last_seen_in_background`].
     last_seen_write_pending: AtomicBool,
+    /// When each device last proved the vault password, by device id. In
+    /// memory only: a restart forgets them, which asks for the password once
+    /// more and never less. Dropped when the device is revoked. See
+    /// [`Registry::record_proof`].
+    proofs: Mutex<HashMap<String, jiff::Timestamp>>,
 }
 
 /// May a token actually be granted this scope?
@@ -291,6 +312,7 @@ impl Registry {
             unlock_gate: tokio::sync::Mutex::new(()),
             unlock_waiting: Mutex::new(std::collections::HashSet::new()),
             last_seen_write_pending: AtomicBool::new(false),
+            proofs: Mutex::new(HashMap::new()),
         })
     }
 
@@ -342,6 +364,7 @@ impl Registry {
                 created: d.created,
                 last_seen: d.last_seen,
                 expired: d.expired(now),
+                desktop: d.desktop,
             })
             .collect()
     }
@@ -352,9 +375,22 @@ impl Registry {
     /// pair and only one of them was expected, and the cost of the restriction
     /// is pressing the button again.
     pub fn new_pairing_code(&self) -> String {
+        self.new_pairing_code_as(false)
+    }
+
+    /// [`Registry::new_pairing_code`], saying what the device that spends it
+    /// becomes: with `desktop`, a copy of the desktop app paired as one of
+    /// the person's own desks ([`Device::desktop`]); without, an ordinary
+    /// device, which is a phone or a browser as far as trust goes.
+    ///
+    /// The kind belongs to the code, not to the request that spends it, so a
+    /// phone that was handed an ordinary code cannot ask to be a desk. The
+    /// button that mints a desk's code is on the screen of the machine
+    /// holding the vault.
+    pub fn new_pairing_code_as(&self, desktop: bool) -> String {
         let code = random_code();
         *self.pairing.lock().unwrap() =
-            Some(PairingCode { code: code.clone(), issued: Instant::now() });
+            Some(PairingCode { code: code.clone(), issued: Instant::now(), desktop });
         self.pair_attempts.lock().unwrap().succeeded();
         code
     }
@@ -387,21 +423,22 @@ impl Registry {
             }
         }
 
-        let ok = {
+        let spent = {
             let mut pairing = lock(&self.pairing);
             match pairing.as_ref() {
                 Some(p) if p.issued.elapsed() < CODE_TTL && constant_time_eq(&p.code, code) => {
                     // Single use, whatever happens next.
+                    let desktop = p.desktop;
                     *pairing = None;
-                    true
+                    Some(desktop)
                 }
-                _ => false,
+                _ => None,
             }
         };
-        if !ok {
+        let Some(desktop) = spent else {
             lock(&self.pair_attempts).failed(PAIR_ATTEMPTS, PAIR_LOCKOUT);
             return Err(CommandError::new("bad_code", "that pairing code is not valid"));
-        }
+        };
         lock(&self.pair_attempts).succeeded();
 
         // A pairing request that asks for nothing is asking for a desktop
@@ -416,8 +453,9 @@ impl Registry {
         // MCP client (see [`issue_mcp`]'s own doc for that path). Getting
         // this wrong here would be the unsafe direction: a device marked
         // `mcp: false` is trusted, on a call with no `caller` claimed, to be
-        // the vault's owner acting directly.
-        self.issue(name, scopes, false)
+        // the vault's owner acting directly. Whether it is a desk is the
+        // code's word (`desktop`), never the request's.
+        self.issue_as(name, scopes, false, desktop)
     }
 
     /// Mint a token for a client that has no code to present.
@@ -451,6 +489,22 @@ impl Registry {
         scopes: Vec<Scope>,
         mcp: bool,
     ) -> CommandResult<(String, String)> {
+        // Never a desk: only a spent pairing code makes one, and an MCP
+        // token is by construction nobody sitting at a computer.
+        self.issue_as(name, scopes, mcp, false)
+    }
+
+    /// [`Registry::issue`] with the desk flag. Private: the only way to a
+    /// desk is [`Registry::pair`] with a code minted by
+    /// [`Registry::new_pairing_code_as`], and never together with `mcp`.
+    fn issue_as(
+        &self,
+        name: &str,
+        scopes: Vec<Scope>,
+        mcp: bool,
+        desktop: bool,
+    ) -> CommandResult<(String, String)> {
+        let desktop = desktop && !mcp;
         let scopes: Vec<Scope> = scopes.into_iter().filter(|s| grantable(*s)).collect();
 
         // Refused rather than defaulted, and this is the whole reason the
@@ -478,6 +532,7 @@ impl Registry {
             created: now,
             last_seen: now,
             mcp,
+            desktop,
         };
         let id = device.id.clone();
         let mut devices = lock(&self.devices);
@@ -532,10 +587,21 @@ impl Registry {
             } else {
                 device.id.clone()
             };
+            // A desk of the person's own, never an MCP token whatever the
+            // row says: the prefix above is what marks one, and it wins.
+            let caller = if device.desktop && !device.mcp {
+                Caller::Desktop(id)
+            } else {
+                Caller::Device(id)
+            };
             let ctx = Ctx {
-                caller: Caller::Device(id),
+                caller,
                 scopes: device.scopes.clone(),
-                proved_at: None,
+                proved_at: if device.mcp {
+                    None
+                } else {
+                    lock(&self.proofs).get(&device.id).copied()
+                },
                 request_id: None,
                 window: None,
                 user: None,
@@ -622,6 +688,25 @@ impl Registry {
         self.write_locked(devices, false)
     }
 
+    /// Note that `caller` just proved the vault password: a successful
+    /// `verify_password` or `unlock`. Later calls by the same device carry it
+    /// in [`Ctx::proved_at`], which is what [`Ctx::require_trusted`] asks of
+    /// a paired desktop before it may change who is trusted.
+    ///
+    /// Only for a paired device that is not an MCP token; any other caller
+    /// (the window, the socket, a browser session) is not kept here.
+    pub fn record_proof(&self, caller: &Caller) {
+        self.record_proof_at(caller, jiff::Timestamp::now());
+    }
+
+    fn record_proof_at(&self, caller: &Caller, at: jiff::Timestamp) {
+        let (Caller::Device(id) | Caller::Desktop(id)) = caller else { return };
+        if jatayu_core::agent::tools::is_mcp_device_id(id) || !self.holds(id) {
+            return;
+        }
+        lock(&self.proofs).insert(id.clone(), at);
+    }
+
     /// Is this device still on the list? For a connection that outlives the
     /// request that proved it -- a voice session -- to notice a revocation.
     pub fn holds(&self, id: &str) -> bool {
@@ -633,6 +718,7 @@ impl Registry {
         let before = devices.len();
         devices.retain(|d| d.id != id);
         let removed = devices.len() != before;
+        lock(&self.proofs).remove(id);
         if removed {
             // Inside the guard, so nothing can write an older snapshot over
             // this one and put the device back. See `save_locked`.
@@ -1143,6 +1229,68 @@ mod tests {
             registry.unlock_gate(&caller).await.unwrap().record(false);
         }
         assert_eq!(registry.unlock_gate(&caller).await.err().unwrap().code, "too_many_attempts");
+    }
+
+    #[test]
+    fn a_phone_cannot_become_a_desk_and_a_desk_code_makes_one() {
+        let (registry, _dir) = registry();
+
+        // An ordinary code: an ordinary device, however it is spent.
+        let code = registry.new_pairing_code();
+        let (token, id) = registry.pair(&code, "Phone", vec![Scope::All]).unwrap();
+        assert_eq!(registry.authenticate(&token).unwrap().caller, Caller::Device(id));
+
+        // A code minted as a desk's: a desk, once, and the next is ordinary.
+        let code = registry.new_pairing_code_as(true);
+        let (token, id) = registry.pair(&code, "Laptop", vec![Scope::All]).unwrap();
+        assert_eq!(registry.authenticate(&token).unwrap().caller, Caller::Desktop(id.clone()));
+        assert!(registry.devices().iter().any(|d| d.id == id && d.desktop));
+        let code = registry.new_pairing_code();
+        let (token, id) = registry.pair(&code, "Another", vec![Scope::All]).unwrap();
+        assert_eq!(registry.authenticate(&token).unwrap().caller, Caller::Device(id));
+
+        // A token issued without a code is never one, MCP or not.
+        let (token, id) = registry.issue("Claude", vec![Scope::All], true).unwrap();
+        assert!(matches!(registry.authenticate(&token).unwrap().caller, Caller::Device(_)));
+        assert!(registry.devices().iter().any(|d| d.id == id && !d.desktop));
+    }
+
+    #[test]
+    fn the_desk_flag_defaults_to_false_on_an_old_device_file() {
+        let old = r#"{"devices":[{"id":"a","name":"Old","tokenHash":"h","scopes":["all"],
+            "created":"2026-01-01T00:00:00Z","lastSeen":"2026-01-01T00:00:00Z","mcp":false}]}"#;
+        let file: DeviceFile = serde_json::from_str(old).unwrap();
+        assert!(!file.devices[0].desktop);
+        assert!(!file.devices[0].mcp);
+    }
+
+    #[test]
+    fn a_password_proof_is_remembered_for_the_window_and_then_not() {
+        use jatayu_service::ctx::PROOF_WINDOW;
+        let (registry, _dir) = registry();
+        let code = registry.new_pairing_code_as(true);
+        let (token, id) = registry.pair(&code, "Laptop", vec![Scope::All]).unwrap();
+
+        let before = registry.authenticate(&token).unwrap();
+        assert_eq!(before.proved_at, None);
+        assert!(before.require_trusted(jiff::Timestamp::now()).is_err());
+
+        registry.record_proof(&before.caller);
+        let after = registry.authenticate(&token).unwrap();
+        let now = jiff::Timestamp::now();
+        assert!(after.fresh_proof(PROOF_WINDOW, now));
+        assert!(after.require_trusted(now).is_ok());
+
+        // Eleven minutes later it is stale.
+        let later = now + std::time::Duration::from_secs(11 * 60);
+        assert!(!after.fresh_proof(PROOF_WINDOW, later));
+        assert_eq!(after.require_trusted(later).unwrap_err().code, "proof_needed");
+
+        // Revoking forgets it, and a proof for nobody is not kept.
+        assert!(registry.revoke(&id).unwrap());
+        assert!(registry.proofs.lock().unwrap().is_empty());
+        registry.record_proof(&Caller::Desktop(id));
+        assert!(registry.proofs.lock().unwrap().is_empty());
     }
 
     #[test]

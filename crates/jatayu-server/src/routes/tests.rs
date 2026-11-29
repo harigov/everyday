@@ -1163,3 +1163,72 @@ mod scaled_blob_tests {
         assert!(body(remote).await.len() < ICON.len());
     }
 }
+
+mod window_and_desk_tests {
+    use crate::routes::*;
+
+    fn server() -> (Arc<Server>, tempfile::TempDir) {
+        let config_dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open(config_dir.path().join("devices.json")).unwrap());
+        let server = Server::new(
+            Arc::new(Service::new()),
+            registry,
+            Arc::new(Broadcaster::new()),
+            "Test".into(),
+            String::new(),
+            true,
+        );
+        (server, config_dir)
+    }
+
+    fn headers(token: &str, window: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        if let Some(window) = window {
+            headers.insert(wire_headers::WINDOW, window.parse().unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn a_paired_device_names_its_window_and_its_origin_follows() {
+        let (server, _dir) = server();
+        let code = server.registry.new_pairing_code_as(true);
+        let (token, id) = server.registry.pair(&code, "Laptop", vec![Scope::All]).unwrap();
+
+        let ctx =
+            authenticate(&server, Transport::Network, &headers(&token, Some("window:app-todo")))
+                .ok()
+                .unwrap();
+        assert_eq!(ctx.caller, Caller::Desktop(id.clone()));
+        assert_eq!(ctx.origin(), Some(format!("{id}#window:app-todo")));
+
+        let bare = authenticate(&server, Transport::Network, &headers(&token, None)).ok().unwrap();
+        assert_eq!(bare.origin(), Some(id));
+    }
+
+    #[test]
+    fn a_window_header_that_could_forge_another_origin_is_ignored() {
+        let (server, _dir) = server();
+        let code = server.registry.new_pairing_code();
+        let (token, id) = server.registry.pair(&code, "Phone", vec![Scope::All]).unwrap();
+        let too_long = "x".repeat(49);
+        for forged in ["other#local", "", "has space", too_long.as_str()] {
+            let Ok(value) = forged.parse::<axum::http::HeaderValue>() else { continue };
+            let mut h = headers(&token, None);
+            h.insert(wire_headers::WINDOW, value);
+            let ctx = authenticate(&server, Transport::Network, &h).ok().unwrap();
+            assert_eq!(ctx.window, None, "{forged:?}");
+            assert_eq!(ctx.origin(), Some(id.clone()));
+        }
+    }
+
+    #[test]
+    fn the_socket_ignores_a_window_header() {
+        let (server, _dir) = server();
+        let mut h = HeaderMap::new();
+        h.insert(wire_headers::WINDOW, "local".parse().unwrap());
+        let ctx = authenticate(&server, Transport::Socket, &h).ok().unwrap();
+        assert_eq!(ctx.window, None);
+    }
+}

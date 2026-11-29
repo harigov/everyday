@@ -39,13 +39,15 @@ use std::sync::Arc;
 use tauri::{Manager, State};
 
 #[cfg(desktop)]
-use crate::badge::{Badge, BadgeSources};
+use crate::badge::Badge;
 use crate::remote::{self, Remote};
 use crate::remotes;
 use crate::state::AppState;
 #[cfg(desktop)]
 use crate::tray::{Tray, TrayItem};
 use jatayu_server::client::{Connection, RemoteClient};
+#[cfg(desktop)]
+use jatayu_service::shellview::BadgeSources;
 
 /// What the interface needs before any vault is open.
 #[derive(Debug, Serialize)]
@@ -94,6 +96,14 @@ pub async fn set_opens_itself(
     on: bool,
     password: Option<String>,
 ) -> CommandResult<bool> {
+    // The key of a vault on another computer is that computer's business: this
+    // switch is about the one held here, which this window is not looking at.
+    if state.is_remote() {
+        return Err(CommandError::new(
+            jatayu_service::error::codes::UNSUPPORTED,
+            "this window is looking at a vault on another computer; its key is kept there",
+        ));
+    }
     let Some(path) = state.service().last_path() else {
         return Err(CommandError::new("no_vault", "no vault is open"));
     };
@@ -140,20 +150,7 @@ pub async fn bootstrap(
     // A window already looking at another machine's vault is not one that
     // should quietly open a local one underneath it.
     if state.is_remote() {
-        let session = state.session().as_session();
-        return Ok(Bootstrap {
-            vault_exists: true,
-            default_path: jatayu_vault::default_vault_dir(),
-            backends: jatayu_vault::available_backends(),
-            status: session.status().await,
-            protocol: jatayu_service::PROTOCOL,
-            remotes: remotes::list(),
-            remote: session.connection(),
-            // The key to a vault on another computer is that computer's
-            // business, and this switch is about the one held here.
-            opens_itself: false,
-            mobile: cfg!(mobile),
-        });
+        return Ok(remote_bootstrap(&state).await);
     }
 
     #[cfg(mobile)]
@@ -175,6 +172,125 @@ pub async fn bootstrap(
     }
     #[cfg(desktop)]
     bootstrap_local(app, state).await
+}
+
+/// [`bootstrap`] for a window already looking at a vault on another computer.
+async fn remote_bootstrap(state: &AppState) -> Bootstrap {
+    let session = state.session().as_session();
+    Bootstrap {
+        vault_exists: true,
+        default_path: jatayu_vault::default_vault_dir(),
+        backends: jatayu_vault::available_backends(),
+        status: session.status().await,
+        protocol: jatayu_service::PROTOCOL,
+        remotes: remotes::list(),
+        remote: session.connection(),
+        // The key to a vault on another computer is that computer's
+        // business, and this switch is about the one held here.
+        opens_itself: false,
+        mobile: cfg!(mobile),
+    }
+}
+
+/// Whether `JATAYU_FORCE_REMOTE` asks for the network path. Only `1`: a
+/// variable that is set to anything else, or empty, is not a request.
+#[cfg(desktop)]
+fn forced(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
+}
+
+#[cfg(desktop)]
+fn force_remote_wanted() -> bool {
+    forced(std::env::var_os("JATAYU_FORCE_REMOTE").as_deref())
+}
+
+/// Held while the test mode below makes its connection, so two windows
+/// bootstrapping together make one.
+#[cfg(desktop)]
+static FORCE_REMOTE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Test mode, `JATAYU_FORCE_REMOTE=1`: after this computer's vault is open,
+/// serve it from a second service of this same process on a loopback port, pair
+/// this same app to that as a desktop, and look at it through the connection --
+/// so every feature runs over the network path on one machine, the way it
+/// would against a server elsewhere. Meant for testing the desktop as a client
+/// without a second computer; entirely inert when the variable is not `1`.
+///
+/// What it does, in order:
+///
+/// 1. Lets go of the vault in the window's own service (`connect` would anyway)
+///    and opens it again in a new one with the scheduler, jobs, supervisor and
+///    chat links of a real server, whose only events are its server's stream.
+///    Where this machine holds the vault's key it is unlocked as it was;
+///    otherwise the lock screen is the remote one and the password unlocks it
+///    over the wire.
+/// 2. Starts the loopback server (`Sharing::start_loopback`): 127.0.0.1, a
+///    port the system chooses, nothing saved of the person's sharing settings.
+/// 3. Pairs with it as a desktop, so the desk, the panel and the typist are
+///    lent to it as they would be to a server on another computer, and
+///    attaches. The pairing is not remembered: the next start makes its own.
+///
+/// A failure after step 1 is returned, not papered over: the window has
+/// nothing to look at, and a test that thinks it ran over the network when it
+/// did not is worse than one that stops.
+#[cfg(desktop)]
+async fn force_remote(
+    app: &tauri::AppHandle,
+    state: &State<'_, AppState>,
+) -> CommandResult<Connected> {
+    let local = state.service();
+    let path = local
+        .last_path()
+        .ok_or_else(|| CommandError::new("no_vault", "no vault is open to look at remotely"))?;
+    let key = {
+        let at = path.clone();
+        blocking(move || Ok(jatayu_vault::autounlock::recall(&at))).await?
+    };
+
+    // The vault's write lock is one process's one holder: the window's service
+    // lets go before the server's takes it.
+    local.close().await;
+    let opened = {
+        let at = path.clone();
+        blocking(move || jatayu_vault::open(&at).map_err(CommandError::from)).await?
+    };
+    let server = Arc::new(jatayu_service::Service::new());
+    server.remember(&path);
+    let vault = server.set(opened);
+    let was_locked = !vault.is_unlocked();
+    let invite = {
+        let registry = state.registry()?;
+        state.sharing().start_loopback(server.clone(), registry).await?
+    };
+
+    let (stop, listen) = tokio::sync::watch::channel(false);
+    // For the life of the process, as the window's own scheduler is.
+    std::mem::forget(stop);
+    tauri::async_runtime::spawn(jatayu_service::scheduler::run(server.clone(), listen.clone()));
+    tauri::async_runtime::spawn(jatayu_service::jobs::run(server.clone(), listen));
+    server.set_supervisor(Arc::new(jatayu_service::supervisor::Supervisor::new(server.events())));
+    server.set_chat_runner(Arc::new(jatayu_chat::Runner));
+    let started = server.clone();
+    blocking(move || {
+        if let Some(key) = key
+            && !vault.is_unlocked()
+            && vault.unlock_with_key(key.as_str()).is_ok()
+        {
+            vault.set_key_in_keychain(true);
+        }
+        // What the window's own bootstrap does once the key is in.
+        if was_locked && vault.is_unlocked() {
+            started.unlocked();
+        } else {
+            started.start_refreshers();
+        }
+        Ok(())
+    })
+    .await?;
+
+    let (client, _token) = RemoteClient::pair(&invite, "This computer (forced remote)").await?;
+    tracing::info!(host = %invite.host, "JATAYU_FORCE_REMOTE: looking at this vault over loopback");
+    attach(app, state, client).await
 }
 
 /// [`bootstrap`] for a window on this computer's own vault: open the one last
@@ -338,6 +454,17 @@ async fn bootstrap_local(
     )
     .await;
 
+    // Test mode: look at this very vault through the network path. See
+    // `force_remote`. After everything above, so the vault is open and, where
+    // this machine holds its key, unlocked, exactly as a person would find it.
+    if force_remote_wanted() && service.get().is_some() {
+        let _one_at_a_time = FORCE_REMOTE.lock().await;
+        if !state.is_remote() {
+            force_remote(&app, &state).await?;
+        }
+        return Ok(remote_bootstrap(&state).await);
+    }
+
     Ok(Bootstrap {
         vault_exists: jatayu_vault::exists(&path),
         opens_itself: match recalled {
@@ -383,6 +510,7 @@ async fn resume_listener(
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn create_vault(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: PathBuf,
     name: String,
@@ -413,6 +541,7 @@ pub async fn create_vault(
         forget_key_seconds: 0,
     };
     let service = state.service();
+    close_app_windows(&app).await;
     state.disconnect();
     service.close().await;
     let created = {
@@ -433,8 +562,15 @@ pub async fn create_vault(
 
 #[cfg(desktop)]
 #[tauri::command]
-pub async fn open_vault(state: State<'_, AppState>, path: PathBuf) -> CommandResult<VaultStatus> {
+pub async fn open_vault(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> CommandResult<VaultStatus> {
     let service = state.service();
+    // Windows of apps first: they hold what was typed in them for the vault
+    // being left.
+    close_app_windows(&app).await;
     // Back to a vault in this process, if this window was looking elsewhere.
     state.disconnect();
     // Release the vault we already hold first. Its write lock is this process's,
@@ -483,13 +619,11 @@ pub async fn call(
 ) -> CommandResult<Value> {
     crate::guard::check_window_call(webview.label(), &name)?;
     let args = args.unwrap_or(Value::Null);
-    // Only for a vault in this process. A call for one on another computer is
-    // forwarded, and that computer refuses a program to anybody but its own
-    // shell; see `guard::confirm_call`.
-    if !state.is_remote() {
-        crate::guard::confirm_call(webview.app_handle(), &state, &name, &args).await?;
-    }
+    // For a vault anywhere: what the question is about is read through the
+    // session, so a script in a window gets the dialog it cannot click with a
+    // vault on another computer too; see `guard::confirm_call`.
     let session = state.session().as_session();
+    crate::guard::confirm_call(webview.app_handle(), &session, &name, &args).await?;
     let ctx = ctx_for(webview.label()).with_request_id(request_id);
     session.call(ctx, &name, args).await
 }
@@ -552,21 +686,46 @@ pub async fn reconnect_remote(
 
 /// Stop looking at another computer's vault. The pairing survives.
 #[tauri::command]
-pub async fn disconnect_remote(state: State<'_, AppState>) -> CommandResult<()> {
+pub async fn disconnect_remote(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<()> {
+    close_app_windows(&app).await;
     state.disconnect();
     Ok(())
 }
 
 /// Forget a pairing: the connection and its token.
 #[tauri::command]
-pub async fn forget_remote(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+pub async fn forget_remote(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<()> {
     if state.session().as_session().connection().is_some_and(|c| c.id == id) {
+        close_app_windows(&app).await;
         state.disconnect();
     }
     remotes::forget(&id)
 }
 
-async fn attach(
+/// Apps open in windows of their own close first, writing what was typed in
+/// them to the vault they were looking at, whenever this shell is about to
+/// look at a different one -- a vault created or opened here, a connection
+/// made, left or forgotten. A window left open would keep drawing the old
+/// vault's stores over the new one's. They are not reopened: which apps the
+/// person has open is theirs to say again. See `windows`.
+async fn close_app_windows(app: &tauri::AppHandle) {
+    #[cfg(mobile)]
+    let _ = app;
+    #[cfg(desktop)]
+    {
+        crate::windows::close_all(app);
+        crate::windows::settle(app, crate::CLOSE_GRACE / 2).await;
+    }
+}
+
+pub(crate) async fn attach(
     app: &tauri::AppHandle,
     state: &State<'_, AppState>,
     client: RemoteClient,
@@ -576,15 +735,9 @@ async fn attach(
     let connection = client.connection().clone();
     // Apps open in windows of their own close first, writing what was typed
     // in them to the vault they were looking at -- which `connect` is about
-    // to close -- and are not reopened: two windows on a remote vault would
-    // not hear of each other's writes. See `windows`.
-    #[cfg(mobile)]
-    let _ = app;
-    #[cfg(desktop)]
-    crate::windows::close_all(app);
-    #[cfg(desktop)]
-    crate::windows::settle(app, crate::CLOSE_GRACE / 2).await;
-    let remote = Remote::start(client, sink);
+    // to close. See `close_app_windows`.
+    close_app_windows(app).await;
+    let remote = Remote::start(client, sink, app);
     state.connect(remote).await;
     let status =
         state.session().as_session().status().await.ok_or_else(|| {
@@ -831,6 +984,14 @@ pub async fn ready_to_close(
         return window.destroy().map_err(|e| CommandError::new("close_failed", e.to_string()));
     }
     crate::windows::settle(window.app_handle(), crate::CLOSE_GRACE / 2).await;
+    // Copies of another computer's files made to open here go with the app.
+    crate::remote::copies::wipe_all();
+    // Only a vault in this process is this window's to lock: the one on
+    // another computer keeps its own lock policy, and quitting here is no
+    // reason to lock it for everybody else using it.
+    if state.is_remote() {
+        return window.destroy().map_err(|e| CommandError::new("close_failed", e.to_string()));
+    }
     if let Some(vault) = state.service().get() {
         blocking(move || {
             // Best-effort: a checkpoint failing is not a reason to refuse to
@@ -956,6 +1117,25 @@ pub async fn new_pairing_code(
         crate::guard::ask(&app, crate::guard::pairing_prompt()).await?;
     }
     state.sharing().invite(&registry)
+}
+
+#[cfg(desktop)]
+/// Offer to pair another *desktop* of the person's own, for the next five
+/// minutes: the same as [`new_pairing_code`], but what pairs is trusted as a
+/// desk -- where the person sits -- and lends it to this computer's assistant.
+///
+/// Asked about first, in the same dialog and for the same reason, and the
+/// kind is the one thing a code carries: this is the only way to make one.
+#[tauri::command]
+pub async fn share_invite_desktop(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<crate::sharing::ShareStatus> {
+    let registry = state.registry()?;
+    if state.sharing().status(&registry).sharing {
+        crate::guard::ask(&app, crate::guard::pairing_prompt()).await?;
+    }
+    state.sharing().invite_as(&registry, true)
 }
 
 #[cfg(desktop)]
@@ -1252,4 +1432,20 @@ pub async fn set_badge(app: tauri::AppHandle, sources: BadgeSources) -> CommandR
         Ok(())
     })
     .await
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    /// The test mode is for the person who asked: only `1`, and never by
+    /// accident of a variable that merely exists.
+    #[test]
+    fn only_one_asks_for_the_network_path() {
+        assert!(forced(Some(OsStr::new("1"))));
+        for no in [None, Some(OsStr::new("")), Some(OsStr::new("0")), Some(OsStr::new("true"))] {
+            assert!(!forced(no), "{no:?}");
+        }
+    }
 }

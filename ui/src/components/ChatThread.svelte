@@ -667,7 +667,7 @@
    *  machine nothing has to go through this window at all. Anywhere else the
    *  page's input is the way in. */
   async function choose() {
-    if (!(keepsFiles && filesStore.local)) return void chooser?.click()
+    if (!(keepsFiles && filesStore.canPickNatively)) return void chooser?.click()
     pictureError = null
     try {
       for (const entry of await filesStore.pickAndImport({ origin: 'assistant' })) {

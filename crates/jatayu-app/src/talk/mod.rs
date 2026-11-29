@@ -751,18 +751,32 @@ impl Typist for Keyboard {
     }
 }
 
+/// The typist for the conversation the talk key or the wake word has going,
+/// or `None` when there is none. A session on another computer's vault asks
+/// this side to type through it (`jatayu_server::client::DeskOffer`), and it
+/// is offered only while such a conversation is live: the microphone button
+/// in a window never types into other programs.
+pub fn current_typist(app: &AppHandle) -> Option<Arc<dyn Typist>> {
+    let live = {
+        let mut inner = lock();
+        active_mut(&mut inner).is_some()
+    };
+    live.then(|| Arc::new(Keyboard(app.clone())) as Arc<dyn Typist>)
+}
+
 /// Open the session for conversation `seq`: learn what to call the assistant,
 /// then ask [`voice::start_for_shell`], whose events come back to
 /// [`on_event`]. If it cannot be had -- the microphone is a meeting's, speech
 /// is not set up -- the card says so for a few seconds.
 async fn open(app: AppHandle, seq: u64, conversation: ConversationId, said: Option<String>) {
     let woken = said.is_some();
-    let name = app
-        .state::<AppState>()
-        .service()
-        .on_vault(|vault| vault.agent_settings())
+    // The assistant's name, from the vault wherever it is.
+    let session = app.state::<AppState>().session().as_session();
+    let name = session
+        .call(jatayu_service::ctx::Ctx::local(), "agent_settings", serde_json::json!({}))
         .await
-        .map(|settings| settings.name)
+        .ok()
+        .and_then(|settings| settings.get("name").and_then(|n| n.as_str()).map(str::to_string))
         .unwrap_or_default();
     let shown = key_text(&app);
     {
@@ -1170,7 +1184,8 @@ fn want_ready(app: &AppHandle) {
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let service = app.state::<AppState>().service();
+        // Models kept resident are this process's; a server keeps its own.
+        let Some(service) = app.state::<AppState>().local_service() else { return };
         match service.speech_keep_ready().await {
             Ok(held) => {
                 let stale = {
@@ -1213,7 +1228,7 @@ fn want_ready_after_unlock(app: &AppHandle) {
             }
             ready.generation
         };
-        let unlocked = app.state::<AppState>().service().get().is_some_and(|v| v.is_unlocked());
+        let unlocked = app.state::<AppState>().is_unlocked();
         if still_wanted(asked, now, &load_config(), unlocked) {
             want_ready(&app);
         }
@@ -1251,7 +1266,7 @@ fn drop_ready() {
 /// An unlocked vault is the only one that can load them; a locked one is
 /// handled when it is unlocked -- see [`on_lock_state`].
 fn follow(app: &AppHandle, config: &Config) {
-    let unlocked = app.state::<AppState>().service().get().is_some_and(|v| v.is_unlocked());
+    let unlocked = app.state::<AppState>().is_unlocked();
     if config.enabled && config.keep_ready && unlocked {
         want_ready(app);
     } else {

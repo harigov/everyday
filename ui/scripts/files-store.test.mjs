@@ -759,7 +759,10 @@ assert.equal(imported[0].kind, 'image')
 const picked = await files.pickAndImport({ dir: 'Documents/Notes' })
 assert.equal(picked.length, 1)
 assert.match(picked[0].name, /^Picked photo/)
+assert.equal(files.canPickNatively, true, 'the shell or the vault’s own computer can pick')
 files.status.local = false
+assert.equal(files.local, false)
+assert.equal(files.canPickNatively, false, 'a browser on another computer cannot')
 assert.deepEqual(await files.importPaths(['/home/you/Downloads/c.jpg']), [], 'not from elsewhere')
 assert.deepEqual(await files.pickAndImport(), [])
 files.status.local = true

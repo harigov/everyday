@@ -804,8 +804,6 @@ impl Service {
         // Unsubscribe headers read back out of message bytes, kept in the
         // clear for the life of the process.
         crate::mail::unsubscribe::forget_read_back();
-        // Answers kept for a retried write may carry what the write returned.
-        self.idempotency.clear();
         self.token_cache.clear().await;
         self.supervisor().stop_all().await;
         // After the tasks that were writing through it have stopped, never
@@ -1093,7 +1091,6 @@ impl Service {
         self.meetings.on_lock();
         self.meeting_briefs.clear();
         self.state.covers.forget();
-        self.idempotency.clear();
         // The scheduler's once-in-a-while marks belong to the vault being let
         // go: the next one looks a week ahead and sweeps at its first chance.
         self.state.sched.reset();
@@ -1633,7 +1630,7 @@ impl Service {
             effort: None,
         })
         .await?;
-        self.announce_turn(&turned, args.conversation_id, ctx.caller.origin().map(str::to_string));
+        self.announce_turn(&turned, args.conversation_id, ctx.origin());
         Ok(())
     }
 

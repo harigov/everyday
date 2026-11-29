@@ -1054,10 +1054,6 @@ async fn hear(
     // now, while the microphone opens, and not when it is wanted.
     pill::ensure(app);
     let state = app.state::<AppState>();
-    if state.is_remote() {
-        let refusal = "Voice typing uses this computer's microphone and speech model, so it is not available while this window is looking at a vault on another computer.";
-        return Err(refusal.to_string());
-    }
     // One microphone: the slot mail's write-by-voice takes, so that voice
     // mode, a recording, listening or a dictation here and this refuse each
     // other both ways. Given back when this is over, however it ends -- a
@@ -1070,10 +1066,11 @@ async fn hear(
     // The microphone first: what is said while the speech model loads is
     // kept, and the session's opening goes on beside it -- stopped with the
     // rest of this if it is cancelled.
-    let service = state.service();
+    let vault = state.session().as_session();
+    let opts = jatayu_service::speech::SpeechOpts { voice_check: crate::microphone::voice_check() };
     let opening = inbox.clone();
     let _opening = AbortOnDrop(tauri::async_runtime::spawn(async move {
-        let opened = match service.dictation_open().await {
+        let opened = match vault.dictation_open(opts).await {
             Ok(DictationLink { input, mut events }) => {
                 // What the session says goes through the one inbox, so the
                 // loop below waits on one thing. The forwarder ends with the
@@ -1102,7 +1099,7 @@ async fn hear(
         EngineEvent::Played(_) => {}
     });
     let options = EngineOptions { microphone: true, speaker: false, echo_cancellation: false };
-    let cleanup = crate::microphone::cleanup(&state.service()).await;
+    let cleanup = crate::microphone::cleanup(&state.session().as_session()).await;
     let mut engine = match AudioEngine::start(options, cleanup, sink).await {
         Ok(engine) => Some(engine),
         Err(e) => return Err(e.to_string()),

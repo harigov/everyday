@@ -723,6 +723,23 @@
     {
       "args": [
         {
+          "name": "sources",
+          "required": false,
+          "type": "BadgeSources"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "badge_count",
+      "orScope": null,
+      "returns": "number",
+      "scope": "all",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "id",
           "required": true,
           "type": "ConnectionId"
@@ -6781,6 +6798,17 @@
       "args": [],
       "changes": null,
       "effect": "read",
+      "name": "owner_voice",
+      "orScope": null,
+      "returns": "OwnerVoice | null",
+      "scope": "meetings",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
       "name": "plaid_setup",
       "orScope": null,
       "returns": "PlaidSetup",
@@ -11283,6 +11311,23 @@
     {
       "args": [
         {
+          "name": "meeting",
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "tray_summary",
+      "orScope": null,
+      "returns": "TraySummary",
+      "scope": "all",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "site",
           "required": true,
           "type": "string"
@@ -11634,6 +11679,23 @@
       "orScope": null,
       "returns": "TxnId[]",
       "scope": "money",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "upload",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "upload_status",
+      "orScope": null,
+      "returns": "UploadState",
+      "scope": "files",
       "sensitive": false,
       "streams": false
     },

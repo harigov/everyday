@@ -14,12 +14,16 @@
 //! [`Ctx::local`]: the main window drops `local` changes as its own, so a
 //! task added here has to be stamped as somebody else's to reach it.
 //!
-//! Which is also why these are for a vault in this process only. A vault on
-//! another computer stamps every write with this machine's device id, the
-//! window's own origin never reaches it, and its server sends nothing back to
-//! the device that wrote -- so two windows on one remote vault would never
-//! hear of each other's writes. [`open_app_window`] refuses there, and
-//! connecting to one closes any that are open (`commands::attach`).
+//! The same holds for a vault on another computer. Each call names its window
+//! to the server (the shell sends `ctx_for`'s origin as a header, and the
+//! server stamps the write `"<device>#<window>"`), the server's stream sends
+//! that back to this shell, and `remote::localize_origin` turns it into the
+//! window's own name -- so the windows hear one another's writes exactly as
+//! they do on a vault in this process. What does not carry over is the
+//! windows themselves: whenever this shell starts looking at a different
+//! vault -- connecting, disconnecting, opening, creating -- every app window
+//! is closed first, after saving (`commands::close_app_windows`), so none is
+//! left drawing the old vault's stores.
 //!
 //! What stays the main window's alone: the tray, the badge, notifications,
 //! the palette's hotkey, meeting offers, Settings. Each is one thing per
@@ -129,18 +133,8 @@ impl AppWindows {
 /// Open `section` in a window of its own, or bring forward the one already
 /// showing it.
 #[tauri::command]
-pub async fn open_app_window(
-    app: AppHandle,
-    state: tauri::State<'_, crate::state::AppState>,
-    section: String,
-) -> CommandResult<()> {
+pub async fn open_app_window(app: AppHandle, section: String) -> CommandResult<()> {
     let (section, name) = app_named(&section)?;
-    if state.is_remote() {
-        return Err(CommandError::new(
-            "unsupported",
-            "a vault on another computer can only be open in one window",
-        ));
-    }
     let label = format!("{PREFIX}{section}");
     // One that was closed a moment ago may still be saving, and is going
     // whatever happens next: bringing it forward would show a window about to

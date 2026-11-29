@@ -21,6 +21,10 @@
 //! socket -- the operating system already said who is on the other end.
 //! `X-Jatayu-Protocol` always; a mismatch is refused rather than attempted.
 //! `X-Jatayu-Request` on a write, which is what makes a retry safe.
+//! `X-Jatayu-Window` from a paired desktop, naming the window of its own the
+//! call came from, so that the change is stamped `{device}#{window}` and the
+//! device's other windows hear it; read only for a paired device on the
+//! network and checked by `wire::headers::window_value`.
 //!
 //! The two screen-time routes are the exception: a heartbeats token and
 //! nothing else, because the collectors that call them are not built from
@@ -196,6 +200,13 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
         .route(path::STREAM_ROUTE, post(stream))
         // Talking to the assistant from another device: see `crate::voice`.
         .route(path::VOICE, get(voice))
+        // Dictating into, and listening on, a desktop connected from another
+        // computer: its microphone and speakers, this computer's models.
+        .route(path::DICTATION, get(dictation))
+        .route(path::LISTEN, get(listen))
+        // A paired desktop lending its desk. Only one paired as a desk gets
+        // past the handler; see `desk_socket`.
+        .route(path::DESK, get(desk_socket))
         .route(path::BLOB, post(put_blob))
         .route(path::BLOB_ROUTE, get(get_blob))
         .route(path::MAIL_BODY_ROUTE, over_the_wire(get(get_mail_body), transport))
@@ -601,6 +612,7 @@ async fn call(
             .into());
         }
         let gate = server.registry.unlock_gate(&ctx.caller).await?;
+        let caller = ctx.caller.clone();
         let outcome = server.service.call(ctx, &name, args).await;
         // `change_password` can fail before it has guessed at anything -- a
         // new password too short to accept, a vault opened read-only -- and
@@ -612,6 +624,13 @@ async fn call(
                 .is_err_and(|e| e.code != jatayu_service::error::codes::BAD_PASSWORD);
         if !not_a_guess {
             gate.record(outcome.is_ok());
+        }
+        // A right password from a paired desktop is the proof its later
+        // calls carry (`Ctx::proved_at`), which is what lets it change who
+        // is trusted. Every command in this branch takes the password, and
+        // only one that succeeded is a proof.
+        if outcome.is_ok() {
+            server.registry.record_proof(&caller);
         }
         return Ok(Json(outcome?).into_response());
     }
@@ -693,14 +712,80 @@ async fn voice(
     let ctx = authenticate(&server, transport, &headers)?;
     ctx.require(Scope::Agent)?;
     let service = server.service.clone();
-    let device = match &ctx.caller {
-        Caller::Device(id) => Some(id.clone()),
-        _ => None,
-    };
+    // A paired desktop is as much a device as a phone is: revoking either
+    // ends its session.
+    let device = ctx.caller.device_id().map(str::to_string);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
         let frames = crate::voice::until(frames, disallowed(server, device));
         crate::voice::serve(service, ctx, frames, out).await;
+    }))
+}
+
+/// `GET /v1/dictation`: dictate from another computer. Its microphone is
+/// the audio up; the words come back down. Authenticated exactly as
+/// [`voice`] is, and ended the same way when the device is revoked.
+async fn dictation(
+    State((server, transport)): Ctxt,
+    headers: HeaderMap,
+    upgrade: axum::extract::ws::WebSocketUpgrade,
+) -> Answer<Response> {
+    check_protocol(&headers)?;
+    let ctx = authenticate(&server, transport, &headers)?;
+    ctx.require(Scope::Agent)?;
+    let service = server.service.clone();
+    let device = ctx.caller.device_id().map(str::to_string);
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let (frames, out) = crate::voice::axum_socket(socket);
+        let frames = crate::voice::until(frames, disallowed(server, device));
+        crate::dictation::serve(service, ctx, frames, out).await;
+    }))
+}
+
+/// `GET /v1/listen`: have this computer read something aloud, played on the
+/// caller's speakers. What may be read is checked per source inside, against
+/// the caller's scopes, so no scope is asked for here.
+async fn listen(
+    State((server, transport)): Ctxt,
+    headers: HeaderMap,
+    upgrade: axum::extract::ws::WebSocketUpgrade,
+) -> Answer<Response> {
+    check_protocol(&headers)?;
+    let ctx = authenticate(&server, transport, &headers)?;
+    let service = server.service.clone();
+    let device = ctx.caller.device_id().map(str::to_string);
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let (frames, out) = crate::voice::axum_socket(socket);
+        let frames = crate::voice::until(frames, disallowed(server, device));
+        crate::listen::serve(service, ctx, frames, out).await;
+    }))
+}
+
+/// `GET /v1/desk`: a desktop paired as a desk lends it to this computer's
+/// assistant for as long as the socket is open (see `crate::desk`).
+///
+/// Refused with a 403 for anything else -- a phone, a browser, the socket --
+/// because answering "open this page" or "type this" is what it is to be at
+/// a desk, and a paired device only is when the owner said so at pairing.
+async fn desk_socket(
+    State((server, transport)): Ctxt,
+    headers: HeaderMap,
+    upgrade: axum::extract::ws::WebSocketUpgrade,
+) -> Answer<Response> {
+    check_protocol(&headers)?;
+    let ctx = authenticate(&server, transport, &headers)?;
+    let Caller::Desktop(id) = ctx.caller.clone() else {
+        return Err(CommandError::new(
+            jatayu_service::error::codes::FORBIDDEN,
+            "this device is not paired as a desktop",
+        )
+        .into());
+    };
+    let service = server.service.clone();
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let (frames, out) = crate::voice::axum_socket(socket);
+        let frames = crate::voice::until(frames, disallowed(server, Some(id.clone())));
+        crate::desk::serve(service, id, frames, out).await;
     }))
 }
 
@@ -1471,7 +1556,7 @@ fn authenticate(
             let token = bearer(headers, Leniency::Exact).ok_or_else(|| {
                 CommandError::new("unauthorized", "this request carried no device token")
             })?;
-            let ctx = server.registry.authenticate(token)?;
+            let mut ctx = server.registry.authenticate(token)?;
             if let Caller::Device(id) = &ctx.caller
                 && jatayu_core::agent::tools::is_mcp_device_id(id)
             {
@@ -1482,6 +1567,16 @@ fn authenticate(
                 )
                 .into());
             }
+            // Which window of the device this is, for the origin its changes
+            // are stamped with -- never an identity. Only a paired device
+            // gets one (the MCP tokens were refused above, the socket and a
+            // browser are not read here), and a value a window could not
+            // have sent is ignored.
+            ctx.window = headers
+                .get(wire_headers::WINDOW)
+                .and_then(|v| v.to_str().ok())
+                .and_then(wire_headers::window_value)
+                .map(str::to_string);
             // Not counted as the owner being here: a window left open on a
             // phone refetches on its own, overnight included. The assistant
             // counts the `touch` a real keystroke or tap sends instead.

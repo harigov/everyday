@@ -27,9 +27,11 @@
 //! # Who calls these
 //!
 //! Only a turn taken *at this computer*, by the rule `jatayu_service::desk`
-//! documents, and only with the local session's service: [`install`] is given
-//! that one and no other, so a window looking at a vault on another computer
-//! has a service with no desk in it, and so does a server. Every method
+//! documents. With a vault in this process [`install`] hands the service this
+//! desk; with a window looking at another computer's vault the same
+//! [`AppDesk`] is lent over the desk link (`jatayu_server::client::desk_link`)
+//! and that computer's assistant reaches it there -- for the turns this
+//! desktop itself makes, and for nobody else's. Every method
 //! answers in words to be said to the person, as [`jatayu_service::agent::Typist`]
 //! does -- the model reads the error and tells them -- and logs the detail
 //! for whoever is looking at why.
@@ -125,10 +127,14 @@ impl Desk for AppDesk {
     fn open_file(&self, id: FileId) -> BoxFuture<'static, Result<(), String>> {
         let app = self.app.clone();
         async move {
-            // This computer's own vault, which is the one a turn at it is
-            // about -- see the module doc.
-            let service = app.state::<crate::state::AppState>().service();
-            crate::files::open_in_program(app, service, id).await.map_err(|e| e.message)
+            // Whichever vault this window is looking at, which is the one a
+            // turn at this computer is about: here, or on the computer a
+            // desk link lends this desk to, in which case the file is
+            // brought down and opened from a private copy.
+            let session = app.state::<crate::state::AppState>().session().as_session();
+            crate::files::open_in_program(app, session, jatayu_service::Ctx::local(), id)
+                .await
+                .map_err(|e| e.message)
         }
         .boxed()
     }

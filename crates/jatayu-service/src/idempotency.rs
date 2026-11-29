@@ -105,14 +105,6 @@ impl Idempotency {
     }
 
     /// Record what the command answered, and wake anyone waiting.
-    /// Forget every remembered answer. Called when the vault locks or
-    /// closes: an answer may carry what a write returned, which must not
-    /// outlive the key that read it. A caller already waiting on a slot
-    /// still gets its answer; only a retry arriving later runs afresh.
-    pub fn clear(&self) {
-        self.slots.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    }
-
     pub fn fulfil(&self, slot: &Arc<Slot>, answer: Answer) {
         *slot.answer.lock().unwrap_or_else(|e| e.into_inner()) = Some(answer);
         slot.ready.notify_waiters();

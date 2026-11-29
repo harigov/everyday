@@ -68,11 +68,10 @@ use jatayu_service::ctx::Ctx;
 use jatayu_service::domains::chat::SetChatTrustedDevices;
 use jatayu_service::domains::connections::{AddConnection, UpdateConnection};
 use jatayu_service::error::{CommandError, CommandResult, codes};
-use jatayu_service::service::blocking;
 use serde_json::Value;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::state::AppState;
+use crate::remote::Session;
 
 // ---- which window may call what ---------------------------------------------
 
@@ -554,10 +553,10 @@ pub async fn ask(app: &tauri::AppHandle, prompt: Prompt) -> CommandResult<()> {
 /// to be trusted. Empty if the bot is not running, does not answer in a few
 /// seconds, or answers with something unreadable: the question then names the
 /// devices by id alone, which is all the list holds anyway.
-async fn device_names(state: &AppState, id: ChatLinkId) -> Vec<ChatDevice> {
+async fn device_names(session: &Session, id: ChatLinkId) -> Vec<ChatDevice> {
     let listed = tokio::time::timeout(
         Duration::from_secs(5),
-        state.service().call(Ctx::local(), "chat_devices", serde_json::json!({ "id": id })),
+        session.call(Ctx::local(), "chat_devices", serde_json::json!({ "id": id })),
     )
     .await;
     match listed {
@@ -566,12 +565,50 @@ async fn device_names(state: &AppState, id: ChatLinkId) -> Vec<ChatDevice> {
     }
 }
 
+/// The connection `id` as the vault stores it now, read through the session --
+/// the `connections` command's list -- so it is the same whether the vault is
+/// in this process or on another computer.
+async fn stored_connection(
+    session: &Session,
+    id: jatayu_core::ConnectionId,
+) -> CommandResult<Connection> {
+    let all = session.call(Ctx::local(), "connections", serde_json::json!({})).await?;
+    let views = all.get("connections").and_then(Value::as_array).cloned().unwrap_or_default();
+    views
+        .into_iter()
+        .filter_map(|view| view.get("connection").cloned())
+        .filter_map(|connection| serde_json::from_value::<Connection>(connection).ok())
+        .find(|connection| connection.id == id)
+        .ok_or_else(|| CommandError::from(Error::not_found("connection", id)))
+}
+
+/// The devices chat link `id` trusts now, read through the session -- the
+/// `chat_links` command's list. A link that is not there is `not_found`, as it
+/// is to the service.
+async fn trusted_now(session: &Session, id: ChatLinkId) -> CommandResult<Vec<String>> {
+    let all = session.call(Ctx::local(), "chat_links", serde_json::json!({})).await?;
+    let views: Vec<jatayu_service::domains::chat::ChatLinkView> = serde_json::from_value(all)
+        .map_err(|e| {
+            CommandError::new(codes::INTERNAL, format!("the chat links did not read: {e}"))
+        })?;
+    let link = views
+        .into_iter()
+        .map(|view| view.link)
+        .find(|link| link.id == id)
+        .ok_or_else(|| CommandError::from(Error::not_found("chat link", id)))?;
+    let ChatService::Matrix(matrix) = link.service;
+    Ok(matrix.trusted_devices)
+}
+
 /// Ask about a call the interface is making, if it is one worth asking about.
 ///
 /// Called by `call` before the service sees anything, for a vault in this
-/// process. For one on another computer the request is forwarded, that
-/// computer's own rules refuse a program to anybody but the shell on that
-/// machine, and a question about this computer would be about the wrong one.
+/// process *and* for one on another computer: what is read to put the question
+/// is read through the session, so the person is shown what the vault holds
+/// wherever it is, and a script in a window cannot make a connection that runs
+/// a program, or trust a chat device, without the platform's own dialog. (The
+/// other computer's own rules still refuse a program to anybody but the shell
+/// on that machine.)
 ///
 /// A connection's or a device list's arguments that do not parse are refused
 /// here with the error the service would give, rather than let through for it
@@ -584,7 +621,7 @@ async fn device_names(state: &AppState, id: ChatLinkId) -> Vec<ChatDevice> {
 /// will give one, and by id when it will not.
 pub async fn confirm_call(
     app: &tauri::AppHandle,
-    state: &AppState,
+    session: &Session,
     name: &str,
     args: &Value,
 ) -> CommandResult<()> {
@@ -597,8 +634,7 @@ pub async fn confirm_call(
             let edited: UpdateConnection = parse(name, args.clone())?;
             let id = edited.connection.id;
             // What is stored now, which is what the service compares with.
-            let vault = state.service().require_unlocked()?;
-            let before = blocking(move || Ok(vault.connection(id)?)).await?;
+            let before = stored_connection(session, id).await?;
             edited_connection_prompt(&before, edited.connection)
         }
         "set_chat_trusted_devices" => {
@@ -607,21 +643,12 @@ pub async fn confirm_call(
             // The list the link trusts now, read the way the service reads it
             // before it replaces it: from the saved settings, by link id. A
             // link that is not there is the service's `not_found`.
-            let vault = state.service().require()?;
-            let current = blocking(move || {
-                let settings = vault.chat_settings()?;
-                let link = settings
-                    .link(id)
-                    .ok_or_else(|| CommandError::from(Error::not_found("chat link", id)))?;
-                let ChatService::Matrix(matrix) = &link.service;
-                Ok(matrix.trusted_devices.clone())
-            })
-            .await?;
+            let current = trusted_now(session, id).await?;
             let added = newly_trusted(&current, wanted.devices);
             if added.is_empty() {
                 None
             } else {
-                let known = device_names(state, id).await;
+                let known = device_names(session, id).await;
                 let named: Vec<(String, Option<String>)> = added
                     .into_iter()
                     .map(|device| {
