@@ -117,14 +117,24 @@ impl Vault {
             Vec::new()
         };
         if served {
+            // One opening of everything under this folder answers both: the
+            // subfolders, and the files of this one. Each sealed record is
+            // decrypted once per look, not once for each question.
             let below = FileFilter {
                 under: Some(dir.clone()),
                 status: StatusFilter::Live,
                 include_hidden: true,
+                sort: crate::files::FileSort::Name,
                 ..Default::default()
             };
-            let sealed = self.with_files(|s| s.query_files(&below))?;
-            add_sealed_folders(&mut folders, &dir, &sealed);
+            let listed = self.with_files(|s| s.query_files(&below))?;
+            add_sealed_folders(&mut folders, &dir, &listed);
+            let here = dir.trim_matches('/');
+            let files = listed
+                .into_iter()
+                .filter(|f| f.mirror_path().is_some_and(|p| disk::split(&p).0 == here))
+                .collect();
+            return Ok(FolderListing { dir, state, folders, files });
         }
         let filter = FileFilter {
             dir: Some(dir.clone()),

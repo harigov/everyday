@@ -415,6 +415,7 @@ fn server_still_paired(remaining: &[Connection], gone: &Connection) -> bool {
 
 /// The keychain account `connection`'s server's administrator token is filed
 /// under.
+#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
 fn admin_account(connection: &Connection) -> String {
     format!("admin-token:{}", server_of(connection))
 }
@@ -427,6 +428,7 @@ fn admin_slot(connection: &Connection) -> String {
 
 /// Keep the administrator's token for `connection`'s server.
 #[cfg(not(target_os = "android"))]
+#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
 pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()> {
     refuse_under_test()?;
     let entry =
@@ -438,6 +440,7 @@ pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()
 /// keeps one. `None` on any failure: a keychain that does not answer is a device
 /// with no token.
 #[cfg(not(target_os = "android"))]
+#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
 pub fn admin_token(connection: &Connection) -> Option<String> {
     if jatayu_vault::under_test() {
         return None;
@@ -462,6 +465,7 @@ pub fn forget_admin_token(connection: &Connection) {
 
 /// Keep the administrator's token for `connection`'s server.
 #[cfg(target_os = "android")]
+#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
 pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()> {
     refuse_under_test()?;
     let mut all = tokens();
@@ -471,6 +475,7 @@ pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()
 
 /// The administrator's token for `connection`'s server, when this phone keeps one.
 #[cfg(target_os = "android")]
+#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
 pub fn admin_token(connection: &Connection) -> Option<String> {
     if jatayu_vault::under_test() {
         return None;
@@ -492,6 +497,7 @@ pub fn forget_admin_token(connection: &Connection) {
 
 /// Whether this device keeps an administrator's token for `connection`'s
 /// server.
+#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
 pub fn has_admin_token(connection: &Connection) -> bool {
     admin_token(connection).is_some()
 }

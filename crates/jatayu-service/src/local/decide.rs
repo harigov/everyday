@@ -765,6 +765,13 @@ pub(crate) mod run {
         options: &[ChoiceOption],
         class: Class,
     ) -> CommandResult<Choice> {
+        // Loading the model is the engine's own work, and can hang or abort
+        // the process on a bad file: on a server's worker it is under the
+        // time limit and blamed for a crash, as the question after it is.
+        // Waiting for a model already loaded is not ([`Decider::choose`]).
+        if !DECIDERS.is_loaded(&which) {
+            crate::infer::worker::engine_entered();
+        }
         let (choice, took, _) = decider(which)?.choose(instructions, state, options, class)?;
         super::record_pace(which, took);
         Ok(choice)

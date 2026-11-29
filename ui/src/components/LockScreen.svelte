@@ -5,8 +5,9 @@
   import Logo from './Logo.svelte'
 
   let password = $state('')
-  // A browser on a server of several people says whose vault to open.
-  const asksName = webAsksName()
+  // A browser on a server of several people says whose vault to open -- but
+  // not to its own screen lock, which proves the person already signed in.
+  const asksName = $derived(webAsksName() && !app.screenOnly)
   let name = $state('')
   // What to say about the last try. A wrong password and a backend that
   // could not be reached are different news and must not read alike.

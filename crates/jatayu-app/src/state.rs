@@ -165,6 +165,7 @@ impl AppState {
         self.mcp.clone()
     }
 
+    #[cfg_attr(mobile, allow(dead_code))] // The phone's shell asks its session.
     pub fn service(&self) -> Arc<Service> {
         self.service.clone()
     }
@@ -308,6 +309,7 @@ impl AppState {
     /// What every "is it open?" gate in the shell asks -- the tray, the badge,
     /// the wake word, the talk key -- rather than [`AppState::service`], which
     /// while this window looks at another computer holds no vault at all.
+    #[cfg_attr(mobile, allow(dead_code))] // Its gates are the desktop's.
     pub fn is_unlocked(&self) -> bool {
         match &*self.session.read().unwrap() {
             Session::Local(service) => service.get().is_some_and(|vault| vault.is_unlocked()),

@@ -44,6 +44,8 @@ pub(super) fn stale() -> WireError {
 pub(super) struct State {
     /// Whether the test operations are honoured (`JATAYU_INFER_FAKE=1`).
     pub(super) fake: bool,
+    // Given out by the engines, which a build without them has not.
+    #[cfg_attr(not(any(feature = "speech", feature = "decisions")), allow(dead_code))]
     handles: AtomicU64,
     pub(super) recs: speech::Recs,
     pub(super) voices: synth::Voices,
@@ -64,6 +66,7 @@ impl State {
     /// A handle no other this worker gives, and none that an earlier worker
     /// gave: the process id is in the top half, so a handle kept across a
     /// restart is found missing rather than found to mean something else.
+    #[cfg_attr(not(any(feature = "speech", feature = "decisions")), allow(dead_code))]
     pub(super) fn new_handle(&self) -> u64 {
         let n = self.handles.fetch_add(1, Ordering::Relaxed) + 1;
         (u64::from(std::process::id()) << 32) | (n & 0xFFFF_FFFF)

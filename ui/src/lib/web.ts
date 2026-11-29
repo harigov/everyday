@@ -51,6 +51,8 @@ interface Hello {
   /** A server holding several people: nobody is described until somebody
    *  signs in, and signing in says who. Absent from a personal server. */
   multiUser?: boolean
+  /** Who this page's session is signed in as, on such a server. */
+  user?: string | null
 }
 
 let protocol = 0
@@ -146,6 +148,9 @@ async function hello(): Promise<Hello> {
   mediaToken = answer.mediaToken
   vaultName = answer.name
   multiUser = answer.multiUser === true
+  // A page reloaded (or another tab) under a session somebody else's sign-in
+  // made: the name is the session's, for the screen lock to prove them by.
+  if (answer.signedIn && typeof answer.user === 'string') signedInAs = answer.user
   if (answer.signedIn) startEvents()
   return answer
 }

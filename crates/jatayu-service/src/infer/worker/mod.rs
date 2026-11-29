@@ -56,6 +56,8 @@ std::thread_local! {
 /// queue behind somebody's long transcription gets the whole worker killed.
 /// Does nothing on a thread that did not ask for it (every personal install,
 /// and every request that is not queued).
+// Called from the engines, which a build without them (the phone's) has not.
+#[cfg_attr(not(any(feature = "speech", feature = "decisions")), allow(dead_code))]
 pub(crate) fn engine_entered() {
     if let Some(started) = ENTERED.with(|e| e.borrow_mut().take()) {
         started();

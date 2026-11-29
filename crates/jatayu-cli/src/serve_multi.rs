@@ -634,9 +634,10 @@ impl Inner {
                 "that person's vault is a link to a vault kept elsewhere; it cannot be joined over",
             ));
         }
-        // A vault left by a joining that failed before it finished: the
-        // person was never activated, so it holds nothing of theirs.
-        if jatayu_vault::exists(&layout.vault) {
+        // Whatever a joining that failed before it finished left -- a whole
+        // vault, or only its empty folder if the server stopped part way:
+        // the person was never activated, so it holds nothing of theirs.
+        if std::fs::symlink_metadata(&layout.vault).is_ok_and(|m| m.is_dir()) {
             std::fs::remove_dir_all(&layout.vault).map_err(|e| {
                 CommandError::new(codes::IO, format!("{}: {e}", layout.vault.display()))
             })?;
@@ -649,7 +650,15 @@ impl Inner {
                 "something other than a vault is where this person's vault goes",
             ));
         }
-        let layout = self.layout.user_dirs(&record.id)?;
+        let layout = match self.layout.user_dirs(&record.id) {
+            Ok(layout) => layout,
+            Err(e) => {
+                // Its folders are made one after another; one that failed
+                // leaves the vault's behind, for the next try to clear.
+                let _ = std::fs::remove_dir_all(&layout.vault);
+                return Err(e.into());
+            }
+        };
 
         let made = (|| -> Result<String> {
             let vault = jatayu_vault::create(

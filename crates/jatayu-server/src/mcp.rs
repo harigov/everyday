@@ -885,8 +885,16 @@ async fn who_is(host: &Host, token: &str) -> Result<(Ctx, Arc<UserRuntime>), Sta
     let user = known.user.filter(|_| !known.admin).ok_or(StatusCode::UNAUTHORIZED)?;
     // Opened if nobody has yet, so a valid token after a restart reaches the
     // locked vault instead of reading as unknown; a person switched off or
-    // removed is the `401` all the same.
-    let rt = host.runtime_for(&user).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
+    // removed is the `401` all the same. Anything else -- their data being
+    // restored, the server stopping, a vault that would not open -- is for
+    // now, and a `401` would have the client throw a good token away.
+    let rt = host.runtime_for(&user).await.map_err(|e| {
+        if e.code == "unauthorized" {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    })?;
     // Said again here, whatever the registry stamped: the call is for this
     // person's service and no other's.
     let mut ctx = known.ctx;

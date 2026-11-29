@@ -714,11 +714,15 @@ impl Host {
             ));
         };
         let not_right = || CommandError::new(codes::BAD_PASSWORD, NOT_RIGHT);
-        // Everything that goes wrong for a name reads as `not_right()`, and
-        // counts against the unlock gate whether or not anybody has that name:
-        // a made-up (or switched-off) name is counted as a stand-in person of
-        // its own, so a guesser cannot tell real handles from invented ones by
-        // when the lockout comes, nor by a `busy` that only real people give.
+        // A wrong guess reads as `not_right()`, and counts against the unlock
+        // gate whether or not anybody has that name: a made-up (or switched
+        // off) name is counted as a stand-in person of its own, so a guesser
+        // cannot tell real handles from invented ones by when the lockout
+        // comes. What only a real person's vault can answer -- it is being
+        // restored, the server is stopping, it would not open -- is said as
+        // it is and not counted: telling somebody their right password is
+        // wrong, and locking them out for retrying, costs more than the
+        // moment of a restore gives away.
         let handle = request.user.trim().to_lowercase();
         let entry = backend.by_handle(&handle).filter(|entry| entry.active);
         let counted_as = entry.as_ref().map_or_else(|| stand_in(&handle), |e| e.id);
@@ -730,13 +734,7 @@ impl Host {
             gate.record(false);
             return Err(not_right());
         };
-        let rt = match self.runtime_for(&entry.id).await {
-            Ok(rt) => rt,
-            Err(_) => {
-                gate.record(false);
-                return Err(not_right());
-            }
-        };
+        let rt = self.runtime_for(&entry.id).await?;
         // A vault that is open is asked to confirm the password; one that is
         // not is opened by it -- network unlock is the only way in on a
         // shared server, so there is no policy to apply here.
