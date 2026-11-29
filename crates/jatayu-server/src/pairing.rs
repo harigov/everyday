@@ -56,6 +56,51 @@ pub fn invitation(host: &str, fingerprint: &str, code: &str, vault_name: &str) -
     }
 }
 
+/// The link somebody opens to join a server that holds several people: where
+/// to dial, the certificate to pin, the one-time invitation code, the name
+/// they were invited as and what the server is called, written as a pairing
+/// link is.
+///
+/// Built from the address the one inviting actually reached the server by,
+/// because the server does not know its own public address, and from the code
+/// the invitation answered with. The certificate field is left out for a
+/// server with none to pin.
+pub fn enroll_link(
+    host: &str,
+    fingerprint: &str,
+    code: &str,
+    user: &str,
+    server_name: &str,
+) -> String {
+    let mut link = String::from("jatayu://enroll?host=");
+    link.push_str(&encode(host));
+    if !fingerprint.is_empty() {
+        let _ = write!(link, "&fp={}", encode(fingerprint));
+    }
+    let _ = write!(link, "&code={}", encode(code));
+    let _ = write!(link, "&user={}", encode(user));
+    let _ = write!(link, "&name={}", encode(server_name));
+    link
+}
+
+/// [`enroll_link`] with its QR code, drawn the way a pairing one is.
+pub fn enroll_invitation(
+    host: &str,
+    fingerprint: &str,
+    code: &str,
+    user: &str,
+    server_name: &str,
+) -> Invitation {
+    let url = enroll_link(host, fingerprint, code, user, server_name);
+    Invitation {
+        qr_svg: qr_svg(&url),
+        url,
+        code: code.to_string(),
+        host: host.to_string(),
+        fingerprint: fingerprint.to_string(),
+    }
+}
+
 /// What a pairing URL says, once it has been read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,19 +109,25 @@ pub struct Invite {
     pub fingerprint: String,
     pub code: String,
     pub name: String,
+    /// The name somebody was invited as, from an invitation link
+    /// ([`enroll_link`]); empty for a pairing link, which names no one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
 }
 
-/// Read a pairing URL, or say what is wrong with it.
-///
-/// Deliberately forgiving about the things a person does when copying: leading
-/// and trailing space, a trailing full stop, the whole thing wrapped in angle
-/// brackets by a mail client. Deliberately strict about the two that matter --
-/// a host and a code -- because a URL missing either cannot pair and the honest
-/// answer is to say so at the paste field.
-pub fn parse(raw: &str) -> Result<Invite, String> {
+/// Which of the two links a string is, and what follows its `?`.
+enum Link<'a> {
+    Pair(&'a str),
+    Enroll(&'a str),
+}
+
+/// Take the mangling a copy leaves off, and tell the two links apart.
+fn split_link(raw: &str) -> Result<Link<'_>, String> {
     let raw = raw.trim().trim_matches(|c| c == '<' || c == '>').trim_end_matches('.');
-    let rest = raw
-        .strip_prefix("jatayu://pair?")
+    if let Some(rest) = raw.strip_prefix("jatayu://enroll?") {
+        return Ok(Link::Enroll(rest));
+    }
+    raw.strip_prefix("jatayu://pair?")
         // Made by a copy from before either rename: the rest of the link is
         // the same, and the computer it names answers under any name.
         .or_else(|| {
@@ -85,13 +136,18 @@ pub fn parse(raw: &str) -> Result<Invite, String> {
                 .filter(|former| !former.pairing_link.is_empty())
                 .find_map(|former| raw.strip_prefix(former.pairing_link))
         })
-        .ok_or_else(|| "that is not a Jatayu pairing link".to_string())?;
+        .map(Link::Pair)
+        .ok_or_else(|| "that is not a Jatayu pairing link".to_string())
+}
 
+/// The fields of a link's query.
+fn fields(rest: &str) -> Invite {
     let mut invite = Invite {
         host: String::new(),
         fingerprint: String::new(),
         code: String::new(),
         name: String::new(),
+        user: String::new(),
     };
     for pair in rest.split('&') {
         let Some((key, value)) = pair.split_once('=') else { continue };
@@ -101,14 +157,53 @@ pub fn parse(raw: &str) -> Result<Invite, String> {
             "fp" => invite.fingerprint = value,
             "code" => invite.code = value,
             "name" => invite.name = value,
+            "user" => invite.user = value,
             _ => {}
         }
     }
+    invite
+}
+
+/// Read a pairing URL, or say what is wrong with it.
+///
+/// Deliberately forgiving about the things a person does when copying: leading
+/// and trailing space, a trailing full stop, the whole thing wrapped in angle
+/// brackets by a mail client. Deliberately strict about the two that matter --
+/// a host and a code -- because a URL missing either cannot pair and the honest
+/// answer is to say so at the paste field.
+///
+/// An invitation link ([`enroll_link`]) is not one: it joins a server holding
+/// several people, which pairing cannot do, so it is refused here with that
+/// said. [`parse_server_link`] reads both.
+pub fn parse(raw: &str) -> Result<Invite, String> {
+    let rest = match split_link(raw)? {
+        Link::Pair(rest) => rest,
+        Link::Enroll(_) => {
+            return Err("that is an invitation to join a server, not a pairing link. Choose \
+                        \"join with an invitation\" instead"
+                .into());
+        }
+    };
+    let invite = fields(rest);
     if invite.host.is_empty() {
         return Err("that link does not say which computer to connect to".into());
     }
     if invite.code.is_empty() {
         return Err("that link has no pairing code in it".into());
+    }
+    Ok(invite)
+}
+
+/// Read a link to a server holding several people, for signing in or joining:
+/// a pairing link or an invitation link, with or without a code in it.
+///
+/// Only the host is required. A sign-in has no code, and an invitation link
+/// brings its code (and the name invited) along so neither is typed again.
+pub fn parse_server_link(raw: &str) -> Result<Invite, String> {
+    let (Link::Pair(rest) | Link::Enroll(rest)) = split_link(raw)?;
+    let invite = fields(rest);
+    if invite.host.is_empty() {
+        return Err("that link does not say which computer to connect to".into());
     }
     Ok(invite)
 }
@@ -230,6 +325,39 @@ mod tests {
         assert_eq!(parse("everyday://pair?host=a:1&code=Y").unwrap().code, "Y");
         assert!(parse("karmayoga://other?host=a:1&code=X").unwrap_err().contains("pairing link"));
         assert!(parse("jatayu://pair?host=a:1").unwrap_err().contains("pairing code"));
+    }
+
+    #[test]
+    fn an_enrollment_link_carries_everything_and_encodes_it() {
+        assert_eq!(
+            enroll_link("10.0.0.5:7397", "ab12", "CODE 1/2", "alice", "Jatayu server"),
+            "jatayu://enroll?host=10.0.0.5:7397&fp=ab12&code=CODE%201%2F2&user=alice&name=Jatayu%20server"
+        );
+        // No certificate to pin: the field is left out, not left empty.
+        assert!(!enroll_link("h:1", "", "c", "u", "n").contains("fp="));
+        let invitation = enroll_invitation("h:1", "ab", "C", "u", "n");
+        assert!(invitation.url.starts_with("jatayu://enroll?"));
+        assert!(invitation.qr_svg.starts_with("<svg"));
+        assert_eq!(invitation.code, "C");
+    }
+
+    #[test]
+    fn an_invitation_link_is_read_for_a_server_but_is_not_a_pairing_link() {
+        let link = enroll_link("10.0.0.5:7397", "ab12", "CODE 1/2", "alice", "Jatayu & server");
+        let invite = parse_server_link(&link).unwrap();
+        assert_eq!(invite.host, "10.0.0.5:7397");
+        assert_eq!(invite.fingerprint, "ab12");
+        assert_eq!(invite.code, "CODE 1/2");
+        assert_eq!(invite.user, "alice");
+        assert_eq!(invite.name, "Jatayu & server");
+        // Pairing is not joining: the plain parser says so.
+        assert!(parse(&link).unwrap_err().contains("join with an invitation"));
+        // A pairing link without a code is still a server link; one without a
+        // host is not.
+        let bare = parse_server_link("jatayu://pair?host=a:1").unwrap();
+        assert!(bare.code.is_empty() && bare.user.is_empty());
+        assert!(parse_server_link("jatayu://enroll?code=X").is_err());
+        assert!(parse_server_link("https://example.com").is_err());
     }
 
     #[test]

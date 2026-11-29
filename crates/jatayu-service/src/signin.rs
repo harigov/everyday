@@ -33,11 +33,11 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use jatayu_mail::oauth::{Loopback, LoopbackError, OAuthClient, OAuthError, Tokens};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::clock::Clock;
 use crate::error::{CommandError, CommandResult, codes};
@@ -55,6 +55,132 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// call `await_oauth_sign_in` right as the browser landed. Swept, not
 /// enforced strictly: see [`SignIns::sweep`].
 const GRACE: Duration = Duration::from_secs(60);
+
+/// The one address a provider is told to send the browser back to, when this
+/// service is not the machine the browser is on.
+///
+/// A person's own computer binds a loopback port for each sign-in. A server
+/// holding several people cannot: the browser is on somebody else's machine,
+/// where `127.0.0.1` is not the server. So the server tells each person's
+/// service one fixed address of its own (`/v1/oauth/callback`) and hands the
+/// `state` and `code` it receives back through [`crate::service::Service::deliver_oauth`].
+/// Unset -- every personal install -- nothing here changes: the loopback is
+/// bound as it always was.
+#[derive(Default)]
+pub(crate) struct FixedRedirect(RwLock<Option<String>>);
+
+impl FixedRedirect {
+    /// Set, or with `None` (or a blank) put back to the loopback.
+    pub(crate) fn set(&self, redirect: Option<String>) {
+        let redirect = redirect.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = redirect;
+    }
+
+    pub(crate) fn get(&self) -> Option<String> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// The codes the server's callback may still hand over, one per sign-in in
+/// flight, found by the `state` the provider echoes back. A code is accepted
+/// once: delivering removes the entry.
+#[derive(Default)]
+pub(crate) struct Awaiting {
+    slots: Mutex<HashMap<String, oneshot::Sender<String>>>,
+}
+
+/// The longest authorization code taken from a callback. Providers' codes are
+/// a few hundred bytes; anything past this is not one.
+const MAX_CODE: usize = 4096;
+
+/// Equal strings, compared without stopping at the first difference. A
+/// `state` is a random secret the provider carries back; the callback is open
+/// to anyone who can reach the server, so it is not compared the quick way.
+fn same(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes().zip(b.bytes()).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+impl Awaiting {
+    /// Start expecting a code for `state`. The receiver hears it, or is
+    /// dropped without a word if the entry is forgotten.
+    pub(crate) fn expect(&self, state: &str) -> oneshot::Receiver<String> {
+        let (tx, rx) = oneshot::channel();
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).insert(state.to_string(), tx);
+        rx
+    }
+
+    /// Stop expecting `state`: the sign-in ended some other way.
+    pub(crate) fn forget(&self, state: &str) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).remove(state);
+    }
+
+    /// Hand `code` to the sign-in that began with `state`. True when there was
+    /// one, and it was still waiting; the entry is then gone, so a replayed
+    /// callback finds nothing.
+    pub(crate) fn deliver(&self, state: &str, code: &str) -> bool {
+        if state.is_empty() || code.is_empty() || code.len() > MAX_CODE {
+            return false;
+        }
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        // Every entry is looked at, so how long the search took says nothing
+        // about which `state` was close.
+        let mut found: Option<String> = None;
+        for key in slots.keys() {
+            if same(key, state) {
+                found = Some(key.clone());
+            }
+        }
+        let Some(key) = found else { return false };
+        match slots.remove(&key) {
+            Some(tx) => tx.send(code.to_string()).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Drop every expectation: the vault locked.
+    pub(crate) fn clear(&self) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+/// What a sign-in waits on for its code: a loopback it bound itself, or the
+/// server's callback delivering through [`Awaiting`].
+pub(crate) enum Waiter {
+    Loopback(Loopback),
+    Delivered(oneshot::Receiver<String>),
+}
+
+impl Waiter {
+    /// The code, or why none came: the same ending [`Loopback::wait`] has --
+    /// timed out, cancelled -- so both paths report alike.
+    pub(crate) async fn wait(
+        self,
+        state: &str,
+        timeout: Duration,
+        mut cancel: watch::Receiver<bool>,
+    ) -> Result<String, LoopbackError> {
+        match self {
+            Self::Loopback(loopback) => loopback.wait(state, timeout, cancel).await,
+            Self::Delivered(rx) => {
+                if *cancel.borrow() {
+                    return Err(LoopbackError::Cancelled);
+                }
+                tokio::select! {
+                    biased;
+                    changed = cancel.changed() => {
+                        let _ = changed;
+                        Err(LoopbackError::Cancelled)
+                    }
+                    () = tokio::time::sleep(timeout) => Err(LoopbackError::TimedOut),
+                    code = rx => code.map_err(|_| LoopbackError::Cancelled),
+                }
+            }
+        }
+    }
+}
 
 /// What [`SignIns::begin`] hands back to `begin_oauth_sign_in`.
 pub struct Begun {
@@ -98,6 +224,10 @@ pub struct SignIns {
     /// `Flow` at once, so it needs one counter instead of one flag per flow
     /// it is about to forget.
     epoch: AtomicU64,
+    /// The server's own redirect, when there is one. See [`FixedRedirect`].
+    redirect: FixedRedirect,
+    /// Codes the server's callback may deliver. Empty on a personal install.
+    awaiting: Awaiting,
 }
 
 impl Default for SignIns {
@@ -106,6 +236,8 @@ impl Default for SignIns {
             flows: Mutex::new(HashMap::new()),
             completed: Mutex::new(HashMap::new()),
             epoch: AtomicU64::new(0),
+            redirect: FixedRedirect::default(),
+            awaiting: Awaiting::default(),
         }
     }
 }
@@ -121,7 +253,11 @@ impl SignIns {
     ///
     /// `client.redirect` is overwritten with the loopback's own
     /// `http://127.0.0.1:{port}/callback` before anything is built from it
-    /// -- the caller does not, and should not, know the port in advance.
+    /// -- the caller does not, and should not, know the port in advance. On
+    /// a server that has been given a fixed redirect
+    /// ([`crate::service::Service::set_oauth_redirect`]) nothing is bound:
+    /// that address is used, and the flow waits for the server's callback to
+    /// deliver its code ([`SignIns::deliver`]).
     ///
     /// `clock` is cloned into the spawned wait-then-exchange task below, not
     /// just read for `sweep` and this flow's own `started_at`: the exchange
@@ -137,11 +273,25 @@ impl SignIns {
         let now = clock.now();
         self.sweep(now);
 
-        let loopback = Loopback::bind().await.map_err(|e| {
-            CommandError::new(codes::IO, format!("could not open the loopback: {e}"))
-        })?;
-        client.redirect = loopback.redirect_uri().to_string();
+        let fixed = self.redirect.get();
+        let loopback = match &fixed {
+            Some(_) => None,
+            None => Some(Loopback::bind().await.map_err(|e| {
+                CommandError::new(codes::IO, format!("could not open the loopback: {e}"))
+            })?),
+        };
+        client.redirect = match (&fixed, &loopback) {
+            (Some(uri), _) => uri.clone(),
+            (None, Some(loopback)) => loopback.redirect_uri().to_string(),
+            (None, None) => unreachable!("a sign-in has a fixed redirect or a loopback"),
+        };
         let authorization = client.begin(login_hint).map_err(command_error_from_oauth)?;
+        // Expected only once the authorization is built, so a request that
+        // failed to build leaves nothing waiting.
+        let waiter = match loopback {
+            Some(loopback) => Waiter::Loopback(loopback),
+            None => Waiter::Delivered(self.awaiting.expect(&authorization.state)),
+        };
 
         let sign_in_id = uuid::Uuid::now_v7().to_string();
         let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -171,7 +321,11 @@ impl SignIns {
         // once it fires (see `sweep` instead) is what lets a caller who has
         // not made its first `await_oauth_sign_in` call yet still find it.
         tokio::spawn(async move {
-            let outcome = match Self::run(&client, loopback, &state, &verifier, cancel_rx).await {
+            let ran = Self::run(&client, waiter, &state, &verifier, cancel_rx).await;
+            // Whether it came, timed out or was withdrawn, nothing is waiting
+            // for this `state` any more.
+            this.awaiting.forget(&state);
+            let outcome = match ran {
                 Ok(mut tokens) => {
                     // The check and the insert happen inside the same lock
                     // acquisition as the write, deliberately: a `cancel` or
@@ -219,12 +373,12 @@ impl SignIns {
     /// nested inside a `match`.
     async fn run(
         client: &OAuthClient,
-        loopback: Loopback,
+        waiter: Waiter,
         state: &str,
         verifier: &str,
         cancel_rx: watch::Receiver<bool>,
     ) -> CommandResult<Tokens> {
-        let code = loopback
+        let code = waiter
             .wait(state, SIGN_IN_TIMEOUT, cancel_rx)
             .await
             .map_err(command_error_from_loopback)?;
@@ -315,6 +469,19 @@ impl SignIns {
         for (_, (mut tokens, _)) in self.completed.lock().unwrap().drain() {
             scrub_tokens(&mut tokens);
         }
+        self.awaiting.clear();
+    }
+
+    /// Hand a code the server's callback received to the flow that began with
+    /// `state`. True when this set of sign-ins had one waiting.
+    pub fn deliver(&self, state: &str, code: &str) -> bool {
+        self.awaiting.deliver(state, code)
+    }
+
+    /// Use `redirect` as the address every sign-in sends the browser back to,
+    /// instead of a loopback. `None` puts the loopback back.
+    pub fn set_redirect(&self, redirect: Option<String>) {
+        self.redirect.set(redirect);
     }
 
     /// Drop flows and unclaimed tokens old enough that [`SIGN_IN_TIMEOUT`]
@@ -398,6 +565,29 @@ fn scrub_tokens(tokens: &mut Tokens) {
     }
     if let Some(scope) = tokens.scope.as_mut() {
         zero(scope);
+    }
+}
+
+impl crate::service::Service {
+    /// A provider's redirect reached the server's own callback
+    /// (`/v1/oauth/callback`) with `state` and `code`: hand them to the sign-in
+    /// this service began with that `state`, and answer whether it was this
+    /// service's. On a server holding several people, the router asks each
+    /// person's service in turn; only one began it.
+    ///
+    /// Mail sign-ins and connections' sign-ins are both asked, since the
+    /// server has one callback for both. A code is taken once.
+    pub fn deliver_oauth(&self, state: &str, code: &str) -> bool {
+        self.sign_ins().deliver(state, code) || self.state.hub.sign_ins().deliver(state, code)
+    }
+
+    /// Make the server's callback address the one sign-ins send the browser
+    /// back to (mail accounts and connections alike), instead of binding a
+    /// loopback port on the machine the person is not at. `None`, the
+    /// default, keeps the loopback: a personal install never calls this.
+    pub fn set_oauth_redirect(&self, redirect: Option<String>) {
+        self.sign_ins().set_redirect(redirect.clone());
+        self.state.hub.sign_ins().set_redirect(redirect);
     }
 }
 
@@ -617,5 +807,55 @@ mod tests {
         sign_ins.wait(&begun.sign_in_id).await.unwrap();
         let tokens = sign_ins.claim_tokens(&begun.sign_in_id).unwrap();
         assert_eq!(tokens.access_token, "at-2");
+    }
+
+    #[tokio::test]
+    async fn a_delivered_code_completes_a_fixed_redirect_sign_in_once() {
+        let token_url = mock_token_endpoint("at-d").await;
+        let sign_ins = Arc::new(SignIns::new());
+        sign_ins.set_redirect(Some("https://server.example/v1/oauth/callback".into()));
+        let begun = sign_ins.begin(client(token_url), None, crate::clock::system()).await.unwrap();
+
+        let parsed = url::Url::parse(&begun.url).unwrap();
+        let redirect = parsed.query_pairs().find(|(k, _)| k == "redirect_uri").unwrap().1;
+        assert_eq!(redirect, "https://server.example/v1/oauth/callback");
+        let state = parsed.query_pairs().find(|(k, _)| k == "state").unwrap().1.into_owned();
+
+        assert!(!sign_ins.deliver("some-other-state", "abc"));
+        assert!(sign_ins.deliver(&state, "abc"));
+        // A replay finds nothing waiting.
+        assert!(!sign_ins.deliver(&state, "abc"));
+
+        sign_ins.wait(&begun.sign_in_id).await.unwrap();
+        let tokens = sign_ins.claim_tokens(&begun.sign_in_id).unwrap();
+        assert_eq!(tokens.access_token, "at-d");
+    }
+
+    #[test]
+    fn awaiting_refuses_empty_and_oversized_codes() {
+        let awaiting = Awaiting::default();
+        let _rx = awaiting.expect("s");
+        assert!(!awaiting.deliver("s", ""));
+        assert!(!awaiting.deliver("", "c"));
+        assert!(!awaiting.deliver("s", &"x".repeat(MAX_CODE + 1)));
+        assert!(awaiting.deliver("s", "c"));
+    }
+
+    #[test]
+    fn a_blank_redirect_means_the_loopback() {
+        let redirect = FixedRedirect::default();
+        redirect.set(Some("  ".into()));
+        assert_eq!(redirect.get(), None);
+        redirect.set(Some(" https://x.example/cb ".into()));
+        assert_eq!(redirect.get().as_deref(), Some("https://x.example/cb"));
+        redirect.set(None);
+        assert_eq!(redirect.get(), None);
+    }
+
+    #[test]
+    fn same_compares_whole_strings() {
+        assert!(same("abc", "abc"));
+        assert!(!same("abc", "abd"));
+        assert!(!same("abc", "abcd"));
     }
 }

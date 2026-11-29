@@ -126,7 +126,7 @@ fn keep(vault: &Vault, id: StoryId, now: Timestamp) -> CommandResult<Option<Kept
         None => {
             let source = vault.news_source(story.source_id).map(|s| s.title).unwrap_or_default();
             let body = vault.story_body(id)?;
-            let tz = jatayu_core::model::system_tz();
+            let tz = vault.zone_name();
             let published = jatayu_core::model::local_date_in(story.published_at, &tz);
             let read = consumption.as_ref().map_or(now, |c| c.finished_at.unwrap_or(c.last_at));
             let read = jatayu_core::model::local_date_in(read, &tz);

@@ -333,6 +333,7 @@ mod tests {
             place: None,
             stack: None,
             properties: Default::default(),
+            folder: None,
         }
     }
 

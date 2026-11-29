@@ -620,11 +620,15 @@ fn small_choice(
 fn pick_judge(vault: &Vault) -> Result<Judge, String> {
     match vault.decision_access() {
         Ok(decision) => Ok(Judge::Decision(decision)),
+        // The month's share of the server's models is used up: a wait, and
+        // not a reason to ask the other model instead.
+        Err(jatayu_core::Error::QuotaReached(text)) => Err(quota_sentence(&text)),
         Err(e) if vault.model_settings().is_ok_and(|m| m.decision.is_some()) => {
             Err(format!("Follow-ups use the decision model, and it is not ready: {}", why_of(e)))
         }
         Err(_) => match vault.mail_ai_credentials(ModelTier::Small) {
             Ok(small) => Ok(Judge::Small(small)),
+            Err(jatayu_core::Error::QuotaReached(text)) => Err(quota_sentence(&text)),
             Err(e) if vault.model_settings().is_ok_and(|m| m.small.is_some()) => {
                 Err(format!("Follow-ups use the Small model, and it is not ready: {}", why_of(e)))
             }
@@ -635,11 +639,24 @@ fn pick_judge(vault: &Vault) -> Result<Judge, String> {
     }
 }
 
+/// The sentence in a quota refusal's text, for a person: what is left when
+/// the meter's mark is taken off.
+pub(crate) fn quota_sentence(text: &str) -> String {
+    jatayu_core::usage::plain_from_text(text).unwrap_or(text).to_string()
+}
+
 /// Whether an error is about the model rather than about the account it was
 /// asked about: down, refusing, busy or out of time. Every other account's
 /// turn would meet the same.
+///
+/// A month's share of the server's models used up is the model's too, and a
+/// wait: the tick stops, the thread rests, and the next tick tries again --
+/// the cap lifting is the only thing that changes the answer, and nothing is
+/// marked asked in the meantime.
 pub(crate) fn model_failed(e: &CommandError) -> bool {
-    [codes::PROVIDER, codes::RATE_LIMITED, codes::NETWORK, codes::QUICK].contains(&e.code.as_str())
+    [codes::PROVIDER, codes::RATE_LIMITED, codes::NETWORK, codes::QUICK, codes::QUOTA_REACHED]
+        .contains(&e.code.as_str())
+        || e.is_quota()
 }
 
 /// One tick: for every account that allows sorting, the threads in the
@@ -1102,7 +1119,7 @@ async fn look_at_account(
             Plan::Remark => remark(vault, &thread, mark).await,
             Plan::MarkOnly => {
                 look.marked += 1;
-                changed |= record(vault, &thread, mark, None).await;
+                changed |= record(service, vault, &thread, mark, None).await;
             }
             Plan::Ask(kind) => asks.push(Ask { thread, messages, newest, kind }),
         }
@@ -1142,7 +1159,7 @@ async fn look_at_account(
             Ok(answer) => {
                 look.asked += 1;
                 look.found += u32::from(answer.follow_up.is_some());
-                changed |= record(vault, &thread, answer.mark, answer.follow_up).await;
+                changed |= record(service, vault, &thread, answer.mark, answer.follow_up).await;
             }
             Err(e) => {
                 // Rested, so that a thread the model fails on every time is
@@ -1370,7 +1387,7 @@ async fn ask_reply(
 ) -> CommandResult<bool> {
     let answer = put(vault, judge, own, contacts, &ask, service.now()).await?;
     let waits = answer.follow_up.is_some();
-    if keep && record(vault, &ask.thread, answer.mark, answer.follow_up).await {
+    if keep && record(service, vault, &ask.thread, answer.mark, answer.follow_up).await {
         let change = Change {
             id: Some(ask.thread.id.to_string()),
             ..Change::new(Kind::Thread, Op::Updated)
@@ -1387,6 +1404,7 @@ async fn ask_reply(
 /// the top again, and the next tick asks afresh. A failed write is passed
 /// over as sorting's are; the worst it costs is asking once more.
 async fn record(
+    service: &Service,
     vault: &Arc<Vault>,
     thread: &Thread,
     mark: FollowUpMark,
@@ -1399,7 +1417,7 @@ async fn record(
     if changed {
         // The top bar's "needs you" count is kept for a while; this is what
         // it counts, so it is counted afresh.
-        crate::glance::forget_needs_you();
+        service.state.glance.forget_needs_you();
     }
     changed
 }
@@ -2040,6 +2058,7 @@ mod tests {
             config,
             key: None,
             acknowledgement: String::new(),
+            meter: None,
         })
     }
 
@@ -2064,6 +2083,7 @@ mod tests {
             },
             key: None,
             acknowledgement: String::new(),
+            meter: None,
         })
     }
 
@@ -2461,6 +2481,16 @@ mod tests {
             assert!(!decision::about_this_request(&kept));
             assert!(model_failed(&kept), "{kept}");
         }
+    }
+
+    #[test]
+    fn a_used_up_share_is_the_models_and_not_about_the_message() {
+        let used_up = CommandError::new(codes::QUOTA_REACHED, "quota_reached: used up");
+        assert!(model_failed(&used_up));
+        assert!(!decision::about_this_request(&used_up), "so the thread is not marked asked");
+        // From the Small model, where it comes back as the turn's text.
+        let in_text = CommandError::new(codes::QUICK, "Http client error: quota_reached: used up");
+        assert!(model_failed(&in_text));
     }
 
     #[test]

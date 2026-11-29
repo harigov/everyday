@@ -72,6 +72,11 @@ pub enum HeardFrom {
     /// sounds nothing like the one their voice was recorded on, from a chat
     /// only they can call from. Never checked.
     Call,
+    /// The person's own desktop, connected to this vault from another
+    /// computer: its microphone is the desk's, so the voice is checked with
+    /// the strictness that desktop's own Settings chose (`None`: that
+    /// desktop does not check). See `Service::dictation_open_from`.
+    Client(Option<super::owner::Strictness>),
 }
 
 impl Service {
@@ -190,14 +195,21 @@ impl Service {
         transcriber: Arc<dyn UtteranceTranscriber>,
         from: HeardFrom,
     ) -> Arc<dyn UtteranceTranscriber> {
-        if from != HeardFrom::ThisComputer {
-            return transcriber;
-        }
+        // Where the strictness comes from: this process's Settings for its own
+        // microphone, the connected desktop's own choice (carried in its
+        // opening message) for a desk, and nowhere for a call.
+        let check = match from {
+            HeardFrom::ThisComputer => self.voice_check(),
+            HeardFrom::Client(Some(strictness)) => {
+                Arc::new(std::sync::Mutex::new(Some(strictness)))
+            }
+            HeardFrom::Client(None) | HeardFrom::Call => return transcriber,
+        };
         match self.owner_voice().await {
             Ok(Some(voice)) if !voice.centroids.is_empty() => Arc::new(super::owner::OwnerOnly {
                 inner: transcriber,
                 voice: Arc::new(voice),
-                check: self.voice_check(),
+                check,
             }),
             Ok(_) => transcriber,
             Err(e) => {

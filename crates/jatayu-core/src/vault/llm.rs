@@ -30,7 +30,7 @@ use crate::error::{Error, Result};
 use crate::imagegen::{ImageAccess, ImageConfig};
 use crate::llm::{
     DecisionAccess, MODEL_KEYS_OWNER_ID, MODEL_KEYS_OWNER_KIND, ModelAccess, ModelKeys,
-    ModelSettings, ModelSlot, ModelTier,
+    ModelSettings, ModelSlot, ModelSources, ModelTier, server_acknowledgement,
 };
 use crate::speech::{SpeechAccess, SpeechConfig, VoiceAccess, VoiceConfig};
 use crate::store::JournalStore;
@@ -208,9 +208,36 @@ impl Vault {
     /// own gate are each checked by the door that serves them -- mail's
     /// against [`ModelAccess::acknowledgement`], the snapshot this answer was
     /// read from.
+    ///
+    /// On a server holding several people's vaults, a tier the person has
+    /// not set is answered by the server's models ([`SharedModels`]) with
+    /// the server's key, and its acknowledgement says so
+    /// ([`server_acknowledgement`]). Large unset follows Medium, as it
+    /// always does: the server answers for it only if Medium is the
+    /// server's too.
     pub fn model_access(&self, tier: ModelTier) -> Result<ModelAccess> {
-        self.read(|u| {
+        let shared = self.shared_models();
+        let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
+            if shared.is_some() && serves_tier(&models.settings, tier) {
+                return Ok(None);
+            }
+            self.own_model_access(&models, tier).map(Some)
+        })?;
+        match (own, shared) {
+            (Some(access), _) => Ok(access),
+            (None, Some(shared)) => {
+                let mut access = shared.model_access(tier)?;
+                access.acknowledgement = server_acknowledgement(&access.acknowledgement);
+                Ok(access)
+            }
+            (None, None) => Err(no_server_models()),
+        }
+    }
+
+    /// [`Vault::model_access`] from this person's own settings.
+    fn own_model_access(&self, models: &Models, tier: ModelTier) -> Result<ModelAccess> {
+        {
             let (used, config) =
                 models.settings.resolve(tier).ok_or_else(|| switched_off(tier.into()))?;
             config.validate().map_err(|e| match e {
@@ -234,8 +261,9 @@ impl Vault {
                 config: config.clone(),
                 key,
                 acknowledgement: models.settings.acknowledgement_name(),
+                meter: None,
             })
-        })
+        }
     }
 
     /// The decision model, with the key it needs -- [`Vault::model_access`]
@@ -246,9 +274,32 @@ impl Vault {
     ///
     /// Not switched on is an error, as Small's is: mail sorting reads it as
     /// "sort on the small model instead".
+    ///
+    /// Unset on a server's vault, the server's decision model answers, with
+    /// the server's acknowledgement.
     pub fn decision_access(&self) -> Result<DecisionAccess> {
-        self.read(|u| {
+        let shared = self.shared_models();
+        let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
+            if shared.is_some() && models.settings.decision_unset() {
+                return Ok(None);
+            }
+            Self::own_decision_access(&models).map(Some)
+        })?;
+        match (own, shared) {
+            (Some(access), _) => Ok(access),
+            (None, Some(shared)) => {
+                let mut access = shared.decision_access()?;
+                access.acknowledgement = server_acknowledgement(&access.acknowledgement);
+                Ok(access)
+            }
+            (None, None) => Err(no_server_models()),
+        }
+    }
+
+    /// [`Vault::decision_access`] from this person's own settings.
+    fn own_decision_access(models: &Models) -> Result<DecisionAccess> {
+        {
             let config = models
                 .settings
                 .decision
@@ -274,8 +325,9 @@ impl Vault {
                 config: config.clone(),
                 key,
                 acknowledgement: models.settings.acknowledgement_name(),
+                meter: None,
             })
-        })
+        }
     }
 
     /// The speech model, with the key it needs -- [`Vault::model_access`] for
@@ -286,14 +338,25 @@ impl Vault {
     /// missing one. No acknowledgement rides along: speech carries no mail.
     ///
     /// Not switched on is an error, as Small's is.
+    ///
+    /// Unset on a server's vault, the server's speech model answers.
     pub fn speech_access(&self) -> Result<SpeechAccess> {
-        self.read(|u| {
+        let shared = self.shared_models();
+        let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
+            if shared.is_some() && models.settings.speech_unset() {
+                return Ok(None);
+            }
             // A recogniser on this computer has no endpoint, so no key.
             let (config, key) =
                 card_access(&models, models.settings.speech.as_ref(), ModelSlot::Speech)?;
-            Ok(SpeechAccess { config, key })
-        })
+            Ok(Some(SpeechAccess { config, key, meter: None }))
+        })?;
+        match (own, shared) {
+            (Some(access), _) => Ok(access),
+            (None, Some(shared)) => shared.speech_access(),
+            (None, None) => Err(no_server_models()),
+        }
     }
 
     /// The voice, with the key it needs -- [`Vault::speech_access`] for the
@@ -303,11 +366,22 @@ impl Vault {
     /// -- and none when this vault's backend keeps no assistant, or they
     /// cannot be read: the voice still speaks, for Listen and a call as much
     /// as for the assistant.
+    ///
+    /// Unset on a server's vault, the server's voice speaks -- with *this*
+    /// person's pronunciations, which are theirs and not the server's.
     pub fn voice_access(&self) -> Result<VoiceAccess> {
-        let (config, key) = self.read(|u| {
+        let shared = self.shared_models();
+        let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
-            card_access(&models, models.settings.voice.as_ref(), ModelSlot::Voice)
+            if shared.is_some() && models.settings.voice_unset() {
+                return Ok(None);
+            }
+            card_access(&models, models.settings.voice.as_ref(), ModelSlot::Voice).map(Some)
         })?;
+        let served = match (&own, &shared) {
+            (None, Some(shared)) => Some(shared.voice_access()?),
+            _ => None,
+        };
         let pronunciations = match self.supports_agent().then(|| self.agent_settings()) {
             Some(Ok(settings)) => settings.pronunciations,
             Some(Err(e)) => {
@@ -316,18 +390,57 @@ impl Vault {
             }
             None => Vec::new(),
         };
-        Ok(VoiceAccess { config, key, pronunciations })
+        if let Some(mut access) = served {
+            access.pronunciations = pronunciations;
+            return Ok(access);
+        }
+        let (config, key) = own.ok_or_else(no_server_models)?;
+        Ok(VoiceAccess { config, key, pronunciations, meter: None })
     }
 
     /// The picture model, with the key it needs -- [`Vault::speech_access`]
     /// for the card that makes a picture, on the same terms.
+    ///
+    /// Unset on a server's vault, the server's picture model answers.
     pub fn image_access(&self) -> Result<ImageAccess> {
-        self.read(|u| {
+        let shared = self.shared_models();
+        let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
+            if shared.is_some() && models.settings.image_unset() {
+                return Ok(None);
+            }
             let (config, key) =
                 card_access(&models, models.settings.image.as_ref(), ModelSlot::Image)?;
-            Ok(ImageAccess { config, key })
-        })
+            Ok(Some(ImageAccess { config, key, meter: None }))
+        })?;
+        match (own, shared) {
+            (Some(access), _) => Ok(access),
+            (None, Some(shared)) => shared.image_access(),
+            (None, None) => Err(no_server_models()),
+        }
+    }
+
+    /// Which slots the server answers for, and what the server's models are,
+    /// keyless: what Settings → Models needs to say "the server's" beside a
+    /// card. On a personal installation `shared` is false and nothing is
+    /// listed. The person's own settings stay [`Vault::model_settings`]'s.
+    pub fn model_sources(&self) -> Result<ModelSources> {
+        let Some(shared) = self.shared_models() else {
+            return Ok(ModelSources {
+                shared: false,
+                slots: Vec::new(),
+                settings: None,
+                acknowledgement: None,
+            });
+        };
+        let own = self.model_settings()?;
+        let server = shared.model_settings()?;
+        let slots = ALL_SLOTS
+            .into_iter()
+            .filter(|slot| own.is_unset(*slot) && served_by(&server, *slot, &own))
+            .collect();
+        let acknowledgement = Some(server_acknowledgement(&server.acknowledgement_name()));
+        Ok(ModelSources { shared: true, slots, settings: Some(server), acknowledgement })
     }
 
     /// The speech model as chosen, and whether a key is stored for where it
@@ -345,6 +458,43 @@ impl Vault {
                 .is_some_and(|e| models.key_for(e).is_some());
             Ok((models.settings.speech, keyed))
         })
+    }
+}
+
+/// Every slot, in the order the pane draws them.
+const ALL_SLOTS: [ModelSlot; 7] = [
+    ModelSlot::Large,
+    ModelSlot::Medium,
+    ModelSlot::Small,
+    ModelSlot::Decision,
+    ModelSlot::Speech,
+    ModelSlot::Voice,
+    ModelSlot::Image,
+];
+
+/// Whether the server answers for `tier`: the person has not set it. Large
+/// unset follows Medium, so it is the server's only when Medium is too --
+/// somebody who chose their own Medium has told Large where to run.
+fn serves_tier(own: &ModelSettings, tier: ModelTier) -> bool {
+    match tier {
+        ModelTier::Large => own.large_unset() && own.medium_unset(),
+        ModelTier::Medium => own.medium_unset(),
+        ModelTier::Small => own.small_unset(),
+    }
+}
+
+/// Whether the server really has something to answer for `slot` -- an unset
+/// optional slot the server has not set either is nobody's, and is not drawn
+/// as the server's. Large and Medium always resolve.
+fn served_by(server: &ModelSettings, slot: ModelSlot, own: &ModelSettings) -> bool {
+    match slot {
+        ModelSlot::Large => serves_tier(own, ModelTier::Large),
+        ModelSlot::Medium => true,
+        ModelSlot::Small => !server.small_unset(),
+        ModelSlot::Decision => !server.decision_unset(),
+        ModelSlot::Speech => !server.speech_unset(),
+        ModelSlot::Voice => !server.voice_unset(),
+        ModelSlot::Image => !server.image_unset(),
     }
 }
 
@@ -659,9 +809,131 @@ fn card_access<C: Card>(
     Ok((config.clone(), key))
 }
 
+/// Deferred to the server's models when there are none: cannot happen, as a
+/// door defers only when it holds them, but a door never panics.
+fn no_server_models() -> Error {
+    Error::Invalid("the server's models are not available".into())
+}
+
 fn switched_off(slot: ModelSlot) -> Error {
     Error::Invalid(format!(
         "no {} model is configured; set one in Settings → Models",
         slot.label().to_lowercase()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::KdfParams;
+    use crate::imagegen::ImageAccess;
+    use crate::llm::{LLMConfig, SharedModels};
+    use crate::speech::{SpeechAccess, VoiceAccess};
+    use crate::vault::VaultConfig;
+    use std::sync::Arc;
+
+    /// A server that has a small model, with a key, and nothing else.
+    struct Server;
+
+    impl SharedModels for Server {
+        fn model_access(&self, tier: ModelTier) -> Result<ModelAccess> {
+            if tier == ModelTier::Small {
+                Ok(ModelAccess {
+                    tier,
+                    config: LLMConfig::small(),
+                    key: Some("the-servers-key".into()),
+                    acknowledgement: "api.example.com".into(),
+                    meter: None,
+                })
+            } else {
+                Err(Error::Invalid("the server's other tiers".into()))
+            }
+        }
+        fn decision_access(&self) -> Result<DecisionAccess> {
+            Err(Error::Invalid("the server's decision model".into()))
+        }
+        fn speech_access(&self) -> Result<SpeechAccess> {
+            Err(Error::Invalid("the server's speech model".into()))
+        }
+        fn voice_access(&self) -> Result<VoiceAccess> {
+            Err(Error::Invalid("the server's voice".into()))
+        }
+        fn image_access(&self) -> Result<ImageAccess> {
+            Err(Error::Invalid("the server's picture model".into()))
+        }
+        fn model_settings(&self) -> Result<ModelSettings> {
+            Ok(ModelSettings { small: Some(LLMConfig::small()), ..ModelSettings::default() })
+        }
+    }
+
+    fn vault(dir: &std::path::Path) -> Vault {
+        let config = VaultConfig {
+            name: "Test".into(),
+            backend: "memory".into(),
+            settings: Default::default(),
+            password: Some("pw".into()),
+            kdf: KdfParams::insecure_fast(),
+            auto_lock_seconds: 0,
+            forget_key_seconds: 0,
+        };
+        Vault::create(dir, config, crate::testing::registry()).unwrap()
+    }
+
+    fn message(e: Result<impl std::fmt::Debug>) -> String {
+        e.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn without_a_server_every_door_answers_from_the_vault_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = vault(dir.path());
+        assert!(message(v.model_access(ModelTier::Small)).contains("no small model"));
+        assert!(message(v.decision_access()).contains("no decision model"));
+        assert!(message(v.speech_access()).contains("no speech model"));
+        let sources = v.model_sources().unwrap();
+        assert!(!sources.shared && sources.slots.is_empty() && sources.settings.is_none());
+    }
+
+    #[test]
+    fn with_a_server_an_unset_slot_is_answered_by_it_and_the_consent_is_the_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = vault(dir.path());
+        v.set_shared_models(Some(Arc::new(Server)));
+
+        let small = v.model_access(ModelTier::Small).unwrap();
+        assert_eq!(small.key.as_deref(), Some("the-servers-key"));
+        assert_eq!(small.acknowledgement, "server:api.example.com");
+        // Medium is at its default, so it is the server's to answer for too.
+        assert!(message(v.model_access(ModelTier::Medium)).contains("the server's other tiers"));
+        assert!(message(v.decision_access()).contains("the server's decision model"));
+        assert!(message(v.speech_access()).contains("the server's speech model"));
+        assert!(message(v.voice_access()).contains("the server's voice"));
+        assert!(message(v.image_access()).contains("the server's picture model"));
+
+        let sources = v.model_sources().unwrap();
+        assert!(sources.shared);
+        assert!(sources.slots.contains(&ModelSlot::Small));
+        assert!(sources.slots.contains(&ModelSlot::Medium));
+        // The server has no decision model, so it is not drawn as its.
+        assert!(!sources.slots.contains(&ModelSlot::Decision));
+        assert_eq!(sources.acknowledgement.as_deref(), Some("server:https://api.openai.com/v1"));
+        // The person's own settings are still only theirs.
+        assert!(v.model_settings().unwrap().small.is_none());
+    }
+
+    #[test]
+    fn a_slot_the_person_set_is_not_the_servers() {
+        let default = ModelSettings::default();
+        let mut own = default.clone();
+        own.small = Some(LLMConfig::small());
+        assert!(serves_tier(&default, ModelTier::Small));
+        assert!(!serves_tier(&own, ModelTier::Small));
+        // Large follows Medium: their own Medium keeps Large on it.
+        assert!(serves_tier(&default, ModelTier::Large));
+        own.medium.model.model = "mine".into();
+        assert!(!serves_tier(&own, ModelTier::Medium));
+        assert!(!serves_tier(&own, ModelTier::Large));
+        own.large = Some(LLMConfig::large());
+        assert!(!serves_tier(&own, ModelTier::Large));
+    }
 }

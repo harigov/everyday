@@ -28,7 +28,9 @@ pub(super) struct Prepared<'a> {
 }
 
 impl<'a> Prepared<'a> {
-    pub(super) fn new(update: &'a FileUpdate) -> Result<Self> {
+    /// Check `update` once, reading a typed time of day in `zone`: the
+    /// person's own, so a time they typed means the time on their clock.
+    pub(super) fn new_in(update: &'a FileUpdate, zone: &TimeZone) -> Result<Self> {
         if let Some(caption) = &update.caption
             && caption.chars().count() > MAX_CAPTION_LEN
         {
@@ -69,7 +71,7 @@ impl<'a> Prepared<'a> {
         let taken_at = match update.taken_at.as_deref().map(str::trim) {
             None => None,
             Some("") => Some(None),
-            Some(text) => Some(Some(parse_taken(text)?)),
+            Some(text) => Some(Some(parse_taken(text, zone)?)),
         };
         Ok(Self {
             update,
@@ -217,8 +219,7 @@ pub(super) fn check_property(key: &str, value: &PropValue) -> Result<()> {
 /// When a picture was taken, as somebody types it: an RFC 3339 time, a local
 /// date and time (`2024-03-01T14:22:05`), or a date alone, which is noon of
 /// that day so no time zone can move it to another.
-pub(super) fn parse_taken(text: &str) -> Result<Timestamp> {
-    let zone = TimeZone::system();
+pub(super) fn parse_taken(text: &str, zone: &TimeZone) -> Result<Timestamp> {
     if let Ok(t) = text.parse::<Timestamp>() {
         return Ok(t);
     }
@@ -228,7 +229,7 @@ pub(super) fn parse_taken(text: &str) -> Result<Timestamp> {
         return Ok(z.timestamp());
     }
     if let Ok(date) = text.parse::<civil::Date>()
-        && let Ok(z) = date.at(12, 0, 0, 0).to_zoned(zone)
+        && let Ok(z) = date.at(12, 0, 0, 0).to_zoned(zone.clone())
     {
         return Ok(z.timestamp());
     }

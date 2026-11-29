@@ -27,7 +27,6 @@ use jatayu_core::calendar::{
     Calendar, CalendarAccess, CalendarOrigin, CalendarProvider, EditableEvent, Event, EventDraft,
     EventScope, SyncReport,
 };
-use jatayu_core::model::{system_tz, today_local};
 use jatayu_core::store::calendars::EventQuery;
 use jatayu_core::{AccountId, CalendarId, EventId, Vault};
 use serde::{Deserialize, Serialize};
@@ -737,8 +736,8 @@ async fn sync_one(vault: &Arc<Vault>, id: CalendarId) -> CommandResult<SyncRepor
 /// stall every other command for the duration of a sync that is meant to be
 /// invisible.
 async fn apply_feed(vault: &Arc<Vault>, id: CalendarId, text: String) -> CommandResult<SyncReport> {
-    let window = feeds::sync_window(today_local());
-    let tz = system_tz();
+    let window = feeds::sync_window(vault.today());
+    let tz = vault.zone_name();
     let v = vault.clone();
     let outcome = blocking(move || Ok(v.sync_calendar_from_ics(id, &text, window, &tz))).await?;
     match outcome {

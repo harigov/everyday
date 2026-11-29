@@ -61,6 +61,24 @@ impl Identity {
     /// device has to pair again after that, which is why the name list is built
     /// generously up front.
     pub fn load_or_create(dir: &Path, names: &[String]) -> CommandResult<Self> {
+        Self::load_or_create_with(dir, names, true)
+    }
+
+    /// [`Identity::load_or_create`], saying whether a certificate that no
+    /// longer covers `names` may be replaced.
+    ///
+    /// A server holding several people's vaults passes `false`: every one of
+    /// them pinned this certificate, so making another -- which is what a
+    /// changed name list would otherwise do, silently -- would unpair every
+    /// device of every person at once, and the administrator would find out
+    /// from the phone calls. It fails startup instead, naming what is wrong
+    /// and what to do. A directory with no certificate in it at all is a
+    /// first start, and one is made either way.
+    pub fn load_or_create_with(
+        dir: &Path,
+        names: &[String],
+        regenerate: bool,
+    ) -> CommandResult<Self> {
         let cert_path = dir.join(CERT_FILE);
         let key_path = dir.join(KEY_FILE);
 
@@ -92,6 +110,24 @@ impl Identity {
             && let Ok(identity) = Self::from_pem(cert_pem, key_pem)
         {
             return Ok(identity);
+        }
+
+        // Something is there and it is not what is wanted -- it names other
+        // addresses, or one of its files is gone or unreadable. Replacing it
+        // is what changes the fingerprint everybody pinned, which this caller
+        // said it will not do.
+        if !regenerate && (cert_path.exists() || key_path.exists()) {
+            return Err(CommandError::new(
+                "invalid",
+                format!(
+                    "the certificate in {} does not cover the names this server answers on ({}), \
+                     and it is not replaced automatically because every person's devices pin it. \
+                     Restore its files, or remove server.crt, server.key and server.names from \
+                     that directory to make a new one -- everybody will have to sign in again.",
+                    dir.display(),
+                    wanted.trim().replace('\n', ", "),
+                ),
+            ));
         }
 
         let identity = Self::create(names)?;
@@ -352,6 +388,30 @@ mod tests {
         let second =
             Identity::load_or_create(dir.path(), &["localhost".into(), "10.1.2.3".into()]).unwrap();
         assert_ne!(first.fingerprint, second.fingerprint);
+    }
+
+    /// A shared server makes a certificate on its first start, keeps it, and
+    /// will not replace it when the names change -- it refuses to start, and
+    /// leaves the files as they were, so nobody is unpaired by accident.
+    #[test]
+    fn a_shared_server_never_replaces_the_certificate_it_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = vec!["localhost".to_string(), "127.0.0.1".to_string()];
+        let first = Identity::load_or_create_with(dir.path(), &names, false).unwrap();
+        let again = Identity::load_or_create_with(dir.path(), &names, false).unwrap();
+        assert_eq!(first.fingerprint, again.fingerprint);
+
+        let more = vec!["localhost".to_string(), "127.0.0.1".to_string(), "10.1.2.3".to_string()];
+        let err = Identity::load_or_create_with(dir.path(), &more, false).err().unwrap();
+        assert_eq!(err.code, "invalid");
+        assert!(err.message.contains("10.1.2.3"), "it names what it was asked to cover");
+
+        // Nothing was touched: the same certificate is still there, and a
+        // personal server would have replaced it.
+        let still = Identity::load_or_create_with(dir.path(), &names, false).unwrap();
+        assert_eq!(first.fingerprint, still.fingerprint);
+        let replaced = Identity::load_or_create_with(dir.path(), &more, true).unwrap();
+        assert_ne!(first.fingerprint, replaced.fingerprint);
     }
 
     #[test]

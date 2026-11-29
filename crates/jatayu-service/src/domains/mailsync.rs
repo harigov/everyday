@@ -474,7 +474,7 @@ mod rebuild_tests {
         // Open this service's index while another handle has the writer, so
         // it comes up dead, then let the other handle go so a rebuild may
         // wipe it.
-        let holder = hold_index(&vault);
+        let holder = hold_index(&svc.state.search_opens, &vault);
         let _ = open(&svc, &vault);
         assert!(svc.mail_index().unwrap().rebuild_needed());
         drop(holder);

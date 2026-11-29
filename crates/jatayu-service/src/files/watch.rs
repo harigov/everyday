@@ -3,33 +3,36 @@
 //!
 //! The watcher does not interpret events: any change under the folder, bar
 //! [`jatayu_core::files::INTERNAL_DIR`], wakes the task
-//! ([`super::task::wake`]), which runs a pass a few seconds later -- by
+//! (the service's `files_wake`, see [`super::task::wake`]), which runs a pass a few seconds later -- by
 //! which time a sync tool's burst of writes has settled. A folder the
 //! platform cannot watch (some network and FUSE mounts) is simply not
 //! watched; the periodic pass still runs.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use jatayu_core::files::{INTERNAL_DIR, disk};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use tokio::sync::Notify;
 
 /// A running watch. Dropping it stops watching.
 pub struct Watch {
     _watcher: RecommendedWatcher,
 }
 
-/// Watch `root` recursively. `None` when it cannot be watched.
-pub fn start(root: &Path) -> Option<Watch> {
+/// Watch `root` recursively, ringing `wake` on a change. `None` when it
+/// cannot be watched.
+pub fn start(root: &Path, wake: Arc<Notify>) -> Option<Watch> {
     let base = root.to_path_buf();
     let handler = move |event: notify::Result<notify::Event>| match event {
         Ok(event) => {
             if matters(&base, &event) {
-                super::task::wake();
+                wake.notify_one();
             }
         }
         // The platform lost track -- a queue overflowed -- and what changed
         // is anybody's guess: a whole pass is the answer.
-        Err(_) => super::task::wake(),
+        Err(_) => wake.notify_one(),
     };
     let mut watcher = match notify::recommended_watcher(handler) {
         Ok(watcher) => watcher,

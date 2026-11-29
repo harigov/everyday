@@ -32,6 +32,7 @@
 // it, and `isLocked`, `isConflict` and `errorMessage` stay usable by anyone
 // with no session at all.
 import { VaultError } from './types'
+import { quotaSentence } from './usage'
 
 /**
  * The two things this policy needs from the open session.
@@ -76,10 +77,15 @@ export function isConflict(e: unknown): boolean {
   return e instanceof VaultError && e.code === 'conflict'
 }
 
+/**
+ * What to tell somebody about a failure. A refusal because their share of the
+ * server's models is used up arrives as `quota_reached: <a sentence>`, with
+ * whatever a wrapper put in front; the sentence is the message, said plainly,
+ * and nothing about it reads as something having gone wrong.
+ */
 export function errorMessage(e: unknown): string {
-  if (e instanceof VaultError) return e.message
-  if (e instanceof Error) return e.message
-  return String(e)
+  const raw = e instanceof Error ? e.message : String(e)
+  return quotaSentence(raw) ?? raw
 }
 
 /**

@@ -69,6 +69,8 @@ pub fn probe_and_store(vault: &Arc<Vault>, id: FileId) -> jatayu_core::Result<()
     if entry.status.is_trashed() {
         return Ok(());
     }
+    // A photo's time with no offset is the person's own wall clock.
+    let zone = vault.zone();
     let _turn = PROBE_TURN.lock().unwrap_or_else(|e| e.into_inner());
 
     let (sniffed, media, thumbnail) = match &entry.storage {
@@ -84,7 +86,7 @@ pub fn probe_and_store(vault: &Arc<Vault>, id: FileId) -> jatayu_core::Result<()
             };
             let sniffed = better_mime(&entry.mime, meta::sniff(&head_of(&path)));
             let mime = sniffed.unwrap_or(entry.mime.as_str());
-            let media = meta::probe(&path, mime);
+            let media = meta::probe_in(&path, mime, &zone);
             // A film's poster is drawn by the interface, and a document has
             // none; only a picture is drawn here, and only when its type says
             // it is one.
@@ -104,7 +106,7 @@ pub fn probe_and_store(vault: &Arc<Vault>, id: FileId) -> jatayu_core::Result<()
                 meta::sniff(&bytes[..bytes.len().min(SNIFF_BYTES as usize)]),
             );
             let mime = sniffed.unwrap_or(entry.mime.as_str());
-            let media = meta::probe_bytes(&bytes, mime);
+            let media = meta::probe_bytes_in(&bytes, mime, &zone);
             let thumbnail = (FileKind::classify(mime, &entry.name) == FileKind::Image)
                 .then(|| thumb::make_from_bytes(&bytes, mime, media.orientation))
                 .flatten();

@@ -495,6 +495,8 @@ async fn a_brief_is_not_for_a_token_that_holds_only_the_meetings() {
         scopes: vec![scope],
         proved_at: None,
         request_id: None,
+        window: None,
+        user: None,
     };
     let ask = json!({ "calendarId": calendar.id, "uid": event.uid });
     let prepare = json!({ "eventId": event.id });

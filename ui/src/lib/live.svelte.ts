@@ -815,10 +815,10 @@ class Live {
     //
     // `local` is the main window in this process, whichever vault it is
     // looking at; a window of one app has an origin of its own (see
-    // `appwindow.ts`), so the two reload for each other's writes. A remote
-    // server filters by device id before it sends, so what arrives here from
-    // another machine is already somebody else's; this covers the case where
-    // the vault is in this process and the sink is talking to itself.
+    // `appwindow.ts`), so the two reload for each other's writes. A server
+    // names each window by origin too, so it does not send a window its own
+    // change back; this covers a vault in this process, where the sink talks
+    // to itself, and a web tab, which sends no window name.
     // Overview keeps what it drew and refreshes only what a change made
     // stale, so it hears every change, this window's own writes included
     // (a task ticked in Todo must still move the Overview's card).

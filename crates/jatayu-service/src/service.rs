@@ -203,12 +203,26 @@ pub struct Service {
     desk: RwLock<Option<Arc<dyn crate::desk::Desk>>>,
     /// The person at this computer, to ask -- see [`crate::asking`].
     desk_asker: RwLock<Option<Arc<dyn crate::asking::DeskAsker>>>,
+    /// The desks of the person's other computers -- see [`crate::desk::hub`].
+    pub(crate) desk_hub: crate::desk::hub::DeskHub,
     /// The timers the assistant has set, ringing through `desk`. See
     /// [`crate::desk::timers`].
     pub(crate) timers: crate::desk::timers::Timers,
     /// The proactive assistant's loop, between ticks. See
     /// [`crate::agent::proactive`].
     pub(crate) proactive: crate::agent::proactive::ProactiveRuntime,
+    /// What used to be process-wide and is this person's -- see
+    /// [`crate::userstate`].
+    pub(crate) state: crate::userstate::UserState,
+    /// Whose service this is, on a server holding several people's vaults;
+    /// `None` on a personal installation. See [`Service::set_user`].
+    user: RwLock<Option<jatayu_core::id::UserId>>,
+    /// Where this person's files live on such a server, handed to each vault
+    /// this service opens. See [`Service::set_layout`].
+    layout: RwLock<Option<jatayu_core::host::UserLayout>>,
+    /// The server's models, for the slots this person left to the server.
+    /// See [`Service::set_shared_models`].
+    shared_models: RwLock<Option<Arc<dyn jatayu_core::llm::SharedModels>>>,
 }
 
 impl Default for Service {
@@ -259,8 +273,13 @@ impl Service {
             money: crate::money::MoneyRuntime::default(),
             desk: RwLock::new(None),
             desk_asker: RwLock::new(None),
+            desk_hub: crate::desk::hub::DeskHub::default(),
             timers: crate::desk::timers::Timers::default(),
             proactive: crate::agent::proactive::ProactiveRuntime::default(),
+            state: crate::userstate::UserState::default(),
+            user: RwLock::new(None),
+            layout: RwLock::new(None),
+            shared_models: RwLock::new(None),
             weather_cache: WeatherCache::new(),
             listen_briefings: std::sync::Mutex::default(),
             karma_settling: std::sync::Mutex::default(),
@@ -700,6 +719,64 @@ impl Service {
         self.clock().now()
     }
 
+    /// Make this the service of `user`, on a server holding several people's
+    /// vaults. Set once, before the vault is opened; a personal installation
+    /// never calls it.
+    pub fn set_user(&self, user: jatayu_core::id::UserId) {
+        *self.user.write().unwrap() = Some(user);
+    }
+
+    /// Whose service this is, or `None` on a personal installation.
+    pub fn user(&self) -> Option<jatayu_core::id::UserId> {
+        *self.user.read().unwrap()
+    }
+
+    /// Where this person's files live on a server -- see
+    /// [`jatayu_core::host::UserLayout`]. Set before the vault is opened.
+    pub fn set_layout(&self, layout: jatayu_core::host::UserLayout) {
+        self.state.browser.set_profiles(Some(layout.scratch.join("browser")));
+        *self.layout.write().unwrap() = Some(layout);
+    }
+
+    /// This person's layout, or `None` on a personal installation.
+    pub fn layout(&self) -> Option<jatayu_core::host::UserLayout> {
+        self.layout.read().unwrap().clone()
+    }
+
+    /// The server's models, for the slots this person has not set -- see
+    /// [`jatayu_core::llm::SharedModels`]. Handed to the vault now if one is
+    /// open, and to every vault opened after.
+    pub fn set_shared_models(&self, shared: Option<Arc<dyn jatayu_core::llm::SharedModels>>) {
+        if let Some(vault) = self.get() {
+            vault.set_shared_models(shared.clone());
+        }
+        *self.shared_models.write().unwrap() = shared;
+    }
+
+    /// The person's time zone: the open vault's [`Vault::zone`], or the
+    /// machine's when no vault is open. On a personal installation always the
+    /// machine's, exactly as before servers held several people.
+    pub fn zone(&self) -> jiff::tz::TimeZone {
+        self.get().map(|vault| vault.zone()).unwrap_or_else(jiff::tz::TimeZone::system)
+    }
+
+    /// The IANA name of [`Service::zone`], or `"UTC"`: what a record's `tz`
+    /// field is stamped with.
+    pub fn zone_name(&self) -> String {
+        self.zone().iana_name().unwrap_or("UTC").to_string()
+    }
+
+    /// Today in [`Service::zone`], by this service's clock -- so a test's
+    /// fake clock moves it too.
+    pub fn today(&self) -> jiff::civil::Date {
+        self.now().to_zoned(self.zone()).date()
+    }
+
+    /// Now in [`Service::zone`], by this service's clock.
+    pub fn now_zoned(&self) -> jiff::Zoned {
+        self.now().to_zoned(self.zone())
+    }
+
     /// Monotonic time, through this service's clock. What every call site
     /// that used to read `std::time::Instant::now()` directly now reads
     /// instead.
@@ -762,18 +839,18 @@ impl Service {
         self.money.on_lock();
         // A brief is the vault's own facts -- mail, notes, who somebody is.
         self.meeting_briefs.clear();
-        // Scaled copies of covers and pictures, held in memory in the clear.
-        crate::covers::forget_scaled();
+        // This person's, and only this person's: scaled copies of covers and
+        // pictures held in the clear; the assistant's browsers (whatever a
+        // page has open in one is part of a conversation the key no longer
+        // unlocks); live MCP clients, which hold tokens read out of the
+        // vault; and a backup, which holds keys derived from the vault's --
+        // it stops at its next look, and leaves what it sent for the next
+        // one. See `UserState::on_lock`.
+        self.state.on_lock();
+        // Unsubscribe headers read back out of message bytes, kept in the
+        // clear for the life of the process.
+        crate::mail::unsubscribe::forget_read_back();
         self.token_cache.clear().await;
-        // The assistant's browsers: whatever a page has open in one is part
-        // of a conversation the key no longer unlocks.
-        crate::browser::close_all();
-        // Live MCP clients hold tokens read out of the vault.
-        crate::connections::hub().close_all();
-        // A backup holds keys derived from the vault's; the lock promises
-        // none are left in memory. It stops at its next look, and leaves
-        // what it sent for the next one.
-        crate::backup::cancel();
         self.supervisor().stop_all().await;
         // After the tasks that were writing through it have stopped, never
         // before: a pack store or index pulled out from under a sync task
@@ -814,10 +891,10 @@ impl Service {
             // enough to settle settled -- the only writes Karma makes, kept
             // out of the report, which is a read. Off the caller's thread,
             // since a long absence is a few weeks of records to score.
-            let now = self.now();
+            // The person's own day, not the machine's: on a server in another
+            // zone the machine's midnight would settle a day still going.
+            let today = self.today();
             let settling = tokio::task::spawn_blocking(move || {
-                let today =
-                    jatayu_core::model::local_date_in(now, &jatayu_core::model::system_tz());
                 if let Err(e) = vault.settle_karma(today) {
                     tracing::warn!(error = %e, "could not settle Karma");
                 }
@@ -987,6 +1064,15 @@ impl Service {
     /// calls this. Only the desktop shell reopens a vault from the pointer, so
     /// only the desktop shell writes it -- see [`Service::remember`].
     pub fn set(self: &Arc<Self>, vault: Vault) -> Arc<Vault> {
+        // On a server holding several people's vaults: where this person's
+        // files go, and whose models fill the slots they left -- told to the
+        // vault before anything below reads a path or a model.
+        if let Some(layout) = self.layout() {
+            vault.set_layout(layout);
+        }
+        if let Some(shared) = self.shared_models.read().unwrap().clone() {
+            vault.set_shared_models(Some(shared));
+        }
         let vault = Arc::new(vault);
         *self.vault.write().unwrap() = Some(vault.clone());
         // Decrypted copies of sealed files, and staged sealed uploads, that a
@@ -1044,7 +1130,7 @@ impl Service {
     pub async fn close(&self) {
         self.transfers.clear();
         self.sign_ins.clear();
-        crate::connections::hub().close_all();
+        self.state.hub.close_all();
         self.money.on_lock();
         self.token_cache.try_clear();
         self.calendar_sync.lock().unwrap().clear();
@@ -1059,12 +1145,16 @@ impl Service {
         // called anyway.
         self.meetings.on_lock();
         self.meeting_briefs.clear();
-        crate::covers::forget_scaled();
+        self.state.covers.forget();
+        // The scheduler's once-in-a-while marks belong to the vault being let
+        // go: the next one looks a week ahead and sweeps at its first chance.
+        self.state.sched.reset();
         self.supervisor().stop_all().await;
         self.close_mail();
         // An index open that began a moment ago holds the vault until it is
         // done; the vault must be let go before this returns.
-        let _ = tokio::task::spawn_blocking(crate::mail::sync::wiring::wait_for_opens).await;
+        let opens = self.state.search_opens.clone();
+        let _ = tokio::task::spawn_blocking(move || opens.wait()).await;
         self.documents.close();
         self.mail.on_lock();
         self.listen_briefings.lock().unwrap().clear();
@@ -1479,6 +1569,14 @@ impl Service {
     /// here rather than in any command body, which is what stops the eighty-first
     /// command forgetting one of them.
     pub async fn call(self: &Arc<Self>, ctx: Ctx, name: &str, args: Value) -> CommandResult<Value> {
+        // On a server holding several people's vaults the router picks the
+        // service from the caller's device; a call naming somebody else is a
+        // routing mistake, refused rather than served from the wrong vault.
+        if let (Some(mine), Some(theirs)) = (self.user(), ctx.user)
+            && mine != theirs
+        {
+            return Err(CommandError::new(codes::FORBIDDEN, "this call is for another person"));
+        }
         let Some(command) = command::find(name) else {
             return Err(CommandError::new(
                 codes::UNKNOWN_COMMAND,
@@ -1578,16 +1676,12 @@ impl Service {
             spoken: false,
             voice_approves: false,
             woken: false,
-            // Not a scheduled run. The desktop only for somebody typing in a
-            // window of this process -- not a paired device or the web over
-            // the tailnet, which is somebody at another computer.
+            // Not a scheduled run. A desk only for somebody sitting at one:
+            // typing in a window of this process, or at a paired desktop that
+            // lent its desk -- that desktop's, and nobody else's. Never a
+            // phone or the web over the tailnet. See `Service::desk_for`.
             reach: crate::agent::Reach {
-                desk: matches!(
-                    ctx.caller,
-                    crate::ctx::Caller::Local | crate::ctx::Caller::Window(_)
-                )
-                .then(|| self.desk())
-                .flatten(),
+                desk: self.desk_for(&ctx.caller),
                 ..crate::agent::Reach::default()
             },
             job: None,
@@ -1599,7 +1693,7 @@ impl Service {
             effort: None,
         })
         .await?;
-        self.announce_turn(&turned, args.conversation_id, ctx.caller.origin().map(str::to_string));
+        self.announce_turn(&turned, args.conversation_id, ctx.origin());
         Ok(())
     }
 

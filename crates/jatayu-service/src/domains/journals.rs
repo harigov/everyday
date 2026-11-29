@@ -4,7 +4,7 @@ use crate::command;
 use crate::ctx::{Ctx, Scope};
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
-use jatayu_core::model::{local_date_in, system_tz};
+use jatayu_core::model::local_date_in;
 use jatayu_core::search::{SearchHit, SearchScope};
 use jatayu_core::store::EntryQuery;
 use jatayu_core::{Entry, EntryId, EntrySummary, Journal, JournalId};
@@ -120,7 +120,7 @@ async fn get_entry(svc: Arc<Service>, _ctx: Ctx, args: EntryRef) -> CommandResul
     svc.on_vault(move |vault| vault.entry(args.id)).await
 }
 
-/// A blank entry, filed under today in the machine's own time zone.
+/// A blank entry, filed under today in the person's own time zone.
 /// Mint today's entry without saving it, started from its journal's
 /// template for the day if it has one -- see
 /// `jatayu_core::template::JournalTemplates`.
@@ -129,7 +129,7 @@ async fn get_entry(svc: Arc<Service>, _ctx: Ctx, args: EntryRef) -> CommandResul
 /// the entry comes back empty and the failure is logged.
 async fn new_entry(svc: Arc<Service>, _ctx: Ctx, args: NewEntry) -> CommandResult<Entry> {
     let vault = svc.require()?;
-    let tz = system_tz();
+    let tz = svc.zone_name();
     let mut entry = Entry::new(args.journal_id, &tz);
     entry.local_date = local_date_in(entry.created_at, &tz);
     blocking(move || {

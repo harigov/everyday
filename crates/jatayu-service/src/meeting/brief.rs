@@ -469,7 +469,7 @@ fn due_meetings(svc: &Service, vault: &Vault) -> Vec<Event> {
         let now = svc.now();
         let lead = i64::from(settings.brief.lead_minutes.clamp(1, MAX_LEAD_MINUTES)) * 60;
 
-        let today = now.to_zoned(TimeZone::system()).date();
+        let today = now.to_zoned(svc.zone()).date();
         let events = vault.events(&EventQuery {
             from: today.checked_sub(Span::new().days(1)).ok(),
             to: today.checked_add(Span::new().days(1)).ok(),
@@ -649,7 +649,7 @@ pub async fn for_assistant(
 /// The soonest meeting from now on that somebody matching `person` is at.
 fn next_meeting_with(svc: &Service, vault: &Vault, person: &str) -> CommandResult<EventId> {
     let now = svc.now();
-    let today = now.to_zoned(TimeZone::system()).date();
+    let today = now.to_zoned(svc.zone()).date();
     let owners = jatayu_core::brief::own_addresses(vault);
     let wanted = jatayu_core::task::TaskPerson::said(person);
     let mut events = vault.events(&EventQuery {
@@ -700,7 +700,15 @@ impl Setup {
                 Err(if off {
                     "the assistant is switched off, so no model wrote this".to_string()
                 } else {
-                    format!("no model is set up for the assistant ({e}), so none wrote this")
+                    match jatayu_core::usage::plain_from_text(&e.to_string()) {
+                        // Used up for the month, not missing: the sentence says when
+                        // it starts again, and the next meeting's brief is written
+                        // as usual once it has.
+                        Some(sentence) => format!("{sentence} So no model wrote this."),
+                        None => format!(
+                            "no model is set up for the assistant ({e}), so none wrote this"
+                        ),
+                    }
                 })
             }
         };
@@ -794,9 +802,12 @@ pub(crate) async fn make_with(
         Ok(access) => match write(outside, access, &facts).await {
             Ok(written) => Some(written),
             Err(why) => {
-                facts.gaps.push(format!(
-                    "A model could not write it up ({why}); this is the facts alone."
-                ));
+                facts.gaps.push(match jatayu_core::usage::plain_from_text(&why.to_string()) {
+                    Some(sentence) => format!("{sentence} This is the facts alone."),
+                    None => {
+                        format!("A model could not write it up ({why}); this is the facts alone.")
+                    }
+                });
                 None
             }
         },
@@ -1377,6 +1388,7 @@ mod tests {
                 config: jatayu_core::llm::LLMConfig::medium(),
                 key: None,
                 acknowledgement: String::new(),
+                meter: None,
             }),
             ..no_model(web)
         }

@@ -37,6 +37,7 @@ impl Vault {
         if self.is_unlocked() {
             return Ok(());
         }
+        super::refuse_unencrypted_on_server(&self.header_read())?;
         let dek = self.data_key(password)?;
         // Give a vault written before `key_check` existed one, now that we
         // are holding the key it describes. Best effort: a read-only session
@@ -111,12 +112,21 @@ impl Vault {
         let taken = <[u8; crate::crypto::KEY_LEN]>::try_from(decoded.as_slice());
         zeroize::Zeroize::zeroize(&mut decoded);
         let bytes = taken.map_err(|_| Error::Invalid("that is not a key for this vault".into()))?;
-        let key = SecretKey::from_bytes(bytes);
+        self.unlock_checked(SecretKey::from_bytes(bytes))
+    }
 
-        // Checked *before* anything is opened, and refused when there is
-        // nothing to check against. See `VaultHeader::key_check`: a wrong key
-        // on an empty vault would otherwise open it and seal everything
-        // written afterwards under a key the header does not hold.
+    /// Open the vault with a key that arrived without a password -- from the
+    /// keychain, or unwrapped by a device's own key -- after checking it
+    /// against the header.
+    ///
+    /// Checked *before* anything is opened, and refused when there is nothing
+    /// to check against. See `VaultHeader::key_check`: a wrong key on an
+    /// empty vault would otherwise open it and seal everything written
+    /// afterwards under a key the header does not hold.
+    pub(super) fn unlock_checked(&self, key: SecretKey) -> Result<()> {
+        if self.is_unlocked() {
+            return Ok(());
+        }
         let check = self.header_read().key_check.clone().ok_or_else(|| {
             Error::Invalid(
                 "this vault has nothing to check a key against; unlock it with its password \
@@ -136,13 +146,14 @@ impl Vault {
     /// fail for unrelated reasons -- the password is wrong, or the backend
     /// cannot be reached -- and the repair path needs the first without the
     /// second. `None` for an unencrypted vault, which has no key.
-    fn data_key(&self, password: Option<&str>) -> Result<Option<SecretKey>> {
+    pub(super) fn data_key(&self, password: Option<&str>) -> Result<Option<SecretKey>> {
         let header = self.header_read().clone();
         super::data_key_from(&header, password)
     }
 
     /// Open the backend and build the search index. Assumes the key is right.
     pub(super) fn activate(&self, dek: Option<SecretKey>) -> Result<()> {
+        self.stamp_vault_id();
         let header = self.header_read().clone();
         // The cipher owns the only copy of the key material from here on;
         // `dek` is dropped (and zeroized) at the end of this function.
@@ -223,7 +234,57 @@ impl Vault {
         {
             tracing::warn!(error = %e, "could not ask account calendars to read their alerts");
         }
+        // The person's zone, read once now -- outside every lock -- so that
+        // `Vault::zone` never has to read the store, wherever it is called
+        // from. Only a server holding several people's vaults reads it.
+        self.prefill_person_zone();
         Ok(())
+    }
+
+    /// Give a vault written before vaults had identities one, now that this
+    /// build holds it writable. Best effort, and only ever once: a vault that
+    /// has an id keeps it, and a read-only handle writes nothing.
+    fn stamp_vault_id(&self) {
+        if self.write_lock.is_none() || self.header_read().vault_id.is_some() {
+            return;
+        }
+        let mut header = self.header_write();
+        if header.vault_id.is_some() {
+            return;
+        }
+        header.vault_id = Some(uuid::Uuid::new_v4());
+        if let Err(e) = write_header(&self.root, &header) {
+            // Put back, so what is held matches what is on disk; the next
+            // unlock tries again.
+            header.vault_id = None;
+            tracing::warn!(error = %e, "could not give this vault its identity");
+        }
+    }
+
+    /// This vault's identity, minted and written into its header now if it
+    /// has none, without a password and without unlocking anything: for
+    /// adopting a vault made before identities existed, offline, where the
+    /// directory must record the id the header will keep. The header goes
+    /// through [`write_header`], so the write is atomic and the previous
+    /// header is kept as the spare. Refused on a read-only handle -- another
+    /// process holds the vault for writing, and a second writer of the header
+    /// loses the first one's changes.
+    pub fn ensure_vault_id(&self) -> Result<uuid::Uuid> {
+        if self.write_lock.is_none() {
+            return Err(Error::Invalid(
+                "this vault is open for writing elsewhere; close it there first".into(),
+            ));
+        }
+        let mut header = self.header_write();
+        if let Some(id) = header.vault_id {
+            return Ok(id);
+        }
+        let id = uuid::Uuid::new_v4();
+        let mut next = header.clone();
+        next.vault_id = Some(id);
+        write_header(&self.root, &next)?;
+        *header = next;
+        Ok(id)
     }
 
     /// Lock the vault: close the backend, drop the index, zeroize the key,
@@ -251,6 +312,7 @@ impl Vault {
         // Take the state out and drop it outside the lock so that a slow
         // backend shutdown does not hold every reader.
         let previous = self.state_write().take();
+        self.forget_person_zone();
         if self.is_writable() {
             self.remove_plaintext_scratch();
         }

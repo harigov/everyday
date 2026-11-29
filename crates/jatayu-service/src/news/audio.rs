@@ -217,6 +217,7 @@ pub fn status(svc: &Service) -> Vec<WorkItem> {
 /// note on the screen and has no place in a file, so it is dropped.
 async fn script_for(svc: &Arc<Service>, id: StoryId) -> CommandResult<(Script, String, String)> {
     let vault = svc.require_unlocked()?;
+    let zone = vault.zone_name();
     let (story, source) = blocking(move || {
         let story = vault.story(id)?;
         let source = vault.news_source(story.source_id).map(|s| s.title).unwrap_or_default();
@@ -229,8 +230,7 @@ async fn script_for(svc: &Arc<Service>, id: StoryId) -> CommandResult<(Script, S
     let mut lines = opening(&title, &source, paragraphs.first().map(String::as_str));
     lines.extend(paragraphs);
     let script = Script::narrated_paragraphs(title.clone(), lines);
-    let date =
-        jatayu_core::model::local_date_in(story.published_at, &jatayu_core::model::system_tz());
+    let date = jatayu_core::model::local_date_in(story.published_at, &zone);
     Ok((script, audio_dir(&source), audio_name(date, &title)))
 }
 

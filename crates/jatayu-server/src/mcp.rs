@@ -164,6 +164,19 @@
 //! do, the same way `jatayu_server::fanout` folds the TLS server's
 //! broadcaster in today.
 //!
+//! # Several people on one server
+//!
+//! The server is backed by a [`Host`]. A personal one has the single runtime
+//! it always had and every token reaches it, as before. On a server holding
+//! several people each token belongs to a person -- the device row says whose
+//! -- and the request is answered from that person's service and nobody
+//! else's; a token with no person, or an administrator's, opens nothing here,
+//! and a person switched off has no runtime to answer. Each person has their
+//! own "the vault opened" notifier, so one signing in does not tell another's
+//! streams to ask again; [`Server::sink_for`] is the part of their event
+//! sink that sends it. There is no `mcp.json` for them: [`issue_token`]
+//! writes the one personal token and only a personal install calls it.
+//!
 //! # Loopback by default, and `Origin` is checked
 //!
 //! [`Config::default`] listens on `127.0.0.1`, not `0.0.0.0`: sharing
@@ -197,6 +210,11 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::auth::{Leniency, Registry, bearer};
+use crate::host::{Host, UserRuntime};
+use crate::sse::Broadcaster;
+use jatayu_core::id::UserId;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// The port an MCP listener binds by default.
 ///
@@ -627,15 +645,15 @@ fn mcp_caller(ctx: &Ctx) -> Value {
 
 // ---- the server and the route -----------------------------------------
 
-/// Shared state behind `/mcp`: the vault, the device registry, and the
+/// Shared state behind `/mcp`: whose services a token may reach, and the
 /// switch every [`VaultHost`] built from a request is handed.
 pub struct Server {
-    service: Arc<Service>,
-    registry: Arc<Registry>,
+    host: Arc<Host>,
     allow_destructive: bool,
-    /// Fires once per vault unlock. See the module doc's "Telling a stream
+    /// One notifier per person, made when first asked for. Each fires once per
+    /// unlock of that person's vault. See the module doc's "Telling a stream
     /// the vault opened".
-    unlocked: broadcast::Sender<()>,
+    unlocked: Mutex<HashMap<UserId, broadcast::Sender<()>>>,
 }
 
 impl Server {
@@ -644,20 +662,66 @@ impl Server {
         registry: Arc<Registry>,
         allow_destructive: bool,
     ) -> Arc<Self> {
-        // A small backlog: this only ever carries unlock notifications, and
-        // a stream that missed several still only needs to know "at least
-        // one happened" to ask `tools/list` again.
-        let (unlocked, _) = broadcast::channel(8);
-        Arc::new(Self { service, registry, allow_destructive, unlocked })
+        // This listener's own host: the one person, and a broadcaster nobody
+        // reads (MCP has no events of that kind), so nothing the other
+        // listeners do changes who holds what.
+        let host = Host::personal(service, registry, Arc::new(Broadcaster::new()), String::new());
+        Self::for_host(host, allow_destructive)
+    }
+
+    /// The server over a [`Host`]: a personal one's single runtime, or each
+    /// person's on a server holding several.
+    pub fn for_host(host: Arc<Host>, allow_destructive: bool) -> Arc<Self> {
+        Arc::new(Self { host, allow_destructive, unlocked: Mutex::new(HashMap::new()) })
+    }
+
+    /// `user`'s notifier, made if nobody has asked for it yet.
+    fn notifier(&self, user: &UserId) -> broadcast::Sender<()> {
+        self.unlocked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(*user)
+            .or_insert_with(|| {
+                // A small backlog: this only ever carries unlock
+                // notifications, and a stream that missed several still only
+                // needs to know "at least one happened" to ask `tools/list`
+                // again.
+                broadcast::channel(8).0
+            })
+            .clone()
+    }
+
+    /// The part of `user`'s event sink that tells their open streams that
+    /// their vault unlocked. For a server holding several people, where each
+    /// person's runtime has a sink of its own; a personal server's is the
+    /// [`EventSink`] this `Server` is.
+    pub fn sink_for(&self, user: &UserId) -> Arc<dyn EventSink> {
+        Arc::new(Unlocked(self.notifier(user)))
     }
 }
 
-impl EventSink for Server {
+/// Tells one person's streams that their vault opened.
+struct Unlocked(broadcast::Sender<()>);
+
+impl EventSink for Unlocked {
     fn lock_state(&self, locked: bool) {
         if !locked {
             // No listener is not an error: it is the ordinary state of a
             // server nobody has opened a stream against yet.
-            let _ = self.unlocked.send(());
+            let _ = self.0.send(());
+        }
+    }
+}
+
+impl EventSink for Server {
+    /// A personal server's one person. On a server holding several people
+    /// nobody is meant: each has their own [`Server::sink_for`].
+    fn lock_state(&self, locked: bool) {
+        if self.host.is_multi() {
+            return;
+        }
+        if !locked && let Some(rt) = self.host.sole() {
+            let _ = self.notifier(&rt.id).send(());
         }
     }
 }
@@ -796,10 +860,46 @@ fn reject_bad_origin(headers: &HeaderMap) -> Option<Response> {
 /// response body would add, and `Result<_, Response>` would make this
 /// function's error the size of a whole HTTP response for a caller that
 /// only ever throws it straight into `into_response`.
-fn authenticate(server: &Server, headers: &HeaderMap) -> Result<Ctx, StatusCode> {
+async fn authenticate(
+    server: &Server,
+    headers: &HeaderMap,
+) -> Result<(Ctx, Arc<UserRuntime>), StatusCode> {
     let token = bearer(headers, Leniency::Exact);
     let Some(token) = token else { return Err(StatusCode::UNAUTHORIZED) };
-    server.registry.authenticate(token).map_err(|_| StatusCode::UNAUTHORIZED)
+    let host = &server.host;
+    if !host.is_multi() {
+        // A personal server: whatever the registry knows, and the one runtime.
+        let ctx = host.registry().authenticate(token).map_err(|_| StatusCode::UNAUTHORIZED)?;
+        let rt = host.sole().ok_or(StatusCode::UNAUTHORIZED)?;
+        return Ok((ctx, rt));
+    }
+    who_is(host, token).await
+}
+
+/// A token on a server holding several people: whose it is, and their
+/// runtime. Fails closed -- a row with no person, an administrator's token
+/// (for the admin routes only), and a person with no runtime (switched off,
+/// or removed) are all the same `401` as a token nobody knows.
+async fn who_is(host: &Host, token: &str) -> Result<(Ctx, Arc<UserRuntime>), StatusCode> {
+    let known = host.registry().authenticate_user(token).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let user = known.user.filter(|_| !known.admin).ok_or(StatusCode::UNAUTHORIZED)?;
+    // Opened if nobody has yet, so a valid token after a restart reaches the
+    // locked vault instead of reading as unknown; a person switched off or
+    // removed is the `401` all the same. Anything else -- their data being
+    // restored, the server stopping, a vault that would not open -- is for
+    // now, and a `401` would have the client throw a good token away.
+    let rt = host.runtime_for(&user).await.map_err(|e| {
+        if e.code == "unauthorized" {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    })?;
+    // Said again here, whatever the registry stamped: the call is for this
+    // person's service and no other's.
+    let mut ctx = known.ctx;
+    ctx.user = Some(user);
+    Ok((ctx, rt))
 }
 
 /// How often to send a comment down an idle stream, so a proxy or a phone
@@ -827,10 +927,11 @@ fn sse_json(value: &Value) -> Event {
 /// unlock, for as long as the client keeps the connection open.
 fn listen_stream(
     server: &Server,
+    user: &UserId,
     subscription_id: String,
     ack: Option<Value>,
 ) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>> + use<>> {
-    let rx = server.unlocked.subscribe();
+    let rx = server.notifier(user).subscribe();
     let stream = futures::stream::unfold((ack, rx), move |(pending, mut rx)| {
         let subscription_id = subscription_id.clone();
         async move {
@@ -871,8 +972,8 @@ async fn post_mcp(State(server): State<Arc<Server>>, headers: HeaderMap, body: B
     if let Some(response) = reject_bad_origin(&headers) {
         return response;
     }
-    let ctx = match authenticate(&server, &headers) {
-        Ok(ctx) => ctx,
+    let (ctx, rt) = match authenticate(&server, &headers).await {
+        Ok(authed) => authed,
         Err(status) => return status.into_response(),
     };
     let message: Value = match serde_json::from_slice(&body) {
@@ -883,13 +984,13 @@ async fn post_mcp(State(server): State<Arc<Server>>, headers: HeaderMap, body: B
         return response;
     }
 
-    let host = VaultHost::new(server.service.clone(), ctx, server.allow_destructive);
+    let host = VaultHost::new(rt.service.clone(), ctx, server.allow_destructive);
     match jatayu_mcp::handle(&host, &message).await {
         Outcome::Reply { status, body } => reply_response(status, body),
         Outcome::Accepted => StatusCode::ACCEPTED.into_response(),
-        Outcome::Listen { subscription_id, ack } => {
-            without_buffering(listen_stream(&server, subscription_id, Some(ack)).into_response())
-        }
+        Outcome::Listen { subscription_id, ack } => without_buffering(
+            listen_stream(&server, &rt.id, subscription_id, Some(ack)).into_response(),
+        ),
     }
 }
 
@@ -900,10 +1001,13 @@ async fn get_mcp(State(server): State<Arc<Server>>, headers: HeaderMap) -> Respo
     if let Some(response) = reject_bad_origin(&headers) {
         return response;
     }
-    if let Err(status) = authenticate(&server, &headers) {
-        return status.into_response();
-    }
-    without_buffering(listen_stream(&server, LEGACY_SUBSCRIPTION.to_string(), None).into_response())
+    let rt = match authenticate(&server, &headers).await {
+        Ok((_, rt)) => rt,
+        Err(status) => return status.into_response(),
+    };
+    without_buffering(
+        listen_stream(&server, &rt.id, LEGACY_SUBSCRIPTION.to_string(), None).into_response(),
+    )
 }
 
 /// `2026-07-28` removed protocol-level sessions and the `Mcp-Session-Id`
@@ -946,7 +1050,26 @@ pub async fn start(
     config: &Config,
 ) -> CommandResult<Running> {
     let server = Server::new(service, registry, config.allow_destructive);
+    serve(server, config).await.map(|(running, _)| running)
+}
 
+/// [`start`] over a [`Host`]: a personal server's single runtime, or every
+/// person's on a server holding several, each token reaching its own
+/// person's service.
+pub async fn start_host(host: Arc<Host>, config: &Config) -> CommandResult<Running> {
+    start_host_with_server(host, config).await.map(|(running, _)| running)
+}
+
+/// [`start_host`], also answering the [`Server`], whose [`Server::sink_for`]
+/// each person's event sink needs on a server holding several people.
+pub async fn start_host_with_server(
+    host: Arc<Host>,
+    config: &Config,
+) -> CommandResult<(Running, Arc<Server>)> {
+    serve(Server::for_host(host, config.allow_destructive), config).await
+}
+
+async fn serve(server: Arc<Server>, config: &Config) -> CommandResult<(Running, Arc<Server>)> {
     let listener = tokio::net::TcpListener::bind(config.listen).await.map_err(|e| {
         CommandError::new("io", format!("could not listen on {}: {e}", config.listen))
     })?;
@@ -955,9 +1078,10 @@ pub async fn start(
     // Always plain: an MCP client has no pinning story of its own and would
     // simply refuse to connect to a self-signed certificate -- see the
     // module doc's "Loopback by default, and `Origin` is checked".
-    let running = crate::spawn_server(listener, router, None, server as Arc<dyn EventSink>)?;
+    let running =
+        crate::spawn_server(listener, router, None, server.clone() as Arc<dyn EventSink>)?;
     tracing::info!(address = %running.address, "serving MCP");
-    Ok(running)
+    Ok((running, server))
 }
 
 #[cfg(test)]
@@ -967,7 +1091,14 @@ mod tests {
     use jatayu_service::Caller;
 
     fn token(scopes: Vec<Scope>) -> Ctx {
-        Ctx { caller: Caller::Device("mcp:test".into()), scopes, proved_at: None, request_id: None }
+        Ctx {
+            caller: Caller::Device("mcp:test".into()),
+            scopes,
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     fn a_tool_of(domain: Domain) -> &'static str {

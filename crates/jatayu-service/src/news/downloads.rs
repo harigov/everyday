@@ -559,8 +559,7 @@ async fn download(
     let mime =
         if enclosure.mime.trim().is_empty() { &fetched.content_type } else { &enclosure.mime };
     let extension = extension_for(&enclosure.url, mime, enclosure.kind());
-    let date =
-        jatayu_core::model::local_date_in(story.published_at, &jatayu_core::model::system_tz());
+    let date = jatayu_core::model::local_date_in(story.published_at, &vault.zone_name());
     let options = ImportOptions {
         dir: Some(show_dir(&show)),
         name: Some(episode_name(date, &story.title, extension)),
@@ -816,8 +815,18 @@ impl Drop for Scratch {
 /// What the folder of downloads in progress is called, in the cache folder.
 const SCRATCH_NAME: &str = "jatayu-downloads";
 
+/// The folder scratch is made in: the person's own scratch directory on a
+/// server holding several people (memory-backed, wiped at lock), and where it
+/// always was on a personal installation.
+fn scratch_root(vault: &Vault) -> PathBuf {
+    match vault.layout() {
+        Some(layout) => layout.scratch,
+        None => jatayu_core::files::disk::scratch_base(vault.path()),
+    }
+}
+
 fn scratch_dir(vault: &Vault) -> PathBuf {
-    jatayu_core::files::disk::scratch_base(vault.path()).join(SCRATCH_NAME)
+    scratch_root(vault).join(SCRATCH_NAME)
 }
 
 /// Remove what a crash left: partial downloads nobody is writing to any
@@ -826,10 +835,7 @@ fn scratch_dir(vault: &Vault) -> PathBuf {
 /// The folder a build under a former name downloaded into
 /// (`karmayoga-downloads`) goes whole: nothing of today's resumes from it.
 fn clear_stale_scratch(vault: &Vault) {
-    crate::scratch::remove_former(
-        &jatayu_core::files::disk::scratch_base(vault.path()),
-        SCRATCH_NAME,
-    );
+    crate::scratch::remove_former(&scratch_root(vault), SCRATCH_NAME);
     let Ok(entries) = std::fs::read_dir(scratch_dir(vault)) else { return };
     for entry in entries.flatten() {
         let old = entry

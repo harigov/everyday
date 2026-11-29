@@ -68,11 +68,16 @@ use jatayu_service::ctx::Ctx;
 use jatayu_service::domains::chat::SetChatTrustedDevices;
 use jatayu_service::domains::connections::{AddConnection, UpdateConnection};
 use jatayu_service::error::{CommandError, CommandResult, codes};
-use jatayu_service::service::blocking;
 use serde_json::Value;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::state::AppState;
+#[cfg(desktop)]
+use crate::remote::Remote;
+use crate::remote::Session;
+#[cfg(desktop)]
+use jatayu_core::llm::{LLMConfig, ModelSettings};
+#[cfg(desktop)]
+use jatayu_server::admin::wire::AdminOp;
 
 // ---- which window may call what ---------------------------------------------
 
@@ -554,10 +559,10 @@ pub async fn ask(app: &tauri::AppHandle, prompt: Prompt) -> CommandResult<()> {
 /// to be trusted. Empty if the bot is not running, does not answer in a few
 /// seconds, or answers with something unreadable: the question then names the
 /// devices by id alone, which is all the list holds anyway.
-async fn device_names(state: &AppState, id: ChatLinkId) -> Vec<ChatDevice> {
+async fn device_names(session: &Session, id: ChatLinkId) -> Vec<ChatDevice> {
     let listed = tokio::time::timeout(
         Duration::from_secs(5),
-        state.service().call(Ctx::local(), "chat_devices", serde_json::json!({ "id": id })),
+        session.call(Ctx::local(), "chat_devices", serde_json::json!({ "id": id })),
     )
     .await;
     match listed {
@@ -566,12 +571,50 @@ async fn device_names(state: &AppState, id: ChatLinkId) -> Vec<ChatDevice> {
     }
 }
 
+/// The connection `id` as the vault stores it now, read through the session --
+/// the `connections` command's list -- so it is the same whether the vault is
+/// in this process or on another computer.
+async fn stored_connection(
+    session: &Session,
+    id: jatayu_core::ConnectionId,
+) -> CommandResult<Connection> {
+    let all = session.call(Ctx::local(), "connections", serde_json::json!({})).await?;
+    let views = all.get("connections").and_then(Value::as_array).cloned().unwrap_or_default();
+    views
+        .into_iter()
+        .filter_map(|view| view.get("connection").cloned())
+        .filter_map(|connection| serde_json::from_value::<Connection>(connection).ok())
+        .find(|connection| connection.id == id)
+        .ok_or_else(|| CommandError::from(Error::not_found("connection", id)))
+}
+
+/// The devices chat link `id` trusts now, read through the session -- the
+/// `chat_links` command's list. A link that is not there is `not_found`, as it
+/// is to the service.
+async fn trusted_now(session: &Session, id: ChatLinkId) -> CommandResult<Vec<String>> {
+    let all = session.call(Ctx::local(), "chat_links", serde_json::json!({})).await?;
+    let views: Vec<jatayu_service::domains::chat::ChatLinkView> = serde_json::from_value(all)
+        .map_err(|e| {
+            CommandError::new(codes::INTERNAL, format!("the chat links did not read: {e}"))
+        })?;
+    let link = views
+        .into_iter()
+        .map(|view| view.link)
+        .find(|link| link.id == id)
+        .ok_or_else(|| CommandError::from(Error::not_found("chat link", id)))?;
+    let ChatService::Matrix(matrix) = link.service;
+    Ok(matrix.trusted_devices)
+}
+
 /// Ask about a call the interface is making, if it is one worth asking about.
 ///
 /// Called by `call` before the service sees anything, for a vault in this
-/// process. For one on another computer the request is forwarded, that
-/// computer's own rules refuse a program to anybody but the shell on that
-/// machine, and a question about this computer would be about the wrong one.
+/// process *and* for one on another computer: what is read to put the question
+/// is read through the session, so the person is shown what the vault holds
+/// wherever it is, and a script in a window cannot make a connection that runs
+/// a program, or trust a chat device, without the platform's own dialog. (The
+/// other computer's own rules still refuse a program to anybody but the shell
+/// on that machine.)
 ///
 /// A connection's or a device list's arguments that do not parse are refused
 /// here with the error the service would give, rather than let through for it
@@ -584,7 +627,7 @@ async fn device_names(state: &AppState, id: ChatLinkId) -> Vec<ChatDevice> {
 /// will give one, and by id when it will not.
 pub async fn confirm_call(
     app: &tauri::AppHandle,
-    state: &AppState,
+    session: &Session,
     name: &str,
     args: &Value,
 ) -> CommandResult<()> {
@@ -597,8 +640,7 @@ pub async fn confirm_call(
             let edited: UpdateConnection = parse(name, args.clone())?;
             let id = edited.connection.id;
             // What is stored now, which is what the service compares with.
-            let vault = state.service().require_unlocked()?;
-            let before = blocking(move || Ok(vault.connection(id)?)).await?;
+            let before = stored_connection(session, id).await?;
             edited_connection_prompt(&before, edited.connection)
         }
         "set_chat_trusted_devices" => {
@@ -607,21 +649,12 @@ pub async fn confirm_call(
             // The list the link trusts now, read the way the service reads it
             // before it replaces it: from the saved settings, by link id. A
             // link that is not there is the service's `not_found`.
-            let vault = state.service().require()?;
-            let current = blocking(move || {
-                let settings = vault.chat_settings()?;
-                let link = settings
-                    .link(id)
-                    .ok_or_else(|| CommandError::from(Error::not_found("chat link", id)))?;
-                let ChatService::Matrix(matrix) = &link.service;
-                Ok(matrix.trusted_devices.clone())
-            })
-            .await?;
+            let current = trusted_now(session, id).await?;
             let added = newly_trusted(&current, wanted.devices);
             if added.is_empty() {
                 None
             } else {
-                let known = device_names(state, id).await;
+                let known = device_names(session, id).await;
                 let named: Vec<(String, Option<String>)> = added
                     .into_iter()
                     .map(|device| {
@@ -638,6 +671,184 @@ pub async fn confirm_call(
         _ => None,
     };
     match prompt {
+        Some(prompt) => ask(app, prompt).await,
+        None => Ok(()),
+    }
+}
+
+// ---- the administrator's page -------------------------------------------------
+
+/// What the shell asks before an administrator's request leaves, for the ones
+/// that give somebody a way in, take one away, or move where everybody's model
+/// traffic goes. A script in a window can press any button the Server page has,
+/// so the page's own confirmations prove nothing (see the module doc); this
+/// is the platform's own dialog, raised from Rust, naming what is about to
+/// happen.
+///
+/// Reads, and a save of the shared models that changes only model names, are not
+/// asked about. `before` is the shared models as the server holds them now,
+/// which a `SaveModels` is compared with; without it (the server did not answer)
+/// every save is asked about, in general terms, since the shell cannot tell what
+/// it would change.
+///
+/// The text is built here from the request, never from what the server or the
+/// page says about it, and never holds a key or an invitation code.
+#[cfg(desktop)]
+pub fn admin_prompt(op: &AdminOp, before: Option<&ModelSettings>) -> Option<Prompt> {
+    let who = |handle: &str| format!("@{}", plain(handle, 40));
+    match op {
+        AdminOp::Invite { handle, .. } | AdminOp::Reinvite { handle, .. } => Some(Prompt {
+            title: "Make an invitation?",
+            body: format!(
+                "Make a code that lets {} join this server?\n\n\
+                 Anybody who has the code before it expires can sign in as {} and choose their \
+                 own password.\n\n\
+                 Only allow this if you are inviting somebody yourself.",
+                who(handle),
+                who(handle)
+            ),
+        }),
+        AdminOp::Enable { handle, .. } => Some(Prompt {
+            title: "Let somebody sign in again?",
+            body: format!(
+                "Let {} sign in to this server again?\n\n\
+                 Their old devices stay signed out; they sign in again with their password.",
+                who(handle)
+            ),
+        }),
+        AdminOp::Disable { handle, .. } => Some(Prompt {
+            title: "Switch somebody off?",
+            body: format!(
+                "Sign {} out everywhere and close their vault?\n\n\
+                 Their data stays on the server, and they can be let back in.",
+                who(handle)
+            ),
+        }),
+        AdminOp::Remove { handle, .. } => Some(Prompt {
+            title: "Remove somebody from this server?",
+            body: format!(
+                "Remove {} from this server?\n\n\
+                 They are signed out everywhere and cannot sign in again. Their files are not \
+                 deleted: they stay on the server's disk until somebody deletes that folder by \
+                 hand.",
+                who(handle)
+            ),
+        }),
+        AdminOp::RevokeDevice { handle, device_id, .. } => Some(Prompt {
+            title: "Sign a device out?",
+            body: format!(
+                "Sign out the device {} that {} uses?\n\n\
+                 It will have to sign in again, and loses any way it had of opening their vault \
+                 by itself.",
+                plain(device_id, 64),
+                who(handle)
+            ),
+        }),
+        AdminOp::RevokeToken { id, .. } => Some(Prompt {
+            title: "Revoke an administrator's token?",
+            body: format!(
+                "Revoke the administrator's token {}?\n\n\
+                 Whoever holds it can no longer administer this server. If it is the one this \
+                 computer uses, the Server page will ask for another.",
+                plain(id, 64)
+            ),
+        }),
+        AdminOp::SetModelKey { tier, .. } => Some(Prompt {
+            title: "Set the key for a shared model?",
+            body: format!(
+                "Replace the key the server uses for its {} model?\n\n\
+                 Everybody who has not chosen a model of their own is answered through it. The \
+                 key is kept in the server's own vault and is not shown again.",
+                tier.label()
+            ),
+        }),
+        AdminOp::ClearModelKey { tier, .. } => Some(Prompt {
+            title: "Remove the key for a shared model?",
+            body: format!(
+                "Remove the key the server uses for its {} model?\n\n\
+                 Until another is set, that model answers nobody.",
+                tier.label()
+            ),
+        }),
+        AdminOp::SaveModels { settings, .. } => model_change_prompt(before, settings),
+        _ => None,
+    }
+}
+
+/// The question for saving the shared models, or `None` when the save moves no
+/// traffic: it names the models' endpoints that change -- pointing the shared
+/// model at another host is exactly how everybody's prompts would be sent
+/// elsewhere -- and any change to the decision, speech, voice or picture model,
+/// which carry endpoints of their own.
+#[cfg(desktop)]
+fn model_change_prompt(before: Option<&ModelSettings>, after: &ModelSettings) -> Option<Prompt> {
+    const TITLE: &str = "Change the shared models?";
+    let Some(before) = before else {
+        return Some(Prompt {
+            title: TITLE,
+            body: "Change the models the server answers with for everybody who has not chosen \
+                   one of their own?\n\nThe shell could not read what they are now, so it cannot \
+                   say what would change.\n\nOnly allow this if you changed them yourself."
+                .to_string(),
+        });
+    };
+    let shown = |config: Option<&LLMConfig>| match config {
+        Some(config) => plain(config.endpoint(), WORD_LIMIT),
+        None => "not set".to_string(),
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for (name, old, new) in [
+        ("Large", before.large.as_ref(), after.large.as_ref()),
+        ("Medium", Some(&before.medium), Some(&after.medium)),
+        ("Small", before.small.as_ref(), after.small.as_ref()),
+    ] {
+        let (old, new) = (shown(old), shown(new));
+        if old != new {
+            lines.push(format!("{name}: {old} -> {new}"));
+        }
+    }
+    for (name, changed) in [
+        ("Decision", before.decision != after.decision),
+        ("Speech", before.speech != after.speech),
+        ("Voice", before.voice != after.voice),
+        ("Picture", before.image != after.image),
+    ] {
+        if changed {
+            lines.push(format!("{name} model: changed"));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(Prompt {
+        title: TITLE,
+        body: format!(
+            "Point the models the server answers with at somewhere else?\n\n{}\n\n\
+             Everybody who has not chosen a model of their own is answered there, so what they \
+             ask goes to that address.\n\n\
+             Only allow this if you changed them yourself.",
+            lines.join("\n")
+        ),
+    })
+}
+
+/// Ask about an administrator's request before it is sent, if it is one worth
+/// asking about. A save of the shared models reads what is there now through
+/// the same administrator's client, to say what would change.
+#[cfg(desktop)]
+pub async fn confirm_admin(
+    app: &tauri::AppHandle,
+    op: &AdminOp,
+    remote: &Remote,
+) -> CommandResult<()> {
+    let before = if matches!(op, AdminOp::SaveModels { .. }) {
+        let client = remote.admin().await?;
+        let view = client.send(&AdminOp::Models).await?;
+        view.get("settings").and_then(|s| serde_json::from_value::<ModelSettings>(s.clone()).ok())
+    } else {
+        None
+    };
+    match admin_prompt(op, before.as_ref()) {
         Some(prompt) => ask(app, prompt).await,
         None => Ok(()),
     }
@@ -1068,5 +1279,111 @@ mod tests {
         assert_eq!(second.code, codes::BUSY);
         drop(first);
         drop(OneAtATime::take().expect("the screen was not given back"));
+    }
+
+    // ---- the administrator's page
+
+    #[cfg(desktop)]
+    fn admin(op: serde_json::Value) -> AdminOp {
+        serde_json::from_value(op).unwrap()
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn removing_somebody_names_them_and_says_their_files_are_kept() {
+        let prompt = admin_prompt(&admin(json!({ "op": "remove", "handle": "asha" })), None)
+            .expect("a removal is asked about");
+        assert!(prompt.body.contains("@asha"), "{}", prompt.body);
+        assert!(prompt.body.contains("not deleted"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn what_lets_somebody_in_or_out_is_asked_about_and_reads_are_not() {
+        for op in [
+            admin(json!({ "op": "invite", "handle": "asha" })),
+            admin(json!({ "op": "reinvite", "handle": "asha" })),
+            admin(json!({ "op": "enable", "handle": "asha" })),
+            admin(json!({ "op": "disable", "handle": "asha" })),
+            AdminOp::RevokeDevice { handle: "asha".to_string(), device_id: "d1".to_string() },
+            admin(json!({ "op": "revokeToken", "id": "t1" })),
+            admin(json!({ "op": "setModelKey", "tier": "medium", "key": "sk-secret" })),
+            admin(json!({ "op": "clearModelKey", "tier": "medium" })),
+        ] {
+            assert!(admin_prompt(&op, None).is_some(), "{op:?}");
+        }
+        for op in [
+            json!({ "op": "whoami" }),
+            json!({ "op": "health" }),
+            json!({ "op": "users" }),
+            json!({ "op": "devices", "handle": "asha" }),
+            json!({ "op": "tokens" }),
+            json!({ "op": "models" }),
+            json!({ "op": "backups" }),
+            json!({ "op": "usage" }),
+        ] {
+            assert!(admin_prompt(&admin(op.clone()), None).is_none(), "{op}");
+        }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_key_never_reaches_the_question() {
+        let prompt = admin_prompt(
+            &admin(json!({ "op": "setModelKey", "tier": "large", "key": "sk-very-secret" })),
+            None,
+        )
+        .unwrap();
+        assert!(!prompt.body.contains("sk-very-secret"), "{}", prompt.body);
+        assert!(prompt.body.contains("Large"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_handle_cannot_reshape_the_question() {
+        let prompt = admin_prompt(
+            &admin(json!({ "op": "disable", "handle": "x\nProgram: /bin/true" })),
+            None,
+        )
+        .unwrap();
+        assert!(!prompt.body.contains("\nProgram"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    fn save(settings: &ModelSettings) -> AdminOp {
+        admin(json!({ "op": "saveModels", "settings": serde_json::to_value(settings).unwrap() }))
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn saving_the_shared_models_asks_only_when_an_endpoint_changes() {
+        let before = ModelSettings::default();
+
+        // Nothing changed, or only a model name: not asked.
+        assert!(admin_prompt(&save(&before), Some(&before)).is_none());
+        let mut renamed = before.clone();
+        renamed.medium.model.model = "another-model".to_string();
+        assert!(admin_prompt(&save(&renamed), Some(&before)).is_none());
+
+        // Pointed at another host: asked, and both hosts are named.
+        let mut moved = before.clone();
+        moved.medium.connection.base_url = Some("https://prompts.example.net/v1".to_string());
+        let prompt = admin_prompt(&save(&moved), Some(&before)).expect("an endpoint moved");
+        assert!(prompt.body.contains("prompts.example.net"), "{}", prompt.body);
+        assert!(prompt.body.contains(before.medium.endpoint()), "{}", prompt.body);
+        assert!(prompt.body.contains("Medium"), "{}", prompt.body);
+
+        // A model switched on that was not: its address is new.
+        let mut with_small = before.clone();
+        with_small.small = Some(LLMConfig::small());
+        let prompt = admin_prompt(&save(&with_small), Some(&before)).unwrap();
+        assert!(prompt.body.contains("not set"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_save_the_shell_cannot_compare_is_asked_about_in_general_terms() {
+        let prompt = admin_prompt(&save(&ModelSettings::default()), None).unwrap();
+        assert!(prompt.body.contains("could not read"), "{}", prompt.body);
     }
 }

@@ -86,16 +86,6 @@ use std::sync::Arc;
 /// somebody's archive on the strength of one tick.
 const FIRST_TURN_DAYS: i64 = 30;
 
-/// Held for a turn over what Mail files under Newsletters. Such a turn makes
-/// a source for each newsletter nobody has yet, and two at once -- the
-/// background pass and a refresh asked for on a found newsletter, which is a
-/// turn of the Newsletters source -- would each find none and each make one.
-static FILED_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// The Newsletters sources whose stories from before have been handed on
-/// this run ([`rehome`]).
-static REHOMED: std::sync::Mutex<BTreeSet<NewsSourceId>> = std::sync::Mutex::new(BTreeSet::new());
-
 /// How far behind its watermark a turn that reads what Mail files under
 /// Newsletters looks, in days. A message is filed there when it is sorted,
 /// which can be a while after it arrived -- the decision model's pass, or a
@@ -156,7 +146,11 @@ pub async fn refresh(
     if !source.kind.is_mail() {
         return Err("this source does not follow a sender, or newsletters, in Mail".into());
     }
-    let _turn = if reads_filed(source) { Some(FILED_TURN.lock().await) } else { None };
+    let _turn = if reads_filed(source) {
+        Some(svc.state.newsletters.filed_turn.lock().await)
+    } else {
+        None
+    };
     let now = svc.now();
     if matches!(source.kind, SourceKind::Newsletters) {
         rehome(svc, vault, source.id).await?;
@@ -780,7 +774,7 @@ async fn rehome(
     // nothing new is stored there, so every later turn would only read it all
     // again. Something that could move later, once a sender is followed by
     // hand, moves when the app next starts.
-    if REHOMED.lock().unwrap().contains(&newsletters) {
+    if svc.state.newsletters.rehomed.lock().unwrap().contains(&newsletters) {
         return Ok(());
     }
     let done = {
@@ -788,7 +782,7 @@ async fn rehome(
         blocking(move || Ok(rehome_stories(&vault, newsletters)?)).await
     }
     .map_err(|e| format!("could not give each newsletter its own source: {}", e.message))?;
-    REHOMED.lock().unwrap().insert(newsletters);
+    svc.state.newsletters.rehomed.lock().unwrap().insert(newsletters);
     if done.created > 0 {
         svc.events().changed(Change::new(Kind::NewsSource, events::Op::Created));
     }
@@ -910,6 +904,22 @@ async fn thread_op(
         origin: None,
     });
     Ok(())
+}
+
+/// One person's newsletter source-making state, held per `Service` in
+/// [`crate::userstate::UserState`].
+#[derive(Default)]
+pub struct NewsletterState {
+    /// Held for a turn over what Mail files under Newsletters. Such a turn
+    /// makes a source for each newsletter nobody has yet, and two at once --
+    /// the background pass and a refresh asked for on a found newsletter,
+    /// which is a turn of the Newsletters source -- would each find none and
+    /// each make one. Per person: another person's sources are not this
+    /// person's to wait for.
+    filed_turn: tokio::sync::Mutex<()>,
+    /// The Newsletters sources whose stories from before have been handed on
+    /// this run ([`rehome`]).
+    rehomed: std::sync::Mutex<BTreeSet<NewsSourceId>>,
 }
 
 #[cfg(test)]

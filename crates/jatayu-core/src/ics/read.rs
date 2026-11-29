@@ -155,7 +155,18 @@ pub(super) fn parse_moment(line: &Line<'_>, value: &str) -> Option<Moment> {
 // ── The parser ───────────────────────────────────────────────────────────
 /// Read a feed. Never fails on one bad event: a calendar with a malformed
 /// `VEVENT` in it should show the other three hundred, not nothing.
+///
+/// A floating time is read in this machine's zone; a caller that knows whose
+/// calendar it is reads it with [`parse_in`].
 pub fn parse(text: &str) -> IcsCalendar {
+    parse_in(text, &TimeZone::system())
+}
+
+/// [`parse`], reading a floating time -- one with no zone of its own -- in
+/// `floating`: the reader's own zone, which a server holding several people's
+/// calendars must give for each, never its machine's. It matters to the
+/// alerts, which are counted from the event's start as an instant.
+pub fn parse_in(text: &str, floating: &TimeZone) -> IcsCalendar {
     let mut out = IcsCalendar::default();
     // A `VEVENT` under construction, and the stack of components around it,
     // so a `DTSTART` inside a `VTIMEZONE` or a `VALARM` is not mistaken for
@@ -188,7 +199,7 @@ pub fn parse(text: &str) -> IcsCalendar {
                 let component = line.value.trim().to_ascii_uppercase();
                 if component == "VEVENT"
                     && let Some(draft) = current.take()
-                    && let Some(event) = draft.finish()
+                    && let Some(event) = draft.finish(floating)
                 {
                     out.events.push(event);
                 }
@@ -380,6 +391,7 @@ impl AlarmDraft {
         end: Timestamp,
         all_day: bool,
         recurring: bool,
+        floating: &TimeZone,
     ) -> Option<i32> {
         // No ACTION is a malformed alarm, and the likeliest thing it meant
         // is to show something.
@@ -388,17 +400,17 @@ impl AlarmDraft {
             Trigger::Relative { offset, from_end } => {
                 AlarmTrigger::Relative { seconds: offset.as_secs(), from_end: *from_end }
             }
-            Trigger::Absolute(at) => AlarmTrigger::Absolute(instant(at)?),
+            Trigger::Absolute(at) => AlarmTrigger::Absolute(instant_in(at, floating)?),
         };
         alarm_minutes(shows, trigger, start, end, all_day, recurring)
     }
 }
-/// The instant a moment names: in its own zone, or the reader's for a
-/// floating time.
-fn instant(m: &Moment) -> Option<Timestamp> {
+/// The instant a moment names: in its own zone, or in `floating`, the
+/// reader's, for a floating time.
+fn instant_in(m: &Moment, floating: &TimeZone) -> Option<Timestamp> {
     let zone = match m.tz.as_deref() {
         Some(name) => TimeZone::get(name).ok()?,
-        None => TimeZone::system(),
+        None => floating.clone(),
     };
     m.at.to_zoned(zone).ok().map(|z| z.timestamp())
 }
@@ -477,7 +489,7 @@ impl Draft {
         }
     }
 
-    fn finish(self) -> Option<IcsEvent> {
+    fn finish(self, floating: &TimeZone) -> Option<IcsEvent> {
         let start = self.start?;
         let all_day = start.date_only;
 
@@ -498,13 +510,12 @@ impl Draft {
         let tz = start.tz.clone();
         // `None` when there was no VALARM at all: the feed said nothing.
         let alerts = (!self.alarms.is_empty()).then(|| {
-            let from = instant(&start);
-            let to = instant(&Moment { at: end, ..start.clone() });
+            let from = instant_in(&start, floating);
+            let to = instant_in(&Moment { at: end, ..start.clone() }, floating);
             let recurring = self.rrule.is_some() || !self.rdates.is_empty();
-            let minutes = self
-                .alarms
-                .iter()
-                .filter_map(|a| a.minutes_before(from?, to.or(from)?, all_day, recurring));
+            let minutes = self.alarms.iter().filter_map(|a| {
+                a.minutes_before(from?, to.or(from)?, all_day, recurring, floating)
+            });
             crate::calendar::tidy_alerts(minutes.collect::<Vec<_>>())
         });
         Some(IcsEvent {

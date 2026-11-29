@@ -200,8 +200,8 @@ async fn test_transcriber(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> Comma
 
     match access.config.transcriber {
         jatayu_core::meeting::TranscriberConfig::Local { model } => test_local(model).await,
-        other => {
-            let transcriber = crate::speech::transcribe::build_transcriber(&other, access.key)?;
+        _ => {
+            let transcriber = crate::speech::transcribe::build_transcriber_for(access)?;
             probe(transcriber.as_ref()).await
         }
     }
@@ -479,7 +479,7 @@ async fn name_speaker(svc: Arc<Service>, ctx: Ctx, args: NameSpeaker) -> Command
             op: crate::events::Op::Updated,
             id: Some(id.to_string()),
             ids: Vec::new(),
-            origin: ctx.caller.origin().map(str::to_string),
+            origin: ctx.origin(),
         });
     }
 
@@ -666,7 +666,7 @@ fn enrol_embedding(kit: &speech::SpeechKit, samples: &[i16]) -> CommandResult<Ve
         if window.len() < window_samples / 3 {
             continue;
         }
-        let Some(embedding) = kit.embed(window) else { continue };
+        let Some(embedding) = kit.try_embed(window)? else { continue };
         sum = Some(match sum {
             None => embedding,
             Some(mut acc) => {

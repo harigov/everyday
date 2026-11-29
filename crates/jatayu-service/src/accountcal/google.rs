@@ -15,7 +15,7 @@
 //! `syncToken` (RFC-less, Google's own convention, but the same idea as
 //! CalDAV's `sync-token`) is what makes a resync incremental; a `410 Gone`
 //! on it means "start over", handled by [`sync`] falling back to a bounded
-//! `timeMin`/`timeMax` list the same width as [`super::sync_window`].
+//! `timeMin`/`timeMax` list the same width as [`super::sync_window_on`].
 //!
 //! # A full resync has to compute its own deletions
 //!
@@ -73,7 +73,7 @@ use tokio::time::sleep;
 use super::tokens::{self, Credential, Resource};
 use super::{
     MAX_API_BYTES, RemoteCalendar, calendar_after_retry_after, deterministic_event_id,
-    retry_after_delay, sync_window,
+    retry_after_delay, sync_window_on,
 };
 use crate::error::{CommandError, CommandResult, codes};
 use crate::http;
@@ -321,7 +321,7 @@ async fn sync_with_base(
                 Err(e) if e.code == codes::CONFLICT => {
                     // Google's 410 Gone: the token is too old. Start over with a
                     // bounded window, same as a first sync.
-                    let window = sync_window();
+                    let window = sync_window_on(svc.today());
                     let pages = list_events(
                         base,
                         &encoded,
@@ -335,7 +335,7 @@ async fn sync_with_base(
             }
         }
         None => {
-            let window = sync_window();
+            let window = sync_window_on(svc.today());
             let pages = list_events(
                 base,
                 &encoded,
@@ -349,7 +349,7 @@ async fn sync_with_base(
 
     let mut upsert = Vec::new();
     let mut remove_ids = Vec::new();
-    let default_tz = jatayu_core::model::system_tz();
+    let default_tz = svc.zone_name();
     for item in events {
         let id = deterministic_event_id(calendar.id, &item.id);
         if item.status == "cancelled" {

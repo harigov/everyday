@@ -84,6 +84,8 @@ mod microphone;
 pub mod meeting;
 #[cfg(desktop)]
 mod micwatch;
+#[cfg(desktop)]
+mod mirror;
 #[cfg(mobile)]
 mod mobile;
 mod navigation;
@@ -202,6 +204,8 @@ fn desktop_setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         .on_new_window(navigation::new_window(app.handle().clone()))
         .build()?;
 
+    // Whatever a crash left of another computer's files, made to open here.
+    remote::copies::wipe_all();
     let handle = app.handle().clone();
     // The service exists before Tauri does -- `AppState` builds it --
     // but it cannot emit anywhere until there is an app to emit
@@ -435,8 +439,11 @@ fn desktop_window_event(window: &tauri::Window, event: &WindowEvent) {
             let window = window.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(CLOSE_GRACE);
+                // Only a vault in this process: the one on another computer
+                // keeps its own lock policy -- see `ready_to_close`.
                 if let Some(state) = window.try_state::<AppState>()
-                    && let Some(vault) = state.service().get()
+                    && let Some(service) = state.local_service()
+                    && let Some(vault) = service.get()
                 {
                     vault.lock();
                 }
@@ -449,7 +456,8 @@ fn desktop_window_event(window: &tauri::Window, event: &WindowEvent) {
         // lingers with a decrypted key in memory, and so the search
         // index -- which holds plaintext -- is dropped.
         if let Some(state) = window.try_state::<AppState>()
-            && let Some(vault) = state.service().get()
+            && let Some(service) = state.local_service()
+            && let Some(vault) = service.get()
         {
             vault.lock();
         }
@@ -575,14 +583,31 @@ pub fn run() {
             // Looking at a vault on another computer.
             commands::list_remotes,
             commands::connect_remote,
+            commands::connect_remote_login,
+            commands::enroll_remote,
+            commands::enable_remote_unlock,
+            commands::disable_remote_unlock,
             commands::reconnect_remote,
             commands::disconnect_remote,
             commands::forget_remote,
+            // When the server restarts: how it reaches this person while their
+            // vault is locked. The server answers these itself.
+            commands::get_wake_contact,
+            commands::set_wake_contact,
+            commands::rotate_wake_topic,
+            commands::test_wake_contact,
+            // Administering a server holding several people's vaults: the
+            // token stays in the keychain, the page asks by name.
+            commands::admin_status,
+            commands::set_admin_token,
+            commands::clear_admin_token,
+            commands::admin_call,
             // Serving this vault to other machines.
             commands::share_status,
             commands::share_start,
             commands::share_stop,
             commands::new_pairing_code,
+            commands::share_invite_desktop,
             commands::cancel_pairing,
             commands::revoke_device,
             commands::set_remote_unlock,
@@ -657,11 +682,20 @@ pub fn run() {
             // raw bytes, so a command of its own like `put_blob`. See
             // `files.rs`.
             files::pick_and_import_files,
+            files::import_paths,
             files::pick_files_folder,
             files::open_file_externally,
             files::reveal_file,
             files::export_files,
             files::upload_chunk,
+            // A plain copy of the connected server's files on this computer,
+            // kept in step. Off until switched on. See `mirror`.
+            mirror::commands::mirror_status,
+            mirror::commands::mirror_save_settings,
+            mirror::commands::mirror_pick_root,
+            mirror::commands::mirror_sync_now,
+            mirror::commands::mirror_confirm_held_back,
+            mirror::commands::mirror_reveal,
             // Where the player plays a file from, on Linux -- see `player.rs`.
             player::media_address,
             // This process's own furniture.
@@ -714,6 +748,11 @@ pub fn run() {
         .build(context())
         .expect("failed to start Jatayu")
         .run(|_app, _event| {
+            // Copies of another computer's files made to open here do not
+            // outlast the app. See `remote::copies`.
+            if matches!(_event, tauri::RunEvent::Exit) {
+                remote::copies::wipe_all();
+            }
             // A click on the Dock icon, or opening the app again, while the
             // window is hidden -- which closing it does now, see the close
             // handler above. macOS hands the running instance a reopen

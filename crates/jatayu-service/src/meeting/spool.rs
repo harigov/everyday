@@ -69,7 +69,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jatayu_core::id::{EventId, RecordingId, TemplateId};
 use jatayu_core::meeting::{
@@ -107,7 +107,9 @@ pub const RECOVERY_STALE: Duration = Duration::from_secs(120);
 /// everything else the scheduler does then.
 const EXPIRE_SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-static LAST_EXPIRE_SWEEP: Mutex<Option<Instant>> = Mutex::new(None);
+// When the expiry last ran is kept per person, in `SchedulerMarks`
+// (`last_expire_sweep`): one shared mark let the first person's sweep starve
+// everybody else's for an hour.
 
 /// What [`begin`] needs: an event to tie the recording to (or none, for a
 /// call the calendar never knew about), and what the person or the watcher
@@ -847,7 +849,7 @@ fn recover_inner(svc: &Arc<Service>, vault: &Vault) -> CommandResult<()> {
 pub fn expire_failed_tick(svc: &Arc<Service>, vault: &Vault) {
     let now = svc.instant();
     {
-        let mut last = LAST_EXPIRE_SWEEP.lock().unwrap();
+        let mut last = svc.state.sched.last_expire_sweep.lock().unwrap();
         if last.is_some_and(|t| now.saturating_duration_since(t) < EXPIRE_SWEEP_INTERVAL) {
             return;
         }

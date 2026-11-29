@@ -245,7 +245,7 @@ async fn save_agent_settings(
     // writes, in the same order, so `emit_touched` raises the identical
     // batch from that: `ids` rather than `id` the moment there is more than
     // one, nothing at all when there is nothing to report.
-    let origin = ctx.caller.origin().map(str::to_string);
+    let origin = ctx.origin();
     let touched = crate::touched::current();
     crate::events::emit_touched(
         svc.events().as_ref(),

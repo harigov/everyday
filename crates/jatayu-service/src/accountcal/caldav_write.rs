@@ -143,7 +143,7 @@ pub(super) async fn load(
     let collection = collection_of(calendar)?;
     let webdav = connect(svc, vault, account).await?;
     let current = fetch(&webdav, collection, href_of(event)).await?;
-    editable_from_ics(&current.data, event, &Me::of(account))
+    editable_from_ics(&current.data, event, &Me::of(account), &svc.zone_name())
 }
 
 /// Change `event` -- one occurrence, or its series -- to match `draft`, on a
@@ -162,7 +162,15 @@ pub(super) async fn update(
     let href = href_of(event);
     let webdav = connect(svc, vault, account).await?;
     let current = fetch(&webdav, collection, href).await?;
-    let ics = apply_edit(&current.data, event, draft, scope, &Me::of(account), svc.now())?;
+    let ics = apply_edit(
+        &current.data,
+        event,
+        draft,
+        scope,
+        &Me::of(account),
+        svc.now(),
+        &svc.zone_name(),
+    )?;
     webdav
         .request(PutResource::new(href).update(ics, CONTENT_TYPE, current.etag))
         .await
@@ -196,7 +204,7 @@ pub(super) async fn delete(
         Err(e) if e.code == codes::NOT_FOUND => return Ok(()),
         Err(e) => return Err(e),
     };
-    match removal_for(&current.data, event, scope, &Me::of(account), svc.now())? {
+    match removal_for(&current.data, event, scope, &Me::of(account), svc.now(), &svc.zone_name())? {
         Removal::Resource => {
             match webdav.request(Delete::new(href).with_etag(current.etag)).await {
                 Ok(_) => Ok(()),
@@ -412,17 +420,14 @@ struct Reading {
     resolver: TzResolver<String>,
     /// The sync's own default zone, recovered: an event with no `TZID` was
     /// stored with that zone as its `tz`, and an unparseable one falls back
-    /// to the machine's zone, exactly as the sync did.
+    /// to the person's own zone (`default_tz`), exactly as the sync did.
     fallback: Tz,
 }
 
 impl Reading {
-    fn of(parsed: &ICalendar, event: &Event) -> Self {
-        let fallback = event
-            .tz
-            .parse::<Tz>()
-            .or_else(|_| jatayu_core::model::system_tz().parse::<Tz>())
-            .unwrap_or(Tz::UTC);
+    fn of(parsed: &ICalendar, event: &Event, default_tz: &str) -> Self {
+        let fallback =
+            event.tz.parse::<Tz>().or_else(|_| default_tz.parse::<Tz>()).unwrap_or(Tz::UTC);
         Self { resolver: parsed.build_owned_tz_resolver(), fallback }
     }
 
@@ -774,12 +779,13 @@ pub(super) fn owned_by(comp: &ICalendarComponent, me: &Me) -> bool {
 }
 
 /// The zone a loaded draft is meant on: its `DTSTART`'s, when that names one
-/// jiff knows, else the zone the sync stored it under, else the machine's.
-fn draft_zone(form: &Form, event: &Event) -> String {
+/// jiff knows, else the zone the sync stored it under, else the person's own
+/// (`default_tz`).
+fn draft_zone(form: &Form, event: &Event, default_tz: &str) -> String {
     if let Form::Zoned { iana: Some(name), .. } = form {
         return name.clone();
     }
-    [event.tz.clone(), jatayu_core::model::system_tz()]
+    [event.tz.clone(), default_tz.to_string()]
         .into_iter()
         .find(|name| jiff::tz::TimeZone::get(name).is_ok())
         .unwrap_or_else(|| "UTC".to_string())
@@ -1484,15 +1490,20 @@ fn new_resource_ics(draft: &EventDraft, uid: &str, me: &Me, now: Timestamp) -> S
 /// An overridden occurrence, or an event that never repeated, has its own
 /// `DTSTART` and end, and those are read fresh rather than trusted from the
 /// vault's possibly older copy.
-fn editable_from_ics(ics: &str, event: &Event, me: &Me) -> CommandResult<EditableEvent> {
+fn editable_from_ics(
+    ics: &str,
+    event: &Event,
+    me: &Me,
+    default_tz: &str,
+) -> CommandResult<EditableEvent> {
     let parsed = read(ics)?;
-    let reading = Reading::of(&parsed, event);
+    let reading = Reading::of(&parsed, event, default_tz);
     let master = master_index(&parsed).map(|index| &parsed.components[index]);
     let overridden = override_for(&parsed, event, &reading);
     let source = overridden.map(|index| &parsed.components[index]).or(master).ok_or_else(gone)?;
     let recurring = master.is_some_and(ICalendarComponent::is_recurrent);
     let start_entry = source.property(&ICalendarProperty::Dtstart).ok_or_else(unreadable)?;
-    let tz = draft_zone(&reading.form(start_entry), event);
+    let tz = draft_zone(&reading.form(start_entry), event, default_tz);
 
     let expanded = recurring && overridden.is_none();
     let (all_day, start, end) = match reading.times(source).ok_or_else(unreadable)? {
@@ -1580,9 +1591,10 @@ fn apply_edit(
     scope: EventScope,
     me: &Me,
     now: Timestamp,
+    default_tz: &str,
 ) -> CommandResult<String> {
     let mut parsed = read(ics)?;
-    let edit = Edit { event, draft, me, reading: Reading::of(&parsed, event) };
+    let edit = Edit { event, draft, me, reading: Reading::of(&parsed, event, default_tz) };
     let master = master_index(&parsed);
     let overridden = override_for(&parsed, event, &edit.reading);
     let recurring = master.is_some_and(|index| parsed.components[index].is_recurrent());
@@ -1631,6 +1643,7 @@ fn removal_for(
     scope: EventScope,
     me: &Me,
     now: Timestamp,
+    default_tz: &str,
 ) -> CommandResult<Removal> {
     if scope == EventScope::Series {
         return Ok(Removal::Resource);
@@ -1638,11 +1651,11 @@ fn removal_for(
     let mut parsed = read(ics)?;
     match master_index(&parsed) {
         Some(master) if parsed.components[master].is_recurrent() => {
-            exclude_occurrence(parsed, event, me, now).map(Removal::Rewrite)
+            exclude_occurrence(parsed, event, me, now, default_tz).map(Removal::Rewrite)
         }
         Some(_) => Ok(Removal::Resource),
         None => {
-            let reading = Reading::of(&parsed, event);
+            let reading = Reading::of(&parsed, event, default_tz);
             let vevents = parsed.components.iter().filter(|comp| is_vevent(comp)).count();
             match override_for(&parsed, event, &reading) {
                 Some(index) if vevents > 1 => {
@@ -1664,8 +1677,9 @@ fn exclude_occurrence(
     event: &Event,
     me: &Me,
     now: Timestamp,
+    default_tz: &str,
 ) -> CommandResult<String> {
-    let reading = Reading::of(&parsed, event);
+    let reading = Reading::of(&parsed, event, default_tz);
     let master = master_index(&parsed).ok_or_else(gone)?;
     let overridden = override_for(&parsed, event, &reading);
     let replaced = overridden
@@ -1760,6 +1774,11 @@ mod tests {
         ATTENDEE;CN=Hari;PARTSTAT=TENTATIVE:mailto:Hari@Example.com\r\n\
         END:VEVENT\r\n\
         END:VCALENDAR\r\n";
+
+    /// The zone the tests stand in for the person's own: the machine's.
+    fn zone() -> String {
+        jatayu_core::model::system_tz()
+    }
 
     fn me() -> Me {
         let mut account = Account::new(Provider::ICloud, "hari@example.com");
@@ -1877,7 +1896,7 @@ mod tests {
         }
 
         // ...and loaded back for editing, it is the draft that was written.
-        let editable = editable_from_ics(&ics, &events[0], &me()).unwrap();
+        let editable = editable_from_ics(&ics, &events[0], &me(), &zone()).unwrap();
         assert!(editable.recurring && editable.own && !editable.custom_recurrence);
         assert_eq!(editable.draft.title, draft.title);
         assert_eq!(editable.draft.description, draft.description);
@@ -1935,7 +1954,7 @@ mod tests {
         let before = occurrences(STANDUP);
         assert_eq!(before.len(), 6);
         let second = on(&before, date(2026, 10, 12));
-        let editable = editable_from_ics(STANDUP, &second, &me()).unwrap();
+        let editable = editable_from_ics(STANDUP, &second, &me(), &zone()).unwrap();
         assert!(editable.recurring && editable.own);
         let mut draft = editable.draft;
         assert_eq!(draft.tz, NY);
@@ -1945,7 +1964,8 @@ mod tests {
         draft.end = at(date(2026, 10, 12), 10, 30, NY);
 
         let edited =
-            apply_edit(STANDUP, &second, &draft, EventScope::Occurrence, &me(), now()).unwrap();
+            apply_edit(STANDUP, &second, &draft, EventScope::Occurrence, &me(), now(), &zone())
+                .unwrap();
         let text = unfolded(&edited);
         assert_eq!(text.matches("BEGIN:VEVENT").count(), 2, "{text}");
         // Counted by its frequency, not as `RRULE:` -- the `VTIMEZONE`
@@ -1976,13 +1996,14 @@ mod tests {
 
         // Moved again, it is the same override that changes: same slot, new
         // time, still two VEVENTs.
-        let mut again = editable_from_ics(&edited, &moved, &me()).unwrap().draft;
+        let mut again = editable_from_ics(&edited, &moved, &me(), &zone()).unwrap().draft;
         assert_eq!(again.title, "Standup (moved)");
         assert_eq!((again.start, again.end), (draft.start, draft.end));
         again.start = at(date(2026, 10, 12), 11, 0, NY);
         again.end = at(date(2026, 10, 12), 11, 30, NY);
         let twice =
-            apply_edit(&edited, &moved, &again, EventScope::Occurrence, &me(), now()).unwrap();
+            apply_edit(&edited, &moved, &again, EventScope::Occurrence, &me(), now(), &zone())
+                .unwrap();
         let text = unfolded(&twice);
         assert_eq!(text.matches("BEGIN:VEVENT").count(), 2, "{text}");
         assert!(text.contains("RECURRENCE-ID;TZID=America/New_York:20261012T090000"), "{text}");
@@ -1996,7 +2017,7 @@ mod tests {
     fn a_series_edit_moves_the_masters_start_by_as_much_as_the_occurrence_moved() {
         let before = occurrences(STANDUP);
         let third = on(&before, date(2026, 10, 19));
-        let mut draft = editable_from_ics(STANDUP, &third, &me()).unwrap().draft;
+        let mut draft = editable_from_ics(STANDUP, &third, &me(), &zone()).unwrap().draft;
         assert_eq!(
             draft.recurrence,
             Some(Recurrence { count: Some(6), ..Recurrence::every(Frequency::Weekly) })
@@ -2004,7 +2025,8 @@ mod tests {
         draft.start = at(date(2026, 10, 19), 9, 30, NY);
         draft.end = at(date(2026, 10, 19), 10, 0, NY);
 
-        let edited = apply_edit(STANDUP, &third, &draft, EventScope::Series, &me(), now()).unwrap();
+        let edited =
+            apply_edit(STANDUP, &third, &draft, EventScope::Series, &me(), now(), &zone()).unwrap();
         let text = unfolded(&edited);
         assert!(text.contains("DTSTART;TZID=America/New_York:20261005T093000"), "{text}");
         assert!(text.contains("DTEND;TZID=America/New_York:20261005T100000"), "{text}");
@@ -2030,7 +2052,7 @@ mod tests {
         let before = occurrences(STANDUP);
         let second = on(&before, date(2026, 10, 12));
         let Removal::Rewrite(edited) =
-            removal_for(STANDUP, &second, EventScope::Occurrence, &me(), now()).unwrap()
+            removal_for(STANDUP, &second, EventScope::Occurrence, &me(), now(), &zone()).unwrap()
         else {
             panic!("one occurrence of a series is an EXDATE, not a DELETE");
         };
@@ -2041,7 +2063,7 @@ mod tests {
         assert!(!after.iter().any(|event| event.local_date == date(2026, 10, 12)));
 
         assert!(matches!(
-            removal_for(STANDUP, &second, EventScope::Series, &me(), now()).unwrap(),
+            removal_for(STANDUP, &second, EventScope::Series, &me(), now(), &zone()).unwrap(),
             Removal::Resource
         ));
 
@@ -2051,7 +2073,7 @@ mod tests {
         assert!(unfolded(&single).contains("DTSTART:20261008T160000Z"), "{single}");
         let lunch = occurrences(&single).remove(0);
         assert!(matches!(
-            removal_for(&single, &lunch, EventScope::Occurrence, &me(), now()).unwrap(),
+            removal_for(&single, &lunch, EventScope::Occurrence, &me(), now(), &zone()).unwrap(),
             Removal::Resource
         ));
     }
@@ -2060,7 +2082,7 @@ mod tests {
     fn a_rule_recurrence_cannot_hold_loads_as_custom_and_survives_a_series_edit() {
         let first = occurrences(LAST_WEEKDAY).remove(0);
         assert_eq!(first.local_date, date(2026, 10, 30));
-        let editable = editable_from_ics(LAST_WEEKDAY, &first, &me()).unwrap();
+        let editable = editable_from_ics(LAST_WEEKDAY, &first, &me(), &zone()).unwrap();
         assert!(editable.recurring);
         assert!(editable.custom_recurrence);
         assert_eq!(editable.draft.recurrence, None);
@@ -2069,7 +2091,8 @@ mod tests {
         let mut draft = editable.draft;
         draft.title = "Month-end close".into();
         let edited =
-            apply_edit(LAST_WEEKDAY, &first, &draft, EventScope::Series, &me(), now()).unwrap();
+            apply_edit(LAST_WEEKDAY, &first, &draft, EventScope::Series, &me(), now(), &zone())
+                .unwrap();
         let text = unfolded(&edited);
         assert!(text.contains("BYSETPOS=-1"), "the rule this editor cannot hold is kept: {text}");
         let after = occurrences(&edited);
@@ -2080,7 +2103,7 @@ mod tests {
     #[test]
     fn an_invitation_from_somebody_else_is_theirs_to_change() {
         let event = occurrences(INVITATION).remove(0);
-        let editable = editable_from_ics(INVITATION, &event, &me()).unwrap();
+        let editable = editable_from_ics(INVITATION, &event, &me(), &zone()).unwrap();
         assert!(!editable.own);
         assert!(!editable.recurring);
         assert_eq!(editable.organizer, "Boss");
@@ -2099,7 +2122,8 @@ mod tests {
         let mut draft = editable.draft;
         draft.description = "Bring a laptop".into();
         let edited =
-            apply_edit(INVITATION, &event, &draft, EventScope::Occurrence, &me(), now()).unwrap();
+            apply_edit(INVITATION, &event, &draft, EventScope::Occurrence, &me(), now(), &zone())
+                .unwrap();
         let text = unfolded(&edited);
         assert!(text.contains("SEQUENCE:2"), "{text}");
         let organiser = "ATTENDEE;CN=Boss;PARTSTAT=ACCEPTED:mailto:boss@example.com";

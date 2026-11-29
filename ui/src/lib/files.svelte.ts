@@ -16,8 +16,8 @@
 //   2. Deleting for good, emptying the trash, forgetting missing files and
 //      deleting an album ask first, through `question`, which `App.svelte`
 //      draws. Trashing does not ask: the trash is the undo.
-//   3. Adding files never goes through the webview as one buffer: a window
-//      on the vault's machine imports by path (`api.importFiles`,
+//   3. Adding files never goes through the webview as one buffer: the
+//      desktop shell imports by path, on any vault (`api.importPaths`,
 //      `api.pickAndImportFiles`); anything else uploads in chunks of
 //      `UPLOAD_CHUNK` bytes (`uploadFiles`).
 //   4. The assistant is told the view, the folder and the selection's ids,
@@ -36,7 +36,8 @@
 //
 // Members added after the skeleton are marked as such in their own comments.
 
-import { api, fileUrl, fileVersion, hasShell } from './api'
+import { api, fileUrl, fileVersion, hasShell, mobileShell } from './api'
+import { inShell } from './platform'
 import { humanBytes, plural } from './format'
 import { seen, type Showing } from './onscreen'
 import { notify } from './notify.svelte'
@@ -425,10 +426,26 @@ class FilesState {
     return this.status?.state.state === 'available'
   }
 
-  /** This window is on the vault's machine: it may import by path and open
-   *  files in other programs. */
+  /** This window is on the vault's machine: it may choose the server-side
+   *  folder with the system picker, which would otherwise offer the wrong
+   *  machine's folders. Everything else about this computer's files is
+   *  `canPickNatively`. */
   get local(): boolean {
     return this.status?.local === true
+  }
+
+  /** The desktop shell can reach this computer's own files: pick and drop to
+   *  import, open in another program, show in the folder. The shell reads
+   *  them itself and, on a vault held by a server, uploads them -- so unlike
+   *  `local`, it holds on a remote vault too. A browser has neither. */
+  get canPickNatively(): boolean {
+    return (inShell && !mobileShell) || this.local
+  }
+
+  /** Every file here is sealed and the choice of keeping one plain in a
+   *  folder is refused, so the interface does not offer it. */
+  get sealsEverything(): boolean {
+    return this.status?.sealsEverything === true
   }
 
   get settings(): FilesSettings | null {
@@ -743,7 +760,7 @@ class FilesState {
       dir: this.view === 'browse' ? this.dir : undefined,
       encrypted: this.view === 'encrypted' ? true : undefined,
     }
-    if (this.local) void this.pickAndImport(opts)
+    if (this.canPickNatively) void this.pickAndImport(opts)
     else this.#pickInBrowser(opts)
   }
 
@@ -1055,9 +1072,10 @@ class FilesState {
 
   // ---- adding ------------------------------------------------------------------
 
-  /** Pick files with the system picker and import them (local only). */
+  /** Pick files with the system picker and import them (the desktop shell,
+   *  on any vault). */
   async pickAndImport(opts: AddOptions = {}): Promise<FileEntry[]> {
-    if (!this.supported || !this.local) return []
+    if (!this.supported || !this.canPickNatively) return []
     try {
       const added = await this.#track(api.pickAndImportFiles(this.#addOptions(opts)))
       if (added.length > 0) await this.#afterAdding()
@@ -1068,21 +1086,22 @@ class FilesState {
     }
   }
 
-  /** Import files by path: a drop on the desktop window (local only). */
+  /** Import files by path: a drop on the desktop window. The shell reads the
+   *  files on this computer and puts them in the vault wherever it is. */
   async importPaths(paths: string[], opts: AddOptions = {}): Promise<FileEntry[]> {
     if (!this.supported || paths.length === 0) return []
-    if (!this.local) {
-      // Paths name files on this computer, and the vault is on another.
+    if (!this.canPickNatively) {
+      // Paths name files on this computer, and a browser cannot read them.
       await handle(
         new VaultError(
           'unsupported',
-          'Files can only be dropped in on the computer that holds the vault. Use Add files in the Files app instead.',
+          'Files can only be dropped in on the desktop app. Use Add files in the Files app instead.',
         ),
       )
       return []
     }
     try {
-      const added = await this.#track(api.importFiles(paths, this.#addOptions(opts)))
+      const added = await this.#track(api.importPaths(paths, this.#addOptions(opts)))
       if (added.length > 0) await this.#afterAdding()
       return added
     } catch (e) {
@@ -1371,7 +1390,7 @@ class FilesState {
   }
 
   async openExternally(id: FileId): Promise<void> {
-    if (!this.local) return
+    if (!this.canPickNatively) return
     try {
       await api.openFileExternally(id)
     } catch (e) {
@@ -1380,7 +1399,7 @@ class FilesState {
   }
 
   async reveal(id: FileId): Promise<void> {
-    if (!this.local) return
+    if (!this.canPickNatively) return
     try {
       await api.revealFile(id)
     } catch (e) {

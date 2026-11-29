@@ -30,6 +30,21 @@ pub struct ChangePassword {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ResetWithRecovery {
+    pub code: String,
+    pub next: String,
+}
+
+/// A recovery code, as shown to the person once. Never logged and never
+/// stored by the service: this answer is the only place it leaves the vault.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryIssued {
+    pub code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AutoLock {
     pub seconds: u64,
 }
@@ -130,6 +145,63 @@ async fn change_password(svc: Arc<Service>, _ctx: Ctx, args: ChangePassword) -> 
     .await
 }
 
+/// Recovery codes are the person's own: the assistant, running by itself,
+/// has no business minting or spending one.
+fn refuse_assistant(ctx: &Ctx) -> CommandResult<()> {
+    if matches!(ctx.caller, crate::ctx::Caller::Assistant(_)) {
+        return Err(CommandError::new(
+            crate::error::codes::FORBIDDEN,
+            "the recovery code can only be changed by you",
+        ));
+    }
+    Ok(())
+}
+
+/// Mint a new recovery code, proving the password, and replace any old one.
+async fn set_recovery_code(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: Unlock,
+) -> CommandResult<RecoveryIssued> {
+    refuse_assistant(&ctx)?;
+    let vault = svc.require()?;
+    blocking(move || {
+        let code = vault.set_recovery(&args.password).map_err(CommandError::from)?;
+        Ok(RecoveryIssued { code: code.display() })
+    })
+    .await
+}
+
+/// Take the recovery code away, proving the password.
+async fn clear_recovery_code(svc: Arc<Service>, ctx: Ctx, args: Unlock) -> CommandResult<()> {
+    refuse_assistant(&ctx)?;
+    let vault = svc.require()?;
+    blocking(move || vault.clear_recovery(&args.password).map_err(CommandError::from)).await
+}
+
+/// The forgotten-password path: the code opens the key, `next` becomes the
+/// password, and a fresh code replaces the one just spent.
+///
+/// Works while the vault is locked -- that is the whole point of it -- and so
+/// the server runs it behind the same rate limit as `unlock`. Answers the new
+/// code; the vault is left locked, as a password change leaves it.
+async fn reset_password_with_recovery(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: ResetWithRecovery,
+) -> CommandResult<RecoveryIssued> {
+    refuse_assistant(&ctx)?;
+    jatayu_vault::validate_password(&args.next)?;
+    let vault = svc.require()?;
+    blocking(move || {
+        let code = vault
+            .reset_password_with_recovery(&args.code, &args.next)
+            .map_err(CommandError::from)?;
+        Ok(RecoveryIssued { code: code.display() })
+    })
+    .await
+}
+
 async fn set_auto_lock(svc: Arc<Service>, _ctx: Ctx, args: AutoLock) -> CommandResult<()> {
     svc.on_vault(move |vault| vault.set_auto_lock(args.seconds)).await
 }
@@ -152,11 +224,17 @@ async fn touch(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<()>
     }
     // A window's activity ping is the surest sign the owner is at the
     // application, which the assistant folds into the day's first and last sign
-    // of them. A paired device's is the phone. Anything else (the command
-    // line, a socket) says nothing about where they are.
-    match ctx.caller {
+    // of them, and so is a paired desktop's (the person is at that copy of the
+    // application, and its desk is the one background work should prefer
+    // now). A paired device's is the phone. Anything else (the command line,
+    // a socket) says nothing about where they are.
+    match &ctx.caller {
         crate::ctx::Caller::Local | crate::ctx::Caller::Window(_) => {
             svc.saw_owner(jatayu_core::agent::proactive::Place::App);
+        }
+        crate::ctx::Caller::Desktop(id) => {
+            svc.saw_owner(jatayu_core::agent::proactive::Place::App);
+            svc.note_desk_used(id);
         }
         crate::ctx::Caller::Device(_) => {
             svc.saw_owner(jatayu_core::agent::proactive::Place::Remote)
@@ -239,6 +317,27 @@ pub static COMMANDS: &[crate::command::Command] = &[
         run: change_password,
     },
     command! {
+        name: "set_recovery_code", scope: Journals, effect: Write,
+        change: Settings / Updated,
+        args: Unlock, returns: "RecoveryIssued",
+        signature: &[("password", "string", true)],
+        run: set_recovery_code,
+    },
+    command! {
+        name: "clear_recovery_code", scope: Journals, effect: Write,
+        change: Settings / Updated,
+        args: Unlock, returns: "void",
+        signature: &[("password", "string", true)],
+        run: clear_recovery_code,
+    },
+    command! {
+        name: "reset_password_with_recovery", scope: Journals, effect: Write,
+        change: Settings / Updated,
+        args: ResetWithRecovery, returns: "RecoveryIssued",
+        signature: &[("code", "string", true), ("next", "string", true)],
+        run: reset_password_with_recovery,
+    },
+    command! {
         name: "set_auto_lock", scope: Journals, effect: Write,
         change: Settings / Updated,
         args: AutoLock, returns: "void",
@@ -290,3 +389,63 @@ pub static COMMANDS: &[crate::command::Command] = &[
         run: flush,
     },
 ];
+
+// ---- device unlock: the server's half -----------------------------------
+//
+// Not commands: they need the server's device registry, which holds the
+// wrap beside the device's row, so `jatayu-server` intercepts the three
+// calls (`enable_device_unlock`, `unlock_device`, `disable_device_unlock`)
+// and calls these. See `jatayu_core::vault::device_key`.
+
+/// Wrap this person's data key for `device_id`'s key, proving `password`.
+///
+/// The password is checked by the vault itself (it unwraps the key to wrap
+/// it again), so a device cannot enrol on the strength of a session alone.
+/// Nothing here is logged: not the password, not the device's key, not the
+/// wrap.
+pub async fn wrap_device_key(
+    svc: &Arc<Service>,
+    password: String,
+    device_key_hex: String,
+    user: String,
+    device_id: String,
+) -> CommandResult<jatayu_core::DeviceWrap> {
+    let vault = svc.require()?;
+    blocking(move || {
+        vault
+            .wrap_for_device(&password, &device_key_hex, &user, &device_id)
+            .map_err(CommandError::from)
+    })
+    .await
+}
+
+/// Unlock with a device's key and the wrap the server kept for it, then
+/// start everything an unlock starts -- as `unlock` does, without the
+/// keychain.
+///
+/// No keychain on purpose: a multi-user server has none to ask, and a
+/// personal one never calls this. A key the vault rejects is the device's
+/// own copy being stale, which is not the same thing as a wrong password and
+/// is told apart so the app can forget the key and ask once.
+pub async fn unlock_with_device_wrap(
+    svc: &Arc<Service>,
+    wrap: jatayu_core::DeviceWrap,
+    device_key_hex: String,
+    user: String,
+    device_id: String,
+) -> CommandResult<VaultStatus> {
+    let vault = svc.require()?;
+    let v = vault.clone();
+    blocking(move || {
+        v.unlock_with_device_wrap(&wrap, &device_key_hex, &user, &device_id).map_err(|e| match e {
+            jatayu_core::Error::Decrypt | jatayu_core::Error::BadPassword => CommandError::new(
+                crate::error::codes::BAD_DEVICE_KEY,
+                "this device's key no longer opens the vault; sign in with your password",
+            ),
+            other => CommandError::from(other),
+        })
+    })
+    .await?;
+    svc.unlocked();
+    Ok(vault.status())
+}

@@ -954,6 +954,56 @@ impl ModelSettings {
         }
     }
 
+    /// Whether Large has not been set, so it runs on Medium.
+    pub fn large_unset(&self) -> bool {
+        self.large.is_none()
+    }
+
+    /// Whether Medium is still what a fresh install has: nobody changed it.
+    /// Medium is never `None`, so "not set" is "equal to the default".
+    pub fn medium_unset(&self) -> bool {
+        self.medium == LLMConfig::medium()
+    }
+
+    /// Whether Small has not been set.
+    pub fn small_unset(&self) -> bool {
+        self.small.is_none()
+    }
+
+    /// Whether the decision model has not been set.
+    pub fn decision_unset(&self) -> bool {
+        self.decision.is_none()
+    }
+
+    /// Whether the speech model has not been set.
+    pub fn speech_unset(&self) -> bool {
+        self.speech.is_none()
+    }
+
+    /// Whether the voice has not been set.
+    pub fn voice_unset(&self) -> bool {
+        self.voice.is_none()
+    }
+
+    /// Whether the picture model has not been set.
+    pub fn image_unset(&self) -> bool {
+        self.image.is_none()
+    }
+
+    /// Whether `slot` is one its person has not set -- the ones a server
+    /// holding several people's vaults answers for ([`SharedModels`]).
+    pub fn is_unset(&self, slot: ModelSlot) -> bool {
+        match slot {
+            ModelSlot::Large => self.large_unset(),
+            ModelSlot::Medium => self.medium_unset(),
+            ModelSlot::Small => self.small_unset(),
+            ModelSlot::Decision => self.decision_unset(),
+            ModelSlot::Speech => self.speech_unset(),
+            ModelSlot::Voice => self.voice_unset(),
+            ModelSlot::Image => self.image_unset(),
+        }
+    }
+
     /// The tier as configured, with no fallback.
     pub fn get(&self, tier: ModelTier) -> Option<&LLMConfig> {
         match tier {
@@ -1067,6 +1117,13 @@ pub struct ModelAccess {
     /// read from, so the mail gate compares against the same snapshot the
     /// request is about to be made under.
     pub acknowledgement: String,
+    /// Counts what this model is used for against a person's share of the
+    /// server's. `Some` only where the shared door on a multi-user server
+    /// handed this out for a model that costs money; a person's own model
+    /// and every personal installation have `None`, and nothing is counted
+    /// or refused.
+    #[doc(hidden)]
+    pub meter: Option<crate::usage::Meter>,
 }
 
 impl std::fmt::Debug for ModelAccess {
@@ -1076,6 +1133,7 @@ impl std::fmt::Debug for ModelAccess {
             .field("config", &self.config)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
             .field("acknowledgement", &self.acknowledgement)
+            .field("metered", &self.meter.is_some())
             .finish()
     }
 }
@@ -1089,6 +1147,9 @@ pub struct DecisionAccess {
     pub key: Option<String>,
     /// As [`ModelAccess::acknowledgement`].
     pub acknowledgement: String,
+    /// As [`ModelAccess::meter`].
+    #[doc(hidden)]
+    pub meter: Option<crate::usage::Meter>,
 }
 
 impl std::fmt::Debug for DecisionAccess {
@@ -1097,6 +1158,7 @@ impl std::fmt::Debug for DecisionAccess {
             .field("config", &self.config)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
             .field("acknowledgement", &self.acknowledgement)
+            .field("metered", &self.meter.is_some())
             .finish()
     }
 }
@@ -1108,9 +1170,99 @@ pub fn model_settings_aad() -> Vec<u8> {
     b"everyday.model-settings.v1".to_vec()
 }
 
+/// The server's own models, for the slots a person on a server holding
+/// several people's vaults has left to it.
+///
+/// On such a server the administrator configures models once, in the
+/// server's own vault, with the server's keys; each person's vault is handed
+/// this ([`crate::Vault::set_shared_models`]) and its five doors -- model,
+/// decision, speech, voice, image -- answer from it for any slot the person
+/// has not set themselves. The keys stay in the server's vault: a person's
+/// vault never holds them, and [`ModelAccess`] is never serialised. A
+/// personal installation never has one, and every door reads only the
+/// vault's own settings, exactly as before.
+pub trait SharedModels: Send + Sync {
+    fn model_access(&self, tier: ModelTier) -> crate::error::Result<ModelAccess>;
+    fn decision_access(&self) -> crate::error::Result<DecisionAccess>;
+    fn speech_access(&self) -> crate::error::Result<crate::speech::SpeechAccess>;
+    fn voice_access(&self) -> crate::error::Result<crate::speech::VoiceAccess>;
+    fn image_access(&self) -> crate::error::Result<crate::imagegen::ImageAccess>;
+    /// The server's settings, keyless, for drawing which slots are the
+    /// server's.
+    fn model_settings(&self) -> crate::error::Result<ModelSettings>;
+    /// What this person has used of the server's models this month, against
+    /// their limits. `None` where nothing is counted -- the default, so an
+    /// implementation that does not meter needs say nothing. Always for the
+    /// asking person only: the door that answers holds their id.
+    fn usage(&self) -> crate::error::Result<Option<crate::usage::UsageSummary>> {
+        Ok(None)
+    }
+}
+
+/// What an acknowledgement of the server's models starts with. Mail's
+/// acknowledgement is the endpoint list somebody agreed to; one served by the
+/// server is this prefix and the server's list, so it matches only while the
+/// administrator has not changed the server's models -- consent lapses with
+/// them, and never matches a person's own list by accident.
+pub const SERVER_ACK_PREFIX: &str = "server:";
+
+/// `ack` as the server's: [`SERVER_ACK_PREFIX`] before it.
+pub fn server_acknowledgement(ack: &str) -> String {
+    format!("{SERVER_ACK_PREFIX}{ack}")
+}
+
+/// Which of a person's model slots the server answers for, and what the
+/// server's models are, keyless: what the interface needs to say "the
+/// server's" beside a card. Not a way to a key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelSources {
+    /// Whether this vault has a server's models at all.
+    pub shared: bool,
+    /// The slots the person has not set, which the server answers for.
+    /// Empty when `shared` is false.
+    pub slots: Vec<ModelSlot>,
+    /// The server's settings, for drawing what those slots are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<ModelSettings>,
+    /// The acknowledgement mail consent to the server's models is stored
+    /// under: [`server_acknowledgement`] of the server's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledgement: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unset_slots_are_the_ones_nobody_chose() {
+        let mut settings = ModelSettings::default();
+        for slot in [
+            ModelSlot::Large,
+            ModelSlot::Medium,
+            ModelSlot::Small,
+            ModelSlot::Decision,
+            ModelSlot::Speech,
+            ModelSlot::Voice,
+            ModelSlot::Image,
+        ] {
+            assert!(settings.is_unset(slot), "{slot:?}");
+        }
+        settings.small = Some(LLMConfig::small());
+        settings.medium.model.model = "something-else".into();
+        assert!(!settings.small_unset());
+        assert!(!settings.medium_unset());
+        assert!(settings.large_unset());
+        assert!(!settings.is_unset(ModelSlot::Small));
+    }
+
+    #[test]
+    fn a_servers_acknowledgement_is_prefixed_and_never_equal_to_a_persons_own() {
+        let own = ModelSettings::default().acknowledgement_name();
+        assert_ne!(server_acknowledgement(&own), own);
+        assert!(server_acknowledgement(&own).starts_with(SERVER_ACK_PREFIX));
+    }
 
     #[test]
     fn a_loopback_address_is_this_machine_however_it_is_written() {
@@ -1676,12 +1828,15 @@ mod tests {
             config: LLMConfig::medium(),
             key: Some("sk-secret".into()),
             acknowledgement: String::new(),
+            meter: None,
         };
         assert!(!format!("{access:?}").contains("sk-secret"));
+        assert!(format!("{access:?}").contains("metered: false"));
         let access = DecisionAccess {
             config: DecisionConfig::fresh(),
             key: Some("ts-secret".into()),
             acknowledgement: String::new(),
+            meter: None,
         };
         assert!(!format!("{access:?}").contains("ts-secret"));
     }

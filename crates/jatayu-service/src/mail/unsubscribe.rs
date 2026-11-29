@@ -722,6 +722,16 @@ fn not_sent(e: &reqwest::Error) -> String {
     }
 }
 
+/// Forget every header read back out of message bytes -- called when a vault
+/// locks or closes, so none of it outlives the key that decrypted it.
+///
+/// The cache stays process-wide on purpose: it is keyed by a random message
+/// id, so one person's entry can never answer another's lookup. Clearing it
+/// when any one person locks costs the others only a read-back again.
+pub fn forget_read_back() {
+    READ_BACK.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

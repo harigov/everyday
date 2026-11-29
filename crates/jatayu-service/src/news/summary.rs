@@ -433,7 +433,7 @@ fn keep(
     summary: &str,
     now: jiff::Timestamp,
 ) -> CommandResult<FileEntry> {
-    let tz = jatayu_core::model::system_tz();
+    let tz = vault.zone_name();
     let published = jatayu_core::model::local_date_in(subject.story.published_at, &tz);
     let written = jatayu_core::model::local_date_in(now, &tz);
     let markdown = render(subject, summary, published, written);

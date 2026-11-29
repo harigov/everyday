@@ -24,7 +24,7 @@ use jatayu_core::connection::{
 };
 use rig_agent::core::tool::{PortableDynamicTool, ToolExecutionError, ToolOutput};
 
-use super::{allowed, clip_to};
+use super::{Hub, allowed, clip_to};
 use serde_json::{Value, json};
 
 /// Search the connected servers' tools.
@@ -74,10 +74,13 @@ pub fn offered(vault: &Vault, unattended: bool) -> Vec<(String, Option<String>)>
 }
 
 /// The two tools, for a turn that may use connections.
-pub fn tools(vault: Arc<Vault>, unattended: bool) -> Vec<PortableDynamicTool> {
+///
+/// `hub` is the person's own: the live clients these tools call through.
+pub fn tools(vault: Arc<Vault>, hub: Arc<Hub>, unattended: bool) -> Vec<PortableDynamicTool> {
     vec![
         tool(
             vault.clone(),
+            hub.clone(),
             unattended,
             FIND,
             "Search the tools of the services the person has connected (named in the notes on \
@@ -111,6 +114,7 @@ pub fn tools(vault: Arc<Vault>, unattended: bool) -> Vec<PortableDynamicTool> {
         ),
         tool(
             vault,
+            hub,
             unattended,
             USE,
             "Call a tool of a connected service, as found by find_connection_tools. It acts in \
@@ -144,6 +148,7 @@ pub fn tools(vault: Arc<Vault>, unattended: bool) -> Vec<PortableDynamicTool> {
 /// one -- that comes back as a result with `ok: false`.
 fn tool(
     vault: Arc<Vault>,
+    hub: Arc<Hub>,
     unattended: bool,
     name: &'static str,
     description: &str,
@@ -151,10 +156,11 @@ fn tool(
 ) -> PortableDynamicTool {
     PortableDynamicTool::new(name, description, parameters, move |arguments: Value| {
         let vault = vault.clone();
+        let hub = hub.clone();
         Box::pin(async move {
             let ran = match name {
-                FIND => find(&vault, unattended, &arguments).await,
-                _ => call(&vault, unattended, &arguments).await,
+                FIND => find(&hub, &vault, unattended, &arguments).await,
+                _ => call(&hub, &vault, unattended, &arguments).await,
             };
             match ran {
                 Ok(seen) => Ok(ToolOutput::json(seen)),
@@ -199,14 +205,19 @@ fn unknown_connection(named: &str, among: &[&Connection]) -> String {
 
 // ── find_connection_tools ────────────────────────────────────────────────
 
-async fn find(vault: &Arc<Vault>, unattended: bool, arguments: &Value) -> Result<Value, String> {
+async fn find(
+    hub: &Hub,
+    vault: &Arc<Vault>,
+    unattended: bool,
+    arguments: &Value,
+) -> Result<Value, String> {
     let query = arguments.get("query").and_then(Value::as_str).unwrap_or_default().trim();
     let limit = arguments
         .get("limit")
         .and_then(Value::as_u64)
         .map_or(DEFAULT_LIMIT, |n| (n as usize).clamp(1, MAX_LIMIT));
 
-    let usable = super::hub().usable(vault, unattended).await;
+    let usable = hub.usable(vault, unattended).await;
     let known: Vec<&Connection> = usable.connections.iter().map(|(c, _)| c).collect();
 
     // Narrowed to one connection when the model named one. `find` is the
@@ -316,7 +327,12 @@ async fn find(vault: &Arc<Vault>, unattended: bool, arguments: &Value) -> Result
 /// What `Settings → Connections` is called, said once.
 const WHERE: &str = "Settings \u{2192} Connections";
 
-async fn call(vault: &Arc<Vault>, unattended: bool, arguments: &Value) -> Result<Value, String> {
+async fn call(
+    hub: &Hub,
+    vault: &Arc<Vault>,
+    unattended: bool,
+    arguments: &Value,
+) -> Result<Value, String> {
     let named = text(arguments, "connection").ok_or("Say which connection, by its name.")?;
     let tool_name = text(arguments, "tool").ok_or("Say which tool to call.")?;
     // `{}` for a tool that takes nothing, and for a model that left it out;
@@ -351,7 +367,7 @@ async fn call(vault: &Arc<Vault>, unattended: bool, arguments: &Value) -> Result
     // list again once before saying it is not there.
     let mut tried = None;
     if !state.tools.iter().any(|t| t.name == tool_name) {
-        match super::hub().refresh(vault, id).await {
+        match hub.refresh(vault, id).await {
             Ok(fresh) => state = fresh,
             Err(e) => tried = Some(e),
         }
@@ -379,7 +395,7 @@ async fn call(vault: &Arc<Vault>, unattended: bool, arguments: &Value) -> Result
         ));
     }
 
-    let result = super::hub()
+    let result = hub
         .call(vault, id, &remote.name, tool_arguments)
         .await
         .map_err(|e| failed(&connection.name, &e))?;
@@ -425,6 +441,7 @@ const PROBE_ERROR_CHARS: usize = 400;
 ///
 /// [`Probe::Connection`]: jatayu_core::Probe
 pub async fn probe(
+    hub: &Hub,
     vault: &Arc<Vault>,
     connection: &str,
     tool: &str,
@@ -463,7 +480,7 @@ pub async fn probe(
     let mut state = states.of(id);
     let mut tried = None;
     if !state.tools.iter().any(|t| t.name == tool_name) {
-        match super::hub().refresh(vault, id).await {
+        match hub.refresh(vault, id).await {
             Ok(fresh) => state = fresh,
             Err(e) => tried = Some(e),
         }
@@ -503,10 +520,8 @@ pub async fn probe(
     }
 
     let name = connection.name.clone();
-    let result = super::hub()
-        .call(vault, id, &remote.name, tool_arguments)
-        .await
-        .map_err(|e| failed(&name, &e))?;
+    let result =
+        hub.call(vault, id, &remote.name, tool_arguments).await.map_err(|e| failed(&name, &e))?;
     if result.is_error {
         return Err(format!(
             "{name}: {tool_name} reported an error: {}",
@@ -998,14 +1013,18 @@ mod tests {
         let (vault, _dir) = vault();
         let vault = Arc::new(vault);
         linear(&vault, true, false);
-        let e = call(&vault, false, &used("Slack", "x", json!({}))).await.unwrap_err();
+        let e = call(&Hub::new(), &vault, false, &used("Slack", "x", json!({}))).await.unwrap_err();
         assert!(e.contains("Linear"), "{e}");
-        let e = call(&vault, false, &json!({ "connection": "Linear" })).await.unwrap_err();
+        let e =
+            call(&Hub::new(), &vault, false, &json!({ "connection": "Linear" })).await.unwrap_err();
         assert!(e.contains("which tool"), "{e}");
-        let e = call(&vault, false, &used("Linear", "x", json!("not an object"))).await;
+        let e =
+            call(&Hub::new(), &vault, false, &used("Linear", "x", json!("not an object"))).await;
         assert!(e.unwrap_err().contains("must be an object"));
         // Not for a routine: refused before anything is connected.
-        let e = call(&vault, true, &used("Linear", "list_issues", json!({}))).await.unwrap_err();
+        let e = call(&Hub::new(), &vault, true, &used("Linear", "list_issues", json!({})))
+            .await
+            .unwrap_err();
         assert!(e.contains("scheduled runs"), "{e}");
     }
 
@@ -1017,7 +1036,7 @@ mod tests {
         let none = json!({});
 
         // A connection the person has not allowed for background work.
-        let e = probe(&vault, "Linear", "list_issues", &none).await.unwrap_err();
+        let e = probe(&Hub::new(), &vault, "Linear", "list_issues", &none).await.unwrap_err();
         assert!(e.contains("background"), "{e}");
 
         let mut open = vault.connection(c.id).unwrap();
@@ -1025,22 +1044,22 @@ mod tests {
         vault.save_connection(open).unwrap();
 
         // A tool that would ask the person first: nobody is there to answer.
-        let e = probe(&vault, "linear", "create_issue", &none).await.unwrap_err();
+        let e = probe(&Hub::new(), &vault, "linear", "create_issue", &none).await.unwrap_err();
         assert!(e.contains("would ask") && e.contains("Allow"), "{e}");
         // One the person switched off.
-        let e = probe(&vault, "Linear", "delete_issue", &none).await.unwrap_err();
+        let e = probe(&Hub::new(), &vault, "Linear", "delete_issue", &none).await.unwrap_err();
         assert!(e.contains("switched off"), "{e}");
         // Arguments that are not an object, and names that are not there.
-        let e = probe(&vault, "Linear", "list_issues", &json!("x")).await.unwrap_err();
+        let e = probe(&Hub::new(), &vault, "Linear", "list_issues", &json!("x")).await.unwrap_err();
         assert!(e.contains("must be an object"), "{e}");
-        let e = probe(&vault, "Slack", "x", &none).await.unwrap_err();
+        let e = probe(&Hub::new(), &vault, "Slack", "x", &none).await.unwrap_err();
         assert!(e.contains("no connection called") && e.contains("Linear"), "{e}");
-        assert!(probe(&vault, " ", "x", &none).await.is_err());
+        assert!(probe(&Hub::new(), &vault, " ", "x", &none).await.is_err());
 
         let mut off = vault.connection(c.id).unwrap();
         off.enabled = false;
         vault.save_connection(off).unwrap();
-        let e = probe(&vault, "Linear", "list_issues", &none).await.unwrap_err();
+        let e = probe(&Hub::new(), &vault, "Linear", "list_issues", &none).await.unwrap_err();
         assert!(e.contains("switched off"), "{e}");
     }
 

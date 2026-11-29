@@ -257,9 +257,26 @@ pub fn describe(command: &Command) -> CommandInfo {
 ///   for ever. This build's interface only sends it when somebody presses
 ///   Refresh, and that press sends a `touch` of its own.
 ///
+/// - `badge_count` and `tray_summary`: the shell's own once-a-minute reads for
+///   the app icon's count and the tray's lines. On main they read the vault
+///   directly and never reached here; now they come through the session so a
+///   vault on another computer answers them too, and must not count as
+///   somebody at the desk.
+/// - `list_file_index`: the desktop mirror's look at the server's files,
+///   repeated on a timer while the mirror is on. A change the mirror sends
+///   back (`replace_file_content`) is the person's own edit, and does touch.
+///
 /// `touch` is deliberately absent: it is the command whose entire job is to
 /// say somebody is here, and the interface sends it on real interaction.
-const IDLE: &[&str] = &["poll_auto_lock", "status", "list_commands", "sync_due_calendars"];
+const IDLE: &[&str] = &[
+    "poll_auto_lock",
+    "status",
+    "list_commands",
+    "sync_due_calendars",
+    "badge_count",
+    "tray_summary",
+    "list_file_index",
+];
 
 impl Command {
     /// Run this command, having checked that the caller may.
@@ -268,7 +285,7 @@ impl Command {
             Some(other) if ctx.holds(other) => {}
             _ => ctx.require(self.scope)?,
         }
-        let origin = ctx.caller.origin().map(str::to_string);
+        let origin = ctx.origin();
         // A person using the vault is what defers the moment its key is
         // dropped. The assistant is not a person: its scheduler reads and
         // writes every minute of every day, and a vault with one routine on
@@ -310,7 +327,7 @@ impl Command {
             // index's business too; the reconciler wakes it for what arrives
             // on disk by itself.
             if kind == crate::events::Kind::File {
-                crate::documents::task::wake();
+                crate::documents::task::wake(&svc);
             }
         }
         Ok(out.value)
@@ -662,6 +679,15 @@ mod tests {
     }
 
     #[test]
+    fn every_command_that_leaves_the_idle_clock_alone_exists() {
+        // A renamed poll would silently start deferring the auto-lock again.
+        let names: std::collections::HashSet<_> = catalog().iter().map(|c| c.name).collect();
+        for name in IDLE {
+            assert!(names.contains(name), "{name} is in IDLE but is not a command");
+        }
+    }
+
+    #[test]
     fn a_read_never_claims_to_change_anything() {
         for command in catalog() {
             if matches!(command.effect, Effect::Read) {
@@ -854,7 +880,7 @@ mod tests {
             "sort_older_mail",
             "stop_sorting_older_mail",
             // Starting or stopping a backup writes session state (the one run
-            // a process may have; see `crate::backup::claim`), not a record.
+            // a person may have; see `crate::backup::BackupSlot::claim`), not a record.
             // The pane follows a run through `backup_settings`' `running`, and
             // the run raises `Settings` itself when it lands, having written
             // its status. See `crate::backup::task`.

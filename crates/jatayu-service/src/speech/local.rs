@@ -41,7 +41,8 @@ use crate::speech::pcm::{duration_ms, to_f32};
 use jatayu_core::meeting::{LocalModel, SAMPLE_RATE};
 use jatayu_core::speech::words::Expected;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How long a merged gap of silence may be before it still counts as one
 /// speech turn. Below `docs/plans/meeting-notes.md`'s own numbers for "Who
@@ -74,7 +75,22 @@ const MAX_THREADS: usize = 4;
 /// and [`MAX_THREADS`]. For anything that loads a sherpa-onnx model of its
 /// own and so cannot take the number the shared ones here were given.
 pub(crate) fn worker_threads() -> i32 {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, MAX_THREADS) as i32
+    let cap = match THREADS_CAP.load(Ordering::Relaxed) {
+        0 => MAX_THREADS,
+        n => n as usize,
+    };
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, cap.max(1)) as i32
+}
+
+/// A lower cap than [`MAX_THREADS`], or `0` for none: what a server that runs
+/// several engine workers over the same cores tells each of them.
+static THREADS_CAP: AtomicU32 = AtomicU32::new(0);
+
+/// Cap the threads this process gives a native speech model at `threads`
+/// (`0` leaves the default). Only the engine worker calls it.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn set_worker_threads(threads: u32) {
+    THREADS_CAP.store(threads, Ordering::Relaxed);
 }
 
 /// Silero's configuration, with the numbers every use of it agrees on --
@@ -137,17 +153,17 @@ fn l2_normalise(mut v: Vec<f32>) -> Vec<f32> {
 /// one, because that object is a *streaming* buffer -- interleaving two
 /// unrelated chunks through the same detector would corrupt both. The model
 /// file is small and loading it is not the expensive part of a VAD pass.
-pub struct SpeechKit {
+struct LocalKit {
     vad_model_path: String,
     embedding: Mutex<sherpa_onnx::SpeakerEmbeddingExtractor>,
     diariser: Mutex<sherpa_onnx::OfflineSpeakerDiarization>,
     threads: i32,
 }
 
-impl SpeechKit {
+impl LocalKit {
     /// Load every speech-kit model from disk. Blocking -- see this module's
     /// doc.
-    pub fn load() -> CommandResult<Self> {
+    fn load() -> CommandResult<Self> {
         let paths = models::speech_kit_paths().ok_or_else(|| {
             CommandError::new(codes::NOT_FOUND, "the speech kit is not installed")
         })?;
@@ -217,7 +233,7 @@ impl SpeechKit {
     /// gaps under [`MERGE_GAP_MS`], with anything shorter than
     /// [`MIN_SPEECH_MS`] dropped, and [`PAD_MS`] added to both ends of what
     /// survives (clamped to the clip). Blocking.
-    pub fn vad(&self, samples: &[i16]) -> Vec<(u64, u64)> {
+    fn vad(&self, samples: &[i16]) -> Vec<(u64, u64)> {
         let total_ms = duration_ms(samples.len());
         if samples.is_empty() {
             return Vec::new();
@@ -257,7 +273,7 @@ impl SpeechKit {
     /// A speaker embedding for `samples`, L2-normalised, or `None` when
     /// there is not enough audio (roughly a second) to compute one
     /// reliably. Blocking.
-    pub fn embed(&self, samples: &[i16]) -> Option<Vec<f32>> {
+    fn embed(&self, samples: &[i16]) -> Option<Vec<f32>> {
         let f32_samples = to_f32(samples);
         let extractor = self.embedding.lock().unwrap();
         let stream = extractor.create_stream()?;
@@ -268,6 +284,129 @@ impl SpeechKit {
         }
         let embedding = extractor.compute(&stream)?;
         Some(l2_normalise(embedding))
+    }
+
+    /// Offline speaker diarisation over the whole of `samples`:
+    /// `(start_ms, end_ms, speaker_index)`, an unknown number of speakers
+    /// decided by threshold clustering. `speaker_index` is stable *within
+    /// this one call* and comparable across the segments it returns; it is
+    /// not comparable across two separate calls, or with anything
+    /// [`Self::embed`] returns -- identity is settled afterwards, in
+    /// `jatayu_core::meeting::identify`, by comparing embeddings, not
+    /// indices. Blocking.
+    fn diarise(&self, samples: &[i16]) -> Vec<(u64, u64, usize)> {
+        let f32_samples = to_f32(samples);
+        let diariser = self.diariser.lock().unwrap();
+        let Some(result) = diariser.process(&f32_samples) else { return Vec::new() };
+        result
+            .sort_by_start_time()
+            .into_iter()
+            .map(|seg| {
+                let start_ms = (f64::from(seg.start) * 1000.0).round() as u64;
+                let end_ms = (f64::from(seg.end) * 1000.0).round() as u64;
+                (start_ms, end_ms, seg.speaker.max(0) as usize)
+            })
+            .collect()
+    }
+}
+
+/// The speech kit: voice activity detection, offline diarisation and speaker
+/// embeddings. See `LocalKit` for what runs them and why a `Mutex` is
+/// around it.
+///
+/// On a server holding several people the kit is in the engine worker
+/// (`crate::infer`): the same calls are made over a socket, a crash in the
+/// native code takes the worker down rather than the server, and [`Self::vad`],
+/// [`Self::embed`] and [`Self::diarise`] -- whose signatures cannot say
+/// "failed" -- are not to be used for anything that matters: the `try_*`
+/// forms are. On a personal installation they are the same call.
+pub struct SpeechKit {
+    engine: KitEngine,
+}
+
+enum KitEngine {
+    Local(LocalKit),
+    /// The engine worker's.
+    Remote(&'static crate::infer::Pool),
+}
+
+impl SpeechKit {
+    /// Load every speech-kit model from disk, into this process. Blocking --
+    /// see this module's doc.
+    pub fn load() -> CommandResult<Self> {
+        Ok(Self { engine: KitEngine::Local(LocalKit::load()?) })
+    }
+
+    /// Speech turns in `samples`, as `(start_ms, end_ms)`, merged across
+    /// gaps under [`MERGE_GAP_MS`], with anything shorter than
+    /// [`MIN_SPEECH_MS`] dropped, and [`PAD_MS`] added to both ends of what
+    /// survives (clamped to the clip). Blocking. A worker that failed reads as
+    /// no speech, with a warning: use [`Self::try_vad`] where that would lose
+    /// something.
+    pub fn vad(&self, samples: &[i16]) -> Vec<(u64, u64)> {
+        match &self.engine {
+            KitEngine::Local(kit) => kit.vad(samples),
+            KitEngine::Remote(_) => self.try_vad(samples).unwrap_or_else(|e| {
+                tracing::warn!(error = %e.message, "the speech kit failed; reading it as no speech");
+                Vec::new()
+            }),
+        }
+    }
+
+    /// [`Self::vad`] that says when the engine failed, so a caller can fail
+    /// the work (and have it retried) instead of taking a crash for silence.
+    pub fn try_vad(&self, samples: &[i16]) -> CommandResult<Vec<(u64, u64)>> {
+        match &self.engine {
+            KitEngine::Local(kit) => Ok(kit.vad(samples)),
+            KitEngine::Remote(pool) => {
+                if samples.is_empty() {
+                    return Ok(Vec::new());
+                }
+                pool.call(
+                    crate::infer::Kind::Onnx,
+                    &crate::infer::Req::KitVad,
+                    &crate::infer::wire::i16s_to_bytes(samples),
+                )?
+                .parse()
+            }
+        }
+    }
+
+    /// A speaker embedding for `samples`, L2-normalised, or `None` when
+    /// there is not enough audio (roughly a second) to compute one
+    /// reliably. Blocking. A worker that failed reads as `None`, with a
+    /// warning; see [`Self::try_embed`].
+    pub fn embed(&self, samples: &[i16]) -> Option<Vec<f32>> {
+        match &self.engine {
+            KitEngine::Local(kit) => kit.embed(samples),
+            KitEngine::Remote(_) => self.try_embed(samples).unwrap_or_else(|e| {
+                tracing::warn!(error = %e.message, "the speech kit failed; reading it as no voice");
+                None
+            }),
+        }
+    }
+
+    /// [`Self::embed`] that says when the engine failed.
+    pub fn try_embed(&self, samples: &[i16]) -> CommandResult<Option<Vec<f32>>> {
+        match &self.engine {
+            KitEngine::Local(kit) => Ok(kit.embed(samples)),
+            KitEngine::Remote(pool) => {
+                if samples.is_empty() {
+                    return Ok(None);
+                }
+                let reply = pool.call(
+                    crate::infer::Kind::Onnx,
+                    &crate::infer::Req::KitEmbed,
+                    &crate::infer::wire::i16s_to_bytes(samples),
+                )?;
+                if reply.header["found"].as_bool() != Some(true) {
+                    return Ok(None);
+                }
+                crate::infer::wire::bytes_to_f32s(&reply.payload).map(Some).ok_or_else(|| {
+                    CommandError::new(codes::INTERNAL, "the engine's embedding was not understood")
+                })
+            }
+        }
     }
 
     /// The stable name [`Self::embed`]'s embeddings are computed with. See
@@ -283,20 +422,34 @@ impl SpeechKit {
     /// not comparable across two separate calls, or with anything
     /// [`Self::embed`] returns -- identity is settled afterwards, in
     /// `jatayu_core::meeting::identify`, by comparing embeddings, not
-    /// indices. Blocking.
+    /// indices. Blocking. A worker that failed reads as no speakers, with a
+    /// warning; see [`Self::try_diarise`].
     pub fn diarise(&self, samples: &[i16]) -> Vec<(u64, u64, usize)> {
-        let f32_samples = to_f32(samples);
-        let diariser = self.diariser.lock().unwrap();
-        let Some(result) = diariser.process(&f32_samples) else { return Vec::new() };
-        result
-            .sort_by_start_time()
-            .into_iter()
-            .map(|seg| {
-                let start_ms = (f64::from(seg.start) * 1000.0).round() as u64;
-                let end_ms = (f64::from(seg.end) * 1000.0).round() as u64;
-                (start_ms, end_ms, seg.speaker.max(0) as usize)
-            })
-            .collect()
+        match &self.engine {
+            KitEngine::Local(kit) => kit.diarise(samples),
+            KitEngine::Remote(_) => self.try_diarise(samples).unwrap_or_else(|e| {
+                tracing::warn!(error = %e.message, "the speech kit failed; reading it as no speakers");
+                Vec::new()
+            }),
+        }
+    }
+
+    /// [`Self::diarise`] that says when the engine failed.
+    pub fn try_diarise(&self, samples: &[i16]) -> CommandResult<Vec<(u64, u64, usize)>> {
+        match &self.engine {
+            KitEngine::Local(kit) => Ok(kit.diarise(samples)),
+            KitEngine::Remote(pool) => {
+                if samples.is_empty() {
+                    return Ok(Vec::new());
+                }
+                pool.call(
+                    crate::infer::Kind::Onnx,
+                    &crate::infer::Req::KitDiarise,
+                    &crate::infer::wire::i16s_to_bytes(samples),
+                )?
+                .parse()
+            }
+        }
     }
 }
 
@@ -368,9 +521,55 @@ fn merge_close(mut segments: Vec<(u64, u64)>, gap_ms: u64) -> Vec<(u64, u64)> {
 
 /// [`SpeechKit`], loaded on first use and shared. See this module's doc on
 /// sharing.
+///
+/// On a server holding several people the kit is in the engine worker, and
+/// this is a handle to it that costs nothing to make; it is refused in the
+/// same sentence when the kit is not downloaded.
 pub fn speech_kit() -> CommandResult<Arc<SpeechKit>> {
-    static KIT: Resident<(), SpeechKit> = Resident::new("speech kit");
+    if let Some(pool) = crate::infer::pool() {
+        if models::speech_kit_paths().is_none() {
+            return Err(CommandError::new(codes::NOT_FOUND, "the speech kit is not installed"));
+        }
+        static REMOTE: OnceLock<Arc<SpeechKit>> = OnceLock::new();
+        return Ok(REMOTE
+            .get_or_init(|| Arc::new(SpeechKit { engine: KitEngine::Remote(pool) }))
+            .clone());
+    }
     KIT.get((), SpeechKit::load)
+}
+
+static KIT: Resident<(), SpeechKit> = Resident::new("speech kit");
+
+/// Whether the speech kit is in memory right now, without loading it.
+pub fn kit_loaded() -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().kit_loaded;
+    }
+    KIT.is_loaded(&())
+}
+
+/// Let go of the speech kit if it is in memory -- before its files are
+/// deleted. Whether it was free to go.
+pub(crate) fn unload_kit() -> bool {
+    KIT.forget(&())
+}
+
+/// Let go of `model` if it is in memory, as [`unload_kit`] does the kit.
+pub(crate) fn unload_recogniser(model: LocalModel) -> bool {
+    RECOGNISERS.forget(&model)
+}
+
+/// Before `what` -- a catalogue id of the speech kit or a recogniser -- is
+/// deleted: have the engine workers let go of it, so that the files are not
+/// held open underneath the deletion. Nothing on a personal installation,
+/// where there are no workers, and never starts one.
+pub(crate) fn release_in_workers(what: &str) {
+    let Some(pool) = crate::infer::pool() else { return };
+    for kind in [crate::infer::Kind::Onnx, crate::infer::Kind::Llama] {
+        if pool.running(kind) {
+            let _ = pool.call(kind, &crate::infer::Req::UnloadAll { what: what.to_string() }, &[]);
+        }
+    }
 }
 
 /// [`speech_kit`] from async code. Loading it again after it was let go of
@@ -416,6 +615,112 @@ enum Engine {
     },
     #[cfg(feature = "decisions")]
     Qwen(crate::speech::qwen::Qwen),
+    /// Held by an engine worker, on a server holding several people.
+    Remote(RemoteRecogniser),
+}
+
+/// A recogniser that lives in an engine worker, held under a handle. The
+/// worker keeps it loaded for as long as this exists (so `speech::ready`
+/// holding one warm still works), and a restart of the worker, which forgets
+/// the handle, is made good by opening another: a recogniser keeps nothing
+/// between calls.
+struct RemoteRecogniser {
+    pool: &'static crate::infer::Pool,
+    kind: crate::infer::Kind,
+    model: LocalModel,
+    opened: Mutex<Opened>,
+}
+
+/// What `rec_open` answers.
+#[derive(serde::Deserialize)]
+struct Opened {
+    handle: u64,
+    #[serde(default)]
+    gpu: Option<String>,
+}
+
+/// What a recogniser run over a clip answers.
+#[derive(serde::Deserialize)]
+struct Heard {
+    text: String,
+    #[serde(default)]
+    token_timestamps_ms: Option<Vec<u64>>,
+}
+
+impl RemoteRecogniser {
+    /// The worker that runs `model`: llama.cpp's for the Qwen recognisers,
+    /// the ONNX one's for the others.
+    fn kind_of(model: LocalModel) -> crate::infer::Kind {
+        if model.on_llama() { crate::infer::Kind::Llama } else { crate::infer::Kind::Onnx }
+    }
+
+    fn open(pool: &'static crate::infer::Pool, model: LocalModel) -> CommandResult<Self> {
+        let kind = Self::kind_of(model);
+        let opened = Self::open_handle(pool, kind, model)?;
+        Ok(Self { pool, kind, model, opened: Mutex::new(opened) })
+    }
+
+    fn open_handle(
+        pool: &'static crate::infer::Pool,
+        kind: crate::infer::Kind,
+        model: LocalModel,
+    ) -> CommandResult<Opened> {
+        pool.call(kind, &crate::infer::Req::RecOpen { model }, &[])?.parse()
+    }
+
+    fn opened(&self) -> std::sync::MutexGuard<'_, Opened> {
+        self.opened.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn transcribe(
+        &self,
+        samples: &[i16],
+        language: Option<&str>,
+        expected: &Expected,
+        mode: crate::infer::wire::RecMode,
+    ) -> CommandResult<Transcription> {
+        let payload = crate::infer::wire::i16s_to_bytes(samples);
+        for attempt in 0..2 {
+            let req = crate::infer::Req::RecTranscribe {
+                handle: self.opened().handle,
+                language: language.map(str::to_string),
+                expected: expected.into(),
+                mode,
+            };
+            match self.pool.call(self.kind, &req, &payload) {
+                Ok(reply) => {
+                    if mode == crate::infer::wire::RecMode::Timed {
+                        return Ok(Transcription {
+                            text: String::new(),
+                            token_timestamps_ms: None,
+                        });
+                    }
+                    let heard: Heard = reply.parse()?;
+                    return Ok(Transcription {
+                        text: heard.text,
+                        token_timestamps_ms: heard.token_timestamps_ms,
+                    });
+                }
+                // The worker was restarted since the handle was made: open
+                // another and go again, once.
+                Err(e) if crate::infer::is_stale(&e) && attempt == 0 => {
+                    let fresh = Self::open_handle(self.pool, self.kind, self.model)?;
+                    *self.opened() = fresh;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(crate::infer::stale())
+    }
+}
+
+impl Drop for RemoteRecogniser {
+    /// Let the worker's copy go -- when there is a worker, and without
+    /// starting one to say so.
+    fn drop(&mut self) {
+        let handle = self.opened().handle;
+        self.pool.notify(self.kind, &crate::infer::Req::Close { handle });
+    }
 }
 
 /// What [`Recogniser::transcribe`] heard.
@@ -533,6 +838,12 @@ impl Recogniser {
         Ok(Self { model, engine: Engine::Sherpa { recognizer, boosts, transducer } })
     }
 
+    /// A recogniser for `model` held by the engine worker `pool` starts.
+    /// Blocking: the first one loads the model there.
+    fn remote(pool: &'static crate::infer::Pool, model: LocalModel) -> CommandResult<Self> {
+        Ok(Self { model, engine: Engine::Remote(RemoteRecogniser::open(pool, model)?) })
+    }
+
     pub fn model(&self) -> LocalModel {
         self.model
     }
@@ -544,6 +855,7 @@ impl Recogniser {
             Engine::Sherpa { .. } => None,
             #[cfg(feature = "decisions")]
             Engine::Qwen(qwen) => qwen.gpu(),
+            Engine::Remote(remote) => remote.opened().gpu.clone(),
         }
     }
 
@@ -556,6 +868,9 @@ impl Recogniser {
             Engine::Sherpa { .. } => self.transcribe(samples, None).map(drop),
             #[cfg(feature = "decisions")]
             Engine::Qwen(qwen) => qwen.transcribe_timed(&to_f32(samples)).map(drop),
+            Engine::Remote(remote) => remote
+                .transcribe(samples, None, &Expected::default(), crate::infer::wire::RecMode::Timed)
+                .map(drop),
         }
     }
 
@@ -614,6 +929,14 @@ impl Recogniser {
         expected: &Expected,
         again_padded: bool,
     ) -> CommandResult<Transcription> {
+        if let Engine::Remote(remote) = &self.engine {
+            let mode = if again_padded {
+                crate::infer::wire::RecMode::Utterance
+            } else {
+                crate::infer::wire::RecMode::Plain
+            };
+            return remote.transcribe(samples, language, expected, mode);
+        }
         let f32_samples = to_f32(samples);
         let (recognizer, boosts, transducer) = match &self.engine {
             Engine::Sherpa { recognizer, boosts, transducer } => (recognizer, *boosts, *transducer),
@@ -622,9 +945,13 @@ impl Recogniser {
                 let text = qwen.transcribe(&f32_samples, language, &expected.prompt)?;
                 return Ok(Transcription { text, token_timestamps_ms: None });
             }
+            Engine::Remote(_) => {
+                return Err(CommandError::new(codes::INTERNAL, "a remote recogniser was run here"));
+            }
         };
         let words = if boosts { hotwords::text(&expected.boosted) } else { String::new() };
         let recognizer = recognizer.lock().unwrap();
+        crate::infer::worker::engine_entered();
         let decode = |audio: &[f32]| {
             let stream = if words.is_empty() {
                 recognizer.create_stream()
@@ -667,19 +994,39 @@ const PAD_SAMPLES: usize = SAMPLE_RATE as usize / 4;
 
 static RECOGNISERS: Resident<LocalModel, Recogniser> = Resident::new("speech recogniser");
 
-/// Whether `model` is in memory right now, without loading it.
+/// Whether `model` is in memory right now, without loading it. On a server
+/// holding several people, as the engine worker last said.
 pub fn recogniser_loaded(model: LocalModel) -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().recogniser_loaded(model);
+    }
     RECOGNISERS.is_loaded(&model)
 }
 
 /// Whether any recogniser is in memory right now, without loading one.
 pub fn any_recogniser_loaded() -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().any_recogniser_loaded();
+    }
     RECOGNISERS.any_loaded()
 }
 
 /// A [`Recogniser`] for `model`, loaded on first use and shared. See this
 /// module's doc on sharing.
+///
+/// On a server holding several people it is held by an engine worker, and
+/// this is a handle to that; the worker loads the model the first time and
+/// keeps it while a handle is held.
 pub fn recogniser(model: LocalModel) -> CommandResult<Arc<Recogniser>> {
+    if let Some(pool) = crate::infer::pool() {
+        if models::recogniser_paths(model).is_none() {
+            return Err(CommandError::new(
+                codes::NOT_FOUND,
+                format!("{} is not installed", model.as_str()),
+            ));
+        }
+        return Ok(Arc::new(Recogniser::remote(pool, model)?));
+    }
     RECOGNISERS.get(model, || Recogniser::load(model))
 }
 

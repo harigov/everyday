@@ -45,6 +45,12 @@ pub fn system_tz() -> String {
 
 /// Today, on the machine's own calendar. Kept beside [`system_tz`] so the two
 /// can never disagree about which day it is.
+///
+/// This is the *machine's* day, which is the person's only on a personal
+/// installation. Where the day of a person is meant -- what a record is filed
+/// under, what "today" shows -- ask `Vault::today` (or `Service::today`),
+/// which on a server holding several people is the zone in that person's
+/// own settings.
 pub fn today_local() -> Date {
     local_date_in(Timestamp::now(), &system_tz())
 }

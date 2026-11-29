@@ -12,6 +12,14 @@ mod status_tests {
     /// see `auth.rs` and `client.rs` -- mapped somewhere other than the
     /// default 500, so a status new to this list is a choice rather than an
     /// accident.
+    /// A month's share of shared AI used up is its own status, and not the
+    /// 429 a client retries: retrying cannot help until the month turns.
+    #[test]
+    fn a_used_up_share_is_payment_required_and_never_retried() {
+        assert_eq!(status_of("quota_reached"), StatusCode::PAYMENT_REQUIRED);
+        assert_ne!(status_of("quota_reached"), StatusCode::TOO_MANY_REQUESTS);
+    }
+
     #[test]
     fn this_servers_own_codes_are_covered() {
         assert_eq!(status_of("unauthorized"), StatusCode::UNAUTHORIZED);
@@ -72,6 +80,9 @@ mod status_tests {
             (codes::PROVIDER, StatusCode::BAD_GATEWAY),
             (codes::TIMED_OUT, StatusCode::REQUEST_TIMEOUT),
             (codes::CANCELLED, StatusCode::GONE),
+            (codes::NO_DEVICE_KEY, StatusCode::UNPROCESSABLE_ENTITY),
+            (codes::BAD_DEVICE_KEY, StatusCode::UNPROCESSABLE_ENTITY),
+            (codes::QUOTA_REACHED, StatusCode::PAYMENT_REQUIRED),
         ];
         // Every constant is in the table above, and the table has nothing
         // beyond the constants -- so a code added to `codes::ALL` without a
@@ -1161,5 +1172,227 @@ mod scaled_blob_tests {
         assert_eq!(remote.status(), StatusCode::OK);
         assert_eq!(remote.headers()[header::CACHE_CONTROL], "no-store");
         assert!(body(remote).await.len() < ICON.len());
+    }
+}
+
+mod window_and_desk_tests {
+    use crate::routes::*;
+
+    fn server() -> (Arc<Server>, tempfile::TempDir) {
+        let config_dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open(config_dir.path().join("devices.json")).unwrap());
+        let server = Server::new(
+            Arc::new(Service::new()),
+            registry,
+            Arc::new(Broadcaster::new()),
+            "Test".into(),
+            String::new(),
+            true,
+        );
+        (server, config_dir)
+    }
+
+    fn headers(token: &str, window: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        if let Some(window) = window {
+            headers.insert(wire_headers::WINDOW, window.parse().unwrap());
+        }
+        headers
+    }
+
+    #[tokio::test]
+    async fn a_paired_device_names_its_window_and_its_origin_follows() {
+        let (server, _dir) = server();
+        let code = server.registry.new_pairing_code_as(true);
+        let (token, id) = server.registry.pair(&code, "Laptop", vec![Scope::All]).unwrap();
+
+        let ctx =
+            authenticate(&server, Transport::Network, &headers(&token, Some("window:app-todo")))
+                .await
+                .ok()
+                .unwrap()
+                .ctx;
+        assert_eq!(ctx.caller, Caller::Desktop(id.clone()));
+        assert_eq!(ctx.origin(), Some(format!("{id}#window:app-todo")));
+
+        let bare = authenticate(&server, Transport::Network, &headers(&token, None))
+            .await
+            .ok()
+            .unwrap()
+            .ctx;
+        assert_eq!(bare.origin(), Some(id));
+    }
+
+    #[tokio::test]
+    async fn a_window_header_that_could_forge_another_origin_is_ignored() {
+        let (server, _dir) = server();
+        let code = server.registry.new_pairing_code();
+        let (token, id) = server.registry.pair(&code, "Phone", vec![Scope::All]).unwrap();
+        let too_long = "x".repeat(49);
+        for forged in ["other#local", "", "has space", too_long.as_str()] {
+            let Ok(value) = forged.parse::<axum::http::HeaderValue>() else { continue };
+            let mut h = headers(&token, None);
+            h.insert(wire_headers::WINDOW, value);
+            let ctx = authenticate(&server, Transport::Network, &h).await.ok().unwrap().ctx;
+            assert_eq!(ctx.window, None, "{forged:?}");
+            assert_eq!(ctx.origin(), Some(id.clone()));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_socket_ignores_a_window_header() {
+        let (server, _dir) = server();
+        let mut h = HeaderMap::new();
+        h.insert(wire_headers::WINDOW, "local".parse().unwrap());
+        let ctx = authenticate(&server, Transport::Socket, &h).await.ok().unwrap().ctx;
+        assert_eq!(ctx.window, None);
+    }
+}
+
+/// What a server holding one vault answers is what it always did, with the
+/// routes and the refusals for several people simply not there.
+mod personal_stays_personal_tests {
+    use crate::routes::*;
+    use tower::ServiceExt;
+
+    fn server() -> (Arc<Server>, tempfile::TempDir) {
+        let config_dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open(config_dir.path().join("devices.json")).unwrap());
+        let server = Server::new(
+            Arc::new(Service::new()),
+            registry,
+            Arc::new(Broadcaster::new()),
+            "Test".into(),
+            String::new(),
+            true,
+        );
+        (server, config_dir)
+    }
+
+    async fn send(app: Router, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-jatayu-protocol", PROTOCOL.to_string())
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn the_handshake_is_byte_for_byte_what_it_was() {
+        let (server, _dir) = server();
+        let app = router(server, Transport::Network);
+        let (status, answer) = send(app, "GET", "/v1/hello", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            answer,
+            json!({"name":"Test","protocol":PROTOCOL,"fingerprint":"","locked":true,
+                   "pairing":false}),
+            "a personal server says nothing of there being any other kind"
+        );
+    }
+
+    #[tokio::test]
+    async fn there_is_no_way_in_by_name_and_no_callback_on_a_personal_server() {
+        let (server, _dir) = server();
+        for (method, path) in [
+            ("POST", "/v1/login"),
+            ("POST", "/v1/enroll"),
+            ("GET", "/v1/oauth/callback?state=s&code=c"),
+        ] {
+            let app = router(server.clone(), Transport::Network);
+            let (status, _) = send(app, method, path, json!({})).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path} answered on a personal server");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_device_unlock_calls_are_not_commands_on_a_personal_server() {
+        let (server, _dir) = server();
+        let (token, _) = server.registry.issue("Laptop", vec![Scope::All], false).unwrap();
+        for name in ["enable_device_unlock", "unlock_device", "disable_device_unlock"] {
+            let app = router(server.clone(), Transport::Network);
+            let request = Request::builder()
+                .method("POST")
+                .uri(format!("/v1/call/{name}"))
+                .header("x-jatayu-protocol", PROTOCOL.to_string())
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::from("{}"))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_wake_contact_calls_are_not_commands_on_a_personal_server() {
+        let (server, _dir) = server();
+        let (token, _) = server.registry.issue("Laptop", vec![Scope::All], false).unwrap();
+        for name in
+            ["get_wake_contact", "set_wake_contact", "rotate_wake_topic", "test_wake_contact"]
+        {
+            let app = router(server.clone(), Transport::Network);
+            let request = Request::builder()
+                .method("POST")
+                .uri(format!("/v1/call/{name}"))
+                .header("x-jatayu-protocol", PROTOCOL.to_string())
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::from("{}"))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_administrators_routes_are_not_there_on_a_personal_server() {
+        let (server, _dir) = server();
+        for path in ["/v1/admin/users", "/v1/admin/health", "/v1/admin/whoami"] {
+            let app = router(server.clone(), Transport::Network);
+            let (status, _) = send(app, "GET", path, json!({})).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path} answered on a personal server");
+        }
+    }
+
+    /// The commands that derive a key from something the caller sent go
+    /// through the unlock gate, whatever else they do.
+    #[test]
+    fn every_command_that_derives_a_key_is_on_the_gates_list() {
+        for name in [
+            "unlock",
+            "verify_password",
+            "change_password",
+            "set_recovery_code",
+            "clear_recovery_code",
+            "reset_password_with_recovery",
+        ] {
+            assert!(derives_a_key(name), "{name}");
+        }
+        for name in ["status", "lock", "enable_device_unlock", "unlock_device", "list_journals"] {
+            assert!(!derives_a_key(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_failure_counts_as_a_guess_only_when_it_judged_the_secret() {
+        use jatayu_service::error::codes;
+        // A wrong password at unlock is a guess whatever way it is worded.
+        assert!(is_a_guess("unlock", codes::BAD_PASSWORD));
+        assert!(is_a_guess("verify_password", codes::INTERNAL));
+        // Changing it: only a verdict on `current`.
+        assert!(is_a_guess("change_password", codes::BAD_PASSWORD));
+        assert!(!is_a_guess("change_password", codes::INVALID));
+        assert!(!is_a_guess("set_recovery_code", codes::IO));
+        assert!(is_a_guess("clear_recovery_code", codes::BAD_PASSWORD));
+        // A recovery code that was the wrong shape judged nothing; any other
+        // refusal of one is a wrong code.
+        assert!(!is_a_guess("reset_password_with_recovery", codes::INVALID));
+        assert!(is_a_guess("reset_password_with_recovery", codes::BAD_PASSWORD));
     }
 }

@@ -255,7 +255,7 @@ async fn run_import(svc: Arc<Service>, ctx: Ctx, args: RunImport) -> CommandResu
     .await?;
     svc.transfers().drop_one(&args.handle);
 
-    let origin = ctx.caller.origin().map(str::to_string);
+    let origin = ctx.origin();
     for report in reports.iter().filter(|r| r.touched() > 0) {
         for kind in kinds_of(&report.part) {
             let change = Change {

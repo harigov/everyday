@@ -32,6 +32,70 @@ impl Vault {
         self.with_agent(|a| a.settings())
     }
 
+    // ---- the person's clock ------------------------------------------------
+
+    /// The time zone this person's days are reckoned in: what a record is
+    /// stamped with, which day "today" is, where a day's buckets start.
+    ///
+    /// On a personal installation this is the machine's own zone, exactly as
+    /// every such site read it before servers held several people -- the
+    /// person is at this machine. On a server holding several people's vaults
+    /// ([`crate::host::HostMode::MultiUser`]) the machine is somewhere else,
+    /// so it is the zone in the person's assistant settings
+    /// ([`AgentSettings::zone`]), falling back to the machine's when unset.
+    /// Never fails: a vault with no assistant support, a locked vault or a
+    /// read error all answer the machine's zone. Cached until the settings
+    /// change or the vault locks.
+    pub fn zone(&self) -> jiff::tz::TimeZone {
+        if !crate::host::is_multi_user() {
+            return jiff::tz::TimeZone::system();
+        }
+        // Never a store read here: this is called from inside other reads,
+        // and a read under a held lock waits for itself once a writer
+        // queues. The cache is filled when the vault unlocks and whenever the
+        // settings are saved; until then, the machine's.
+        self.person_zone
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(jiff::tz::TimeZone::system)
+    }
+
+    /// Read the person's zone into the cache [`Vault::zone`] answers from.
+    /// Called once the vault has unlocked, outside every lock. Personal
+    /// installations never read it.
+    pub(crate) fn prefill_person_zone(&self) {
+        if !crate::host::is_multi_user() {
+            return;
+        }
+        if let Ok(settings) = self.agent_settings() {
+            *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = Some(settings.zone());
+        }
+    }
+
+    /// The IANA name of [`Vault::zone`], or `"UTC"` for a zone without one:
+    /// what a record's `tz` field is stamped with.
+    pub fn zone_name(&self) -> String {
+        self.zone().iana_name().unwrap_or("UTC").to_string()
+    }
+
+    /// Today, in [`Vault::zone`], by the real clock. A service caller should
+    /// prefer `Service::today`, which goes through its injectable clock.
+    pub fn today(&self) -> jiff::civil::Date {
+        jiff::Timestamp::now().to_zoned(self.zone()).date()
+    }
+
+    /// Now, in [`Vault::zone`], by the real clock.
+    pub fn now_zoned(&self) -> jiff::Zoned {
+        jiff::Timestamp::now().to_zoned(self.zone())
+    }
+
+    /// Forget the cached zone, so the next [`Vault::zone`] reads the settings
+    /// again. Called when the settings are written and when the vault locks.
+    pub(crate) fn forget_person_zone(&self) {
+        *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// Replace the assistant's settings.
     ///
     /// Carries the models over first if unlock did not: a record from before
@@ -42,7 +106,11 @@ impl Vault {
         self.writable()?;
         settings.validate()?;
         self.carry_over_models()?;
-        self.with_agent(|a| a.put_settings(settings))
+        self.with_agent(|a| a.put_settings(settings))?;
+        if crate::host::is_multi_user() {
+            *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = Some(settings.zone());
+        }
+        Ok(())
     }
 
     /// Read the settings, change them with `change`, and save them, with no
@@ -52,14 +120,17 @@ impl Vault {
     /// save, a quick ask switched, a website trusted from a question while
     /// the pane is saving. Each reads the whole record and writes it back, so
     /// two at once would each write over what the other added. One lock for
-    /// the process rather than per vault: these are rare, quick, and a
-    /// process has one vault open at a time.
+    /// each vault: these are rare and quick, and another person's vault in the
+    /// same process has a record of its own.
     pub fn update_agent_settings(
         &self,
         change: impl FnOnce(&mut AgentSettings) -> Result<()>,
     ) -> Result<AgentSettings> {
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _writing = self
+            .edit_locks
+            .agent_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut settings = self.agent_settings()?;
         let before = settings.clone();
         change(&mut settings)?;

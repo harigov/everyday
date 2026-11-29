@@ -48,21 +48,51 @@ pub struct BackupView {
     pub encrypted: bool,
     /// The folder "this computer's settings" means, to name in the pane.
     pub config_dir: String,
+    /// Whether the server's administrator arranges these backups, so the pane
+    /// shows where, when and how many but offers nothing to change. Left out
+    /// of the answer when false, so a personal install's is as it was.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
 }
 
-pub(crate) fn view(vault: &Vault) -> jatayu_core::Result<BackupView> {
-    let settings = vault.backup_settings()?;
-    let status = match &settings.destination {
-        Some(d) => vault.backup_status()?.for_destination(d),
-        None => BackupStatus::default(),
+/// What a person on a shared server is told when they try to change where
+/// their backups go.
+const MANAGED: &str = "backups on this server are arranged by its administrator: where they go, \
+    how often, and how many are kept. What is in them stays sealed under your own password, so \
+    the administrator can restore a copy for you but cannot read one.";
+
+/// Refuse, with a sentence, a change that is the administrator's on a shared
+/// server. Personal installs pass.
+fn not_managed(slot: &backup::BackupSlot) -> CommandResult<()> {
+    if slot.managed() {
+        return Err(CommandError::new(codes::FORBIDDEN, MANAGED));
+    }
+    Ok(())
+}
+
+pub(crate) fn view(slot: &backup::BackupSlot, vault: &Vault) -> jatayu_core::Result<BackupView> {
+    let managed = slot.managed();
+    let settings = slot.settings(vault)?;
+    // On a server the backups are made from outside the vault, which may be
+    // locked, so how they came out is not in it: the coordinator pushes it
+    // into the slot, and that is what the pane shows. Nothing pushed yet is
+    // nothing having happened yet.
+    let status = if slot.keyless() {
+        slot.server_status().unwrap_or_default()
+    } else {
+        match &settings.destination {
+            Some(d) => vault.backup_status()?.for_destination(d),
+            None => BackupStatus::default(),
+        }
     };
     let next_due = backup::next_due(&settings, &status);
     Ok(BackupView {
-        has_keys: vault.has_backup_s3_keys().unwrap_or(false),
+        has_keys: !managed && vault.has_backup_s3_keys().unwrap_or(false),
+        managed,
         supported: vault.supports_backup(),
         encrypted: vault.is_encrypted(),
         config_dir: jatayu_vault::config_dir().display().to_string(),
-        running: backup::progress(),
+        running: slot.progress(),
         next_due,
         status,
         settings,
@@ -93,7 +123,8 @@ async fn backup_settings(
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<BackupView> {
-    svc.on_vault(view).await
+    let slot = svc.state.backup.clone();
+    svc.on_vault(move |vault| view(&slot, vault)).await
 }
 
 async fn save_backup_settings(
@@ -101,14 +132,16 @@ async fn save_backup_settings(
     _ctx: Ctx,
     args: SaveBackupSettings,
 ) -> CommandResult<BackupView> {
+    not_managed(&svc.state.backup)?;
+    let slot = svc.state.backup.clone();
     let view = svc
         .on_vault(move |vault| {
             vault.save_backup_settings(&args.settings)?;
-            view(vault)
+            view(&slot, vault)
         })
         .await?;
     // Turning backups on, or changing how often, can make one due now.
-    backup::task::wake();
+    backup::task::wake(&svc);
     Ok(view)
 }
 
@@ -117,12 +150,14 @@ async fn set_backup_keys(
     _ctx: Ctx,
     args: SetBackupKeys,
 ) -> CommandResult<BackupView> {
+    not_managed(&svc.state.backup)?;
+    let slot = svc.state.backup.clone();
     svc.on_vault(move |vault| {
         vault.set_backup_s3_keys(Some(&S3Keys {
             access_key_id: args.access_key_id,
             secret_access_key: args.secret_access_key,
         }))?;
-        view(vault)
+        view(&slot, vault)
     })
     .await
 }
@@ -132,9 +167,11 @@ async fn clear_backup_keys(
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<BackupView> {
+    not_managed(&svc.state.backup)?;
+    let slot = svc.state.backup.clone();
     svc.on_vault(move |vault| {
         vault.set_backup_s3_keys(None)?;
-        view(vault)
+        view(&slot, vault)
     })
     .await
 }
@@ -144,15 +181,16 @@ async fn clear_backup_keys(
 async fn run_backup(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<BackupView> {
     let vault = svc.require_unlocked()?;
     let refusal = {
-        let vault = vault.clone();
-        blocking(move || Ok(backup::task::refusal(&vault))).await?
+        let (vault, slot) = (vault.clone(), svc.state.backup.clone());
+        blocking(move || Ok(backup::task::refusal(&vault, &slot))).await?
     };
     if let Some(why) = refusal {
         return Err(CommandError::new(codes::INVALID, why));
     }
     backup::task::start(&svc, &vault, backup::Trigger::Now)
         .map_err(|why| CommandError::new(codes::BUSY, why))?;
-    blocking(move || Ok(view(&vault)?)).await
+    let slot = svc.state.backup.clone();
+    blocking(move || Ok(view(&slot, &vault)?)).await
 }
 
 /// Stop the backup in progress. What it had sent stays where it is and is
@@ -160,8 +198,9 @@ async fn run_backup(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResu
 /// a whole interval before trying again rather than starting it over at its
 /// next look.
 async fn cancel_backup(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<BackupView> {
-    backup::stop();
-    svc.on_vault(view).await
+    svc.state.backup.stop();
+    let slot = svc.state.backup.clone();
+    svc.on_vault(move |vault| view(&slot, vault)).await
 }
 
 /// The copies kept at the chosen destination, newest first. Asks the
@@ -172,9 +211,11 @@ async fn backup_snapshots(
     _args: Nothing,
 ) -> CommandResult<Vec<SnapshotInfo>> {
     let vault = svc.require_unlocked()?;
+    let slot = svc.state.backup.clone();
     let (destination, keys) = blocking(move || {
-        let settings = vault.backup_settings()?;
-        let keys = vault.backup_s3_keys()?;
+        let settings = slot.settings(&vault)?;
+        // The server's destination is reached with the server's credentials.
+        let keys = if slot.managed() { None } else { vault.backup_s3_keys()? };
         Ok((settings.destination, keys))
     })
     .await?;
@@ -192,6 +233,9 @@ async fn check_backup_destination(
     _ctx: Ctx,
     args: CheckDestination,
 ) -> CommandResult<DestinationCheck> {
+    // Trying a destination writes to it, with this computer's credentials: on
+    // a shared server that is the administrator's to do, not a person's.
+    not_managed(&svc.state.backup)?;
     let vault = svc.require_unlocked()?;
     let destination = args.destination.normalized();
     if let Err(e) = destination.validate() {

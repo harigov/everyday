@@ -24,7 +24,7 @@ impl Vault {
     /// [`crate::profile`].
     pub fn save_profile(&self, profile: &Profile) -> Result<()> {
         self.writable()?;
-        profile.validate()?;
+        profile.validate_on(self.today())?;
         let mut stamped = profile.clone();
         stamped.updated_at = Some(Timestamp::now());
         self.write(|u| u.store.put_profile(&stamped))

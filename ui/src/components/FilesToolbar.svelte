@@ -291,20 +291,20 @@
         // For a PDF or an EPUB "Open" goes there too, and this is the same.
         one && readable && { label: 'Read', icon: 'book', run: () => files.read(one.id) },
         one &&
-          files.local && {
+          files.canPickNatively && {
             label: 'Open in another program',
             icon: 'share',
             run: () => files.openExternally(one.id),
           },
         one &&
-          files.local &&
+          files.canPickNatively &&
           one.storage.kind === 'plain' && {
             label: 'Show in folder',
             icon: 'folder',
             run: () => files.reveal(one.id),
           },
         SEP,
-        {
+        !files.sealsEverything && {
           label: allSealed ? 'Store as a plain file' : 'Encrypt',
           icon: 'lock',
           run: async () => {

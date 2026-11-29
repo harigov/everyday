@@ -127,11 +127,31 @@ impl Service {
                     .endpoint()
                     .unwrap_or(jatayu_core::llm::Provider::OpenAi.default_base_url())
                     .to_string();
-                openai::OpenAiPainter::new(base, key, model)
+                // On the server's shared model, refused before anything is
+                // sent once the person's month of pictures is used up, and
+                // counted once one has been made.
+                if let Some(meter) = &access.meter {
+                    meter.admit(false).map_err(crate::error::quota_reached)?;
+                }
+                let made = openai::OpenAiPainter::new(base, key, model)
                     .paint(&prompt, shape.openai_size())
-                    .await
+                    .await;
+                if let Some(meter) = &access.meter {
+                    let images = u64::from(made.is_ok());
+                    meter.record(&jatayu_core::usage::Counts {
+                        requests: 1,
+                        images,
+                        ..Default::default()
+                    });
+                }
+                made
             }
             ImageGeneratorConfig::Local { model } => {
+                // A person's own scratch on a server holding several people
+                // (memory-backed, and the prompt in a file there rather than
+                // on a command line every local user can read); the
+                // temporary directory everywhere else.
+                let scratch = self.layout().map(|layout| layout.scratch);
                 let Some(weights) = files::image_paths(model) else {
                     return Err(CommandError::new(
                         codes::INVALID,
@@ -155,7 +175,14 @@ impl Service {
                         }
                     };
                     let bin = local::engine()?;
-                    local::paint(&bin, model, &weights, &prompt, shape.local_size())
+                    local::paint_in(
+                        &bin,
+                        model,
+                        &weights,
+                        &prompt,
+                        shape.local_size(),
+                        scratch.as_deref(),
+                    )
                 })
                 .await
             }

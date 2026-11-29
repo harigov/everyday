@@ -375,7 +375,7 @@ async fn add_news_source(
             op: Op::Created,
             id: None,
             ids: Vec::new(),
-            origin: ctx.caller.origin().map(str::to_string),
+            origin: ctx.origin(),
         });
     }
 

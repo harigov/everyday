@@ -10,17 +10,16 @@ use crate::connection::{
 use crate::error::{Error, Result};
 use crate::id::ConnectionId;
 
-/// Held across every read-change-write of the connections row. Both halves
-/// are whole values read and written back, and the runtime lists several
-/// servers at once -- each saving its own state -- so without this the last
-/// to finish would put back a copy that lacks the others' news.
-static REWRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn rewriting() -> std::sync::MutexGuard<'static, ()> {
-    REWRITE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 impl Vault {
+    /// Held across every read-change-write of the connections row, one lock
+    /// per vault. Both halves are whole values read and written back, and the
+    /// runtime lists several servers at once -- each saving its own state --
+    /// so without this the last to finish would put back a copy that lacks
+    /// the others' news.
+    fn rewriting(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.edit_locks.connections.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Every connection, in the panel's order. Empty until one is added.
     pub fn connection_settings(&self) -> Result<ConnectionSettings> {
         self.read(|u| Ok(u.store.connection_settings()?.unwrap_or_default()))
@@ -40,7 +39,7 @@ impl Vault {
         self.writable()?;
         let mut connection = connection.normalized();
         connection.validate()?;
-        let _rewriting = rewriting();
+        let _rewriting = self.rewriting();
         let mut settings = self.connection_settings()?;
         if settings
             .connections
@@ -75,7 +74,7 @@ impl Vault {
     /// secret. A no-op for one that is already gone.
     pub fn remove_connection(&self, id: ConnectionId) -> Result<()> {
         self.writable()?;
-        let _rewriting = rewriting();
+        let _rewriting = self.rewriting();
         let mut settings = self.connection_settings()?;
         settings.connections.retain(|c| c.id != id);
         self.read(|u| u.store.put_connection_settings(&settings))?;
@@ -96,7 +95,7 @@ impl Vault {
     /// removal does not bring its state back.
     pub fn save_connection_state(&self, id: ConnectionId, state: ConnectionState) -> Result<()> {
         self.writable()?;
-        let _rewriting = rewriting();
+        let _rewriting = self.rewriting();
         if self.connection_settings()?.get(id).is_none() {
             return Ok(());
         }
@@ -115,7 +114,7 @@ impl Vault {
         change: impl FnOnce(&mut ConnectionState),
     ) -> Result<()> {
         self.writable()?;
-        let _rewriting = rewriting();
+        let _rewriting = self.rewriting();
         if self.connection_settings()?.get(id).is_none() {
             return Ok(());
         }

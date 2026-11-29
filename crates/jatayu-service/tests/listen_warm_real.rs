@@ -99,6 +99,7 @@ async fn listening_loads_the_recogniser_before_anything_is_heard() {
         config: local,
         key: None,
         pronunciations: Vec::new(),
+        meter: None,
     })
     .await
     .unwrap();

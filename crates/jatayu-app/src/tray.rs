@@ -25,10 +25,7 @@
 //! destroyed. Both handlers below are registered on the `Builder` instead of
 //! on the icon, for the same reason: see [`Tray::hide`].
 
-use jatayu_core::calendar::{Calendar, Event, EventStatus};
-use jatayu_core::meeting::detect;
-use jatayu_core::store::calendars::EventQuery;
-use jiff::{Span, Timestamp, tz::TimeZone};
+use jatayu_service::shellview::{MeetingLine, TraySummary};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -62,7 +59,7 @@ pub const STOP_RECORDING_ID: &str = "jatayu:stop-recording";
 const TAKE_OFFER_ID: &str = "jatayu:take-offer";
 const TAKE_NOTES_ID: &str = "jatayu:take-notes";
 
-/// The optional "current/next meeting" line -- see [`meeting_line`] -- and
+/// The optional "current/next meeting" line -- see [`summary`] -- and
 /// its "Join" item, both chosen by the shell for the same reason
 /// `STOP_RECORDING_ID` is: there is no quick action behind either, so there
 /// is nothing for the interface to have registered a handler for. Handled
@@ -77,168 +74,53 @@ const JOIN_MEETING_ID: &str = "jatayu:join-meeting";
 /// division of labour [`TRAY_ACTION`] keeps for every other click.
 pub const OPEN_CALENDAR_EVENT: &str = "jatayu://open-calendar";
 
-/// What the assistant is up to, in a line, or nothing to say.
+/// What the tray's lines say, asked of the vault this window is looking at.
+///
+/// The assistant's line ("Assistant: idle, 3 routines") and, when `meeting`
+/// is asked for, the current or next meeting -- both worked out where the
+/// vault is (`jatayu_service::shellview`, the `tray_summary` command), so a
+/// window on a vault on another computer draws the same menu a local one
+/// does. Built there rather than sent by the interface for the reason the
+/// whole feature exists: the window may be hidden, and its stores dropped,
+/// at exactly the moment somebody opens this menu to ask what the process is
+/// still doing.
 ///
 /// Nothing to say is the ordinary case: a vault with no routines on it has no
 /// assistant to report on, and a menu that said "Assistant: off" to everybody
-/// would be an advertisement rather than a status.
+/// would be an advertisement rather than a status. Also what comes back when
+/// the vault does not answer in [`SUMMARY_WAIT`].
 ///
-/// Built here rather than sent by the interface for the reason the whole
-/// feature exists: the window may be hidden, and its stores dropped, at
-/// exactly the moment somebody opens this menu to ask what the process is
-/// still doing.
-fn assistant_line(app: &AppHandle) -> Option<String> {
-    let state = app.try_state::<crate::state::AppState>()?;
-    let service = state.service();
-    if let Some(name) = service.running_routine() {
-        return Some(format!("Assistant: running \u{201c}{name}\u{201d}"));
-    }
-    let vault = service.get()?;
-    if !vault.is_unlocked() {
-        // Worth saying, because it is the answer to "why did nothing happen
-        // this morning".
-        return Some("Assistant: waiting for the password".into());
-    }
-    if !vault.supports_routines() {
-        return None;
-    }
-    let routines = vault.routines().ok()?;
-    let live = routines.iter().filter(|r| r.enabled).count();
-    match (routines.len(), live) {
-        (0, _) => None,
-        (_, 0) => Some("Assistant: every routine is switched off".into()),
-        (_, 1) => Some("Assistant: idle, 1 routine".into()),
-        (_, n) => Some(format!("Assistant: idle, {n} routines")),
-    }
+/// Called from threads that cannot `await` (a menu rebuild), so it waits,
+/// for at most [`SUMMARY_WAIT`].
+fn summary(app: &AppHandle, meeting: bool) -> TraySummary {
+    let Some(state) = app.try_state::<crate::state::AppState>() else {
+        return TraySummary::default();
+    };
+    let args = serde_json::json!({ "meeting": meeting });
+    crate::remote::call_blocking(state.session().as_session(), "tray_summary", args, SUMMARY_WAIT)
+        .and_then(|value| serde_json::from_value::<TraySummary>(value).ok())
+        .unwrap_or_default()
 }
+
+/// How long a menu rebuild waits for the vault's answer. A vault on another
+/// computer that is slow to answer is a menu without its lines, not a menu
+/// that does not open.
+const SUMMARY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 // ---- the optional "current/next meeting" line ----------------------------
 //
 // Off by default -- see `ui/src/components/SettingsView.svelte`'s second
 // tray toggle -- and computed here rather than sent by the interface, for
-// the same reason `assistant_line` is: the window may be hidden, and what
+// the same reason the assistant's line is: the window may be hidden, and what
 // this says has to keep up with the clock and with a calendar sync neither
 // of which the interface is necessarily awake to drive. See
 // `Tray::refresh`, `lib.rs`'s once-a-minute timer, and `events.rs`'s own
 // calls on a calendar change or a lock.
 
-/// How far ahead an upcoming meeting is still worth naming in the tray.
-///
-/// Three hours: long enough that a glance at the tray mid-morning still
-/// shows something useful about the day, short enough that what it names is
-/// never so far off that "next meeting" reads as stale noise for most of
-/// the afternoon. `pick_meeting` caps this further at the end of the local
-/// day, so a meeting after midnight does not show up as "next" at eleven
-/// at night.
-const MEETING_HORIZON_SECS: i64 = 3 * 60 * 60;
-
-/// Below this many minutes away, the line counts down ("in 12 min") rather
-/// than naming a clock time -- the point past which "soon" stops being more
-/// useful than "at".
-const SOON_MINUTES: i64 = 60;
-
 /// The tray title's longest readable length, in characters. A meeting title
 /// is free text a calendar server handed us, and the menu bar is not a
 /// place to let one run on -- see [`truncate_chars`].
 const TRAY_TITLE_MAX_CHARS: usize = 40;
-
-/// The current or next meeting worth naming in the tray, computed fresh on
-/// every [`Tray::rebuild`] -- see this section's own doc for why nothing
-/// here is cached across calls.
-#[derive(Debug, Clone, PartialEq)]
-struct MeetingLine {
-    /// "Standup · in 12 min" -- used for the title (truncated, see
-    /// [`TRAY_TITLE_MAX_CHARS`]), the tooltip and the first menu entry.
-    text: String,
-    /// The event's own title, unembellished, for the "Join" item's label.
-    title: String,
-    /// A meeting-host link found on the event, if any -- see
-    /// [`detect::join_link`]. `Some` is what adds the "Join" item.
-    join_url: Option<String>,
-}
-
-/// Does `event`, on `calendar`, belong in the tray's reckoning at all?
-///
-/// All-day: carries no "now" to be in progress or imminent about. Cancelled:
-/// "the meeting was cancelled" is drawn struck through on the grid, not
-/// announced in the menu bar. Free (`!busy` -- the feed's own "transparent"
-/// flag): marked as not a clash by whoever made it, so it is not treated as
-/// one here either. A calendar unticked from the grid (`Calendar::visible`):
-/// hidden there for a reason, and the tray keeps it hidden rather than being
-/// the one place it still shows through.
-///
-/// What this does *not* check, because nothing synced from a calendar feed
-/// carries it: whether the vault's own owner declined the invitation.
-/// [`Event::attendees`] is free text copied from the feed, with no
-/// per-attendee RSVP captured -- see
-/// `jatayu_core::mail::records::AttendeeResponse` for the one place this
-/// vault *does* track a decline, which is an invite read over mail, not a
-/// synced calendar event.
-fn event_is_showable(event: &Event, calendar: &Calendar) -> bool {
-    !event.all_day && event.status != EventStatus::Cancelled && event.busy && calendar.visible
-}
-
-/// Choose which of `events` -- already filtered to [`event_is_showable`] --
-/// belongs in the tray: the one in progress, or else the one starting
-/// soonest within [`MEETING_HORIZON_SECS`] of `now`, capped at
-/// `end_of_day`.
-///
-/// Not assumed sorted: this finds the earliest start among whichever
-/// candidates qualify, which is what matters when two meetings overlap --
-/// back-to-back calls, a double-booking -- so the one that started first,
-/// and so has been running longer, is the one named.
-fn pick_meeting(events: &[Event], now: Timestamp, end_of_day: Timestamp) -> Option<&Event> {
-    let now_s = now.as_second();
-    let horizon_s = (now_s + MEETING_HORIZON_SECS).min(end_of_day.as_second());
-
-    let in_progress = events
-        .iter()
-        .filter(|e| e.start.as_second() <= now_s && now_s < e.end.as_second())
-        .min_by_key(|e| e.start.as_second());
-    if in_progress.is_some() {
-        return in_progress;
-    }
-
-    events
-        .iter()
-        .filter(|e| e.start.as_second() > now_s && e.start.as_second() <= horizon_s)
-        .min_by_key(|e| e.start.as_second())
-}
-
-/// "Standup · in 12 min", "Design review · now, until 11:30", "1:1 with
-/// Sam · 14:00" -- the tray's own vocabulary for when a meeting is.
-///
-/// Always 24-hour. There is no crate in this build that reads the desktop's
-/// locale or its 12/24-hour preference -- `ui/src/lib/format.ts`'s
-/// `Intl.DateTimeFormat` is a browser API the shell has no equivalent of --
-/// and a clock written one way on every machine is simpler to get right
-/// than one that would otherwise have to guess. `tz` is the system zone,
-/// passed in rather than read here so this stays pure and testable; see
-/// `meeting_line`, its one caller.
-fn format_meeting_text(event: &Event, now: Timestamp, tz: &TimeZone) -> String {
-    if event.start.as_second() <= now.as_second() {
-        let until = event.end.to_zoned(tz.clone()).strftime("%H:%M");
-        return format!("{} \u{b7} now, until {until}", event.title);
-    }
-    // Rounded up, so a meeting 30 seconds away reads "in 1 min" rather than
-    // "in 0 min". By hand: `div_ceil` on a signed integer is not stable.
-    let minutes = ((event.start.as_second() - now.as_second() + 59) / 60).max(1);
-    if minutes < SOON_MINUTES {
-        format!("{} \u{b7} in {minutes} min", event.title)
-    } else {
-        let at = event.start.to_zoned(tz.clone()).strftime("%H:%M");
-        format!("{} \u{b7} {at}", event.title)
-    }
-}
-
-/// Midnight at the start of the day after `day`, in `zone` -- the cap
-/// `pick_meeting` applies to [`MEETING_HORIZON_SECS`] so a meeting after
-/// midnight is never named as "next" late in the evening before it. `None`
-/// only if `zone` cannot place a date at all, which does not happen for
-/// [`TimeZone::system`].
-fn end_of_local_day(day: jiff::civil::Date, zone: &TimeZone) -> Option<Timestamp> {
-    Some(day.tomorrow().ok()?.to_zoned(zone.clone()).ok()?.timestamp())
-}
 
 /// `s`, cut to at most `max` characters, with an ellipsis standing in for
 /// whatever was cut. Counts characters rather than bytes, and cuts on a
@@ -251,58 +133,6 @@ fn truncate_chars(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
     out.push('\u{2026}');
     out
-}
-
-/// The current or next meeting worth naming in the tray, or nothing to
-/// say.
-///
-/// `None` while the vault is locked (checked before anything else is read,
-/// so a locked vault never gets as far as a title worth clearing a moment
-/// later -- see [`Tray::rebuild`]'s own privacy note), while its backend
-/// has no calendar domain, or while there is nothing to report.
-fn meeting_line(app: &AppHandle) -> Option<MeetingLine> {
-    let state = app.try_state::<crate::state::AppState>()?;
-    let service = state.service();
-    let vault = service.get()?;
-    if !vault.is_unlocked() || !vault.supports_calendars() {
-        return None;
-    }
-
-    let now = Timestamp::now();
-    let zone = TimeZone::system();
-    let today = now.to_zoned(zone.clone()).date();
-    let end_of_day = end_of_local_day(today, &zone).unwrap_or_else(|| {
-        Timestamp::from_second(now.as_second() + MEETING_HORIZON_SECS).unwrap_or(now)
-    });
-
-    let calendars = vault.calendars().ok()?;
-    // A day either side of today, the same margin `meeting::watch::tick_inner`
-    // gives its own query: an event starting just after midnight, looked at
-    // just before it, must not fall outside the window.
-    let events = vault
-        .events(&EventQuery {
-            from: today.checked_sub(Span::new().days(1)).ok(),
-            to: today.checked_add(Span::new().days(1)).ok(),
-            ..Default::default()
-        })
-        .ok()?;
-
-    let candidates: Vec<Event> = events
-        .into_iter()
-        .filter(|e| {
-            calendars
-                .iter()
-                .find(|c| c.id == e.calendar_id)
-                .is_some_and(|c| event_is_showable(e, c))
-        })
-        .collect();
-    let chosen = pick_meeting(&candidates, now, end_of_day)?;
-
-    Some(MeetingLine {
-        text: format_meeting_text(chosen, now, &zone),
-        title: chosen.title.clone(),
-        join_url: detect::join_link(chosen),
-    })
 }
 
 /// One entry in the tray menu, as the interface describes it.
@@ -524,12 +354,14 @@ impl Tray {
             ),
             _ => None,
         };
-        // Computed fresh every rebuild, same as `assistant_line` below --
+        // Computed fresh every rebuild, same as the assistant's line below --
         // see this file's "optional 'current/next meeting' line" section.
         // `None` outright when the preference is off, so a vault that
         // happens to be unlocked never has its calendar read for a feature
         // nobody turned on.
-        let meeting = if *self.meeting_enabled.lock().unwrap() { meeting_line(app) } else { None };
+        let want_meeting = *self.meeting_enabled.lock().unwrap();
+        let TraySummary { assistant, meeting } = summary(app, want_meeting);
+        let meeting = if want_meeting { meeting } else { None };
         *self.meeting.lock().unwrap() = meeting.clone();
         let meeting_item = match &meeting {
             Some(m) => Some(
@@ -552,7 +384,7 @@ impl Tray {
             _ => None,
         };
         // Disabled, because it is a statement rather than a thing to press.
-        let assistant = match assistant_line(app) {
+        let assistant = match assistant {
             Some(line) => Some(MenuItem::new(app, line, false, NO_ACCEL).map_err(menu_error)?),
             None => None,
         };
@@ -861,7 +693,7 @@ pub fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
             let _ = app.emit(OPEN_CALENDAR_EVENT, ());
         }
         JOIN_MEETING_ID => {
-            // Read back rather than recomputed: `meeting_line` could answer
+            // Read back rather than recomputed: the summary could answer
             // differently by the time a click lands (the next minute's
             // tick, a calendar sync), and what this opens should be exactly
             // the link the menu showed, not whatever is current now.
@@ -919,191 +751,11 @@ pub fn on_tray_icon_event(app: &AppHandle, event: TrayIconEvent) {
 
 #[cfg(test)]
 mod tests {
-    //! The pure half of the "current/next meeting" line: picking which
-    //! event qualifies, and turning the chosen one into words. `meeting_line`
-    //! itself -- the glue that reads a vault through an `AppHandle` -- is
-    //! untested here for the same reason `assistant_line` beside it is: it
-    //! has nothing left to decide once these functions are right, and
-    //! proving it would mean standing up a whole Tauri app for what is, at
-    //! that point, wiring.
+    //! What is left of the tray's own logic: cutting a long meeting title to
+    //! fit the menu bar. Which meeting qualifies, and how it reads, moved with
+    //! the lines themselves to `jatayu_service::shellview`, where its tests
+    //! are; `summary` here is wiring over a session.
     use super::*;
-    use jatayu_core::id::{CalendarId, EventId};
-    use jiff::civil::date;
-
-    fn at(secs: i64) -> Timestamp {
-        Timestamp::from_second(secs).unwrap()
-    }
-
-    fn calendar() -> Calendar {
-        Calendar::subscribed("Work", "https://example.com/work.ics")
-    }
-
-    fn event(calendar_id: CalendarId, start: Timestamp, end: Timestamp) -> Event {
-        Event {
-            id: EventId::new(),
-            calendar_id,
-            uid: format!("evt-{}", EventId::new()),
-            title: "Standup".into(),
-            description: String::new(),
-            location: String::new(),
-            start,
-            end,
-            local_date: date(2026, 9, 16),
-            end_date: date(2026, 9, 16),
-            tz: "UTC".into(),
-            all_day: false,
-            status: EventStatus::Confirmed,
-            organizer: String::new(),
-            attendees: Vec::new(),
-            guests: Vec::new(),
-            url: String::new(),
-            busy: true,
-            series: None,
-            own: None,
-            alerts: None,
-            updated_at: start,
-        }
-    }
-
-    // ---- event_is_showable -------------------------------------------------
-
-    #[test]
-    fn an_ordinary_busy_event_on_a_visible_calendar_is_showable() {
-        let cal = calendar();
-        let e = event(cal.id, at(0), at(1_800));
-        assert!(event_is_showable(&e, &cal));
-    }
-
-    #[test]
-    fn an_all_day_event_is_not_showable() {
-        let cal = calendar();
-        let mut e = event(cal.id, at(0), at(1_800));
-        e.all_day = true;
-        assert!(!event_is_showable(&e, &cal));
-    }
-
-    #[test]
-    fn a_cancelled_event_is_not_showable() {
-        let cal = calendar();
-        let mut e = event(cal.id, at(0), at(1_800));
-        e.status = EventStatus::Cancelled;
-        assert!(!event_is_showable(&e, &cal));
-    }
-
-    #[test]
-    fn a_free_event_is_not_showable() {
-        let cal = calendar();
-        let mut e = event(cal.id, at(0), at(1_800));
-        e.busy = false;
-        assert!(!event_is_showable(&e, &cal));
-    }
-
-    #[test]
-    fn an_event_on_a_calendar_hidden_from_the_grid_is_not_showable() {
-        let mut cal = calendar();
-        cal.visible = false;
-        let e = event(cal.id, at(0), at(1_800));
-        assert!(!event_is_showable(&e, &cal));
-    }
-
-    // ---- pick_meeting -------------------------------------------------------
-
-    #[test]
-    fn a_meeting_in_progress_is_preferred_over_an_upcoming_one() {
-        let cal_id = CalendarId::new();
-        let now = at(10_000);
-        let in_progress = event(cal_id, at(9_000), at(11_000));
-        let upcoming = event(cal_id, at(10_500), at(12_000));
-        let events = [upcoming, in_progress.clone()];
-        let chosen = pick_meeting(&events, now, at(100_000));
-        assert_eq!(chosen.unwrap().id, in_progress.id);
-    }
-
-    #[test]
-    fn two_overlapping_meetings_pick_the_one_that_started_first() {
-        let cal_id = CalendarId::new();
-        let now = at(10_000);
-        let earlier = event(cal_id, at(9_000), at(11_000));
-        let later = event(cal_id, at(9_500), at(11_500));
-        let events = [later, earlier.clone()];
-        let chosen = pick_meeting(&events, now, at(100_000));
-        assert_eq!(chosen.unwrap().id, earlier.id);
-    }
-
-    #[test]
-    fn an_upcoming_meeting_within_the_horizon_is_picked() {
-        let cal_id = CalendarId::new();
-        let now = at(0);
-        let soon = event(cal_id, at(600), at(1_800)); // ten minutes away
-        let events = [soon.clone()];
-        let chosen = pick_meeting(&events, now, at(100_000));
-        assert_eq!(chosen.unwrap().id, soon.id);
-    }
-
-    #[test]
-    fn an_upcoming_meeting_past_the_horizon_is_not_picked() {
-        let cal_id = CalendarId::new();
-        let now = at(0);
-        let far = event(cal_id, at(MEETING_HORIZON_SECS + 60), at(MEETING_HORIZON_SECS + 1_800));
-        assert!(pick_meeting(&[far], now, at(1_000_000)).is_none());
-    }
-
-    #[test]
-    fn an_upcoming_meeting_is_capped_at_the_end_of_the_day_even_within_the_horizon() {
-        let cal_id = CalendarId::new();
-        let now = at(0);
-        // Well within the three-hour horizon, but past the artificially
-        // early "end of day" this test hands `pick_meeting` -- standing in
-        // for a meeting after midnight that must not read as "next" late
-        // the evening before.
-        let after_midnight = event(cal_id, at(1_800), at(3_600));
-        assert!(pick_meeting(&[after_midnight], now, at(1_000)).is_none());
-    }
-
-    #[test]
-    fn nothing_qualifying_picks_nothing() {
-        assert!(pick_meeting(&[], at(0), at(100_000)).is_none());
-    }
-
-    // ---- format_meeting_text -------------------------------------------------
-
-    #[test]
-    fn an_in_progress_meeting_reads_now_until() {
-        let cal_id = CalendarId::new();
-        let now = at(10_000);
-        let mut e = event(cal_id, at(9_000), at(11_400));
-        e.title = "Design review".into();
-        let text = format_meeting_text(&e, now, &TimeZone::UTC);
-        assert!(text.starts_with("Design review \u{b7} now, until "), "got {text:?}");
-    }
-
-    #[test]
-    fn a_meeting_starting_soon_counts_down_in_minutes() {
-        let cal_id = CalendarId::new();
-        let now = at(0);
-        let mut e = event(cal_id, at(12 * 60), at(30 * 60)); // twelve minutes away
-        e.title = "Standup".into();
-        assert_eq!(format_meeting_text(&e, now, &TimeZone::UTC), "Standup \u{b7} in 12 min");
-    }
-
-    #[test]
-    fn a_meeting_further_out_shows_a_clock_time_instead() {
-        let cal_id = CalendarId::new();
-        let now = at(0);
-        let mut e = event(cal_id, at(14 * 3_600), at(15 * 3_600)); // 14:00 UTC
-        e.title = "1:1 with Sam".into();
-        assert_eq!(format_meeting_text(&e, now, &TimeZone::UTC), "1:1 with Sam \u{b7} 14:00");
-    }
-
-    #[test]
-    fn a_meeting_starting_within_the_next_minute_still_counts_up_from_one() {
-        let cal_id = CalendarId::new();
-        let now = at(0);
-        let mut e = event(cal_id, at(10), at(1_800)); // ten seconds away
-        e.title = "Standup".into();
-        assert_eq!(format_meeting_text(&e, now, &TimeZone::UTC), "Standup \u{b7} in 1 min");
-    }
-
     // ---- truncate_chars -------------------------------------------------------
 
     #[test]

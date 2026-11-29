@@ -372,7 +372,14 @@ mod tests {
     /// A connection that holds Files and nothing else.
     fn files_only() -> Ctx {
         let scopes = vec![Scope::Files];
-        Ctx { caller: Caller::Socket, scopes, proved_at: None, request_id: None }
+        Ctx {
+            caller: Caller::Socket,
+            scopes,
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     fn plain(vault: &Vault, name: &str, bytes: &[u8]) -> FileEntry {

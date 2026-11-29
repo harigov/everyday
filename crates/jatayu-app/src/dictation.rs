@@ -10,8 +10,9 @@
 //! There is one microphone, so dictation, voice mode and meeting recording
 //! refuse each other, and only one dictation runs at a time. Anything being
 //! listened to is stopped first: there is no echo cancellation here, and the
-//! microphone would hear the speakers. A window looking at another computer's
-//! vault has no dictation: its microphone is not the vault's.
+//! microphone would hear the speakers. A window looking at a vault on another
+//! computer dictates too: the microphone is this one's, and the words are
+//! written down by the server holding the vault.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -174,9 +175,10 @@ fn abandon(dictation: &Mutex<Option<DictationHandle>>) {
 /// Start dictating: the microphone goes on, and `channel` hears the words so
 /// far, and how it ended, until the session is over.
 ///
-/// Refuses when the window is looking at a vault on another computer, when a
-/// meeting is being recorded or a conversation is under way (one microphone),
-/// and when there is a dictation already. Anything being listened to stops.
+/// The microphone is this computer's, and the words are written down by the
+/// computer holding the vault -- this one, or the server the window is looking
+/// at. Refuses when a meeting is being recorded or a conversation is under
+/// way (one microphone), and when there is a dictation already. Anything being listened to stops.
 #[tauri::command]
 pub async fn dictation_start(
     app: AppHandle,
@@ -184,12 +186,6 @@ pub async fn dictation_start(
     state: State<'_, AppState>,
     channel: tauri::ipc::Channel<DictationEvent>,
 ) -> CommandResult<()> {
-    if state.is_remote() {
-        return Err(CommandError::new(
-            codes::UNSUPPORTED,
-            "Dictating uses this computer's microphone, so it is not available while this window is looking at a vault on another computer.",
-        ));
-    }
     reserve(state.dictation(), state.capture(), state.voice(), webview.label())?;
     // The microphone would hear the speakers.
     crate::listen::stop_listening(&state);
@@ -211,7 +207,9 @@ async fn try_start(
     state: &State<'_, AppState>,
     channel: tauri::ipc::Channel<DictationEvent>,
 ) -> CommandResult<()> {
-    let DictationLink { input, events } = state.service().dictation_open().await?;
+    let session = state.session().as_session();
+    let opts = jatayu_service::speech::SpeechOpts { voice_check: crate::microphone::voice_check() };
+    let DictationLink { input, events } = session.dictation_open(opts).await?;
 
     // What the microphone hears goes to the session, and the microphone
     // failing is told to it, which ends it with the reason.
@@ -228,7 +226,7 @@ async fn try_start(
         })
     };
     let options = EngineOptions { microphone: true, speaker: false, echo_cancellation: false };
-    let cleanup = crate::microphone::cleanup(&state.service()).await;
+    let cleanup = crate::microphone::cleanup(&session).await;
     let engine = match AudioEngine::start(options, cleanup, sink).await {
         Ok(engine) => Arc::new(engine),
         Err(e) => {

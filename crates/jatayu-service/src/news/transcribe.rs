@@ -69,7 +69,7 @@ use crate::service::{Service, blocking};
 use crate::speech::decode;
 use crate::speech::detect::{Detected, SpeechDetector, Tuning, build_detector};
 use crate::speech::transcribe::{
-    Hints, Limits, SpeechChunk, Transcriber, build_transcriber, is_faint,
+    Hints, Limits, SpeechChunk, Transcriber, build_transcriber_for, is_faint,
 };
 use futures::future::BoxFuture;
 use jatayu_core::Vault;
@@ -440,13 +440,17 @@ impl Hearing {
     /// The speech model chosen in Settings → Models, which is refused in a
     /// sentence when there is not one -- or when the one chosen cannot be used.
     fn configured(vault: &Vault) -> CommandResult<Self> {
-        let access = vault.speech_access().map_err(|e| {
-            CommandError::new(codes::INVALID, format!("This cannot be transcribed: {e}."))
+        let access = vault.speech_access().map_err(|e| match e {
+            // A month's share used up has its own sentence, which is shown
+            // as it is, and its own code.
+            jatayu_core::Error::QuotaReached(_) => CommandError::from(e),
+            e => CommandError::new(codes::INVALID, format!("This cannot be transcribed: {e}.")),
         })?;
-        let transcriber = build_transcriber(&access.config.transcriber, access.key)?;
+        let language = access.config.language.clone();
+        let transcriber = build_transcriber_for(access)?;
         Ok(Self {
             transcriber,
-            language: access.config.language.clone(),
+            language,
             detect: Box::new(|| match build_detector(TUNING) {
                 Ok(detector) => Some(detector),
                 Err(e) => {
@@ -587,10 +591,7 @@ fn subject(vault: &Vault, job: Job) -> CommandResult<Subject> {
             let story = vault.story(id)?;
             let show = vault.news_source(story.source_id).map(|s| s.title).unwrap_or_default();
             let media = story.files.media.and_then(live);
-            let date = jatayu_core::model::local_date_in(
-                story.published_at,
-                &jatayu_core::model::system_tz(),
-            );
+            let date = jatayu_core::model::local_date_in(story.published_at, &vault.zone_name());
             let date = format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day());
             let (dir, stem) = match media.as_ref().and_then(|m| m.dir().map(|d| (d, &m.name))) {
                 Some((dir, name)) => (Some(dir.to_string()), without_extension(name).to_string()),
@@ -636,7 +637,7 @@ fn subject(vault: &Vault, job: Job) -> CommandResult<Subject> {
                 .unwrap_or("Files")
                 .to_string();
             let date = entry.when();
-            let date = jatayu_core::model::local_date_in(date, &jatayu_core::model::system_tz());
+            let date = jatayu_core::model::local_date_in(date, &vault.zone_name());
             Ok(Subject {
                 title: without_extension(&entry.name).to_string(),
                 source,
@@ -1009,10 +1010,7 @@ impl PlainCopy {
         // The folder a build under a former name decrypted recordings into
         // (`karmayoga-transcripts`) goes whole: what is in it is somebody's
         // recording in the clear, which nothing of today's would ever find.
-        crate::scratch::remove_former(
-            &jatayu_core::files::disk::scratch_base(vault.path()),
-            SCRATCH_NAME,
-        );
+        crate::scratch::remove_former(&scratch_root(vault), SCRATCH_NAME);
         // The extension is what the decoder is told of the format.
         let extension =
             Path::new(&entry.name).extension().and_then(|e| e.to_str()).unwrap_or("audio");
@@ -1033,10 +1031,20 @@ impl Drop for PlainCopy {
 /// What the folder of decrypted recordings is called, in the cache folder.
 const SCRATCH_NAME: &str = "jatayu-transcripts";
 
+/// The folder scratch is made in: the person's own scratch directory on a
+/// server holding several people (memory-backed, wiped at lock), and where it
+/// always was on a personal installation.
+fn scratch_root(vault: &Vault) -> PathBuf {
+    match vault.layout() {
+        Some(layout) => layout.scratch,
+        None => jatayu_core::files::disk::scratch_base(vault.path()),
+    }
+}
+
 /// Where decrypted recordings are put to be listened to: outside the files
 /// folder, which a sync tool may be carrying to every device.
 fn scratch_dir(vault: &Vault) -> PathBuf {
-    jatayu_core::files::disk::scratch_base(vault.path()).join(SCRATCH_NAME)
+    scratch_root(vault).join(SCRATCH_NAME)
 }
 
 /// Remove what a crash left: copies nobody is reading any more. Only those

@@ -53,14 +53,29 @@ const APP_COMMANDS: &[&str] = &[
     // Looking at a vault on another computer.
     "list_remotes",
     "connect_remote",
+    "connect_remote_login",
+    "enroll_remote",
+    "enable_remote_unlock",
+    "disable_remote_unlock",
     "reconnect_remote",
     "disconnect_remote",
     "forget_remote",
+    // When the server restarts: how it reaches this person.
+    "get_wake_contact",
+    "set_wake_contact",
+    "rotate_wake_topic",
+    "test_wake_contact",
+    // Administering a server holding several people's vaults.
+    "admin_status",
+    "set_admin_token",
+    "clear_admin_token",
+    "admin_call",
     // Serving this vault to other machines.
     "share_status",
     "share_start",
     "share_stop",
     "new_pairing_code",
+    "share_invite_desktop",
     "cancel_pairing",
     "revoke_device",
     "set_remote_unlock",
@@ -122,11 +137,19 @@ const APP_COMMANDS: &[&str] = &[
     "save_mail_part",
     // The files catalog's desktop half.
     "pick_and_import_files",
+    "import_paths",
     "pick_files_folder",
     "open_file_externally",
     "reveal_file",
     "export_files",
     "upload_chunk",
+    // A plain copy of the connected server's files on this computer.
+    "mirror_status",
+    "mirror_save_settings",
+    "mirror_pick_root",
+    "mirror_sync_now",
+    "mirror_confirm_held_back",
+    "mirror_reveal",
     // Where the player plays a file from, on Linux.
     "media_address",
     // This process's own furniture.

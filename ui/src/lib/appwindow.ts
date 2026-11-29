@@ -23,11 +23,10 @@
 //   - which app was last open is not remembered from here, so the main
 //     window comes back where it was left.
 //
-// Only for a vault in this process. Each window's writes reach the others
-// because the shell stamps them with the window they came from, and a vault
-// on another computer stamps them with this machine instead -- and sends
-// nothing back to the machine that wrote. So the way to open one is not
-// offered on a remote vault, and the shell refuses it there.
+// On a vault in this process or on a server alike. Each window's writes reach
+// the others because the shell stamps them with the window they came from;
+// on a server the shell names each window to it, so the server sends a
+// window's change to the others and not back to the one that wrote.
 //
 // In the browser preview, `?window=todo` stands in for the label.
 

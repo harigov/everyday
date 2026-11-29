@@ -33,6 +33,10 @@
 use crate::error::{CommandError, CommandResult, codes};
 use serde::{Deserialize, Serialize};
 
+/// How long a paired desktop's password proof lets it make owner-only edits
+/// that move a secret -- see [`Ctx::require_trusted`].
+pub const PROOF_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// What a caller is allowed to reach.
 ///
 /// One per domain, plus three that are not domains: [`Scope::All`], which
@@ -211,6 +215,13 @@ impl Scope {
         if self == Scope::Any {
             return !scopes.is_empty();
         }
+        // `Admin` configures the server itself -- who is on it, what it
+        // shares, where its backups go -- and is never implied by `All`,
+        // which is everything in *one person's* vault. On a server with
+        // several people, every one of them holds `All` over their own.
+        if self == Scope::Admin {
+            return scopes.contains(&Scope::Admin);
+        }
         scopes.iter().any(|s| *s == Scope::All || *s == self)
     }
 
@@ -298,6 +309,19 @@ pub enum Caller {
     Socket,
     /// A paired device, by the id it was given at pairing time.
     Device(String),
+    /// A paired copy of the desktop app that its owner paired *as a desk*,
+    /// by its device id: the person is sitting at it.
+    ///
+    /// Decided by the owner when the pairing code was minted on the machine
+    /// holding the vault -- never by anything the device sends -- and never
+    /// an MCP token or a browser. It counts as present ([`Ctx::is_present`]):
+    /// it gets the assistant's desk actions through its own desk channel and
+    /// may make the owner-only edits that `Local` may, with a fresh password
+    /// proof for the ones that move a secret ([`Ctx::require_trusted`]). It is
+    /// *not* local ([`Ctx::is_local`]): a path it names is a path on another
+    /// computer, so reading host paths and spawning host programs stay with
+    /// this process's own windows.
+    Desktop(String),
     /// The assistant, running a routine nobody asked for just now, named by
     /// the run it is doing.
     ///
@@ -321,7 +345,17 @@ impl Caller {
             Caller::Window(origin) => Some(origin.as_str()),
             Caller::Socket => Some("socket"),
             Caller::Device(id) => Some(id.as_str()),
+            Caller::Desktop(id) => Some(id.as_str()),
             Caller::Assistant(_) => Some("assistant"),
+        }
+    }
+
+    /// The paired device's id, for a [`Caller::Device`] or a
+    /// [`Caller::Desktop`]: the registry row to check when it is revoked.
+    pub fn device_id(&self) -> Option<&str> {
+        match self {
+            Caller::Device(id) | Caller::Desktop(id) => Some(id.as_str()),
+            _ => None,
         }
     }
 
@@ -346,12 +380,33 @@ pub struct Ctx {
     /// which already applied it is answered from the record rather than
     /// applied twice. See [`crate::idempotency`].
     pub request_id: Option<String>,
+    /// Which window of the calling device made this call -- `"local"` for
+    /// its main window, `"window:app-todo"` for an app's own window -- as the
+    /// device named it. Set only by the server's authentication, only for a
+    /// [`Caller::Device`] or [`Caller::Desktop`], and only ever an origin
+    /// suffix (see [`Ctx::origin`]): it never changes who the caller is or
+    /// what it may reach.
+    pub window: Option<String>,
+    /// Whose vault this call is for, on a server holding several people's.
+    /// `None` on a personal installation. Set by the server's authentication
+    /// from the device row, and checked against the service the call reaches
+    /// -- see `Service::call`.
+    pub user: Option<jatayu_core::id::UserId>,
 }
 
 impl Ctx {
     /// The window in this process: everything, no request ids needed.
     pub fn local() -> Self {
-        Self { caller: Caller::Local, scopes: vec![Scope::All], proved_at: None, request_id: None }
+        // `Admin` named beside `All`, which no longer implies it: the window
+        // in this process is the machine's own, and configures it.
+        Self {
+            caller: Caller::Local,
+            scopes: vec![Scope::All, Scope::Admin],
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     /// Another window in this process, named by its label: everything, as
@@ -377,6 +432,71 @@ impl Ctx {
     /// its programs, or the stored passwords.
     pub fn is_local(&self) -> bool {
         matches!(self.caller, Caller::Local | Caller::Window(_))
+    }
+
+    /// The person is at a desk: this process's own windows, or a paired
+    /// desktop ([`Caller::Desktop`]). Not the local socket, not a phone or a
+    /// browser, never the assistant. What the desk actions and the
+    /// "only somebody sitting here" decisions ask -- as opposed to
+    /// [`Ctx::is_local`], which guards host paths and host programs.
+    pub fn is_present(&self) -> bool {
+        matches!(self.caller, Caller::Local | Caller::Window(_) | Caller::Desktop(_))
+    }
+
+    /// The vault's operator: somebody present ([`Ctx::is_present`]), or a
+    /// process of the same OS user over the local socket (the headless
+    /// command line). For owner-only trust edits.
+    pub fn is_operator(&self) -> bool {
+        self.is_present() || matches!(self.caller, Caller::Socket)
+    }
+
+    /// Whether this caller proved the vault password within `within` of
+    /// `now`.
+    pub fn fresh_proof(&self, within: std::time::Duration, now: jiff::Timestamp) -> bool {
+        let Some(at) = self.proved_at else { return false };
+        let Ok(within) = jiff::SignedDuration::try_from(within) else { return false };
+        now.duration_since(at) <= within && at <= now
+    }
+
+    /// For an owner-only edit that moves a secret or a trust decision: this
+    /// process's windows and the local socket pass; a paired desktop passes
+    /// only with a password proof from the last [`PROOF_WINDOW`]; anybody
+    /// else is refused.
+    pub fn require_trusted(&self, now: jiff::Timestamp) -> CommandResult<()> {
+        match &self.caller {
+            Caller::Local | Caller::Window(_) | Caller::Socket => Ok(()),
+            Caller::Desktop(_) if self.fresh_proof(PROOF_WINDOW, now) => Ok(()),
+            Caller::Desktop(_) => Err(CommandError::new(
+                codes::PROOF_NEEDED,
+                "enter your password again to change this from another computer",
+            )),
+            _ => Err(CommandError::new(
+                codes::FORBIDDEN,
+                "this can only be changed at a computer of your own",
+            )),
+        }
+    }
+
+    /// What a change this call makes is stamped with: the caller's origin,
+    /// and for a paired device that named the window it called from,
+    /// `"{device}#{window}"` -- so the device's other windows hear the change
+    /// while the window that made it does not. Exactly
+    /// [`Caller::origin`] for every other caller and whenever no window was
+    /// named.
+    pub fn origin(&self) -> Option<String> {
+        let base = self.caller.origin()?;
+        match (&self.caller, &self.window) {
+            (Caller::Device(_) | Caller::Desktop(_), Some(window)) => {
+                Some(format!("{base}#{window}"))
+            }
+            _ => Some(base.to_string()),
+        }
+    }
+
+    /// This context, naming the calling device's window.
+    pub fn with_window(mut self, window: Option<String>) -> Self {
+        self.window = window;
+        self
     }
 
     /// Was `scope` granted *by name* -- not merely covered by [`Scope::All`]?

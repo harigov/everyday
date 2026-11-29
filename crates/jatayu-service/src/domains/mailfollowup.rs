@@ -48,7 +48,7 @@ async fn dismiss_follow_up(
     args: DismissFollowUp,
 ) -> CommandResult<()> {
     crate::mail::followup::dismiss_follow_up(&svc, args.id).await?;
-    crate::glance::forget_needs_you();
+    svc.state.glance.forget_needs_you();
     Ok(())
 }
 

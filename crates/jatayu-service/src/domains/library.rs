@@ -30,7 +30,6 @@ use jatayu_core::library::{
     Item, ItemStatus, Kind, LibraryStats, LogEntry, LogEvent, doi_in, item_from_document,
     shelf_for_document,
 };
-use jatayu_core::model::{system_tz, today_local};
 use jatayu_core::store::library::{ItemQuery, LogQuery};
 use jatayu_core::{ItemId, KindId, LogId};
 use serde::{Deserialize, Serialize};
@@ -355,8 +354,8 @@ async fn shrink_cover(svc: Arc<Service>, _ctx: Ctx, args: ShrinkCover) -> Comman
 /// item the ordinary save path would refuse.
 async fn set_item_status(svc: Arc<Service>, _ctx: Ctx, args: SetStatus) -> CommandResult<Item> {
     let vault = svc.require()?;
-    let today = today_local();
-    let tz = system_tz();
+    let today = svc.today();
+    let tz = svc.zone_name();
     blocking(move || {
         let mut item = vault.item(args.id)?;
         if item.status == args.status {
@@ -391,8 +390,8 @@ async fn set_item_status(svc: Arc<Service>, _ctx: Ctx, args: SetStatus) -> Comma
 /// on [`set_item_status`].
 async fn set_item_progress(svc: Arc<Service>, _ctx: Ctx, args: SetProgress) -> CommandResult<Item> {
     let vault = svc.require()?;
-    let today = today_local();
-    let tz = system_tz();
+    let today = svc.today();
+    let tz = svc.zone_name();
     let now = svc.now();
     blocking(move || {
         let mut item = vault.item(args.id)?;
@@ -425,14 +424,14 @@ async fn list_logs(svc: Arc<Service>, ctx: Ctx, args: Logs) -> CommandResult<Vec
     Ok(rows)
 }
 
-/// Mint a log row dated today on the machine's own calendar. Unsaved.
+/// Mint a log row dated today on the person's own calendar. Unsaved.
 ///
 /// The date and the time zone are resolved here rather than in a webview so
 /// that "what did I finish today" is decided by the same code that decides
 /// which day a journal entry is filed under.
 async fn new_log(svc: Arc<Service>, _ctx: Ctx, args: NewLog) -> CommandResult<LogEntry> {
     let _ = svc.require()?;
-    Ok(LogEntry::new(args.item_id, args.event, today_local(), system_tz()))
+    Ok(LogEntry::new(args.item_id, args.event, svc.today(), svc.zone_name()))
 }
 
 async fn save_log(svc: Arc<Service>, _ctx: Ctx, args: SaveLog) -> CommandResult<()> {
@@ -510,14 +509,14 @@ async fn run_keep_in_touch(
     crate::keepintouch::run_now(&svc).await
 }
 
-/// Counts for the library sidebar, as of the machine's own calendar year.
+/// Counts for the library sidebar, as of the person's own calendar year.
 async fn library_stats(
     svc: Arc<Service>,
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<LibraryStats> {
     let vault = svc.require()?;
-    let year = today_local().year();
+    let year = svc.today().year();
     blocking(move || Ok(vault.library_stats(year)?)).await
 }
 

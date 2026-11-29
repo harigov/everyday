@@ -1,9 +1,11 @@
 //! The browser routes' tests: sign-in, the media token, and what a session may reach.
 
 use super::*;
+use crate::host::stand_in;
 use crate::web::network::Network;
 use axum::body::Body;
 use axum::http::Request;
+use jatayu_core::id::UserId;
 use jatayu_service::Service;
 use tower::ServiceExt;
 
@@ -36,18 +38,15 @@ fn rig(password: Option<&str>, config: Config) -> Rig {
     let config_dir = tempfile::tempdir().unwrap();
     let registry = Arc::new(Registry::open(config_dir.path().join("devices.json")).unwrap());
     let sessions = Arc::new(Sessions::new());
-    let broadcaster = Arc::new(Broadcaster::new());
-    service.set_events(Arc::new(crate::web::WebSink {
-        broadcaster: broadcaster.clone(),
-        sessions: sessions.clone(),
-    }));
-    let server = Server::for_web(
-        service.clone(),
-        registry.clone(),
+    let broadcaster = Arc::new(crate::sse::Broadcaster::new());
+    let host = Host::personal(service.clone(), registry.clone(), broadcaster.clone(), "Web".into());
+    let person = host.sole().unwrap().id;
+    service.set_events(Arc::new(crate::web::WebSink::new(
         broadcaster.clone(),
-        "Web".into(),
         sessions.clone(),
-    );
+        person,
+    )));
+    let server = Server::for_host(host.clone(), String::new(), Some(sessions.clone()));
     let mut gate = Gate::new(Network::default());
     gate.skip_whois = true;
 
@@ -58,10 +57,10 @@ fn rig(password: Option<&str>, config: Config) -> Rig {
 
     let state = Arc::new(WebState {
         server,
+        host,
         sessions,
         gate: Arc::new(gate),
         assets: Assets::folder(ui.path().to_path_buf()),
-        broadcaster,
         registry,
         config,
         origins: RwLock::new(vec![ORIGIN.into()]),
@@ -242,15 +241,18 @@ async fn the_password_opens_a_session_and_a_wrong_one_does_not() {
 #[tokio::test]
 async fn a_session_named_by_the_client_is_not_believed() {
     let rig = rig(Some(PASSWORD), Config::default());
-    let opened = rig
-        .state
-        .sessions
-        .open(PEER.parse::<SocketAddr>().unwrap().ip(), rig.service.get().unwrap().path());
+    let person = rig.state.host.sole().unwrap().id;
+    let opened = rig.state.sessions.open(
+        &person,
+        PEER.parse::<SocketAddr>().unwrap().ip(),
+        rig.service.get().unwrap().path(),
+    );
     let response = send(
         &rig,
         post("/v1/call/status")
             .header(SESSION_HEADER, &opened.id)
             .header(ACCESS_HEADER, "full")
+            .header(USER_HEADER, person.to_string())
             .header("x-jatayu-protocol", protocol())
             .body(Body::empty())
             .unwrap(),
@@ -523,4 +525,66 @@ async fn too_many_wrong_passwords_lock_that_device_out() {
     // Even the right one is turned away now -- from this device.
     assert_eq!(send(&rig, attempt(PASSWORD), PEER).await.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(send(&rig, attempt(PASSWORD), OTHER_DEVICE).await.status(), StatusCode::OK);
+}
+
+#[test]
+fn a_name_nobody_has_is_counted_like_one_somebody_has() {
+    // The same made-up name is always the same stand-in, so its attempts add
+    // up; another name is another one, so they do not pool; and neither is
+    // anybody's real id.
+    assert_eq!(stand_in("ghost"), stand_in("ghost"));
+    assert_ne!(stand_in("ghost"), stand_in("phantom"));
+    assert_ne!(stand_in("ghost"), UserId(uuid::Uuid::nil()));
+}
+
+#[test]
+fn every_failed_sign_in_says_the_same_words() {
+    let e = not_right();
+    assert_eq!(e.code, codes::BAD_PASSWORD);
+    // No name, no "locked", no "switched off" in it.
+    for word in ["locked", "disabled", "exist", "no such", "unknown"] {
+        assert!(!e.message.to_lowercase().contains(word), "{}", e.message);
+    }
+}
+
+#[test]
+fn the_gatekeeper_stamps_the_person_beside_the_session() {
+    let person = UserId(uuid::Uuid::from_u128(7));
+    let info = session::SessionInfo {
+        id: "web-1".into(),
+        proved_at: jiff::Timestamp::now(),
+        user: person,
+    };
+    let mut headers = HeaderMap::new();
+    mark(&mut headers, &info, "full");
+    assert_eq!(headers[SESSION_HEADER], "web-1");
+    assert_eq!(headers[ACCESS_HEADER], "full");
+    assert_eq!(headers[USER_HEADER].to_str().unwrap(), person.to_string());
+}
+
+#[tokio::test]
+async fn a_person_named_by_the_client_is_not_believed_either() {
+    let rig = rig(Some(PASSWORD), Config::default());
+    let person = rig.state.host.sole().unwrap().id;
+    let someone_else = UserId(uuid::Uuid::from_u128(9));
+    // A real session, but with no cookie behind the request: the headers are
+    // the client's own, and the gatekeeper removes them.
+    let opened = rig.state.sessions.open(
+        &person,
+        PEER.parse::<SocketAddr>().unwrap().ip(),
+        rig.service.get().unwrap().path(),
+    );
+    let response = send(
+        &rig,
+        post("/v1/call/status")
+            .header(SESSION_HEADER, &opened.id)
+            .header(ACCESS_HEADER, "full")
+            .header(USER_HEADER, someone_else.to_string())
+            .header("x-jatayu-protocol", protocol())
+            .body(Body::empty())
+            .unwrap(),
+        PEER,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }

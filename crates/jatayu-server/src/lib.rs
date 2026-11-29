@@ -39,9 +39,15 @@
 //! what this arrangement exists to avoid, and a client that could edit offline
 //! would be doing it.
 
+pub mod admin;
 pub mod auth;
 pub mod client;
+pub mod desk;
+pub mod dictation;
+pub mod frames;
 pub mod health;
+pub mod host;
+pub mod listen;
 pub mod mcp;
 pub mod pairing;
 pub mod routes;
@@ -49,6 +55,7 @@ pub mod screentime;
 pub mod sse;
 pub mod tls;
 pub mod voice;
+pub mod wake;
 pub mod web;
 pub mod wire;
 
@@ -62,6 +69,7 @@ use std::sync::Arc;
 pub use auth::{DeviceInfo, Registry};
 pub use routes::{Server, Transport};
 pub use sse::{Broadcaster, Fanout};
+pub use wake::{Notifier, WakeConfig};
 
 /// The port a vault is served on by default.
 ///
@@ -255,7 +263,35 @@ pub async fn start(
         fingerprint,
         config.allow_remote_unlock,
     );
+    listen(server, identity, config).await
+}
 
+/// [`start`] for a [`host::Host`], which may hold several people's vaults:
+/// the same listener over the same router, answering each request from the
+/// runtime of whoever it authenticated as.
+///
+/// `identity` is the one certificate every person pins. A shared server must
+/// not make a new one on its own when the names it answers on change -- that
+/// would unpair every device of every person at once -- so the caller loads
+/// it with [`tls::Identity::load_or_create_with`] and `regenerate` off, which
+/// fails startup with a message instead.
+pub async fn start_host(
+    host: Arc<host::Host>,
+    identity: Option<tls::Identity>,
+    config: &Config,
+) -> CommandResult<Running<Arc<Server>>> {
+    let fingerprint = identity.as_ref().map(|i| i.fingerprint.clone()).unwrap_or_default();
+    let server = Server::for_host(host, fingerprint, None);
+    listen(server, identity, config).await
+}
+
+/// Bind `config.listen` and answer `server` there: what [`start`] and
+/// [`start_host`] share once each has built its server.
+async fn listen(
+    server: Arc<Server>,
+    identity: Option<tls::Identity>,
+    config: &Config,
+) -> CommandResult<Running<Arc<Server>>> {
     let listener = tokio::net::TcpListener::bind(config.listen).await.map_err(|e| {
         CommandError::new("io", format!("could not listen on {}: {e}", config.listen))
     })?;
@@ -325,7 +361,7 @@ fn spawn_server<S>(
             tokio::spawn(async move {
                 if let Err(e) = axum_server::from_tcp_rustls(std_listener, acceptor)
                     .handle(handle)
-                    .serve(router.into_make_service())
+                    .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                     .await
                 {
                     tracing::warn!(error = %e, "the server stopped");
@@ -346,9 +382,12 @@ fn spawn_server<S>(
                 let shutdown = async move {
                     let _ = rx.wait_for(|stop| *stop).await;
                 };
-                if let Err(e) = axum::serve(listener, router.into_make_service())
-                    .with_graceful_shutdown(shutdown)
-                    .await
+                if let Err(e) = axum::serve(
+                    listener,
+                    router.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(shutdown)
+                .await
                 {
                     tracing::warn!(error = %e, "the server stopped");
                 }
@@ -398,6 +437,133 @@ pub async fn serve_socket(
         let _ = std::fs::remove_file(&path);
     });
     Ok(shutdown)
+}
+
+/// Serve the administrator's socket on a server holding several people's
+/// vaults: [`admin::admin_router`] and nothing else, to a peer the operating
+/// system says may be the administrator.
+///
+/// Never the router people use -- see [`serve_socket`], which a shared server
+/// does not run -- so nothing that connects here can reach anybody's vault,
+/// whatever it is. What it can do is what the admin routes do: the people,
+/// their devices, the server's settings and models, backups. The peer's
+/// credentials are checked at accept time, before a byte is read from it: see
+/// [`peer_allowed`]. The socket sits in a directory only its owner can enter,
+/// as [`serve_socket`]'s does, so this is a second lock on a door that is
+/// already shut; it is there because a directory's mode is the one thing an
+/// operator can change by accident.
+///
+/// Allows root and the user the directory belongs to -- the one this process
+/// runs as -- and nobody else. To let a separate administrator account in,
+/// use [`serve_admin_socket_for`].
+#[cfg(unix)]
+pub async fn serve_admin_socket(
+    host: Arc<host::Host>,
+    path: &Path,
+) -> CommandResult<tokio::sync::watch::Sender<bool>> {
+    serve_admin_socket_for(host, path, &[]).await
+}
+
+/// [`serve_admin_socket`], also allowing the user ids in `also` -- the
+/// invoking administrator's, when it is not the one this process runs as.
+#[cfg(unix)]
+pub async fn serve_admin_socket_for(
+    host: Arc<host::Host>,
+    path: &Path,
+    also: &[u32],
+) -> CommandResult<tokio::sync::watch::Sender<bool>> {
+    use std::os::unix::fs::MetadataExt;
+    let _ = std::fs::remove_file(path);
+    let Some(parent) = path.parent() else {
+        return Err(CommandError::new(
+            "invalid",
+            format!("{} has no directory to put a socket in", path.display()),
+        ));
+    };
+    jatayu_core::fsutil::create_private_dir(parent)
+        .map_err(|e| CommandError::new("io", format!("{}: {e}", parent.display())))?;
+    refuse_a_shared_directory(parent)?;
+    // The directory is ours -- it was just made private by this process, or
+    // was already and `refuse_a_shared_directory` agreed -- so its owner is
+    // the user this process runs as.
+    let owner = std::fs::symlink_metadata(parent)
+        .map_err(|e| CommandError::new("io", format!("{}: {e}", parent.display())))?
+        .uid();
+    let mut allowed = vec![owner];
+    allowed.extend_from_slice(also);
+
+    let listener = tokio::net::UnixListener::bind(path)
+        .map_err(|e| CommandError::new("io", format!("could not bind {}: {e}", path.display())))?;
+    restrict_socket(path);
+
+    let (shutdown, mut rx) = tokio::sync::watch::channel(false);
+    // Marked as the administrator's own: the peer was checked at accept.
+    let router = admin::admin_socket_router(host);
+    let listener = CredentialedListener { inner: listener, allowed };
+    let path = path.to_path_buf();
+    tokio::spawn(async move {
+        let shutdown = async move {
+            let _ = rx.wait_for(|stop| *stop).await;
+        };
+        if let Err(e) =
+            axum::serve(listener, router.into_make_service()).with_graceful_shutdown(shutdown).await
+        {
+            tracing::warn!(error = %e, "the administrator's socket stopped");
+        }
+        let _ = std::fs::remove_file(&path);
+    });
+    Ok(shutdown)
+}
+
+/// May a peer running as `uid` talk to the administrator's socket? Root, and
+/// anybody in `allowed`.
+#[cfg(unix)]
+fn peer_allowed(uid: u32, allowed: &[u32]) -> bool {
+    uid == 0 || allowed.contains(&uid)
+}
+
+/// A Unix listener that hands on only the peers [`peer_allowed`] says may
+/// come in. A peer that may not is closed on without being served, and one
+/// whose credentials cannot be read is treated the same way: fail closed.
+#[cfg(unix)]
+struct CredentialedListener {
+    inner: tokio::net::UnixListener,
+    allowed: Vec<u32>,
+}
+
+#[cfg(unix)]
+impl axum::serve::Listener for CredentialedListener {
+    type Io = tokio::net::UnixStream;
+    type Addr = tokio::net::unix::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.inner.accept().await {
+                Ok((stream, addr)) => match stream.peer_cred() {
+                    Ok(cred) if peer_allowed(cred.uid(), &self.allowed) => return (stream, addr),
+                    Ok(cred) => {
+                        tracing::warn!(
+                            uid = cred.uid(),
+                            "refused a peer on the administrator's socket"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "could not read a peer's credentials; refused");
+                    }
+                },
+                Err(e) => {
+                    tracing::warn!(error = %e, "the administrator's socket could not accept");
+                    // As the standard listener does: a resource limit that
+                    // would otherwise spin.
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
 }
 
 /// Refuse to put the socket in a directory anybody but its owner can reach
@@ -520,4 +686,51 @@ pub fn install_crypto_provider() {
 /// A sink that sends to the window and to every connected device.
 pub fn fanout(local: Arc<dyn EventSink>, broadcaster: Arc<Broadcaster>) -> Arc<dyn EventSink> {
     Arc::new(Fanout::new(vec![local, broadcaster]))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_and_the_listed_users_may_reach_the_administrators_socket_and_nobody_else() {
+        assert!(peer_allowed(0, &[]), "root is the administrator of last resort");
+        assert!(peer_allowed(1000, &[1000]));
+        assert!(peer_allowed(1001, &[1000, 1001]));
+        assert!(!peer_allowed(1002, &[1000, 1001]));
+        assert!(!peer_allowed(1000, &[]));
+    }
+
+    /// A peer this process itself is: the real thing the accept loop asks,
+    /// on a socket pair, so the credentials read are the operating
+    /// system's and not a stand-in.
+    #[tokio::test]
+    async fn a_listener_serves_a_peer_that_is_allowed_and_skips_one_that_is_not() {
+        use axum::serve::Listener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("admin.sock");
+        let inner = tokio::net::UnixListener::bind(&path).unwrap();
+        // This test process's own user: found from its own connection.
+        let probe = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let (accepted, _) = inner.accept().await.unwrap();
+        let me = accepted.peer_cred().unwrap().uid();
+        drop((probe, accepted));
+
+        // Allowed: handed on.
+        let mut listener = CredentialedListener { inner, allowed: vec![me] };
+        let _client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let (stream, _) = listener.accept().await;
+        assert_eq!(stream.peer_cred().unwrap().uid(), me);
+
+        // Not allowed (unless this test runs as root, which is allowed
+        // whatever the list says): never handed on.
+        if me != 0 {
+            listener.allowed = vec![me.wrapping_add(1)];
+            let _second = tokio::net::UnixStream::connect(&path).await.unwrap();
+            let waited =
+                tokio::time::timeout(std::time::Duration::from_millis(300), listener.accept())
+                    .await;
+            assert!(waited.is_err(), "a peer that was not on the list was served");
+        }
+    }
 }

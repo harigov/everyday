@@ -8,7 +8,7 @@
 //
 // See `docs/plans/listen.md`.
 
-import { api, dictationStart, hasShell, isMock } from './api'
+import { api, dictationStart, hasShell, isMock, mobileShell } from './api'
 import { app, errorMessage, isLocked, quietly } from './state.svelte'
 import type { DictationEnd, DictationEvent, DictationState } from './types'
 
@@ -45,9 +45,9 @@ class Dictation {
     app.onLock(() => this.#lock())
   }
 
-  /** This window can listen: the desktop app, on a vault of its own. */
+  /** This window can listen: the desktop app, on a vault of its own or on a server (the server hears the microphone through the shell). */
   get available(): boolean {
-    return isMock || (hasShell && app.remote === null)
+    return isMock || (hasShell && !mobileShell)
   }
 
   /**

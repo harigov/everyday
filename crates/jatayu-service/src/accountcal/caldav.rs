@@ -94,12 +94,12 @@ use jatayu_core::calendar::{
 use jatayu_core::id::CalendarId;
 
 use super::tokens::{self, Credential};
-use super::{RemoteCalendar, deterministic_event_id, sync_window};
+use super::{RemoteCalendar, deterministic_event_id, sync_window_on};
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
 
 /// Largest number of occurrences one recurring `VEVENT` is expanded into
-/// before the result is filtered down to [`sync_window`]. Generous -- the
+/// before the result is filtered down to [`super::sync_window_on`]. Generous -- the
 /// window is at most three years -- and bounded for the same reason
 /// `feeds::MAX_FEED_BYTES` is: a malformed or malicious `RRULE` (a daily
 /// event with no `UNTIL` or `COUNT`) must cost this process a fixed amount
@@ -196,6 +196,9 @@ fn client_for(credential: Credential, server: &Uri) -> CommandResult<Client> {
              password unencrypted; use https:// unless the server is on this computer, your own \
              network or your tailnet",
         ));
+    }
+    if let Some(host) = server.host() {
+        crate::http::refuse_private_host(host)?;
     }
     let https = https_connector()?;
     let raw: LegacyClient<Connector, String> =
@@ -464,7 +467,7 @@ pub async fn sync(
     // A recurring resource is only refetched and re-expanded when its own
     // etag moves -- fine for what *changed about the event*, but the window
     // occurrences are materialised into slides forward every day regardless
-    // ([`sync_window`]), and an unending weekly meeting whose etag has not
+    // ([`super::sync_window_on`]), and an unending weekly meeting whose etag has not
     // moved in a year still needs fresh occurrences added at the window's
     // far edge. Once the window has moved more than a month past where
     // every recurring href was last expanded to, this forces a refetch of
@@ -472,7 +475,7 @@ pub async fn sync(
     // doc's "Re-expanding a recurring event as the window moves" for why
     // refetching, rather than keeping the raw iCalendar around, is the
     // choice here.
-    let window = sync_window();
+    let window = sync_window_on(svc.today());
     let reexpand_due = needs_reexpansion(calendar.account_sync.expanded_through, window.1);
     let mut changed = changed;
     if reexpand_due {
@@ -512,7 +515,7 @@ pub async fn sync(
             .request(GetCalendarResources::new(href).with_hrefs(changed.iter().cloned()))
             .await
             .map_err(describe)?;
-        let tz = jatayu_core::model::system_tz();
+        let tz = svc.zone_name();
         let mut answered: HashSet<String> = HashSet::new();
         for resource in fetched.resources {
             answered.insert(resource.href.clone());
@@ -1043,7 +1046,7 @@ fn alarms_of(
 /// due, the same as any other "never synced" state in this codebase.
 ///
 /// A month's grace (31 days) rather than re-expanding on every single sync:
-/// [`super::sync_window`] moves by a day each time `sync` runs, and forcing
+/// [`super::sync_window_on`] moves by a day each time `sync` runs, and forcing
 /// a multiget of every recurring href on every one of those days would cost
 /// as much network traffic as the etag diff this whole mechanism exists to
 /// avoid. A month is generous next to the two-year forward reach of the

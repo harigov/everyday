@@ -197,6 +197,8 @@ async fn a_client_without_the_run_of_the_vault_cannot_export_it() {
         scopes: vec![Scope::Notes],
         proved_at: None,
         request_id: None,
+        window: None,
+        user: None,
     };
     let e =
         svc.call(narrow, "start_export", json!({ "parts": [], "media": false })).await.unwrap_err();

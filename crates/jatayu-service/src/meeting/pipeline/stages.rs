@@ -35,14 +35,19 @@ type Kit = ();
 /// Every 30-second chunk, cut into speech turns: with the speech kit, real
 /// VAD; without it, one turn spanning the whole chunk, so [`group_turns`]
 /// and [`map_segment`] serve both paths.
-fn turns_of(samples: &[i16], kit: Option<&Kit>) -> Vec<(u64, u64)> {
+///
+/// An engine that failed is an error, not silence: the chunk is then not
+/// marked transcribed, and the retry the pipeline already has does it again,
+/// where an empty answer would have been saved as a chunk with nobody
+/// speaking in it.
+fn turns_of(samples: &[i16], kit: Option<&Kit>) -> CommandResult<Vec<(u64, u64)>> {
     #[cfg(feature = "speech")]
     if let Some(kit) = kit {
-        return kit.vad(samples);
+        return kit.try_vad(samples);
     }
     #[cfg(not(feature = "speech"))]
     let _ = kit;
-    if samples.is_empty() { Vec::new() } else { vec![(0, ms_of(samples.len()))] }
+    Ok(if samples.is_empty() { Vec::new() } else { vec![(0, ms_of(samples.len()))] })
 }
 
 /// Transcribe every chunk not yet marked [`ChunkMeta::transcribed`], saving
@@ -123,7 +128,7 @@ pub(crate) async fn transcribe_stage(
                 source_for_read.read_chunk(id, meta_for_read.track, meta_for_read.seq)?;
             let floor = hallucination::noise_floor(&samples);
             let len_ms = ms_of(samples.len());
-            let mut turns = after_head(&turns_in(&samples), meta_for_read.head_ms);
+            let mut turns = after_head(&turns_in(&samples)?, meta_for_read.head_ms);
 
             // Only with real voice detection: without it the whole chunk is
             // one turn, which always "runs over" and would carry for ever.
@@ -133,7 +138,10 @@ pub(crate) async fn transcribe_stage(
                 && let Some(next) = next.as_ref()
                 && next.start_ms.abs_diff(meta_for_read.start_ms + len_ms) <= CONTIGUOUS_MS
                 && let Ok(next_samples) = source_for_read.read_chunk(id, next.track, next.seq)
-                && let Some(wanted) = carry_into(&turns_in(&next_samples))
+                // A sentence that is not carried over is a sentence heard in
+                // two halves, not one lost: the next chunk is its own work.
+                && let Ok(next_turns) = turns_in(&next_samples)
+                && let Some(wanted) = carry_into(&next_turns)
                 && let Some(last) = turns.last_mut()
                 && let Some(end) = carry_end(&next_samples, len_ms.saturating_sub(last.0), wanted)
             {
@@ -356,7 +364,16 @@ fn diarise_hints(
     }
     for meta in chunks.iter().filter(|c| c.track == Track::System) {
         let Ok(samples) = source.read_chunk(id, Track::System, meta.seq) else { continue };
-        let dia = kit.diarise(&samples);
+        // Speakers are hints, which a recording gets by without; a kit that
+        // failed on this chunk leaves it without them, as one that heard
+        // nobody would.
+        let dia = match kit.try_diarise(&samples) {
+            Ok(dia) => dia,
+            Err(e) => {
+                tracing::warn!(error = %e.message, "could not tell the speakers apart in a chunk");
+                continue;
+            }
+        };
         if dia.is_empty() {
             continue;
         }
@@ -919,7 +936,9 @@ async fn embed_segment(
         let end_ms = seg.end_ms;
         return blocking(move || {
             let samples = read_range(source.as_ref(), id, track, &chunks, start_ms, end_ms)?;
-            Ok(kit.embed(&samples).unwrap_or_default())
+            // A failed engine fails the work, which is tried again, rather than
+            // a speaker with no voice.
+            Ok(kit.try_embed(&samples)?.unwrap_or_default())
         })
         .await;
     }

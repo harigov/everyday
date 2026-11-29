@@ -99,7 +99,17 @@ impl VoiceIsolation {
     /// Fails when it is not downloaded, will not load, or `sample` is too
     /// short. Blocking: about two seconds.
     pub fn load(sample: &[i16]) -> CommandResult<VoiceIsolation> {
-        voice_isolation(sample).map(VoiceIsolation)
+        Self::load_in(sample, None)
+    }
+
+    /// [`VoiceIsolation::load`], with the sample handed to the model through
+    /// a file inside `scratch` -- a person's own scratch directory on a
+    /// server holding several people (memory-backed, owner-only) -- rather
+    /// than in the data directory. The voice is biometric: it should not reach
+    /// a disk the administrator can read, even for the instant the model
+    /// needs it. `None` is exactly [`VoiceIsolation::load`].
+    pub fn load_in(sample: &[i16], scratch: Option<&Path>) -> CommandResult<VoiceIsolation> {
+        voice_isolation(sample, scratch).map(VoiceIsolation)
     }
 }
 
@@ -126,9 +136,18 @@ impl MicCleanup {
     /// when a model it asks for is not downloaded or will not load. Blocking:
     /// loading and priming take about two seconds.
     pub fn build(cleanup: &Cleanup) -> CommandResult<Option<MicCleanup>> {
+        Self::build_in(cleanup, None)
+    }
+
+    /// [`MicCleanup::build`], with the voice sample's file made inside
+    /// `scratch` -- see [`VoiceIsolation::load_in`].
+    pub fn build_in(
+        cleanup: &Cleanup,
+        scratch: Option<&Path>,
+    ) -> CommandResult<Option<MicCleanup>> {
         let noise = if cleanup.strong_noise { Some(NoiseFilter::load()?) } else { None };
         let voices = match &cleanup.voice_sample {
-            Some(sample) => Some(VoiceIsolation::load(sample)?),
+            Some(sample) => Some(VoiceIsolation::load_in(sample, scratch)?),
             None => None,
         };
         Ok(MicCleanup::new(noise, voices))
@@ -188,7 +207,10 @@ fn noise_filter() -> CommandResult<sherpa_onnx::OnlineSpeechDenoiser> {
         .ok_or_else(|| CommandError::new(codes::INTERNAL, "could not load the noise filter"))
 }
 
-fn voice_isolation(sample: &[i16]) -> CommandResult<sherpa_onnx::OnlineSpeechDenoiser> {
+fn voice_isolation(
+    sample: &[i16],
+    scratch: Option<&Path>,
+) -> CommandResult<sherpa_onnx::OnlineSpeechDenoiser> {
     let paths = files::voice_isolation_paths().ok_or_else(|| missing("Removing other voices"))?;
     if sample.len() < (SAMPLE_RATE * 3) as usize {
         return Err(CommandError::new(
@@ -196,7 +218,11 @@ fn voice_isolation(sample: &[i16]) -> CommandResult<sherpa_onnx::OnlineSpeechDen
             "The recording of your voice is too short to tell it from others. Record it again.",
         ));
     }
-    let held = HeldSample::write_in(&HeldSample::dir(), sample)?;
+    let dir = match scratch {
+        Some(scratch) => scratch.join("voice-sample"),
+        None => HeldSample::dir(),
+    };
+    let held = HeldSample::write_in(&dir, sample)?;
     let config = sherpa_onnx::OnlineSpeechDenoiserConfig {
         model: sherpa_onnx::OfflineSpeechDenoiserModelConfig {
             voxlock: sherpa_onnx::OfflineSpeechDenoiserVoxLockModelConfig {

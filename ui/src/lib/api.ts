@@ -100,6 +100,8 @@ import type {
   ChatLinkId,
   Connected,
   Connection,
+  Enrolled,
+  ModelSources,
   ConversationId,
   Destination,
   Draft,
@@ -228,6 +230,10 @@ import type {
   ToolPolicy,
 } from './types'
 import { VaultError } from './types'
+import type { AdminOp, AdminStatus, AdminWhoami } from './admin'
+import type { MirrorSettings, MirrorStatus } from './mirror'
+import type { UsageSummary } from './usage'
+import type { WakeChange, WakeContact, WakeTest } from './wake'
 import { CHANGE_KINDS, COMMAND_NAMES, SERVICE_COMMANDS } from './generated/commands'
 import type { ChangeKind, Commands } from './generated/commands'
 import type { Section } from './apps'
@@ -241,6 +247,7 @@ import {
   onWebLockState,
   onWebNotification,
   webInvoke,
+  webMultiUser,
   webSendMessage,
   webUploadChunk,
 } from './web'
@@ -760,6 +767,16 @@ const PHONE_SHELL_COMMANDS = new Set([
   'reconnect_remote',
   'disconnect_remote',
   'forget_remote',
+  'connect_remote_login',
+  'enroll_remote',
+  'enable_remote_unlock',
+  'disable_remote_unlock',
+  // How the server reaches this person after a restart, while their vault is
+  // locked: the phone's gap, since a closed app is told nothing.
+  'get_wake_contact',
+  'set_wake_contact',
+  'rotate_wake_topic',
+  'test_wake_contact',
   'put_blob',
   'send_message',
   'post_notification',
@@ -806,6 +823,49 @@ if (MOBILE_SHELL) {
 }
 
 /**
+ * The error code a server answers with when a paired desktop asks for
+ * something that wants the password typed just now (see `Ctx::require_trusted`
+ * in the service): changing a Matrix trusted device, an account's server, a
+ * health token. Matches `codes::PROOF_NEEDED` there.
+ */
+export const PROOF_NEEDED = 'proof_needed'
+
+/** Asks the person for the password and answers whether it was proved. */
+let proofAsker: (() => Promise<boolean>) | null = null
+
+/**
+ * Say how to ask for the password; `ProofDialog` does. Kept out of this file
+ * so the call path has no view in it.
+ */
+export function onProofNeeded(ask: () => Promise<boolean>): void {
+  proofAsker = ask
+}
+
+// The one place a `proof_needed` is answered: ask, and if the password proved
+// try the command once more. Not for `verify_password` itself, whose failure
+// is a wrong password, and only once, so a server that keeps asking surfaces
+// its error instead of a loop. The mock never raises it.
+{
+  const inner = invoke
+  invoke = async <T>(cmd: string, args?: InvokeArgs, requestId?: string): Promise<T> => {
+    try {
+      return await inner<T>(cmd, args, requestId)
+    } catch (e) {
+      if (
+        !(e instanceof VaultError) ||
+        e.code !== PROOF_NEEDED ||
+        cmd === 'verify_password' ||
+        !proofAsker
+      ) {
+        throw e
+      }
+      if (!(await proofAsker())) throw e
+      return inner<T>(cmd, args, requestId)
+    }
+  }
+}
+
+/**
  * An id for one *logical* write, so a retry of it is answered from the first
  * attempt rather than applied twice.
  *
@@ -842,6 +902,8 @@ export const isMock = MOCK
 export const mobileShell = MOBILE_SHELL
 /** A browser on web access, with no desktop shell behind it. */
 export const isWeb = WEB
+/** A browser on a server of several people: signing in takes a name. */
+export const webAsksName = (): boolean => WEB && webMultiUser()
 /** The desktop shell is here: a tray, windows, files saved by the shell. */
 export const hasShell = SHELL
 
@@ -979,11 +1041,102 @@ export const api = {
   /** Reconnect to one already paired with. */
   reconnectRemote: (id: string) => invoke<Connected>('reconnect_remote', { id }),
 
+  /**
+   * Sign in to a server holding several people's vaults, by the name and
+   * password the person chose when they joined. `desktop` pairs this device
+   * as a desk of theirs. Answers as `connectRemote` does.
+   */
+  connectRemoteLogin: (link: string, user: string, password: string, desktop: boolean) =>
+    invoke<Connected>('connect_remote_login', { link, user, password, desktop }),
+
+  /**
+   * Join a server with an invitation: the code the administrator gave, and
+   * the password this person chooses. Answers as `connectRemote` does plus the
+   * recovery code, which is shown once and never kept.
+   */
+  enrollRemote: (link: string, code: string, password: string, desktop: boolean) =>
+    invoke<Enrolled>('enroll_remote', { link, code, password, desktop }),
+
+  /**
+   * Let this device send its half of the key back when the server restarts,
+   * so the vault opens without a password. Asks the password. True when it
+   * is now on.
+   */
+  enableRemoteUnlock: (password: string) => invoke<boolean>('enable_remote_unlock', { password }),
+
+  /** Take this device's half of the key away again. True when it is now off. */
+  disableRemoteUnlock: () => invoke<boolean>('disable_remote_unlock'),
+
+  /** Make (or replace) the recovery code. Shown once; the password is asked. */
+  setRecoveryCode: (password: string) =>
+    callCommand<{ code: string }>('set_recovery_code', { password }),
+
+  /** Remove the recovery code. The password is asked. */
+  clearRecoveryCode: (password: string) => callCommand<void>('clear_recovery_code', { password }),
+
+  /**
+   * Choose a new password with the recovery code, from the lock screen. The
+   * answer carries a NEW recovery code: the old one is spent.
+   */
+  resetPasswordWithRecovery: (code: string, next: string) =>
+    callCommand<{ code: string }>('reset_password_with_recovery', { code, next }),
+
+  /**
+   * Whose each model slot is -- the server's or the person's own. Answers
+   * nothing on a personal installation, and a build without the command
+   * answers the same: callers treat a failure as "all their own".
+   */
+  modelSources: () => callCommand<ModelSources>('model_sources', {}),
+
   /** Look at a vault in this process again. The pairing survives. */
   disconnectRemote: () => invoke<void>('disconnect_remote'),
 
   /** Forget a pairing: the connection and its token. */
   forgetRemote: (id: string) => invoke<void>('forget_remote', { id }),
+
+  // ── Administering a server ─────────────────────────────────────────
+  //
+  // Shell commands, not service commands: they act on the server, not on this
+  // person's vault, and the administrator's token stays in the shell. The page
+  // names an operation (`AdminOp`) and never a path.
+
+  /** Whether this window can offer the page, and whether a token is held. No network. */
+  adminStatus: () => invoke<AdminStatus>('admin_status'),
+  /** Check a pasted token with the server and keep it only if it is accepted. */
+  setAdminToken: (token: string) => invoke<AdminWhoami>('set_admin_token', { token }),
+  /** Forget the token this computer holds for the server. */
+  clearAdminToken: () => invoke<void>('clear_admin_token'),
+  /** One administration request; answers the route's JSON as it came. */
+  adminCall: <T>(op: AdminOp) => invoke<T>('admin_call', { op }),
+
+  // ── A copy of your files on this computer ──────────────────────────
+
+  mirrorStatus: () => invoke<MirrorStatus>('mirror_status'),
+  /** Save the settings. `adoptExisting` agrees to upload what is already in a folder that is not empty. */
+  mirrorSaveSettings: (settings: MirrorSettings, adoptExisting = false) =>
+    invoke<MirrorStatus>('mirror_save_settings', { settings, adoptExisting }),
+  /** Ask where the copy should live; null if cancelled. */
+  mirrorPickRoot: () => invoke<string | null>('mirror_pick_root'),
+  mirrorSyncNow: () => invoke<void>('mirror_sync_now'),
+  /** Go ahead with removals a pass held back. */
+  mirrorConfirmHeldBack: () => invoke<void>('mirror_confirm_held_back'),
+  /** Show the folder in the file manager. */
+  mirrorReveal: () => invoke<void>('mirror_reveal'),
+
+  // ── When the server restarts ───────────────────────────────────────
+
+  /** How the server reaches this person while their vault is locked. */
+  wakeContact: () => invoke<WakeContact>('get_wake_contact'),
+  setWakeContact: (change: WakeChange) => invoke<WakeContact>('set_wake_contact', { ...change }),
+  /** A new topic; the old one stops working. */
+  rotateWakeTopic: () => invoke<WakeContact>('rotate_wake_topic'),
+  /** Send the fixed test notice over every channel that is on. */
+  testWakeContact: () => invoke<WakeTest>('test_wake_contact'),
+
+  // ── This month's share of the server's models ──────────────────────
+
+  /** Counts only. A personal installation answers `shared: false`. */
+  usageThisMonth: () => callCommand<UsageSummary>('usage_this_month', {}),
 
   // ── Sharing this vault ─────────────────────────────────────────────
   //
@@ -1006,6 +1159,12 @@ export const api = {
   shareStop: () => invoke<ShareStatus>('share_stop'),
   /** Offer to pair, for the next five minutes. */
   newPairingCode: () => invoke<ShareStatus>('new_pairing_code'),
+  /**
+   * Offer to pair another desktop as a desk of this person's: the same
+   * invitation, but the computer that takes it becomes one the assistant can
+   * use the screen and keys of while its owner sits at it.
+   */
+  shareInviteDesktop: () => invoke<ShareStatus>('share_invite_desktop'),
   cancelPairing: () => invoke<ShareStatus>('cancel_pairing'),
   /** Take a computer's access away. It has to pair again to get it back. */
   revokeDevice: (id: string) => invoke<ShareStatus>('revoke_device', { id }),
@@ -1355,7 +1514,13 @@ export const api = {
   dismissMeetingOffer: (calendarId: string, uid: string, series: string | null, never: boolean) =>
     call('dismissMeetingOffer', { calendarId, uid, series, never }),
 
-  unlock: (password: string) => call('unlock', { password }),
+  /** `user` is the name a browser signs in with on a server of several people. */
+  unlock: (password: string, user?: string) => {
+    // The service's `unlock` takes only the password; `user` is for the
+    // browser's own sign-in (`web.ts`), which reads it off the same call.
+    const args: { password: string } = user ? Object.assign({ password }, { user }) : { password }
+    return call('unlock', args)
+  },
   /**
    * Check a password without opening or closing anything.
    *
@@ -2799,14 +2964,6 @@ export const api = {
   listFolder: (dir: string) => call('listFolder', { dir }),
   getFile: (id: FileId) => call('getFile', { id }),
   filesFacets: () => call('filesFacets', {}),
-  /**
-   * Copy files from paths on the vault's own machine. Only the shell on that
-   * machine may (`FilesStatus.local`); everything else uploads.
-   */
-  importFiles: (
-    paths: string[],
-    opts: { dir?: string; origin?: FileOrigin; encrypted?: boolean } = {},
-  ) => call('importFiles', { paths, ...opts }),
   beginUpload: (
     name: string,
     size: number,
@@ -2855,6 +3012,15 @@ export const api = {
   // This machine's half: pickers, a drop's paths, opening a file in another
   // program. By name, not through `call`: they are the shell's own, and only
   // a window on the vault's machine (`FilesStatus.local`) can use them.
+  /**
+   * Import files from paths on this computer, a drop's. The shell reads them
+   * and, on a vault held by a server, uploads them; the vault never reads a
+   * path of its own for a caller that is not its host.
+   */
+  importPaths: (
+    paths: string[],
+    opts: { dir?: string; origin?: FileOrigin; encrypted?: boolean } = {},
+  ) => invoke<FileEntry[]>('import_paths', { paths, ...opts }),
   /** Ask the system file picker for files and import them; `[]` if cancelled. */
   pickAndImportFiles: (opts: { dir?: string; origin?: FileOrigin; encrypted?: boolean } = {}) =>
     invoke<FileEntry[]>('pick_and_import_files', opts),

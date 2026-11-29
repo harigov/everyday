@@ -3340,6 +3340,13 @@
         "default": false,
         "type": "boolean"
       },
+      "folder": {
+        "description": "A sealed file's place in the tree the person sees (the mirror, the\nFiles app on a server): `\"\"` is the top. `Some` only for a sealed\nfile added on a server holding several people's vaults. Lives in the\nsealed record, never in a clear column, so the administrator still\nsees no folder names at rest.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "hash": {
         "default": "",
         "description": "BLAKE3 of the contents, lowercase hex; empty until it has been read.\nWhat a file that moved while nobody watched is recognised by.",
@@ -3532,6 +3539,13 @@
         "default": true,
         "description": "Whether the assistant may find and read files it was not handed.\nWhat somebody hands it in the composer it always sees.",
         "type": "boolean"
+      },
+      "emptyFolders": {
+        "description": "Folders the person made that hold no file yet, kept only on a server\nholding several people's vaults. There a folder is just a field of the\nsealed files in it, and a folder name is the person's own content, so\nit may not become a directory on the server's disk; an empty folder\nwould otherwise vanish from the listing. The settings are sealed with\nthe rest of the vault. Never set by a client: saving settings keeps\nwhat is stored.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "encrypted": {
         "default": [],

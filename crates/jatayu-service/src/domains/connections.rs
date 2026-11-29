@@ -30,7 +30,7 @@ use jatayu_core::{ConnectionId, Vault};
 use serde::{Deserialize, Serialize};
 
 use crate::command;
-use crate::connections::{HubError, hub};
+use crate::connections::{Hub, HubError};
 use crate::ctx::Ctx;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
@@ -163,13 +163,31 @@ fn runs_a_program(transport: &Transport) -> bool {
     matches!(transport, Transport::Stdio { .. })
 }
 
+/// Why nobody may have a connection run a program on a server holding several
+/// people: the program would run as the server, beside everybody's vaults.
+const PROGRAMS_NOT_ON_A_SERVER: &str = "connections that run a program are not available on a \
+    shared server; use one that connects over the network";
+
+/// Whether the caller may set up, change or start a program: the shell on
+/// this computer, and never on a server holding several people, where there is
+/// no such thing as a computer that is one person's own.
+fn may_run_programs(ctx: &Ctx) -> bool {
+    ctx.is_local() && !jatayu_core::host::is_multi_user()
+}
+
+/// The refusal for a program, worded for the machine it is asked of.
+fn programs_refused() -> CommandError {
+    let why = if jatayu_core::host::is_multi_user() {
+        PROGRAMS_NOT_ON_A_SERVER
+    } else {
+        PROGRAMS_ARE_LOCAL
+    };
+    CommandError::new(codes::FORBIDDEN, why)
+}
+
 /// Refuse what only the desktop itself may do.
 fn require_local(ctx: &Ctx) -> CommandResult<()> {
-    if ctx.is_local() {
-        Ok(())
-    } else {
-        Err(CommandError::new(codes::FORBIDDEN, PROGRAMS_ARE_LOCAL))
-    }
+    if may_run_programs(ctx) { Ok(()) } else { Err(programs_refused()) }
 }
 
 /// A [`HubError`] as the error a command answers with. A sign-in that has
@@ -224,6 +242,7 @@ fn status_of(
 /// One connection as the panel draws it.
 fn view_of(
     vault: &Vault,
+    hub: &Hub,
     connection: Connection,
     states: &ConnectionStates,
 ) -> jatayu_core::Result<ConnectionView> {
@@ -231,7 +250,7 @@ fn view_of(
     let state = states.of(connection.id);
     Ok(ConnectionView {
         status: status_of(&connection, &state, &secret),
-        live: hub().is_live(connection.id),
+        live: hub.is_live(connection.id),
         secrets: secret.summary(),
         state,
         connection,
@@ -239,19 +258,19 @@ fn view_of(
 }
 
 /// The view of connection `id`, as the vault has it now.
-fn one_view(vault: &Vault, id: ConnectionId) -> jatayu_core::Result<ConnectionView> {
+fn one_view(vault: &Vault, hub: &Hub, id: ConnectionId) -> jatayu_core::Result<ConnectionView> {
     let connection = vault.connection(id)?;
-    view_of(vault, connection, &vault.connection_states()?)
+    view_of(vault, hub, connection, &vault.connection_states()?)
 }
 
 /// Every connection, and the presets.
-fn all_views(vault: &Vault) -> jatayu_core::Result<ConnectionsView> {
+fn all_views(vault: &Vault, hub: &Hub) -> jatayu_core::Result<ConnectionsView> {
     let states = vault.connection_states()?;
     let connections = vault
         .connection_settings()?
         .connections
         .into_iter()
-        .map(|c| view_of(vault, c, &states))
+        .map(|c| view_of(vault, hub, c, &states))
         .collect::<jatayu_core::Result<Vec<_>>>()?;
     Ok(ConnectionsView { connections, presets: presets() })
 }
@@ -296,7 +315,8 @@ async fn connections(
     _args: Nothing,
 ) -> CommandResult<ConnectionsView> {
     let vault = svc.require_unlocked()?;
-    blocking(move || Ok(all_views(&vault)?)).await
+    let hub = svc.state.hub.clone();
+    blocking(move || Ok(all_views(&vault, &hub)?)).await
 }
 
 /// Add a connection, with any secrets it came with. Does not connect.
@@ -309,6 +329,7 @@ async fn add_connection(
         require_local(&ctx)?;
     }
     let vault = svc.require_unlocked()?;
+    let hub = svc.state.hub.clone();
     blocking(move || {
         let mut connection = Connection::new(args.name, args.transport, args.auth);
         connection.preset = args.preset;
@@ -318,7 +339,7 @@ async fn add_connection(
             apply_patch(&mut secret, patch, &connection);
             vault.set_connection_secret(connection.id, &secret)?;
         }
-        Ok(one_view(&vault, connection.id)?)
+        Ok(one_view(&vault, &hub, connection.id)?)
     })
     .await
 }
@@ -331,9 +352,10 @@ async fn update_connection(
     args: UpdateConnection,
 ) -> CommandResult<ConnectionView> {
     let vault = svc.require_unlocked()?;
+    let hub = svc.state.hub.clone();
     let id = args.connection.id;
     let writing = Arc::clone(&vault);
-    let local = ctx.is_local();
+    let local = may_run_programs(&ctx);
     blocking(move || {
         // `save_connection` adds what it does not know; an edit of one that
         // has been removed meanwhile is an error, not a resurrection.
@@ -344,7 +366,7 @@ async fn update_connection(
         // anywhere, but not pointed at anything else, and no connection may
         // become one.
         if !local && runs_a_program(&after.transport) && before.transport != after.transport {
-            return Err(CommandError::new(codes::FORBIDDEN, PROGRAMS_ARE_LOCAL));
+            return Err(programs_refused());
         }
         // Pointed somewhere else -- another host, another program -- or
         // signing in another way: the token was given to the old one, and
@@ -373,8 +395,8 @@ async fn update_connection(
         Ok(())
     })
     .await?;
-    hub().forget(id);
-    blocking(move || Ok(one_view(&vault, id)?)).await
+    hub.forget(id);
+    blocking(move || Ok(one_view(&vault, &hub, id)?)).await
 }
 
 /// Forget a connection, its state and its secret.
@@ -384,11 +406,12 @@ async fn remove_connection(
     args: ConnectionRef,
 ) -> CommandResult<ConnectionsView> {
     let vault = svc.require_unlocked()?;
-    hub().forget(args.id);
-    hub().sign_ins().cancel_connection(args.id);
+    let hub = svc.state.hub.clone();
+    hub.forget(args.id);
+    hub.sign_ins().cancel_connection(args.id);
     blocking(move || {
         vault.remove_connection(args.id)?;
-        Ok(all_views(&vault)?)
+        Ok(all_views(&vault, &hub)?)
     })
     .await
 }
@@ -400,16 +423,17 @@ async fn set_connection_secrets(
     args: SetConnectionSecrets,
 ) -> CommandResult<ConnectionView> {
     let vault = svc.require_unlocked()?;
+    let hub = svc.state.hub.clone();
     let id = args.id;
     let writing = Arc::clone(&vault);
-    let local = ctx.is_local();
+    let local = may_run_programs(&ctx);
     blocking(move || {
         let connection = writing.connection(id)?;
         // The values a program is started with are part of what it runs: a
         // library to load, a script to run first. They are named by the
         // transport, which a phone cannot change, but the values it could.
         if !local && args.patch.env.is_some() && runs_a_program(&connection.transport) {
-            return Err(CommandError::new(codes::FORBIDDEN, PROGRAMS_ARE_LOCAL));
+            return Err(programs_refused());
         }
         let mut secret = writing.connection_secret(id)?;
         apply_patch(&mut secret, args.patch, &connection);
@@ -425,8 +449,8 @@ async fn set_connection_secrets(
         Ok(())
     })
     .await?;
-    hub().forget(id);
-    blocking(move || Ok(one_view(&vault, id)?)).await
+    hub.forget(id);
+    blocking(move || Ok(one_view(&vault, &hub, id)?)).await
 }
 
 /// Connect and list the tools afresh. Answers the view whether or not that
@@ -437,6 +461,7 @@ async fn check_connection(
     args: ConnectionRef,
 ) -> CommandResult<ConnectionView> {
     let vault = svc.require_unlocked()?;
+    let hub = svc.state.hub.clone();
     let id = args.id;
     let reading = Arc::clone(&vault);
     let connection = blocking(move || Ok(reading.connection(id)?)).await?;
@@ -447,9 +472,9 @@ async fn check_connection(
     }
     // A fresh handshake, not whatever is already open: a check that reused a
     // working client could not say the settings are right.
-    hub().forget(id);
-    let _ = hub().refresh(&vault, id).await;
-    blocking(move || Ok(one_view(&vault, id)?)).await
+    hub.forget(id);
+    let _ = hub.refresh(&vault, id).await;
+    blocking(move || Ok(one_view(&vault, &hub, id)?)).await
 }
 
 /// Set, or with `None` clear, the person's choice for one tool.
@@ -459,6 +484,7 @@ async fn set_connection_tool_policy(
     args: SetConnectionToolPolicy,
 ) -> CommandResult<ConnectionView> {
     let vault = svc.require_unlocked()?;
+    let hub = svc.state.hub.clone();
     if args.tool.trim().is_empty() {
         return Err(CommandError::new(codes::INVALID, "which tool?"));
     }
@@ -473,7 +499,7 @@ async fn set_connection_tool_policy(
             }
         }
         vault.save_connection(connection)?;
-        Ok(one_view(&vault, args.id)?)
+        Ok(one_view(&vault, &hub, args.id)?)
     })
     .await
 }
@@ -486,9 +512,10 @@ async fn begin_connection_sign_in(
     args: ConnectionRef,
 ) -> CommandResult<BegunConnectionSignIn> {
     let vault = svc.require_unlocked()?;
-    let begun = hub()
+    let hub = svc.state.hub.clone();
+    let begun = hub
         .sign_ins()
-        .begin(&vault, args.id)
+        .begin(hub.clone(), &vault, args.id)
         .await
         .map_err(|e| command_error(e, codes::PROVIDER))?;
     Ok(BegunConnectionSignIn { sign_in_id: begun.sign_in_id, url: begun.url })
@@ -503,23 +530,24 @@ async fn await_connection_sign_in(
     args: ConnectionSignInRef,
 ) -> CommandResult<ConnectionView> {
     let vault = svc.require_unlocked()?;
-    let id = hub()
+    let hub = svc.state.hub.clone();
+    let id = hub
         .sign_ins()
         .wait(&vault, &args.sign_in_id)
         .await
         .map_err(|e| command_error(e, codes::PROVIDER))?;
     // The sign-in worked whether or not the first listing does; the state
     // records how that went.
-    let _ = hub().refresh(&vault, id).await;
-    blocking(move || Ok(one_view(&vault, id)?)).await
+    let _ = hub.refresh(&vault, id).await;
+    blocking(move || Ok(one_view(&vault, &hub, id)?)).await
 }
 
 async fn cancel_connection_sign_in(
-    _svc: Arc<Service>,
+    svc: Arc<Service>,
     _ctx: Ctx,
     args: ConnectionSignInRef,
 ) -> CommandResult<()> {
-    hub().sign_ins().cancel(&args.sign_in_id);
+    svc.state.hub.sign_ins().cancel(&args.sign_in_id);
     Ok(())
 }
 
@@ -530,6 +558,7 @@ async fn sign_out_connection(
     args: ConnectionRef,
 ) -> CommandResult<ConnectionView> {
     let vault = svc.require_unlocked()?;
+    let hub = svc.state.hub.clone();
     let id = args.id;
     let writing = Arc::clone(&vault);
     blocking(move || {
@@ -544,8 +573,8 @@ async fn sign_out_connection(
         Ok(())
     })
     .await?;
-    hub().forget(id);
-    blocking(move || Ok(one_view(&vault, id)?)).await
+    hub.forget(id);
+    blocking(move || Ok(one_view(&vault, &hub, id)?)).await
 }
 
 pub static COMMANDS: &[crate::command::Command] = &[
@@ -760,6 +789,9 @@ mod tests {
             (Caller::Window("window:app-notes".into()), true),
             (Caller::Socket, false),
             (Caller::Device("phone".into()), false),
+            // A paired desktop is a person at a desk, not a process on this
+            // machine: the program would run here, as the server's user.
+            (Caller::Desktop("laptop".into()), false),
             (Caller::Assistant("run-1".into()), false),
         ] {
             let ctx = Ctx { caller: caller.clone(), ..Ctx::local() };

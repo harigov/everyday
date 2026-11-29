@@ -2,8 +2,8 @@
 
 use super::Vault;
 use super::helpers::{
-    check_batch, files_under, folder_path, found_entry, from_micros, not_there, once_each,
-    put_back, restore_place, set_plain_path, stamp_mtime, unique, validate_file_name,
+    check_batch, files_under, folder_path, found_entry, from_micros, is_in_folder, not_there,
+    once_each, put_back, restore_place, set_plain_path, stamp_mtime, unique, validate_file_name,
 };
 use super::prepare::Prepared;
 use super::{ENCRYPTED_DIR, HEAD_LEN, MAX_BATCH, PROP_WAS_AT, placing};
@@ -26,6 +26,9 @@ impl Vault {
         let dir = disk::validate_rel(dir)?;
         let name = validate_file_name(name)?;
         let path = disk::join(&dir, &name);
+        if crate::host::is_multi_user() {
+            return self.record_empty_folder(path);
+        }
         let folder = self.usable_folder()?;
         if folder.resolve(&path)?.exists() {
             return Err(Error::Invalid(format!("{name:?} is already there")));
@@ -76,7 +79,11 @@ impl Vault {
         Ok(entry)
     }
 
-    /// Move plain files into `dir`, each under a free name there.
+    /// Move plain files into `dir`, each under a free name there. A sealed
+    /// file that has a folder (one added on a server holding several
+    /// people's vaults) moves by changing that folder in its record; it
+    /// keeps its name, and the mirror, not this, tells two of one name
+    /// apart. A sealed file with no folder has none to leave and is refused.
     pub fn move_files(&self, ids: &[FileId], dir: &str) -> Result<Vec<FileEntry>> {
         self.writable()?;
         check_batch(ids.len())?;
@@ -84,7 +91,7 @@ impl Vault {
         let entries = self.entries_of(ids)?;
         for entry in &entries {
             match (&entry.storage, &entry.status) {
-                (FileStorage::Sealed { .. }, _) => {
+                (FileStorage::Sealed { .. }, _) if entry.folder.is_none() => {
                     return Err(Error::Invalid(format!(
                         "{} is sealed in the vault and has no folder to move out of",
                         entry.name
@@ -97,19 +104,35 @@ impl Vault {
                 _ => {}
             }
         }
-        let folder = self.usable_folder()?;
-        folder.ensure_dir(&dir)?;
+        // The files folder is asked for only when a plain file is among them:
+        // a server holding several people's vaults has none to be usable.
+        let folder =
+            if entries.iter().any(|e| !e.is_sealed()) { Some(self.usable_folder()?) } else { None };
+        if let Some(folder) = &folder {
+            folder.ensure_dir(&dir)?;
+        }
         let _place = placing();
         let now = Timestamp::now();
         let mut moved = Vec::with_capacity(entries.len());
         for mut entry in entries {
+            if entry.is_sealed() {
+                if entry.folder.as_deref() != Some(dir.as_str()) {
+                    entry.folder = Some(dir.clone());
+                    entry.updated_at = now;
+                    self.with_files(|s| s.put_file(&entry))?;
+                    self.wrote(RecordKind::File, entry.id);
+                }
+                moved.push(entry);
+                continue;
+            }
+            let Some(folder) = folder.as_ref() else { continue };
             let Some(from) = entry.path().map(str::to_string) else { continue };
             let (from_dir, name) = disk::split(&from);
             if from_dir == dir {
                 moved.push(entry);
                 continue;
             }
-            let to = self.free_path(&folder, &dir, name)?;
+            let to = self.free_path(folder, &dir, name)?;
             folder.rename(&from, &to)?;
             set_plain_path(&mut entry, to.clone());
             entry.updated_at = now;
@@ -164,7 +187,7 @@ impl Vault {
     pub fn update_files(&self, ids: &[FileId], update: &FileUpdate) -> Result<Vec<FileEntry>> {
         self.writable()?;
         check_batch(ids.len())?;
-        let prepared = Prepared::new(update)?;
+        let prepared = Prepared::new_in(update, &self.zone())?;
         let mut entries = self.entries_of(ids)?;
         let now = Timestamp::now();
         for entry in &mut entries {
@@ -271,7 +294,7 @@ impl Vault {
     pub fn trash_folder(&self, path: &str) -> Result<u64> {
         self.writable()?;
         let path = folder_path(path)?;
-        let folder = self.usable_folder()?;
+        let served = crate::host::is_multi_user();
         let prefix = format!("{path}/");
         let filter = FileFilter {
             under: Some(path.clone()),
@@ -279,37 +302,58 @@ impl Vault {
             include_hidden: true,
             ..Default::default()
         };
-        let mut entries: Vec<FileEntry> = self
-            .with_files(|s| s.query_files(&filter))?
+        let (sealed, mut entries): (Vec<FileEntry>, Vec<FileEntry>) =
+            self.with_files(|s| s.query_files(&filter))?.into_iter().partition(|f| f.is_sealed());
+        // A sealed file is in a folder only by its record's say.
+        let mut present: Vec<FileEntry> = sealed
             .into_iter()
-            .filter(|f| f.path().is_some_and(|p| p.starts_with(&prefix)))
+            .filter(|f| f.folder.as_deref().is_some_and(|d| is_in_folder(d, &path)))
             .collect();
-        // What is on disk and not in the catalog yet: the reconciler has
-        // not been round, or the person is looking at a folder a sync tool
-        // filled a moment ago. Trashing it uncatalogued would lose its
-        // place for a restore.
-        let known: HashSet<String> = self.file_index()?.into_iter().map(|row| row.path).collect();
-        let mut on_disk = Vec::new();
-        files_under(&folder, &path, &mut on_disk, 0)?;
-        let now = Timestamp::now();
-        for item in on_disk.into_iter().filter(|i| !known.contains(&i.path)) {
-            let head = folder.read_range(&item.path, 0, HEAD_LEN)?;
-            let hash = folder.hash(&item.path)?;
-            let name = disk::split(&item.path).1;
-            let mime = disk::guess_mime(name, &head);
-            entries.push(found_entry(&item.path, item.size, item.modified_us, hash, mime, now));
+        entries.retain(|f| f.path().is_some_and(|p| p.starts_with(&prefix)));
+        // On a server the disk is asked only when a plain file is under the
+        // folder: the person's folders are not directories there, and none
+        // is made just to look.
+        let scan = !served || !entries.is_empty();
+        let folder = if scan { Some(self.usable_folder()?) } else { self.files_folder()? };
+        if let (Some(folder), true) = (&folder, scan) {
+            // What is on disk and not in the catalog yet: the reconciler has
+            // not been round, or the person is looking at a folder a sync
+            // tool filled a moment ago. Trashing it uncatalogued would lose
+            // its place for a restore.
+            let known: HashSet<String> =
+                self.file_index()?.into_iter().map(|row| row.path).collect();
+            let mut on_disk = Vec::new();
+            files_under(folder, &path, &mut on_disk, 0)?;
+            let now = Timestamp::now();
+            for item in on_disk.into_iter().filter(|i| !known.contains(&i.path)) {
+                let head = folder.read_range(&item.path, 0, HEAD_LEN)?;
+                let hash = folder.hash(&item.path)?;
+                let name = disk::split(&item.path).1;
+                let mime = disk::guess_mime(name, &head);
+                entries.push(found_entry(&item.path, item.size, item.modified_us, hash, mime, now));
+            }
         }
         // A file that went since it was listed has nothing to move.
-        let mut present = Vec::with_capacity(entries.len());
         for entry in entries {
-            if let Some(p) = entry.path()
+            if let (Some(p), Some(folder)) = (entry.path(), &folder)
                 && folder.stat(p)?.is_some()
             {
                 present.push(entry);
             }
         }
         let trashed = self.trash_entries(present)?.len() as u64;
-        folder.remove_empty_dirs(&path)?;
+        if let Some(folder) = &folder
+            && (!served || folder.resolve(&path)?.exists())
+        {
+            folder.remove_empty_dirs(&path)?;
+        }
+        // Folders recorded as empty under it go with it.
+        let recorded = self.empty_folders()?;
+        let kept: Vec<String> =
+            recorded.iter().filter(|r| !is_in_folder(r, &path)).cloned().collect();
+        if kept.len() != recorded.len() {
+            self.set_empty_folders(kept)?;
+        }
         Ok(trashed)
     }
 
@@ -487,6 +531,15 @@ impl Vault {
         if before.is_sealed() == encrypted {
             return Ok(before);
         }
+        // A server holding several people's vaults keeps every file sealed:
+        // writing one out would leave its plain bytes in a folder on the
+        // server's disk, where the person who runs the server can read them.
+        if !encrypted && crate::host::is_multi_user() {
+            return Err(Error::Invalid(
+                "this server keeps every file sealed; a file cannot be taken out of the vault"
+                    .into(),
+            ));
+        }
         match before.status {
             FileStatus::Present => {}
             FileStatus::Missing { .. } => return Err(not_there(&before)),
@@ -502,6 +555,9 @@ impl Vault {
             let abs = folder.resolve(path)?;
             let blob = self.read(|u| u.store.put_blob_file(&abs))?;
             entry.storage = FileStorage::Sealed { blob };
+            if crate::host::is_multi_user() {
+                entry.folder = Some(disk::split(path).0.to_string());
+            }
             entry.properties.insert(PROP_WAS_AT.into(), PropValue::Text(path.clone()));
             // The record first, then the plain copy goes: the other way
             // round, a failure between them would lose the file.
@@ -531,6 +587,8 @@ impl Vault {
             let modified_us = stamp_mtime(&folder, &written.path, before.modified_at)
                 .unwrap_or(written.modified_us);
             set_plain_path(&mut entry, written.path.clone());
+            // Its place is its path now.
+            entry.folder = None;
             entry.size = written.size;
             entry.hash = written.hash;
             entry.modified_at = from_micros(modified_us);
@@ -571,7 +629,7 @@ impl Vault {
         };
         let name = validate_file_name(&entry.name).unwrap_or_else(|_| "file".to_string());
         // `dir` empties what was there, so the file is always made anew.
-        let target = disk::OpenCopies::for_vault(self.path()).dir(id)?.join(name);
+        let target = self.open_copies().dir(id)?.join(name);
         self.blob_to_path(*blob, &target, true)?;
         Ok(target)
     }
@@ -587,8 +645,8 @@ impl Vault {
     /// This vault's own only; [`Vault::sweep_left_behind_plaintext`] looks
     /// wider.
     pub fn sweep_open_copies(&self, older_than: std::time::Duration) -> Result<u32> {
-        let mut swept = disk::OpenCopies::for_vault(self.path()).sweep(older_than)?;
-        swept += disk::UploadStaging::for_vault(self.path()).sweep(older_than)?;
+        let mut swept = self.open_copies().sweep(older_than)?;
+        swept += self.upload_staging().sweep(older_than)?;
         if let Ok(Some(folder)) = self.files_folder() {
             swept += folder.sweep_open(std::time::Duration::ZERO).unwrap_or(0);
         }
@@ -606,8 +664,7 @@ impl Vault {
     /// the key. Another program that has a copy open keeps reading it on
     /// unix; on Windows such a file cannot be deleted, and waits for a sweep.
     pub fn remove_plaintext_scratch(&self) -> u32 {
-        disk::OpenCopies::for_vault(self.path()).remove_all()
-            + disk::UploadStaging::for_vault(self.path()).remove_all()
+        self.open_copies().remove_all() + self.upload_staging().remove_all()
     }
 
     /// Clear out the plaintext a run that is gone left behind, as the vault is

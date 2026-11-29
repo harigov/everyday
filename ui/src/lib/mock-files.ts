@@ -69,6 +69,7 @@ const VAULT_COMMANDS = new Set([
   'files_facets',
   'import_files',
   'begin_upload',
+  'upload_status',
   'finish_upload',
   'cancel_upload',
   'create_folder',
@@ -101,6 +102,7 @@ const VAULT_COMMANDS = new Set([
 /** The shell's own, which `api.ts` calls by name. */
 const SHELL_COMMANDS = new Set([
   'pick_and_import_files',
+  'import_paths',
   'pick_files_folder',
   'open_file_externally',
   'reveal_file',
@@ -1437,6 +1439,7 @@ function filesStatus(): FilesStatus {
     lastReport: s.lastReport,
     legacy: { ...s.legacy },
     local: flavour() !== 'remote',
+    sealsEverything: false,
   }
 }
 
@@ -1976,6 +1979,12 @@ export function mockFilesInvoke(cmd: string, args: Record<string, unknown>): unk
       })
       return { upload, received: 0 } satisfies UploadTicket
     }
+    case 'upload_status': {
+      const upload = str(args.upload)
+      const session = s.uploads.get(upload)
+      if (!session) throw new VaultError('not_found', 'That upload is not known here.')
+      return { upload, received: session.received, size: session.size, name: session.name }
+    }
     case 'finish_upload': {
       const upload = str(args.upload)
       const session = s.uploads.get(upload)
@@ -2228,6 +2237,17 @@ export function mockFilesInvoke(cmd: string, args: Record<string, unknown>): unk
     // what is asked for is answered as though it had been.
     case 'pick_and_import_files':
       return wire([addFile(`Picked photo ${s.counter + 1}.jpg`, 1_800_000, addOptions(args))])
+    case 'import_paths': {
+      // A drop's paths, read by the shell wherever the vault is: the same
+      // entries the vault's own import makes.
+      const opts = addOptions(args)
+      return wire(
+        strArray(args.paths).map((path) => {
+          const name = baseName(path.replace(/\\/g, '/')) || 'file'
+          return addFile(name, 250_000 + (hash(path) % 4_000_000), opts)
+        }),
+      )
+    }
     case 'pick_files_folder':
       return '/home/you/Documents/Jatayu'
     case 'open_file_externally':

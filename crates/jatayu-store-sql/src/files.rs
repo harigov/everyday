@@ -57,9 +57,10 @@ use std::str::FromStr;
 
 use jatayu_core::crypto::SecretKey;
 use jatayu_core::error::{Error, Result};
+use jatayu_core::files::disk;
 use jatayu_core::files::{
-    Album, FileEntry, FileFilter, FileKind, FileSort, FileStorage, FilesSettings, FilesUsage,
-    IndexRow, KindUsage, RefKind, RefOwner, StatusFilter, StorageKind,
+    Album, FileEntry, FileFilter, FileKind, FileOrigin, FileSort, FileStorage, FilesSettings,
+    FilesUsage, IndexRow, KindUsage, MirrorRow, RefKind, RefOwner, StatusFilter, StorageKind,
 };
 use jatayu_core::id::{AlbumId, BlobId, FileId};
 use jatayu_core::store::files::{FilesStore, album_aad, file_aad, files_settings_aad};
@@ -170,7 +171,9 @@ impl SqlStore {
 }
 
 /// A plain file's path and contents hash, sealed in `idx`: what
-/// [`FilesStore::file_index`] reads instead of opening every record.
+/// [`FilesStore::file_index`] reads instead of opening every record. A
+/// sealed file that has a folder (a server's) keeps its `folder/name` here
+/// too, for [`FilesStore::mirror_index`]; one that has none keeps no index.
 #[derive(Serialize, Deserialize)]
 struct Index {
     path: String,
@@ -237,6 +240,21 @@ fn upsert_file(
 /// not the top: what only the sealed paths can answer.
 fn under_prefix(filter: &FileFilter) -> Option<&str> {
     filter.under.as_deref().map(|u| u.trim_matches('/')).filter(|u| !u.is_empty())
+}
+
+/// Whether a listing of one folder has to open the sealed records. On a
+/// server every file is sealed and its folder is only inside its record, so
+/// no token answers "which files are in this folder"; a personal
+/// installation's sealed files have no folder and the token answers for the
+/// plain ones, as before.
+fn dir_needs_opening(filter: &FileFilter) -> bool {
+    filter.dir.is_some() && jatayu_core::host::is_multi_user()
+}
+
+/// Whether a listing is narrowed after the records are opened: everything
+/// under a folder, or one folder's sealed files on a server.
+fn needs_opening(filter: &FileFilter) -> bool {
+    under_prefix(filter).is_some() || dir_needs_opening(filter)
 }
 
 /// Whether `path` is in `folder` or anywhere under it.
@@ -416,8 +434,15 @@ fn filter_clause(filter: &FileFilter, tokens: &Tokens) -> Result<Option<(String,
         }
         w = w.in_list("id", ids.iter().map(|id| id.to_string()));
     }
+    // On a server a sealed file with a folder has an `idx` and no `dir_key`:
+    // it is let through here and its folder is checked after it is opened.
+    let mut loose_dir = None;
     if let Some(dir) = &filter.dir {
-        w = w.eq("dir_key", tokens.dir(dir));
+        if dir_needs_opening(filter) {
+            loose_dir = Some(tokens.dir(dir));
+        } else {
+            w = w.eq("dir_key", tokens.dir(dir));
+        }
     }
     if let Some(origin) = filter.origin {
         w = w.eq("origin", origin.as_str());
@@ -439,10 +464,16 @@ fn filter_clause(filter: &FileFilter, tokens: &Tokens) -> Result<Option<(String,
     }
     let (mut sql, mut args) = w.finish();
 
+    if let Some(token) = loose_dir {
+        args.push(Value::Text(token));
+        let n = args.len();
+        sql.push_str(&format!(" AND (dir_key = ?{n} OR (dir_key IS NULL AND idx IS NOT NULL))"));
+    }
     if filter.under.is_some() {
-        // Every plain file; which of them are under a folder other than the
-        // top is decided after opening their paths.
-        sql.push_str(" AND path_key IS NOT NULL");
+        // Every plain file, and every sealed one a server gave a folder
+        // (they alone have an `idx`); which of them are under a folder other
+        // than the top is decided after opening their paths.
+        sql.push_str(" AND (path_key IS NOT NULL OR idx IS NOT NULL)");
     }
     if let Some(top) = filter.stack {
         args.push(Value::Text(top.to_string()));
@@ -511,11 +542,14 @@ impl FilesStore for SqlStore {
         let mut sealed = Vec::with_capacity(files.len());
         for file in files {
             let data = self.seal(&file_aad(file.id), file)?;
-            let idx = match file.path() {
-                Some(path) => Some(self.seal(
-                    &index_aad(file.id),
-                    &Index { path: path.to_string(), hash: file.hash.clone() },
-                )?),
+            // A plain file's path, or a sealed file's `folder/name` when it
+            // has a folder (a server's): the mirror reads both from here. A
+            // sealed file with none -- every one a personal installation
+            // has -- still writes no index, as before.
+            let idx = match file.path().map(String::from).or_else(|| file.mirror_path()) {
+                Some(path) => {
+                    Some(self.seal(&index_aad(file.id), &Index { path, hash: file.hash.clone() })?)
+                }
                 None => None,
             };
             sealed.push((data, idx));
@@ -611,7 +645,7 @@ impl FilesStore for SqlStore {
         let order = order_by(filter.sort, filter.descending);
         let mut sql = format!("SELECT id, data FROM files WHERE {clause}");
         let under = under_prefix(filter);
-        if under.is_none() && filter.sort != FileSort::Name {
+        if !needs_opening(filter) && filter.sort != FileSort::Name {
             self.page(&mut sql, &order, filter.limit, filter.offset);
             let rows = self.read().records(&sql, &args)?;
             return self.collect(rows, file_aad);
@@ -622,7 +656,11 @@ impl FilesStore for SqlStore {
         let rows = self.read().records(&sql, &args)?;
         let mut files: Vec<FileEntry> = self.collect(rows, file_aad)?;
         if let Some(folder) = under {
-            files.retain(|f| f.path().is_some_and(|p| is_under(p, folder)));
+            files.retain(|f| f.mirror_path().is_some_and(|p| is_under(&p, folder)));
+        }
+        if let (Some(dir), true) = (&filter.dir, dir_needs_opening(filter)) {
+            let dir = dir.trim_matches('/');
+            files.retain(|f| f.mirror_path().is_some_and(|p| disk::split(&p).0 == dir));
         }
         if filter.sort == FileSort::Name {
             sort_by_name(&mut files, filter.descending);
@@ -632,7 +670,7 @@ impl FilesStore for SqlStore {
     }
 
     fn count_files(&self, filter: &FileFilter) -> Result<u64> {
-        if under_prefix(filter).is_some() {
+        if needs_opening(filter) {
             let all = FileFilter { limit: None, offset: 0, ..filter.clone() };
             return Ok(self.query_files(&all)?.len() as u64);
         }
@@ -691,6 +729,53 @@ impl FilesStore for SqlStore {
                     modified_us: r.opt_i64(3)?.unwrap_or(0),
                     hash: index.hash,
                     missing: r.text(4)? == "missing",
+                })
+            })
+            .collect()
+    }
+
+    fn mirror_index(
+        &self,
+        exclude: &[FileOrigin],
+        after: Option<FileId>,
+        limit: u32,
+    ) -> Result<Vec<MirrorRow>> {
+        // The sealed `idx` again, as `file_index` reads it, and in id order
+        // so that a client can page through by the last id it was given. The
+        // origins to leave out are bound; the limit is a number of ours, so
+        // it is written in.
+        let mut args: Vec<Value> =
+            exclude.iter().map(|o| Value::Text(o.as_str().to_string())).collect();
+        let mut sql = String::from(
+            "SELECT id, idx, size, status, storage FROM files
+             WHERE status IN ('present', 'missing') AND idx IS NOT NULL",
+        );
+        if !exclude.is_empty() {
+            sql.push_str(&format!(" AND origin NOT IN ({})", placeholders(1, exclude.len())));
+        }
+        if let Some(after) = after {
+            args.push(Value::Text(after.to_string()));
+            sql.push_str(&format!(" AND id > ?{}", args.len()));
+        }
+        sql.push_str(&format!(" ORDER BY id LIMIT {limit}"));
+        let rows = self.read().query(&sql, &args)?;
+        rows.iter()
+            .map(|r| {
+                let id: FileId = id_of(&r.text(0)?)?;
+                let index: Index = match r.opt_bytes(1)? {
+                    Some(sealed) => self.unseal(&index_aad(id), &sealed)?,
+                    None => {
+                        let file = self.get_file(id)?;
+                        Index { path: file.mirror_path().unwrap_or_default(), hash: file.hash }
+                    }
+                };
+                Ok(MirrorRow {
+                    id,
+                    path: index.path,
+                    size: r.u64(2)?,
+                    hash: index.hash,
+                    sealed: r.text(4)? == storage_word(StorageKind::Sealed),
+                    missing: r.text(3)? == "missing",
                 })
             })
             .collect()
@@ -1011,6 +1096,7 @@ mod tests {
             place: Some(format!("{WORD} Lake")),
             stack: None,
             properties: Default::default(),
+            folder: None,
         };
         file.media.taken_at = Some(Timestamp::from_second(1_700_000_000).unwrap());
         file.media.camera_model = Some(format!("{WORD} 3000"));

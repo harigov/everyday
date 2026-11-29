@@ -91,15 +91,6 @@ const HEAD: u64 = 512;
 /// The most errors one pass's report names; the rest are only logged.
 const MAX_ERRORS: usize = 20;
 
-/// One for the process, not one per vault: the watcher that rings it
-/// belongs to the running task, which belongs to the vault open now, and a
-/// ring left over from a vault just closed costs the next one a pass early,
-/// nothing more.
-fn wake_signal() -> &'static Arc<Notify> {
-    static WAKE: OnceLock<Arc<Notify>> = OnceLock::new();
-    WAKE.get_or_init(|| Arc::new(Notify::new()))
-}
-
 /// What is known of one vault's passes.
 ///
 /// Kept per vault, by its path, not once for the process: the desktop can
@@ -153,9 +144,12 @@ pub fn ensure_task(svc: &Arc<Service>, vault: &Arc<Vault>) {
 }
 
 /// Ask for a pass soon: after a change the watcher saw, or a write that
-/// bypassed the catalog.
-pub fn wake() {
-    wake_signal().notify_one();
+/// bypassed the catalog. The signal is the service's own
+/// (`UserState::files_wake`), so one person's change never brings forward
+/// another's pass; the watcher is given the same one. A ring while a pass
+/// runs is kept for the next wait.
+pub fn wake(svc: &Service) {
+    svc.state.files_wake.notify_one();
 }
 
 /// Whether a pass of this vault is running now.
@@ -178,7 +172,7 @@ fn after_wake(now: tokio::time::Instant, first: tokio::time::Instant) -> tokio::
 /// The supervised loop: a pass [`FIRST`] after it starts, then every
 /// [`EVERY`], and [`QUIET`] after a wake. Returns when `stop` turns `true`.
 async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<bool>) -> TaskResult {
-    let wake = wake_signal().clone();
+    let wake = svc.state.files_wake.clone();
     let now = tokio::time::Instant::now();
     let mut pass_at = now + FIRST;
     let mut housekeeping_at = now + FIRST;
@@ -210,7 +204,7 @@ async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<boo
                 }
                 // Watching starts before the pass, so what changes while it
                 // runs is not missed.
-                follow_folder(&vault, &mut watching).await;
+                follow_folder(&vault, &mut watching, wake.clone()).await;
                 let housekeeping = housekeeping_at <= now;
                 if housekeeping {
                     housekeeping_at = now + HOUSEKEEPING_EVERY;
@@ -242,7 +236,7 @@ struct Watching {
 /// folder that could not be watched is not tried again until it changes: a
 /// tree too large for the system's watches would fail the same way every
 /// five minutes.
-async fn follow_folder(vault: &Arc<Vault>, watching: &mut Watching) {
+async fn follow_folder(vault: &Arc<Vault>, watching: &mut Watching, wake: Arc<Notify>) {
     let reading = vault.clone();
     let wanted = tokio::task::spawn_blocking(move || match reading.folder_state() {
         Ok(FolderState::Available { path }) => Some(path),
@@ -257,10 +251,11 @@ async fn follow_folder(vault: &Arc<Vault>, watching: &mut Watching) {
     watching.watch = None;
     watching.folder = wanted.clone();
     if let Some(path) = wanted {
-        watching.watch = tokio::task::spawn_blocking(move || super::watch::start(Path::new(&path)))
-            .await
-            .ok()
-            .flatten();
+        watching.watch =
+            tokio::task::spawn_blocking(move || super::watch::start(Path::new(&path), wake))
+                .await
+                .ok()
+                .flatten();
     }
 }
 
@@ -288,7 +283,7 @@ pub fn scan_now(svc: &Arc<Service>, vault: &Arc<Vault>) -> ScanReport {
     // What the documents' index is built from has changed: it has a pass to
     // make. A pass that found nothing new does not ring it.
     if report.added + report.changed + report.moved + report.missing + report.returned > 0 {
-        crate::documents::task::wake();
+        crate::documents::task::wake(svc);
     }
     report
 }
@@ -297,6 +292,13 @@ pub fn scan_now(svc: &Arc<Service>, vault: &Arc<Vault>) -> ScanReport {
 /// one: not when there was no folder to look at, which is nobody's scan.
 fn pass(svc: &Arc<Service>, vault: &Arc<Vault>) -> (ScanReport, bool) {
     let mut report = ScanReport::default();
+    // On a server holding several people's vaults every file is sealed, so
+    // there is nothing plain in the person's folder to compare the catalog
+    // with: a stray file there is not somebody's to adopt, and the catalog is
+    // not the folder's to follow.
+    if jatayu_core::host::is_multi_user() {
+        return (report, false);
+    }
     let folder = match vault.files_folder() {
         Ok(Some(folder)) => folder,
         Ok(None) => return (report, false),
@@ -570,7 +572,6 @@ fn sweep(svc: &Arc<Service>, vault: &Arc<Vault>) {
 mod tests {
     use super::*;
     use jatayu_core::VaultConfig;
-    use jatayu_core::files::disk::UploadStaging;
     use jatayu_core::files::{FileFilter, FileOrigin, FileQuery, ImportOptions, StatusFilter};
     use tokio::time::Instant;
 
@@ -736,7 +737,7 @@ mod tests {
             let passport = vault.import_bytes(b"passport", "passport.pdf", &sealed()).unwrap();
             let ticket = vault.begin_upload("scan.bin", 3, &sealed()).unwrap();
             vault.upload_chunk(&ticket.upload, 0, b"abc").unwrap();
-            (vault.open_file_copy(passport.id).unwrap(), UploadStaging::for_vault(vault.path()))
+            (vault.open_file_copy(passport.id).unwrap(), vault.upload_staging())
         };
         assert!(copy.exists());
         assert_eq!(std::fs::read_dir(staging.root()).unwrap().count(), 1);

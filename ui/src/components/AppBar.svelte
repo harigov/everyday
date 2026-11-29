@@ -144,14 +144,12 @@
         run: () => app.setSection(entry.id),
       },
       // The app alone, beside this window -- see `appwindow.ts`. This window
-      // goes on offering it too. Not for a vault on another computer, whose
-      // windows would not hear of each other's writes.
-      canOpenWindows &&
-        !app.remote && {
-          label: 'Open in a new window',
-          icon: 'restore',
-          run: () => void api.openAppWindow(entry.id).catch(() => {}),
-        },
+      // goes on offering it too, on a server's vault as on one in this process.
+      canOpenWindows && {
+        label: 'Open in a new window',
+        icon: 'restore',
+        run: () => void api.openAppWindow(entry.id).catch(() => {}),
+      },
       SEP,
       ...tray.entriesFor(entry.label).map(toItem),
     ])

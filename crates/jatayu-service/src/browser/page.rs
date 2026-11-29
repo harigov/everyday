@@ -199,11 +199,22 @@ pub fn warnings(url: &str) -> Vec<String> {
 impl Session {
     /// Start a browser behind `proxy` and open a blank tab in it.
     pub async fn start(proxy: std::net::SocketAddr) -> Result<Arc<Session>, String> {
+        Self::start_in(proxy, None).await
+    }
+
+    /// [`Session::start`], with the browser's profile made inside `profiles`
+    /// -- a person's own scratch directory on a server holding several
+    /// people. `None` is exactly [`Session::start`].
+    pub async fn start_in(
+        proxy: std::net::SocketAddr,
+        profiles: Option<std::path::PathBuf>,
+    ) -> Result<Arc<Session>, String> {
         let executable =
             launch::executable().ok_or("no Chrome or Chromium was found on this computer")?;
-        let launched = tokio::task::spawn_blocking(move || launch::launch(&executable, proxy))
-            .await
-            .map_err(|e| e.to_string())??;
+        let launched =
+            tokio::task::spawn_blocking(move || launch::launch_in(&executable, proxy, profiles))
+                .await
+                .map_err(|e| e.to_string())??;
         let cdp = Cdp::over(launched.reader, launched.writer);
         let started = Self::attach(&cdp).await;
         let session = match started {

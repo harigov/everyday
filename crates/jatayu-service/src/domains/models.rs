@@ -30,7 +30,7 @@ use super::speech::{LocalModelInfo, MODEL_REF_SIG, ModelRef, info};
 /// What every command here answers: the settings, and what the pane needs to
 /// know about them that the record itself does not say. Mirrors the TS
 /// `ModelSettingsView`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSettingsView {
     pub settings: ModelSettings,
@@ -58,7 +58,15 @@ pub struct ModelSettingsView {
     pub local_voice: bool,
 }
 
-fn view(vault: &Vault) -> jatayu_core::Result<ModelSettingsView> {
+/// The settings of the models in `vault`, with what the pane needs beside
+/// them.
+///
+/// Public because it is not only a person's own settings it answers for: the
+/// administrator's page on a server holding several people reads and writes
+/// the *server's* models, which live in the server's own vault and have no
+/// [`Service`] of their own, so the admin routes call this directly with that
+/// vault. Keys are never in the answer, only which endpoints have one.
+pub fn model_settings_view(vault: &Vault) -> jatayu_core::Result<ModelSettingsView> {
     let (settings, keyed) = vault.model_settings_and_keyed()?;
     let acknowledgement = settings.acknowledgement_name();
     let local_decisions = cfg!(feature = "decisions");
@@ -100,7 +108,35 @@ async fn model_settings(
     _ctx: Ctx,
     _args: Nothing,
 ) -> CommandResult<ModelSettingsView> {
-    svc.on_vault(view).await
+    svc.on_vault(model_settings_view).await
+}
+
+/// Which model slots the server answers for, on a server holding several
+/// people's vaults -- so Settings can say "the server's" beside them. On a
+/// personal installation every slot is the person's own.
+async fn model_sources(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    _args: Nothing,
+) -> CommandResult<jatayu_core::llm::ModelSources> {
+    svc.on_vault(|vault| vault.model_sources()).await
+}
+
+/// What this person has used of the server's shared models this month, and
+/// what their share is.
+///
+/// Counts only -- requests, tokens, seconds, characters, pictures -- never
+/// what was asked. Taken from the person's own vault, which knows who it is
+/// for, and never from an argument, so nobody can ask after somebody else.
+/// On a personal installation, or for a person on their own keys, there is
+/// no meter and the answer says `shared: false`, which the pane takes as
+/// "show nothing".
+async fn usage_this_month(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    _args: Nothing,
+) -> CommandResult<jatayu_core::usage::UsageSummary> {
+    svc.on_vault(|vault| Ok(vault.usage_summary())).await
 }
 
 async fn save_model_settings(
@@ -116,13 +152,13 @@ async fn save_model_settings(
         // Settings → Accounts never goes on naming endpoints that are no
         // longer the ones configured.
         vault.save_model_settings(&args.settings)?;
-        Ok(view(&vault)?)
+        Ok(model_settings_view(&vault)?)
     })
     .await?;
 
     // One batch `Change` for every account that lost its acknowledgement --
     // the collector saw the vault's own writes, in order.
-    let origin = ctx.caller.origin().map(str::to_string);
+    let origin = ctx.origin();
     let touched = crate::touched::current();
     crate::events::emit_touched(
         svc.events().as_ref(),
@@ -143,7 +179,7 @@ async fn set_model_key(
 ) -> CommandResult<ModelSettingsView> {
     svc.on_vault(move |vault| {
         vault.set_model_key(args.tier, &args.key)?;
-        view(vault)
+        model_settings_view(vault)
     })
     .await
 }
@@ -157,7 +193,7 @@ async fn clear_model_key(
 ) -> CommandResult<ModelSettingsView> {
     svc.on_vault(move |vault| {
         vault.clear_model_key(args.tier)?;
-        view(vault)
+        model_settings_view(vault)
     })
     .await
 }
@@ -179,9 +215,10 @@ async fn decision_models(
 
 async fn download_decision_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     let model = decision_model(&args.id)?;
     files::start_download(model.id()).map_err(|e| CommandError::new(codes::INVALID, e))?;
     // A copy that failed to load is not held against the new one.
@@ -194,9 +231,10 @@ async fn download_decision_model(
 
 async fn cancel_decision_model_download(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     files::cancel_download(decision_model(&args.id)?.id());
     Ok(())
 }
@@ -205,7 +243,8 @@ async fn cancel_decision_model_download(
 /// sorting set to use it then waits, as it would before it was downloaded.
 /// Refused while a question is being put to it: its file is open until the
 /// answer is in, and an open file cannot be deleted on Windows.
-async fn delete_decision_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn delete_decision_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     let model = decision_model(&args.id)?;
     blocking(move || {
         if !decide::unload(model) {
@@ -222,9 +261,10 @@ async fn delete_decision_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) ->
 /// How long a decision model takes over one message on this computer.
 async fn benchmark_decision_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<decide::DecisionBenchmark> {
+    crate::error::require_models_admin(&ctx)?;
     decide::benchmark(decision_model(&args.id)?).await
 }
 
@@ -236,6 +276,16 @@ pub static COMMANDS: &[crate::command::Command] = &[
         name: "model_settings", scope: Agent, effect: Read,
         args: Nothing, returns: "ModelSettingsView", signature: &[],
         run: model_settings,
+    },
+    command! {
+        name: "model_sources", scope: Agent, effect: Read,
+        args: Nothing, returns: "ModelSources", signature: &[],
+        run: model_sources,
+    },
+    command! {
+        name: "usage_this_month", scope: Agent, effect: Read,
+        args: Nothing, returns: "UsageSummary", signature: &[],
+        run: usage_this_month,
     },
     command! {
         name: "save_model_settings", scope: Agent, effect: Write,

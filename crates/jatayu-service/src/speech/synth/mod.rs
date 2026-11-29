@@ -27,7 +27,7 @@
 //! `{word|respelling}` -- which each voice says in its own way.
 
 mod kokoro;
-mod local;
+pub(crate) mod local;
 mod pace;
 mod remote;
 
@@ -37,6 +37,7 @@ use super::script::{self, Book, LINE_END};
 use super::transcribe::BoxFuture;
 use crate::error::{CommandError, CommandResult, codes};
 use jatayu_core::speech::{SynthesiserConfig, VoiceAccess};
+use jatayu_core::usage::{Counts, Meter};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -150,7 +151,7 @@ pub async fn build_synthesiser_with(
     access: VoiceAccess,
     book: Book,
 ) -> CommandResult<Arc<dyn Synthesiser>> {
-    let VoiceAccess { config, key, pronunciations: _ } = access;
+    let VoiceAccess { config, key, pronunciations: _, meter } = access;
     let speed = config.speed;
     let rate = rate_of(engine_of(&config.synthesiser));
     let voice: Arc<dyn Synthesiser> = match config.synthesiser {
@@ -169,7 +170,39 @@ pub async fn build_synthesiser_with(
             Arc::new(OpenAiSynthesiser::new(base_url, key, model, voice, speed))
         }
     };
+    // Under the delivery, so that what is counted is what the provider was
+    // asked to say -- the words with the pronunciations marked -- and a
+    // refusal comes before anything is sent.
+    let voice: Arc<dyn Synthesiser> = match meter {
+        Some(meter) => Arc::new(MeteredSynth { inner: voice, meter }),
+        None => voice,
+    };
     Ok(Arc::new(Delivery { voice, book, speed, rate }))
+}
+
+/// A voice that asks the meter before each request and counts the characters
+/// it was given after: the server's shared voice, used by one person.
+struct MeteredSynth {
+    inner: Arc<dyn Synthesiser>,
+    meter: Meter,
+}
+
+impl Synthesiser for MeteredSynth {
+    fn synthesise<'a>(&'a self, text: &'a str) -> BoxFuture<'a, CommandResult<Speech>> {
+        Box::pin(async move {
+            self.meter.admit(false).map_err(crate::error::quota_reached)?;
+            let spoken = self.inner.synthesise(text).await;
+            // What was asked for is counted even when the request failed:
+            // the request was made. The characters only when it worked.
+            let chars = if spoken.is_ok() { text.chars().count() as u64 } else { 0 };
+            self.meter.record(&Counts { requests: 1, chars, ..Counts::default() });
+            spoken
+        })
+    }
+
+    fn rate(&self) -> Option<f64> {
+        self.inner.rate()
+    }
 }
 
 /// A voice as everything that talks uses it.

@@ -9,7 +9,7 @@ use crate::command;
 use crate::ctx::{Ctx, Scope};
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
-use jatayu_core::model::{local_date_in, system_tz};
+use jatayu_core::model::local_date_in;
 use jatayu_core::store::trackers::{ReadingQuery, TrackerDay};
 use jatayu_core::tracker::{Reading, Tracker, TrackerKind, TrackerSource};
 use jatayu_core::{EntryId, JournalId, ReadingId, TrackerId};
@@ -229,8 +229,8 @@ async fn tracker_days(
 async fn log_reading(svc: Arc<Service>, _ctx: Ctx, args: LogReading) -> CommandResult<Reading> {
     let vault = svc.require()?;
     let now = svc.now();
+    let tz = svc.zone_name();
     blocking(move || {
-        let tz = system_tz();
         let at = match args.at {
             Some(at) => Some(at),
             None if args.date == local_date_in(now, &tz) => Some(now),
@@ -359,7 +359,14 @@ mod tests {
     use jatayu_core::health::{Metric, Stat};
 
     fn holding(scopes: Vec<Scope>) -> Ctx {
-        Ctx { caller: Caller::Local, scopes, proved_at: None, request_id: None }
+        Ctx {
+            caller: Caller::Local,
+            scopes,
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     fn health() -> TrackerSource {

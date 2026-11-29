@@ -91,11 +91,19 @@ pub struct Resolved {
 }
 
 /// A time zone by IANA name; empty is the system's. `Error::Invalid` for a
-/// name that is not one.
+/// name that is not one. A caller that knows whose day it is asks
+/// [`zone_in`] with that person's zone instead.
 pub fn zone(tz: &str) -> Result<TimeZone> {
+    zone_in(tz, &TimeZone::system())
+}
+
+/// A time zone by IANA name; empty is `default` -- the person's own zone,
+/// which on a personal installation is the machine's. `Error::Invalid` for
+/// a name that is not one.
+pub fn zone_in(tz: &str, default: &TimeZone) -> Result<TimeZone> {
     let tz = tz.trim();
     if tz.is_empty() {
-        return Ok(TimeZone::system());
+        return Ok(default.clone());
     }
     TimeZone::get(tz).map_err(|_| {
         Error::Invalid(format!("{tz:?} is not a time zone; name one like Europe/London"))

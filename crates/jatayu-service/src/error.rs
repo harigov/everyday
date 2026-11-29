@@ -47,6 +47,47 @@ impl std::error::Error for CommandError {}
 
 pub type CommandResult<T> = Result<T, CommandError>;
 
+/// The answer for a request the meter refused before it was sent: the
+/// quota's own sentence, under [`codes::QUOTA_REACHED`].
+///
+/// For the senders that are not a model conversation -- the decision model,
+/// speech, voices, pictures -- which answer in [`CommandError`]s. A chat
+/// request refused mid-turn cannot, since rig turns its error into text, and
+/// is recognised by the marker in that text instead: see
+/// [`jatayu_core::usage::is_quota_text`].
+pub fn quota_reached(refused: jatayu_core::usage::QuotaReached) -> CommandError {
+    CommandError::new(codes::QUOTA_REACHED, refused.to_string())
+}
+
+impl CommandError {
+    /// Whether this is a refusal because a month's share is used up, from
+    /// the door (its own code) or from a turn that rig reported as text.
+    ///
+    /// What background work asks before deciding to try again later instead
+    /// of giving up: a cap that holds until the first of the month is not a
+    /// failure to count, or to tell anyone about.
+    pub fn is_quota(&self) -> bool {
+        self.code == codes::QUOTA_REACHED || jatayu_core::usage::is_quota_text(&self.message)
+    }
+}
+
+/// Refuse a change to the machine's models unless the caller is the server's
+/// administrator, on a server holding several people.
+///
+/// The models, their files and the GPU time they take belong to the machine,
+/// not to anybody's vault; one person deleting a model, or filling the disk
+/// with a download, would be doing it to everyone else. On a personal
+/// installation the person *is* the administrator, and this never refuses.
+pub fn require_models_admin(ctx: &crate::ctx::Ctx) -> CommandResult<()> {
+    if jatayu_core::host::is_multi_user() && !ctx.holds(crate::ctx::Scope::Admin) {
+        return Err(CommandError::new(
+            codes::FORBIDDEN,
+            "models belong to the server; ask its administrator",
+        ));
+    }
+    Ok(())
+}
+
 /// Every code a `CommandError` from this crate can carry.
 ///
 /// `CommandError::new` took a bare string literal at each call site, so
@@ -78,12 +119,21 @@ pub mod codes {
     pub const IO: &str = "io";
     pub const SERDE: &str = "serde";
     pub const BACKEND: &str = "backend";
+    /// A person's month of the server's shared models, or of one kind of
+    /// them, is used up. Not [`RATE_LIMITED`]: a client retries that, and
+    /// nothing retried would change this until the month turns. The message
+    /// is a sentence for a person, with the date it starts again.
+    pub const QUOTA_REACHED: &str = "quota_reached";
 
     // ---- minted by this crate ---------------------------------------------
     pub const AGENT: &str = "agent";
     pub const BUSY: &str = "busy";
     pub const CONFIRM_REQUIRED: &str = "confirm_required";
     pub const FORBIDDEN: &str = "forbidden";
+    /// A paired desktop asked for an owner-only change that moves a secret
+    /// without a fresh password proof. Answer: ask for the password, call
+    /// `verify_password`, and try again. See `Ctx::require_trusted`.
+    pub const PROOF_NEEDED: &str = "proof_needed";
     pub const INTERNAL: &str = "internal";
     pub const NETWORK: &str = "network";
     /// A request that never reached its server: no connection, or no answer in
@@ -109,6 +159,14 @@ pub mod codes {
     pub const UNKNOWN_COMMAND: &str = "unknown_command";
     pub const UNKNOWN_TOOL: &str = "unknown_tool";
     pub const UNREADABLE: &str = "unreadable";
+    /// A device asked to unlock the vault, but the server holds no wrap for
+    /// it: device unlock was never enabled for that device, or the device was
+    /// revoked. The app falls back to the password.
+    pub const NO_DEVICE_KEY: &str = "no_device_key";
+    /// The device's key did not open the wrap it was sent. Distinct from a
+    /// wrong password: the device's copy of the key is stale or damaged, and
+    /// it should forget it and ask for the password once.
+    pub const BAD_DEVICE_KEY: &str = "bad_device_key";
 
     // ---- OAuth sign-in (`domains::signin`, `jatayu_mail::oauth`) --------
     /// The authorization code or refresh token is no longer good. There is
@@ -147,6 +205,7 @@ pub mod codes {
         IO,
         SERDE,
         BACKEND,
+        QUOTA_REACHED,
         AGENT,
         BUSY,
         CONFIRM_REQUIRED,
@@ -164,6 +223,8 @@ pub mod codes {
         UNKNOWN_COMMAND,
         UNKNOWN_TOOL,
         UNREADABLE,
+        NO_DEVICE_KEY,
+        BAD_DEVICE_KEY,
         INVALID_GRANT,
         INVALID_CLIENT,
         PROVIDER,

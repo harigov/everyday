@@ -190,48 +190,65 @@ use summary::*;
 pub(crate) use trust::*;
 pub use turn::*;
 
-/// How many turns -- the rail's or a routine's -- are running right now, in
-/// this process.
+/// How many of one person's turns -- the rail's or a routine's -- are running
+/// right now. Held per `Service` in [`crate::userstate::UserState`], so a
+/// dream deciding whether to start (`jatayu_service::scheduler::execute`) waits
+/// for this person's chat and nobody else's: with several people on one
+/// server a shared count would have one person's conversation hold every
+/// other person's dream off.
 ///
-/// A process-wide counter rather than a field on [`Service`], so a dream
-/// deciding whether to start (`jatayu_service::scheduler::execute`) can
-/// ask the cheap question -- "is anybody typing" -- without the scheduler
-/// having to reach back into a `Service` field it does not otherwise touch.
-/// It counts every turn, not only interactive ones, but that is never a
-/// problem in practice: the scheduler already runs routines one at a time
-/// within a tick, so by the time a dream's own check runs, the only turn
-/// that can still be live is the rail's.
+/// A counter rather than a registry, so the dream can ask the cheap question
+/// -- "is anybody typing" -- through [`Service::turn_in_flight`]. It counts
+/// every turn, not only interactive ones, but that is never a problem in
+/// practice: the scheduler already runs routines one at a time within a tick,
+/// so by the time a dream's own check runs, the only turn that can still be
+/// live is the rail's.
 ///
 /// Except a background job's own turn, which is deliberately not counted --
 /// see [`run_turn`]. A research job runs for up to an hour, and it is
 /// not somebody typing: counted, it would hold the nightly dream off for as
 /// long as it took.
-static LIVE_TURNS: AtomicU32 = AtomicU32::new(0);
+#[derive(Default)]
+pub struct LiveTurns {
+    /// Shared with each [`LiveTurnGuard`], which counts itself out again from
+    /// wherever it is dropped.
+    count: Arc<AtomicU32>,
+}
 
-/// Whether any turn is running right now. What the dream's idle guard reads;
-/// see `jatayu_service::scheduler::execute`'s own doc for why "no
-/// conversation in flight" is the cheap definition of idle this uses. A
-/// background job's turn does not count; the turn that *follows* a job, in
-/// the conversation that asked, does.
-pub fn turn_in_flight() -> bool {
-    LIVE_TURNS.load(Ordering::SeqCst) > 0
+impl LiveTurns {
+    /// Whether any turn is running right now.
+    fn any(&self) -> bool {
+        self.count.load(Ordering::SeqCst) > 0
+    }
+}
+
+impl Service {
+    /// Whether any of this person's turns is running right now. What the
+    /// dream's idle guard reads; see `jatayu_service::scheduler::execute`'s
+    /// own doc for why "no conversation in flight" is the cheap definition of
+    /// idle this uses. A background job's turn does not count; the turn that
+    /// *follows* a job, in the conversation that asked, does.
+    pub fn turn_in_flight(&self) -> bool {
+        self.state.live_turns.any()
+    }
 }
 
 /// Counts one turn in, and back out again on drop -- including an early
 /// return from [`run_turn`], which is exactly the case a bare
 /// increment/decrement pair would be easy to get wrong.
-struct LiveTurnGuard;
+struct LiveTurnGuard(Arc<AtomicU32>);
 
 impl LiveTurnGuard {
-    fn start() -> Self {
-        LIVE_TURNS.fetch_add(1, Ordering::SeqCst);
-        Self
+    fn start(service: &Service) -> Self {
+        let count = service.state.live_turns.count.clone();
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
     }
 }
 
 impl Drop for LiveTurnGuard {
     fn drop(&mut self) {
-        LIVE_TURNS.fetch_sub(1, Ordering::SeqCst);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -404,5 +421,6 @@ pub enum AgentEvent {
     /// The turn ended badly. Also terminal.
     Failed { message: String },
 }
+
 #[cfg(test)]
 mod tests;

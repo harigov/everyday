@@ -36,8 +36,11 @@ impl Vault {
         &self,
         change: impl FnOnce(&mut AssistantBook) -> Result<T>,
     ) -> Result<(AssistantBook, T)> {
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _writing = self
+            .edit_locks
+            .assistant_book
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.writable()?;
         let mut book = self.assistant_book()?;
         let before = book.clone();

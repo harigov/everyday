@@ -319,9 +319,15 @@ pub(crate) fn search_places_tool(home: String) -> PortableDynamicTool {
 ///
 /// `home` is the profile's location; `zone` is the person's own time zone,
 /// which a time they give -- "arrive by nine" -- is read in. A zone this
-/// build does not know falls back to the machine's.
-pub(crate) fn get_directions_tool(home: String, zone: String) -> PortableDynamicTool {
-    let zone = TimeZone::get(zone.trim()).unwrap_or_else(|_| TimeZone::system());
+/// build does not know falls back to `fallback`: the person's own
+/// (`Vault::zone`), which on a personal installation is the machine's and on
+/// a server holding several people is theirs.
+pub(crate) fn get_directions_tool_in(
+    home: String,
+    zone: String,
+    fallback: TimeZone,
+) -> PortableDynamicTool {
+    let zone = TimeZone::get(zone.trim()).unwrap_or(fallback);
     PortableDynamicTool::new(
         GET_DIRECTIONS,
         "How to get from one place to another and how long it takes: driving, walking or \

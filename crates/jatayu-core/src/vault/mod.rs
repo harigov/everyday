@@ -33,6 +33,7 @@ mod backup;
 mod calendars;
 mod chat;
 mod connections;
+mod device_key;
 mod files;
 mod header;
 mod health;
@@ -50,14 +51,17 @@ mod mail;
 mod maintenance;
 mod meetings;
 mod money;
+mod multiuser;
 mod news;
 mod notes;
 mod proactive;
 mod profile;
 mod proposals;
 mod purpose;
+mod recovery;
 mod routines;
 mod screentime;
+mod server_backup;
 mod session;
 mod tasks;
 mod templates;
@@ -68,9 +72,33 @@ mod trackers;
 pub mod upnext_entry;
 mod writing;
 
-pub use backup::BACKUP_STAGING_DIRNAME;
-pub use header::VaultHeader;
+pub use backup::{AtRestStaged, BACKUP_STAGING_DIRNAME};
+pub use device_key::{DEVICE_UNLOCK_LABEL, DeviceWrap, device_unlock_aad};
+pub use files::UploadState;
+pub use header::{KeySlot, SLOT_RECOVERY, VaultHeader};
 pub use listening::{MAX_AUTOFILL, MAX_CRITERIA, MAX_CRITERION_CHARS, QueuePlace};
+pub(crate) use recovery::data_key_from_recovery;
+pub use recovery::{RECOVERY_LABEL, RecoveryCode};
+
+/// Refuse a vault that is not encrypted when this process is a server
+/// holding several people's vaults.
+///
+/// On such a server nothing is left to a person's own care that the
+/// administrator could end up reading: an unencrypted vault is sealed under a
+/// key everybody knows, so it is no vault at all there. Making one, opening
+/// one, and restoring one from a backup all come here. A personal
+/// installation -- where an unencrypted vault is a legitimate choice -- is
+/// never refused.
+pub fn refuse_unencrypted_on_server(header: &VaultHeader) -> Result<()> {
+    if crate::host::is_multi_user() && !header.is_encrypted() {
+        return Err(Error::Invalid(
+            "a server shared by several people holds only vaults with a password; this one has \
+             none"
+                .into(),
+        ));
+    }
+    Ok(())
+}
 
 /// Unwrap `header`'s data key with `password`, without a vault: what
 /// [`Vault::unlock`] does first, and all a restore from a backup has to go on
@@ -114,7 +142,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use session::Unlocked;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
@@ -190,6 +218,10 @@ pub struct VaultStatus {
     pub auto_lock_seconds: u64,
     #[serde(default)]
     pub forget_key_seconds: u64,
+    /// Whether a recovery code is set. Left out of the answer when it is not,
+    /// so a personal installation's answer reads as it always did.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recovery_set: bool,
     pub path: PathBuf,
     /// False when another process holds the vault's write lock, so this copy
     /// reads but cannot save. The interface uses it to say so plainly rather
@@ -205,6 +237,10 @@ pub struct VaultStatus {
 
 fn default_true() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A journal vault. Cheap to share: every method takes `&self`.
@@ -241,6 +277,45 @@ pub struct Vault {
     integrity_check: Mutex<Option<maintenance::IntegrityCheck>>,
     /// The per-domain write gates -- see [`Vault::write_in`].
     gates: session::Gates,
+    /// The person's time zone, read once from their assistant settings and
+    /// kept until those change or the vault locks. `None` until first read.
+    /// Only consulted on a server holding several people's vaults -- see
+    /// [`Vault::zone`].
+    person_zone: RwLock<Option<jiff::tz::TimeZone>>,
+    /// Uploads begun here and neither finished nor cancelled, by ticket. A
+    /// ticket belongs to the vault that issued it: another person's vault in
+    /// the same process neither sees it nor counts against its table.
+    uploads: files::UploadTable,
+    /// When the screen-time retention sweep last ran from this vault, in
+    /// seconds since the epoch -- see `Vault::record_heartbeats`.
+    last_prune: AtomicI64,
+    /// The locks that make a read-change-write of one record whole.
+    edit_locks: EditLocks,
+    /// Where this person's files live on a server holding several people's
+    /// vaults; `None` on a personal installation. See [`Vault::set_layout`].
+    layout: RwLock<Option<crate::host::UserLayout>>,
+    /// The server's models, for the slots this person left to the server;
+    /// `None` on a personal installation. See [`Vault::set_shared_models`].
+    shared_models: RwLock<Option<Arc<dyn crate::llm::SharedModels>>>,
+}
+
+/// One lock for each record this vault changes by reading it whole, changing
+/// it and writing it back, held across those three steps so two changes at
+/// once cannot each write over what the other added. Per vault, because the
+/// records are: a process may hold several people's vaults open, and one
+/// person's save must not wait for another's.
+#[derive(Default)]
+struct EditLocks {
+    /// A brief's routine found or made -- see `Vault::set_brief`.
+    set_brief: Mutex<()>,
+    /// The keep-in-touch record -- see `Vault::update_keep_in_touch`.
+    keep_in_touch: Mutex<()>,
+    /// The connections row -- see the connections module.
+    connections: Mutex<()>,
+    /// The assistant's settings -- see `Vault::update_agent_settings`.
+    agent_settings: Mutex<()>,
+    /// The assistant's book -- see `Vault::update_assistant_book`.
+    assistant_book: Mutex<()>,
 }
 
 impl Vault {
@@ -264,6 +339,17 @@ impl Vault {
         }
         if !registry.ids().contains(&cfg.backend.as_str()) {
             return Err(Error::UnknownBackend(cfg.backend.clone()));
+        }
+        // Before anything is made: a server shared by several people holds
+        // only vaults with a password, and none that asks for more of the
+        // machine than it allows to unlock.
+        if crate::host::is_multi_user() {
+            if cfg.password.is_none() {
+                return Err(Error::Invalid(
+                    "a server shared by several people holds only vaults with a password".into(),
+                ));
+            }
+            cfg.kdf.validate()?;
         }
         // Owner-only when this is what makes it: the header in it is an
         // offline guessing target for the password, and on an unencrypted
@@ -297,6 +383,9 @@ impl Vault {
                         created_at: Timestamp::now(),
                         auto_lock_seconds: cfg.auto_lock_seconds,
                         forget_key_seconds: cfg.forget_key_seconds,
+                        vault_id: Some(uuid::Uuid::new_v4()),
+                        slots: Vec::new(),
+                        extra: Default::default(),
                     },
                     Some(dek),
                 )
@@ -317,6 +406,9 @@ impl Vault {
                     created_at: Timestamp::now(),
                     auto_lock_seconds: cfg.auto_lock_seconds,
                     forget_key_seconds: cfg.forget_key_seconds,
+                    vault_id: Some(uuid::Uuid::new_v4()),
+                    slots: Vec::new(),
+                    extra: Default::default(),
                 },
                 None,
             ),
@@ -346,6 +438,12 @@ impl Vault {
             write_lock: crate::lockfile::acquire(root)?,
             integrity_check: Mutex::new(None),
             gates: session::Gates::default(),
+            person_zone: RwLock::new(None),
+            uploads: files::UploadTable::default(),
+            last_prune: AtomicI64::new(0),
+            edit_locks: EditLocks::default(),
+            layout: RwLock::new(None),
+            shared_models: RwLock::new(None),
         };
 
         // A backend that cannot be opened must not leave a vault behind.
@@ -401,6 +499,9 @@ impl Vault {
         // Before the vault is claimed or anything is written, and before an
         // unencrypted-looking header activates the store with no key.
         header::refuse_downgrade(root, &header)?;
+        // And before the vault is claimed: a server shared by several people
+        // does not open one with no password on its say-so.
+        refuse_unencrypted_on_server(&header)?;
         if header.format > FORMAT_VERSION {
             return Err(Error::UnsupportedVaultVersion {
                 found: header.format,
@@ -462,6 +563,12 @@ impl Vault {
             write_lock,
             integrity_check: Mutex::new(None),
             gates: session::Gates::default(),
+            person_zone: RwLock::new(None),
+            uploads: files::UploadTable::default(),
+            last_prune: AtomicI64::new(0),
+            edit_locks: EditLocks::default(),
+            layout: RwLock::new(None),
+            shared_models: RwLock::new(None),
         };
         if activate && !encrypted {
             vault.activate(None)?;
@@ -494,6 +601,7 @@ impl Vault {
     pub fn status(&self) -> VaultStatus {
         let header = self.header_read().clone();
         let guard = self.state_read();
+        let recovery_set = header.slots.iter().any(|s| s.kind == header::SLOT_RECOVERY);
         VaultStatus {
             name: header.name,
             backend: header.backend,
@@ -501,6 +609,7 @@ impl Vault {
             encrypted: header.cipher != SUITE_NONE,
             auto_lock_seconds: header.auto_lock_seconds,
             forget_key_seconds: header.forget_key_seconds,
+            recovery_set,
             path: self.root.clone(),
             writable: self.write_lock.is_some(),
             stats: guard.as_ref().and_then(|u| {

@@ -518,7 +518,11 @@ pub(super) fn build(
         }
         if joined.has(tools::Kit::Places) {
             offered.push(crate::maps::search_places_tool(home.clone()));
-            offered.push(crate::maps::get_directions_tool(home.clone(), zone.clone()));
+            offered.push(crate::maps::get_directions_tool_in(
+                home.clone(),
+                zone.clone(),
+                vault.zone(),
+            ));
         }
     }
     // What a daytime run senses with and reaches the owner by. Declared here
@@ -539,7 +543,8 @@ pub(super) fn build(
     let browser_possible = browser_wanted && crate::browser::available();
     let browser_offered = browser_possible && joined.has(tools::Kit::Browser);
     if browser_offered {
-        offered.extend(crate::browser::tools(meta.conversation));
+        offered
+            .extend(crate::browser::tools(meta.service.state.browser.clone(), meta.conversation));
     }
     // Pictures: painted by their image model, or drawn from markup the model
     // writes, and kept in Files -- so only in a vault with Files, and not in
@@ -591,7 +596,11 @@ pub(super) fn build(
     let connections =
         if joined.has(tools::Kit::Connections) { connected.clone() } else { Vec::new() };
     if !connections.is_empty() {
-        offered.extend(crate::connections::tools::tools(vault.clone(), meta.unattended));
+        offered.extend(crate::connections::tools::tools(
+            vault.clone(),
+            meta.service.state.hub.clone(),
+            meta.unattended,
+        ));
     }
     // A plan is a checklist the panel draws: not for a turn that writes
     // nothing, which is left no tool to keep one with and no paragraph about

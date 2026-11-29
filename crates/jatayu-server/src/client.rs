@@ -48,6 +48,17 @@ use std::time::Duration;
 
 use crate::pairing::Invite;
 
+mod admin;
+mod desk_link;
+mod files;
+mod multi;
+mod streams;
+
+pub use admin::AdminClient;
+pub use desk_link::{DeskOffer, TypistGetter};
+pub use files::UploadState;
+pub use streams::VoiceOpen;
+
 /// Longest a single command may take.
 ///
 /// Generous, because a calendar sync and a turn of the assistant both happen
@@ -61,11 +72,18 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// is still painting -- or still paying for -- the picture.
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(12 * 60);
 
+/// Longest a browser sign-in may be waited on: above the service's ten
+/// minutes (`SIGN_IN_TIMEOUT`) plus the trip, so a person slow at the
+/// provider's password or consent screen is not cut off here while the
+/// server is still waiting for them.
+const SIGN_IN_CALL_TIMEOUT: Duration = Duration::from_secs(11 * 60);
+
 /// How long `name` may take, where [`CALL_TIMEOUT`] would give up on an
 /// answer the server is still working on.
 fn call_timeout(name: &str) -> Duration {
     match name {
         "generate_image" => PICTURE_TIMEOUT,
+        "await_oauth_sign_in" | "await_connection_sign_in" => SIGN_IN_CALL_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
 }
@@ -111,6 +129,11 @@ pub struct Connection {
     /// server is checked the ordinary way instead. See `client_for`.
     pub cert_pem: String,
     pub paired: jiff::Timestamp,
+    /// Whose vault this connection is, on a server holding several people's
+    /// -- their sign-in name. Empty for a personal server, and in every
+    /// connection saved before servers held several people.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
 }
 
 pub use crate::wire::{Hello, ServerEvent};
@@ -246,6 +269,7 @@ impl RemoteClient {
             fingerprint: if pinned { hello.fingerprint } else { String::new() },
             cert_pem,
             paired: jiff::Timestamp::now(),
+            user: paired.user.clone().unwrap_or_default(),
         };
         let token = paired.token.clone();
         Ok((Self::new(http, base, paired.token, connection), token))
@@ -286,8 +310,10 @@ impl RemoteClient {
 
     /// Run a command on the machine holding the vault.
     pub async fn call(&self, ctx: &Ctx, name: &str, args: Value) -> CommandResult<Value> {
-        let mut request =
-            self.request(reqwest::Method::POST, &path::call(name)).timeout(call_timeout(name));
+        let mut request = named_window(
+            self.request(reqwest::Method::POST, &path::call(name)).timeout(call_timeout(name)),
+            ctx,
+        );
         if let Some(id) = &ctx.request_id {
             request = request.header(wire_headers::REQUEST, id);
         }
@@ -455,20 +481,23 @@ impl RemoteClient {
     /// `jatayu_service::domains::files::upload_chunk`.
     pub async fn upload_chunk(
         &self,
+        ctx: &Ctx,
         upload: &str,
         offset: u64,
         bytes: Vec<u8>,
     ) -> CommandResult<u64> {
-        let response = self
-            .request(
+        let response = named_window(
+            self.request(
                 reqwest::Method::POST,
                 &format!("{}?offset={offset}", path::upload(encode_segment(upload))),
-            )
-            .header("content-type", "application/octet-stream")
-            .body(bytes)
-            .send()
-            .await
-            .map_err(transport)?;
+            ),
+            ctx,
+        )
+        .header("content-type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .map_err(transport)?;
         response.error_for_body().await?.json().await.map_err(transport)
     }
 
@@ -651,23 +680,23 @@ impl RemoteClient {
     }
 
     /// A turn of the assistant, read a line at a time.
-    pub async fn send_message(&self, args: Value, sink: Sink) -> CommandResult<()> {
+    pub async fn send_message(&self, ctx: &Ctx, args: Value, sink: Sink) -> CommandResult<()> {
         use futures::StreamExt;
 
-        let response = self
-            .request(reqwest::Method::POST, &path::stream("send_message"))
-            // Not the client's 120-second command timeout. A turn runs tools
-            // and can genuinely take minutes, and the timeout applies to the
-            // *whole* response -- so inheriting it truncated a long turn
-            // mid-sentence and left the panel with a stream that stopped for
-            // no reason it could report.
-            .timeout(TURN_TIMEOUT)
-            .json(&args)
-            .send()
-            .await
-            .map_err(transport)?
-            .error_for_body()
-            .await?;
+        let response =
+            named_window(self.request(reqwest::Method::POST, &path::stream("send_message")), ctx)
+                // Not the client's 120-second command timeout. A turn runs tools
+                // and can genuinely take minutes, and the timeout applies to the
+                // *whole* response -- so inheriting it truncated a long turn
+                // mid-sentence and left the panel with a stream that stopped for
+                // no reason it could report.
+                .timeout(TURN_TIMEOUT)
+                .json(&args)
+                .send()
+                .await
+                .map_err(transport)?
+                .error_for_body()
+                .await?;
 
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
@@ -705,42 +734,24 @@ impl RemoteClient {
         on_screen: Option<Value>,
     ) -> CommandResult<jatayu_service::voice::VoiceLink> {
         use crate::voice::{ClientMessage, Frame, ServerMessage};
-        use base64::Engine;
 
-        let http = voice_client(&self.connection.cert_pem)?;
         // The whole of opening, bounded: a computer that took the request and
         // then went quiet -- asleep, the network gone mid-way -- would leave
         // the voice slot starting for ever. A minute, because the other end
         // may load its voice models first.
         let opening = async {
-            let key = base64::engine::general_purpose::STANDARD.encode(rand::random::<[u8; 16]>());
-            let response = protocol_headers(http.get(format!("{}{}", self.base, path::VOICE)))
-                .bearer_auth(&self.token)
-                .header(reqwest::header::CONNECTION, "Upgrade")
-                .header(reqwest::header::UPGRADE, "websocket")
-                .header(reqwest::header::SEC_WEBSOCKET_VERSION, "13")
-                .header(reqwest::header::SEC_WEBSOCKET_KEY, key)
-                .send()
-                .await
-                .map_err(transport)?;
-            if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
-                // The server's own `{ code, message }`, when it refused.
-                response.error_for_body().await?;
-                return Err(CommandError::new(
-                    "network",
-                    "that computer did not open a voice session",
-                ));
-            }
-            let upgraded = response.upgrade().await.map_err(transport)?;
-            let socket = tokio_tungstenite::WebSocketStream::from_raw_socket(
-                upgraded,
-                tokio_tungstenite::tungstenite::protocol::Role::Client,
-                None,
-            )
-            .await;
-            let (mut frames, out) = crate::voice::tungstenite_socket(socket);
+            let (mut frames, out) = self
+                .open_socket(path::VOICE, None, "that computer did not open a voice session", false)
+                .await?;
 
-            let open = ClientMessage::Open { conversation_id: conversation, on_screen };
+            let open = ClientMessage::Open {
+                conversation_id: conversation,
+                on_screen,
+                typing: false,
+                woken: false,
+                voice_check: None,
+                focused_app: None,
+            };
             let _ = out.send(Frame::Text(serde_json::to_string(&open).unwrap_or_default()));
             match frames.recv().await {
                 Some(Frame::Text(raw)) => match serde_json::from_str::<ServerMessage>(&raw) {
@@ -758,6 +769,68 @@ impl RemoteClient {
         tokio::time::timeout(Duration::from_secs(60), opening).await.unwrap_or_else(|_| {
             Err(CommandError::new("network", "your computer did not start talking in time"))
         })
+    }
+
+    /// A WebSocket on `route`, as two channels of frames: the upgrade
+    /// request every socket route here (`/v1/voice`, `/v1/dictation`,
+    /// `/v1/listen`, `/v1/desk`) is opened with.
+    ///
+    /// HTTP/1.1 only and with no overall timeout (a socket lasts as long as
+    /// it lasts); the caller bounds the opening itself where it matters.
+    /// `window` names the window opening it, as [`named_window`] does for a
+    /// request. `refused` is what is said when the answer was neither an
+    /// upgrade nor the server's own `{ code, message }`. A server that has
+    /// never heard of `route` -- an older one -- answers `unsupported`
+    /// rather than `network` when `missing_is_unsupported`, so a caller that
+    /// can do without can tell "not offered" from "not working".
+    pub(crate) async fn open_socket(
+        &self,
+        route: &str,
+        window: Option<&str>,
+        refused: &str,
+        missing_is_unsupported: bool,
+    ) -> CommandResult<(
+        tokio::sync::mpsc::UnboundedReceiver<crate::voice::Frame>,
+        tokio::sync::mpsc::UnboundedSender<crate::voice::Frame>,
+    )> {
+        use base64::Engine;
+
+        let http = voice_client(&self.connection.cert_pem)?;
+        let key = base64::engine::general_purpose::STANDARD.encode(rand::random::<[u8; 16]>());
+        let mut request = protocol_headers(http.get(format!("{}{route}", self.base)))
+            .bearer_auth(&self.token)
+            .header(reqwest::header::CONNECTION, "Upgrade")
+            .header(reqwest::header::UPGRADE, "websocket")
+            .header(reqwest::header::SEC_WEBSOCKET_VERSION, "13")
+            .header(reqwest::header::SEC_WEBSOCKET_KEY, key);
+        if let Some(window) = window {
+            request = request.header(wire_headers::WINDOW, window);
+        }
+        let response = request.send().await.map_err(transport)?;
+        if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
+            if missing_is_unsupported
+                && matches!(
+                    response.status(),
+                    reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED
+                )
+            {
+                return Err(CommandError::new(
+                    jatayu_service::error::codes::UNSUPPORTED,
+                    "that computer does not offer this",
+                ));
+            }
+            // The server's own `{ code, message }`, when it refused.
+            response.error_for_body().await?;
+            return Err(CommandError::new("network", refused));
+        }
+        let upgraded = response.upgrade().await.map_err(transport)?;
+        let socket = tokio_tungstenite::WebSocketStream::from_raw_socket(
+            upgraded,
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            None,
+        )
+        .await;
+        Ok(crate::voice::tungstenite_socket(socket))
     }
 
     /// Subscribe to what the server says, calling `on_event` for each.
@@ -1160,6 +1233,25 @@ fn check_protocol(theirs: u32) -> CommandResult<()> {
 }
 
 /// Where `needle` first appears in `haystack`.
+/// The window a call comes from, as the other end is told it: the shell's
+/// own -- `local` for its main window, `window:<label>` for an app's own --
+/// and nothing else. A device id or `socket` or `assistant` is never sent: the
+/// server knows who the device is from its token, and the window is only an
+/// origin suffix (`jatayu_service::Ctx::origin`).
+fn window_of(ctx: &Ctx) -> Option<&str> {
+    ctx.caller.origin().filter(|o| *o == "local" || o.starts_with("window:"))
+}
+
+/// `request`, naming the window `ctx` is from in `x-jatayu-window` when it has
+/// one worth naming, so the server stamps the change it makes
+/// `{device}#{window}` and this device's other windows are told of it.
+fn named_window(request: reqwest::RequestBuilder, ctx: &Ctx) -> reqwest::RequestBuilder {
+    match window_of(ctx) {
+        Some(window) => request.header(wire_headers::WINDOW, window),
+        None => request,
+    }
+}
+
 /// `(start, total)` from a `Content-Range` value, `bytes 5-9/20`. `None` for a
 /// range of unknown length (`bytes 5-9/*`) and for anything that is not one:
 /// a server that sends no length has told this client nothing it can plan
@@ -1286,6 +1378,8 @@ mod tests {
     #[test]
     fn a_picture_is_waited_for_longer_than_it_can_take_at_the_server() {
         assert!(call_timeout("generate_image") > Duration::from_secs(10 * 60));
+        assert!(call_timeout("await_oauth_sign_in") > Duration::from_secs(10 * 60));
+        assert!(call_timeout("await_connection_sign_in") > Duration::from_secs(10 * 60));
         assert_eq!(call_timeout("list_notes"), CALL_TIMEOUT);
     }
 
@@ -1344,6 +1438,7 @@ mod tests {
             fingerprint: String::new(),
             code: running.server.registry.new_pairing_code(),
             name: "Test".into(),
+            user: String::new(),
         };
         assert!(
             RemoteClient::pair(&invite, "Laptop").await.is_err(),
@@ -1459,6 +1554,7 @@ mod tests {
             fingerprint: String::new(),
             cert_pem: String::new(),
             paired: jiff::Timestamp::now(),
+            user: String::new(),
         };
         let client = RemoteClient::new(
             reqwest::Client::new(),
@@ -1499,6 +1595,7 @@ mod tests {
             fingerprint: String::new(),
             cert_pem: String::new(),
             paired: jiff::Timestamp::now(),
+            user: String::new(),
         };
         RemoteClient::new(
             reqwest::Client::new(),
@@ -1602,6 +1699,32 @@ mod file_tests {
         assert_eq!(parse_content_range("bytes 0-9/*"), None);
         assert_eq!(parse_content_range("items 0-9/20"), None);
         assert_eq!(parse_content_range(""), None);
+    }
+
+    #[test]
+    fn only_the_shells_own_windows_are_named_to_the_server() {
+        assert_eq!(window_of(&Ctx::local()), Some("local"));
+        assert_eq!(window_of(&Ctx::window("app-todo")), Some("window:app-todo"));
+        for caller in [
+            jatayu_service::ctx::Caller::Socket,
+            jatayu_service::ctx::Caller::Device("phone".into()),
+            jatayu_service::ctx::Caller::Assistant("run".into()),
+        ] {
+            let ctx = Ctx { caller, ..Ctx::local() };
+            assert_eq!(window_of(&ctx), None);
+        }
+        let request = named_window(
+            reqwest::Client::new().get("http://127.0.0.1:9/"),
+            &Ctx::window("app-todo"),
+        )
+        .build()
+        .unwrap();
+        assert_eq!(request.headers()[wire_headers::WINDOW], "window:app-todo");
+        let socket = Ctx { caller: jatayu_service::ctx::Caller::Socket, ..Ctx::local() };
+        let bare = named_window(reqwest::Client::new().get("http://127.0.0.1:9/"), &socket)
+            .build()
+            .unwrap();
+        assert!(bare.headers().get(wire_headers::WINDOW).is_none());
     }
 
     #[test]

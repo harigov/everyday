@@ -57,7 +57,7 @@ use crate::service::blocking;
 /// A blob's picture made smaller for a small slot (`?w=`), which both
 /// transports serve beside what this module answers, the way they share
 /// `Service::blob_range`. Made in `crate::covers`, which is not public.
-pub use crate::covers::{forget_scaled, scaled_blob, width_tier};
+pub use crate::covers::width_tier;
 
 /// `bytes` gzipped at `level` (0 to 9), for a transport compressing a text
 /// answer -- a rendered body, a command's JSON -- for a client on another
@@ -667,14 +667,33 @@ pub fn is_placeholder(bytes: &[u8]) -> bool {
 /// is updated to name it, in the same write, so the second person to open
 /// the message -- or the same person reopening it -- pays for the fetch
 /// exactly once.
-pub async fn remote_image(
+///
+/// `pictures` is the asking person's own [`RemotePictures`]: the fetches in
+/// flight and the write-back queue are theirs and nobody else's.
+pub(crate) async fn remote_image(
+    pictures: &RemotePictures,
     vault: &Arc<Vault>,
     client: &reqwest::Client,
     message_id: MailMessageId,
     token: &str,
     one_off_allowed: bool,
 ) -> CommandResult<PartResponse> {
-    remote_image_inner(vault, client, message_id, token, one_off_allowed, false).await
+    remote_image_inner(pictures, vault, client, message_id, token, one_off_allowed, false).await
+}
+
+impl crate::service::Service {
+    /// [`remote_image`] over this person's own fetches and write-backs.
+    pub async fn remote_image(
+        &self,
+        vault: &Arc<Vault>,
+        client: &reqwest::Client,
+        message_id: MailMessageId,
+        token: &str,
+        one_off_allowed: bool,
+    ) -> CommandResult<PartResponse> {
+        remote_image(&self.state.mail_pictures, vault, client, message_id, token, one_off_allowed)
+            .await
+    }
 }
 
 /// The one door this module opens for a test to walk a real fetch through a
@@ -689,8 +708,14 @@ async fn remote_image_allowing_loopback_for_test(
     token: &str,
     one_off_allowed: bool,
 ) -> CommandResult<PartResponse> {
-    remote_image_inner(vault, client, message_id, token, one_off_allowed, true).await
+    remote_image_inner(&TEST_PICTURES, vault, client, message_id, token, one_off_allowed, true)
+        .await
 }
+
+/// The state the tests share, as the process-wide statics once were: the
+/// tests below look at it directly.
+#[cfg(test)]
+static TEST_PICTURES: LazyLock<RemotePictures> = LazyLock::new(RemotePictures::default);
 
 enum Ready {
     Placeholder,
@@ -715,7 +740,6 @@ pub(crate) struct Fetched {
 /// picture is kept.
 pub(crate) type SharedFetch = Arc<tokio::sync::OnceCell<CommandResult<Fetched>>>;
 pub(crate) type Fetches<K> = Mutex<HashMap<K, SharedFetch>>;
-static FETCHING: LazyLock<Fetches<(MailMessageId, String)>> = LazyLock::new(Mutex::default);
 
 /// Join the fetch out for `key`, or start one with `fetch` -- which is handed
 /// the shared fetch, to let go of once what it brought is kept. Let go here
@@ -756,6 +780,12 @@ pub(crate) struct Keeping<K> {
     turn: tokio::sync::Mutex<()>,
 }
 
+impl<K: Copy + Eq + Hash> Default for Keeping<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<K: Copy + Eq + Hash> Keeping<K> {
     pub(crate) fn new() -> Self {
         Self { waiting: Mutex::default(), turn: tokio::sync::Mutex::const_new(()) }
@@ -782,8 +812,6 @@ impl<K: Copy + Eq + Hash> Keeping<K> {
     }
 }
 
-static KEEPING: LazyLock<Keeping<MailMessageId>> = LazyLock::new(Keeping::new);
-
 /// Messages whose pictures a test is holding back from being kept, to look at
 /// what happens in between.
 #[cfg(test)]
@@ -792,7 +820,9 @@ static HELD: LazyLock<Mutex<std::collections::HashSet<MailMessageId>>> =
 
 /// The fetch itself. Looks once more first: this may have been decided on just as
 /// somebody else's fetch was kept.
+#[allow(clippy::too_many_arguments)] // the person's pictures joined the seven it had
 async fn fetch_once(
+    pictures: &RemotePictures,
     vault: &Arc<Vault>,
     client: &reqwest::Client,
     message_id: MailMessageId,
@@ -817,7 +847,7 @@ async fn fetch_once(
         return Ok(Fetched { bytes, keeping: false });
     }
     let fetched = fetch_remote_image(client, &url, allow_loopback).await?;
-    keep_later(vault, message_id, token.to_string(), fetched.clone(), shared);
+    keep_later(pictures, vault, message_id, token.to_string(), fetched.clone(), shared);
     Ok(Fetched { bytes: fetched, keeping: true })
 }
 
@@ -827,6 +857,7 @@ async fn fetch_once(
 /// read and save and the fsyncs of both, follows. Best effort: a vault that
 /// cannot be written still showed the picture, and pays for it next time.
 fn keep_later(
+    pictures: &RemotePictures,
     vault: &Arc<Vault>,
     message_id: MailMessageId,
     token: String,
@@ -834,6 +865,8 @@ fn keep_later(
     shared: SharedFetch,
 ) {
     let vault = vault.clone();
+    let fetching = pictures.fetching.clone();
+    let keeping = pictures.keeping.clone();
     tokio::spawn(async move {
         #[cfg(test)]
         while HELD.lock().unwrap().contains(&message_id) {
@@ -842,8 +875,8 @@ fn keep_later(
         let kept = async {
             let stored = vault.clone();
             let blob = blocking(move || Ok(stored.put_blob(&bytes)?)).await?;
-            KEEPING
-                .keep(message_id, token.clone(), blob, move |batch| {
+            keeping
+                .keep(*message_id.as_uuid(), token.clone(), blob, move |batch| {
                     let mut body = vault.body(message_id)?;
                     for (token, blob) in batch {
                         if let Some(entry) =
@@ -861,11 +894,12 @@ fn keep_later(
         if let Err(e) = kept {
             tracing::info!(error = %e, "could not keep a message's picture");
         }
-        let_go(&FETCHING, &(message_id, token), &shared);
+        let_go(&fetching, &(*message_id.as_uuid(), token), &shared);
     });
 }
 
 async fn remote_image_inner(
+    pictures: &RemotePictures,
     vault: &Arc<Vault>,
     client: &reqwest::Client,
     message_id: MailMessageId,
@@ -897,8 +931,8 @@ async fn remote_image_inner(
         Ready::Placeholder => return Ok(placeholder_pixel()),
         Ready::Cached(bytes) => bytes,
         Ready::Fetch { url } => {
-            shared_fetch(&FETCHING, (message_id, token.to_string()), |shared| {
-                fetch_once(vault, client, message_id, token, url, allow_loopback, shared)
+            shared_fetch(&pictures.fetching, (*message_id.as_uuid(), token.to_string()), |shared| {
+                fetch_once(pictures, vault, client, message_id, token, url, allow_loopback, shared)
             })
             .await?
         }
@@ -1049,6 +1083,23 @@ pub fn revoke_remote_image_allowance(
     settings.revoke(sender, domain);
     vault.save_remote_image_settings(&settings)?;
     Ok(())
+}
+
+/// One person's remote pictures being fetched, and their write-back queue.
+///
+/// Held per `Service` in [`crate::userstate::UserState`] -- one for mail
+/// bodies and one for Feed stories, so a message's picture and a story's never
+/// meet. Keyed by the message's or story's id as a plain UUID, which is how the
+/// two kinds share the one type: the ids are random, so they cannot collide.
+/// Per person, because [`Keeping::keep`] takes a turn that serialises every
+/// body write that goes through it: a turn shared by everyone on a server would
+/// make one person's slow disk everybody's wait.
+#[derive(Default)]
+pub struct RemotePictures {
+    /// Fetches out, shared with whoever else asks meanwhile.
+    pub(crate) fetching: Arc<Fetches<(uuid::Uuid, String)>>,
+    /// Pictures waiting to be written into their body, a body at a time.
+    pub(crate) keeping: Arc<Keeping<uuid::Uuid>>,
 }
 
 #[cfg(test)]
@@ -1427,7 +1478,7 @@ mod tests {
         let (id, token) =
             seeded_with_remote_image(&vault, "a@example.com", "https://example.com/x.png");
         let client = http::client().unwrap();
-        let served = remote_image(&vault, client, id, &token, false).await.unwrap();
+        let served = remote_image(&TEST_PICTURES, &vault, client, id, &token, false).await.unwrap();
         // Refused permission answers with the placeholder, not an error --
         // see `remote_image`'s own docs on why a refusal must not be
         // distinguishable from an ordinary blocked image.
@@ -1607,7 +1658,14 @@ mod tests {
         assert!(first.is_err() && second.is_err());
         assert_eq!(server.hits(), 1);
         // Nothing to keep, so let go at once.
-        assert!(FETCHING.lock().unwrap().keys().all(|(message, _)| *message != id));
+        assert!(
+            TEST_PICTURES
+                .fetching
+                .lock()
+                .unwrap()
+                .keys()
+                .all(|(message, _)| *message != *id.as_uuid())
+        );
     }
 
     /// A body is read, changed and saved whole, so without a turn each of these
@@ -1698,12 +1756,28 @@ mod tests {
     /// are let go only once the body says where the picture is.
     async fn kept(id: MailMessageId) {
         for _ in 0..1000 {
-            if FETCHING.lock().unwrap().keys().all(|(message, _)| *message != id) {
+            if TEST_PICTURES
+                .fetching
+                .lock()
+                .unwrap()
+                .keys()
+                .all(|(message, _)| *message != *id.as_uuid())
+            {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         panic!("the pictures of {id} were never kept");
+    }
+
+    /// Two people's pictures are two sets of state: a fetch one has out is not
+    /// one the other joins.
+    #[test]
+    fn each_person_has_their_own_fetches() {
+        let (mine, theirs) = (RemotePictures::default(), RemotePictures::default());
+        mine.fetching.lock().unwrap().insert((uuid::Uuid::nil(), "t".into()), Default::default());
+        assert_eq!(mine.fetching.lock().unwrap().len(), 1);
+        assert!(theirs.fetching.lock().unwrap().is_empty());
     }
 
     #[test]

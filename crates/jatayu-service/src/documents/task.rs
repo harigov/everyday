@@ -45,7 +45,7 @@
 //! tried again at the next pass.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use jatayu_core::Vault;
@@ -56,7 +56,7 @@ use jatayu_core::files::{
 };
 use jatayu_core::id::FileId;
 use jatayu_docindex::Passage;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{DocumentsState, LoadError};
@@ -103,18 +103,14 @@ pub const PASSAGE_CHARS: usize = 1_200;
 /// way down, and a block is the address a hit opens at.
 const OVERSIZE_CHARS: usize = 3_000;
 
-/// One for the process: the task that waits on it belongs to the vault open
-/// now, and a ring left over from one just closed costs the next a pass
-/// early, nothing more.
-fn wake_signal() -> &'static Arc<Notify> {
-    static WAKE: OnceLock<Arc<Notify>> = OnceLock::new();
-    WAKE.get_or_init(|| Arc::new(Notify::new()))
-}
-
 /// Ask for a pass soon: after a reindex, a change to what is indexed, or a
 /// pass of the files reconciler that changed the catalog.
-pub fn wake() {
-    wake_signal().notify_one();
+///
+/// Rings this service's own signal (`UserState::documents_wake`), which the
+/// documents state shares, so one person's reindex does not bring forward
+/// another's pass.
+pub fn wake(svc: &Service) {
+    svc.state.documents_wake.notify_one();
 }
 
 /// Start the indexer if it is not already running. Idempotent, like every
@@ -148,7 +144,7 @@ pub fn ensure_task(svc: &Arc<Service>, vault: &Arc<Vault>) {
 /// The supervised loop: a pass [`FIRST`] after it starts, then every
 /// [`EVERY`], and sooner after a [`wake`]. Returns when `stop` turns `true`.
 async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<bool>) -> TaskResult {
-    let wake = wake_signal().clone();
+    let wake = svc.state.documents_wake.clone();
     let mut pass_at = Instant::now() + FIRST;
     let mut swept: Option<Instant> = None;
     loop {

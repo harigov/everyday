@@ -198,7 +198,7 @@ pub fn handle<R: Runtime>(
         }
         // A picture asked for at a width (`?w=`), for a slot narrower than it
         // is: made smaller, or the original when it is not a picture that can
-        // be -- see `jatayu_service::mail::view::scaled_blob`.
+        // be -- see `jatayu_service::Service::scaled_blob`.
         Some(SessionHandle::Local(service)) if asked_width(&request).is_some() => {
             tauri::async_runtime::spawn(async move {
                 let response = match serve_scaled(&service, &request).await {
@@ -474,9 +474,7 @@ async fn serve_mail_local(
                 Ok(c) => c,
                 Err(e) => return error_from(&e),
             };
-            match jatayu_service::mail::view::remote_image(&vault, client, msg, &token, one_off)
-                .await
-            {
+            match service.remote_image(&vault, client, msg, &token, one_off).await {
                 // Never cached -- see the server route's identical choice:
                 // a placeholder answered before permission was granted must
                 // not shadow the real picture once it is.
@@ -734,7 +732,7 @@ async fn serve_news_local(
                 Ok(c) => c,
                 Err(e) => return error_from(&e),
             };
-            match jatayu_service::news::view::image(&vault, client, story, &token).await {
+            match service.story_image(&vault, client, story, &token).await {
                 // Never cached, as mail's are not: a pixel answered while a
                 // source had its pictures off must not shadow the real one
                 // once they are switched on.
@@ -1009,7 +1007,12 @@ fn serve<R: Runtime>(app: &tauri::AppHandle<R>, request: &Request<Vec<u8>>) -> R
     let Some(state) = app.try_state::<AppState>() else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "application state is missing");
     };
-    let Some(vault) = state.service().get() else {
+    // The vault in this process. A window looking at one on another computer
+    // is served by `serve_remote`, never by this.
+    let Some(service) = state.local_service() else {
+        return error(StatusCode::NOT_FOUND, "no vault is open");
+    };
+    let Some(vault) = service.get() else {
         return error(StatusCode::NOT_FOUND, "no vault is open");
     };
     // A locked vault must not serve media. Without this the lock screen would
@@ -1023,7 +1026,6 @@ fn serve<R: Runtime>(app: &tauri::AppHandle<R>, request: &Request<Vec<u8>>) -> R
         return error(StatusCode::BAD_REQUEST, "not a blob address");
     };
 
-    let service = state.service();
     let total = match service.blob_len(id) {
         Ok(n) => n,
         Err(e) => {
@@ -1062,7 +1064,7 @@ async fn serve_scaled(
     let width = asked_width(request)?;
     let id = BlobId::parse(request.uri().path().trim_start_matches('/')).ok()?;
     let vault = service.get()?;
-    let bytes = jatayu_service::mail::view::scaled_blob(&vault, id, width).await?;
+    let bytes = service.scaled_blob(&vault, id, width).await?;
     Some(respond_whole(bytes.to_vec()))
 }
 

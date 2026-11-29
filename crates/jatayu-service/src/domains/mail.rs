@@ -1233,13 +1233,13 @@ pub struct RespondToInvite {
 }
 
 /// "Tue 10:00" for a timed event, "Tue, 12 Aug" for an all-day one -- the
-/// clause the reply's own human-readable body line ends with. Read in this
-/// process's own local zone: the text is generated once, now, and baked
+/// clause the reply's own human-readable body line ends with. Read in the
+/// replying person's own zone: the text is generated once, now, and baked
 /// into the message body exactly the way `compose::quote_html`'s "On {date}
 /// wrote:" line already is, so there is no one zone that would stay correct
 /// for every later reader of the thread either.
-fn format_when(invite: &jatayu_core::mail::Invite) -> String {
-    let zoned = invite.start.to_zoned(jiff::tz::TimeZone::system());
+fn format_when(invite: &jatayu_core::mail::Invite, zone: &jiff::tz::TimeZone) -> String {
+    let zoned = invite.start.to_zoned(zone.clone());
     let fmt = if invite.all_day { "%a, %-d %b" } else { "%a %H:%M" };
     jiff::fmt::strtime::format(fmt, &zoned).unwrap_or_else(|_| invite.start.to_string())
 }
@@ -1395,7 +1395,7 @@ fn respond_to_invite_inner(
         escape_html(who),
         response.verb(),
         escape_html(&inv.summary),
-        escape_html(&format_when(&inv)),
+        escape_html(&format_when(&inv, &vault.zone())),
     );
     draft.calendar_part = Some(DraftCalendarPart { method: "REPLY".to_string(), ics });
 
@@ -1441,7 +1441,7 @@ async fn respond_to_invite(
         op: crate::events::Op::Updated,
         id: Some(thread_id.to_string()),
         ids: Vec::new(),
-        origin: ctx.caller.origin().map(str::to_string),
+        origin: ctx.origin(),
     });
     Ok(())
 }

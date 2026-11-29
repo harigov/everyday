@@ -11,7 +11,6 @@ use crate::command;
 use crate::ctx::Ctx;
 use crate::error::CommandResult;
 use crate::service::Service;
-use jatayu_core::model::{local_date_in, system_tz};
 use jatayu_core::note::{Note, NoteSummary};
 use jatayu_core::store::notes::NoteQuery;
 use jatayu_core::template::Context;
@@ -74,9 +73,9 @@ async fn new_note(svc: Arc<Service>, _ctx: Ctx, args: NewNote) -> CommandResult<
     let Some(id) = args.template_id else {
         return Ok(Note::new(""));
     };
+    let today = svc.today();
     svc.on_vault(move |vault| {
         let template = vault.template(id)?;
-        let today = local_date_in(Timestamp::now(), &system_tz());
         let filled = template.render(&Context { date: today, journal: None });
         let mut note = Note::new(filled.title);
         note.body = filled.body;

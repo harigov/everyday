@@ -14,11 +14,19 @@
 //!
 //! ```text
 //!   client -> here  text    {"type":"open","conversationId":..,"onScreen":..}   first, once
-//!                           {"type":"played","utterance":n}, muted, screen, stop
+//!                           (and, from a desktop's talk key or wake word,
+//!                           "typing", "woken", "voiceCheck", "focusedApp")
+//!                           {"type":"played","utterance":n}, muted, screen, stop,
+//!                           focus {app} (the app with the keyboard changed),
+//!                           spoken {text}, chime (the wake word's first words),
+//!                           typeResult / selectionResult (answers, below)
 //!                   binary  microphone audio: 16 kHz mono, little-endian i16
 //!   here -> client  text    {"type":"opened"} or {"type":"failed",..}, then
 //!                           pause, resume, clear, working, chime,
-//!                           {"type":"event","event":<VoiceEvent>}
+//!                           {"type":"event","event":<VoiceEvent>}, and, to a
+//!                           session that offered to type, typeText {id,text}
+//!                           and selectedText {id}: this end asking that
+//!                           desktop's keyboard (see [`RemoteTypist`])
 //!                   binary  audio to play: utterance (u64 LE), sample rate
 //!                           (u32 LE), then the samples (i16 LE)
 //! ```
@@ -31,30 +39,33 @@
 //! channels of [`Frame`]s rather than on a WebSocket library's own types, so
 //! they can be run against each other in a test without either.
 
-use std::future::Future;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use jatayu_core::ConversationId;
 use jatayu_core::agent::onscreen::OnScreen;
 use jatayu_service::Service;
+use jatayu_service::agent::Typist;
 use jatayu_service::ctx::Ctx;
 use jatayu_service::error::CommandError;
+use jatayu_service::speech::owner::Strictness;
+use jatayu_service::voice::assistant::RemoteOpen;
 use jatayu_service::voice::{VoiceEvent, VoiceInput, VoiceLink, VoiceOutput};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+
+use crate::frames::{bytes_to_samples, parse_play, play_frame, samples_to_bytes, text};
+// The socket helpers began here and moved to `crate::frames`; the routes and
+// the client still reach them by these names.
+pub use crate::frames::{Frame, LOST, axum_socket, tungstenite_socket, until};
 
 /// Where a client opens a session.
 pub const ROUTE: &str = crate::wire::path::VOICE;
-
-/// One WebSocket message, whichever library carried it.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Frame {
-    Text(String),
-    Binary(Vec<u8>),
-    Close,
-}
 
 /// What a client says, as text.
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,6 +76,21 @@ pub enum ClientMessage {
         conversation_id: ConversationId,
         #[serde(default)]
         on_screen: Option<Value>,
+        /// The talk key or the wake word began it: "type that" types into
+        /// this desktop, through [`ServerMessage::TypeText`]. A client that
+        /// says nothing here is a window's microphone button, as before.
+        #[serde(default)]
+        typing: bool,
+        /// The wake word began it.
+        #[serde(default)]
+        woken: bool,
+        /// This desktop's "only my voice" strictness, `None` for not
+        /// checking.
+        #[serde(default)]
+        voice_check: Option<Strictness>,
+        /// The app with focus on this desktop as the session began.
+        #[serde(default)]
+        focused_app: Option<String>,
     },
     Played {
         utterance: u64,
@@ -77,6 +103,35 @@ pub enum ClientMessage {
         on_screen: Option<Value>,
     },
     Stop,
+    /// The app with focus on this desktop is now `app`: sent by a client with
+    /// a typist whenever it changes, so a later turn is told the app the
+    /// person is in now and not the one they were in as the session opened.
+    /// An older server does not know it and drops it as unreadable.
+    Focus {
+        #[serde(default)]
+        app: Option<String>,
+    },
+    /// What the person said after the wake word, before the session opened,
+    /// to be taken as their first turn.
+    Spoken {
+        text: String,
+    },
+    /// Play the listening chime, as the wake word's session begins.
+    Chime,
+    /// The answer to [`ServerMessage::TypeText`]: `error` says why not.
+    TypeResult {
+        id: u64,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// The answer to [`ServerMessage::SelectedText`]: the text, or `error`.
+    SelectionResult {
+        id: u64,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 /// What this end says, as text.
@@ -101,43 +156,24 @@ pub enum ServerMessage {
     Event {
         event: VoiceEvent,
     },
-}
-
-/// How often each end pings the other, so a connection that died without a
-/// word -- Wi-Fi gone, a computer asleep -- is noticed.
-const PING_EVERY: Duration = Duration::from_secs(15);
-
-/// How long without anything from the other end, not even an answer to a
-/// ping, before its connection is taken for gone.
-const SILENT_FOR: Duration = Duration::from_secs(45);
-
-/// The fixed part of a binary frame of audio to play.
-const PLAY_HEADER: usize = 12;
-
-fn samples_to_bytes(samples: &[i16], into: &mut Vec<u8>) {
-    into.reserve(samples.len() * 2);
-    for s in samples {
-        into.extend_from_slice(&s.to_le_bytes());
-    }
-}
-
-fn bytes_to_samples(bytes: &[u8]) -> Vec<i16> {
-    bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect()
-}
-
-fn text(message: &impl Serialize) -> Frame {
-    Frame::Text(serde_json::to_string(message).unwrap_or_default())
+    /// Type `text` where this desktop's cursor is. Answered with
+    /// [`ClientMessage::TypeResult`] under the same `id`.
+    TypeText {
+        id: u64,
+        text: String,
+    },
+    /// Read what is selected on this desktop. Answered with
+    /// [`ClientMessage::SelectionResult`] under the same `id`.
+    SelectedText {
+        id: u64,
+    },
 }
 
 /// A session's output, as the frame that carries it to the client.
 fn output_frame(output: VoiceOutput) -> Frame {
     match output {
         VoiceOutput::Play { utterance, samples, sample_rate } => {
-            let mut bytes = Vec::with_capacity(PLAY_HEADER + samples.len() * 2);
-            bytes.extend_from_slice(&utterance.to_le_bytes());
-            bytes.extend_from_slice(&sample_rate.to_le_bytes());
-            samples_to_bytes(&samples, &mut bytes);
-            Frame::Binary(bytes)
+            play_frame(utterance, sample_rate, &samples)
         }
         VoiceOutput::Pause => text(&ServerMessage::Pause),
         VoiceOutput::Resume => text(&ServerMessage::Resume),
@@ -149,9 +185,9 @@ fn output_frame(output: VoiceOutput) -> Frame {
 }
 
 /// What a client hands its session, as the frame that carries it here.
-/// `None` for what only this computer's own desktop makes -- the wake
-/// word's words and chime -- or what the session here is handed directly
-/// (updates, explanations).
+/// `None` for what the session here is handed directly (updates,
+/// explanations). The wake word's first words and chime cross, so that a
+/// desktop connected from another computer can be woken by name.
 fn input_frame(input: VoiceInput) -> Option<Frame> {
     Some(match input {
         VoiceInput::Audio(samples) => {
@@ -165,9 +201,9 @@ fn input_frame(input: VoiceInput) -> Option<Frame> {
             on_screen: on_screen.and_then(|s| serde_json::to_value(*s).ok()),
         }),
         VoiceInput::Stop => text(&ClientMessage::Stop),
-        VoiceInput::Say(_) | VoiceInput::Update(_) | VoiceInput::Spoken(_) | VoiceInput::Chime => {
-            return None;
-        }
+        VoiceInput::Spoken(words) => text(&ClientMessage::Spoken { text: words }),
+        VoiceInput::Chime => text(&ClientMessage::Chime),
+        VoiceInput::Say(_) | VoiceInput::Update(_) => return None,
     })
 }
 
@@ -178,10 +214,17 @@ fn screen(on_screen: Option<Value>) -> VoiceInput {
 /// This end of a session: the client's frames into `link`, and what it says
 /// back out, until either the client goes -- which stops the session -- or
 /// the session ends.
-pub async fn relay(
+pub async fn relay(frames: UnboundedReceiver<Frame>, out: UnboundedSender<Frame>, link: VoiceLink) {
+    relay_with(frames, out, link, None).await;
+}
+
+/// [`relay`], with the typist the client's answers to type and read the
+/// selection go to. `None` for a session that never offered to type.
+pub async fn relay_with(
     mut frames: UnboundedReceiver<Frame>,
     out: UnboundedSender<Frame>,
     link: VoiceLink,
+    typist: Option<Arc<RemoteTypist>>,
 ) {
     let VoiceLink { input, mut output } = link;
     loop {
@@ -208,6 +251,30 @@ pub async fn relay(
                     Ok(ClientMessage::Stop) => {
                         let _ = input.send(VoiceInput::Stop);
                     }
+                    Ok(ClientMessage::Focus { app }) => {
+                        if let Some(typist) = &typist {
+                            typist.set_focused(app);
+                        }
+                    }
+                    Ok(ClientMessage::Spoken { text: words }) => {
+                        let _ = input.send(VoiceInput::Spoken(words));
+                    }
+                    Ok(ClientMessage::Chime) => {
+                        let _ = input.send(VoiceInput::Chime);
+                    }
+                    Ok(ClientMessage::TypeResult { id, error }) => {
+                        if let Some(typist) = &typist {
+                            typist.answer(id, error.map_or(Ok(None), Err));
+                        }
+                    }
+                    Ok(ClientMessage::SelectionResult { id, text: selected, error }) => {
+                        if let Some(typist) = &typist {
+                            typist.answer(id, match error {
+                                Some(error) => Err(error),
+                                None => Ok(Some(selected.unwrap_or_default())),
+                            });
+                        }
+                    }
                     Ok(ClientMessage::Open { .. }) => {}
                     Err(e) => tracing::debug!(error = %e, "a voice client sent something unreadable"),
                 },
@@ -223,6 +290,10 @@ pub async fn relay(
                 }
             },
         }
+    }
+    // Anything the session was still waiting on the desktop for will not come.
+    if let Some(typist) = &typist {
+        typist.close();
     }
     let _ = out.send(Frame::Close);
 }
@@ -240,161 +311,180 @@ pub async fn serve(
         let _ = out.send(Frame::Close);
     };
     let Some(Frame::Text(first)) = frames.recv().await else { return };
-    let Ok(ClientMessage::Open { conversation_id, on_screen }) = serde_json::from_str(&first)
+    let Ok(ClientMessage::Open {
+        conversation_id,
+        on_screen,
+        typing,
+        woken,
+        voice_check,
+        focused_app,
+    }) = serde_json::from_str(&first)
     else {
         return fail(CommandError::new(
             "invalid",
             "a voice session starts by saying which conversation",
         ));
     };
-    match service.voice_open_remote(conversation_id, &ctx).await {
+    // Only a session the talk key or the wake word began has a field of this
+    // desktop's to type into.
+    let typist = typing.then(|| RemoteTypist::new(out.clone(), focused_app.clone()));
+    let open = RemoteOpen { typing, woken, voice_check, focused_app };
+    let offered = typist.clone().map(|t| t as Arc<dyn Typist>);
+    match service.voice_open_remote_with(conversation_id, &ctx, open, offered).await {
         Err(e) => fail(e),
         Ok(link) => {
             let _ = link.input.send(screen(on_screen));
             let _ = out.send(text(&ServerMessage::Opened));
-            relay(frames, out, link).await;
+            relay_with(frames, out, link, typist).await;
         }
     }
 }
 
-/// This end's socket as two channels of frames, for [`serve`].
-pub fn axum_socket(
-    socket: axum::extract::ws::WebSocket,
-) -> (UnboundedReceiver<Frame>, UnboundedSender<Frame>) {
-    use axum::extract::ws::Message;
-    use futures::{SinkExt, StreamExt};
-    let (mut sink, mut stream) = socket.split();
-    let (frames, frames_rx) = unbounded_channel();
-    let (out, mut out_rx) = unbounded_channel::<Frame>();
-    tokio::spawn(async move {
-        // Nothing for `SILENT_FOR`, or the end of the stream: the client is gone.
-        while let Ok(Some(message)) = tokio::time::timeout(SILENT_FOR, stream.next()).await {
-            let frame = match message {
-                Ok(Message::Text(text)) => Frame::Text(text.to_string()),
-                Ok(Message::Binary(bytes)) => Frame::Binary(bytes.to_vec()),
-                Ok(Message::Ping(_) | Message::Pong(_)) => continue,
-                Ok(Message::Close(_)) | Err(_) => Frame::Close,
-            };
-            let closing = frame == Frame::Close;
-            if frames.send(frame).is_err() || closing {
-                break;
-            }
-        }
-    });
-    tokio::spawn(async move {
-        let mut ping = tokio::time::interval(PING_EVERY);
-        loop {
-            let (message, last) = tokio::select! {
-                frame = out_rx.recv() => match frame {
-                    None => break,
-                    Some(Frame::Text(text)) => (Message::Text(text.into()), false),
-                    Some(Frame::Binary(bytes)) => (Message::Binary(bytes.into()), false),
-                    Some(Frame::Close) => (Message::Close(None), true),
-                },
-                _ = ping.tick() => (Message::Ping(Default::default()), false),
-            };
-            if sink.send(message).await.is_err() || last {
-                break;
-            }
-        }
-        let _ = sink.close().await;
-    });
-    (frames_rx, out)
+/// How long the desktop has to type what it was asked to.
+const TYPE_WAIT: Duration = Duration::from_secs(8);
+
+/// How often a desktop looks for a change of the app with the keyboard.
+const FOCUS_POLL: Duration = Duration::from_secs(1);
+
+/// How long the desktop has to read what is selected.
+const SELECTION_WAIT: Duration = Duration::from_secs(5);
+
+/// What a request to the desktop is answered with: `Some` text for a
+/// selection, `None` for a typing that went through; the error says why not.
+type Answer = Result<Option<String>, String>;
+
+struct TypistInner {
+    out: UnboundedSender<Frame>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Answer>>>,
+    next: AtomicU64,
+    /// The app with the keyboard now: set from the first `open` and then
+    /// by each `focus` the client sends.
+    focused: Mutex<Option<String>>,
 }
 
-/// A client's socket -- `tokio-tungstenite` over whatever connection it
-/// upgraded -- as two channels of frames, for [`link_over`].
-pub fn tungstenite_socket<S>(
-    socket: tokio_tungstenite::WebSocketStream<S>,
-) -> (UnboundedReceiver<Frame>, UnboundedSender<Frame>)
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    use futures::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite::Message;
-    let (mut sink, mut stream) = socket.split();
-    let (frames, frames_rx) = unbounded_channel();
-    let (out, mut out_rx) = unbounded_channel::<Frame>();
-    tokio::spawn(async move {
-        // Nothing for `SILENT_FOR`, or the end of the stream: the computer is
-        // gone.
-        while let Ok(Some(message)) = tokio::time::timeout(SILENT_FOR, stream.next()).await {
-            let frame = match message {
-                Ok(Message::Text(text)) => Frame::Text(text.to_string()),
-                Ok(Message::Binary(bytes)) => Frame::Binary(bytes.to_vec()),
-                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
-                Ok(Message::Close(_)) | Err(_) => Frame::Close,
-            };
-            let closing = frame == Frame::Close;
-            if frames.send(frame).is_err() || closing {
-                break;
-            }
-        }
-    });
-    tokio::spawn(async move {
-        let mut ping = tokio::time::interval(PING_EVERY);
-        loop {
-            let (message, last) = tokio::select! {
-                frame = out_rx.recv() => match frame {
-                    None => break,
-                    Some(Frame::Text(text)) => (Message::Text(text.into()), false),
-                    Some(Frame::Binary(bytes)) => (Message::Binary(bytes.into()), false),
-                    Some(Frame::Close) => (Message::Close(None), true),
-                },
-                _ = ping.tick() => (Message::Ping(Default::default()), false),
-            };
-            if sink.send(message).await.is_err() || last {
-                break;
-            }
-        }
-        let _ = sink.close().await;
-    });
-    (frames_rx, out)
+/// The desktop's keyboard, as the session here sees it: a [`Typist`] whose
+/// every call is a request over the socket, answered by the client's own
+/// typist. A call that is not answered in time -- the desktop busy, asleep,
+/// gone -- is an error in words for the person, never a wait without end.
+pub struct RemoteTypist {
+    inner: Arc<TypistInner>,
 }
 
-/// `frames`, closed when `end` finishes first: how a session is ended from
-/// outside -- its device revoked, sharing switched off -- the same way as
-/// when the client hangs up.
-pub fn until(
-    mut frames: UnboundedReceiver<Frame>,
-    end: impl Future<Output = ()> + Send + 'static,
-) -> UnboundedReceiver<Frame> {
-    let (tx, rx) = unbounded_channel();
-    tokio::spawn(async move {
-        tokio::pin!(end);
-        loop {
-            tokio::select! {
-                frame = frames.recv() => {
-                    let Some(frame) = frame else { break };
-                    if tx.send(frame).is_err() {
-                        break;
-                    }
-                }
-                () = &mut end => {
-                    let _ = tx.send(Frame::Close);
-                    break;
+impl RemoteTypist {
+    /// A typist speaking over `out`, telling the session `focused_app` is the
+    /// app that had the keyboard.
+    pub fn new(out: UnboundedSender<Frame>, focused_app: Option<String>) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::new(TypistInner {
+                out,
+                pending: Mutex::new(HashMap::new()),
+                next: AtomicU64::new(1),
+                focused: Mutex::new(focused_app),
+            }),
+        })
+    }
+
+    /// The client's answer to request `id`. One nobody waits for any more --
+    /// it timed out -- is dropped.
+    pub fn answer(&self, id: u64, answer: Answer) {
+        let waiting = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        if let Some(waiting) = waiting {
+            let _ = waiting.send(answer);
+        }
+    }
+
+    /// The client says the app with the keyboard is now `app`.
+    pub fn set_focused(&self, app: Option<String>) {
+        *self.inner.focused.lock().unwrap_or_else(|e| e.into_inner()) = app;
+    }
+
+    /// The socket is gone: every call still waiting fails now rather than at
+    /// its timeout.
+    pub fn close(&self) {
+        self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    fn call(
+        &self,
+        request: impl FnOnce(u64) -> ServerMessage + Send + 'static,
+        wait: Duration,
+    ) -> BoxFuture<'static, Answer> {
+        let inner = self.inner.clone();
+        Box::pin(async move {
+            let gone = || "This computer is no longer connected.".to_string();
+            let id = inner.next.fetch_add(1, Ordering::Relaxed);
+            let (tx, rx) = oneshot::channel();
+            inner.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
+            if inner.out.send(text(&request(id))).is_err() {
+                inner.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                return Err(gone());
+            }
+            match tokio::time::timeout(wait, rx).await {
+                Ok(Ok(answer)) => answer,
+                // The sender was dropped: the socket closed.
+                Ok(Err(_)) => Err(gone()),
+                Err(_) => {
+                    inner.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                    Err("This computer did not answer in time.".to_string())
                 }
             }
-        }
-    });
-    rx
+        })
+    }
 }
 
-/// What a client tells its session when the connection goes without the
-/// session having said it ended.
-pub const LOST: &str = "The connection to your computer was lost.";
+impl Typist for RemoteTypist {
+    fn type_text(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
+        let call = self.call(move |id| ServerMessage::TypeText { id, text }, TYPE_WAIT);
+        Box::pin(async move { call.await.map(|_| ()) })
+    }
+
+    fn selected_text(&self) -> BoxFuture<'static, Result<String, String>> {
+        let call = self.call(|id| ServerMessage::SelectedText { id }, SELECTION_WAIT);
+        Box::pin(async move { call.await.map(Option::unwrap_or_default) })
+    }
+
+    fn focused_app(&self) -> Option<String> {
+        self.inner.focused.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
 
 /// The client's end: a [`VoiceLink`] whose session is at the other end of
 /// `frames` and `out`, already opened (`ServerMessage::Opened` has been
 /// read). The link ends with `VoiceEvent::Ended` as one here would -- with
 /// [`LOST`] when the connection went first.
-pub fn link_over(mut frames: UnboundedReceiver<Frame>, out: UnboundedSender<Frame>) -> VoiceLink {
+pub fn link_over(frames: UnboundedReceiver<Frame>, out: UnboundedSender<Frame>) -> VoiceLink {
+    link_over_with(frames, out, None)
+}
+
+/// [`link_over`], answering the other end's requests to type and to read the
+/// selection with `typist`. With none, they are answered "cannot" at once, so
+/// the session there is not left waiting.
+pub fn link_over_with(
+    mut frames: UnboundedReceiver<Frame>,
+    out: UnboundedSender<Frame>,
+    typist: Option<Arc<dyn Typist>>,
+) -> VoiceLink {
     let (input, mut inputs) = unbounded_channel::<VoiceInput>();
     let (outputs, output) = unbounded_channel::<VoiceOutput>();
     tokio::spawn(async move {
         let mut ended = false;
+        // The app with the keyboard changes while the person talks, and the
+        // server only knows the one the session opened in; so each change is
+        // sent on. Polled, because a typist is asked, not told.
+        let mut last_focus = typist.as_ref().and_then(|t| t.focused_app());
+        let mut focus_tick = tokio::time::interval(FOCUS_POLL);
+        focus_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = focus_tick.tick(), if typist.is_some() => {
+                    let now = typist.as_ref().and_then(|t| t.focused_app());
+                    if now != last_focus {
+                        last_focus = now.clone();
+                        if out.send(text(&ClientMessage::Focus { app: now })).is_err() {
+                            break;
+                        }
+                    }
+                }
                 given = inputs.recv() => match given {
                     // The transport let go of the link: the session is over
                     // for it.
@@ -410,12 +500,9 @@ pub fn link_over(mut frames: UnboundedReceiver<Frame>, out: UnboundedSender<Fram
                 frame = frames.recv() => match frame {
                     None | Some(Frame::Close) => break,
                     Some(Frame::Binary(bytes)) => {
-                        if bytes.len() < PLAY_HEADER {
+                        let Some((utterance, sample_rate, samples)) = parse_play(&bytes) else {
                             continue;
-                        }
-                        let utterance = u64::from_le_bytes(bytes[0..8].try_into().unwrap_or_default());
-                        let sample_rate = u32::from_le_bytes(bytes[8..12].try_into().unwrap_or_default());
-                        let samples = bytes_to_samples(&bytes[PLAY_HEADER..]);
+                        };
                         let _ = outputs.send(VoiceOutput::Play { utterance, samples, sample_rate });
                     }
                     Some(Frame::Text(raw)) => {
@@ -428,6 +515,14 @@ pub fn link_over(mut frames: UnboundedReceiver<Frame>, out: UnboundedSender<Fram
                             Ok(ServerMessage::Event { event }) => {
                                 ended |= matches!(event, VoiceEvent::Ended { .. });
                                 VoiceOutput::Event(event)
+                            }
+                            Ok(ServerMessage::TypeText { id, text: typed }) => {
+                                answer_typing(id, typed, typist.clone(), out.clone());
+                                continue;
+                            }
+                            Ok(ServerMessage::SelectedText { id }) => {
+                                answer_selection(id, typist.clone(), out.clone());
+                                continue;
                             }
                             Ok(ServerMessage::Opened | ServerMessage::Failed { .. }) => continue,
                             Err(e) => {
@@ -447,6 +542,40 @@ pub fn link_over(mut frames: UnboundedReceiver<Frame>, out: UnboundedSender<Fram
         }
     });
     VoiceLink { input, output }
+}
+
+/// Type `typed` with this desktop's typist, and tell the other end how it
+/// went. Off the link's own loop, so a slow keyboard does not hold up audio.
+fn answer_typing(
+    id: u64,
+    typed: String,
+    typist: Option<Arc<dyn Typist>>,
+    out: UnboundedSender<Frame>,
+) {
+    tokio::spawn(async move {
+        let error = match typist {
+            Some(typist) => typist.type_text(typed).await.err(),
+            None => Some("This desktop cannot type for the assistant here.".to_string()),
+        };
+        let _ = out.send(text(&ClientMessage::TypeResult { id, error }));
+    });
+}
+
+/// Read what is selected with this desktop's typist, and send it back.
+fn answer_selection(id: u64, typist: Option<Arc<dyn Typist>>, out: UnboundedSender<Frame>) {
+    tokio::spawn(async move {
+        let result = match typist {
+            Some(typist) => typist.selected_text().await,
+            None => Err("This desktop cannot read a selection for the assistant here.".to_string()),
+        };
+        let message = match result {
+            Ok(selected) => {
+                ClientMessage::SelectionResult { id, text: Some(selected), error: None }
+            }
+            Err(error) => ClientMessage::SelectionResult { id, text: None, error: Some(error) },
+        };
+        let _ = out.send(text(&message));
+    });
 }
 
 #[cfg(test)]
@@ -566,25 +695,110 @@ mod tests {
     }
 
     #[test]
-    fn what_only_this_desktop_makes_does_not_cross() {
-        assert!(input_frame(VoiceInput::Chime).is_none());
-        assert!(input_frame(VoiceInput::Spoken("hello".into())).is_none());
+    fn what_the_session_is_handed_directly_does_not_cross() {
+        assert!(input_frame(VoiceInput::Say("why".into())).is_none());
+        assert!(input_frame(VoiceInput::Update("news".into())).is_none());
         assert!(matches!(input_frame(VoiceInput::Stop), Some(Frame::Text(_))));
     }
 
-    /// A session ended from outside -- its device revoked -- hears the same
-    /// close as when the client hangs up, after what was already said.
     #[tokio::test]
-    async fn a_session_ended_from_outside_reads_as_the_client_going() {
-        let (client, frames) = unbounded_channel();
-        let (end, ended) = tokio::sync::oneshot::channel::<()>();
-        let mut frames = until(frames, async {
-            let _ = ended.await;
-        });
-        client.send(Frame::Text("said".into())).unwrap();
-        assert_eq!(frames.recv().await, Some(Frame::Text("said".into())));
-        end.send(()).unwrap();
-        assert_eq!(frames.recv().await, Some(Frame::Close));
-        assert_eq!(frames.recv().await, None);
+    async fn the_wake_words_first_words_and_chime_cross() {
+        let mut w = wired();
+        w.client.input.send(VoiceInput::Spoken("add milk".into())).unwrap();
+        match w.session_in.recv().await.unwrap() {
+            VoiceInput::Spoken(words) => assert_eq!(words, "add milk"),
+            other => panic!("expected the first words, got {other:?}"),
+        }
+        w.client.input.send(VoiceInput::Chime).unwrap();
+        assert!(matches!(w.session_in.recv().await, Some(VoiceInput::Chime)));
+    }
+
+    #[test]
+    fn an_older_client_open_still_reads() {
+        let old = r#"{"type":"open","conversationId":"00000000-0000-0000-0000-000000000000"}"#;
+        match serde_json::from_str::<ClientMessage>(old) {
+            Ok(ClientMessage::Open { typing, woken, voice_check, focused_app, .. }) => {
+                assert!(!typing && !woken);
+                assert!(voice_check.is_none() && focused_app.is_none());
+            }
+            other => panic!("expected an open, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_focus_message_reads_with_or_without_an_app() {
+        let named: ClientMessage =
+            serde_json::from_str(r#"{"type":"focus","app":"Mail"}"#).unwrap();
+        assert!(matches!(named, ClientMessage::Focus { app: Some(a) } if a == "Mail"));
+        let none: ClientMessage = serde_json::from_str(r#"{"type":"focus"}"#).unwrap();
+        assert!(matches!(none, ClientMessage::Focus { app: None }));
+    }
+
+    #[test]
+    fn the_typing_messages_use_camel_case_tags() {
+        let asked =
+            serde_json::to_value(ServerMessage::TypeText { id: 3, text: "hi".into() }).unwrap();
+        assert_eq!(asked, serde_json::json!({"type":"typeText","id":3,"text":"hi"}));
+        let selected = serde_json::to_value(ServerMessage::SelectedText { id: 4 }).unwrap();
+        assert_eq!(selected, serde_json::json!({"type":"selectedText","id":4}));
+        let answered: ClientMessage =
+            serde_json::from_str(r#"{"type":"selectionResult","id":4,"text":"abc"}"#).unwrap();
+        assert!(matches!(
+            answered,
+            ClientMessage::SelectionResult { id: 4, text: Some(t), error: None } if t == "abc"
+        ));
+    }
+
+    /// A stand-in for the desktop's keyboard.
+    struct Keys;
+    impl Typist for Keys {
+        fn type_text(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
+            Box::pin(async move { if text == "bad" { Err("no field".into()) } else { Ok(()) } })
+        }
+        fn selected_text(&self) -> BoxFuture<'static, Result<String, String>> {
+            Box::pin(async { Ok("picked".to_string()) })
+        }
+    }
+
+    /// The server's typist against a client's link answering with `Keys`:
+    /// requests cross, answers come back, errors keep their words.
+    #[tokio::test]
+    async fn the_server_types_and_reads_the_selection_through_the_client() {
+        let (up_tx, up_rx) = unbounded_channel();
+        let (down_tx, down_rx) = unbounded_channel();
+        let (session_input, _session_in) = unbounded_channel();
+        let (_session_out, session_output) = unbounded_channel();
+        // The typist writes to the same channel the relay does.
+        let typist = RemoteTypist::new(down_tx.clone(), Some("Slack".into()));
+        tokio::spawn(relay_with(
+            up_rx,
+            down_tx,
+            VoiceLink { input: session_input, output: session_output },
+            Some(typist.clone()),
+        ));
+        let keys: Arc<dyn Typist> = Arc::new(Keys);
+        let _client = link_over_with(down_rx, up_tx, Some(keys));
+
+        assert_eq!(typist.focused_app().as_deref(), Some("Slack"));
+        assert_eq!(typist.type_text("hello".into()).await, Ok(()));
+        assert_eq!(typist.type_text("bad".into()).await, Err("no field".to_string()));
+        assert_eq!(typist.selected_text().await, Ok("picked".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_client_with_no_typist_answers_cannot_at_once() {
+        let (up_tx, up_rx) = unbounded_channel();
+        let (down_tx, down_rx) = unbounded_channel();
+        let (session_input, _session_in) = unbounded_channel();
+        let (_session_out, session_output) = unbounded_channel();
+        let typist = RemoteTypist::new(down_tx.clone(), None);
+        tokio::spawn(relay_with(
+            up_rx,
+            down_tx,
+            VoiceLink { input: session_input, output: session_output },
+            Some(typist.clone()),
+        ));
+        let _client = link_over(down_rx, up_tx);
+        assert!(typist.type_text("x".into()).await.is_err());
     }
 }

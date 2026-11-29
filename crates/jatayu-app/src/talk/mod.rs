@@ -670,8 +670,11 @@ enum Begin {
     /// The button in Settings, or the tray's item: a press ends it.
     Command,
     /// The wake word ([`crate::wake`]), with what was said after it, which
-    /// is the conversation's first turn unless it is empty.
-    Wake { said: String },
+    /// is the conversation's first turn unless it is empty. `chime` is false
+    /// when the words after the name went to the session as audio instead (a
+    /// vault on a server) and there were some: the listening sound would play
+    /// over the person still talking.
+    Wake { said: String, chime: bool },
 }
 
 /// Open a conversation: the card goes up at once, saying it is getting ready,
@@ -681,9 +684,9 @@ enum Begin {
 /// models are still loading finds something to be let go of.
 fn begin(app: &AppHandle, how: Begin) {
     let config = load_config();
-    let said = match &how {
-        Begin::Wake { said } => Some(said.clone()),
-        _ => None,
+    let (said, chime) = match &how {
+        Begin::Wake { said, chime } => (Some(said.clone()), *chime),
+        _ => (None, false),
     };
     let (posture, now) = match how {
         Begin::Key { at, releases } => {
@@ -715,7 +718,7 @@ fn begin(app: &AppHandle, how: Begin) {
     set_live(app, &mut inner, Some(live));
     drop(inner);
     hurry_ready(app);
-    tauri::async_runtime::spawn(open(app.clone(), seq, conversation, said));
+    tauri::async_runtime::spawn(open(app.clone(), seq, conversation, said, chime));
     tauri::async_runtime::spawn(watch_idle(app.clone(), seq));
 }
 
@@ -751,18 +754,38 @@ impl Typist for Keyboard {
     }
 }
 
+/// The typist for the conversation the talk key or the wake word has going,
+/// or `None` when there is none. A session on another computer's vault asks
+/// this side to type through it (`jatayu_server::client::DeskOffer`), and it
+/// is offered only while such a conversation is live: the microphone button
+/// in a window never types into other programs.
+pub fn current_typist(app: &AppHandle) -> Option<Arc<dyn Typist>> {
+    let live = {
+        let mut inner = lock();
+        active_mut(&mut inner).is_some()
+    };
+    live.then(|| Arc::new(Keyboard(app.clone())) as Arc<dyn Typist>)
+}
+
 /// Open the session for conversation `seq`: learn what to call the assistant,
 /// then ask [`voice::start_for_shell`], whose events come back to
 /// [`on_event`]. If it cannot be had -- the microphone is a meeting's, speech
 /// is not set up -- the card says so for a few seconds.
-async fn open(app: AppHandle, seq: u64, conversation: ConversationId, said: Option<String>) {
+async fn open(
+    app: AppHandle,
+    seq: u64,
+    conversation: ConversationId,
+    said: Option<String>,
+    chime: bool,
+) {
     let woken = said.is_some();
-    let name = app
-        .state::<AppState>()
-        .service()
-        .on_vault(|vault| vault.agent_settings())
+    // The assistant's name, from the vault wherever it is.
+    let session = app.state::<AppState>().session().as_session();
+    let name = session
+        .call(jatayu_service::ctx::Ctx::local(), "agent_settings", serde_json::json!({}))
         .await
-        .map(|settings| settings.name)
+        .ok()
+        .and_then(|settings| settings.get("name").and_then(|n| n.as_str()).map(str::to_string))
         .unwrap_or_default();
     let shown = key_text(&app);
     {
@@ -833,7 +856,9 @@ async fn open(app: AppHandle, seq: u64, conversation: ConversationId, said: Opti
                             // listening, and the quiet is counted from then.
                             Opening::Chime => {
                                 live.quiet_since = Instant::now();
-                                voice::shell_chime(&app);
+                                if chime {
+                                    voice::shell_chime(&app);
+                                }
                             }
                             Opening::Nothing => {}
                         }
@@ -1092,7 +1117,15 @@ fn answer(app: &AppHandle, action: &str) {
 /// said after the name, if anything, is its first turn, and it ends after a
 /// short quiet. See [`crate::wake`]. Nothing happens while one is going on.
 pub fn wake(app: &AppHandle, said: String) {
-    begin(app, Begin::Wake { said });
+    begin(app, Begin::Wake { said, chime: true });
+}
+
+/// [`wake`] for a vault on a server, where what followed the name is not
+/// recognised here but sent to the session as its first audio. `spoken` says
+/// whether that audio held speech: the listening sound is for the name said
+/// alone, as it is when the words are recognised on this computer.
+pub fn wake_with_prelude(app: &AppHandle, spoken: bool) {
+    begin(app, Begin::Wake { said: String::new(), chime: !spoken });
 }
 
 /// Whether a conversation is going on -- what the wake word's listener waits
@@ -1170,7 +1203,8 @@ fn want_ready(app: &AppHandle) {
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let service = app.state::<AppState>().service();
+        // Models kept resident are this process's; a server keeps its own.
+        let Some(service) = app.state::<AppState>().local_service() else { return };
         match service.speech_keep_ready().await {
             Ok(held) => {
                 let stale = {
@@ -1213,7 +1247,7 @@ fn want_ready_after_unlock(app: &AppHandle) {
             }
             ready.generation
         };
-        let unlocked = app.state::<AppState>().service().get().is_some_and(|v| v.is_unlocked());
+        let unlocked = app.state::<AppState>().is_unlocked();
         if still_wanted(asked, now, &load_config(), unlocked) {
             want_ready(&app);
         }
@@ -1251,7 +1285,7 @@ fn drop_ready() {
 /// An unlocked vault is the only one that can load them; a locked one is
 /// handled when it is unlocked -- see [`on_lock_state`].
 fn follow(app: &AppHandle, config: &Config) {
-    let unlocked = app.state::<AppState>().service().get().is_some_and(|v| v.is_unlocked());
+    let unlocked = app.state::<AppState>().is_unlocked();
     if config.enabled && config.keep_ready && unlocked {
         want_ready(app);
     } else {

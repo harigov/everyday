@@ -484,7 +484,16 @@ where
             // already drained above: see `packstore`'s own module docs for
             // why nowhere else is safe. Rate-limited internally; see
             // `maybe_compact`'s own docs.
-            maybe_compact(&vault, &ctx.packs, account_id, &stop, &statuses, svc.instant()).await;
+            maybe_compact(
+                &vault,
+                &ctx.packs,
+                account_id,
+                &stop,
+                &statuses,
+                svc.instant(),
+                &svc.state.backup,
+            )
+            .await;
 
             // Read as every pass ends rather than once when the task started,
             // so an interval changed in Settings applies from the very next
@@ -1115,6 +1124,7 @@ async fn maybe_compact(
     stop: &watch::Receiver<bool>,
     statuses: &StatusRegistry,
     now: Instant,
+    backup: &Arc<crate::backup::BackupSlot>,
 ) {
     let clock = statuses.compaction(account_id, now, FIRST_COMPACTION_AFTER);
     if now < clock.not_before || !compaction_due(clock.last_attempt, now) {
@@ -1122,7 +1132,7 @@ async fn maybe_compact(
     }
     statuses.note_compaction_attempt(account_id, now);
 
-    match compact_account(vault, packs, account_id, stop).await {
+    match compact_account_while(vault, packs, account_id, stop, backup).await {
         Ok(Some(summary)) => {
             tracing::info!(
                 account = %account_id,
@@ -1178,12 +1188,34 @@ const DEAD_MESSAGE_KEYS_KEPT: u64 = 20_000;
 /// Exposed at `pub(crate)` rather than folded into [`maybe_compact`] so a
 /// test can call it directly, bypassing the hourly rate limit that
 /// function alone enforces.
+#[cfg(test)]
 pub(crate) async fn compact_account(
     vault: &Arc<Vault>,
     packs: &Arc<dyn jatayu_core::packstore::PackStore>,
     account_id: AccountId,
     stop: &watch::Receiver<bool>,
 ) -> CommandResult<Option<CompactionSummary>> {
+    compact_account_while(
+        vault,
+        packs,
+        account_id,
+        stop,
+        &Arc::new(crate::backup::BackupSlot::default()),
+    )
+    .await
+}
+
+/// [`compact_account`], asking `backup` -- this person's backup slot -- as
+/// well as the staging folders whether a backup is running before it drops
+/// anything.
+pub(crate) async fn compact_account_while(
+    vault: &Arc<Vault>,
+    packs: &Arc<dyn jatayu_core::packstore::PackStore>,
+    account_id: AccountId,
+    stop: &watch::Receiver<bool>,
+    backup: &Arc<crate::backup::BackupSlot>,
+) -> CommandResult<Option<CompactionSummary>> {
+    let backup = backup.clone();
     let vault = vault.clone();
     let packs = packs.clone();
     let stop = stop.clone();
@@ -1208,7 +1240,7 @@ pub(crate) async fn compact_account(
         // they are the leftovers the next compaction's orphan sweep reclaims
         // (rule 4 of `jatayu_core::packstore`), so skipping costs disk
         // for an hour and nothing else.
-        if crate::backup::running_on(vault.path()) {
+        if backup.running_on(vault.path()) {
             return Ok(Some(CompactionSummary {
                 bytes_reclaimed: 0,
                 packs_rewritten: outcome.packs_rewritten,

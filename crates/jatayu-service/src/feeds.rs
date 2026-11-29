@@ -48,7 +48,7 @@ pub const MAX_FEED_BYTES: usize = 32 * 1024 * 1024;
 /// sidebar, so they say what to do about it rather than quoting a stack of
 /// TLS internals at somebody who pasted a link.
 pub async fn fetch(url: &str) -> CommandResult<String> {
-    let response = http::client()?
+    let response = http::person_client()?
         .get(url)
         // Some publishers content-negotiate; ask for what we can read, and
         // accept anything, because a good many of them serve `text/plain`.

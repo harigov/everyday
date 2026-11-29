@@ -172,7 +172,7 @@ async fn run_routine(svc: Arc<Service>, _ctx: Ctx, args: RoutineRef) -> CommandR
     .await;
     // Taken up now rather than at the next tick, up to a minute away.
     if queued.is_ok() {
-        crate::scheduler::wake();
+        svc.wake_scheduler();
     }
     queued
 }

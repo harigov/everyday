@@ -709,7 +709,13 @@ impl Look {
             Probe::Connection { connection, tool, arguments } => {
                 let call = tokio::time::timeout(
                     PROBE_TIMEOUT,
-                    crate::connections::tools::probe(&self.vault, &connection, &tool, &arguments),
+                    crate::connections::tools::probe(
+                        &self.service.state.hub,
+                        &self.vault,
+                        &connection,
+                        &tool,
+                        &arguments,
+                    ),
                 );
                 match unless_closing(&mut self.stop, call).await? {
                     Ok(Ok(seen)) => seen,

@@ -309,7 +309,8 @@ async fn a_timer_said_to_voice_mode_is_set_on_this_computer() {
         via: None,
         typist: None,
         woken: false,
-        away: false,
+        seat: jatayu_service::voice::assistant::Seat::Here,
+        first_turn_done: Default::default(),
     };
 
     assistant

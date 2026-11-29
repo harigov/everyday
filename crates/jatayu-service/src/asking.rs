@@ -51,8 +51,10 @@ use tokio::sync::watch;
 
 use crate::agent::{Asker, ConfirmAnswer};
 
-/// A yes-or-no question about a call the assistant wants to make.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A yes-or-no question about a call the assistant wants to make. Serde for
+/// the wire: a paired desktop's panel is shown it over `/v1/desk`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeskQuestion {
     /// Unique to this question: the card's id, and what [`DeskAsker::withdraw`]
     /// names.
@@ -71,8 +73,10 @@ pub struct DeskQuestion {
     pub site: Option<String>,
 }
 
-/// A question the assistant wants answered in words (`ask_owner`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A question the assistant wants answered in words (`ask_owner`). Serde for
+/// the wire, as [`DeskQuestion`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeskAsk {
     pub id: String,
     pub from: String,
@@ -102,6 +106,96 @@ pub trait DeskAsker: Send + Sync {
     /// desk existed. [`crate::service::Service::desk_asker`] reads it.
     fn wanted(&self) -> bool {
         true
+    }
+}
+
+/// Several desks asked at once: this computer's panel and every attached
+/// desktop's ([`Service::desk_asker_any`](crate::service::Service::desk_asker_any)).
+///
+/// The person is at one of them, and the assistant cannot tell which, so the
+/// question goes to all and the first answer wins; the others' cards are then
+/// taken down ([`DeskAsker::withdraw`]) so nobody answers a question that is
+/// already settled. A desk that does not put the question (`None`) simply
+/// drops out of the race: the whole is `None` only when every desk was.
+pub(crate) struct FanOutAsker {
+    askers: Vec<Arc<dyn DeskAsker>>,
+}
+
+impl FanOutAsker {
+    pub(crate) fn new(askers: Vec<Arc<dyn DeskAsker>>) -> Self {
+        Self { askers }
+    }
+}
+
+impl DeskAsker for FanOutAsker {
+    fn confirm(&self, question: DeskQuestion) -> BoxFuture<'static, Option<ConfirmAnswer>> {
+        let askers = self.askers.clone();
+        Box::pin(async move {
+            use futures::StreamExt;
+            let id = question.id.clone();
+            let mut pending: futures::stream::FuturesUnordered<_> =
+                askers.iter().map(|a| a.confirm(question.clone())).collect();
+            let mut won = None;
+            while let Some(answer) = pending.next().await {
+                if answer.is_some() {
+                    won = answer;
+                    break;
+                }
+            }
+            if won.is_some() {
+                // Withdraw while the losers' futures are still alive, so a
+                // desk's card comes down as it was meant to.
+                for asker in &askers {
+                    asker.withdraw(&id);
+                }
+            }
+            won
+        })
+    }
+
+    /// An answer in words wins at once. A desk where the question was put and
+    /// dismissed (`Some(None)`) does not end it while another may still be
+    /// answered; it is what the whole comes to only when nobody answers.
+    fn ask(&self, ask: DeskAsk) -> BoxFuture<'static, Option<Option<String>>> {
+        let askers = self.askers.clone();
+        Box::pin(async move {
+            use futures::StreamExt;
+            let id = ask.id.clone();
+            let mut pending: futures::stream::FuturesUnordered<_> =
+                askers.iter().map(|a| a.ask(ask.clone())).collect();
+            let mut dismissed = false;
+            let mut won = None;
+            while let Some(answer) = pending.next().await {
+                match answer {
+                    Some(Some(text)) => {
+                        won = Some(text);
+                        break;
+                    }
+                    Some(None) => dismissed = true,
+                    None => {}
+                }
+            }
+            if won.is_some() {
+                for asker in &askers {
+                    asker.withdraw(&id);
+                }
+            }
+            match won {
+                Some(text) => Some(Some(text)),
+                None if dismissed => Some(None),
+                None => None,
+            }
+        })
+    }
+
+    fn withdraw(&self, id: &str) {
+        for asker in &self.askers {
+            asker.withdraw(id);
+        }
+    }
+
+    fn wanted(&self) -> bool {
+        self.askers.iter().any(|a| a.wanted())
     }
 }
 
@@ -790,5 +884,135 @@ mod tests {
         // The turn waiting on it was dropped -- cancelled, or out of time.
         assert!(tokio::time::timeout(Duration::from_secs(1), asked).await.is_err());
         assert_eq!(desk.withdrawn(), desk.put_ids());
+    }
+
+    /// A desk for the fan-out tests: answers when told to, or never.
+    struct Scripted {
+        confirm: Option<Option<ConfirmAnswer>>,
+        ask: Option<Option<Option<String>>>,
+        wanted: bool,
+        withdrawn: Mutex<Vec<String>>,
+    }
+
+    impl Scripted {
+        fn new(
+            confirm: Option<Option<ConfirmAnswer>>,
+            ask: Option<Option<Option<String>>>,
+        ) -> Arc<Self> {
+            Arc::new(Self { confirm, ask, wanted: true, withdrawn: Mutex::default() })
+        }
+    }
+
+    impl DeskAsker for Scripted {
+        fn confirm(&self, _: DeskQuestion) -> BoxFuture<'static, Option<ConfirmAnswer>> {
+            match self.confirm {
+                Some(answer) => Box::pin(async move { answer }),
+                None => Box::pin(futures::future::pending()),
+            }
+        }
+        fn ask(&self, _: DeskAsk) -> BoxFuture<'static, Option<Option<String>>> {
+            match self.ask.clone() {
+                Some(answer) => Box::pin(async move { answer }),
+                None => Box::pin(futures::future::pending()),
+            }
+        }
+        fn withdraw(&self, id: &str) {
+            self.withdrawn.lock().unwrap().push(id.to_string());
+        }
+        fn wanted(&self) -> bool {
+            self.wanted
+        }
+    }
+
+    fn fan(desks: Vec<Arc<Scripted>>) -> FanOutAsker {
+        FanOutAsker::new(desks.into_iter().map(|d| d as Arc<dyn DeskAsker>).collect())
+    }
+
+    fn question() -> DeskQuestion {
+        DeskQuestion {
+            id: "q1".into(),
+            from: "Routine".into(),
+            kind: "outward".into(),
+            subject: "send it".into(),
+            can_park: false,
+            site: None,
+        }
+    }
+
+    fn word() -> DeskAsk {
+        DeskAsk {
+            id: "a1".into(),
+            from: "Routine".into(),
+            question: "which?".into(),
+            choices: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn fan_out_takes_the_first_answer_and_withdraws_everywhere() {
+        let quiet = Scripted::new(None, None);
+        let answers = Scripted::new(Some(Some(ConfirmAnswer::Confirm)), None);
+        let fan = fan(vec![quiet.clone(), answers.clone()]);
+        assert_eq!(fan.confirm(question()).await, Some(ConfirmAnswer::Confirm));
+        assert_eq!(quiet.withdrawn.lock().unwrap().as_slice(), ["q1"]);
+        assert_eq!(answers.withdrawn.lock().unwrap().as_slice(), ["q1"]);
+    }
+
+    #[tokio::test]
+    async fn fan_out_skips_a_desk_that_did_not_put_the_question() {
+        let none = Scripted::new(Some(None), Some(None));
+        let answers = Scripted::new(Some(Some(ConfirmAnswer::Decline)), None);
+        let fan = fan(vec![none, answers]);
+        assert_eq!(fan.confirm(question()).await, Some(ConfirmAnswer::Decline));
+    }
+
+    #[tokio::test]
+    async fn fan_out_is_none_only_when_every_desk_is() {
+        assert_eq!(fan(Vec::new()).confirm(question()).await, None);
+        let a = Scripted::new(Some(None), None);
+        let b = Scripted::new(Some(None), None);
+        let fan = fan(vec![a.clone(), b]);
+        assert_eq!(fan.confirm(question()).await, None);
+        assert!(a.withdrawn.lock().unwrap().is_empty(), "nobody answered: nothing to take down");
+    }
+
+    #[tokio::test]
+    async fn fan_out_ask_prefers_words_over_a_dismissal() {
+        let dismissed = Scripted::new(None, Some(Some(None)));
+        let says = Scripted::new(None, Some(Some(Some("tea".into()))));
+        let fan = fan(vec![dismissed, says]);
+        assert_eq!(fan.ask(word()).await, Some(Some("tea".to_string())));
+    }
+
+    #[tokio::test]
+    async fn fan_out_ask_dismissed_everywhere_is_dismissed() {
+        let a = Scripted::new(None, Some(Some(None)));
+        let b = Scripted::new(None, Some(None));
+        let fan = fan(vec![a, b]);
+        assert_eq!(fan.ask(word()).await, Some(None));
+    }
+
+    #[test]
+    fn fan_out_is_wanted_when_any_desk_is() {
+        let off = Arc::new(Scripted {
+            confirm: None,
+            ask: None,
+            wanted: false,
+            withdrawn: Mutex::default(),
+        });
+        let on = Scripted::new(None, None);
+        assert!(fan(vec![off.clone(), on]).wanted());
+        assert!(!fan(vec![off]).wanted());
+    }
+
+    #[test]
+    fn a_question_round_trips_on_the_wire() {
+        let q = question();
+        let json = serde_json::to_string(&q).unwrap();
+        assert!(json.contains("canPark"));
+        assert_eq!(serde_json::from_str::<DeskQuestion>(&json).unwrap(), q);
+        let a = word();
+        let back: DeskAsk = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+        assert_eq!(back, a);
     }
 }

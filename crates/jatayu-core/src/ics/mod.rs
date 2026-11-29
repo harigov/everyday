@@ -49,7 +49,7 @@ mod rrule;
 mod tz;
 mod write;
 
-pub use read::{events_for, parse};
+pub use read::{events_for, parse, parse_in};
 pub(crate) use rrule::occurrences;
 pub use rrule::parse_rrule;
 pub use tz::{WINDOWS_ZONES, resolve_tzid};

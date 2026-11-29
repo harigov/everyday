@@ -326,6 +326,9 @@ pub(super) struct ConfirmGate {
     /// For naming what a destructive call is about to act on. Every such tool
     /// takes an id and nothing else, so the name has to be read.
     pub(super) vault: Arc<Vault>,
+    /// This person's browsers, which a browser tool's gate asks about the
+    /// page and records its approval in.
+    pub(super) browser: Arc<crate::browser::BrowserState>,
     pub(super) today: jiff::civil::Date,
     pub(super) tz: String,
     /// The thread this turn belongs to. `ProposalSource::Conversation`'s own

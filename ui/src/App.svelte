@@ -60,6 +60,7 @@
   // Each app's view, Settings and the shortcut sheet are not imported here:
   // they are loaded when first shown. See `lib/views.svelte.ts`.
   import LockScreen from './components/LockScreen.svelte'
+  import RecoveryCode from './components/RecoveryCode.svelte'
   import Setup from './components/Setup.svelte'
   import ErrorScreen from './components/ErrorScreen.svelte'
   import Logo from './components/Logo.svelte'
@@ -68,6 +69,7 @@
   import MailSendUndo from './components/MailSendUndo.svelte'
   import ContextMenu from './components/ContextMenu.svelte'
   import ChoiceDialog from './components/ChoiceDialog.svelte'
+  import ProofDialog from './components/ProofDialog.svelte'
   import ChatPanel from './components/ChatPanel.svelte'
   import Symbol from './components/Symbol.svelte'
   import MeetingOfferBanner from './components/MeetingOfferBanner.svelte'
@@ -489,6 +491,9 @@
 <!-- Also outside the screen switch, and mounted once: there is one context
      menu in the window, and every list opens it through the store. -->
 <ContextMenu />
+<!-- The password, when a server asks for it again before a change that would
+     outlast a paired desktop (see `lib/proof.svelte.ts`). -->
+<ProofDialog />
 <!-- A calendar event dragged somewhere that has to ask first: which of a
      series it means, or whether its guests are to be told. Here rather than
      in the calendar, because the server can answer after you have gone to
@@ -578,6 +583,8 @@
     <Setup />
   {:else if app.screen === 'locked'}
     <LockScreen />
+  {:else if app.screen === 'recovery' && app.recovery}
+    <RecoveryCode code={app.recovery.code} onDone={() => app.finishRecovery()} />
   {:else}
     <!-- Above the panes, not inside one: a conflict or a read-only vault is
          a fact about the whole window, and it must be visible whichever app

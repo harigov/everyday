@@ -15,6 +15,7 @@
   import { friendlyDate } from '../lib/format'
   import type { ShareStatus } from '../lib/types'
   import Icon from './Icon.svelte'
+  import RemoteNote from './RemoteNote.svelte'
 
   let share = $state<ShareStatus | null>(null)
   let busy = $state(false)
@@ -119,7 +120,14 @@
           <button class="btn" disabled={busy} onclick={() => run(api.newPairingCode)}>
             <Icon name="share" /> Add a computer…
           </button>
+          <button class="btn" disabled={busy} onclick={() => run(api.shareInviteDesktop)}>
+            <Icon name="monitor" /> Pair another desktop…
+          </button>
         </div>
+        <p class="hint">
+          A desktop paired this way becomes a desk of yours: the assistant can use its screen and
+          keys while you sit at it.
+        </p>
       {/if}
 
       <label class="check-row">
@@ -147,6 +155,7 @@
             <Icon name="monitor" />
             <span class="what">
               <b>{device.name}</b>
+              {#if device.desktop}<span class="desk-tag">desk</span>{/if}
               <small>
                 {device.expired
                   ? 'Not used for a month — it must pair again'
@@ -172,9 +181,24 @@
       pairs.
     </p>
   </section>
+{:else if app.remote}
+  <!-- A window onto a server's vault: serving is the server's own. -->
+  <section>
+    <span class="eyebrow">Share on the network</span>
+    <RemoteNote what="Sharing this vault" />
+  </section>
 {/if}
 
 <style>
+  .desk-tag {
+    margin-left: 0.4rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+  }
+
   /* This is the first section drawn in the Vault tab after the password
      section `SettingsView` itself draws, and that file's own
      `section + section` rule -- which spaces every other pair of sections in

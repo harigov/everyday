@@ -17,10 +17,12 @@ use jatayu_connect::oauth::{self, ClientCreds, OAuthError, Pkce, TokenAuth};
 use jatayu_core::connection::{AuthMethod, OAuthGrant, Transport};
 use jatayu_core::{ConnectionId, Vault};
 use jatayu_mail::oauth::{Loopback, LoopbackError};
+
+use crate::signin::{Awaiting, FixedRedirect, Waiter};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, WWW_AUTHENTICATE};
 use tokio::sync::watch;
 
-use super::{HubError, OAuthHttp, core_token_auth, hub, read_connection, vault_task};
+use super::{Hub, HubError, OAuthHttp, core_token_auth, read_connection, vault_task};
 use crate::error::codes;
 
 /// How long the browser has to come back.
@@ -53,14 +55,30 @@ struct Pending {
 #[derive(Default)]
 pub struct ConnectionSignIns {
     pending: Mutex<HashMap<String, Pending>>,
+    /// The server's own redirect, on a server holding several people: no
+    /// loopback is bound, and the server's callback delivers the code. Unset
+    /// on a personal install. See [`crate::signin::FixedRedirect`].
+    redirect: FixedRedirect,
+    /// Codes the server's callback may deliver, by `state`.
+    awaiting: Awaiting,
 }
 
 impl ConnectionSignIns {
     /// Start signing connection `id` in: discover its authorization server,
     /// use the connection's own client or register one, bind the loopback
-    /// (on the connection's `redirect_port`, if set), and answer the address
-    /// to open. The wait for the browser starts at once in the background.
-    pub async fn begin(&self, vault: &Arc<Vault>, id: ConnectionId) -> Result<Begun, HubError> {
+    /// (on the connection's `redirect_port`, if set) -- or, on a server with
+    /// a fixed redirect, bind nothing and use that address -- and answer the
+    /// address to open. The wait for the browser starts at once in the background.
+    ///
+    /// `hub` is the person's own hub, which these sign-ins belong to: the
+    /// background task drops the connection's old client from it once the
+    /// new grant is sealed.
+    pub async fn begin(
+        &self,
+        hub: Arc<Hub>,
+        vault: &Arc<Vault>,
+        id: ConnectionId,
+    ) -> Result<Begun, HubError> {
         self.sweep();
         let (connection, secret) = read_connection(vault, id).await?;
         let (Transport::Http { url, .. }, AuthMethod::OAuth { client_id, scopes, redirect_port }) =
@@ -83,21 +101,37 @@ impl ConnectionSignIns {
             .await
             .map_err(oauth_error)?;
 
-        let port = redirect_port.unwrap_or(0);
-        let loopback = Loopback::bind_port(port).await.map_err(|e| {
-            if port == 0 {
-                HubError::coded(codes::IO, format!("could not open a port for the sign-in: {e}"))
-            } else {
-                HubError::coded(
-                    codes::IO,
-                    format!(
-                        "could not listen on port {port} for the sign-in ({e}); is another \
-                         program using it?"
-                    ),
-                )
+        // On a server, the browser is somewhere else and a loopback here is no
+        // use to it: the server's own callback address stands in, and the
+        // connection's `redirect_port` (a loopback matter) is not consulted.
+        let fixed = self.redirect.get();
+        let loopback = match &fixed {
+            Some(_) => None,
+            None => {
+                let port = redirect_port.unwrap_or(0);
+                Some(Loopback::bind_port(port).await.map_err(|e| {
+                    if port == 0 {
+                        HubError::coded(
+                            codes::IO,
+                            format!("could not open a port for the sign-in: {e}"),
+                        )
+                    } else {
+                        HubError::coded(
+                            codes::IO,
+                            format!(
+                                "could not listen on port {port} for the sign-in ({e}); is \
+                                 another program using it?"
+                            ),
+                        )
+                    }
+                })?)
             }
-        })?;
-        let redirect_uri = loopback.redirect_uri().to_string();
+        };
+        let redirect_uri = match (&fixed, &loopback) {
+            (Some(uri), _) => uri.clone(),
+            (None, Some(loopback)) => loopback.redirect_uri().to_string(),
+            (None, None) => unreachable!("a sign-in has a fixed redirect or a loopback"),
+        };
 
         let creds = match client_id.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
             Some(own) => {
@@ -133,6 +167,13 @@ impl ConnectionSignIns {
             Some(resource.as_str()),
         );
 
+        // Expected only now that everything that can fail has not, so a
+        // refused registration leaves nothing waiting.
+        let waiter = match loopback {
+            Some(loopback) => Waiter::Loopback(loopback),
+            None => Waiter::Delivered(self.awaiting.expect(&state)),
+        };
+
         let sign_in_id = uuid::Uuid::new_v4().to_string();
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (outcome_tx, outcome_rx) = watch::channel::<Outcome>(None);
@@ -153,9 +194,10 @@ impl ConnectionSignIns {
         // the map after it speaks, so a caller late to ask still hears it.
         tokio::spawn(async move {
             let result = finish(
+                &hub,
                 &vault,
                 id,
-                loopback,
+                waiter,
                 &state,
                 cancel_rx,
                 &http,
@@ -166,6 +208,8 @@ impl ConnectionSignIns {
                 &resource,
             )
             .await;
+            // Whatever the ending, nothing is waiting for this `state` now.
+            hub.sign_ins().awaiting.forget(&state);
             outcome_tx.send_replace(Some(result));
         });
 
@@ -227,6 +271,19 @@ impl ConnectionSignIns {
         for (_, p) in self.pending.lock().unwrap().drain() {
             p.cancel.send_replace(true);
         }
+        self.awaiting.clear();
+    }
+
+    /// Hand a code the server's callback received to the connection sign-in
+    /// that began with `state`. True when this person had one waiting.
+    pub fn deliver(&self, state: &str, code: &str) -> bool {
+        self.awaiting.deliver(state, code)
+    }
+
+    /// Use `redirect` for every sign-in instead of binding a loopback; `None`
+    /// puts the loopback back. See [`crate::signin::FixedRedirect`].
+    pub fn set_redirect(&self, redirect: Option<String>) {
+        self.redirect.set(redirect);
     }
 
     /// Forget sign-ins that began too long ago to be asked about.
@@ -308,9 +365,10 @@ async fn challenge(http: &reqwest::Client, url: &str) -> (Option<String>, Option
 /// with the old one.
 #[allow(clippy::too_many_arguments)]
 async fn finish(
+    hub: &Hub,
     vault: &Arc<Vault>,
     id: ConnectionId,
-    loopback: Loopback,
+    waiter: Waiter,
     state: &str,
     cancel: watch::Receiver<bool>,
     http: &reqwest::Client,
@@ -321,7 +379,7 @@ async fn finish(
     resource: &str,
 ) -> Result<ConnectionId, HubError> {
     let withdrawn = cancel.clone();
-    let code = loopback.wait(state, SIGN_IN_TIMEOUT, cancel).await.map_err(loopback_error)?;
+    let code = waiter.wait(state, SIGN_IN_TIMEOUT, cancel).await.map_err(loopback_error)?;
     let grant = oauth::exchange(
         http,
         token_endpoint,
@@ -361,7 +419,7 @@ async fn finish(
         })
     })
     .await?;
-    hub().forget(id);
+    hub.forget(id);
     Ok(id)
 }
 

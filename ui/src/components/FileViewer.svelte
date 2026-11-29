@@ -465,7 +465,7 @@
   >
     <Icon name="info" size={16} />
   </button>
-  {#if store.local && current}
+  {#if store.canPickNatively && current}
     <button
       class="tool"
       aria-label="Open in another program"
@@ -540,7 +540,7 @@
                 Put it back
               </button>
             {/if}
-            {#if store.local && current && current.status.state === 'present'}
+            {#if store.canPickNatively && current && current.status.state === 'present'}
               <button class="btn" onclick={() => void store.openExternally(current.id)}>
                 Open in another program
               </button>
@@ -589,7 +589,7 @@
                 <Icon name="play" size={15} filled />
                 {loaded ? 'Show the player' : 'Play'}
               </button>
-              {#if current && store.local}
+              {#if current && store.canPickNatively}
                 <button class="btn" onclick={() => void store.openExternally(current.id)}>
                   Open in another program
                 </button>
@@ -613,7 +613,7 @@
                     : ''}
                 </span>
               {/if}
-              {#if current && store.local}
+              {#if current && store.canPickNatively}
                 <button class="btn" onclick={() => void store.openExternally(current.id)}>
                   Open in another program
                 </button>

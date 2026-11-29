@@ -82,6 +82,111 @@ use serde_json::{Value, json};
 use crate::decision::{Choice, ChoiceOption, Content};
 use crate::error::{CommandError, CommandResult, codes};
 
+tokio::task_local! {
+    /// Set around a question somebody is waiting on -- choosing a turn's
+    /// tools -- so [`choose`] puts it ahead of background questions on a
+    /// server holding several people. See [`Turnstile`].
+    static INTERACTIVE: bool;
+}
+
+/// Run `question` as one a person is waiting on, not background work: on a
+/// server holding several people, the decision model answers it before the
+/// mail passes' queued questions (never in the middle of one). Anywhere else
+/// it changes nothing. Applies to the questions asked inside it on this task.
+pub async fn interactive<F: std::future::Future>(question: F) -> F::Output {
+    INTERACTIVE.scope(true, question).await
+}
+
+/// Whether the question being asked now is one a person waits on.
+#[cfg_attr(not(feature = "decisions"), allow(dead_code))]
+fn asked_interactively() -> bool {
+    INTERACTIVE.try_with(|interactive| *interactive).unwrap_or(false)
+}
+
+/// Which kind of question wants the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "decisions"), allow(dead_code))]
+pub(crate) enum Class {
+    /// A person is waiting: the assistant choosing tools, a spoken turn.
+    Interactive,
+    /// Sorting mail, following up, ranking: nobody is waiting.
+    Background,
+}
+
+/// The order a decision model takes questions in, when several people share
+/// it: one at a time as ever, but a question somebody is waiting on goes
+/// before every background one that is queued. A background question already
+/// being answered is finished first -- a decision is milliseconds on a card
+/// and seconds on the processor, and stopping one halfway would waste it.
+///
+/// On a personal install nothing is queued through this ([`Turnstile::enter`]
+/// answers `None` there), and the model's own lock keeps the order it always
+/// had.
+#[derive(Default)]
+#[cfg_attr(not(feature = "decisions"), allow(dead_code))]
+struct Turnstile {
+    turns: std::sync::Mutex<Turns>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct Turns {
+    /// Who has the model's turn now.
+    holder: Option<Class>,
+    /// Interactive questions waiting for it.
+    interactive_waiting: usize,
+}
+
+/// A turn at the model. Dropping it gives the turn up.
+#[cfg_attr(not(feature = "decisions"), allow(dead_code))]
+struct Pass<'a>(&'a Turnstile);
+
+#[cfg_attr(not(feature = "decisions"), allow(dead_code))]
+impl Turnstile {
+    /// Wait for a turn as `class`, when `shared`; `None` at once when not.
+    /// Blocks the thread it is called on, which is a blocking one.
+    fn enter(&self, shared: bool, class: Class) -> Option<Pass<'_>> {
+        if !shared {
+            return None;
+        }
+        let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        match class {
+            Class::Interactive => {
+                turns.interactive_waiting += 1;
+                while turns.holder.is_some() {
+                    turns = self.changed.wait(turns).unwrap_or_else(|e| e.into_inner());
+                }
+                turns.interactive_waiting -= 1;
+            }
+            Class::Background => {
+                while turns.holder.is_some() || turns.interactive_waiting > 0 {
+                    turns = self.changed.wait(turns).unwrap_or_else(|e| e.into_inner());
+                }
+            }
+        }
+        turns.holder = Some(class);
+        Some(Pass(self))
+    }
+
+    /// Whether somebody's interactive question holds the model or waits for
+    /// it. Background questions do not count: they are not what a person
+    /// choosing their own turn's tools would be queued behind for long, and
+    /// one person's mail must not decide whether another's turn asks.
+    fn interactive_busy(&self) -> bool {
+        let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        turns.interactive_waiting > 0 || turns.holder == Some(Class::Interactive)
+    }
+}
+
+impl Drop for Pass<'_> {
+    fn drop(&mut self) {
+        let mut turns = self.0.turns.lock().unwrap_or_else(|e| e.into_inner());
+        turns.holder = None;
+        drop(turns);
+        self.0.changed.notify_all();
+    }
+}
+
 /// The longest prompt asked, in tokens. A message's excerpt and a few dozen
 /// categories come to well under a thousand; this leaves room for long
 /// category descriptions without letting one request hold gigabytes.
@@ -231,11 +336,16 @@ pub async fn choose(
     instructions: &str,
     options: &[ChoiceOption],
 ) -> CommandResult<Choice> {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::choose(pool, model, content, instructions, options).await;
+    }
     #[cfg(feature = "decisions")]
     {
         let (state, instructions, options) =
             (content.text.clone(), instructions.to_string(), options.to_vec());
-        crate::service::blocking(move || run::choose(model, &instructions, &state, &options)).await
+        let class = if asked_interactively() { Class::Interactive } else { Class::Background };
+        crate::service::blocking(move || run::choose(model, &instructions, &state, &options, class))
+            .await
     }
     #[cfg(not(feature = "decisions"))]
     {
@@ -248,6 +358,10 @@ pub async fn choose(
 /// put to it does not wait for the load. On a blocking thread; a failure is
 /// left for that question to report, as it would have been anyway.
 pub async fn warm(model: LocalDecisionModel) {
+    if let Some(pool) = crate::infer::pool() {
+        remote::warm(pool, model).await;
+        return;
+    }
     #[cfg(feature = "decisions")]
     {
         let _ = crate::service::blocking(move || run::warm(model)).await;
@@ -262,6 +376,9 @@ pub async fn warm(model: LocalDecisionModel) {
 /// it was not in memory, then the average of a few decisions about made-up
 /// mail, the way Settings → Mail sorting starts out.
 pub async fn benchmark(model: LocalDecisionModel) -> CommandResult<DecisionBenchmark> {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::benchmark(pool, model).await;
+    }
     #[cfg(feature = "decisions")]
     {
         crate::service::blocking(move || run::benchmark(model)).await
@@ -282,6 +399,9 @@ pub fn ready(model: LocalDecisionModel) -> bool {
 /// Why `model` cannot be asked now, as a few words that follow "which is"
 /// or sit in brackets after its name -- `None` when it can.
 pub fn not_ready(model: LocalDecisionModel) -> Option<String> {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::not_ready(pool, model);
+    }
     if !cfg!(feature = "decisions") {
         return Some("not something this copy of Jatayu can run".into());
     }
@@ -299,6 +419,9 @@ pub fn not_ready(model: LocalDecisionModel) -> Option<String> {
 /// milliseconds -- a running average of its answers since the app started,
 /// loading left out. `None` before its first.
 pub fn ms_per_message(model: LocalDecisionModel) -> Option<u64> {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().decide_for(model.id()).and_then(|d| d.ms_per_message);
+    }
     let ms = pace(model).load(std::sync::atomic::Ordering::Relaxed);
     (ms > 0).then_some(ms)
 }
@@ -330,6 +453,9 @@ fn record_pace(model: LocalDecisionModel, took: std::time::Duration) {
 /// still being put to it, whose holder keeps it (and its file open) until
 /// done. Blocking: it waits for a load in progress.
 pub fn unload(model: LocalDecisionModel) -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::unload(pool, model);
+    }
     #[cfg(feature = "decisions")]
     {
         run::unload(model)
@@ -345,6 +471,9 @@ pub fn unload(model: LocalDecisionModel) -> bool {
 /// the time the question takes rather than after a load of gigabytes. What a
 /// caller that cannot wait for a load -- choosing a turn's tools -- asks first.
 pub fn resident(model: LocalDecisionModel) -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().decide_for(model.id()).is_some_and(|d| d.resident);
+    }
     #[cfg(feature = "decisions")]
     {
         run::resident(model)
@@ -362,7 +491,15 @@ pub fn resident(model: LocalDecisionModel) -> bool {
 /// processor (or while a copy is loaded there) takes seconds. What a caller
 /// that cannot wait -- choosing a turn's tools -- asks first. A guess that
 /// can be wrong by the time the question is put, in either direction.
+///
+/// On a server holding several people, background questions -- everybody's
+/// mail being sorted -- are not counted: they would make one person's turn
+/// skip the model because of another's inbox. Only a question somebody is
+/// waiting on does ([`Turnstile`]).
 pub fn idle(model: LocalDecisionModel) -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().decide_for(model.id()).is_some_and(|d| d.idle);
+    }
     #[cfg(feature = "decisions")]
     {
         run::idle(model)
@@ -387,15 +524,101 @@ pub struct DecisionBenchmark {
 }
 
 #[cfg(not(feature = "decisions"))]
-fn unsupported() -> CommandError {
+pub(crate) fn unsupported() -> CommandError {
     CommandError::new(
         codes::UNSUPPORTED,
         "this copy of Jatayu was built without decision models that run on this computer",
     )
 }
 
+/// Questions put to the engine worker, on a server holding several people.
+///
+/// The model, its one-at-a-time lock, the turnstile and the graphics card are
+/// all in the worker, which runs the very code a personal installation runs
+/// in its own process. What stays here is what only this side can know:
+/// whether the question is one somebody is waiting on (a task-local that
+/// does not cross a socket, so it is read here and sent), and the model's
+/// state as the worker last published it.
+mod remote {
+    use super::{Choice, ChoiceOption, Content, DecisionBenchmark, asked_interactively};
+    use crate::error::{CommandResult, codes};
+    use crate::infer::wire::{Class, WireBenchmark, WireChoice, WireOption};
+    use crate::infer::{Kind, Pool, Req};
+    use jatayu_core::llm::LocalDecisionModel;
+
+    pub(super) async fn choose(
+        pool: &'static Pool,
+        model: LocalDecisionModel,
+        content: &Content,
+        instructions: &str,
+        options: &[ChoiceOption],
+    ) -> CommandResult<Choice> {
+        let req = Req::DecideChoose {
+            model: model.id().to_string(),
+            instructions: instructions.to_string(),
+            state: content.text.clone(),
+            options: options
+                .iter()
+                .map(|o| WireOption { name: o.name.clone(), description: o.description.clone() })
+                .collect(),
+            class: if asked_interactively() { Class::Interactive } else { Class::Background },
+        };
+        let reply = crate::service::blocking(move || pool.call(Kind::Llama, &req, &[])).await?;
+        let chosen: WireChoice = reply.parse()?;
+        Ok(Choice {
+            name: chosen.name,
+            confidence: chosen.confidence,
+            probability: chosen.probability,
+        })
+    }
+
+    pub(super) async fn warm(pool: &'static Pool, model: LocalDecisionModel) {
+        let req = Req::DecideWarm { model: model.id().to_string() };
+        let _ = crate::service::blocking(move || pool.call(Kind::Llama, &req, &[])).await;
+    }
+
+    pub(super) async fn benchmark(
+        pool: &'static Pool,
+        model: LocalDecisionModel,
+    ) -> CommandResult<DecisionBenchmark> {
+        let req = Req::DecideBenchmark { model: model.id().to_string() };
+        let reply = crate::service::blocking(move || pool.call(Kind::Llama, &req, &[])).await?;
+        let b: WireBenchmark = reply.parse()?;
+        Ok(DecisionBenchmark { load_ms: b.load_ms, ms_per_message: b.ms_per_message, gpu: b.gpu })
+    }
+
+    /// Why `model` cannot be asked now, from the file on the shared disk and
+    /// what the worker last said. A worker that has not been started says
+    /// nothing is wrong: it has not been asked yet.
+    pub(super) fn not_ready(pool: &Pool, model: LocalDecisionModel) -> Option<String> {
+        let status = pool.status();
+        if status.decisions_built == Some(false) {
+            return Some("not something this copy of Jatayu can run".into());
+        }
+        if !crate::local::files::decision_installed(model) {
+            return Some("not downloaded yet".into());
+        }
+        let failed = status.decide_for(model.id()).and_then(|d| d.failed.clone())?;
+        Some(format!("failing to load: {failed}"))
+    }
+
+    /// Let go of `model` in the worker, if there is one. Never starts a worker
+    /// to say so.
+    pub(super) fn unload(pool: &Pool, model: LocalDecisionModel) -> bool {
+        if !pool.running(Kind::Llama) {
+            return true;
+        }
+        let req = Req::DecideUnload { model: model.id().to_string() };
+        match pool.call(Kind::Llama, &req, &[]) {
+            Ok(reply) => reply.header["freed"].as_bool().unwrap_or(true),
+            // A worker that has gone has nothing in memory.
+            Err(e) => e.code == codes::UNREACHABLE || e.code == codes::INTERNAL,
+        }
+    }
+}
+
 #[cfg(feature = "decisions")]
-mod run {
+pub(crate) mod run {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -403,8 +626,8 @@ mod run {
     use jatayu_core::llm::LocalDecisionModel;
 
     use super::{
-        DecisionBenchmark, MAX_PROMPT_TOKENS, candidate_codes, choice_of, probabilities,
-        render_prompt, temperature_names,
+        Class, DecisionBenchmark, MAX_PROMPT_TOKENS, Turnstile, candidate_codes, choice_of,
+        probabilities, render_prompt, temperature_names,
     };
     use crate::decision::{Choice, ChoiceOption};
     use crate::error::{CommandError, CommandResult, codes};
@@ -431,7 +654,21 @@ mod run {
 
     fn threads() -> i32 {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-        (cores / 2).clamp(1, MAX_THREADS) as i32
+        let most = match THREADS_CAP.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => MAX_THREADS,
+            cap => cap as usize,
+        };
+        (cores / 2).clamp(1, most.max(1)) as i32
+    }
+
+    /// A lower cap than [`MAX_THREADS`], or `0` for none: what a server that
+    /// runs several engine workers over the same cores tells this one.
+    static THREADS_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Cap the threads one decision uses at `cap` (`0` leaves the default).
+    /// Only the engine worker calls it.
+    pub(crate) fn set_threads(cap: u32) {
+        THREADS_CAP.store(cap, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// One decision model, loaded.
@@ -451,6 +688,9 @@ mod run {
         /// is the model's copy on the processor, for a model on a card once
         /// a prompt has found no room there -- see this module's doc.
         busy: Mutex<Option<Model>>,
+        /// The order questions take `busy` in on a shared server. Unused
+        /// (never entered) on a personal install.
+        turn: Turnstile,
     }
 
     static DECIDERS: Resident<LocalDecisionModel, Decider> = Resident::new("decision model");
@@ -498,7 +738,13 @@ mod run {
     pub fn idle(which: LocalDecisionModel) -> bool {
         // Peeked, not got: asking is not a use, and must never load it.
         DECIDERS.peek(&which).is_some_and(|decider| {
-            !matches!(decider.busy.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+            if jatayu_core::host::is_multi_user() {
+                // Several people share this model: what they are sorting is
+                // not a reason for one of them not to ask it.
+                !decider.turn.interactive_busy()
+            } else {
+                !matches!(decider.busy.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+            }
         })
     }
 
@@ -517,8 +763,16 @@ mod run {
         instructions: &str,
         state: &str,
         options: &[ChoiceOption],
+        class: Class,
     ) -> CommandResult<Choice> {
-        let (choice, took, _) = decider(which)?.choose(instructions, state, options)?;
+        // Loading the model is the engine's own work, and can hang or abort
+        // the process on a bad file: on a server's worker it is under the
+        // time limit and blamed for a crash, as the question after it is.
+        // Waiting for a model already loaded is not ([`Decider::choose`]).
+        if !DECIDERS.is_loaded(&which) {
+            crate::infer::worker::engine_entered();
+        }
+        let (choice, took, _) = decider(which)?.choose(instructions, state, options, class)?;
         super::record_pace(which, took);
         Ok(choice)
     }
@@ -533,7 +787,8 @@ mod run {
         let mut took = Duration::ZERO;
         let mut on_gpu = true;
         for state in &samples {
-            let (_, t, gpu) = decider.choose(super::samples::INSTRUCTIONS, state, &options)?;
+            let (_, t, gpu) =
+                decider.choose(super::samples::INSTRUCTIONS, state, &options, Class::Background)?;
             took += t;
             on_gpu &= gpu;
         }
@@ -601,6 +856,7 @@ mod run {
                 labels,
                 temperatures,
                 busy: Mutex::new(None),
+                turn: Turnstile::default(),
             })
         }
 
@@ -619,6 +875,7 @@ mod run {
             instructions: &str,
             state: &str,
             options: &[ChoiceOption],
+            class: Class,
         ) -> CommandResult<(Choice, Duration, bool)> {
             let labels = &self.labels[..options.len().min(self.labels.len())];
             let codes: Vec<String> = labels.iter().map(|(_, code)| code.clone()).collect();
@@ -643,7 +900,13 @@ mod run {
                 ));
             }
 
+            // Declared first so it is given up last: the turn is held for as
+            // long as the model is.
+            let _turn = self.turn.enter(jatayu_core::host::is_multi_user(), class);
             let mut processor = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+            // Running now, whatever the wait for the turn and the lock was:
+            // a server's worker starts its time limit here.
+            crate::infer::worker::engine_entered();
             let started = Instant::now();
             // Read both ways, the prompt must be one batch, and the batch
             // must hold it -- llama.cpp aborts the process otherwise. A
@@ -973,5 +1236,53 @@ mod tests {
         for (want, _) in samples::labelled() {
             assert!(names.iter().any(|n| n == want), "{want} is not a starting category");
         }
+    }
+
+    #[test]
+    fn a_personal_install_never_queues_through_the_turnstile() {
+        let turnstile = Turnstile::default();
+        assert!(turnstile.enter(false, Class::Background).is_none());
+        assert!(!turnstile.interactive_busy());
+    }
+
+    #[test]
+    fn only_interactive_questions_make_the_model_busy_for_asking() {
+        let turnstile = Turnstile::default();
+        {
+            let _background = turnstile.enter(true, Class::Background).unwrap();
+            assert!(!turnstile.interactive_busy());
+        }
+        {
+            let _interactive = turnstile.enter(true, Class::Interactive).unwrap();
+            assert!(turnstile.interactive_busy());
+        }
+        assert!(!turnstile.interactive_busy());
+    }
+
+    #[test]
+    fn an_interactive_question_goes_before_queued_background_ones() {
+        use std::sync::{Arc, Mutex};
+        let turnstile = Arc::new(Turnstile::default());
+        let order = Arc::new(Mutex::new(Vec::new()));
+        // Somebody's question holds the model while the others queue.
+        let first = turnstile.enter(true, Class::Background).unwrap();
+        let mut waiting = Vec::new();
+        for (name, class) in
+            [("background", Class::Background), ("interactive", Class::Interactive)]
+        {
+            let (turnstile, order) = (turnstile.clone(), order.clone());
+            waiting.push(std::thread::spawn(move || {
+                let _turn = turnstile.enter(true, class).unwrap();
+                order.lock().unwrap().push(name);
+            }));
+            // Let each reach the queue before the next, so arrival order is
+            // background first.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        drop(first);
+        for thread in waiting {
+            thread.join().unwrap();
+        }
+        assert_eq!(*order.lock().unwrap(), ["interactive", "background"]);
     }
 }

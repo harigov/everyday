@@ -143,12 +143,36 @@ pub const MIN_RUN: usize = 2;
 const JOIN_MS: u64 = 250;
 
 /// The owner's voice as the microphone's listeners need it.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Serialised for a desktop connected from another computer, whose
+/// microphone filter needs it (the `owner_voice` command): biometric data,
+/// so that command is for the owner's own devices only. The sample travels
+/// as base64 of little-endian 16-bit samples, as the voiceprint stores it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OwnerVoice {
     /// Embeddings of it, by the speech kit's embedding model.
     pub centroids: Vec<Vec<f32>>,
     /// Their voice itself, at [`SAMPLE_RATE`], for taking other voices out.
+    #[serde(default, with = "sample_b64")]
     pub sample: Option<Vec<i16>>,
+}
+
+/// [`OwnerVoice::sample`] on the wire: [`encode_sample`]'s base64.
+mod sample_b64 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(sample: &Option<Vec<i16>>, s: S) -> Result<S::Ok, S::Error> {
+        match sample {
+            Some(samples) => s.serialize_some(&super::encode_sample(samples)),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<i16>>, D::Error> {
+        let text: Option<String> = Option::deserialize(d)?;
+        Ok(text.as_deref().and_then(super::decode_sample))
+    }
 }
 
 impl OwnerVoice {
@@ -399,28 +423,28 @@ mod checked {
     }
 
     /// What of `samples` to hear. Blocking: it runs the embedding model, once
-    /// for the whole utterance and, if that is not enough, once a slice.
+    /// for the whole utterance and, if that is not enough, once a slice. An
+    /// engine that failed (a worker that died) fails the turn, which is heard
+    /// again, rather than being taken for a voice that is nobody's.
     fn verdict(
         kit: &crate::speech::local::SpeechKit,
         voice: &OwnerVoice,
         strictness: Strictness,
         samples: &[i16],
-    ) -> Verdict {
+    ) -> CommandResult<Verdict> {
         if samples.len() < pcm::sample_count(MIN_JUDGED_MS) {
-            return Verdict::All;
+            return Ok(Verdict::All);
         }
-        let whole = kit.embed(samples).map(|e| voice.similarity(&e));
+        let whole = kit.try_embed(samples)?.map(|e| voice.similarity(&e));
         if whole.is_none_or(|s| s >= strictness.sure()) {
-            return Verdict::All;
+            return Ok(Verdict::All);
         }
-        let slices: Vec<(Range<usize>, Option<f32>)> = slices(samples.len())
-            .into_iter()
-            .map(|r| {
-                let similarity = kit.embed(&samples[r.clone()]).map(|e| voice.similarity(&e));
-                (r, similarity)
-            })
-            .collect();
-        judge(samples.len(), whole, &slices, strictness)
+        let mut judged: Vec<(Range<usize>, Option<f32>)> = Vec::new();
+        for r in slices(samples.len()) {
+            let similarity = kit.try_embed(&samples[r.clone()])?.map(|e| voice.similarity(&e));
+            judged.push((r, similarity));
+        }
+        Ok(judge(samples.len(), whole, &judged, strictness))
     }
 
     impl UtteranceTranscriber for OwnerOnly {
@@ -433,7 +457,7 @@ mod checked {
                 let kit = crate::speech::local::speech_kit_async().await?;
                 let voice = self.voice.clone();
                 let owned = samples.to_vec();
-                let judged = blocking(move || Ok(verdict(&kit, &voice, strictness, &owned)));
+                let judged = blocking(move || verdict(&kit, &voice, strictness, &owned));
                 // The words are worked out while the voice is: most of what
                 // is heard is the owner's, and the check would otherwise add
                 // its time to every answer. Thrown away when it is not.

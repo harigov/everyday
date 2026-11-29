@@ -99,6 +99,7 @@ pub mod habit;
 pub mod health;
 pub mod hex;
 pub mod hidden;
+pub mod host;
 pub mod ics;
 pub mod id;
 pub mod imagegen;
@@ -134,6 +135,7 @@ pub mod routine;
 pub mod schema;
 pub mod screentime;
 pub mod search;
+pub mod server_backup;
 pub mod speech;
 pub mod store;
 pub mod task;
@@ -144,6 +146,7 @@ pub mod text;
 pub mod timestamped;
 pub mod tracker;
 pub mod urlenc;
+pub mod usage;
 pub mod vault;
 pub mod weather;
 pub mod websearch;
@@ -260,6 +263,8 @@ pub use timestamped::Timestamped;
 pub use tracker::{
     Aggregate, Period, Reading, Standing, Tally, Target, Tracker, TrackerKind, TrackerSource,
 };
-pub use vault::{QueuePlace, Vault, VaultConfig, VaultHeader, VaultStatus};
+pub use vault::{
+    DeviceWrap, QueuePlace, RecoveryCode, UploadState, Vault, VaultConfig, VaultHeader, VaultStatus,
+};
 pub use websearch::{Fetcher, SearchRequest, SearchResult, Source, WebSearch};
 pub use writing::{WritingAction, WritingAssist, WritingOutcome};

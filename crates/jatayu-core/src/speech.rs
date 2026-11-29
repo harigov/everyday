@@ -274,6 +274,9 @@ pub struct SpeechAccess {
     /// `None` only where none is needed -- a recogniser on this computer, or
     /// a compatible server on this machine.
     pub key: Option<String>,
+    /// As [`crate::llm::ModelAccess::meter`].
+    #[doc(hidden)]
+    pub meter: Option<crate::usage::Meter>,
 }
 
 impl std::fmt::Debug for SpeechAccess {
@@ -281,6 +284,7 @@ impl std::fmt::Debug for SpeechAccess {
         f.debug_struct("SpeechAccess")
             .field("config", &self.config)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("metered", &self.meter.is_some())
             .finish()
     }
 }
@@ -564,6 +568,9 @@ pub struct VoiceAccess {
     ///
     /// [`AgentSettings::pronunciations`]: crate::agent::AgentSettings::pronunciations
     pub pronunciations: Vec<Pronunciation>,
+    /// As [`crate::llm::ModelAccess::meter`].
+    #[doc(hidden)]
+    pub meter: Option<crate::usage::Meter>,
 }
 
 impl std::fmt::Debug for VoiceAccess {
@@ -572,6 +579,7 @@ impl std::fmt::Debug for VoiceAccess {
             .field("config", &self.config)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
             .field("pronunciations", &self.pronunciations.len())
+            .field("metered", &self.meter.is_some())
             .finish()
     }
 }
@@ -892,6 +900,7 @@ mod tests {
         let access = SpeechAccess {
             config: SpeechConfig::new(TranscriberConfig::OpenAi { model: "m".into() }),
             key: Some("sk-speech-secret".into()),
+            meter: None,
         };
         assert!(!format!("{access:?}").contains("sk-speech-secret"));
     }

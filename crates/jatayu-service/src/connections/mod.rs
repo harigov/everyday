@@ -5,10 +5,14 @@
 //! [`tools`] (the assistant's two tools) and [`crate::domains::connections`]
 //! (Settings) are the only callers.
 //!
-//! Process-wide, like the browser's sessions: a tool the assistant calls has
-//! the vault but not the [`crate::service::Service`], and a live connection
-//! is the process's, not one command's. [`Hub::close_all`] runs when the
-//! vault locks or closes, so no client outlives the key its token came from.
+//! One hub per person, held by their [`crate::service::Service`]
+//! (`Service.state.hub`) and handed to the tools the assistant is given: a
+//! tool has the vault but not the service, and a live connection is the
+//! person's, not one command's. With several people on one server a shared
+//! hub would let one person's lock close everybody's clients and one
+//! person's connection id answer for another's. [`Hub::close_all`] runs
+//! when the vault locks or closes, so no client outlives the key its token
+//! came from.
 //!
 //! # What keeps a client honest
 //!
@@ -121,25 +125,20 @@ struct Live {
 /// The live clients, and the sign-ins in flight.
 pub struct Hub {
     sign_ins: signin::ConnectionSignIns,
-    live: Mutex<HashMap<ConnectionId, Live>>,
+    /// Shared with the reaper task, which holds it weakly so that a hub that
+    /// is dropped is not kept alive by its own housekeeping.
+    live: Arc<Mutex<HashMap<ConnectionId, Live>>>,
     /// One gate per connection, held while a client is opened, so two
     /// callers arriving together do not start two programs.
     gates: Mutex<HashMap<ConnectionId, Arc<tokio::sync::Mutex<()>>>>,
     /// When each connection last failed to list, for [`RETRY_AFTER`].
     failed: Mutex<HashMap<ConnectionId, Instant>>,
     /// Whether the reaper task is running.
-    reaper: AtomicBool,
+    reaper: Arc<AtomicBool>,
     /// Bumped by [`Hub::close_all`]. A connect that began before a lock and
     /// finishes after it sees a different number, and throws its client
     /// away rather than keep a token read before the lock.
     generation: AtomicU64,
-}
-
-static HUB: LazyLock<Hub> = LazyLock::new(Hub::new);
-
-/// The process's hub.
-pub fn hub() -> &'static Hub {
-    &HUB
 }
 
 /// What OAuth talks to the internet with: discovery, registration, the token
@@ -309,14 +308,29 @@ fn close_later(client: Arc<Client>) {
     }
 }
 
+impl crate::service::Service {
+    /// This person's live connections. Their own, so that one person's lock or
+    /// sign-in never reaches another's clients; the tests in `tests/` reach
+    /// it here.
+    pub fn hub(&self) -> Arc<Hub> {
+        self.state.hub.clone()
+    }
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Hub {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sign_ins: signin::ConnectionSignIns::default(),
-            live: Mutex::new(HashMap::new()),
+            live: Arc::new(Mutex::new(HashMap::new())),
             gates: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
-            reaper: AtomicBool::new(false),
+            reaper: Arc::new(AtomicBool::new(false)),
             generation: AtomicU64::new(0),
         }
     }
@@ -741,27 +755,12 @@ impl Hub {
 
     /// Close what has sat idle too long, and what has died.
     fn reap(&self) {
-        let now = Instant::now();
-        let expired: Vec<Arc<Client>> = {
-            let mut live = self.live.lock().unwrap();
-            let ids: Vec<ConnectionId> = live
-                .iter()
-                .filter(|(_, l)| {
-                    let limit = if l.stdio { IDLE_STDIO } else { IDLE_HTTP };
-                    now.duration_since(l.last_used) > limit || !l.client.is_alive()
-                })
-                .map(|(id, _)| *id)
-                .collect();
-            ids.into_iter().filter_map(|id| live.remove(&id)).map(|l| l.client).collect()
-        };
-        for client in expired {
-            close_later(client);
-        }
+        reap_idle(&self.live);
     }
 
     /// Start the task that reaps while anything is open, if it is not
-    /// running. It ends when the map is empty; the next client opened starts
-    /// it again.
+    /// running. It ends when the map is empty, or when the hub is dropped;
+    /// the next client opened starts it again.
     fn ensure_reaper(&self) {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
@@ -769,18 +768,20 @@ impl Hub {
         if self.reaper.swap(true, Ordering::SeqCst) {
             return;
         }
+        let live = Arc::downgrade(&self.live);
+        let running = Arc::clone(&self.reaper);
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(REAP_EVERY).await;
-                let hub = hub();
-                hub.reap();
+                let Some(live) = live.upgrade() else { return };
+                reap_idle(&live);
                 // Checked and cleared under the map's lock, so a client
                 // opened just now either is seen here or starts a new task.
                 let empty = {
-                    let live = hub.live.lock().unwrap();
+                    let live = live.lock().unwrap();
                     let empty = live.is_empty();
                     if empty {
-                        hub.reaper.store(false, Ordering::SeqCst);
+                        running.store(false, Ordering::SeqCst);
                     }
                     empty
                 };
@@ -789,6 +790,26 @@ impl Hub {
                 }
             }
         });
+    }
+}
+
+/// Close what has sat idle too long, and what has died, among `live`.
+fn reap_idle(live: &Mutex<HashMap<ConnectionId, Live>>) {
+    let now = Instant::now();
+    let expired: Vec<Arc<Client>> = {
+        let mut live = live.lock().unwrap();
+        let ids: Vec<ConnectionId> = live
+            .iter()
+            .filter(|(_, l)| {
+                let limit = if l.stdio { IDLE_STDIO } else { IDLE_HTTP };
+                now.duration_since(l.last_used) > limit || !l.client.is_alive()
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter().filter_map(|id| live.remove(&id)).map(|l| l.client).collect()
+    };
+    for client in expired {
+        close_later(client);
     }
 }
 

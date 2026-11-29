@@ -399,7 +399,7 @@ impl Service {
             .into_iter()
             .next()
             .map(|outlet| self.chat_asker(outlet, from.clone()));
-        match self.desk_asker() {
+        match self.desk_asker_any() {
             // Told to stop waiting when the scheduler stops or the vault
             // closes, as the chat's own asker is, so the card goes too.
             // The desk's waits are budgeted: a project's time keeps running

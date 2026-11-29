@@ -29,12 +29,12 @@ use std::sync::{Arc, Mutex};
 
 use jatayu_service::error::{CommandError, CommandResult};
 use jatayu_service::local::files;
-use jatayu_service::service::Service;
 use jatayu_service::speech::cleanup::Cleanup;
 use jatayu_service::speech::owner::Strictness;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::remote::Session;
 use crate::state::AppState;
 
 /// The microphone's settings on this machine. All off until chosen.
@@ -74,9 +74,22 @@ pub fn install(app: &AppHandle) {
     tell_service(app, &load_config());
 }
 
+/// How strictly this computer's microphone setting wants "only my voice"
+/// checked, or `None` for not at all. What a session on another computer is
+/// told when it opens, since that computer has no file of this one's to read.
+pub fn voice_check() -> Option<Strictness> {
+    let config = load_config();
+    config.only_my_voice.then_some(config.strictness)
+}
+
+/// Only the service in this process learns it here. A server holding the vault
+/// is told with each stream that opens (see [`voice_check`]), because one
+/// computer's choice must not become another person's.
 fn tell_service(app: &AppHandle, config: &Config) {
     let check = config.only_my_voice.then_some(config.strictness);
-    app.state::<AppState>().service().set_voice_check(check);
+    if let Some(service) = app.state::<AppState>().local_service() {
+        service.set_voice_check(check);
+    }
 }
 
 /// What the audio engine runs over a microphone that listens for the person,
@@ -84,11 +97,11 @@ fn tell_service(app: &AppHandle, config: &Config) {
 /// as its model is downloaded and, for taking out other voices, a sample of
 /// the person's voice has been recorded. Asked each time a microphone opens,
 /// so a change here is heard by the next one.
-pub async fn cleanup(service: &Arc<Service>) -> Option<Arc<Cleanup>> {
+pub async fn cleanup(session: &Session) -> Option<Arc<Cleanup>> {
     let config = load_config();
     let strong_noise = config.strong_noise_filter && files::noise_filter_installed();
     let voice_sample = if config.isolate_voice && files::voice_isolation_installed() {
-        match service.owner_voice().await {
+        match session.owner_voice().await {
             Ok(owner) => owner.and_then(|o| o.sample),
             Err(e) => {
                 tracing::debug!(error = %e, "microphone: no voice sample to isolate");
@@ -138,7 +151,8 @@ pub struct MicrophoneSettings {
 
 async fn settings(app: &AppHandle) -> MicrophoneSettings {
     let config = load_config();
-    let owner = app.state::<AppState>().service().owner_voice().await.ok().flatten();
+    let session = app.state::<AppState>().session().as_session();
+    let owner = session.owner_voice().await.ok().flatten();
     MicrophoneSettings {
         only_my_voice: config.only_my_voice,
         strictness: config.strictness,

@@ -157,6 +157,51 @@ impl Sharing {
         Ok(self.status(&registry))
     }
 
+    /// Serve `service` on this computer's loopback address only, for
+    /// `JATAYU_FORCE_REMOTE` (see `commands::force_remote`), and answer the
+    /// invitation of a *desktop* pairing -- so this same app can pair with
+    /// itself and go through the network path for everything.
+    ///
+    /// Not the person's sharing: nothing is saved (sharing stays as they left
+    /// it for the next start), the port is whichever the system gives, the
+    /// address never leaves the machine, and a connected computer may unlock
+    /// the vault, since the lock screen is how the test gets in.
+    ///
+    /// `service` is a second one over the same vault, with no window: the
+    /// window's own is the client's, and a client that is also the server
+    /// would be looking at itself.
+    pub async fn start_loopback(
+        &self,
+        service: Arc<jatayu_service::Service>,
+        registry: Arc<Registry>,
+    ) -> CommandResult<jatayu_server::pairing::Invite> {
+        self.stop_and_wait().await;
+        jatayu_server::install_crypto_provider();
+
+        let dir = Self::dir();
+        let mut config = Config::load(&dir);
+        config.listen = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        config.allow_remote_unlock = true;
+        let parts = jatayu_server::prepare_with(&dir, &config, registry)?;
+        let broadcaster = parts.broadcaster.clone();
+        // This service's only sink: what a client hears is what the server
+        // says, as it is with a server nobody sits at.
+        service.set_events(broadcaster.clone());
+
+        let name = service.get().map(|v| v.name()).unwrap_or_else(|| "Jatayu".into());
+        let running = jatayu_server::start(service, parts, &config, name).await?;
+        let invite = jatayu_server::pairing::Invite {
+            host: running.address.to_string(),
+            fingerprint: running.fingerprint().to_string(),
+            code: running.server.registry.new_pairing_code_as(true),
+            name: running.server.name.clone(),
+            user: String::new(),
+        };
+        *self.parts.lock().unwrap() = Some(SharedParts { broadcaster });
+        self.listener.set(running);
+        Ok(invite)
+    }
+
     /// Stop answering. Paired devices are remembered.
     pub fn stop(&self) {
         self.listener.stop();
@@ -187,10 +232,24 @@ impl Sharing {
 
     /// Offer to pair, for the next five minutes.
     pub fn invite(&self, registry: &Registry) -> CommandResult<ShareStatus> {
+        self.invite_as(registry, false)
+    }
+
+    /// [`Sharing::invite`], for another *desktop* of the person's own when
+    /// `desktop` is true: what pairs with that code is a desk, not a phone.
+    ///
+    /// A desktop paired this way is trusted to be where the person sits --
+    /// the assistant here may reach it to open a link, ask a question or type
+    /// -- and may move a secret once it has shown the vault password
+    /// (`Ctx::require_trusted`). Everything else about the pairing, and the
+    /// five minutes, is the same; the code is the only difference, so the
+    /// kind is chosen by what the person pressed here and never by what the
+    /// other computer asks for.
+    pub fn invite_as(&self, registry: &Registry, desktop: bool) -> CommandResult<ShareStatus> {
         let invitation = self.listener.with(|running| {
             let running =
                 running.ok_or_else(|| CommandError::new("not_sharing", "turn sharing on first"))?;
-            let code = running.server.registry.new_pairing_code();
+            let code = running.server.registry.new_pairing_code_as(desktop);
             Ok::<_, CommandError>(jatayu_server::pairing::invitation(
                 &advertised_host(running),
                 running.fingerprint(),

@@ -230,9 +230,11 @@ pub fn spawn_listener(detector: Box<dyn SpeechDetector>) -> Listener {
     Listener { input, detected }
 }
 
-/// Silero, from the speech kit. Needs the kit downloaded and feature `speech`.
+/// Silero, from the speech kit, made for `tuning`. Needs the kit downloaded and
+/// feature `speech`. What [`build_detector`] wraps, and what the engine worker
+/// makes for a stream's session (`infer::worker`).
 #[cfg(feature = "speech")]
-pub fn build_detector(tuning: Tuning) -> CommandResult<Box<dyn SpeechDetector>> {
+pub(crate) fn silero(tuning: Tuning) -> CommandResult<SileroVad> {
     use crate::error::{CommandError, codes};
     let paths = crate::local::files::speech_kit_paths().ok_or_else(|| {
         CommandError::new(
@@ -249,10 +251,31 @@ pub fn build_detector(tuning: Tuning) -> CommandResult<Box<dyn SpeechDetector>> 
         tuning.max_turn_seconds,
     );
     let buffer_seconds = buffer_seconds(tuning);
-    let vad = SileroVad::new(config, buffer_seconds)
-        .ok_or_else(|| CommandError::new(codes::INTERNAL, "could not load the voice detector"))?;
+    SileroVad::new(config, buffer_seconds)
+        .ok_or_else(|| CommandError::new(codes::INTERNAL, "could not load the voice detector"))
+}
+
+/// `vad` made into a detector for `tuning`: the voicing gate and the turn
+/// logic, which stay in this process whatever runs Silero.
+#[cfg_attr(not(feature = "speech"), allow(dead_code))]
+pub(crate) fn detector_over<V: RawVad + 'static>(
+    vad: V,
+    tuning: Tuning,
+) -> Box<dyn SpeechDetector> {
     let voiced = voiced_samples(tuning.min_voiced_seconds);
-    Ok(Box::new(Turns::with_voicing(vad, voiced, voicing::is_voiced)))
+    Box::new(Turns::with_voicing(vad, voiced, voicing::is_voiced))
+}
+
+/// Silero, from the speech kit. Needs the kit downloaded and feature `speech`.
+/// On a server holding several people Silero runs in the engine worker, in a
+/// session of its own (`infer::vad`); the detector around it is the same.
+#[cfg(feature = "speech")]
+pub fn build_detector(tuning: Tuning) -> CommandResult<Box<dyn SpeechDetector>> {
+    if let Some(pool) = crate::infer::pool() {
+        return crate::infer::vad::build(pool, tuning);
+    }
+    let vad = silero(tuning)?;
+    Ok(detector_over(vad, tuning))
 }
 
 /// Without feature `speech` there is nothing to detect with.
@@ -272,7 +295,7 @@ fn buffer_seconds(tuning: Tuning) -> f32 {
 /// The samples Silero is asked about at a time, 32 ms at 16 kHz. It accepts
 /// no other size.
 #[cfg_attr(not(feature = "speech"), allow(dead_code))]
-const WINDOW: usize = 512;
+pub(crate) const WINDOW: usize = 512;
 
 /// How long speech must go on before a start is reported, in samples at
 /// 16 kHz, with nothing playing: 120 ms.
@@ -304,12 +327,12 @@ fn voiced_samples(seconds: f32) -> usize {
 
 /// One stretch of speech a [`RawVad`] has finished.
 #[cfg_attr(not(feature = "speech"), allow(dead_code))]
-struct Segment {
+pub(crate) struct Segment {
     /// Where it began, in samples of audio the detector has been given since it
     /// was made or last reset.
-    start: u64,
+    pub(crate) start: u64,
     /// Scaled to -1.0..=1.0.
-    samples: Vec<f32>,
+    pub(crate) samples: Vec<f32>,
 }
 
 /// What [`Turns`] needs of a voice detector: Silero, or a script in a test.
@@ -317,7 +340,7 @@ struct Segment {
 /// Fed one window at a time; what it has finished is taken with [`Self::pop`]
 /// after each.
 #[cfg_attr(not(feature = "speech"), allow(dead_code))]
-trait RawVad: Send {
+pub(crate) trait RawVad: Send {
     /// Take one window of audio. [`WINDOW`] samples, scaled to -1.0..=1.0.
     fn accept(&mut self, window: &[f32]);
     /// Whether the detector is, as of the last window, inside speech.
@@ -346,7 +369,7 @@ const HEARD_SAMPLES: usize = 16_000 * 4;
 
 /// Silero through sherpa-onnx.
 #[cfg(feature = "speech")]
-struct SileroVad {
+pub(crate) struct SileroVad {
     detector: sherpa_onnx::VoiceActivityDetector,
     /// What `detector` was made from, to make it again.
     config: sherpa_onnx::VadModelConfig,
@@ -360,7 +383,7 @@ struct SileroVad {
 
 #[cfg(feature = "speech")]
 impl SileroVad {
-    fn new(config: sherpa_onnx::VadModelConfig, buffer_seconds: f32) -> Option<Self> {
+    pub(crate) fn new(config: sherpa_onnx::VadModelConfig, buffer_seconds: f32) -> Option<Self> {
         let detector = sherpa_onnx::VoiceActivityDetector::create(&config, buffer_seconds)?;
         Some(Self {
             detector,

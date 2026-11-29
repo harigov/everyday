@@ -106,7 +106,7 @@ const LIST_MAX_WAIT_MS = 20_000
  */
 const MAX_SAVE_RETRY_MS = 30_000
 
-export type Screen = 'loading' | 'setup' | 'locked' | 'main' | 'error'
+export type Screen = 'loading' | 'setup' | 'locked' | 'main' | 'error' | 'recovery'
 
 /**
  * Which app the sidebar is showing.
@@ -181,6 +181,22 @@ class AppState {
   opensItself = $state(false)
   /** Servers this copy has paired with, for the picker. */
   remotes = $state<Connection[]>([])
+  /**
+   * Looking at somebody's vault on a server holding several people's: what
+   * the administrator owns -- the backup destination, the model downloads --
+   * is not theirs to change. False everywhere else, so a personal
+   * installation draws exactly what it always did.
+   */
+  get onSharedServer(): boolean {
+    return !!this.remote?.user
+  }
+  /**
+   * A recovery code just made and not yet written down, with what happens
+   * when the person says they have. Shown full-screen (`RecoveryCode`) and
+   * dropped the moment it is acknowledged: it is the one copy there will ever
+   * be, and the server never keeps it.
+   */
+  recovery = $state<{ code: string; then: () => Promise<void> } | null>(null)
   /** Disconnected on purpose: a phone does not go straight back. */
   private stayAway = false
 
@@ -425,6 +441,62 @@ class AppState {
     }
   }
 
+  /**
+   * Sign in to a server holding several people's vaults, by name and
+   * password. See `jatayu_server::client::RemoteClient::login`.
+   */
+  async connectRemoteLogin(link: string, user: string, password: string, desktop: boolean) {
+    this.screen = 'loading'
+    try {
+      await this.afterConnect(await api.connectRemoteLogin(link, user, password, desktop))
+    } catch (e) {
+      this.error = errorMessage(e)
+      this.screen = 'error'
+    }
+  }
+
+  /**
+   * Join a server with an invitation. The connection is made at once, but
+   * the person is held on the recovery code page until they have said they
+   * wrote it down: it is shown this once only.
+   */
+  async enrollRemote(link: string, code: string, password: string, desktop: boolean) {
+    this.screen = 'loading'
+    try {
+      const { recoveryCode, ...connected } = await api.enrollRemote(link, code, password, desktop)
+      await this.afterConnect(connected, recoveryCode)
+    } catch (e) {
+      this.error = errorMessage(e)
+      this.screen = 'error'
+    }
+  }
+
+  /** Show a recovery code, then carry on with `then` once it is acknowledged. */
+  showRecovery(code: string, then: () => Promise<void>) {
+    this.recovery = { code, then }
+    this.screen = 'recovery'
+  }
+
+  /** The person has written the code down: drop it, and go on. */
+  async finishRecovery() {
+    const held = this.recovery
+    this.recovery = null
+    if (held) await held.then()
+  }
+
+  /**
+   * Choose a new password with the recovery code, from the lock screen.
+   * Unlocks with it, then shows the NEW recovery code -- the one used is
+   * spent -- before entering the vault.
+   */
+  async resetWithRecovery(code: string, next: string) {
+    this.error = null
+    const made = await api.resetPasswordWithRecovery(code, next)
+    this.status = await api.unlock(next)
+    this.screenOnly = false
+    this.showRecovery(made.code, () => this.enterMain())
+  }
+
   /** Reconnect to one this copy has paired with before. */
   async reconnectRemote(id: string) {
     this.screen = 'loading'
@@ -436,7 +508,7 @@ class AppState {
     }
   }
 
-  private async afterConnect({ status, connection }: Connected) {
+  private async afterConnect({ status, connection }: Connected, recoveryCode?: string) {
     this.status = status
     // The connection the backend actually attached, by identity. Matching it
     // out of the list by the vault's *name* was wrong for anybody with two
@@ -445,9 +517,23 @@ class AppState {
     this.remotes = await api.remotes()
     this.stayAway = false
     localStorage.setItem(LAST_REMOTE, connection.id)
+    // Whether the vault opens itself is the connection's own answer (the
+    // shell keeps a device key per connection), read at bootstrap; a window
+    // that connects from inside Settings never bootstraps again, so it asks
+    // here -- otherwise the unlock switch and the auto-lock gate would read
+    // the vault this window had before.
+    try {
+      this.opensItself = (await api.bootstrap()).opensItself
+    } catch {
+      // Only the switch's starting value; the connection itself is made.
+    }
     this.error = null
-    if (status.unlocked) await this.enterMain()
-    else this.screen = 'locked'
+    const carryOn = async () => {
+      if (status.unlocked) await this.enterMain()
+      else this.screen = 'locked'
+    }
+    if (recoveryCode) this.showRecovery(recoveryCode, carryOn)
+    else await carryOn()
   }
 
   /** Stop looking at another computer's vault. The pairing survives. */
@@ -878,7 +964,7 @@ class AppState {
    * unlock. Both cost the same Argon2 derivation and both count against the
    * same lockout, so neither is the cheap way in.
    */
-  async unlock(password: string) {
+  async unlock(password: string, user?: string) {
     this.error = null
     // Held across the whole thing, including `enterMain`. The backend raises a
     // lock-state event for this unlock, and the live router must not answer it
@@ -889,7 +975,7 @@ class AppState {
         await api.verifyPassword(password)
         this.status = await api.status()
       } else {
-        this.status = await api.unlock(password)
+        this.status = await api.unlock(password, user)
       }
       this.screenOnly = false
       await this.enterMain()

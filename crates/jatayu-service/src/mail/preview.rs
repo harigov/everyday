@@ -333,7 +333,7 @@ pub fn page(vault: &Vault, message_id: MailMessageId, index: usize) -> CommandRe
         false => total.min(MOST_TEXT as u64),
     };
     let bytes = vault.with_store(|s| s.get_blob_range(blob, 0, wanted))?;
-    Ok(draw(part, &bytes, total))
+    Ok(draw(part, &bytes, total, &vault.zone()))
 }
 
 /// What a page is drawn as.
@@ -387,8 +387,8 @@ fn format_of(part: &PartRef) -> Format {
 }
 
 /// `bytes` -- the start of a file `total` bytes long, or all of it -- drawn
-/// as `part`'s page.
-fn draw(part: &PartRef, bytes: &[u8], total: u64) -> String {
+/// as `part`'s page, its dates told in `zone`, the person's own.
+fn draw(part: &PartRef, bytes: &[u8], total: u64, zone: &jiff::tz::TimeZone) -> String {
     let format = format_of(part);
     let raw = !stored_as_text(part);
     let inner = if total == 0 {
@@ -412,7 +412,7 @@ fn draw(part: &PartRef, bytes: &[u8], total: u64) -> String {
                 "<div class=\"picture\"><img alt=\"\" src=\"data:image/svg+xml;base64,{}\"></div>",
                 base64::engine::general_purpose::STANDARD.encode(bytes)
             ),
-            Format::Message => message(bytes),
+            Format::Message => message(bytes, zone),
             Format::Code => {
                 format!("{}<pre class=\"code\">{}</pre>", cut_note(cut), escape_html(&text()))
             }
@@ -602,7 +602,7 @@ fn rows(text: &str, separator: char, most: usize) -> (Vec<Vec<String>>, bool) {
 /// this cannot reach -- are left out rather than drawn broken. Its attachments
 /// are named but cannot be opened from here. Bytes that do not parse as a
 /// message are shown as the text they are.
-fn message(bytes: &[u8]) -> String {
+fn message(bytes: &[u8], zone: &jiff::tz::TimeZone) -> String {
     let Ok(parsed) = jatayu_mail::mime::parse(bytes) else {
         let (text, cut) = text_of(bytes);
         return format!("{}<pre class=\"code\">{}</pre>", cut_note(cut), escape_html(&text));
@@ -620,9 +620,7 @@ fn message(bytes: &[u8]) -> String {
         "Date",
         parsed
             .date
-            .map(|d| {
-                d.to_zoned(jiff::tz::TimeZone::system()).strftime("%a %-d %b %Y, %H:%M").to_string()
-            })
+            .map(|d| d.to_zoned(zone.clone()).strftime("%a %-d %b %Y, %H:%M").to_string())
             .unwrap_or_default(),
     );
     header("Subject", parsed.subject.clone().unwrap_or_default());
@@ -667,7 +665,7 @@ mod tests {
     }
 
     fn drawn(filename: &str, mime: &str, bytes: &[u8]) -> String {
-        draw(&part(Some(filename), mime), bytes, bytes.len() as u64)
+        draw(&part(Some(filename), mime), bytes, bytes.len() as u64, &jiff::tz::TimeZone::system())
     }
 
     #[test]
@@ -831,10 +829,20 @@ mod tests {
     fn only_the_start_of_a_long_text_file_is_asked_for() {
         // `page` reads the first stretch of a long file; the page says so.
         let start = vec![b'a'; MOST_TEXT];
-        let page = draw(&part(Some("big.log"), "text/plain"), &start, 300 * 1024 * 1024);
+        let page = draw(
+            &part(Some("big.log"), "text/plain"),
+            &start,
+            300 * 1024 * 1024,
+            &jiff::tz::TimeZone::system(),
+        );
         assert!(page.contains("Only the beginning of this file is shown"));
         // And a whole-or-nothing file it could not read whole is not drawn.
-        let page = draw(&part(Some("a.html"), "text/html"), b"", MOST_WHOLE as u64 + 1);
+        let page = draw(
+            &part(Some("a.html"), "text/html"),
+            b"",
+            MOST_WHOLE as u64 + 1,
+            &jiff::tz::TimeZone::system(),
+        );
         assert!(page.contains("too large to preview"));
     }
 

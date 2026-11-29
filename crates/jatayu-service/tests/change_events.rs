@@ -1503,6 +1503,34 @@ async fn every_offline_write_announces_what_was_written_down() {
         assert_eq!(received, 11);
         let uploaded = run_settled(&svc, &h, "finish_upload", json!({ "upload": upload })).await;
         let uploaded_id = uploaded["id"].clone();
+        // Its content replaced in place, as a desktop's synced folder does:
+        // a new upload of the same kind, swapped in only if the file still
+        // holds what the desktop last saw.
+        let base = uploaded["hash"].as_str().unwrap_or_default().to_string();
+        let ticket = run(
+            &svc,
+            &h,
+            "begin_upload",
+            json!({ "name": "upload.txt", "size": 11, "dir": "Trips", "origin": "files", "encrypted": false }),
+        )
+        .await;
+        let again = ticket["upload"].as_str().unwrap().to_string();
+        jatayu_service::domains::files::upload_chunk(
+            svc.clone(),
+            Ctx::local(),
+            again.clone(),
+            0,
+            b"hello again".to_vec(),
+        )
+        .await
+        .unwrap();
+        run_settled(
+            &svc,
+            &h,
+            "replace_file_content",
+            json!({ "id": uploaded_id, "upload": again, "baseHash": base }),
+        )
+        .await;
         let ticket = run(
             &svc,
             &h,
@@ -1953,6 +1981,23 @@ async fn every_offline_write_announces_what_was_written_down() {
         .await;
         run(&pw_svc, &h, "lock", json!({})).await;
         run(&pw_svc, &h, "unlock", json!({ "password": "new password stronger" })).await;
+        // The recovery code: set, used while locked to choose a new password
+        // (which answers a fresh code), and taken away.
+        let issued =
+            run(&pw_svc, &h, "set_recovery_code", json!({ "password": "new password stronger" }))
+                .await;
+        let code = issued["code"].as_str().expect("a recovery code").to_string();
+        run(&pw_svc, &h, "lock", json!({})).await;
+        run(
+            &pw_svc,
+            &h,
+            "reset_password_with_recovery",
+            json!({ "code": code, "next": "third password strongest" }),
+        )
+        .await;
+        run(&pw_svc, &h, "unlock", json!({ "password": "third password strongest" })).await;
+        run(&pw_svc, &h, "clear_recovery_code", json!({ "password": "third password strongest" }))
+            .await;
     }
 
     // ---- the scheduler: one tick, a due routine and an expiring proposal ----

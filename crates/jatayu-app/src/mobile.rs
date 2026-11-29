@@ -83,6 +83,21 @@ pub fn run() {
             commands::reconnect_remote,
             commands::disconnect_remote,
             commands::forget_remote,
+            // A server holding several people: signing in by name, joining
+            // with an invitation, and this phone's half of the key that opens
+            // the vault after the server restarts (kept in the private
+            // tokens file, see `remotes`).
+            commands::connect_remote_login,
+            commands::enroll_remote,
+            commands::enable_remote_unlock,
+            commands::disable_remote_unlock,
+            // When the server restarts: how it reaches this person while
+            // their vault is locked -- the phone's gap, since a closed app is
+            // told nothing. The server answers these itself.
+            commands::get_wake_contact,
+            commands::set_wake_contact,
+            commands::rotate_wake_topic,
+            commands::test_wake_contact,
             commands::put_blob,
             commands::send_message,
             notice::post_notification,

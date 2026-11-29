@@ -40,6 +40,7 @@
 //! - [`settings`] -- the folder and the settings.
 //! - [`read`] -- reading the catalog and the bytes.
 //! - [`add`] -- imports and uploads.
+//! - [`mirror`] -- what a desktop's mirror folder reads and replaces.
 //! - [`organise`] -- renaming, moving, tagging, sealing, trashing.
 //! - [`albums`] -- albums.
 //! - [`references`] -- which records use which files.
@@ -55,9 +56,11 @@ use crate::error::Result;
 use crate::files::disk::{self, Folder};
 use crate::files::{ImportOptions, MAX_NAME_LEN};
 use crate::store::files::FilesStore;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 mod add;
@@ -65,6 +68,7 @@ mod albums;
 mod helpers;
 mod internals;
 mod legacy;
+mod mirror;
 mod organise;
 mod prepare;
 mod read;
@@ -84,6 +88,10 @@ pub(super) const CHUNK: u64 = 4 * 1024 * 1024;
 /// Uploads begun and neither finished nor cancelled, at most: a client that
 /// begins and walks away cannot fill the table.
 pub(super) const MAX_UPLOADS: usize = 256;
+/// Uploads open across every vault in the process, at most. Headroom for the
+/// machine, not a quota: each person is held to [`MAX_UPLOADS`] by their own
+/// table, so one person's tickets can never use up another's.
+pub(super) const MAX_PROCESS_UPLOADS: usize = 4096;
 /// How long an upload may sit untouched before it is forgotten.
 pub(super) const UPLOAD_LIFETIME_SECS: u64 = 24 * 3600;
 /// The longest a place's name may be, in characters.
@@ -168,13 +176,86 @@ impl UploadArea {
     }
 }
 
-/// Uploads in progress, by ticket. In memory only: an upload does not
-/// survive a restart, and its staging file is swept by the files task's
+/// Uploads begun and not yet finished or cancelled, across every vault in
+/// this process. The ceiling that protects the machine: each vault has its
+/// own table of [`MAX_UPLOADS`], and this, at [`MAX_PROCESS_UPLOADS`], keeps
+/// the tables together from growing without end. It is far above one table,
+/// so a person filling their own never keeps another from beginning one.
+static LIVE_UPLOADS: AtomicUsize = AtomicUsize::new(0);
+
+/// A vault's uploads in progress, by ticket. In memory only: an upload does
+/// not survive a restart, and its staging file is swept by the files task's
 /// hourly sweep (the folder's own for a plain upload,
 /// [`Vault::sweep_open_copies`] for a sealed one).
-pub(super) fn uploads() -> MutexGuard<'static, HashMap<String, PendingUpload>> {
-    static UPLOADS: OnceLock<Mutex<HashMap<String, PendingUpload>>> = OnceLock::new();
-    UPLOADS.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+///
+/// Held by the vault that issued the tickets, so a ticket means nothing to
+/// any other vault, and at most [`MAX_UPLOADS`] are open in it -- and
+/// [`MAX_PROCESS_UPLOADS`] in the whole process, through [`LIVE_UPLOADS`].
+#[derive(Default)]
+pub(super) struct UploadTable {
+    pending: Mutex<HashMap<String, PendingUpload>>,
+}
+
+impl UploadTable {
+    fn table(&self) -> MutexGuard<'_, HashMap<String, PendingUpload>> {
+        self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// What `upload` was begun with, if this vault begun it.
+    pub(super) fn get(&self, upload: &str) -> Option<PendingUpload> {
+        self.table().get(upload).cloned()
+    }
+
+    /// Forget `upload`.
+    pub(super) fn remove(&self, upload: &str) {
+        if self.table().remove(upload).is_some() {
+            LIVE_UPLOADS.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Remember a new upload, first forgetting the ones left untouched for
+    /// [`UPLOAD_LIFETIME_SECS`]. `false` when this vault already has
+    /// [`MAX_UPLOADS`] open, or the process has [`MAX_PROCESS_UPLOADS`].
+    pub(super) fn insert(&self, upload: String, pending: PendingUpload) -> bool {
+        let mut table = self.table();
+        let before = table.len();
+        table.retain(|_, p| p.begun.elapsed().as_secs() < UPLOAD_LIFETIME_SECS);
+        LIVE_UPLOADS.fetch_sub(before - table.len(), Ordering::Relaxed);
+        if table.len() >= MAX_UPLOADS {
+            return false;
+        }
+        if LIVE_UPLOADS.fetch_add(1, Ordering::Relaxed) >= MAX_PROCESS_UPLOADS {
+            LIVE_UPLOADS.fetch_sub(1, Ordering::Relaxed);
+            return false;
+        }
+        table.insert(upload, pending);
+        true
+    }
+}
+
+impl Drop for UploadTable {
+    /// A vault that goes away gives its open uploads back to the process's
+    /// ceiling; their staging files are swept as any abandoned ones are.
+    fn drop(&mut self) {
+        let open = self.pending.get_mut().map(|t| t.len()).unwrap_or_else(|e| e.into_inner().len());
+        LIVE_UPLOADS.fetch_sub(open, Ordering::Relaxed);
+    }
+}
+
+/// Where an upload stands, for a client that lost its connection and has to
+/// learn how much of the file arrived before it sends the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct UploadState {
+    /// The ticket, as [`Vault::begin_upload`] handed it out.
+    pub upload: String,
+    /// Bytes already received: where the next chunk starts.
+    pub received: u64,
+    /// The size the upload was begun with.
+    pub size: u64,
+    /// The name the file will be given when the upload is finished.
+    pub name: String,
 }
 
 /// A ticket nobody can guess: sixteen random bytes as hex.
@@ -203,5 +284,31 @@ impl Vault {
 
     pub(super) fn with_files<T>(&self, f: impl FnOnce(&dyn FilesStore) -> Result<T>) -> Result<T> {
         self.with_domain(Domain::Files, |s| s.files().map(f))
+    }
+}
+
+#[cfg(test)]
+mod upload_table_tests {
+    use super::*;
+    use crate::files::FileOrigin;
+
+    fn pending() -> PendingUpload {
+        PendingUpload {
+            name: "a.bin".into(),
+            size: 3,
+            opts: ImportOptions::new(FileOrigin::Files),
+            begun: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn a_ticket_belongs_to_the_table_that_issued_it() {
+        let mine = UploadTable::default();
+        let theirs = UploadTable::default();
+        assert!(mine.insert("ticket".into(), pending()));
+        assert!(mine.get("ticket").is_some());
+        assert!(theirs.get("ticket").is_none());
+        mine.remove("ticket");
+        assert!(mine.get("ticket").is_none());
     }
 }

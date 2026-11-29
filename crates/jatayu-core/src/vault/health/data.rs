@@ -322,7 +322,7 @@ impl Vault {
     /// last sample at or before the range's end.
     pub fn health_series(&self, query: &SeriesQuery) -> Result<SeriesResult> {
         let days = range_days(query.from, query.to)?;
-        let tz = zone_of(&query.tz)?;
+        let tz = zone_of(&query.tz, &self.zone())?;
         let metric = query.metric;
         let stat = report::resolve_stat(metric, query.stat);
         let raw = query.bucket == BucketSize::Raw;
@@ -367,7 +367,7 @@ impl Vault {
         in_series(self, |health, key| samples_between(health, &series_hash(key, metric), from, to))
     }
 
-    /// One value per local day under `stat` (`tz` empty is the system's),
+    /// One value per local day under `stat` (`tz` empty is the person's own zone),
     /// only for days with anything in them. A share (`InRange`) is 0 to 1
     /// here; trackers show it as a percentage.
     pub fn health_daily(
@@ -379,7 +379,7 @@ impl Vault {
         tz: &str,
     ) -> Result<BTreeMap<Date, f64>> {
         range_days(from, to)?;
-        let tz = zone_of(tz)?;
+        let tz = zone_of(tz, &self.zone())?;
         let (first, last) = report::utc_span(from, to);
         in_series(self, |health, key| {
             let summaries = health.series_summaries(&series_hash(key, metric), first, last)?;
@@ -389,10 +389,10 @@ impl Vault {
     }
 
     /// The latest sample of each metric at or before the end of `on` (in
-    /// this computer's time zone), with the value a month before it for a
+    /// the person's time zone), with the value a month before it for a
     /// trend arrow. Metrics with nothing stored are left out.
     pub fn health_latest(&self, metrics: &[Metric], on: Date) -> Result<Vec<Latest>> {
-        let (_, end) = day_bounds(on, on, &TimeZone::system());
+        let (_, end) = day_bounds(on, on, &self.zone());
         latest_before(self, metrics, end)
     }
 
@@ -404,7 +404,7 @@ impl Vault {
     /// refused rather than filed, since a person is there to correct it.
     pub fn add_health_reading(&self, reading: &ManualReading) -> Result<()> {
         self.writable()?;
-        let tz = zone_of(&reading.tz)?;
+        let tz = zone_of(&reading.tz, &self.zone())?;
         let offset_min = i16::try_from(tz.to_offset(reading.at).seconds() / 60).unwrap_or(0);
         let taken = |metric: Metric, value: f64| RawSample {
             metric,
@@ -522,26 +522,26 @@ impl Vault {
 
     pub fn health_activity(&self, from: Date, to: Date, tz: &str) -> Result<Vec<ActivityDay>> {
         range_days(from, to)?;
-        activity_between(self, from, to, &zone_of(tz)?)
+        activity_between(self, from, to, &zone_of(tz, &self.zone())?)
     }
 
     /// Nights ending on local dates `from..=to`, each with its score.
     pub fn health_sleep(&self, from: Date, to: Date, tz: &str) -> Result<Vec<SleepNight>> {
         range_days(from, to)?;
         let settings = self.health_settings()?;
-        sleep_between(self, from, to, &zone_of(tz)?, &settings)
+        sleep_between(self, from, to, &zone_of(tz, &self.zone())?, &settings)
     }
 
     pub fn health_glucose(&self, from: Date, to: Date, tz: &str) -> Result<GlucoseReport> {
         range_days(from, to)?;
-        glucose_between(self, from, to, &zone_of(tz)?)
+        glucose_between(self, from, to, &zone_of(tz, &self.zone())?)
     }
 
     /// Everything one day's overlay draws: glucose against meals, doses,
     /// insulin, workouts and sleep. Insulin is basal and bolus together, in
     /// time order.
     pub fn health_day_timeline(&self, date: Date, tz: &str) -> Result<DayTimeline> {
-        let tz = zone_of(tz)?;
+        let tz = zone_of(tz, &self.zone())?;
         let settings = self.health_settings()?;
         let (start, end) = day_bounds(date, date, &tz);
         let (first, last) = report::utc_span(date, date);
@@ -597,7 +597,7 @@ impl Vault {
     /// stale, only not set up yet. Tests coming due are those of conditions
     /// not resolved, overdue or due within 30 days, each test once.
     pub fn health_today(&self, date: Date, tz: &str) -> Result<HealthDay> {
-        let zone = zone_of(tz)?;
+        let zone = zone_of(tz, &self.zone())?;
         let settings = self.health_settings()?;
         let (start, end) = day_bounds(date, date, &zone);
 
@@ -840,7 +840,7 @@ impl Vault {
         trackers: &[&Tracker],
         window: PurposeWindow,
     ) -> Result<Vec<TrackerDay>> {
-        let tz = TimeZone::system();
+        let tz = self.zone();
         let today = Timestamp::now().to_zoned(tz.clone()).date();
         let to = window.to.min(today);
         let from = window.from.max(minus_days(to, MAX_RANGE_DAYS - 1));
@@ -1090,12 +1090,12 @@ fn due_soon(
 
 // ---- dates and zones --------------------------------------------------------
 
-/// A time zone by IANA name; empty is the system's. `Error::Invalid` for a
-/// name that is not one.
-fn zone_of(tz: &str) -> Result<TimeZone> {
+/// A time zone by IANA name; empty is `default`, the person's own zone.
+/// `Error::Invalid` for a name that is not one.
+fn zone_of(tz: &str, default: &TimeZone) -> Result<TimeZone> {
     let tz = tz.trim();
     if tz.is_empty() {
-        return Ok(TimeZone::system());
+        return Ok(default.clone());
     }
     TimeZone::get(tz).map_err(|_| {
         Error::Invalid(format!("{tz:?} is not a time zone; name one like Europe/London"))
@@ -1781,9 +1781,9 @@ mod tests {
 
     #[test]
     fn a_zone_is_the_systems_when_empty_and_refused_when_not_a_name() {
-        assert!(zone_of("").is_ok());
-        assert!(zone_of("UTC").is_ok());
-        assert_eq!(zone_of("Not/AZone").unwrap_err().code(), "invalid");
+        assert!(zone_of("", &TimeZone::UTC).is_ok());
+        assert!(zone_of("UTC", &TimeZone::UTC).is_ok());
+        assert_eq!(zone_of("Not/AZone", &TimeZone::UTC).unwrap_err().code(), "invalid");
     }
 
     #[test]

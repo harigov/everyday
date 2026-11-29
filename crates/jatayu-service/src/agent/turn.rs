@@ -297,7 +297,7 @@ pub struct Turn {
     ///   of what the asking model wrote into `start_research`, and a model
     ///   that has read a hostile page or mail could have written an address
     ///   into it that carries the vault out. See `run_turn`;
-    /// - its turn does not count towards [`turn_in_flight`].
+    /// - its turn does not count towards [`Service::turn_in_flight`].
     pub job: Option<JobTurn>,
     /// Set when this turn is the follow-up to a finished job, in the
     /// conversation that asked for it. `prompt` is then the application's
@@ -696,7 +696,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         Reach { typist: reach.typist, desk: reach.desk, ..Reach::default() }
     };
     // Counted in for the whole of this function, including every early
-    // return below -- see [`turn_in_flight`] and its doc. Except a job's own
+    // return below -- see [`Service::turn_in_flight`] and its doc. Except a job's own
     // turn, which is not somebody typing and can run for an hour: the
     // only thing that asks whether a turn is in flight is the nightly dream,
     // wanting to know the person is not mid-conversation, and a research job
@@ -704,7 +704,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // as long again. It is still stoppable -- the registration just below is
     // what `cancel_turn` and the worker's cancel watch reach -- and the turn
     // that follows it, in the person's own conversation, is counted.
-    let _live = job.is_none().then(LiveTurnGuard::start);
+    let _live = job.is_none().then(|| LiveTurnGuard::start(&service));
     // Nobody is watching a scheduled run or a job, and the two are alike in
     // every way the gate and the tools care about.
     let nobody_watching = unattended.is_some() || job.is_some();
@@ -884,7 +884,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
             }
             // A page this conversation's browser already has open is one this
             // turn has, in effect, read: its links may be followed.
-            if let Some(seen) = crate::browser::seen(conversation) {
+            if let Some(seen) = service.state.browser.seen(conversation) {
                 provenance.found(&seen);
             }
         }
@@ -1110,6 +1110,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         research: job
             .as_ref()
             .map(|job| ResearchReading::of(&vault, job, vault.quick_allows(RESEARCH_EXTRACT.name))),
+        browser: service.state.browser.clone(),
         vault: vault.clone(),
         today: settings.now().date(),
         tz: zone_name(&settings),
@@ -1187,11 +1188,18 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
             // unless the provider already refused that.
             let model =
                 &*super::prompt::model_for_turn(&access.config.model, spoken, meta.effort_now());
+            // The person's share of the server's models ran out mid-turn: the
+            // sentence is made plain below, so say it with the code too, or a
+            // routine could not tell "later" from "failed".
+            let quota = jatayu_core::usage::is_quota_text(&e.message);
             e.message = crate::llm::refused_effort(&e.message, model)
                 .or_else(|| {
                     sees_pictures.then(|| crate::llm::refused_pictures(&e.message, model)).flatten()
                 })
                 .unwrap_or_else(|| crate::llm::friendly(&e.message));
+            if quota {
+                e.code = crate::error::codes::QUOTA_REACHED.to_string();
+            }
             e
         });
 
@@ -1219,7 +1227,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // A run the assistant queued ("make one now") starts at once, as the
     // interface's Run now does, rather than at the scheduler's next tick.
     if ran.iter().any(|r| r.call.name == "run_routine" && matches!(r.outcome, Some(Ok(_)))) {
-        crate::scheduler::wake();
+        service.wake_scheduler();
     }
 
     match outcome {

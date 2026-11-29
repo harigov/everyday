@@ -84,6 +84,11 @@ pub struct AppState {
     /// whatever `Arc` a caller hands them.
     #[cfg(desktop)]
     registry: Mutex<Option<Arc<Registry>>>,
+    /// The copy of the connected server's files kept on this computer, while
+    /// this window looks at a vault on another one. See `mirror`: off until the
+    /// person turns it on, and never present for a vault in this process.
+    #[cfg(desktop)]
+    mirror: Mutex<Option<Arc<crate::mirror::Mirror>>>,
 }
 
 impl Default for AppState {
@@ -118,6 +123,8 @@ impl AppState {
             dictation: Mutex::new(None),
             #[cfg(desktop)]
             registry: Mutex::new(None),
+            #[cfg(desktop)]
+            mirror: Mutex::new(None),
         }
     }
 
@@ -158,6 +165,7 @@ impl AppState {
         self.mcp.clone()
     }
 
+    #[cfg_attr(mobile, allow(dead_code))] // The phone's shell asks its session.
     pub fn service(&self) -> Arc<Service> {
         self.service.clone()
     }
@@ -263,16 +271,59 @@ impl AppState {
         // Release the local vault first. Its write lock is this process's, and
         // a window that has gone remote has no business holding one.
         self.service.close().await;
+        #[cfg(desktop)]
+        let mirror = Arc::new(crate::mirror::attach(remote.clone()));
         *self.session.write().unwrap() = Session::Remote(remote);
+        // The old connection's mirror, if there was one, stops with its session.
+        #[cfg(desktop)]
+        if let Some(old) = self.mirror.lock().unwrap().replace(mirror) {
+            old.stop();
+        }
     }
 
     /// Look at a vault in this process again.
     pub fn disconnect(&self) {
         *self.session.write().unwrap() = Session::Local(self.service.clone());
+        // No mirror without a connection: its task ends with the session.
+        #[cfg(desktop)]
+        if let Some(old) = self.mirror.lock().unwrap().take() {
+            old.stop();
+        }
+    }
+
+    /// The mirror of the server this window is on, when it is on one. See
+    /// `mirror`.
+    #[cfg(desktop)]
+    pub fn mirror(&self) -> Option<Arc<crate::mirror::Mirror>> {
+        self.mirror.lock().unwrap().clone()
     }
 
     pub fn is_remote(&self) -> bool {
         matches!(&*self.session.read().unwrap(), Session::Remote(_))
+    }
+
+    /// Whether the vault this window is looking at is unlocked, wherever it
+    /// is: the vault in this process, or the one on the other computer as its
+    /// event stream last said (unknown counts as locked).
+    ///
+    /// What every "is it open?" gate in the shell asks -- the tray, the badge,
+    /// the wake word, the talk key -- rather than [`AppState::service`], which
+    /// while this window looks at another computer holds no vault at all.
+    #[cfg_attr(mobile, allow(dead_code))] // Its gates are the desktop's.
+    pub fn is_unlocked(&self) -> bool {
+        match &*self.session.read().unwrap() {
+            Session::Local(service) => service.get().is_some_and(|vault| vault.is_unlocked()),
+            Session::Remote(remote) => remote.unlocked(),
+        }
+    }
+
+    /// The service in this process, when it is the one holding the vault
+    /// this window looks at; `None` while the window looks at another
+    /// computer. For what only makes sense about a vault in this process --
+    /// the keychain, keeping local models ready -- so each such use is a
+    /// decision rather than a quiet read of a closed vault.
+    pub fn local_service(&self) -> Option<Arc<Service>> {
+        (!self.is_remote()).then(|| self.service.clone())
     }
 
     #[cfg(desktop)]

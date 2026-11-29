@@ -69,6 +69,80 @@ impl StoreFactory for SqliteFactory {
     fn open(&self, ctx: StoreContext) -> Result<Box<dyn JournalStore>> {
         Ok(Box::new(SqliteStore::open(ctx)?))
     }
+
+    /// A store that is not open, backed up as one that is: the same job,
+    /// which holds no key and reads only what is sealed on disk already. See
+    /// [`stage_at_rest`].
+    fn at_rest_backup_job(&self, root: &Path) -> Result<Option<BackupJob>> {
+        let root = root.to_path_buf();
+        Ok(Some(Box::new(move |staging: &Path| stage_at_rest(&root, staging))))
+    }
+
+    /// Open the database in `root` read-only and ask SQLite whether it is
+    /// whole; every other database beside it is asked the same. A missing
+    /// main database is a fault, said plainly.
+    fn check_at_rest_copy(&self, root: &Path) -> Result<Vec<String>> {
+        let mut faults = Vec::new();
+        let main = locate_db(root);
+        let mut databases = vec![main.clone()];
+        for file in list_files(root, STORE_PREFIX, &|path| {
+            is_the_database_or_a_log(
+                path.strip_prefix(STORE_PREFIX).unwrap_or(path).trim_start_matches('/'),
+            )
+        })? {
+            if might_be_database(&file.path) && is_sqlite_file(&file.source) {
+                databases.push(file.source);
+            }
+        }
+        for db in databases {
+            let name = db.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if !db.is_file() {
+                faults.push(format!("the database {name} is missing"));
+                continue;
+            }
+            match check_file_read_only(&db) {
+                Ok(problems) => {
+                    faults.extend(problems.into_iter().map(|p| format!("{name}: {p}")));
+                }
+                Err(e) => faults.push(format!("{name} could not be opened: {e}")),
+            }
+        }
+        Ok(faults)
+    }
+}
+
+/// Where the database is in a store directory that is not open: the current
+/// name, or an earlier one not yet renamed -- [`db_file`] for a process that
+/// does not hold the vault, which never renames anything. Pure: it looks and
+/// touches nothing.
+fn locate_db(root: &Path) -> PathBuf {
+    let current = root.join(DB_FILENAME);
+    if current.exists() {
+        return current;
+    }
+    former_database(root).unwrap_or(current)
+}
+
+/// Stage a store directory that is not open for a backup: a consistent copy
+/// of its database and a listing of everything else under it, exactly what
+/// [`SqliteDriver::backup_job`]'s job makes for one that is, and needing no
+/// key -- every cell in the database and every file beside it is sealed on
+/// disk already. `root` is the store's own directory (`<vault>/store`);
+/// `staging` an empty directory the caller makes and removes.
+pub fn stage_at_rest(root: &Path, staging: &Path) -> Result<Vec<StagedFile>> {
+    stage_for_backup(&locate_db(root), root, staging)
+}
+
+/// `PRAGMA quick_check` on the database at `path`, opened read-only.
+fn check_file_read_only(path: &Path) -> Result<Vec<String>> {
+    use rusqlite::OpenFlags;
+    let conn = rusqlite::Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(Error::backend)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(Error::backend)?;
+    quick_check(&mut SqliteConn(conn))
 }
 
 /// A vault's records in a local SQLite file.
@@ -658,6 +732,68 @@ fn from_sqlite(v: ValueRef<'_>) -> Value {
             Err(_) => Value::Bytes(t.to_vec()),
         },
         ValueRef::Blob(b) => Value::Bytes(b.to_vec()),
+    }
+}
+
+/// A store directory that is not open: found, copied and checked without a
+/// key or a store.
+#[cfg(test)]
+mod at_rest_tests {
+    use super::*;
+
+    fn plain_database(path: &Path) {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.execute_batch("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1), (2);").unwrap();
+    }
+
+    #[test]
+    fn the_database_is_found_under_its_current_name_first() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(locate_db(dir.path()), dir.path().join(DB_FILENAME));
+        plain_database(&dir.path().join(DB_FILENAME));
+        assert_eq!(locate_db(dir.path()), dir.path().join(DB_FILENAME));
+    }
+
+    #[test]
+    fn staging_a_closed_store_copies_the_database_and_lists_what_is_beside_it() {
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path().join("store");
+        std::fs::create_dir_all(root.join("media")).unwrap();
+        plain_database(&root.join(DB_FILENAME));
+        std::fs::write(root.join("media").join("blob"), b"sealed").unwrap();
+        let staging = vault.path().join(".backup-staging");
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let job = SqliteFactory.at_rest_backup_job(&root).unwrap().expect("a job");
+        let files = job(&staging).unwrap();
+        let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&"store/jatayu.db"), "{paths:?}");
+        assert!(paths.contains(&"store/media/blob"), "{paths:?}");
+        let db = files.iter().find(|f| f.path == "store/jatayu.db").unwrap();
+        assert!(db.database);
+        assert!(db.source.starts_with(&staging));
+        assert!(db.size > 0);
+    }
+
+    #[test]
+    fn a_whole_copy_has_no_faults_and_a_missing_one_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            SqliteFactory.check_at_rest_copy(dir.path()).unwrap(),
+            vec!["the database jatayu.db is missing".to_string()]
+        );
+        plain_database(&dir.path().join(DB_FILENAME));
+        assert!(SqliteFactory.check_at_rest_copy(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_copy_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(DB_FILENAME);
+        std::fs::write(&db, vec![0xA5u8; 8192]).unwrap();
+        let faults = SqliteFactory.check_at_rest_copy(dir.path()).unwrap();
+        assert!(!faults.is_empty());
+        assert!(faults.iter().all(|f| f.starts_with("jatayu.db")), "{faults:?}");
     }
 }
 

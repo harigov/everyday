@@ -321,7 +321,7 @@ impl Vault {
             ));
         }
         let mut calendar = self.calendar(id)?;
-        let feed = crate::ics::parse(ics);
+        let feed = crate::ics::parse_in(ics, &self.zone());
         let (events, skipped) = crate::ics::events_for(&calendar, &feed, window, default_tz);
 
         let removed = self.with_calendars(|c| c.count_events(id))?;

@@ -11,8 +11,8 @@
 //! Voice, dictation and meeting recording refuse each other -- there is one
 //! microphone -- and a conversation has the speakers too, so it stops anything
 //! being listened to before it opens them (`crate::listen`). A window looking
-//! at another computer's vault has no voice mode: its microphone is not the
-//! vault's.
+//! at another computer's vault talks to it over the connection, with this
+//! computer's microphone and speakers.
 //!
 //! # A session with no window
 //!
@@ -41,7 +41,7 @@ use crate::audio::engine::{AudioEngine, EngineEvent, EngineOptions, EngineSink};
 use crate::capture::CaptureSlot;
 #[cfg(desktop)]
 use crate::dictation::DictationHandle;
-use crate::state::{AppState, SessionHandle};
+use crate::state::AppState;
 
 #[cfg(all(debug_assertions, target_os = "android"))]
 mod test_microphone;
@@ -265,6 +265,20 @@ fn abandon(voice: &Mutex<Option<VoiceHandle>>) {
     drop(old);
 }
 
+/// What this computer heard after the wake word when its own spotter heard it
+/// (a vault on another computer), for the conversation about to open: the
+/// session was not open to hear it. See `crate::wake`.
+static PRELUDE: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+
+/// Leave `audio` for the next conversation the wake word opens.
+pub(crate) fn set_prelude(audio: Vec<i16>) {
+    *PRELUDE.lock().unwrap_or_else(|e| e.into_inner()) = audio;
+}
+
+fn take_prelude() -> Vec<i16> {
+    std::mem::take(&mut *PRELUDE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Start talking in a conversation: the microphone and speakers go on, and
 /// `channel` hears everything the session says until it ends.
 ///
@@ -296,8 +310,7 @@ pub async fn voice_start(
 /// Start talking in a conversation with no window: the shell's `shell` hears
 /// everything the session says until it ends. How the talk key opens one.
 ///
-/// Refuses as [`voice_start`] does -- a vault on another computer, a meeting
-/// being recorded, dictating, a conversation already -- and stops anything
+/// Refuses as [`voice_start`] does -- a meeting being recorded, dictating, a conversation already -- and stops anything
 /// being listened to first. Nothing is said of what is on screen: the shell
 /// does not know what is.
 pub(crate) async fn start_for_shell(
@@ -320,17 +333,6 @@ async fn begin(
     on_screen: Option<serde_json::Value>,
     outlet: Outlet,
 ) -> CommandResult<()> {
-    // A window looking at a vault on another computer -- a phone always is
-    // -- talks to that computer's assistant through it: this machine's
-    // microphone and speakers, that one's models. Not the talk key's or the
-    // wake word's conversation, which types into this desktop and is opened
-    // from it.
-    if state.is_remote() && matches!(outlet, Outlet::Shell(_)) {
-        return Err(CommandError::new(
-            codes::UNSUPPORTED,
-            "The talk key talks to the assistant on this computer, and this window is looking at a vault on another one. Use the microphone button in the assistant instead.",
-        ));
-    }
     #[cfg(desktop)]
     reserve(state.voice(), state.capture(), state.dictation())?;
     #[cfg(mobile)]
@@ -365,18 +367,33 @@ async fn try_start(
         Outlet::Shell(shell) => (shell.typist.clone(), shell.woken),
         Outlet::Window(_) => (None, false),
     };
-    let link = match (state.session(), typist) {
-        // The other computer's session, carried over the connection: see
-        // `jatayu_server::voice`.
-        (SessionHandle::Remote(remote), _) => {
-            remote.client.voice_open(conversation_id, on_screen.clone()).await?
-        }
-        (SessionHandle::Local(service), Some(typist)) => {
-            service.voice_open_typing(conversation_id, typist, woken).await?
-        }
-        (SessionHandle::Local(service), None) => service.voice_open(conversation_id).await?,
+    // Wherever the vault is: this process's service, or the server's session
+    // carried over the connection (see `jatayu_server::voice`), with this
+    // machine's microphone and speakers either way. The talk key and the wake
+    // word bring a typist, which types into this desktop, so a session on a
+    // server may do it by asking this side.
+    #[cfg(desktop)]
+    let voice_check = crate::microphone::voice_check();
+    #[cfg(mobile)]
+    let voice_check = None;
+    let focused_app = typist.as_ref().and_then(|typist| typist.focused_app());
+    let open = jatayu_server::client::VoiceOpen {
+        on_screen: on_screen.clone(),
+        typist,
+        woken,
+        voice_check,
+        focused_app,
     };
+    let link = state.session().as_session().voice_open(conversation_id, open).await?;
     let jatayu_service::voice::VoiceLink { input, output } = link;
+
+    // What followed the wake word, heard here before the session was open: the
+    // first of what it hears. Taken whether or not it is wanted, so that none
+    // is ever left over for a later conversation.
+    let prelude = take_prelude();
+    if woken && !prelude.is_empty() {
+        let _ = input.send(VoiceInput::Audio(prelude));
+    }
 
     let _ = input
         .send(VoiceInput::Screen(on_screen.as_ref().and_then(OnScreen::lenient).map(Box::new)));
@@ -409,7 +426,7 @@ async fn try_start(
     // A phone runs the ordinary filter alone: the models for the stronger
     // ones are the desktop's. See `microphone`.
     #[cfg(desktop)]
-    let cleanup = crate::microphone::cleanup(&state.service()).await;
+    let cleanup = crate::microphone::cleanup(&state.session().as_session()).await;
     #[cfg(mobile)]
     let cleanup = None;
     let engine = match AudioEngine::start(options, cleanup, sink).await {

@@ -591,6 +591,50 @@ impl Folder {
         written(rel, &path, size, hash)
     }
 
+    /// Put a finished upload over the file already at `dest`, in one atomic
+    /// rename, so a reader sees the old contents or the new and never half
+    /// of either. [`Folder::finish_upload`]'s opposite: that refuses an
+    /// existing destination, this requires one.
+    ///
+    /// The staging file is hashed and synced first, as there. Where `dest`
+    /// is not an ordinary file (missing, a folder, a link) nothing is
+    /// changed and the upload stays staged, so the caller can cancel it or
+    /// choose again.
+    pub fn replace_upload(&self, upload: &str, dest: &str) -> Result<Written> {
+        let staging = self.upload_file(upload)?;
+        let rel = validate_rel(dest)?;
+        if rel.is_empty() {
+            return Err(Error::Invalid("a file needs a name".into()));
+        }
+        let path = self.resolve(&rel)?;
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(Error::Invalid(format!("{rel:?} is not a file"))),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(Error::not_found("file", &rel));
+            }
+            Err(e) => return Err(Error::io(&path, e)),
+        }
+        let mut file = match OpenOptions::new().read(true).write(true).open(&staging) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(Error::not_found("upload", upload));
+            }
+            Err(e) => return Err(Error::io(&staging, e)),
+        };
+        let (size, hash) = hash_reader(&mut file).map_err(|e| path_err(e, &staging))?;
+        file.sync_all().map_err(|e| Error::io(&staging, e))?;
+        drop(file);
+        // The staging file was made owner-only; the file it replaces gets
+        // the mode any file the person makes would, as `place` does.
+        ordinary(&staging);
+        fs::rename(&staging, &path).map_err(|e| Error::io(&path, e))?;
+        if let Some(parent) = path.parent() {
+            sync_dir(parent);
+        }
+        written(rel, &path, size, hash)
+    }
+
     /// The staging file of an upload, for a caller that seals it instead of
     /// placing it.
     pub fn upload_path(&self, upload: &str) -> Result<PathBuf> {
@@ -989,6 +1033,15 @@ impl OpenCopies {
         Self { root: scratch_base(vault).join(format!("{OPEN_COPIES_PREFIX}{key}")) }
     }
 
+    /// The place inside `scratch`, a person's scratch directory on a server
+    /// holding several people's vaults (`UserLayout::scratch`): memory-backed
+    /// and wiped at lock, so a decrypted copy never reaches the disk the
+    /// administrator can read. One person per scratch directory, so the name
+    /// needs no key in it.
+    pub fn within(scratch: &Path) -> Self {
+        Self { root: scratch.join(format!("{OPEN_COPIES_PREFIX}user")) }
+    }
+
     /// The place at `root`, for a test that wants to look inside.
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
@@ -1062,6 +1115,13 @@ impl UploadStaging {
     pub fn for_vault(vault: &Path) -> Self {
         let key = crate::fsutil::stable_path_name(vault);
         Self { root: scratch_base(vault).join(format!("{STAGING_PREFIX}{key}")) }
+    }
+
+    /// The place inside `scratch`, as [`OpenCopies::within`]'s is: a
+    /// person's own scratch directory on a server, where a sealed upload's
+    /// plaintext waits in memory and not on the server's disk.
+    pub fn within(scratch: &Path) -> Self {
+        Self { root: scratch.join(format!("{STAGING_PREFIX}user")) }
     }
 
     /// The place at `root`, for a test that wants to look inside.
@@ -1271,6 +1331,37 @@ fn begin_staged(path: &Path) -> Result<u64> {
     Ok(file.metadata().map_err(|e| Error::io(path, e))?.len())
 }
 
+/// The staging files being appended to right now, by path. A path is in the
+/// set while one chunk is being written to it. Process-wide because paths
+/// are: two people's staging files never share one, so keying by path keeps
+/// each upload's appends in order without making one person's upload wait
+/// for another's.
+static APPENDING: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static APPEND_DONE: std::sync::Condvar = std::sync::Condvar::new();
+
+/// Holding one staging file's turn to be appended to; dropped, it gives the
+/// turn to the next chunk waiting for the same file.
+struct AppendTurn(PathBuf);
+
+impl AppendTurn {
+    fn take(path: &Path) -> Self {
+        let mut busy = APPENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while busy.contains(path) {
+            busy = APPEND_DONE.wait(busy).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        busy.insert(path.to_path_buf());
+        AppendTurn(path.to_path_buf())
+    }
+}
+
+impl Drop for AppendTurn {
+    fn drop(&mut self) {
+        APPENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&self.0);
+        APPEND_DONE.notify_all();
+    }
+}
+
 /// Append `bytes` at `offset` to the staging file at `path`, which must be
 /// exactly the bytes received so far (a repeated chunk at an earlier offset
 /// is accepted and ignored, so a retried request is harmless). Answers the
@@ -1280,9 +1371,10 @@ fn append_staged(path: &Path, upload: &str, offset: u64, bytes: &[u8]) -> Result
     // chunk arriving while the first copy is still being written would
     // otherwise see the same length, and be appended twice -- an upload
     // longer than it was begun with, which finishing then refuses.
-    // Appends to every upload take turns; a chunk is a few megabytes.
-    static APPENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = APPENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Appends to one staging file take turns; a chunk is a few megabytes.
+    // Appends to different files, whoever's they are, do not wait for each
+    // other.
+    let _turn = AppendTurn::take(path);
     let mut file = match OpenOptions::new().append(true).open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -3022,6 +3114,23 @@ mod tests {
         // nothing to remove.
         copies.dir(FileId::new()).unwrap();
         assert_eq!(OpenCopies::at(tmp.path().join("never")).remove_all(), 0);
+    }
+
+    #[test]
+    fn scratch_inside_a_persons_layout_is_under_it_and_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scratch = tmp.path().join("scratch");
+        let copies = OpenCopies::within(&scratch);
+        let staging = UploadStaging::within(&scratch);
+        assert!(copies.root().starts_with(&scratch));
+        assert!(staging.root().starts_with(&scratch));
+        assert_ne!(copies.root(), staging.root());
+        // Found again by the sweep of everything in a base directory.
+        for place in [copies.root(), staging.root()] {
+            assert!(is_scratch_name(place.file_name().unwrap().to_str().unwrap()));
+        }
+        assert_eq!(staging.begin_upload("abc").unwrap(), 0);
+        assert_eq!(staging.append_upload("abc", 0, b"xy").unwrap(), 2);
     }
 
     #[test]

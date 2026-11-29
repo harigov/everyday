@@ -33,6 +33,7 @@ import type {
   AwaitedSignIn,
   BackupSettings,
   BackupView,
+  BadgeSources,
   BalanceReport,
   BankAccount,
   BankAccountId,
@@ -212,10 +213,12 @@ import type {
   MemoryOrigin,
   Metric,
   MetricEntry,
+  MirrorPage,
   ModelBenchmark,
   ModelSettings,
   ModelSettingsView,
   ModelSlot,
+  ModelSources,
   MoneyCategory,
   MoneyCategoryId,
   MoneyImportReport,
@@ -241,6 +244,7 @@ import type {
   Op,
   OpmlImportReport,
   OutboxItem,
+  OwnerVoice,
   PartInfo,
   PassReport,
   Pause,
@@ -286,6 +290,7 @@ import type {
   RecordingId,
   RecordingNote,
   RecordingQuery,
+  RecoveryIssued,
   Recurrence,
   Recurring,
   RefreshReport,
@@ -362,6 +367,7 @@ import type {
   TrackerId,
   TrackerKind,
   Transcript,
+  TraySummary,
   Txn,
   TxnId,
   TxnPage,
@@ -371,7 +377,9 @@ import type {
   UnreadTarget,
   UnsubscribeOffer,
   UnsubscribeOutcome,
+  UploadState,
   UploadTicket,
+  UsageSummary,
   VaultStatus,
   VerificationAnswer,
   VisitBrief,
@@ -459,6 +467,7 @@ export interface Commands {
   awaitOauthSignIn: { args: { signInId: string }; result: AwaitedSignIn }
   backupSettings: { args: Record<string, never>; result: BackupView }
   backupSnapshots: { args: Record<string, never>; result: SnapshotInfo[] }
+  badgeCount: { args: { sources?: BadgeSources }; result: number }
   beginConnectionSignIn: { args: { id: ConnectionId }; result: BegunConnectionSignIn }
   beginOauthSignIn: {
     args: {
@@ -516,6 +525,7 @@ export interface Commands {
   clearHealthKeys: { args: Record<string, never>; result: void }
   clearModelKey: { args: { tier: ModelSlot }; result: ModelSettingsView }
   clearPlaidCredentials: { args: Record<string, never>; result: void }
+  clearRecoveryCode: { args: { password: string }; result: void }
   collectGarbage: { args: Record<string, never>; result: number }
   conditionReport: { args: { id: ConditionId; date: string; tz: string }; result: ConditionReport }
   conditionTemplates: { args: Record<string, never>; result: TemplateInfo[] }
@@ -759,6 +769,7 @@ export interface Commands {
   listDrafts: { args: { account: AccountId }; result: Draft[] }
   listEntries: { args: { query: EntryQuery }; result: EntrySummary[] }
   listEvents: { args: { query: EventQuery }; result: CalendarEvent[] }
+  listFileIndex: { args: { after?: string; limit?: number }; result: MirrorPage }
   listFiles: { args: { query: FileQuery }; result: FilePage }
   listFolder: { args: { dir?: string }; result: FolderListing }
   listFoods: { args: { query: string }; result: Food[] }
@@ -873,6 +884,7 @@ export interface Commands {
   meetingSettings: { args: Record<string, never>; result: MeetingSettingsView }
   mergeTrackers: { args: { from: TrackerId; into: TrackerId }; result: number }
   modelSettings: { args: Record<string, never>; result: ModelSettingsView }
+  modelSources: { args: Record<string, never>; result: ModelSources }
   moneyCashFlow: { args: { end: string; months: number }; result: CashFlowMonth[] }
   moneyMonth: { args: { month: string }; result: MonthSummary }
   moneyNetWorth: { args: { from: string; to: string }; result: NetWorthPoint[] }
@@ -922,6 +934,7 @@ export interface Commands {
   newsletterSenders: { args: { days?: number | null }; result: NewsletterSender[] }
   noteTags: { args: Record<string, never>; result: NoteTag[] }
   outbox: { args: { account?: AccountId | null }; result: OutboxItem[] }
+  ownerVoice: { args: Record<string, never>; result: OwnerVoice | null }
   plaidSetup: { args: Record<string, never>; result: PlaidSetup }
   podcastGenres: { args: Record<string, never>; result: PodcastGenre[] }
   pollAutoLock: { args: Record<string, never>; result: boolean }
@@ -1011,8 +1024,10 @@ export interface Commands {
     args: { template: Template; date?: string | null; journalId?: JournalId | null }
     result: RenderedTemplate
   }
+  replaceFileContent: { args: { id: string; upload: string; baseHash: string }; result: FileEntry }
   rerank: { args: Record<string, never>; result: void }
   rescanFiles: { args: Record<string, never>; result: ScanReport }
+  resetPasswordWithRecovery: { args: { code: string; next: string }; result: RecoveryIssued }
   respondToInvite: {
     args: { messageId: MailMessageId; response: string; comment?: string | null }
     result: void
@@ -1197,6 +1212,7 @@ export interface Commands {
   setPriority: { args: { horizon: PriorityHorizon; text: string }; result: CurrentPriorities }
   setPronunciation: { args: { word: string; say: string }; result: AgentSettings }
   setQuickAsk: { args: { name: string; on: boolean }; result: QuickAskRow[] }
+  setRecoveryCode: { args: { password: string }; result: RecoveryIssued }
   setSenderCategory: { args: { senders: SenderRef[]; category: MailCategory }; result: number }
   setThisComputer: { args: { on: boolean }; result: void }
   setThreadCategory: { args: { threads: ThreadId[]; category: MailCategory }; result: void }
@@ -1254,6 +1270,7 @@ export interface Commands {
   trash: { args: { threads: ThreadId[] }; result: Op[] }
   trashFiles: { args: { ids: string[] }; result: FileEntry[] }
   trashFolder: { args: { path: string }; result: number }
+  traySummary: { args: { meeting?: boolean }; result: TraySummary }
   trustSite: { args: { site: string }; result: AgentSettings }
   undoSend: { args: { draftId: DraftId }; result: Draft }
   unlabel: { args: { threads: ThreadId[]; label: string }; result: Op[] }
@@ -1275,6 +1292,8 @@ export interface Commands {
   updateEvent: { args: { id: EventId; draft: EventDraft; scope?: EventScope }; result: void }
   updateFiles: { args: { ids: string[]; update: FileUpdate }; result: FileEntry[] }
   updateTransactions: { args: { ids: TxnId[]; patch: TxnPatch }; result: TxnId[] }
+  uploadStatus: { args: { upload: string }; result: UploadState }
+  usageThisMonth: { args: Record<string, never>; result: UsageSummary }
   vaultStats: { args: Record<string, never>; result: StoreStats }
   verifyPassword: { args: { password: string }; result: void }
   voiceLearning: { args: Record<string, never>; result: VoiceLearningView }
@@ -1320,6 +1339,7 @@ export const COMMAND_NAMES = {
   awaitOauthSignIn: 'await_oauth_sign_in',
   backupSettings: 'backup_settings',
   backupSnapshots: 'backup_snapshots',
+  badgeCount: 'badge_count',
   beginConnectionSignIn: 'begin_connection_sign_in',
   beginOauthSignIn: 'begin_oauth_sign_in',
   beginRecording: 'begin_recording',
@@ -1355,6 +1375,7 @@ export const COMMAND_NAMES = {
   clearHealthKeys: 'clear_health_keys',
   clearModelKey: 'clear_model_key',
   clearPlaidCredentials: 'clear_plaid_credentials',
+  clearRecoveryCode: 'clear_recovery_code',
   collectGarbage: 'collect_garbage',
   conditionReport: 'condition_report',
   conditionTemplates: 'condition_templates',
@@ -1530,6 +1551,7 @@ export const COMMAND_NAMES = {
   listDrafts: 'list_drafts',
   listEntries: 'list_entries',
   listEvents: 'list_events',
+  listFileIndex: 'list_file_index',
   listFiles: 'list_files',
   listFolder: 'list_folder',
   listFoods: 'list_foods',
@@ -1606,6 +1628,7 @@ export const COMMAND_NAMES = {
   meetingSettings: 'meeting_settings',
   mergeTrackers: 'merge_trackers',
   modelSettings: 'model_settings',
+  modelSources: 'model_sources',
   moneyCashFlow: 'money_cash_flow',
   moneyMonth: 'money_month',
   moneyNetWorth: 'money_net_worth',
@@ -1638,6 +1661,7 @@ export const COMMAND_NAMES = {
   newsletterSenders: 'newsletter_senders',
   noteTags: 'note_tags',
   outbox: 'outbox',
+  ownerVoice: 'owner_voice',
   plaidSetup: 'plaid_setup',
   podcastGenres: 'podcast_genres',
   pollAutoLock: 'poll_auto_lock',
@@ -1692,8 +1716,10 @@ export const COMMAND_NAMES = {
   renderIllustration: 'render_illustration',
   renderStoryAudio: 'render_story_audio',
   renderTemplate: 'render_template',
+  replaceFileContent: 'replace_file_content',
   rerank: 'rerank',
   rescanFiles: 'rescan_files',
+  resetPasswordWithRecovery: 'reset_password_with_recovery',
   respondToInvite: 'respond_to_invite',
   restoreDraft: 'restore_draft',
   restoreFileFromBackup: 'restore_file_from_backup',
@@ -1807,6 +1833,7 @@ export const COMMAND_NAMES = {
   setPriority: 'set_priority',
   setPronunciation: 'set_pronunciation',
   setQuickAsk: 'set_quick_ask',
+  setRecoveryCode: 'set_recovery_code',
   setSenderCategory: 'set_sender_category',
   setThisComputer: 'set_this_computer',
   setThreadCategory: 'set_thread_category',
@@ -1855,6 +1882,7 @@ export const COMMAND_NAMES = {
   trash: 'trash',
   trashFiles: 'trash_files',
   trashFolder: 'trash_folder',
+  traySummary: 'tray_summary',
   trustSite: 'trust_site',
   undoSend: 'undo_send',
   unlabel: 'unlabel',
@@ -1873,6 +1901,8 @@ export const COMMAND_NAMES = {
   updateEvent: 'update_event',
   updateFiles: 'update_files',
   updateTransactions: 'update_transactions',
+  uploadStatus: 'upload_status',
+  usageThisMonth: 'usage_this_month',
   vaultStats: 'vault_stats',
   verifyPassword: 'verify_password',
   voiceLearning: 'voice_learning',
@@ -1928,6 +1958,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'await_oauth_sign_in',
   'backup_settings',
   'backup_snapshots',
+  'badge_count',
   'begin_connection_sign_in',
   'begin_oauth_sign_in',
   'begin_recording',
@@ -1963,6 +1994,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
+  'clear_recovery_code',
   'collect_garbage',
   'condition_report',
   'condition_templates',
@@ -2138,6 +2170,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_drafts',
   'list_entries',
   'list_events',
+  'list_file_index',
   'list_files',
   'list_folder',
   'list_foods',
@@ -2214,6 +2247,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'meeting_settings',
   'merge_trackers',
   'model_settings',
+  'model_sources',
   'money_cash_flow',
   'money_month',
   'money_net_worth',
@@ -2246,6 +2280,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'newsletter_senders',
   'note_tags',
   'outbox',
+  'owner_voice',
   'plaid_setup',
   'podcast_genres',
   'poll_auto_lock',
@@ -2300,8 +2335,10 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'render_illustration',
   'render_story_audio',
   'render_template',
+  'replace_file_content',
   'rerank',
   'rescan_files',
+  'reset_password_with_recovery',
   'respond_to_invite',
   'restore_draft',
   'restore_file_from_backup',
@@ -2414,6 +2451,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'set_priority',
   'set_pronunciation',
   'set_quick_ask',
+  'set_recovery_code',
   'set_sender_category',
   'set_this_computer',
   'set_thread_category',
@@ -2462,6 +2500,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'trash',
   'trash_files',
   'trash_folder',
+  'tray_summary',
   'trust_site',
   'undo_send',
   'unlabel',
@@ -2480,6 +2519,8 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'update_event',
   'update_files',
   'update_transactions',
+  'upload_status',
+  'usage_this_month',
   'vault_stats',
   'verify_password',
   'voice_learning',
@@ -2548,6 +2589,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_health_keys',
   'clear_model_key',
   'clear_plaid_credentials',
+  'clear_recovery_code',
   'collect_garbage',
   'confirm_tool_call',
   'create_event',
@@ -2679,8 +2721,10 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'rename_file',
   'rename_folder',
   'render_story_audio',
+  'replace_file_content',
   'rerank',
   'rescan_files',
+  'reset_password_with_recovery',
   'respond_to_invite',
   'restore_draft',
   'restore_file_from_backup',
@@ -2779,6 +2823,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'set_priority',
   'set_pronunciation',
   'set_quick_ask',
+  'set_recovery_code',
   'set_sender_category',
   'set_this_computer',
   'set_thread_category',
@@ -2866,6 +2911,7 @@ export const CHANGE_KINDS = {
   clear_health_keys: 'settings',
   clear_model_key: 'settings',
   clear_plaid_credentials: 'settings',
+  clear_recovery_code: 'settings',
   create_event: 'event',
   create_folder: 'file',
   create_item_from_file: 'item',
@@ -2983,7 +3029,9 @@ export const CHANGE_KINDS = {
   remove_pronunciation: 'settings',
   rename_file: 'file',
   rename_folder: 'file',
+  replace_file_content: 'file',
   rescan_files: 'file',
+  reset_password_with_recovery: 'settings',
   restore_draft: 'draft',
   restore_file_from_backup: 'file',
   restore_files: 'file',
@@ -3076,6 +3124,7 @@ export const CHANGE_KINDS = {
   set_priority: 'assistantBook',
   set_pronunciation: 'settings',
   set_quick_ask: 'settings',
+  set_recovery_code: 'settings',
   set_sender_category: 'thread',
   set_this_computer: 'calendar',
   set_thread_category: 'thread',

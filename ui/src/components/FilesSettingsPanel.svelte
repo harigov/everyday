@@ -27,13 +27,13 @@
   // when another tab of Settings is). See `docs/plans/reading.md`.
 
   import { onDestroy } from 'svelte'
-  import { api } from '../lib/api'
+  import { api, isWeb, mobileShell } from '../lib/api'
   import { lookupFiles } from '../lib/file-lookup'
   import { files } from '../lib/files.svelte'
   import { crumbsOf } from '../lib/files-ui.svelte'
   import { formatSize } from '../lib/files'
   import { plural, relativeTime } from '../lib/format'
-  import { quietly } from '../lib/state.svelte'
+  import { app, quietly } from '../lib/state.svelte'
   import { latest } from '../lib/store/latest'
   import type {
     DocIndexStatus,
@@ -46,6 +46,7 @@
   } from '../lib/types'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
+  import MirrorSettingsPanel from './MirrorSettingsPanel.svelte'
 
   // The panel needs the status and nothing else, whether or not Files was
   // ever opened.
@@ -507,27 +508,29 @@
     <section aria-labelledby="fs-new">
       <span class="eyebrow" id="fs-new">New files</span>
 
-      <div class="fact">
-        <span class="fact-label">Keep these encrypted</span>
-        <p class="hint">
-          Files from the apps ticked here are kept encrypted inside the vault, readable only by
-          Jatayu, instead of in the folder. Other programs and sync tools cannot see them. Any file
-          can be switched either way later, from its own details.
-        </p>
-      </div>
-      {#each ORIGINS as o (o.id)}
-        <label class="check-row">
-          <input
-            type="checkbox"
-            checked={settings.encrypted.includes(o.id)}
-            onchange={(e) => setSealed(o.id, e.currentTarget.checked)}
-          />
-          <span>
-            <b>{o.label}</b>
-            <small>{o.words}</small>
-          </span>
-        </label>
-      {/each}
+      {#if !files.sealsEverything}
+        <div class="fact">
+          <span class="fact-label">Keep these encrypted</span>
+          <p class="hint">
+            Files from the apps ticked here are kept encrypted inside the vault, readable only by
+            Jatayu, instead of in the folder. Other programs and sync tools cannot see them. Any
+            file can be switched either way later, from its own details.
+          </p>
+        </div>
+        {#each ORIGINS as o (o.id)}
+          <label class="check-row">
+            <input
+              type="checkbox"
+              checked={settings.encrypted.includes(o.id)}
+              onchange={(e) => setSealed(o.id, e.currentTarget.checked)}
+            />
+            <span>
+              <b>{o.label}</b>
+              <small>{o.words}</small>
+            </span>
+          </label>
+        {/each}
+      {/if}
 
       <label class="row-setting">
         <span>
@@ -746,6 +749,12 @@
         </p>
       {/if}
     </section>
+
+    <!-- This computer's own copy of a server's files: only for a window on a
+         server, from the desktop app, which is the one that keeps it. -->
+    {#if app.remote && !isWeb && !mobileShell}
+      <MirrorSettingsPanel />
+    {/if}
   {/if}
 </div>
 

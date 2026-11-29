@@ -296,7 +296,7 @@ export function fileMenu(file: FileEntry, hooks: MenuHooks = {}): MenuItem[] {
   const albums = files.albums
   /** One file, and this window on the vault's own machine: it can be handed
    *  to another program. */
-  const onlyHere = !many && files.local
+  const onlyHere = !many && files.canPickNatively
   /** One archive, in a vault that keeps Health: it may be Apple's export. */
   const maybeExport = !many && app.supportsHealth && /\.zip$/i.test(file.name)
   /** What the player plays for this file, when it is a recording or a film. */
@@ -419,7 +419,7 @@ export function fileMenu(file: FileEntry, hooks: MenuHooks = {}): MenuItem[] {
       run: () => importIntoHealth(file),
     },
     SEP,
-    {
+    !files.sealsEverything && {
       label: allSealed ? 'Store as a plain file' : 'Encrypt',
       icon: 'lock',
       run: async () => {

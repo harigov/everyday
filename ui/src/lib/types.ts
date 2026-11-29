@@ -1661,6 +1661,12 @@ export interface VaultStatus {
   writable: boolean
   stats?: StoreStats
   capabilities?: Capabilities
+  /**
+   * Whether this vault has a recovery code: a second way in, made when the
+   * person joined a server or when they asked for one. Left out by a build
+   * that has none, which reads as not set.
+   */
+  recoverySet?: boolean
 }
 
 /**
@@ -1744,6 +1750,46 @@ export interface Connection {
   fingerprint: string
   certPem: string
   paired: string
+  /**
+   * Whose vault this is on a server holding several people's: their sign-in
+   * name. Absent for a personal computer's vault, which has no name but its
+   * own.
+   */
+  user?: string
+}
+
+/**
+ * What a server says about itself before anybody has signed in -- the part
+ * of its hello this interface reads. `multiUser` is true on a server holding
+ * several people's vaults, where a person signs in by name and password
+ * rather than pairing with a code; absent from a personal server and from one
+ * older than the field.
+ */
+export interface RemoteHello {
+  multiUser?: boolean
+}
+
+/**
+ * What joining a server with an invitation answers: the same as connecting,
+ * and the recovery code -- shown once, never kept by the server.
+ */
+export interface Enrolled extends Connected {
+  recoveryCode: string
+}
+
+/**
+ * Which of a person's model slots a server answers for, as
+ * `jatayu_core::llm::ModelSources`: the slots they have set nothing for. A
+ * personal installation says `shared: false` and lists none. Keyless -- the
+ * server's keys never reach a person's vault.
+ */
+export interface ModelSources {
+  shared: boolean
+  slots: ModelSlot[]
+  /** The server's settings, to draw what those slots are. */
+  settings?: ModelSettings
+  /** What mail consent to the server's models is stored under. */
+  acknowledgement?: string
 }
 
 /** A backend error, carrying the stable machine-readable code. */
@@ -3579,6 +3625,9 @@ export interface DeviceInfo {
   lastSeen: string
   /** Unused for a month: it has to pair again. */
   expired: boolean
+  /** Paired as a desk of the owner's: the assistant may use its screen and
+   *  keys while the owner sits at it. Absent from an older server. */
+  desktop?: boolean
 }
 
 /**
@@ -7275,6 +7324,12 @@ export interface FileEntry {
   stack?: FileId
   /** Namespaced keys: `user.*`, `<app>.*`, `index.*`. */
   properties?: Record<string, PropValue>
+  /**
+   * A sealed file's place in the tree the person sees -- what the copy on a
+   * computer is laid out by: `''` is the top. Only on a server holding several
+   * people's vaults, where every file is sealed; absent everywhere else.
+   */
+  folder?: string
 }
 
 export interface Album {
@@ -7309,6 +7364,9 @@ export interface FilesSettings {
   indexFolders: string[]
   /** Folders left out of the index even inside an indexed one. */
   skipFolders: string[]
+  /** On a server of several people, folders made but still empty: kept in
+   *  the sealed settings, since no directory is made for them. Read-only. */
+  emptyFolders?: string[]
 }
 
 export type FolderState =
@@ -7379,6 +7437,14 @@ export interface FolderListing {
 export interface UploadTicket {
   upload: string
   received: number
+}
+
+/** How far an upload got, for resuming it after a dropped connection. */
+export interface UploadState {
+  upload: string
+  received: number
+  size: number
+  name: string
 }
 
 /** A change to what the person added. Fields left out are left alone. */
@@ -7491,6 +7557,10 @@ export interface FilesStatus {
   /** This caller is the shell on the vault's own machine: it may pick files
    *  by path and open them in another program. */
   local: boolean
+  /** The server seals every file and never keeps one plain in a folder (a
+   *  server holding several people's vaults): there is no "keep in folder"
+   *  choice to offer. Absent from an older server. */
+  sealsEverything?: boolean
 }
 
 /** `get_file`. */
@@ -8828,3 +8898,60 @@ export interface AssistantDay {
   routineId?: string | null
   thread?: string | null
 }
+
+/**
+ * The owner's recorded voice, for the desktop's microphone filter: a desk of
+ * theirs connected from another computer asks for it (`owner_voice`).
+ * Biometric -- never shown, only handed to the shell.
+ */
+export interface OwnerVoice {
+  centroids: number[][]
+  /** Base64 of little-endian 16-bit samples. */
+  sample?: string | null
+}
+
+/** The tray's current or next meeting (`tray_summary`). */
+export interface MeetingLine {
+  text: string
+  title: string
+  joinUrl?: string | null
+}
+
+/** The tray's lines, worked out where the vault is (`tray_summary`). */
+export interface TraySummary {
+  assistant?: string | null
+  meeting?: MeetingLine | null
+}
+
+/**
+ * A recovery code, as `set_recovery_code` and `reset_password_with_recovery`
+ * answer it: shown to the person once, never kept anywhere else.
+ */
+export interface RecoveryIssued {
+  code: string
+}
+
+/** One file as the desktop mirror compares it with its own folder. */
+export interface MirrorRow {
+  id: string
+  /** The mirror path, `/`-separated and relative. */
+  path: string
+  size: number
+  /** BLAKE3 of the contents, lowercase hex; empty when never read. */
+  hash: string
+  sealed: boolean
+  /** A plain file the server's folder has lost: never acted on from either side. */
+  missing: boolean
+}
+
+/** One page of the mirror index (`list_file_index`), ordered by id. */
+export interface MirrorPage {
+  rows: MirrorRow[]
+  /** The id to pass as `after` for the next page; `null` on the last. */
+  next?: string | null
+  /** Whether sealed files are in the index: true only on a shared server. */
+  includeSealed: boolean
+}
+
+/** A person's month in the server's models (`usage_this_month`); see `usage.ts`. */
+export type UsageSummary = import('./usage').UsageSummary

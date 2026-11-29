@@ -64,10 +64,16 @@ pub fn build(
     words: Arc<ExpectedWords>,
 ) -> CommandResult<Arc<dyn UtteranceTranscriber>> {
     let language = access.config.language.clone();
-    match &access.config.transcriber {
-        TranscriberConfig::Local { model } => local_utterances(*model, language, words),
-        config => {
-            let transcriber = crate::speech::transcribe::build_transcriber(config, access.key)?;
+    let local = match &access.config.transcriber {
+        TranscriberConfig::Local { model } => Some(*model),
+        _ => None,
+    };
+    match local {
+        Some(model) => local_utterances(model, language, words),
+        None => {
+            // Through the builder that counts a shared model's use against
+            // the person it is for.
+            let transcriber = crate::speech::transcribe::build_transcriber_for(access)?;
             Ok(Arc::new(RemoteUtterances { transcriber: Arc::from(transcriber), language, words }))
         }
     }
@@ -604,6 +610,7 @@ mod tests {
         let access = SpeechAccess {
             config: SpeechConfig::new(TranscriberConfig::Local { model: LocalModel::ParakeetV3 }),
             key: None,
+            meter: None,
         };
         let err = build(access, ExpectedWords::none()).err().expect("an error");
         assert_eq!(err.code, codes::UNSUPPORTED);

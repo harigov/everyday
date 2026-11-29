@@ -29,6 +29,7 @@ import ModelsPanel from '../components/ModelsPanel.svelte'
 import MoneySettingsPanel from '../components/MoneySettingsPanel.svelte'
 import ProfilePanel from '../components/ProfilePanel.svelte'
 import ScreenTimeSettingsPanel from '../components/ScreenTimeSettingsPanel.svelte'
+import ServerPanel from '../components/ServerPanel.svelte'
 import SkillsPanel from '../components/SkillsPanel.svelte'
 import TemplatesPanel from '../components/TemplatesPanel.svelte'
 
@@ -54,6 +55,7 @@ export const SETTINGS_PAGES: { id: SettingsTab; component: Component }[] = [
   { id: 'connections', component: ConnectionsPanel },
   { id: 'backup', component: BackupPanel },
   { id: 'data', component: DataPanel },
+  { id: 'server', component: ServerPanel },
 ]
 
 /** The component for a tab drawn from the table, or `undefined` for one `SettingsView` draws itself. */

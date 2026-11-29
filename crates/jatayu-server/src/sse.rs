@@ -1,6 +1,8 @@
 //! What the service says, fanned out to everyone connected.
 //!
-//! One [`Broadcaster`] per server, one stream per client. It is an
+//! One [`Broadcaster`] per audience -- a personal server's one, or each person's
+//! own on a server holding several, never a channel two people share -- and one
+//! stream per client. It is an
 //! [`EventSink`], so the service does not learn that it is being watched by
 //! anybody: the same `changed` a desktop window turns into a list refresh
 //! becomes a line on a wire here.
@@ -419,6 +421,31 @@ mod tests {
         for secret in ["Ada Lovelace", "Metformin", "Unclassified", "Design sync", "meet.example"] {
             assert!(!said.contains(secret), "{secret} leaked: {said}");
         }
+    }
+
+    /// A change a device made without naming a window is its own and is not
+    /// sent back; one made from a named window is stamped `{device}#{window}`
+    /// and is, so that the device's other windows hear it.
+    #[tokio::test]
+    async fn a_windows_change_reaches_its_device_and_a_bare_one_does_not() {
+        let broadcaster = Broadcaster::new();
+        let (ended, until) = tokio::sync::watch::channel(false);
+        let stream = broadcaster.events_until("me".into(), vec![Scope::All], until);
+        let mut own = Change::new(Kind::Task, Op::Created);
+        own.origin = Some("me".into());
+        let mut window = Change::new(Kind::Task, Op::Updated);
+        window.origin = Some("me#local".into());
+        let mut other = Change::new(Kind::Task, Op::Deleted);
+        other.origin = Some("you#local".into());
+        broadcaster.changed(own);
+        broadcaster.changed(window);
+        broadcaster.changed(other);
+        let _ = ended.send(true);
+        let events: Vec<String> =
+            stream.map(|e| format!("{:?}", e.unwrap())).collect::<Vec<_>>().await;
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert!(events[0].contains("me#local"), "{events:?}");
+        assert!(events[1].contains("you#local"), "{events:?}");
     }
 
     /// The order the vault locking happens in: `lockState` is said, then the

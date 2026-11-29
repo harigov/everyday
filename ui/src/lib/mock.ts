@@ -31,6 +31,7 @@ import type {
   BlockQuery,
   BlockSubject,
   Bootstrap,
+  Connection,
   Calendar,
   CalendarAccess,
   CalendarEvent,
@@ -5077,9 +5078,41 @@ function summarizeNote(n: Note): NoteSummary {
   }
 }
 
+/**
+ * A server holding several people's vaults, which the mock never is unless
+ * `?multiuser=1` says so -- to review the sign-in, the recovery code page and
+ * the shared-model labels without a server. Server mode is a Rust feature
+ * end to end; this only draws what its answers lead to.
+ */
+const MOCK_MULTI_USER = new URLSearchParams(location.search).has('multiuser')
+let mockRecoverySet = MOCK_MULTI_USER
+let mockRemoteUnlock = false
+
+/** The connection the mock attaches when somebody signs in. */
+function mockConnection(user: string): Connection {
+  return {
+    id: 'mock-shared',
+    name: 'My Journal',
+    host: 'server.example:7397',
+    fingerprint: '00',
+    certPem: '',
+    paired: new Date().toISOString(),
+    user,
+  }
+}
+
+/** A recovery code for the page to show; random-looking, and worth nothing. */
+function mockRecoveryCode(): string {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'
+  let out = ''
+  for (let i = 0; i < 24; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)]
+  return out
+}
+
 function status(): VaultStatus {
   return {
     name: 'My Journal',
+    recoverySet: MOCK_MULTI_USER ? mockRecoverySet : undefined,
     backend: 'sqlite',
     unlocked,
     encrypted: true,
@@ -5702,7 +5735,7 @@ export const mockInvoke = async <T>(
         // pretending to have paired devices here would be a screen that could
         // never be exercised against anything.
         remotes: [],
-        remote: null,
+        remote: MOCK_MULTI_USER ? mockConnection('asha') : null,
         // No keychain in a browser, and nothing to keep a key in, so the
         // switch itself always refuses -- see `set_opens_itself` below. The
         // state it leads to is still worth previewing, the same way
@@ -5710,7 +5743,7 @@ export const mockInvoke = async <T>(
         // the switch is on, which is what the Settings dialog suspends its
         // two idle timers' controls for and what stops this window's own
         // screen timer.
-        opensItself: new URLSearchParams(location.search).has('keychain'),
+        opensItself: new URLSearchParams(location.search).has('keychain') || mockRemoteUnlock,
       } satisfies Bootstrap as T
 
     case 'unlock':
@@ -5734,6 +5767,55 @@ export const mockInvoke = async <T>(
       unlocked = false
       return status() as T
 
+    case 'connect_remote_login':
+      if (!MOCK_MULTI_USER) throw new VaultError('unsupported', 'no server in the mock')
+      if (args.password !== PASSWORD) throw new VaultError('bad_password', 'incorrect password')
+      unlocked = true
+      return {
+        status: status(),
+        connection: mockConnection(typeof args.user === 'string' ? args.user : 'you'),
+      } as T
+
+    case 'enroll_remote':
+      if (!MOCK_MULTI_USER) throw new VaultError('unsupported', 'no server in the mock')
+      unlocked = true
+      mockRecoverySet = true
+      return {
+        status: status(),
+        connection: mockConnection('you'),
+        recoveryCode: mockRecoveryCode(),
+      } as T
+
+    case 'enable_remote_unlock':
+      if (args.password !== PASSWORD) throw new VaultError('bad_password', 'incorrect password')
+      mockRemoteUnlock = true
+      return true as T
+
+    case 'disable_remote_unlock':
+      mockRemoteUnlock = false
+      return false as T
+
+    case 'set_recovery_code':
+      if (args.password !== PASSWORD) throw new VaultError('bad_password', 'incorrect password')
+      mockRecoverySet = true
+      return { code: mockRecoveryCode() } as T
+
+    case 'clear_recovery_code':
+      if (args.password !== PASSWORD) throw new VaultError('bad_password', 'incorrect password')
+      mockRecoverySet = false
+      return undefined as T
+
+    case 'reset_password_with_recovery':
+      if (!mockRecoverySet) throw new VaultError('bad_code', 'no recovery code is set')
+      return { code: mockRecoveryCode() } as T
+
+    case 'model_sources':
+      return (
+        MOCK_MULTI_USER
+          ? { shared: true, slots: ['large', 'small', 'speech'] }
+          : { shared: false, slots: [] }
+      ) as T
+
     case 'change_password':
       if (args.current !== PASSWORD) throw new VaultError('bad_password', 'incorrect password')
       return undefined as T
@@ -5744,6 +5826,17 @@ export const mockInvoke = async <T>(
         'no_keychain',
         'a browser has no keychain to keep a key in. This works in the desktop app.',
       )
+
+    case 'owner_voice':
+      return null as T
+    case 'badge_count':
+      return 0 as T
+    case 'tray_summary':
+      return {} as T
+    case 'share_invite_desktop':
+      // Nobody pairs in a browser preview; an invitation that could never be
+      // taken would only be a screen to look at.
+      throw new VaultError('unsupported', 'Pairing another desktop works in the desktop app.')
 
     case 'verify_password':
       if (args.password !== PASSWORD) throw new VaultError('bad_password', 'incorrect password')

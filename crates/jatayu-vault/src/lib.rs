@@ -10,7 +10,13 @@
 //! [`jatayu_core::StoreFactory`] and adding one line to [`registry`].
 
 pub mod autounlock;
+/// Whether this process serves one person or several: see [`jatayu_core::host`].
+pub use jatayu_core::host;
+pub mod layout;
 pub mod legacy;
+pub mod system;
+pub mod usage;
+pub mod users;
 
 use jatayu_core::store::{BackendInfo, BackendRegistry, BackendSettings, SettingSpec};
 use jatayu_core::{Error, Result, Vault, VaultConfig};

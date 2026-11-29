@@ -26,7 +26,8 @@ impl Vault {
     /// How many pictures and files are kept as blobs inside entries, notes
     /// and assistant messages.
     pub fn legacy_attachments(&self) -> Result<LegacySummary> {
-        let scan = self.read(|u| scan_legacy(u.store.as_ref()))?;
+        let zone = self.zone();
+        let scan = self.read(|u| scan_legacy(u.store.as_ref(), &zone))?;
         Ok(LegacySummary {
             entries: scan.entries.len() as u32,
             notes: scan.notes.len() as u32,
@@ -66,7 +67,8 @@ impl Vault {
     /// Records are saved as they were, with their times untouched.
     pub fn bring_in_attachments(&self) -> Result<LegacyReport> {
         self.writable()?;
-        let scan = self.read(|u| scan_legacy(u.store.as_ref()))?;
+        let zone = self.zone();
+        let scan = self.read(|u| scan_legacy(u.store.as_ref(), &zone))?;
         let mut report = LegacyReport::default();
         if scan.absent > 0 {
             report.errors.push(format!(
@@ -220,6 +222,11 @@ impl Vault {
         entry.size = size;
         entry.hash = hash;
         entry.modified_at = modified_at;
+        // As `add` does: on a server a sealed file keeps the place it would
+        // have had in a folder, or it is never mirrored and cannot be moved.
+        if folder.is_none() && crate::host::is_multi_user() {
+            entry.folder = Some(held.origin.default_dir(held.date));
+        }
         entry.caption.clone_from(&held.meta.caption);
         entry.media = MediaInfo {
             width: held.meta.width,
@@ -272,7 +279,7 @@ pub(super) struct LegacyBlob {
     origin: FileOrigin,
     /// The record's time, which the file takes as its own.
     at: Timestamp,
-    /// The record's day, in this machine's time zone, for the folder.
+    /// The record's day, in the person's time zone, for the folder.
     date: civil::Date,
     meta: Meta,
     len: u64,
@@ -336,8 +343,7 @@ impl LegacyScan {
 
 /// Walk every entry, note and assistant message for blobs. Under whatever
 /// lock the caller holds: this reads, and writes nothing.
-pub(super) fn scan_legacy(store: &dyn JournalStore) -> Result<LegacyScan> {
-    let zone = TimeZone::system();
+pub(super) fn scan_legacy(store: &dyn JournalStore, zone: &TimeZone) -> Result<LegacyScan> {
     let mut scan = LegacyScan::default();
     for entry in store.all_entries()? {
         let held = held_in(&entry.body, &entry.attachments);

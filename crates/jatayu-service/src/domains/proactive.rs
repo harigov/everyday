@@ -187,7 +187,7 @@ async fn think_now(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResul
     .await;
     if queued.is_ok() {
         // Taken up now rather than at the next tick.
-        crate::scheduler::wake();
+        svc.wake_scheduler();
     }
     queued
 }

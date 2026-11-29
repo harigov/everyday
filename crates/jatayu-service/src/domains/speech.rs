@@ -131,7 +131,8 @@ async fn speech_models(
     Ok(models::catalogue_of(ModelKind::Speech).filter(|s| runs_here(s.id)).map(info).collect())
 }
 
-async fn download_speech_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+async fn download_speech_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     let id = speech_id(&args.id)?;
     if !runs_here(id) {
         return Err(CommandError::new(
@@ -144,9 +145,10 @@ async fn download_speech_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) ->
 
 async fn cancel_speech_model_download(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
     // Nothing to stop is not a failure -- and a decision model's download is
     // not this pane's to stop.
     if speech_id(&args.id).is_ok() {
@@ -155,16 +157,31 @@ async fn cancel_speech_model_download(
     Ok(())
 }
 
-async fn delete_speech_model(_svc: Arc<Service>, _ctx: Ctx, args: ModelRef) -> CommandResult<()> {
-    models::delete(speech_id(&args.id)?).map_err(|e| CommandError::new(codes::INVALID, e))
+async fn delete_speech_model(_svc: Arc<Service>, ctx: Ctx, args: ModelRef) -> CommandResult<()> {
+    crate::error::require_models_admin(&ctx)?;
+    let id = speech_id(&args.id)?;
+    // On a server whose engines run in workers, a worker has the model's files
+    // mapped: have it let go first, or the deletion fails on a busy file.
+    // Nothing happens anywhere else, and no worker is started to be asked.
+    #[cfg(feature = "speech")]
+    {
+        let what = id.to_string();
+        crate::service::blocking(move || {
+            crate::speech::local::release_in_workers(&what);
+            Ok(())
+        })
+        .await?;
+    }
+    models::delete(id).map_err(|e| CommandError::new(codes::INVALID, e))
 }
 
 #[cfg(feature = "speech")]
 async fn benchmark_speech_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<ModelBenchmark> {
+    crate::error::require_models_admin(&ctx)?;
     use crate::speech::local as speech;
     use jatayu_core::meeting::SAMPLE_RATE;
 
@@ -198,9 +215,10 @@ async fn benchmark_speech_model(
 #[cfg(not(feature = "speech"))]
 async fn benchmark_speech_model(
     _svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ModelRef,
 ) -> CommandResult<ModelBenchmark> {
+    crate::error::require_models_admin(&ctx)?;
     // Still validates `id`, so a caller gets `invalid` for a bad id and
     // `unsupported` only for the one reason this build genuinely cannot
     // answer -- the same distinction `download_speech_model` and friends
@@ -208,6 +226,33 @@ async fn benchmark_speech_model(
     // that cannot even pretend to answer.
     parse_local_model(&args.id)?;
     Err(CommandError::new(codes::UNSUPPORTED, "this copy of Jatayu was built without local speech"))
+}
+
+/// The owner's recorded voice, for a desktop that is a client of this vault:
+/// its isolation filter takes other voices out against it, and Settings shows
+/// whether one is recorded. It is biometric, so it goes only to a desk of the
+/// owner's own -- this process's windows and a paired desktop
+/// ([`Ctx::is_present`]) -- never to a token, a phone or the web.
+async fn owner_voice(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    _args: super::Nothing,
+) -> CommandResult<Option<crate::speech::owner::OwnerVoice>> {
+    if !ctx.is_present() {
+        return Err(CommandError::new(
+            codes::FORBIDDEN,
+            "the owner's recorded voice only goes to a desk of their own",
+        ));
+    }
+    #[cfg(feature = "speech")]
+    {
+        svc.owner_voice().await
+    }
+    #[cfg(not(feature = "speech"))]
+    {
+        let _ = svc;
+        Ok(None)
+    }
 }
 
 pub static COMMANDS: &[crate::command::Command] = &[
@@ -233,6 +278,11 @@ pub static COMMANDS: &[crate::command::Command] = &[
         change: Settings / Deleted,
         args: ModelRef, returns: "void", signature: MODEL_REF_SIG,
         run: delete_speech_model,
+    },
+    command! {
+        name: "owner_voice", scope: Meetings, effect: Read,
+        args: super::Nothing, returns: "OwnerVoice | null", signature: &[],
+        run: owner_voice,
     },
     command! {
         name: "benchmark_speech_model", scope: Meetings, effect: Read,

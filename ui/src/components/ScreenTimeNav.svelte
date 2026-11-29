@@ -15,7 +15,6 @@
 
   import { SCREEN_VIEWS, screentime, type ScreenView } from '../lib/screentime.svelte'
   import { formatDuration, type RangeKind } from '../lib/screentime'
-  import { app } from '../lib/state.svelte'
   import { panels } from '../lib/panels.svelte'
   import { relativeTime } from '../lib/format'
   import type { IconName } from '../lib/icons'
@@ -49,9 +48,10 @@
   const picked = $derived(screentime.devices.length === 1 ? screentime.devices[0] : null)
   const notTracking = $derived(screentime.status?.tracking === false)
 
-  /** Recording is set up on the computer that holds the vault, so from here
-   *  the row is not "this computer's" settings. */
-  const elsewhere = $derived(app.remote || (!screentime.status && !!screentime.statusError))
+  /** The status question got no answer, so there is no collector to set up
+   *  here. A window on a server's vault still has its own: this computer's
+   *  heartbeats go to the server through the shell. */
+  const elsewhere = $derived(!screentime.status && !!screentime.statusError)
 
   /** Devices narrow Summary and Timeline only; the other two panes count
    *  every device, so the block is dimmed there and says so. */
@@ -139,7 +139,7 @@
   <button class="side-row settings" onclick={openSettings}>
     <span class="side-icon"><Symbol name="settings" size={16} /></span>
     <span class="side-text">{elsewhere ? 'Screen time settings…' : 'This computer…'}</span>
-    {#if notTracking && !app.remote}
+    {#if notTracking}
       <span class="tag">off</span>
     {/if}
   </button>

@@ -931,11 +931,15 @@ fn watch(app: AppHandle, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
         let seen = sample(&mut *watcher, idle_limit, &shared);
         shared.note_focus(seen.as_ref());
         runs.observe(now, seen.as_ref());
-        // The assistant sees the desk at once, before the span flushes.
+        // The assistant sees the desk at once, before the span flushes. Only
+        // with a vault in this process: the computer holding another one
+        // notes the person at their desk itself, when the beat reaches it
+        // (`record_screen_time`).
         if seen.is_some()
             && let Some(state) = app.try_state::<crate::state::AppState>()
+            && let Some(service) = state.local_service()
         {
-            state.service().saw_owner(jatayu_core::agent::proactive::Place::Desk);
+            service.saw_owner(jatayu_core::agent::proactive::Place::Desk);
         }
 
         // The flag is cleared only after a failed flush's beats are in the

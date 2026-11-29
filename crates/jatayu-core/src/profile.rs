@@ -68,7 +68,15 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Check the profile against this machine's calendar. Whoever knows the
+    /// person's own day calls [`Profile::validate_on`].
     pub fn validate(&self) -> Result<()> {
+        self.validate_on(crate::model::today_local())
+    }
+
+    /// Check the profile, `today` being the person's own day: a date of
+    /// birth after it is refused.
+    pub fn validate_on(&self, today: Date) -> Result<()> {
         if self.about.len() > MAX_ABOUT_BYTES {
             return Err(Error::Invalid(format!(
                 "the about section must be under {MAX_ABOUT_BYTES} bytes"
@@ -89,7 +97,7 @@ impl Profile {
         // A birthday in the future is a typo every time, and it would make
         // `age` negative in a sentence the model reads as fact.
         if let Some(born) = self.born
-            && born > crate::model::today_local()
+            && born > today
         {
             return Err(Error::Invalid("a date of birth cannot be in the future".into()));
         }

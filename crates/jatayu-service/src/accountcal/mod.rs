@@ -583,8 +583,18 @@ pub(crate) fn deterministic_event_id(
 /// The days an account calendar's sync materialises recurring events into --
 /// the same window a feed uses, so "a year back, two years forward" means
 /// one thing everywhere in the calendar app. See [`crate::feeds::sync_window`].
+///
+/// `today` is the person's own day (`Service::today`), so the window of a
+/// server holding several people is each person's, not the machine's.
+pub(crate) fn sync_window_on(today: jiff::civil::Date) -> (jiff::civil::Date, jiff::civil::Date) {
+    crate::feeds::sync_window(today)
+}
+
+/// [`sync_window_on`] the machine's own today. Kept only for the providers
+/// not yet handed the person's day (Microsoft Graph's); once they pass
+/// `svc.today()` this goes.
 pub(crate) fn sync_window() -> (jiff::civil::Date, jiff::civil::Date) {
-    crate::feeds::sync_window(jatayu_core::model::today_local())
+    sync_window_on(jatayu_core::model::today_local())
 }
 
 /// Every event this vault already stored for `calendar_id`, inside
@@ -710,6 +720,16 @@ mod tests {
     use super::*;
     use jatayu_core::account::{Account, AccountStatus, Provider};
     use jatayu_core::calendar::{Calendar, Event, EventStatus};
+
+    #[test]
+    fn the_sync_window_is_reckoned_from_the_day_it_is_given() {
+        // Two people on one server can be on different days at once; the
+        // window follows the day each is handed, never the machine's.
+        let early = jiff::civil::date(2026, 9, 6);
+        let late = jiff::civil::date(2026, 9, 7);
+        assert_eq!(sync_window_on(early), crate::feeds::sync_window(early));
+        assert_ne!(sync_window_on(early), sync_window_on(late));
+    }
 
     /// A vault and a service around it, in a directory nobody has to clean
     /// up -- see `google.rs`'s own `test_vault` for why this is

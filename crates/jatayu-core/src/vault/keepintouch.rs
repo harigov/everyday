@@ -34,15 +34,6 @@ use std::collections::BTreeSet;
 /// The hour of the morning a reminder for an occasion goes off.
 const OCCASION_REMINDER_HOUR: i8 = 9;
 
-/// Held across every read-modify-write of the [`KeepInTouch`] record.
-///
-/// The nightly pass, the minute's look for ticked-off tasks, a Settings save
-/// and a deleted row can all be changing it at once, and without this each
-/// would write back the copy it read a moment before, losing the others'
-/// changes: a task no longer followed, a cool-off forgotten. Process-wide,
-/// because only the process holding the vault's write claim writes at all.
-static RECORD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// What [`Vault::log_mentions`] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MentionsLogged {
@@ -88,10 +79,17 @@ impl Vault {
     }
 
     /// Read the record, change it, and write it back, with nothing else doing
-    /// the same in between. See [`RECORD_LOCK`].
+    /// the same in between. Held across every
+    /// read-modify-write of the [`KeepInTouch`] record, one lock per vault.
+    ///
+    /// The nightly pass, the minute's look for ticked-off tasks, a Settings
+    /// save and a deleted row can all be changing it at once, and without
+    /// this each would write back the copy it read a moment before, losing
+    /// the others' changes: a task no longer followed, a cool-off forgotten.
     pub fn update_keep_in_touch(&self, change: impl FnOnce(&mut KeepInTouch)) -> Result<()> {
         self.writable()?;
-        let _held = RECORD_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _held =
+            self.edit_locks.keep_in_touch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.with_library(|l| {
             let mut record = l.keep_in_touch()?;
             change(&mut record);

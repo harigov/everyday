@@ -434,8 +434,25 @@ pub struct BackupKeys {
     seal: AeadCipher,
     name: SecretKey,
     /// The vault's own, unchanging identity -- see [`vault_identity`] --
-    /// folded into [`BackupKeys::repository_id`].
+    /// folded into [`BackupKeys::repository_id`]. For a [`Scheme::Server`]
+    /// repository, the person's id.
     identity: String,
+    scheme: Scheme,
+}
+
+/// Whose key a repository is sealed under, which also decides how its
+/// chunks, manifests and header are bound to it.
+///
+/// `Vault` is every backup there has ever been: sealed under subkeys of the
+/// person's own data key, with the labels below, byte for byte as ever.
+/// `Server` is a person's backup made by the server for somebody who may be
+/// locked, sealed under a key derived from the server's own -- see
+/// [`crate::server_backup`]. The two use different labels and different
+/// associated data, so a chunk of one never opens as the other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheme {
+    Vault,
+    Server,
 }
 
 impl std::fmt::Debug for BackupKeys {
@@ -472,7 +489,56 @@ impl BackupKeys {
             seal: AeadCipher::new(&cipher.derive_subkey(SEAL_LABEL)),
             name: cipher.derive_subkey(NAME_LABEL),
             identity: identity.to_string(),
+            scheme: Scheme::Vault,
         }
+    }
+
+    /// From a person's key on a server, for a backup made without their
+    /// password -- see [`crate::server_backup`]. Sealed and named under
+    /// subkeys of `K_u`; the person's id is the repository's identity.
+    pub fn from_server_key(key: &crate::server_backup::UserBackupKey) -> Self {
+        use crate::server_backup::{SERVER_BACKUP_NAME_LABEL, SERVER_BACKUP_SEAL_LABEL};
+        let k = key.secret().expose();
+        Self {
+            seal: AeadCipher::new(&SecretKey::from_bytes(blake3::derive_key(
+                SERVER_BACKUP_SEAL_LABEL,
+                k,
+            ))),
+            name: SecretKey::from_bytes(blake3::derive_key(SERVER_BACKUP_NAME_LABEL, k)),
+            identity: key.user().to_string(),
+            scheme: Scheme::Server,
+        }
+    }
+
+    /// Whose key this is: the person's own, or the server's for them.
+    pub fn scheme(&self) -> Scheme {
+        self.scheme
+    }
+
+    /// Seal the header kept beside a [`Scheme::Server`] repository, so that
+    /// somebody with only the bucket does not even get the person's wrapped
+    /// data key. A vault-keyed repository keeps its header in the clear and
+    /// never calls this.
+    pub fn seal_header(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        self.require_server()?;
+        self.seal.seal(&self.header_aad(), bytes)
+    }
+
+    /// Open what [`BackupKeys::seal_header`] sealed.
+    pub fn open_header(&self, sealed: &[u8]) -> Result<Vec<u8>> {
+        self.require_server()?;
+        self.seal.open(&self.header_aad(), sealed)
+    }
+
+    fn require_server(&self) -> Result<()> {
+        match self.scheme {
+            Scheme::Server => Ok(()),
+            Scheme::Vault => Err(Error::Unsupported("a sealed header on a vault-keyed backup")),
+        }
+    }
+
+    fn header_aad(&self) -> Vec<u8> {
+        format!("jatayu.server-backup.header.v1:{}", self.identity).into_bytes()
     }
 
     /// From a vault header and its password, for a restore that has no vault
@@ -499,6 +565,9 @@ impl BackupKeys {
         password: Option<&str>,
         allow_unencrypted: bool,
     ) -> Result<Self> {
+        // A server shared by several people restores no unencrypted vault,
+        // whatever was asked for.
+        crate::vault::refuse_unencrypted_on_server(header)?;
         if !header.is_encrypted() && !allow_unencrypted {
             return Err(Error::Invalid(UNENCRYPTED_BACKUP_REFUSAL.into()));
         }
@@ -509,6 +578,26 @@ impl BackupKeys {
         Ok(Self::from_cipher(cipher.as_ref(), &vault_identity(header)))
     }
 
+    /// From a vault header and the person's recovery code, for a restore by
+    /// somebody who has forgotten the password: the data key comes from the
+    /// header's recovery slot instead of the password's.
+    ///
+    /// An unencrypted header is refused -- it has no slot to open, and the
+    /// reasons in [`BackupKeys::from_header`] apply with more force to one
+    /// that arrives claiming to need no key. A header with no recovery slot,
+    /// or a code that does not open it, fails as a wrong password does.
+    pub fn from_header_with_recovery(
+        header: &crate::vault::VaultHeader,
+        code: &str,
+    ) -> Result<Self> {
+        if !header.is_encrypted() {
+            return Err(Error::Invalid(UNENCRYPTED_BACKUP_REFUSAL.into()));
+        }
+        let dek = crate::vault::data_key_from_recovery(header, code)?;
+        let cipher = AeadCipher::new(&dek);
+        Ok(Self::from_cipher(&cipher, &vault_identity(header)))
+    }
+
     /// The name a chunk holding `bytes` is stored under.
     pub fn chunk_name(&self, bytes: &[u8]) -> String {
         let hash = blake3::keyed_hash(self.name.expose(), bytes);
@@ -517,14 +606,14 @@ impl BackupKeys {
 
     /// Seal `bytes`, which [`BackupKeys::chunk_name`] named `name`.
     pub fn seal_chunk(&self, name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
-        self.seal.seal(&chunk_aad(name), bytes)
+        self.seal.seal(&chunk_aad(self.scheme, name), bytes)
     }
 
     /// Open the chunk stored as `name`, and check that what it holds is what
     /// that name says -- a chunk copied over another under its name, or one
     /// sealed by a different vault, is refused rather than restored.
     pub fn open_chunk(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>> {
-        let bytes = self.seal.open(&chunk_aad(name), sealed)?;
+        let bytes = self.seal.open(&chunk_aad(self.scheme, name), sealed)?;
         if self.chunk_name(&bytes) != name {
             return Err(Error::Decrypt);
         }
@@ -534,11 +623,11 @@ impl BackupKeys {
     /// Seal a manifest stored as `snapshot`. The name is bound in, so one
     /// copy's manifest cannot be passed off under another's date.
     pub fn seal_manifest(&self, snapshot: &str, bytes: &[u8]) -> Result<Vec<u8>> {
-        self.seal.seal(&manifest_aad(snapshot), bytes)
+        self.seal.seal(&manifest_aad(self.scheme, snapshot), bytes)
     }
 
     pub fn open_manifest(&self, snapshot: &str, sealed: &[u8]) -> Result<Vec<u8>> {
-        self.seal.open(&manifest_aad(snapshot), sealed)
+        self.seal.open(&manifest_aad(self.scheme, snapshot), sealed)
     }
 
     /// Who a repository belongs to: a keyed hash of the vault's identity,
@@ -552,7 +641,12 @@ impl BackupKeys {
     /// keyed constant alone would let any two share one repository -- and
     /// prune each other's copies.
     pub fn repository_id(&self) -> String {
-        let mut input = b"karmayoga.backup.repository\0".to_vec();
+        let label = match self.scheme {
+            Scheme::Vault => "karmayoga.backup.repository",
+            Scheme::Server => crate::server_backup::SERVER_BACKUP_REPOSITORY_LABEL,
+        };
+        let mut input = label.as_bytes().to_vec();
+        input.push(0);
         input.extend_from_slice(self.identity.as_bytes());
         let hash = blake3::keyed_hash(self.name.expose(), &input);
         hash.to_hex()[..CHUNK_NAME_LEN].to_string()
@@ -566,12 +660,18 @@ pub fn vault_identity(header: &crate::vault::VaultHeader) -> String {
     header.created_at.to_string()
 }
 
-fn chunk_aad(name: &str) -> Vec<u8> {
-    format!("karmayoga.backup.chunk.v1:{name}").into_bytes()
+fn chunk_aad(scheme: Scheme, name: &str) -> Vec<u8> {
+    match scheme {
+        Scheme::Vault => format!("karmayoga.backup.chunk.v1:{name}").into_bytes(),
+        Scheme::Server => format!("jatayu.server-backup.chunk.v1:{name}").into_bytes(),
+    }
 }
 
-fn manifest_aad(snapshot: &str) -> Vec<u8> {
-    format!("karmayoga.backup.snapshot.v1:{snapshot}").into_bytes()
+fn manifest_aad(scheme: Scheme, snapshot: &str) -> Vec<u8> {
+    match scheme {
+        Scheme::Vault => format!("karmayoga.backup.snapshot.v1:{snapshot}").into_bytes(),
+        Scheme::Server => format!("jatayu.server-backup.snapshot.v1:{snapshot}").into_bytes(),
+    }
 }
 
 /// Associated data for the two sealed halves of the backup singleton.
@@ -770,6 +870,39 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_can_be_restored_with_the_recovery_code_instead_of_the_password() {
+        use crate::vault::{Vault, VaultConfig};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::create(
+            dir.path(),
+            VaultConfig {
+                name: "Test".into(),
+                backend: "memory".into(),
+                settings: Default::default(),
+                password: Some("pw".into()),
+                kdf: crate::crypto::KdfParams::insecure_fast(),
+                auto_lock_seconds: 0,
+                forget_key_seconds: 0,
+            },
+            crate::testing::registry(),
+        )
+        .unwrap();
+        let code = v.set_recovery("pw").unwrap();
+        let header: crate::vault::VaultHeader = serde_json::from_slice(
+            &std::fs::read(dir.path().join(crate::vault::HEADER_FILENAME)).unwrap(),
+        )
+        .unwrap();
+        let by_password = BackupKeys::from_header(&header, Some("pw"), false).unwrap();
+        let by_code = BackupKeys::from_header_with_recovery(&header, &code.display()).unwrap();
+        assert_eq!(by_code.repository_id(), by_password.repository_id());
+        let sealed = by_password.seal_manifest("2026-11-14T030000Z", b"{}").unwrap();
+        assert_eq!(by_code.open_manifest("2026-11-14T030000Z", &sealed).unwrap(), b"{}");
+        // Not the password's way in, and not a wrong code.
+        assert!(BackupKeys::from_header_with_recovery(&header, "0".repeat(32).as_str()).is_err());
+        assert!(BackupKeys::from_header_with_recovery(&header, "pw").is_err());
+    }
+
+    #[test]
     fn destinations_used_are_remembered_across_a_change_of_destination() {
         let usb = Destination::Folder { path: "/media/usb".into() };
         let bucket =
@@ -888,5 +1021,56 @@ mod tests {
         let fresh = status.for_destination(&other);
         assert_eq!(fresh.last_success, None);
         assert_eq!(fresh.destination.as_deref(), Some("/mnt/b"));
+    }
+
+    fn server_keys(server: u8, user: &crate::id::UserId) -> BackupKeys {
+        let k = crate::server_backup::ServerBackupKey::from_bytes([server; 32]);
+        BackupKeys::from_server_key(&k.for_user(user))
+    }
+
+    #[test]
+    fn a_server_key_opens_only_its_own_users_chunks_manifests_and_header() {
+        let (a, b) = (crate::id::UserId::new(), crate::id::UserId::new());
+        let ka = server_keys(1, &a);
+        assert_eq!(ka.scheme(), Scheme::Server);
+        let name = ka.chunk_name(b"hello");
+        let sealed = ka.seal_chunk(&name, b"hello").unwrap();
+        assert_eq!(ka.open_chunk(&name, &sealed).unwrap(), b"hello");
+        let manifest = ka.seal_manifest("2026-11-14T030512Z", b"{}").unwrap();
+        assert!(ka.open_manifest("2026-11-14T030512Z", &manifest).is_ok());
+        assert!(ka.open_manifest("2026-11-15T030512Z", &manifest).is_err());
+        let header = ka.seal_header(b"header").unwrap();
+        assert_eq!(ka.open_header(&header).unwrap(), b"header");
+
+        let kb = server_keys(1, &b);
+        assert!(kb.open_chunk(&name, &sealed).is_err());
+        assert!(kb.open_manifest("2026-11-14T030512Z", &manifest).is_err());
+        assert!(kb.open_header(&header).is_err());
+        assert_ne!(ka.repository_id(), kb.repository_id());
+        assert_ne!(ka.chunk_name(b"x"), kb.chunk_name(b"x"));
+        // Another server key is no better.
+        assert!(server_keys(2, &a).open_chunk(&name, &sealed).is_err());
+        assert_eq!(ka.repository_id(), server_keys(1, &a).repository_id());
+    }
+
+    #[test]
+    fn a_vault_scheme_chunk_does_not_open_as_a_server_one_nor_the_reverse() {
+        // Same key material, different labels and AAD: no overlap.
+        let user = crate::id::UserId::new();
+        let server = server_keys(3, &user);
+        let vault = keys(3);
+        let name = vault.chunk_name(b"x");
+        let sealed = vault.seal_chunk(&name, b"x").unwrap();
+        assert!(server.open_chunk(&name, &sealed).is_err());
+        let name = server.chunk_name(b"x");
+        let sealed = server.seal_chunk(&name, b"x").unwrap();
+        assert!(vault.open_chunk(&name, &sealed).is_err());
+        assert_eq!(vault.scheme(), Scheme::Vault);
+    }
+
+    #[test]
+    fn a_vault_keyed_backup_has_no_sealed_header() {
+        assert!(keys(1).seal_header(b"x").is_err());
+        assert!(keys(1).open_header(b"x").is_err());
     }
 }

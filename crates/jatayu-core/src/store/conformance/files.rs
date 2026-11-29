@@ -160,6 +160,7 @@ fn blank(storage: FileStorage, name: &str) -> FileEntry {
         place: None,
         stack: None,
         properties: BTreeMap::new(),
+        folder: None,
     }
 }
 
@@ -1569,6 +1570,7 @@ fn settings_default_until_saved_and_round_trip(files: &dyn FilesStore) {
         index_documents: false,
         index_folders: vec!["Books".into()],
         skip_folders: vec!["Books/Old".into()],
+        empty_folders: vec!["Trips/2027".into()],
     };
     files.put_files_settings(&custom).unwrap();
     assert_eq!(files.files_settings().unwrap(), custom);

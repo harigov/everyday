@@ -3,7 +3,7 @@
 //! reading back what is there.
 
 use bytes::Bytes;
-use jatayu_core::backup::{BackupKeys, CHUNK_NAME_LEN, parse_snapshot_name};
+use jatayu_core::backup::{BackupKeys, CHUNK_NAME_LEN, Scheme, parse_snapshot_name};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -27,6 +27,12 @@ const FORMAT: &str = "jatayu-backup";
 /// The vault's header, latest only. Not `vault.json`: a folder holding that
 /// is taken for a vault, and a repository is not one.
 pub const HEADER: &str = "vault-header.json";
+/// A server repository's header, sealed under the person's backup key.
+///
+/// Not `vault-header.json`: a build that has never heard of server
+/// repositories then fails at "no vault-header.json" even if it ignored the
+/// marker, instead of reading a header that opens nothing.
+pub const SERVER_HEADER: &str = "vault-header.sealed";
 pub const README: &str = "README.txt";
 pub const LOCK: &str = "lock.json";
 const SNAPSHOTS: &str = "snapshots/";
@@ -35,6 +41,12 @@ const CHUNKS: &str = "chunks/";
 
 /// The repository format this build writes, and the newest it reads.
 const REPOSITORY_VERSION: u32 = 1;
+/// What a server repository's marker says. Above [`REPOSITORY_VERSION`], so
+/// every build that predates server repositories refuses it as "made by a
+/// newer Jatayu" and nothing else about the format has to differ for that.
+pub const SERVER_REPOSITORY_VERSION: u32 = 2;
+/// What a server repository's marker names its scheme.
+pub const SERVER_SCHEME: &str = "server";
 
 pub fn chunk_object(name: &str) -> String {
     format!("{CHUNKS}{}/{name}", &name[..2])
@@ -52,6 +64,10 @@ pub struct Marker {
     /// [`BackupKeys::repository_id`] of the vault whose backups these are.
     pub repository: String,
     pub created: Timestamp,
+    /// `"server"` for a person's repository on a server; left out of every
+    /// personal marker, which is as it always was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
 }
 
 /// Every name a marker may have, the current one first and then each former
@@ -109,22 +125,9 @@ pub async fn prepare(
     keys: &BackupKeys,
     expect_existing: bool,
 ) -> Result<(), BackupError> {
+    let server = keys.scheme() == Scheme::Server;
     match marker(target).await? {
-        Some(m) => {
-            if !known_format(&m.format) || m.version > REPOSITORY_VERSION {
-                return Err(BackupError::Refused(
-                    "the backups here were made by a newer Jatayu; update it, or choose \
-                     somewhere else"
-                        .into(),
-                ));
-            }
-            if m.repository != keys.repository_id() {
-                return Err(BackupError::Refused(
-                    "this destination holds another vault's backups; choose somewhere else".into(),
-                ));
-            }
-            Ok(())
-        }
+        Some(m) => accept_marker(&m, keys),
         None if expect_existing => Err(BackupError::Target(super::target::TargetError::new(
             super::target::TargetErrorKind::Missing,
             "the backups that were made here are not there any more -- if it is a disk, is it \
@@ -133,16 +136,61 @@ pub async fn prepare(
         None => {
             let marker = Marker {
                 format: FORMAT.into(),
-                version: REPOSITORY_VERSION,
+                version: if server { SERVER_REPOSITORY_VERSION } else { REPOSITORY_VERSION },
                 repository: keys.repository_id(),
                 created: Timestamp::now(),
+                scheme: server.then(|| SERVER_SCHEME.to_string()),
             };
             let json = serde_json::to_vec_pretty(&marker).expect("a marker serialises");
-            target.put(README, Bytes::from_static(README_TEXT.as_bytes())).await?;
+            let readme = if server { SERVER_README_TEXT } else { README_TEXT };
+            target.put(README, Bytes::from_static(readme.as_bytes())).await?;
             target.put(MARKER, Bytes::from(json)).await?;
             Ok(())
         }
     }
+}
+
+/// Whether `m`, the marker found at a destination, is one `keys` may write to
+/// and read from -- or why not, in words.
+///
+/// The two kinds of repository refuse each other: a personal one is version 1
+/// with no scheme, a server one version 2 with `"server"`, and a build holding
+/// the other kind of key never gets as far as a chunk. That is also what keeps
+/// a person's own backup settings from being pointed at a server's folder.
+pub(super) fn accept_marker(m: &Marker, keys: &BackupKeys) -> Result<(), BackupError> {
+    match keys.scheme() {
+        Scheme::Vault => {
+            if !known_format(&m.format) || m.version > REPOSITORY_VERSION || m.scheme.is_some() {
+                return Err(BackupError::Refused(
+                    "the backups here were made by a newer Jatayu; update it, or choose \
+                     somewhere else"
+                        .into(),
+                ));
+            }
+        }
+        Scheme::Server => {
+            let ours = m.format == FORMAT
+                && m.version == SERVER_REPOSITORY_VERSION
+                && m.scheme.as_deref() == Some(SERVER_SCHEME);
+            if !ours {
+                return Err(BackupError::Refused(
+                    "this destination holds a different kind of backup; choose somewhere else"
+                        .into(),
+                ));
+            }
+        }
+    }
+    if m.repository != keys.repository_id() {
+        return Err(BackupError::Refused(match keys.scheme() {
+            Scheme::Vault => {
+                "this destination holds another vault's backups; choose somewhere else".into()
+            }
+            Scheme::Server => {
+                "this destination holds another person's backups; choose somewhere else".into()
+            }
+        }));
+    }
+    Ok(())
 }
 
 const README_TEXT: &str = "\
@@ -166,6 +214,29 @@ in Jatayu with the same password.
 
 Do not edit or move what is in here by hand. Deleting a snapshot file is
 safe; the chunks only it used are removed by the next backup.
+";
+
+const SERVER_README_TEXT: &str = "\
+These are backups of one person's vault on a Jatayu server.
+
+Every file is sealed twice. Inside, the person's own data is sealed under
+their vault's key, which the server's administrator does not have. Outside,
+each piece is sealed under a key the server derives for this person from its
+backup key (kept in the server's own vault, and written down by the
+administrator as a backup code), so this folder is no use to anyone who only
+found it.
+
+`vault-header.sealed` is the vault's header under that outer layer. Without it
+the backups open for nobody.
+
+snapshots/   one sealed list per backup, named by the date it was made (UTC)
+chunks/      the pieces every file is cut into, shared between this person's backups
+
+To put the newest backup back, ask the server's administrator:
+
+    jatayu admin restore-user <handle>
+
+Do not edit or move what is in here by hand.
 ";
 
 /// The copies at `target`, oldest first. Only names this build made; anything
@@ -388,15 +459,35 @@ pub async fn verify(
     keys: &BackupKeys,
     read: bool,
 ) -> Result<VerifyReport, BackupError> {
+    verify_scoped(target, keys, read, false).await
+}
+
+/// [`verify`], reading the chunks of every copy that opens instead of only
+/// the newest's when `all_snapshots` -- for a person's repository on a server,
+/// where the administrator is the only one who will ever look.
+///
+/// A chunk read back must open and be called by its own keyed hash --
+/// `BackupKeys::open_chunk` checks both -- so a chunk copied over another's
+/// name is as damaged as one that was changed.
+pub async fn verify_scoped(
+    target: &Target,
+    keys: &BackupKeys,
+    read: bool,
+    all_snapshots: bool,
+) -> Result<VerifyReport, BackupError> {
     let mut report = VerifyReport { snapshots: snapshots(target).await?, ..Default::default() };
     let present = chunks(target).await?;
     let cache = ManifestCache::new(None);
     let mut referenced = HashSet::new();
     let mut newest = None;
+    let mut wanted_all: HashSet<String> = HashSet::new();
     for name in report.snapshots.clone() {
         match load_manifest(target, keys, &name, &cache).await {
             Ok(m) => {
                 referenced.extend(m.chunks().map(str::to_string));
+                if all_snapshots {
+                    wanted_all.extend(m.chunks().map(str::to_string));
+                }
                 newest = Some(m);
             }
             Err(e) => report.unreadable.push((name, e.to_string())),
@@ -406,8 +497,13 @@ pub async fn verify(
     report.missing = referenced.iter().filter(|c| !present.contains(*c)).cloned().collect();
     report.missing.sort();
     if read && let Some(newest) = newest {
-        let wanted: HashSet<&str> = newest.chunks().collect();
+        let wanted: Vec<String> = if all_snapshots {
+            wanted_all.into_iter().collect()
+        } else {
+            newest.chunks().map(str::to_string).collect::<HashSet<_>>().into_iter().collect()
+        };
         for name in wanted {
+            let name = name.as_str();
             if !present.contains(name) {
                 continue;
             }
@@ -477,4 +573,74 @@ fn in_use(entry: &std::fs::DirEntry) -> bool {
         .ok()
         .and_then(|m| m.elapsed().ok())
         .is_some_and(|age| age < std::time::Duration::from_secs(2 * 24 * 60 * 60))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jatayu_core::id::UserId;
+    use jatayu_core::server_backup::ServerBackupKey;
+
+    fn keys(server: u8, user: &UserId) -> BackupKeys {
+        BackupKeys::from_server_key(&ServerBackupKey::from_bytes([server; 32]).for_user(user))
+    }
+
+    fn marker_for(keys: &BackupKeys) -> Marker {
+        Marker {
+            format: FORMAT.into(),
+            version: SERVER_REPOSITORY_VERSION,
+            repository: keys.repository_id(),
+            created: "2026-11-29T00:00:00Z".parse().unwrap(),
+            scheme: Some(SERVER_SCHEME.into()),
+        }
+    }
+
+    #[test]
+    fn a_server_repository_accepts_its_own_marker() {
+        let user = UserId::new();
+        let k = keys(1, &user);
+        assert!(accept_marker(&marker_for(&k), &k).is_ok());
+    }
+
+    #[test]
+    fn a_server_repository_refuses_a_personal_marker_and_the_wrong_person() {
+        let (a, b) = (UserId::new(), UserId::new());
+        let ka = keys(1, &a);
+        // A personal marker: version 1, no scheme.
+        let personal = Marker { version: REPOSITORY_VERSION, scheme: None, ..marker_for(&ka) };
+        let err = accept_marker(&personal, &ka).unwrap_err().to_string();
+        assert!(err.contains("different kind of backup"), "{err}");
+        // Version 2 but no scheme, or the wrong scheme.
+        for scheme in [None, Some("other".to_string())] {
+            let m = Marker { scheme, ..marker_for(&ka) };
+            assert!(accept_marker(&m, &ka).is_err());
+        }
+        // Another person's, or the same person under another server key.
+        let theirs = marker_for(&keys(1, &b));
+        assert!(accept_marker(&theirs, &ka).unwrap_err().to_string().contains("another person"));
+        assert!(accept_marker(&marker_for(&keys(2, &a)), &ka).is_err());
+    }
+
+    #[test]
+    fn a_personal_marker_serialises_without_a_scheme_and_a_servers_with() {
+        let user = UserId::new();
+        let k = keys(1, &user);
+        let server = serde_json::to_value(marker_for(&k)).unwrap();
+        assert_eq!(server["version"], 2);
+        assert_eq!(server["scheme"], "server");
+        let personal = Marker { version: 1, scheme: None, ..marker_for(&k) };
+        let json = serde_json::to_string(&personal).unwrap();
+        assert!(!json.contains("scheme"), "{json}");
+        // Written by a build before the field existed, it still reads.
+        let back: Marker = serde_json::from_str(&json).unwrap();
+        assert!(back.scheme.is_none() && back.version == 1);
+    }
+
+    #[test]
+    fn the_server_header_has_a_name_no_older_build_looks_for() {
+        assert_ne!(SERVER_HEADER, HEADER);
+        assert_eq!(SERVER_HEADER, "vault-header.sealed");
+        assert_eq!(SERVER_REPOSITORY_VERSION, 2);
+        const { assert!(SERVER_REPOSITORY_VERSION > REPOSITORY_VERSION) };
+    }
 }

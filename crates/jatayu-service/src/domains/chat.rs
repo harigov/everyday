@@ -17,11 +17,13 @@
 //!
 //! The bot believes an encrypted message only from a device on that list, so
 //! whoever can add a device to it can talk to the assistant and read its
-//! replies. `set_chat_trusted_devices` therefore refuses every caller but this
-//! computer's own: the desktop's window, or a program of the same user over the
-//! local socket ([`require_local`]) -- which is how a headless `jatayu
-//! serve` has its list chosen at all. A paired device, a web session and the
-//! assistant are refused. `save_chat_link` -- which any client with the `Agent`
+//! replies. `set_chat_trusted_devices` therefore refuses every caller but the
+//! owner at a computer of their own: the desktop's window, a program of the
+//! same user over the local socket ([`require_local`]) -- which is how a
+//! headless `jatayu serve` has its list chosen at all -- or a paired desktop
+//! the owner paired as their own desk, and that only with the vault password
+//! entered again in the last ten minutes. A paired phone, a web session and
+//! the assistant are refused. `save_chat_link` -- which any client with the `Agent`
 //! scope may call -- never takes the list from the link it is given: it keeps
 //! the stored one ([`ChatLink::inherit_trusted_devices`]).
 //!
@@ -49,7 +51,7 @@ use crate::chat::{
     VerificationAnswer, reconcile, restart_link, state_dir, task_key,
 };
 use crate::command;
-use crate::ctx::{Caller, Ctx};
+use crate::ctx::Ctx;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
 use jatayu_core::chat::{ChatLink, ChatSecret, ChatService, tidy_device_ids};
@@ -157,22 +159,23 @@ fn view(svc: &Service, link: ChatLink, secret: &ChatSecret, writable: bool) -> C
     }
 }
 
-/// Why a caller that is not on this computer may not choose which devices the
-/// bot trusts.
-const TRUST_IS_LOCAL: &str = "which devices the assistant trusts can be chosen only from this \
-    computer: its own window, or a program of yours running on it over the local socket. A device \
-    that could add itself to the list would make the list worth nothing";
+/// Why a caller that is not the owner at a computer of their own may not
+/// choose which devices the bot trusts.
+const TRUST_IS_LOCAL: &str = "which devices the assistant trusts can be chosen only from a \
+    computer of your own: this one's window, a program of yours running on it over the local \
+    socket, or a desktop you paired as your own. A device that could add itself to the list \
+    would make the list worth nothing";
 
-/// Whether this caller is on the vault's own machine: the desktop's window, or
-/// a process of the same user the operating system vouched for over the local
-/// socket. A paired device or a web session is not, however it signed in.
-fn is_local(ctx: &Ctx) -> bool {
-    matches!(ctx.caller, Caller::Local | Caller::Window(_) | Caller::Socket)
-}
-
-/// Refuse what only this computer itself may do.
-fn require_local(ctx: &Ctx) -> CommandResult<()> {
-    if is_local(ctx) { Ok(()) } else { Err(CommandError::new(codes::FORBIDDEN, TRUST_IS_LOCAL)) }
+/// Refuse what only the owner at a computer of their own may do: the
+/// desktop's window, a process of the same user the operating system vouched
+/// for over the local socket, or a paired desktop that has just shown the
+/// vault password ([`Ctx::require_trusted`]). A paired phone or a web session
+/// is not, however it signed in.
+fn require_local(ctx: &Ctx, now: jiff::Timestamp) -> CommandResult<()> {
+    if !ctx.is_operator() {
+        return Err(CommandError::new(codes::FORBIDDEN, TRUST_IS_LOCAL));
+    }
+    ctx.require_trusted(now)
 }
 
 /// Delete a link's local files, and say nothing if there were none -- a link
@@ -406,7 +409,8 @@ async fn chat_devices(
 /// Choose, by hand, which of the owner's devices the bot trusts; the bot
 /// changes at once.
 ///
-/// This computer only -- its own window or its local socket
+/// The owner at a computer of their own only -- this one's window or local
+/// socket, or a paired desktop with a fresh password proof
 /// ([`require_local`]). Saved first, so the
 /// choice is kept whether or not the bot is running: one that is not picks it
 /// up when it starts, and one that is has the new list applied without
@@ -417,7 +421,7 @@ async fn set_chat_trusted_devices(
     ctx: Ctx,
     args: SetChatTrustedDevices,
 ) -> CommandResult<ChatLinkView> {
-    require_local(&ctx)?;
+    require_local(&ctx, svc.now())?;
     let vault = svc.require()?;
     let id = args.id;
     let devices = tidy_device_ids(args.devices);
@@ -494,7 +498,7 @@ pub static COMMANDS: &[crate::command::Command] = &[
         run: chat_devices,
     },
     // Writes the vault (the link's list), and says so; refuses every caller
-    // that is not on this computer. See [`require_local`].
+    // that is not the owner at a computer of their own. See [`require_local`].
     command! {
         name: "set_chat_trusted_devices", scope: Agent, effect: Write,
         change: Settings / Updated,
@@ -507,10 +511,12 @@ pub static COMMANDS: &[crate::command::Command] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ctx::Caller;
 
     #[test]
-    fn only_this_computer_may_choose_the_trusted_devices() {
-        for (caller, local) in [
+    fn only_the_owner_at_their_own_computer_may_choose_the_trusted_devices() {
+        let now = jiff::Timestamp::now();
+        for (caller, allowed) in [
             (Caller::Local, true),
             (Caller::Window("window:app-chat".into()), true),
             // The same user's own process, over the local socket: how a
@@ -520,13 +526,25 @@ mod tests {
             (Caller::Assistant("run-1".into()), false),
         ] {
             let ctx = Ctx { caller: caller.clone(), ..Ctx::local() };
-            assert_eq!(is_local(&ctx), local, "{caller:?}");
-            let refused = require_local(&ctx);
-            assert_eq!(refused.is_ok(), local, "{caller:?}");
-            if let Err(e) = refused {
+            let result = require_local(&ctx, now);
+            assert_eq!(result.is_ok(), allowed, "{caller:?}");
+            if let Err(e) = result {
                 assert_eq!(e.code, codes::FORBIDDEN);
             }
         }
+    }
+
+    #[test]
+    fn a_paired_desktop_may_choose_them_only_with_a_fresh_password_proof() {
+        let now = jiff::Timestamp::now();
+        let desktop = Ctx { caller: Caller::Desktop("laptop".into()), ..Ctx::local() };
+        let e = require_local(&desktop, now).expect_err("no proof");
+        assert_eq!(e.code, codes::PROOF_NEEDED);
+        let proved = Ctx { proved_at: Some(now), ..desktop.clone() };
+        assert!(require_local(&proved, now).is_ok());
+        let stale =
+            Ctx { proved_at: Some(now - std::time::Duration::from_secs(60 * 60)), ..desktop };
+        assert_eq!(require_local(&stale, now).unwrap_err().code, codes::PROOF_NEEDED);
     }
 
     /// A service around a vault in a temporary directory, with one link saved

@@ -14,7 +14,7 @@
 //! [`TaskSource`]: jatayu_core::TaskSource
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 use jatayu_core::account::Account;
 use jatayu_core::id::{AccountId, MailMessageId, ThreadId};
@@ -161,24 +161,6 @@ struct Due {
     title: String,
     date: Date,
     time: Option<Time>,
-}
-
-/// Threads rested after a model failure: thread, the count it was at, and
-/// until when. Session state, as `followup`'s skip notes are -- a restart
-/// starts it afresh -- but kept here, since those belong to the follow-ups and
-/// a thread rested for one question should not be rested from the other.
-/// Thread ids are unique, so one map is shared by every service in a process.
-static RESTED: LazyLock<Mutex<HashMap<ThreadId, (u32, Timestamp)>>> = LazyLock::new(Mutex::default);
-
-fn rested(thread: &Thread, now: Timestamp) -> bool {
-    let mut rested = RESTED.lock().unwrap_or_else(|e| e.into_inner());
-    rested.retain(|_, (_, until)| now < *until);
-    rested.get(&thread.id).is_some_and(|(count, _)| *count == thread.message_count)
-}
-
-fn rest(thread: &Thread, now: Timestamp) {
-    let mut rested = RESTED.lock().unwrap_or_else(|e| e.into_inner());
-    rested.insert(thread.id, (thread.message_count, now + FAILED_REST));
 }
 
 fn days(n: u32) -> SignedDuration {
@@ -378,7 +360,7 @@ async fn deadline_account(
         if asked >= PER_ACCOUNT {
             break;
         }
-        if rested(&thread, now) {
+        if service.state.deadlines_rested.is_rested(&thread, now) {
             continue;
         }
         let read = {
@@ -452,7 +434,7 @@ async fn deadline_account(
                 mark_asked(vault, &thread, mark).await;
             }
             Err(e) => {
-                rest(&thread, now);
+                service.state.deadlines_rested.rest(&thread, now);
                 if model_failed(&e) {
                     return Err(e);
                 }
@@ -680,6 +662,31 @@ async fn make_task(
         .key(format!("mail-deadline:{}", task.id))
         .body(format!("Due {} \u{b7} from an email", due.date.strftime("%a %-d %b")));
     service.events().notify(notice);
+}
+
+/// Threads rested after a model failure: thread, the count it was at, and
+/// until when. Session state, as `followup`'s skip notes are -- a restart
+/// starts it afresh -- but kept here, since those belong to the follow-ups and
+/// a thread rested for one question should not be rested from the other.
+/// One per person's `Service` (see [`crate::userstate::UserState`]): thread
+/// ids are unique, so sharing a map would have been harmless, but a map that
+/// outlives the person's session is not wanted.
+#[derive(Default)]
+pub struct Rested {
+    map: std::sync::Mutex<HashMap<ThreadId, (u32, Timestamp)>>,
+}
+
+impl Rested {
+    fn is_rested(&self, thread: &Thread, now: Timestamp) -> bool {
+        let mut rested = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        rested.retain(|_, (_, until)| now < *until);
+        rested.get(&thread.id).is_some_and(|(count, _)| *count == thread.message_count)
+    }
+
+    fn rest(&self, thread: &Thread, now: Timestamp) {
+        let mut rested = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        rested.insert(thread.id, (thread.message_count, now + FAILED_REST));
+    }
 }
 
 #[cfg(test)]

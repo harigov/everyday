@@ -456,11 +456,17 @@ fn reach_of(inside: bool) -> Reach {
 /// including the odd ranges (multicast, `0.0.0.0/8`, benchmarking space) that
 /// are not "the person's network" but are not the internet either.
 fn get(address: Url, reach: Reach) -> Result<reqwest::RequestBuilder, FetchError> {
-    if reach == Reach::Typed {
+    // A server holding several people has no network of "the person's own":
+    // what is inside it is everybody's, so nothing here goes inward.
+    let inward_ok = !jatayu_core::host::is_multi_user();
+    if reach == Reach::Typed && inward_ok {
         let client = http::client().map_err(|e| fail(e.message))?;
         return Ok(client.get(address));
     }
     if address.host_str().is_some_and(jatayu_core::chat::is_private_network_host) {
+        if !inward_ok {
+            return Err(fail("this server is shared, so it cannot fetch from its own network."));
+        }
         if reach == Reach::Outside {
             return Err(fail(
                 "a page on the internet cannot point at an address on your own network.",

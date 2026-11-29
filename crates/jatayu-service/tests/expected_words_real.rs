@@ -74,7 +74,7 @@ fn told() -> Expected {
 async fn kokoro(name: &str) -> Arc<dyn Synthesiser> {
     let speaker = KOKORO_SPEAKERS.iter().position(|s| *s == name).unwrap() as u32;
     let config = VoiceConfig::new(SynthesiserConfig::Local { voice: LocalVoice::Kokoro, speaker });
-    build_synthesiser(VoiceAccess { config, key: None, pronunciations: Vec::new() })
+    build_synthesiser(VoiceAccess { config, key: None, pronunciations: Vec::new(), meter: None })
         .await
         .expect("Kokoro loads")
 }

@@ -33,12 +33,17 @@
 //! is guessable at a few thousand attempts a second and is not at five a
 //! minute.
 
+mod multi;
+pub use multi::Authenticated;
+
 use axum::http::{HeaderMap, header};
+use jatayu_core::id::UserId;
 use jatayu_service::ctx::{Caller, Ctx, Scope};
 use jatayu_service::error::{CommandError, CommandResult};
 use rand::TryRngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,6 +54,15 @@ const CODE_TTL: Duration = Duration::from_secs(300);
 
 /// Failed pairing attempts before pairing shuts for a while.
 const PAIR_ATTEMPTS: u32 = 5;
+
+/// How many unlock-attempt counters the registry keeps before it starts to
+/// forget. Names and addresses are the guesser's to vary, so without a cap
+/// every made-up name or fresh address would be a permanent entry.
+const MAX_UNLOCK_ENTRIES: usize = 4096;
+
+/// How long a counter that is not locked is remembered once the map is
+/// full: a failure this old no longer counts toward a lockout.
+const UNLOCK_FORGET: Duration = Duration::from_secs(60 * 60);
 const PAIR_LOCKOUT: Duration = Duration::from_secs(600);
 
 /// How often a device's last-used time is written down.
@@ -75,7 +89,7 @@ const CODE_ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH: usize = 8;
 
 /// A paired client, as recorded on disk.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String,
@@ -114,6 +128,53 @@ pub struct Device {
     /// account's MCP access, the filtered catalogue) are not on `/v1/call`.
     #[serde(default = "default_mcp_unmarked")]
     pub mcp: bool,
+    /// Whether the owner paired this device *as a desk*: a copy of the
+    /// desktop app the person sits at, whose presence the assistant may
+    /// trust ([`Caller::Desktop`]) and whose desk it may use.
+    ///
+    /// Decided here, on the server, when the pairing code was minted
+    /// ([`Registry::new_pairing_code_as`]); nothing a client sends can set
+    /// it. `#[serde(default)]` is `false`, the safe direction, so every row
+    /// written before this field existed stays an ordinary device.
+    #[serde(default)]
+    pub desktop: bool,
+    /// Whose device this is, on a server holding several people's vaults;
+    /// `None` on a personal one. Fail closed: a row without a person is
+    /// refused by a multi-user server, so a token from before it held
+    /// several people cannot reach whoever `None` would have been mapped to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<jatayu_core::id::UserId>,
+    /// An administrator's token, for the admin routes only -- never a key to
+    /// anybody's vault. `false` unless issued as one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub admin: bool,
+    /// The vault's data key wrapped under this device's own key, when the
+    /// person let this device unlock their vault after a restart. Useless
+    /// without the device's half; goes when the row goes. Never logged,
+    /// never in [`DeviceInfo`]. See `jatayu_core::vault::device_key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock: Option<jatayu_core::DeviceWrap>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Written by hand so a stray `{:?}` can never print what must not be
+/// printed: the token's hash, and above all the device's unlock wrap.
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Device")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("scopes", &self.scopes)
+            .field("mcp", &self.mcp)
+            .field("desktop", &self.desktop)
+            .field("user", &self.user)
+            .field("admin", &self.admin)
+            .field("unlock", &self.unlock.as_ref().map(|_| "<wrapped key>"))
+            .finish_non_exhaustive()
+    }
 }
 
 /// See [`Device::mcp`]'s doc for why an unmarked row defaults to `true`
@@ -123,6 +184,19 @@ fn default_mcp_unmarked() -> bool {
 }
 
 impl Device {
+    /// The settings-screen view of this row: never the hash, never the wrap.
+    fn info(&self, now: jiff::Timestamp) -> DeviceInfo {
+        DeviceInfo {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            scopes: self.scopes.clone(),
+            created: self.created,
+            last_seen: self.last_seen,
+            expired: self.expired(now),
+            desktop: self.desktop,
+        }
+    }
+
     /// Whether this device has been quiet long enough to need pairing again.
     pub fn expired(&self, now: jiff::Timestamp) -> bool {
         let age = now.as_second() - self.last_seen.as_second();
@@ -140,6 +214,8 @@ pub struct DeviceInfo {
     pub created: jiff::Timestamp,
     pub last_seen: jiff::Timestamp,
     pub expired: bool,
+    /// Paired as a desk: see [`Device::desktop`].
+    pub desktop: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -151,12 +227,18 @@ struct DeviceFile {
 struct PairingCode {
     code: String,
     issued: Instant,
+    /// What the device that spends this code becomes: a desk of the person's
+    /// own ([`Device::desktop`]) or an ordinary device. Decided by whoever
+    /// minted the code, on the machine showing it.
+    desktop: bool,
 }
 
 #[derive(Default)]
 struct Attempts {
     failures: u32,
     locked_until: Option<Instant>,
+    /// When a guess last failed, so an idle entry can be forgotten.
+    touched: Option<Instant>,
 }
 
 impl Attempts {
@@ -164,7 +246,13 @@ impl Attempts {
         self.locked_until.is_some_and(|at| Instant::now() < at)
     }
 
+    /// Neither counting nor locked: the same as having no entry at all.
+    fn idle(&self) -> bool {
+        self.failures == 0 && !self.locked()
+    }
+
     fn failed(&mut self, limit: u32, lockout: Duration) {
+        self.touched = Some(Instant::now());
         self.failures += 1;
         if self.failures >= limit {
             self.failures = 0;
@@ -205,11 +293,22 @@ pub struct Registry {
     devices: Mutex<Vec<Device>>,
     pairing: Mutex<Option<PairingCode>>,
     pair_attempts: Mutex<Attempts>,
+    /// On a multi-user server, one outstanding pairing code per person
+    /// (minting another replaces it), beside the personal one above. Empty
+    /// on a personal server. See [`Registry::new_pairing_code_for`].
+    user_pairing: Mutex<HashMap<UserId, PairingCode>>,
+    /// Pairing failures counted per source address, for a server that can
+    /// tell its callers apart. A single global bucket would let one stranger
+    /// lock every person out of pairing; a call that names no source still
+    /// uses `pair_attempts`, as a personal server always has.
+    pair_attempts_by_source: Mutex<HashMap<IpAddr, Attempts>>,
     /// Per device, so one client hammering unlock does not lock out another.
     unlock_attempts: Mutex<HashMap<String, Attempts>>,
-    /// Held for the duration of an unlock, so two never run at once. See the
-    /// module docs: each one is 64 MiB of deliberate work.
-    unlock_gate: tokio::sync::Mutex<()>,
+    /// Permits for unlocks running at once. One by default -- so two never
+    /// run together, see the module docs: each one is 64 MiB of deliberate
+    /// work -- and more on a server with the memory for it
+    /// ([`Registry::with_unlock_permits`]).
+    unlock_gate: tokio::sync::Semaphore,
     /// Who is already queued at, or inside, [`Registry::unlock_gate`]. One
     /// attempt each: a burst of guesses fired together would otherwise all
     /// pass the lockout check before the first of them had failed, and then
@@ -221,6 +320,11 @@ pub struct Registry {
     /// in the same moment schedules one write rather than one each -- see
     /// [`Registry::persist_last_seen_in_background`].
     last_seen_write_pending: AtomicBool,
+    /// When each device last proved the vault password, by device id. In
+    /// memory only: a restart forgets them, which asks for the password once
+    /// more and never less. Dropped when the device is revoked. See
+    /// [`Registry::record_proof`].
+    proofs: Mutex<HashMap<String, jiff::Timestamp>>,
 }
 
 /// May a token actually be granted this scope?
@@ -287,10 +391,13 @@ impl Registry {
             devices: Mutex::new(devices),
             pairing: Mutex::new(None),
             pair_attempts: Mutex::new(Attempts::default()),
+            user_pairing: Mutex::new(HashMap::new()),
+            pair_attempts_by_source: Mutex::new(HashMap::new()),
             unlock_attempts: Mutex::new(HashMap::new()),
-            unlock_gate: tokio::sync::Mutex::new(()),
+            unlock_gate: tokio::sync::Semaphore::new(1),
             unlock_waiting: Mutex::new(std::collections::HashSet::new()),
             last_seen_write_pending: AtomicBool::new(false),
+            proofs: Mutex::new(HashMap::new()),
         })
     }
 
@@ -333,16 +440,14 @@ impl Registry {
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
         let now = jiff::Timestamp::now();
+        // The personal installation's own devices: a row naming a person or
+        // an administrator belongs to a multi-user server and is listed by
+        // [`Registry::devices_for`] (and never by this, so one person's
+        // list cannot show another's).
         lock(&self.devices)
             .iter()
-            .map(|d| DeviceInfo {
-                id: d.id.clone(),
-                name: d.name.clone(),
-                scopes: d.scopes.clone(),
-                created: d.created,
-                last_seen: d.last_seen,
-                expired: d.expired(now),
-            })
+            .filter(|d| d.user.is_none() && !d.admin)
+            .map(|d| d.info(now))
             .collect()
     }
 
@@ -352,9 +457,22 @@ impl Registry {
     /// pair and only one of them was expected, and the cost of the restriction
     /// is pressing the button again.
     pub fn new_pairing_code(&self) -> String {
+        self.new_pairing_code_as(false)
+    }
+
+    /// [`Registry::new_pairing_code`], saying what the device that spends it
+    /// becomes: with `desktop`, a copy of the desktop app paired as one of
+    /// the person's own desks ([`Device::desktop`]); without, an ordinary
+    /// device, which is a phone or a browser as far as trust goes.
+    ///
+    /// The kind belongs to the code, not to the request that spends it, so a
+    /// phone that was handed an ordinary code cannot ask to be a desk. The
+    /// button that mints a desk's code is on the screen of the machine
+    /// holding the vault.
+    pub fn new_pairing_code_as(&self, desktop: bool) -> String {
         let code = random_code();
         *self.pairing.lock().unwrap() =
-            Some(PairingCode { code: code.clone(), issued: Instant::now() });
+            Some(PairingCode { code: code.clone(), issued: Instant::now(), desktop });
         self.pair_attempts.lock().unwrap().succeeded();
         code
     }
@@ -377,32 +495,46 @@ impl Registry {
         name: &str,
         scopes: Vec<Scope>,
     ) -> CommandResult<(String, String)> {
-        {
-            let attempts = lock(&self.pair_attempts);
-            if attempts.locked() {
-                return Err(CommandError::new(
-                    "too_many_attempts",
-                    "too many pairing attempts; try again in a few minutes",
-                ));
-            }
+        let (token, id, _) = self.pair_user(code, name, scopes, None)?;
+        Ok((token, id))
+    }
+
+    /// [`Registry::pair`], saying whose code it was and counting failures per
+    /// `source` address when one is given.
+    ///
+    /// The code may be the personal one or any person's
+    /// ([`Registry::new_pairing_code_for`]); the answer's third part is the
+    /// person it belonged to (`None` for the personal code), and the new
+    /// device is theirs. Every outstanding code is compared, none stopping at
+    /// the first match, so how long this takes does not say whose code, or
+    /// how many, were outstanding.
+    ///
+    /// With a `source` the throttle is that address's own; without one it is
+    /// the single global bucket a personal server has always had.
+    pub fn pair_user(
+        &self,
+        code: &str,
+        name: &str,
+        scopes: Vec<Scope>,
+        source: Option<IpAddr>,
+    ) -> CommandResult<(String, String, Option<UserId>)> {
+        let locked = match source {
+            Some(ip) => lock(&self.pair_attempts_by_source).get(&ip).is_some_and(Attempts::locked),
+            None => lock(&self.pair_attempts).locked(),
+        };
+        if locked {
+            return Err(CommandError::new(
+                "too_many_attempts",
+                "too many pairing attempts; try again in a few minutes",
+            ));
         }
 
-        let ok = {
-            let mut pairing = lock(&self.pairing);
-            match pairing.as_ref() {
-                Some(p) if p.issued.elapsed() < CODE_TTL && constant_time_eq(&p.code, code) => {
-                    // Single use, whatever happens next.
-                    *pairing = None;
-                    true
-                }
-                _ => false,
-            }
-        };
-        if !ok {
-            lock(&self.pair_attempts).failed(PAIR_ATTEMPTS, PAIR_LOCKOUT);
+        let spent = self.spend_code(code);
+        let Some((owner, desktop)) = spent else {
+            self.pair_outcome(source, false);
             return Err(CommandError::new("bad_code", "that pairing code is not valid"));
-        }
-        lock(&self.pair_attempts).succeeded();
+        };
+        self.pair_outcome(source, true);
 
         // A pairing request that asks for nothing is asking for a desktop
         // client, and gets what one has always been given. The default lives
@@ -416,8 +548,78 @@ impl Registry {
         // MCP client (see [`issue_mcp`]'s own doc for that path). Getting
         // this wrong here would be the unsafe direction: a device marked
         // `mcp: false` is trusted, on a call with no `caller` claimed, to be
-        // the vault's owner acting directly.
-        self.issue(name, scopes, false)
+        // the vault's owner acting directly. Whether it is a desk is the
+        // code's word (`desktop`), never the request's.
+        //
+        // The one exception is on a shared server, and it is deliberate: a
+        // sign-in by name and password (`Host::login`, `Host::enroll`) has no
+        // code and no machine showing one, so the person's own password
+        // typed on the device is the word -- the desktop app signs in with
+        // `desktop: true`, and a separate promotion step would have nobody
+        // else to confirm it. The password is the only factor there, and
+        // whoever holds it already holds the whole vault (it is the key), so
+        // a desk adds nothing they could not already do. Those two callers
+        // are the only ones that pass a request's flag to `issue_for`.
+        let (token, id) = self.issue_as(name, scopes, false, desktop, owner, false)?;
+        Ok((token, id, owner))
+    }
+
+    /// Find the code among those outstanding and spend it: who it was for
+    /// and whether it makes a desk. Every code is compared, in constant
+    /// time, whether or not an earlier one matched.
+    fn spend_code(&self, code: &str) -> Option<(Option<UserId>, bool)> {
+        let mut personal = lock(&self.pairing);
+        let mut people = lock(&self.user_pairing);
+        // Expired codes are of no use to anybody; forgetting them here keeps
+        // the map from growing with every code nobody spent.
+        people.retain(|_, p| p.issued.elapsed() < CODE_TTL);
+
+        let mut found: Option<(Option<UserId>, bool)> = None;
+        if let Some(p) = personal.as_ref() {
+            // `&`, not `&&`: both sides always run.
+            if (p.issued.elapsed() < CODE_TTL) & constant_time_eq(&p.code, code) {
+                found = Some((None, p.desktop));
+            }
+        }
+        for (user, p) in people.iter() {
+            let hit = (p.issued.elapsed() < CODE_TTL) & constant_time_eq(&p.code, code);
+            if hit && found.is_none() {
+                found = Some((Some(*user), p.desktop));
+            }
+        }
+        // Single use, whatever happens next.
+        match found {
+            Some((None, _)) => *personal = None,
+            Some((Some(user), _)) => {
+                people.remove(&user);
+            }
+            None => {}
+        }
+        found
+    }
+
+    /// Count a pairing attempt's outcome against its source, or the global
+    /// bucket when there is none.
+    fn pair_outcome(&self, source: Option<IpAddr>, ok: bool) {
+        let update = |attempts: &mut Attempts| {
+            if ok {
+                attempts.succeeded();
+            } else {
+                attempts.failed(PAIR_ATTEMPTS, PAIR_LOCKOUT);
+            }
+        };
+        match source {
+            None => update(&mut lock(&self.pair_attempts)),
+            Some(ip) => {
+                let mut by_source = lock(&self.pair_attempts_by_source);
+                // Bounded: addresses that are neither locked out nor
+                // mid-count carry no state worth keeping.
+                if by_source.len() > 4096 {
+                    by_source.retain(|_, a| a.locked() || a.failures > 0);
+                }
+                update(by_source.entry(ip).or_default());
+            }
+        }
     }
 
     /// Mint a token for a client that has no code to present.
@@ -451,7 +653,32 @@ impl Registry {
         scopes: Vec<Scope>,
         mcp: bool,
     ) -> CommandResult<(String, String)> {
-        let scopes: Vec<Scope> = scopes.into_iter().filter(|s| grantable(*s)).collect();
+        // Never a desk: only a spent pairing code makes one, and an MCP
+        // token is by construction nobody sitting at a computer.
+        self.issue_as(name, scopes, mcp, false, None, false)
+    }
+
+    /// [`Registry::issue`] with the desk flag. Private: the only way to a
+    /// desk is [`Registry::pair`] with a code minted by
+    /// [`Registry::new_pairing_code_as`], and never together with `mcp`.
+    fn issue_as(
+        &self,
+        name: &str,
+        scopes: Vec<Scope>,
+        mcp: bool,
+        desktop: bool,
+        user: Option<UserId>,
+        admin: bool,
+    ) -> CommandResult<(String, String)> {
+        let desktop = desktop && !mcp && !admin;
+        // An administrator's token is the one thing allowed `Admin`, and it
+        // is given nothing else: it reaches the admin routes and no vault.
+        // Everyone else has the scopes that are never granted stripped.
+        let scopes: Vec<Scope> = if admin {
+            vec![Scope::Admin]
+        } else {
+            scopes.into_iter().filter(|s| grantable(*s)).collect()
+        };
 
         // Refused rather than defaulted, and this is the whole reason the
         // default lives in `pair` instead. Widening an empty list to `All`
@@ -478,6 +705,10 @@ impl Registry {
             created: now,
             last_seen: now,
             mcp,
+            desktop,
+            user,
+            admin,
+            unlock: None,
         };
         let id = device.id.clone();
         let mut devices = lock(&self.devices);
@@ -502,9 +733,25 @@ impl Registry {
     /// caller's own future; see [`Registry::persist_last_seen_in_background`]
     /// for how that stays as correct as writing inline was.
     pub fn authenticate(self: &Arc<Self>, token: &str) -> CommandResult<Ctx> {
+        let authed = self.authenticate_row(token)?;
+        // An administrator's token reaches the admin routes through
+        // [`Registry::authenticate_user`] and nothing else: handed to a
+        // caller that wants a vault's context, it is a stranger.
+        if authed.admin {
+            return Err(CommandError::new(
+                jatayu_service::error::codes::FORBIDDEN,
+                "an administrator's token does not open a vault",
+            ));
+        }
+        Ok(authed.ctx)
+    }
+
+    /// The one place a token is looked up: the row's context, whose it is,
+    /// and whether it is an administrator's.
+    fn authenticate_row(self: &Arc<Self>, token: &str) -> CommandResult<Authenticated> {
         let hashed = hash(token);
         let now = jiff::Timestamp::now();
-        let (ctx, worth_writing) = {
+        let (ctx, user, admin, worth_writing) = {
             let mut devices = lock(&self.devices);
             let Some(device) =
                 devices.iter_mut().find(|d| constant_time_eq(&d.token_hash, &hashed))
@@ -532,13 +779,26 @@ impl Registry {
             } else {
                 device.id.clone()
             };
-            let ctx = Ctx {
-                caller: Caller::Device(id),
-                scopes: device.scopes.clone(),
-                proved_at: None,
-                request_id: None,
+            // A desk of the person's own, never an MCP token whatever the
+            // row says: the prefix above is what marks one, and it wins.
+            let caller = if device.desktop && !device.mcp {
+                Caller::Desktop(id)
+            } else {
+                Caller::Device(id)
             };
-            (ctx, worth_writing)
+            let ctx = Ctx {
+                caller,
+                scopes: device.scopes.clone(),
+                proved_at: if device.mcp {
+                    None
+                } else {
+                    lock(&self.proofs).get(&device.id).copied()
+                },
+                request_id: None,
+                window: None,
+                user: device.user,
+            };
+            (ctx, device.user, device.admin, worth_writing)
             // `devices` drops here, at the end of the block -- released
             // before `persist_last_seen_in_background` below, which is the
             // whole point.
@@ -549,7 +809,7 @@ impl Registry {
         if worth_writing {
             self.persist_last_seen_in_background();
         }
-        Ok(ctx)
+        Ok(Authenticated { user, admin, ctx })
     }
 
     /// Write the device list down off the caller's own future, for the one
@@ -620,6 +880,25 @@ impl Registry {
         self.write_locked(devices, false)
     }
 
+    /// Note that `caller` just proved the vault password: a successful
+    /// `verify_password` or `unlock`. Later calls by the same device carry it
+    /// in [`Ctx::proved_at`], which is what [`Ctx::require_trusted`] asks of
+    /// a paired desktop before it may change who is trusted.
+    ///
+    /// Only for a paired device that is not an MCP token; any other caller
+    /// (the window, the socket, a browser session) is not kept here.
+    pub fn record_proof(&self, caller: &Caller) {
+        self.record_proof_at(caller, jiff::Timestamp::now());
+    }
+
+    fn record_proof_at(&self, caller: &Caller, at: jiff::Timestamp) {
+        let (Caller::Device(id) | Caller::Desktop(id)) = caller else { return };
+        if jatayu_core::agent::tools::is_mcp_device_id(id) || !self.holds(id) {
+            return;
+        }
+        lock(&self.proofs).insert(id.clone(), at);
+    }
+
     /// Is this device still on the list? For a connection that outlives the
     /// request that proved it -- a voice session -- to notice a revocation.
     pub fn holds(&self, id: &str) -> bool {
@@ -631,6 +910,7 @@ impl Registry {
         let before = devices.len();
         devices.retain(|d| d.id != id);
         let removed = devices.len() != before;
+        lock(&self.proofs).remove(id);
         if removed {
             // Inside the guard, so nothing can write an older snapshot over
             // this one and put the device back. See `save_locked`.
@@ -649,22 +929,76 @@ impl Registry {
     /// once the gate is held, because the attempts ahead in the queue may
     /// have been this guesser's own wrong ones.
     pub async fn unlock_gate(&self, caller: &Caller) -> CommandResult<UnlockGuard<'_>> {
+        self.gate(guesser(caller.origin().unwrap_or("anonymous"))).await
+    }
+
+    /// [`Registry::unlock_gate`] for one person's vault on a multi-user
+    /// server: attempts are counted against "that person, from that place",
+    /// so a guesser hammering one person's vault neither locks another
+    /// person's sign-in nor gets a fresh allowance by trying a second name.
+    pub async fn unlock_gate_for(
+        &self,
+        user: &UserId,
+        caller: &Caller,
+    ) -> CommandResult<UnlockGuard<'_>> {
         let who = guesser(caller.origin().unwrap_or("anonymous"));
+        self.gate(format!("{user}:{who}")).await
+    }
+
+    /// How many unlocks may run at once; the default, one, is what a
+    /// personal server has always had. A server with the memory for several
+    /// 64 MiB hashes at once may allow more, so people signing in together
+    /// do not queue behind each other. At least one.
+    pub fn with_unlock_permits(mut self, permits: usize) -> Self {
+        self.unlock_gate = tokio::sync::Semaphore::new(permits.max(1));
+        self
+    }
+
+    async fn gate(&self, who: String) -> CommandResult<UnlockGuard<'_>> {
         let too_many = || {
             CommandError::new("too_many_attempts", "too many attempts; try again in a few minutes")
         };
-        if lock(&self.unlock_attempts).entry(who.clone()).or_default().locked() {
+        if lock(&self.unlock_attempts).get(&who).is_some_and(Attempts::locked) {
             return Err(too_many());
         }
         if !lock(&self.unlock_waiting).insert(who.clone()) {
             return Err(too_many());
         }
         let waiting = Waiting { registry: self, who };
-        let guard = self.unlock_gate.lock().await;
+        let guard = self
+            .unlock_gate
+            .acquire()
+            .await
+            .map_err(|_| CommandError::new("internal", "the unlock gate is closed"))?;
         if lock(&self.unlock_attempts).get(&waiting.who).is_some_and(Attempts::locked) {
             return Err(too_many());
         }
         Ok(UnlockGuard { registry: self, waiting, _guard: guard })
+    }
+}
+
+/// Make room in the unlock-attempt counters before one more goes in. Below
+/// the cap nothing is touched, so a personal server counts exactly as it
+/// always has. Past it, entries that are neither counting nor locked go,
+/// then failures not renewed for an hour, and if the map is still full the
+/// longest idle ones, locked entries last -- an active lockout outlives the
+/// churn of made-up names.
+fn prune_attempts(attempts: &mut HashMap<String, Attempts>) {
+    if attempts.len() < MAX_UNLOCK_ENTRIES {
+        return;
+    }
+    attempts.retain(|_, a| {
+        !a.idle() && (a.locked() || a.touched.is_some_and(|at| at.elapsed() < UNLOCK_FORGET))
+    });
+    if attempts.len() < MAX_UNLOCK_ENTRIES {
+        return;
+    }
+    let mut order: Vec<(bool, Option<Instant>, String)> =
+        attempts.iter().map(|(k, a)| (a.locked(), a.touched, k.clone())).collect();
+    order.sort();
+    let excess = attempts.len() + 1 - MAX_UNLOCK_ENTRIES;
+    for (_, _, key) in order.into_iter().take(excess) {
+        attempts.remove(&key);
     }
 }
 
@@ -700,18 +1034,21 @@ impl Drop for Waiting<'_> {
 pub struct UnlockGuard<'a> {
     registry: &'a Registry,
     waiting: Waiting<'a>,
-    _guard: tokio::sync::MutexGuard<'a, ()>,
+    _guard: tokio::sync::SemaphorePermit<'a>,
 }
 
 impl UnlockGuard<'_> {
     pub fn record(&self, ok: bool) {
         let mut attempts = lock(&self.registry.unlock_attempts);
-        let entry = attempts.entry(self.waiting.who.clone()).or_default();
         if ok {
-            entry.succeeded();
-        } else {
-            entry.failed(PAIR_ATTEMPTS, PAIR_LOCKOUT);
+            // A success leaves nothing worth keeping.
+            attempts.remove(&self.waiting.who);
+            return;
         }
+        if !attempts.contains_key(&self.waiting.who) {
+            prune_attempts(&mut attempts);
+        }
+        attempts.entry(self.waiting.who.clone()).or_default().failed(PAIR_ATTEMPTS, PAIR_LOCKOUT);
     }
 }
 
@@ -1141,6 +1478,68 @@ mod tests {
             registry.unlock_gate(&caller).await.unwrap().record(false);
         }
         assert_eq!(registry.unlock_gate(&caller).await.err().unwrap().code, "too_many_attempts");
+    }
+
+    #[test]
+    fn a_phone_cannot_become_a_desk_and_a_desk_code_makes_one() {
+        let (registry, _dir) = registry();
+
+        // An ordinary code: an ordinary device, however it is spent.
+        let code = registry.new_pairing_code();
+        let (token, id) = registry.pair(&code, "Phone", vec![Scope::All]).unwrap();
+        assert_eq!(registry.authenticate(&token).unwrap().caller, Caller::Device(id));
+
+        // A code minted as a desk's: a desk, once, and the next is ordinary.
+        let code = registry.new_pairing_code_as(true);
+        let (token, id) = registry.pair(&code, "Laptop", vec![Scope::All]).unwrap();
+        assert_eq!(registry.authenticate(&token).unwrap().caller, Caller::Desktop(id.clone()));
+        assert!(registry.devices().iter().any(|d| d.id == id && d.desktop));
+        let code = registry.new_pairing_code();
+        let (token, id) = registry.pair(&code, "Another", vec![Scope::All]).unwrap();
+        assert_eq!(registry.authenticate(&token).unwrap().caller, Caller::Device(id));
+
+        // A token issued without a code is never one, MCP or not.
+        let (token, id) = registry.issue("Claude", vec![Scope::All], true).unwrap();
+        assert!(matches!(registry.authenticate(&token).unwrap().caller, Caller::Device(_)));
+        assert!(registry.devices().iter().any(|d| d.id == id && !d.desktop));
+    }
+
+    #[test]
+    fn the_desk_flag_defaults_to_false_on_an_old_device_file() {
+        let old = r#"{"devices":[{"id":"a","name":"Old","tokenHash":"h","scopes":["all"],
+            "created":"2026-01-01T00:00:00Z","lastSeen":"2026-01-01T00:00:00Z","mcp":false}]}"#;
+        let file: DeviceFile = serde_json::from_str(old).unwrap();
+        assert!(!file.devices[0].desktop);
+        assert!(!file.devices[0].mcp);
+    }
+
+    #[test]
+    fn a_password_proof_is_remembered_for_the_window_and_then_not() {
+        use jatayu_service::ctx::PROOF_WINDOW;
+        let (registry, _dir) = registry();
+        let code = registry.new_pairing_code_as(true);
+        let (token, id) = registry.pair(&code, "Laptop", vec![Scope::All]).unwrap();
+
+        let before = registry.authenticate(&token).unwrap();
+        assert_eq!(before.proved_at, None);
+        assert!(before.require_trusted(jiff::Timestamp::now()).is_err());
+
+        registry.record_proof(&before.caller);
+        let after = registry.authenticate(&token).unwrap();
+        let now = jiff::Timestamp::now();
+        assert!(after.fresh_proof(PROOF_WINDOW, now));
+        assert!(after.require_trusted(now).is_ok());
+
+        // Eleven minutes later it is stale.
+        let later = now + std::time::Duration::from_secs(11 * 60);
+        assert!(!after.fresh_proof(PROOF_WINDOW, later));
+        assert_eq!(after.require_trusted(later).unwrap_err().code, "proof_needed");
+
+        // Revoking forgets it, and a proof for nobody is not kept.
+        assert!(registry.revoke(&id).unwrap());
+        assert!(registry.proofs.lock().unwrap().is_empty());
+        registry.record_proof(&Caller::Desktop(id));
+        assert!(registry.proofs.lock().unwrap().is_empty());
     }
 
     #[test]

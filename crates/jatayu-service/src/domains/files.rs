@@ -73,6 +73,10 @@ pub struct FilesStatus {
     /// may pick files by path (`import_files`) and open them in another
     /// program. A paired device or a browser uploads instead.
     pub local: bool,
+    /// Whether this server seals every file and never keeps one plain in a
+    /// folder (a server holding several people's vaults): the "keep in
+    /// folder" choice does not exist there, and the interface hides it.
+    pub seals_everything: bool,
 }
 
 /// One file with everything said about it. Mirrors the TS `FileDetail`.
@@ -104,6 +108,27 @@ pub struct SetUpFolder {
 #[serde(rename_all = "camelCase")]
 pub struct ListFiles {
     pub query: FileQuery,
+}
+
+/// A page of the mirror's index: where to start (the last id of the page
+/// before) and how many rows at most.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListFileIndex {
+    #[serde(default)]
+    pub after: Option<FileId>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// Replace what a file holds with a finished upload, if the file is still
+/// what the caller last saw (`base_hash`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceFileContent {
+    pub id: FileId,
+    pub upload: String,
+    pub base_hash: String,
 }
 
 #[derive(Deserialize)]
@@ -272,6 +297,11 @@ const MAX_CHUNK: usize = 64 * 1024 * 1024;
 const FOLDER_IS_LOCAL: &str = "the files folder can be chosen only from this computer's own \
     window: a folder named from anywhere else could be any folder this computer can read";
 
+/// Why nobody chooses a folder on a server that keeps each person's files in
+/// their own place: a path named there is a path on the server's disk.
+const FOLDER_IS_THE_SERVERS: &str = "on this server your files are kept in your own space; \
+    you cannot choose a folder for them";
+
 /// The folder Settings offers when nothing has been chosen.
 fn suggested_folder() -> String {
     disk::default_folder().map(|p| p.display().to_string()).unwrap_or_default()
@@ -292,6 +322,7 @@ fn status_of(vault: &Vault, local: bool) -> jatayu_core::Result<FilesStatus> {
             last_report: None,
             legacy: LegacySummary::default(),
             local,
+            seals_everything: jatayu_core::host::is_multi_user(),
         });
     }
     let last = files::task::last_scan(vault);
@@ -305,6 +336,7 @@ fn status_of(vault: &Vault, local: bool) -> jatayu_core::Result<FilesStatus> {
         last_report: last.map(|(_, report)| report),
         legacy: legacy_summary(vault)?,
         local,
+        seals_everything: jatayu_core::host::is_multi_user(),
     })
 }
 
@@ -350,8 +382,13 @@ async fn save_files_settings(
     args: SaveFilesSettings,
 ) -> CommandResult<FilesStatus> {
     let local = ctx.is_local();
+    let kept_by_server = svc.layout().is_some();
     let vault = svc.require()?;
     let status = blocking(move || {
+        // Core refuses too; this is the sentence a person reads.
+        if kept_by_server && vault.files_settings()?.folder != args.settings.folder {
+            return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_THE_SERVERS));
+        }
         if !local && vault.files_settings()?.folder != args.settings.folder {
             return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_LOCAL));
         }
@@ -361,10 +398,10 @@ async fn save_files_settings(
     .await?;
     // A new folder is a folder to watch and to look through; a different
     // trash period is nothing to wait five minutes for.
-    files::task::wake();
+    files::task::wake(&svc);
     // And what is indexed -- on or off, which folders -- is in these settings:
     // the documents' index has a pass to make now, not in five minutes.
-    crate::documents::task::wake();
+    crate::documents::task::wake(&svc);
     Ok(status)
 }
 
@@ -374,8 +411,12 @@ async fn set_up_files_folder(
     args: SetUpFolder,
 ) -> CommandResult<FilesStatus> {
     let local = ctx.is_local();
+    let kept_by_server = svc.layout().is_some();
     let vault = svc.require()?;
     let status = blocking(move || {
+        if kept_by_server && args.path.is_some() {
+            return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_THE_SERVERS));
+        }
         // From anywhere else, only the first setup, at the default place.
         if !local && (args.path.is_some() || vault.files_settings()?.folder.is_some()) {
             return Err(CommandError::new(codes::FORBIDDEN, FOLDER_IS_LOCAL));
@@ -384,7 +425,7 @@ async fn set_up_files_folder(
         Ok(status_of(&vault, local)?)
     })
     .await?;
-    files::task::wake();
+    files::task::wake(&svc);
     Ok(status)
 }
 
@@ -440,6 +481,41 @@ async fn list_files(svc: Arc<Service>, ctx: Ctx, args: ListFiles) -> CommandResu
         query.filter.exclude_origins.push(FileOrigin::Health);
     }
     svc.on_vault(move |vault| vault.files(&query)).await
+}
+
+/// One page of what a mirror syncs: id, mirror path, size, hash, kind. Health's
+/// files are left out by the vault itself, for any caller whatever it holds,
+/// so this does not consult [`sees_health`]. `includeSealed` in the page says
+/// whether sealed files are among the rows (only on a server holding several
+/// people's vaults).
+async fn list_file_index(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: ListFileIndex,
+) -> CommandResult<jatayu_core::files::MirrorPage> {
+    svc.on_vault(move |vault| vault.mirror_index(args.after, args.limit.unwrap_or(5000))).await
+}
+
+/// Replace a file's bytes with a finished upload, compare-and-swap on the hash.
+/// A file changed since `base_hash` answers `conflict` and the upload stays
+/// staged for the caller to cancel. The id, caption, tags and albums survive.
+async fn replace_file_content(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: ReplaceFileContent,
+) -> CommandResult<FileEntry> {
+    let vault = svc.require()?;
+    let id = args.id;
+    let entry = {
+        let vault = vault.clone();
+        blocking(move || {
+            refuse_healths(&ctx, &vault, &[id])?;
+            Ok(vault.replace_file(id, &args.upload, &args.base_hash)?)
+        })
+        .await?
+    };
+    files::probe_later(&svc, &vault, vec![entry.id]);
+    Ok(entry)
 }
 
 async fn list_folder(
@@ -551,9 +627,18 @@ fn import_options(
 
 async fn begin_upload(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: BeginUpload,
 ) -> CommandResult<UploadTicket> {
+    // A file marked as Health's is hidden from a connection without Health's
+    // scope (see `sees_health`): it may not make one either, or it could
+    // file anything under a name nobody who could read it would look for.
+    if args.origin == Some(FileOrigin::Health) && !sees_health(&ctx) {
+        return Err(CommandError::new(
+            codes::FORBIDDEN,
+            "files that belong to Health are added only by a connection allowed Health's data",
+        ));
+    }
     let options = import_options(args.dir, args.origin, args.encrypted);
     svc.on_vault(move |vault| vault.begin_upload(&args.name, args.size, &options)).await
 }
@@ -581,6 +666,16 @@ pub async fn upload_chunk(
         ));
     }
     svc.on_vault(move |vault| vault.upload_chunk(&upload, offset, &bytes)).await
+}
+
+/// Where an upload stands -- how much has arrived -- so a client whose
+/// connection dropped sends only the rest.
+async fn upload_status(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: UploadRef,
+) -> CommandResult<jatayu_core::UploadState> {
+    svc.on_vault(move |vault| vault.upload_state(&args.upload)).await
 }
 
 async fn finish_upload(svc: Arc<Service>, _ctx: Ctx, args: UploadRef) -> CommandResult<FileEntry> {
@@ -873,7 +968,10 @@ async fn restore_file_from_backup(
         })
         .await?
     };
-    let restored = backup::restore::restore_file(&vault, &path).await.map_err(backup_failure)?;
+    let server = svc.state.backup.server();
+    let restored = backup::restore::restore_file_via(&vault, &path, server.as_ref())
+        .await
+        .map_err(backup_failure)?;
     if restored.is_none() {
         return Err(CommandError::new(
             codes::NOT_FOUND,
@@ -938,6 +1036,20 @@ pub static COMMANDS: &[crate::command::Command] = &[
         run: list_files,
     },
     command! {
+        name: "list_file_index", scope: Files, effect: Read,
+        args: ListFileIndex, returns: "MirrorPage",
+        signature: &[("after", "string", false), ("limit", "number", false)],
+        run: list_file_index,
+    },
+    command! {
+        name: "replace_file_content", scope: Files, effect: Write,
+        change: File / Updated,
+        id: |a: &ReplaceFileContent| Some(a.id.to_string()),
+        args: ReplaceFileContent, returns: "FileEntry",
+        signature: &[("id", "string", true), ("upload", "string", true), ("baseHash", "string", true)],
+        run: replace_file_content,
+    },
+    command! {
         name: "list_folder", scope: Files, effect: Read,
         args: ListFolder, returns: "FolderListing",
         signature: &[("dir", "string", false)],
@@ -977,6 +1089,12 @@ pub static COMMANDS: &[crate::command::Command] = &[
             ("encrypted", "boolean", false),
         ],
         run: begin_upload,
+    },
+    command! {
+        name: "upload_status", scope: Files, effect: Read,
+        args: UploadRef, returns: "UploadState",
+        signature: &[("upload", "string", true)],
+        run: upload_status,
     },
     command! {
         name: "finish_upload", scope: Files, effect: Write,
@@ -1187,16 +1305,28 @@ mod tests {
     use crate::ctx::Caller;
 
     fn caller(caller: Caller) -> Ctx {
-        Ctx { caller, scopes: vec![Scope::Files], proved_at: None, request_id: None }
+        Ctx {
+            caller,
+            scopes: vec![Scope::Files],
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: None,
+        }
     }
 
     #[test]
     fn only_the_shell_on_this_machine_is_local() {
         assert!(Ctx::local().is_local());
         assert!(Ctx::window("app-files").is_local());
-        for other in
-            [Caller::Socket, Caller::Device("phone".into()), Caller::Assistant("run-1".into())]
-        {
+        // A paired desktop is a person at a desk, but not on this machine: the
+        // folder and the paths are the server's own.
+        for other in [
+            Caller::Socket,
+            Caller::Device("phone".into()),
+            Caller::Desktop("laptop".into()),
+            Caller::Assistant("run-1".into()),
+        ] {
             assert!(!caller(other.clone()).is_local(), "{other:?}");
         }
     }

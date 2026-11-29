@@ -11,10 +11,10 @@
   // point of the arrangement, so it can do nothing at all without a route to
   // the machine that holds it.
   import { app } from '../lib/state.svelte'
-  import { mobileShell } from '../lib/api'
+  import { hasShell, mobileShell } from '../lib/api'
   import { friendlyDate } from '../lib/format'
   import { isoDate } from '../lib/time'
-  import { isPairingLink } from '../lib/legacy'
+  import { isPairingLink, parseEnrollLink } from '../lib/legacy'
   import Icon from './Icon.svelte'
 
   /** Drawn in Settings → Vault → Sharing rather than on the setup screen: a
@@ -25,12 +25,79 @@
   let link = $state('')
   let busy = $state(false)
 
-  const known = $derived(app.remotes)
+  /**
+   * Which way in. A personal computer is paired with a code carried in the
+   * link; a server holding several people's vaults signs a person in by
+   * name, or lets an invited person join. The app cannot tell which it is
+   * dialling until it has dialled, and a link to either looks the same, so the
+   * two other ways are offered as plain links under the field rather than
+   * guessed at.
+   */
+  let way = $state<'pair' | 'login' | 'join'>('pair')
+  let user = $state('')
+  let password = $state('')
+  let repeat = $state('')
+  let invite = $state('')
+  /** This computer is a desk of theirs: the assistant may use its screen and
+   *  keys while they sit at it. On for the desktop app, which is one; off for
+   *  a phone. */
+  let desk = $state(hasShell && !mobileShell)
+
   // A link copied under a former name (`karmayoga://pair?`, `everyday://pair?`)
   // is let through too: the shell reads every spelling and says what is wrong
   // with a link it cannot use, so this only keeps the button off for text that
   // is plainly not a link at all.
   const ready = $derived(isPairingLink(link))
+  const loginReady = $derived(ready && user.trim().length > 0 && password.length > 0)
+  const joinProblem = $derived.by(() => {
+    if (password.length > 0 && password.length < 8) return 'Use at least 8 characters.'
+    if (repeat && password !== repeat) return 'The two passwords are not the same.'
+    return null
+  })
+  const joinReady = $derived(
+    ready && invite.trim().length > 0 && password.length >= 8 && password === repeat,
+  )
+
+  /** An invitation link pasted in: it is for joining, and it carries the
+   *  code and the name, so the join form is ready without retyping. */
+  function linkChanged() {
+    const enroll = parseEnrollLink(link)
+    if (!enroll) return
+    way = 'join'
+    if (enroll.code) invite = enroll.code
+    if (enroll.user) user = enroll.user
+  }
+
+  function choose(next: 'pair' | 'login' | 'join') {
+    way = next
+    password = ''
+    repeat = ''
+  }
+
+  async function signIn() {
+    if (!loginReady || busy) return
+    busy = true
+    try {
+      await app.connectRemoteLogin(link.trim(), user.trim(), password, desk)
+    } finally {
+      password = ''
+      busy = false
+    }
+  }
+
+  async function join() {
+    if (!joinReady || busy) return
+    busy = true
+    try {
+      await app.enrollRemote(link.trim(), invite.trim(), password, desk)
+    } finally {
+      password = ''
+      repeat = ''
+      busy = false
+    }
+  }
+
+  const known = $derived(app.remotes)
 
   async function connect() {
     if (!ready || busy) return
@@ -103,6 +170,7 @@
     <input
       type="text"
       bind:value={link}
+      oninput={linkChanged}
       placeholder="jatayu://pair?host=…"
       spellcheck="false"
       autocomplete="off"
@@ -111,9 +179,119 @@
     />
   </label>
 
-  <button class="primary" onclick={connect} disabled={!ready || busy}>
-    {busy ? 'Connecting…' : 'Connect'}
-  </button>
+  {#if way === 'pair'}
+    <button class="primary" onclick={connect} disabled={!ready || busy}>
+      {busy ? 'Connecting…' : 'Connect'}
+    </button>
+    <p class="ways">
+      On a server shared by several people?
+      <button class="linkish" onclick={() => choose('login')}>Sign in with a name instead</button>
+      or
+      <button class="linkish" onclick={() => choose('join')}>join with an invitation</button>.
+    </p>
+  {:else if way === 'login'}
+    <form
+      class="way"
+      onsubmit={(e) => {
+        e.preventDefault()
+        void signIn()
+      }}
+    >
+      <h3>Sign in</h3>
+      <label class="linkfield">
+        <span>Your name on the server</span>
+        <input
+          type="text"
+          bind:value={user}
+          autocomplete="username"
+          spellcheck="false"
+          autocapitalize="none"
+          disabled={busy}
+        />
+      </label>
+      <label class="linkfield">
+        <span>Password</span>
+        <input
+          type="password"
+          bind:value={password}
+          autocomplete="current-password"
+          disabled={busy}
+        />
+      </label>
+      <label class="check-row">
+        <input type="checkbox" bind:checked={desk} />
+        <span>
+          <b>This computer is a desk of mine</b>
+          <small>The assistant may use its screen and keys while I am sitting at it.</small>
+        </span>
+      </label>
+      <button class="primary" type="submit" disabled={!loginReady || busy}>
+        {busy ? 'Signing in…' : 'Sign in'}
+      </button>
+      <p class="ways">
+        <button type="button" class="linkish" onclick={() => choose('pair')}
+          >Pair with a code</button
+        >
+        or
+        <button type="button" class="linkish" onclick={() => choose('join')}>
+          join with an invitation</button
+        >.
+      </p>
+    </form>
+  {:else}
+    <form
+      class="way"
+      onsubmit={(e) => {
+        e.preventDefault()
+        void join()
+      }}
+    >
+      <h3>Join with an invitation</h3>
+      <label class="linkfield">
+        <span>Invitation code</span>
+        <input
+          type="text"
+          bind:value={invite}
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="none"
+          disabled={busy}
+        />
+      </label>
+      <label class="linkfield">
+        <span>Choose a password</span>
+        <input type="password" bind:value={password} autocomplete="new-password" disabled={busy} />
+      </label>
+      <label class="linkfield">
+        <span>Repeat the password</span>
+        <input type="password" bind:value={repeat} autocomplete="new-password" disabled={busy} />
+      </label>
+      <p class="lead">
+        {#if joinProblem}{joinProblem}{:else}At least 8 characters.{/if}
+        This password locks your vault, and the server does not keep it. Forget it and the recovery code
+        you are shown next is the only other way in.
+      </p>
+      <label class="check-row">
+        <input type="checkbox" bind:checked={desk} />
+        <span>
+          <b>This computer is a desk of mine</b>
+          <small>The assistant may use its screen and keys while I am sitting at it.</small>
+        </span>
+      </label>
+      <button class="primary" type="submit" disabled={!joinReady || busy}>
+        {busy ? 'Joining…' : 'Join'}
+      </button>
+      <p class="ways">
+        <button type="button" class="linkish" onclick={() => choose('pair')}
+          >Pair with a code</button
+        >
+        or
+        <button type="button" class="linkish" onclick={() => choose('login')}
+          >sign in with a name</button
+        >.
+      </p>
+    </form>
+  {/if}
 
   <p class="caveat">
     Nothing is copied to this {mobileShell ? 'phone' : 'computer'}. Your entries, your key and your
@@ -235,6 +413,34 @@
     color: inherit;
     font-family: var(--font-mono, monospace);
     font-size: var(--text-sm);
+  }
+
+  .way {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .way h3 {
+    margin: 0;
+    font-size: var(--text-md, 1rem);
+    font-weight: 600;
+  }
+
+  .ways {
+    margin: 0;
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+  }
+
+  .linkish {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+    text-decoration: underline;
   }
 
   .primary {

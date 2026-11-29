@@ -377,12 +377,12 @@ async fn a_dream_does_not_start_while_a_conversation_is_in_flight() {
     // tests in parallel by default -- leaving it dirty would defer an
     // unrelated test's dream for no reason it could see.
     for _ in 0..100 {
-        if !jatayu_service::agent::turn_in_flight() {
+        if !svc.turn_in_flight() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert!(!jatayu_service::agent::turn_in_flight(), "the guard must have been dropped by now");
+    assert!(!svc.turn_in_flight(), "the guard must have been dropped by now");
 }
 
 // ---- the digest and the drafting turn --------------------------------------

@@ -14,8 +14,8 @@
 //! which has the speakers; voice mode and dictation stop any listening before
 //! they take the speakers or the microphone, because there is no echo
 //! cancellation here and the microphone would hear what is being read. A window
-//! looking at another computer's vault has no listening: the speakers are not
-//! the vault's.
+//! looking at a vault on another computer listens too: the speakers are this
+//! one's, and the voice is the server's.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -197,8 +197,7 @@ fn abandon(listen: &Mutex<Option<ListenHandle>>, id: u64) {
 /// speakers go on, and `channel` hears everything the session says until it
 /// ends.
 ///
-/// Refuses when the window is looking at a vault on another computer and when
-/// a voice conversation is under way. Listening to something else already
+/// Refuses when a voice conversation is under way. Listening to something else already
 /// replaces it.
 #[tauri::command]
 pub async fn listen_start(
@@ -209,12 +208,6 @@ pub async fn listen_start(
     speed: f32,
     channel: tauri::ipc::Channel<ListenEvent>,
 ) -> CommandResult<()> {
-    if state.is_remote() {
-        return Err(CommandError::new(
-            codes::UNSUPPORTED,
-            "Listening uses this computer's speakers, so it is not available while this window is looking at a vault on another computer.",
-        ));
-    }
     let id = reserve(
         state.listen(),
         state.capture(),
@@ -243,7 +236,7 @@ async fn try_start(
     channel: tauri::ipc::Channel<ListenEvent>,
 ) -> CommandResult<()> {
     let ListenOpened { link, title: _, notice } =
-        state.service().listen_open(source, speed).await?;
+        state.session().as_session().listen_open(source, speed).await?;
     let jatayu_service::speech::listen::ListenLink { input, output } = link;
 
     if let Some(message) = notice {

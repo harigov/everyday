@@ -140,6 +140,10 @@ pub struct DocumentsState {
     /// A reindex asked for the index to be emptied and it could not be yet
     /// (another handle held the writer); the next pass does it.
     clear_pending: AtomicBool,
+    /// Rings the indexing task of the service that opened this: a reindex
+    /// brings its next pass forward. It is that service's
+    /// `UserState::documents_wake`.
+    wake: Arc<tokio::sync::Notify>,
 }
 
 /// Why a document could not be loaded, by whose doing.
@@ -217,7 +221,7 @@ pub fn readable(file: &FileEntry) -> CoreResult<DocFormat> {
 impl DocumentsState {
     /// Open `vault`'s cache and index. The cache must open; the index
     /// need not.
-    pub(crate) fn open(vault: &Vault) -> CoreResult<Self> {
+    pub(crate) fn open(vault: &Vault, wake: Arc<tokio::sync::Notify>) -> CoreResult<Self> {
         let cache = DocCache::open(vault)?;
         let index = match DocIndex::open(cache.index_dir(), cache.index_cipher(), INDEX_CACHE_BYTES)
         {
@@ -239,6 +243,7 @@ impl DocumentsState {
             progress: Mutex::new(Progress::default()),
             epoch: AtomicU64::new(0),
             clear_pending: AtomicBool::new(false),
+            wake,
         })
     }
 
@@ -529,7 +534,7 @@ impl DocumentsState {
             progress.failed.clear();
             progress.indexed = Some(0);
         }
-        task::wake();
+        self.wake.notify_one();
     }
 
     /// Empty the index if a reindex has asked for it and it has not been done.
@@ -648,7 +653,7 @@ impl Service {
         }
         // Held across the open, so two first callers make one state, not two
         // fighting over the index's writer lock.
-        let state = Arc::new(DocumentsState::open(&vault)?);
+        let state = Arc::new(DocumentsState::open(&vault, self.state.documents_wake.clone())?);
         *slot = Some(state.clone());
         Ok(state)
     }

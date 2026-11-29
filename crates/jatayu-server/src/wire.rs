@@ -28,6 +28,25 @@ pub mod path {
     pub const PAIR: &str = "/v1/pair";
     pub const EVENTS: &str = "/v1/events";
     pub const VOICE: &str = "/v1/voice";
+    /// Dictation from a desktop connected from another computer: its
+    /// microphone up, the words down. See `crate::dictation`.
+    pub const DICTATION: &str = "/v1/dictation";
+    /// Listen: something read aloud by this computer's voice, played on the
+    /// connected desktop's speakers. See `crate::listen`.
+    pub const LISTEN: &str = "/v1/listen";
+    /// A paired desktop lending its desk -- opening, media, typing, asking --
+    /// for as long as it is connected. See `crate::desk`.
+    pub const DESK: &str = "/v1/desk";
+    /// Sign in by name and password on a server holding several people's
+    /// vaults, and get a device token. See `crate::host`.
+    pub const LOGIN: &str = "/v1/login";
+    /// Join a server with an invitation code, choosing one's own password.
+    pub const ENROLL: &str = "/v1/enroll";
+    /// Where a mail provider sends somebody back after they signed in to it
+    /// from another device: the server finishes the sign-in it began.
+    pub const OAUTH_CALLBACK: &str = "/v1/oauth/callback";
+    /// The administrator's routes, under this prefix. See `crate::admin`.
+    pub const ADMIN: &str = "/v1/admin";
     pub const SCREENTIME_HELLO: &str = "/v1/screentime/hello";
     pub const SCREENTIME_HEARTBEATS: &str = "/v1/screentime/heartbeats";
     pub const HEALTH_PUSH_ROUTE: &str = "/v1/health/hae/{source}";
@@ -112,6 +131,24 @@ pub mod headers {
     pub const CLIENT: &str = "x-jatayu-client";
     /// Present on a browser's mutating requests: a cross-site form cannot send it.
     pub const WEB: &str = "x-jatayu-web";
+    /// Which window of a paired device made a call -- `local` for its main
+    /// window, `window:app-todo` for an app's own -- so the change it makes is
+    /// stamped `{device}#{window}` and reaches the device's other windows
+    /// (see `jatayu_service::Ctx::origin`). Only an origin suffix: never an
+    /// identity, never a scope. Validated by [`window_value`].
+    pub const WINDOW: &str = "x-jatayu-window";
+
+    /// A [`WINDOW`] header's value, if it is one a window could have sent:
+    /// 1 to 48 characters of `[A-Za-z0-9:_.-]`. Anything else -- empty, too
+    /// long, a `#` that could forge another device's prefix -- is ignored.
+    pub fn window_value(raw: &str) -> Option<&str> {
+        let ok = !raw.is_empty()
+            && raw.len() <= 48
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'.' | b'-'));
+        ok.then_some(raw)
+    }
 
     /// Every name the protocol header has had, the current one first and then
     /// each former name's, newest first.
@@ -155,6 +192,17 @@ pub struct Hello {
     /// whose code has expired should be told that rather than "bad code".
     #[serde(default)]
     pub pairing: bool,
+    /// A server holding several people's vaults: a client signs in by name
+    /// and password ([`LoginRequest`]) rather than pairing with a code, and
+    /// `locked` says nothing about anybody. `false` on every personal server,
+    /// and from every server older than this field -- and left out of a
+    /// personal server's answer, which stays exactly what it always was.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub multi_user: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// What a client sends to spend a pairing code.
@@ -177,6 +225,95 @@ pub struct Paired {
     /// first -- so a server that left it out is still understood.
     #[serde(default)]
     pub protocol: u32,
+    /// Whom the token belongs to on a server holding several people's
+    /// vaults -- their sign-in name -- for the client's list of connections.
+    /// `None` from a personal server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+}
+
+/// Signing in on a server holding several people's vaults: one Argon2 run
+/// against the named person's vault, and a device token for this device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginRequest {
+    pub user: String,
+    pub password: String,
+    pub device_name: String,
+    /// Pair as a desk of theirs (a desktop app they sit at): the assistant
+    /// may use its screen and keys while they do.
+    #[serde(default)]
+    pub desktop: bool,
+    /// The device id of this device's previous row on this server, revoked
+    /// by the server once the new sign-in succeeds. Without it every sign-in
+    /// by name leaves the last one's device row (and any device-unlock wrap
+    /// on it) behind, dead, because the client only forgets the old token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+}
+
+/// Joining a server with an invitation: the invited person chooses their
+/// password here, and the server makes their vault under it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrollRequest {
+    pub code: String,
+    pub password: String,
+    pub device_name: String,
+    #[serde(default)]
+    pub desktop: bool,
+    /// The joining device's time zone (IANA), for the person's own days.
+    #[serde(default)]
+    pub timezone: Option<String>,
+}
+
+/// What joining answers: a device token as pairing does, and the recovery
+/// code -- shown once, never again, and never kept by the server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Enrolled {
+    #[serde(flatten)]
+    pub paired: Paired,
+    pub recovery_code: String,
+}
+
+/// How the server reaches a person while their vault is locked, as they are
+/// shown it: the topic to subscribe to in the ntfy app, the server it is on,
+/// their email address, and what the administrator has switched on, so a
+/// screen hides what cannot work. Left out of nothing: every field is read
+/// with a default, so an older client reads a newer server's answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactView {
+    #[serde(default)]
+    pub ntfy_topic: Option<String>,
+    /// The administrator's ntfy address, for "add this topic in the app".
+    #[serde(default)]
+    pub ntfy_server: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub remind_hours: Option<u32>,
+    #[serde(default)]
+    pub ntfy_available: bool,
+    #[serde(default)]
+    pub email_available: bool,
+    #[serde(default)]
+    pub server_name: String,
+}
+
+/// What a person asks to change about how the server reaches them. A field
+/// left out is left alone: `ntfy` true makes a topic if there is none and
+/// false removes it, an empty `email` clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetContact {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ntfy: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_hours: Option<u32>,
 }
 
 /// One thing the server has to say, in the shape a client reads.
@@ -202,6 +339,7 @@ mod tests {
             fingerprint: "ab".into(),
             locked: true,
             pairing: true,
+            multi_user: false,
         };
         let wire =
             json!({"name":"desk","protocol":7,"fingerprint":"ab","locked":true,"pairing":true});
@@ -229,13 +367,107 @@ mod tests {
 
     #[test]
     fn paired_is_camel_case_and_tolerates_a_missing_protocol() {
-        let paired = Paired { token: "t".into(), device_id: "d".into(), protocol: 3 };
+        let paired = Paired { token: "t".into(), device_id: "d".into(), protocol: 3, user: None };
         let wire = json!({"token":"t","deviceId":"d","protocol":3});
         assert_eq!(serde_json::to_value(&paired).unwrap(), wire);
         let back: Paired = serde_json::from_value(wire).unwrap();
         assert_eq!((back.token.as_str(), back.device_id.as_str(), back.protocol), ("t", "d", 3));
         let older: Paired = serde_json::from_value(json!({"token":"t","deviceId":"d"})).unwrap();
         assert_eq!(older.protocol, 0);
+    }
+
+    /// A personal server's handshake carries no trace of there being any
+    /// other kind: `multiUser` is left out unless it is true, so every client
+    /// that ever read this answer reads the same bytes.
+    #[test]
+    fn hello_says_multi_user_only_when_it_is() {
+        let mut hello = Hello {
+            name: "desk".into(),
+            protocol: 7,
+            fingerprint: "ab".into(),
+            locked: true,
+            pairing: false,
+            multi_user: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&hello).unwrap(),
+            json!({"name":"desk","protocol":7,"fingerprint":"ab","locked":true,
+                   "pairing":false,"multiUser":true})
+        );
+        let back: Hello = serde_json::from_value(serde_json::to_value(&hello).unwrap()).unwrap();
+        assert!(back.multi_user);
+        hello.multi_user = false;
+        assert!(serde_json::to_value(&hello).unwrap().get("multiUser").is_none());
+        let older: Hello = serde_json::from_value(
+            json!({"name":"desk","protocol":7,"fingerprint":"ab","locked":false}),
+        )
+        .unwrap();
+        assert!(!older.multi_user);
+    }
+
+    #[test]
+    fn paired_names_its_person_only_on_a_shared_server() {
+        let paired = Paired {
+            token: "t".into(),
+            device_id: "d".into(),
+            protocol: 3,
+            user: Some("ada".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&paired).unwrap(),
+            json!({"token":"t","deviceId":"d","protocol":3,"user":"ada"})
+        );
+        let back: Paired = serde_json::from_value(serde_json::to_value(&paired).unwrap()).unwrap();
+        assert_eq!(back.user.as_deref(), Some("ada"));
+    }
+
+    #[test]
+    fn signing_in_and_joining_are_camel_case_and_default_what_a_client_may_leave_out() {
+        let login: LoginRequest =
+            serde_json::from_value(json!({"user":"ada","password":"p","deviceName":"laptop"}))
+                .unwrap();
+        assert_eq!((login.user.as_str(), login.device_name.as_str()), ("ada", "laptop"));
+        assert!(!login.desktop);
+
+        let enroll: EnrollRequest =
+            serde_json::from_value(json!({"code":"C","password":"p","deviceName":"phone"}))
+                .unwrap();
+        assert!(!enroll.desktop && enroll.timezone.is_none());
+        let zoned: EnrollRequest = serde_json::from_value(
+            json!({"code":"C","password":"p","deviceName":"phone","timezone":"Asia/Kolkata"}),
+        )
+        .unwrap();
+        assert_eq!(zoned.timezone.as_deref(), Some("Asia/Kolkata"));
+    }
+
+    /// What joining answers is a pairing's answer with the recovery code
+    /// beside it, flat: a client that reads a `Paired` from it still can.
+    #[test]
+    fn enrolled_is_a_paired_with_a_recovery_code_beside_it() {
+        let enrolled = Enrolled {
+            paired: Paired {
+                token: "t".into(),
+                device_id: "d".into(),
+                protocol: 3,
+                user: Some("ada".into()),
+            },
+            recovery_code: "ABCD-EFGH".into(),
+        };
+        let wire = json!({"token":"t","deviceId":"d","protocol":3,"user":"ada",
+                          "recoveryCode":"ABCD-EFGH"});
+        assert_eq!(serde_json::to_value(&enrolled).unwrap(), wire);
+        let as_paired: Paired = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(as_paired.token, "t");
+        let back: Enrolled = serde_json::from_value(wire).unwrap();
+        assert_eq!(back.recovery_code, "ABCD-EFGH");
+    }
+
+    #[test]
+    fn the_multi_user_paths_are_where_the_clients_expect() {
+        assert_eq!(path::LOGIN, "/v1/login");
+        assert_eq!(path::ENROLL, "/v1/enroll");
+        assert_eq!(path::OAUTH_CALLBACK, "/v1/oauth/callback");
+        assert_eq!(path::ADMIN, "/v1/admin");
     }
 
     #[test]
@@ -255,6 +487,27 @@ mod tests {
         assert_eq!(path::CALL_ROUTE.replace("{name}", "status"), path::call("status"));
         assert_eq!(path::BLOB_ROUTE.replace("{id}", "abc"), path::blob("abc"));
         assert_eq!(headers::PROTOCOL, "x-jatayu-protocol");
+    }
+
+    /// A window header is an origin suffix a window could have sent, and
+    /// nothing that could forge another device's origin or break a header.
+    #[test]
+    fn a_window_value_is_only_what_a_window_could_have_sent() {
+        assert_eq!(headers::window_value("local"), Some("local"));
+        assert_eq!(headers::window_value("window:app-todo"), Some("window:app-todo"));
+        assert_eq!(headers::window_value("a_b.c-d:9"), Some("a_b.c-d:9"));
+        let longest = "x".repeat(48);
+        assert_eq!(headers::window_value(&longest), Some(longest.as_str()));
+        let too_long = "x".repeat(49);
+        for refused in
+            ["", "device#local", "has space", "new\nline", "ünï", "a/b", too_long.as_str()]
+        {
+            assert_eq!(headers::window_value(refused), None, "{refused:?}");
+        }
+        assert_eq!(headers::WINDOW, "x-jatayu-window");
+        assert_eq!(path::DESK, "/v1/desk");
+        assert_eq!(path::DICTATION, "/v1/dictation");
+        assert_eq!(path::LISTEN, "/v1/listen");
     }
 
     /// A server reads a header under every name it has had, the current one
@@ -282,5 +535,29 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_contact_is_camel_case_and_reads_from_an_older_answer() {
+        let view = ContactView {
+            ntfy_topic: Some("t".into()),
+            ntfy_server: Some("https://ntfy.example".into()),
+            email: None,
+            remind_hours: Some(4),
+            ntfy_available: true,
+            email_available: false,
+            server_name: "Home".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            json!({"ntfyTopic":"t","ntfyServer":"https://ntfy.example","email":null,
+                   "remindHours":4,"ntfyAvailable":true,"emailAvailable":false,
+                   "serverName":"Home"})
+        );
+        let older: ContactView = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(older, ContactView::default());
+        let set: SetContact = serde_json::from_value(json!({"ntfy":true})).unwrap();
+        assert_eq!(set, SetContact { ntfy: Some(true), ..SetContact::default() });
+        assert_eq!(serde_json::to_value(SetContact::default()).unwrap(), json!({}));
     }
 }
