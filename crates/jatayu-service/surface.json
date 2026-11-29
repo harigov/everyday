@@ -1375,6 +1375,31 @@
     },
     {
       "args": [],
+      "changes": {
+        "kind": "routineRun",
+        "op": "created"
+      },
+      "effect": "write",
+      "name": "coach_think_now",
+      "orScope": null,
+      "returns": "void",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "coach_view",
+      "orScope": null,
+      "returns": "CoachView",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
       "changes": null,
       "effect": "destructive",
       "name": "collect_garbage",
@@ -8412,6 +8437,26 @@
     {
       "args": [
         {
+          "name": "settings",
+          "required": true,
+          "type": "CoachSettings"
+        }
+      ],
+      "changes": {
+        "kind": "settings",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "save_coach_settings",
+      "orScope": null,
+      "returns": "CoachSettings",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "condition",
           "required": true,
           "type": "Condition"
@@ -9086,6 +9131,26 @@
       "orScope": null,
       "returns": "void",
       "scope": "notes",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "pauses",
+          "required": true,
+          "type": "Pause[]"
+        }
+      ],
+      "changes": {
+        "kind": "coach",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "save_pauses",
+      "orScope": null,
+      "returns": "Pause[]",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },
@@ -10234,6 +10299,31 @@
       "name": "set_model_key",
       "orScope": null,
       "returns": "ModelSettingsView",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "horizon",
+          "required": true,
+          "type": "PriorityHorizon"
+        },
+        {
+          "name": "text",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "coach",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "set_priority",
+      "orScope": null,
+      "returns": "CurrentPriorities",
       "scope": "agent",
       "sensitive": false,
       "streams": false

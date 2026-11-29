@@ -1482,9 +1482,15 @@ fn authenticate(
                 )
                 .into());
             }
+            // Not counted as the owner being here: a window left open on a
+            // phone refetches on its own, overnight included. The coach
+            // counts the `touch` a real keystroke or tap sends instead.
             Ok(ctx)
         }
-        Transport::Web => web_session(server, headers, false),
+        Transport::Web => {
+            let ctx = web_session(server, headers, false)?;
+            Ok(ctx)
+        }
     }
 }
 

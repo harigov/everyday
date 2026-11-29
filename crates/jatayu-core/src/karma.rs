@@ -10,8 +10,25 @@
 //!   runs into its source's cap long before it reaches the day's.
 //! * **Karma can be lost.** A habit somebody is trying to break -- a drink,
 //!   a cigarette, an hour past the limit on a screen -- costs Karma on every
-//!   day it happens, and a loss is never capped: a well-lived morning does
-//!   not buy an evening's binge back.
+//!   day it happens. A well-lived morning does not buy an evening's binge
+//!   back, but one bad day does not undo weeks either: a day's losses stop
+//!   at [`LOSS_FLOOR`].
+//!
+//! # Rules, version 2
+//!
+//! Version 2 is built from the research in `docs/plans/behaviour-change.md`:
+//! Karma is information about how a life is going, not a stick.
+//!
+//! * **The tiny version counts.** A habit with a minimum and a tiny version
+//!   ([`crate::tracker::Target::tiny`]) earns on a day the tiny version was
+//!   done: a hard day that keeps the habit alive is worth what an easy one
+//!   is.
+//! * **Coming back is rewarded** ([`DeedKind::Return`]): the first kept day
+//!   after [`RETURN_AFTER_MISSED`] missed days, once a week per habit.
+//! * **Losses are floored** at [`LOSS_FLOOR`] a day.
+//! * **Ranks and Siddhis.** [`Rank`] is the highest threshold lifetime Karma
+//!   has reached, written down and never lost. A [`Siddhi`] is earned once,
+//!   for a real change, and never taken back.
 //!
 //! # Derived, not stored
 //!
@@ -38,7 +55,7 @@ use serde::{Deserialize, Serialize};
 
 /// Which version of the rules below a report was scored under. Bumped when a
 /// rule changes what a day is worth, so a reader can tell two reports apart.
-pub const RULES_VERSION: u32 = 1;
+pub const RULES_VERSION: u32 = 2;
 
 /// The most a day can earn, after every source's own cap. A hundred is a
 /// well-lived day; there is no such thing as a two-hundred day.
@@ -84,10 +101,14 @@ pub enum DeedKind {
     Time,
     /// Something on a shelf got to the end of.
     Finished,
+    /// Coming back to a habit after a real miss: the return is what is
+    /// rewarded, not the streak. See [`RETURN_POINTS`].
+    Return,
 }
 
 impl DeedKind {
-    /// How much of this kind a day can earn. Losses are not capped.
+    /// How much of this kind a day can earn. Losses are held to
+    /// [`LOSS_FLOOR`] for the day as a whole.
     pub fn cap(self) -> i32 {
         match self {
             DeedKind::Task => TASK_CAP,
@@ -95,8 +116,210 @@ impl DeedKind {
             DeedKind::Journal => JOURNAL_POINTS,
             DeedKind::Time => TIME_CAP,
             DeedKind::Finished => FINISHED_CAP,
+            DeedKind::Return => RETURN_CAP,
         }
     }
+}
+
+/// What coming back to a habit earns: the first day it is kept after at
+/// least [`RETURN_AFTER_MISSED`] missed days in a row (pauses do not count as
+/// missed), once per tracker per seven days.
+pub const RETURN_POINTS: i32 = 5;
+/// The most a day can earn from returns.
+pub const RETURN_CAP: i32 = 10;
+/// How many missed days in a row make the next kept day a return.
+pub const RETURN_AFTER_MISSED: u32 = 2;
+/// The most a day can lose. Losses used to be uncapped; one bad day should
+/// not undo weeks.
+pub const LOSS_FLOOR: i32 = -40;
+
+/// The seven ranks, in order. Earned from lifetime Karma and never lost.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum Rank {
+    #[default]
+    Shishya,
+    Abhyasi,
+    Sadhaka,
+    Tapasvi,
+    Yogi,
+    Muni,
+    Siddha,
+}
+
+impl Rank {
+    pub const ALL: [Rank; 7] = [
+        Rank::Shishya,
+        Rank::Abhyasi,
+        Rank::Sadhaka,
+        Rank::Tapasvi,
+        Rank::Yogi,
+        Rank::Muni,
+        Rank::Siddha,
+    ];
+
+    /// The lifetime Karma at which this rank is reached.
+    pub fn threshold(self) -> i64 {
+        match self {
+            Rank::Shishya => 0,
+            Rank::Abhyasi => 300,
+            Rank::Sadhaka => 1_000,
+            Rank::Tapasvi => 2_500,
+            Rank::Yogi => 5_000,
+            Rank::Muni => 9_000,
+            Rank::Siddha => 15_000,
+        }
+    }
+
+    /// The name as written: "Shishya".
+    pub fn name(self) -> &'static str {
+        match self {
+            Rank::Shishya => "Shishya",
+            Rank::Abhyasi => "Abhyasi",
+            Rank::Sadhaka => "Sadhaka",
+            Rank::Tapasvi => "Tapasvi",
+            Rank::Yogi => "Yogi",
+            Rank::Muni => "Muni",
+            Rank::Siddha => "Siddha",
+        }
+    }
+
+    /// The rank `total` lifetime Karma reaches: the highest whose threshold
+    /// it has met, Shishya for anything below the first (a negative total
+    /// included).
+    pub fn for_total(total: i64) -> Rank {
+        Rank::ALL.iter().rev().copied().find(|r| total >= r.threshold()).unwrap_or(Rank::Shishya)
+    }
+
+    pub fn next(self) -> Option<Rank> {
+        Rank::ALL.iter().copied().find(|r| *r > self)
+    }
+}
+
+/// A rank, and the day it was reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RankReached {
+    pub rank: Rank,
+    pub on: Date,
+}
+
+/// The Siddhis: achievements for real change in a life, never for time in
+/// the application. Dated, never taken back, none hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum Siddhi {
+    /// The first day that came to [`GOOD_DAY`] or more.
+    FirstGoodDay,
+    /// Came back to a habit three times.
+    ThreeReturns,
+    /// Kept one habit on at least 24 of 28 days.
+    FourWeeks,
+    /// Wrote in the journal on 30 days.
+    ThirtyEntries,
+    /// Fifty days that came to anything good.
+    FiftyGoodDays,
+    /// A goal marked done.
+    GoalDone,
+    /// A week in which every day earned something.
+    FullWeek,
+    /// A hundred tasks finished.
+    HundredTasks,
+}
+
+impl Siddhi {
+    pub const ALL: [Siddhi; 8] = [
+        Siddhi::FirstGoodDay,
+        Siddhi::ThreeReturns,
+        Siddhi::FourWeeks,
+        Siddhi::ThirtyEntries,
+        Siddhi::FiftyGoodDays,
+        Siddhi::GoalDone,
+        Siddhi::FullWeek,
+        Siddhi::HundredTasks,
+    ];
+
+    /// The title as shown.
+    pub fn title(self) -> &'static str {
+        match self {
+            Siddhi::FirstGoodDay => "A good day",
+            Siddhi::ThreeReturns => "Came back, three times",
+            Siddhi::FourWeeks => "Four weeks kept",
+            Siddhi::ThirtyEntries => "Thirty pages",
+            Siddhi::FiftyGoodDays => "Fifty good days",
+            Siddhi::GoalDone => "A goal reached",
+            Siddhi::FullWeek => "A full week",
+            Siddhi::HundredTasks => "A hundred things done",
+        }
+    }
+
+    /// What earns it, in a sentence.
+    pub fn earned_by(self) -> &'static str {
+        match self {
+            Siddhi::FirstGoodDay => "A day that came to 50 Karma or more.",
+            Siddhi::ThreeReturns => "Coming back to a habit after missing it, three times.",
+            Siddhi::FourWeeks => "Keeping one habit on 24 of 28 days.",
+            Siddhi::ThirtyEntries => "Writing in the journal on 30 days.",
+            Siddhi::FiftyGoodDays => "Fifty days that earned something.",
+            Siddhi::GoalDone => "Marking a goal done.",
+            Siddhi::FullWeek => "Seven days in a row that each earned something.",
+            Siddhi::HundredTasks => "Finishing a hundred tasks.",
+        }
+    }
+}
+
+/// A day that comes to this or more is a good day.
+pub const GOOD_DAY: i32 = 50;
+
+/// A Siddhi, the day it was earned, and what earned it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SiddhiEarned {
+    pub siddhi: Siddhi,
+    pub on: Date,
+    /// What earned it, in a few words: "Walk, 25 of 28 days".
+    pub evidence: String,
+}
+
+/// Running counts kept as days settle, which the Siddhis are earned from:
+/// a settled day keeps no deeds, so what they came to is counted on the way
+/// in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", default)]
+pub struct KarmaCounts {
+    /// Returns to a habit.
+    pub returns: u32,
+    /// Days that earned anything.
+    pub good_days: u32,
+    /// Days the journal was written in.
+    pub journal_days: u32,
+    /// Tasks finished.
+    pub tasks: u32,
+    /// Days in a row, up to the last settled one, that each earned something.
+    pub run: u32,
+}
+
+/// Where the person stands: the rank, the next one, and what is left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RankStanding {
+    pub rank: Rank,
+    /// The day the rank was reached; `None` for the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Date>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Rank>,
+    /// Lifetime Karma still to go to the next rank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_next: Option<i64>,
 }
 
 /// One thing done (or slipped into) on a day, and what it was worth before
@@ -120,7 +343,7 @@ pub struct KarmaDay {
     pub date: Date,
     /// What the good deeds came to, after every cap. Never negative.
     pub earned: i32,
-    /// What the day's slips cost. Never positive, never capped.
+    /// What the day's slips cost. Never positive, never below [`LOSS_FLOOR`].
     pub lost: i32,
     /// `earned + lost`: the day's Karma.
     pub net: i32,
@@ -132,7 +355,8 @@ impl KarmaDay {
     /// Score a day from its deeds.
     ///
     /// Gains are summed per kind and each kind is held to its own cap, then
-    /// the whole to [`DAY_CEILING`]. Losses are summed as they are.
+    /// the whole to [`DAY_CEILING`]. Losses are summed and held to
+    /// [`LOSS_FLOOR`].
     pub fn score(date: Date, mut deeds: Vec<Deed>) -> Self {
         let mut gains: std::collections::BTreeMap<DeedKind, i32> = Default::default();
         let mut lost = 0i32;
@@ -143,6 +367,7 @@ impl KarmaDay {
                 lost = lost.saturating_add(deed.points);
             }
         }
+        let lost = lost.max(LOSS_FLOOR);
         let earned =
             gains.iter().map(|(kind, sum)| (*sum).min(kind.cap())).sum::<i32>().min(DAY_CEILING);
         deeds.sort_by(|a, b| (b.points >= 0).cmp(&(a.points >= 0)).then(b.points.cmp(&a.points)));
@@ -166,6 +391,12 @@ pub struct KarmaReport {
     pub days: Vec<KarmaDay>,
     /// [`RULES_VERSION`].
     pub rules: u32,
+    /// The rank, never lower than the highest reached.
+    #[serde(default)]
+    pub standing: Option<RankStanding>,
+    /// Every Siddhi earned, oldest first.
+    #[serde(default)]
+    pub siddhis: Vec<SiddhiEarned>,
 }
 
 /// What the vault keeps about Karma: when it started, and the days old
@@ -197,12 +428,37 @@ pub struct KarmaBook {
     /// Every settled day that came to anything, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settled: Vec<SettledDay>,
+    /// Every rank reached, in order, with its day. Never shortened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranks: Vec<RankReached>,
+    /// Every Siddhi earned, in order. Never shortened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub siddhis: Vec<SiddhiEarned>,
+    /// Counted as days settle; what the Siddhis are earned from.
+    #[serde(default, skip_serializing_if = "is_zero_counts")]
+    pub counts: KarmaCounts,
+}
+
+fn is_zero_counts(counts: &KarmaCounts) -> bool {
+    *counts == KarmaCounts::default()
 }
 
 impl KarmaBook {
     /// A book starting on `since`, with nothing settled.
     pub fn new(since: Date) -> Self {
-        Self { since, settled_through: None, settled: Vec::new() }
+        Self {
+            since,
+            settled_through: None,
+            settled: Vec::new(),
+            ranks: Vec::new(),
+            siddhis: Vec::new(),
+            counts: KarmaCounts::default(),
+        }
+    }
+
+    /// The highest rank reached and written down; Shishya before any.
+    pub fn rank_reached(&self) -> Option<RankReached> {
+        self.ranks.iter().max_by_key(|r| r.rank).copied()
     }
 
     /// The first day still worked out from the records.
@@ -271,8 +527,16 @@ pub fn points_for(tracker: &Tracker) -> i32 {
 
 /// The tracker's daily target on its value, if it has one -- the only kind a
 /// single day can be judged against.
-fn daily_target(tracker: &Tracker) -> Option<&crate::tracker::Target> {
+pub fn daily_target(tracker: &Tracker) -> Option<&crate::tracker::Target> {
     tracker.targets.iter().find(|t| t.per == Period::Day && t.tally == Tally::Value)
+}
+
+/// Is this a habit read a day at a time -- the kind a return or four kept
+/// weeks is judged on? It has a daily target of either tally (a check's is
+/// "days", and always is: [`Tracker::normalize`] makes it so), or no target
+/// at all, which the interface holds to "every day".
+pub fn is_daily_habit(tracker: &Tracker) -> bool {
+    tracker.targets.is_empty() || tracker.targets.iter().any(|t| t.per == Period::Day)
 }
 
 /// Is this a habit being kept down rather than built up: a maximum on some
@@ -289,7 +553,8 @@ fn limit_shaped(tracker: &Tracker) -> bool {
 ///
 /// A tracker that earns counts on a day it was **kept**: something was
 /// recorded (a tick of "done", not a deliberate "not done") and, if there is
-/// a daily target, the day did not fall short of it.
+/// a daily target, the day kept it ([`crate::tracker::Target::kept_by`]:
+/// within its bounds, or at least its tiny version).
 ///
 /// A tracker that costs counts on a day it **slipped**: something was
 /// recorded and, if there is a daily target, the day went over it. A
@@ -311,9 +576,11 @@ pub fn habit_points(tracker: &Tracker, day: Option<&TrackerDay>) -> i32 {
     if day.sum <= 0.0 {
         return 0;
     }
-    let standing = daily_target(tracker).map(|t| t.standing(value));
+    let target = daily_target(tracker);
+    let standing = target.map(|t| t.standing(value));
     let counts = if points > 0 {
-        standing != Some(Standing::Short) && standing != Some(Standing::Over)
+        // Kept: within the bounds, or at least the tiny version.
+        target.is_none_or(|t| t.kept_by(value))
     } else {
         // A cost with no target is a cost on every day it happens.
         standing.is_none_or(|s| s == Standing::Over)
@@ -415,8 +682,13 @@ mod tests {
         assert_eq!(default_points(&drinks), -HABIT_DEFAULT);
         assert_eq!(habit_points(&drinks, Some(&day(1, 1.0))), -HABIT_DEFAULT);
         let mut smoked = tracker(TrackerKind::Check);
-        smoked.targets =
-            vec![Target { min: None, max: Some(2.0), per: Period::Week, tally: Tally::Days }];
+        smoked.targets = vec![Target {
+            min: None,
+            max: Some(2.0),
+            per: Period::Week,
+            tally: Tally::Days,
+            tiny: None,
+        }];
         assert_eq!(default_points(&smoked), -HABIT_DEFAULT);
         // A minimum anywhere makes it a habit being built.
         let mut piano = tracker(TrackerKind::Amount);
@@ -480,13 +752,45 @@ mod tests {
     }
 
     #[test]
-    fn losses_are_never_capped_and_can_take_a_day_below_zero() {
+    fn losses_stop_at_the_floor_and_can_take_a_day_below_zero() {
         let deeds =
             vec![deed(DeedKind::Task, 10), deed(DeedKind::Habit, -50), deed(DeedKind::Habit, -50)];
         let day = KarmaDay::score(d("2026-11-16"), deeds);
-        assert_eq!((day.earned, day.lost, day.net), (10, -100, -90));
+        assert_eq!((day.earned, day.lost, day.net), (10, LOSS_FLOOR, 10 + LOSS_FLOOR));
+        // Under the floor nothing changes.
+        let small = KarmaDay::score(d("2026-11-16"), vec![deed(DeedKind::Habit, -20)]);
+        assert_eq!(small.lost, -20);
         // Gains first, then losses.
         assert!(day.deeds[0].points > 0);
+    }
+
+    #[test]
+    fn returns_are_capped_like_any_other_kind() {
+        let deeds = (0..5).map(|_| deed(DeedKind::Return, RETURN_POINTS)).collect::<Vec<_>>();
+        assert_eq!(KarmaDay::score(d("2026-11-16"), deeds).earned, RETURN_CAP);
+    }
+
+    #[test]
+    fn the_tiny_version_earns_the_habits_points() {
+        let mut read = tracker(TrackerKind::Amount);
+        read.targets = vec![Target { tiny: Some(5.0), ..Target::at_least(30.0, Period::Day) }];
+        assert_eq!(habit_points(&read, Some(&day(1, 5.0))), HABIT_DEFAULT);
+        assert_eq!(habit_points(&read, Some(&day(1, 4.0))), 0);
+        // A limit-shaped habit has no tiny version and is unchanged.
+        let mut tv = tracker(TrackerKind::Amount);
+        tv.targets = vec![Target::at_most(60.0, Period::Day)];
+        assert_eq!(habit_points(&tv, Some(&day(1, 90.0))), -HABIT_DEFAULT);
+    }
+
+    #[test]
+    fn a_rank_is_the_highest_threshold_met() {
+        assert_eq!(Rank::for_total(-500), Rank::Shishya);
+        assert_eq!(Rank::for_total(0), Rank::Shishya);
+        assert_eq!(Rank::for_total(299), Rank::Shishya);
+        assert_eq!(Rank::for_total(300), Rank::Abhyasi);
+        assert_eq!(Rank::for_total(2_499), Rank::Sadhaka);
+        assert_eq!(Rank::for_total(15_000), Rank::Siddha);
+        assert_eq!(Rank::for_total(1_000_000), Rank::Siddha);
     }
 
     #[test]

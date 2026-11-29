@@ -603,48 +603,10 @@ fn run_write_own_journal(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value
         Some(heading) => format!("## {heading}\n\n{text}"),
         None => text.to_string(),
     };
-    let journal = ctx.vault.assistant_journal_or_new(&own_journal_name(ctx))?;
-    // Added to the page as it is now, and saved only if it is still that: a
-    // dream and a routine writing to the same day at once must not have one
-    // note overwrite the other. Read again and added again when it moved, a
-    // few times; a page that keeps moving is somebody typing in it.
-    let mut tries = 0;
-    let (entry, verb) = loop {
-        tries += 1;
-        let page = ctx
-            .vault
-            .entries(&EntryQuery {
-                from: Some(date),
-                to: Some(date),
-                sort: SortOrder::DateAsc,
-                ..EntryQuery::in_journal(journal.id)
-            })?
-            .into_iter()
-            .map(|summary| ctx.vault.entry(summary.id))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .find(|entry| entry.body.blob_refs().is_empty());
-        match page {
-            Some(mut entry) => {
-                let loaded = entry.updated_at;
-                let was = entry.body.to_markdown();
-                entry.body = RichDoc::from_markdown(&format!("{}\n\n{note}", was.trim_end()));
-                entry.touch();
-                match ctx.vault.save_entry(&entry, Some(loaded)) {
-                    Ok(()) => break (entry, "added to"),
-                    Err(Error::Conflict { .. }) if tries < 3 => continue,
-                    Err(e) => return Err(e),
-                }
-            }
-            None => {
-                let mut entry = Entry::new(journal.id, ctx.tz);
-                entry.local_date = date;
-                entry.body = RichDoc::from_markdown(&note);
-                ctx.vault.save_entry(&entry, None)?;
-                break (entry, "created");
-            }
-        }
-    };
+    let done =
+        ctx.vault.append_to_assistant_journal(&own_journal_name(ctx), date, &note, ctx.tz)?;
+    let (entry, journal) = (done.entry, done.journal);
+    let verb = if done.created { "created" } else { "added to" };
     Ok(json!({
         "ok": true,
         "action": verb,

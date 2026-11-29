@@ -805,6 +805,7 @@ impl Service {
             max_steps: None,
             tier: None,
             read_only: false,
+            effort: None,
         })
         .await?;
         // What the tools wrote, then the thread -- the same two things, in

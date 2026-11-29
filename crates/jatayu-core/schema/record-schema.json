@@ -5775,6 +5775,14 @@
           "tally": {
             "$ref": "#/$defs/Tally",
             "default": "value"
+          },
+          "tiny": {
+            "description": "The tiny version: a value below `min` that still counts as keeping\nthe target -- five minutes of a thirty-minute walk, one page of\ntwenty. Counts as a hit for streaks, consistency and Karma, so a hard\nday keeps the habit alive instead of breaking it. Only for a target\nwith a `min`; below it, and above zero. See\n`docs/plans/behaviour-change.md`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -6281,6 +6289,11 @@
             "const": "finished",
             "description": "Something on a shelf got to the end of.",
             "type": "string"
+          },
+          {
+            "const": "return",
+            "description": "Coming back to a habit after a real miss: the return is what is\nrewarded, not the streak. See [`RETURN_POINTS`].",
+            "type": "string"
           }
         ]
       },
@@ -6304,7 +6317,7 @@
             "type": "integer"
           },
           "lost": {
-            "description": "What the day's slips cost. Never positive, never capped.",
+            "description": "What the day's slips cost. Never positive, never below [`LOSS_FLOOR`].",
             "format": "int32",
             "type": "integer"
           },
@@ -6320,6 +6333,124 @@
           "lost",
           "net",
           "deeds"
+        ],
+        "type": "object"
+      },
+      "Rank": {
+        "description": "The seven ranks, in order. Earned from lifetime Karma and never lost.",
+        "enum": [
+          "shishya",
+          "abhyasi",
+          "sadhaka",
+          "tapasvi",
+          "yogi",
+          "muni",
+          "siddha"
+        ],
+        "type": "string"
+      },
+      "RankStanding": {
+        "description": "Where the person stands: the rank, the next one, and what is left.",
+        "properties": {
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Rank"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rank": {
+            "$ref": "#/$defs/Rank"
+          },
+          "since": {
+            "description": "The day the rank was reached; `None` for the first.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "toNext": {
+            "description": "Lifetime Karma still to go to the next rank.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rank"
+        ],
+        "type": "object"
+      },
+      "Siddhi": {
+        "description": "The Siddhis: achievements for real change in a life, never for time in\nthe application. Dated, never taken back, none hidden.",
+        "oneOf": [
+          {
+            "const": "firstGoodDay",
+            "description": "The first day that came to [`GOOD_DAY`] or more.",
+            "type": "string"
+          },
+          {
+            "const": "threeReturns",
+            "description": "Came back to a habit three times.",
+            "type": "string"
+          },
+          {
+            "const": "fourWeeks",
+            "description": "Kept one habit on at least 24 of 28 days.",
+            "type": "string"
+          },
+          {
+            "const": "thirtyEntries",
+            "description": "Wrote in the journal on 30 days.",
+            "type": "string"
+          },
+          {
+            "const": "fiftyGoodDays",
+            "description": "Fifty days that came to anything good.",
+            "type": "string"
+          },
+          {
+            "const": "goalDone",
+            "description": "A goal marked done.",
+            "type": "string"
+          },
+          {
+            "const": "fullWeek",
+            "description": "A week in which every day earned something.",
+            "type": "string"
+          },
+          {
+            "const": "hundredTasks",
+            "description": "A hundred tasks finished.",
+            "type": "string"
+          }
+        ]
+      },
+      "SiddhiEarned": {
+        "description": "A Siddhi, the day it was earned, and what earned it.",
+        "properties": {
+          "evidence": {
+            "description": "What earned it, in a few words: \"Walk, 25 of 28 days\".",
+            "type": "string"
+          },
+          "on": {
+            "format": "date",
+            "type": "string"
+          },
+          "siddhi": {
+            "$ref": "#/$defs/Siddhi"
+          }
+        },
+        "required": [
+          "siddhi",
+          "on",
+          "evidence"
         ],
         "type": "object"
       }
@@ -6340,10 +6471,30 @@
         "minimum": 0,
         "type": "integer"
       },
+      "siddhis": {
+        "default": [],
+        "description": "Every Siddhi earned, oldest first.",
+        "items": {
+          "$ref": "#/$defs/SiddhiEarned"
+        },
+        "type": "array"
+      },
       "since": {
         "description": "The day Karma started. Nothing before it counts.",
         "format": "date",
         "type": "string"
+      },
+      "standing": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RankStanding"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The rank, never lower than the highest reached."
       },
       "today": {
         "description": "Today's net, on its own -- what a day so far has come to.",
@@ -11780,6 +11931,39 @@
           }
         ]
       },
+      "ReasoningEffort": {
+        "description": "How hard a reasoning model is asked to think, as `reasoning_effort` on a\nchat completions request.\n\nSettable because the endpoint's own default is not a middle setting. It\nis whatever the provider last decided: OpenAI's `gpt-5.1` defaults to\n`none`, which is no reasoning at all, so an assistant on it that was\nnever told otherwise plans a multi-step job without thinking first --\nthe \"lazy\" it reads as. Nothing is sent unless somebody picks a level,\nbecause a model that does not reason can refuse the field outright\n(Ollama does, for a model without thinking), and a setting that worked\nyesterday must not start failing because this one was added.\n\nOne spelling for every endpoint, and every value any of them takes:\nOpenRouter reads the same top-level field as OpenAI and maps it onto\nAnthropic's and Gemini's own budgets, and a level a given model does not\nsupport comes back as a 400 that `jatayu_service::llm::friendly_for`\nturns into a sentence pointing at the setting. No per-model list: model\nnames are free text, and which levels a model takes changes with every\nrelease. The one limit is Small's -- see [`SMALL_MAX_EFFORT`].\n\nOrdered from least thinking to most, so a ceiling is a comparison. Spelt\non the wire and in the record by serde alone; the request is built by\nserialising this, not from a second table of names.",
+        "oneOf": [
+          {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "Do not reason at all. `gpt-5.1` and later; Gemini.",
+            "type": "string"
+          },
+          {
+            "const": "minimal",
+            "description": "The least that still reasons. `gpt-5` and its sizes.",
+            "type": "string"
+          },
+          {
+            "const": "xhigh",
+            "description": "`gpt-5.1-codex-max`, `gpt-5.2` and later; OpenRouter.",
+            "type": "string"
+          },
+          {
+            "const": "max",
+            "description": "OpenRouter's top level, for the models that take one.",
+            "type": "string"
+          }
+        ]
+      },
       "Recurrence": {
         "description": "How an event repeats.\n\nFour shapes cover what a person picks from a calendar's \"Repeat\" menu,\nand this holds exactly those:\n\n```text\n  daily                          every N days\n  weekly   + weekdays            every N weeks, on these days (none: the start's own day)\n  monthly                        every N months, on the start's day of the month\n  monthly  + week_of_month + 1 weekday   \"the second Tuesday\", \"the last Friday\"\n  yearly                         every N years, on the start's date\n```\n\nEnded by at most one of `count` or `until`; neither is forever.",
         "properties": {
@@ -11847,6 +12031,17 @@
               "call": false
             },
             "description": "Where the result goes besides the app, and whether a run may ask."
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How hard the model thinks on a run, over the tier's own setting --\nsee [`crate::llm::ReasoningEffort`]. `None` is the tier's. The coach's\ndeep pass thinks hard; nothing else sets this yet."
           },
           "enabled": {
             "type": "boolean"
@@ -11965,6 +12160,19 @@
               "type"
             ],
             "type": "object"
+          },
+          {
+            "description": "The coach's deep pass: nightly, and whenever the coach's loop decides\nthe day has changed shape. See [`crate::coach`] and\n`docs/plans/behaviour-change.md`.",
+            "properties": {
+              "type": {
+                "const": "coach",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -12054,6 +12262,12 @@
           "createdAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "deferrals": {
+            "description": "How many times the task has been put off: its due date moved later.\nCounted by the vault when a task is saved, never set by hand; what the\ncoach reads to see that something is stuck. See\n`docs/plans/behaviour-change.md`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "dueDate": {
             "format": "date",
@@ -13397,6 +13611,39 @@
         },
         "type": "object"
       },
+      "ReasoningEffort": {
+        "description": "How hard a reasoning model is asked to think, as `reasoning_effort` on a\nchat completions request.\n\nSettable because the endpoint's own default is not a middle setting. It\nis whatever the provider last decided: OpenAI's `gpt-5.1` defaults to\n`none`, which is no reasoning at all, so an assistant on it that was\nnever told otherwise plans a multi-step job without thinking first --\nthe \"lazy\" it reads as. Nothing is sent unless somebody picks a level,\nbecause a model that does not reason can refuse the field outright\n(Ollama does, for a model without thinking), and a setting that worked\nyesterday must not start failing because this one was added.\n\nOne spelling for every endpoint, and every value any of them takes:\nOpenRouter reads the same top-level field as OpenAI and maps it onto\nAnthropic's and Gemini's own budgets, and a level a given model does not\nsupport comes back as a 400 that `jatayu_service::llm::friendly_for`\nturns into a sentence pointing at the setting. No per-model list: model\nnames are free text, and which levels a model takes changes with every\nrelease. The one limit is Small's -- see [`SMALL_MAX_EFFORT`].\n\nOrdered from least thinking to most, so a ceiling is a comparison. Spelt\non the wire and in the record by serde alone; the request is built by\nserialising this, not from a second table of names.",
+        "oneOf": [
+          {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "Do not reason at all. `gpt-5.1` and later; Gemini.",
+            "type": "string"
+          },
+          {
+            "const": "minimal",
+            "description": "The least that still reasons. `gpt-5` and its sizes.",
+            "type": "string"
+          },
+          {
+            "const": "xhigh",
+            "description": "`gpt-5.1-codex-max`, `gpt-5.2` and later; OpenRouter.",
+            "type": "string"
+          },
+          {
+            "const": "max",
+            "description": "OpenRouter's top level, for the models that take one.",
+            "type": "string"
+          }
+        ]
+      },
       "RoutineKind": {
         "description": "Whose routine this is.\n\nA dream is a routine the application owns: it is made when dreaming is\nswitched on, it cannot be deleted by hand, and its instructions field is\nthe person's paragraph *added to* an app-owned prompt rather than the\nprompt itself. See `docs/plans/dreaming.md`.\n\nA brief is the other routine the application owns: one per\n[`BriefKind`], made when it is first switched on, and its instructions are\nlikewise the person's paragraph added to the app's own prompt. What it\ncovers and how long it is ride on the kind itself -- see [`BriefSpec`] and\n`docs/plans/briefs.md`.",
         "oneOf": [
@@ -13433,6 +13680,19 @@
             "properties": {
               "type": {
                 "const": "brief",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The coach's deep pass: nightly, and whenever the coach's loop decides\nthe day has changed shape. See [`crate::coach`] and\n`docs/plans/behaviour-change.md`.",
+            "properties": {
+              "type": {
+                "const": "coach",
                 "type": "string"
               }
             },
@@ -13595,6 +13855,17 @@
           "call": false
         },
         "description": "Where the result goes besides the app, and whether a run may ask."
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ReasoningEffort"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "How hard the model thinks on a run, over the tier's own setting --\nsee [`crate::llm::ReasoningEffort`]. `None` is the tier's. The coach's\ndeep pass thinks hard; nothing else sets this yet."
       },
       "enabled": {
         "type": "boolean"
@@ -16112,6 +16383,12 @@
         "format": "date-time",
         "type": "string"
       },
+      "deferrals": {
+        "description": "How many times the task has been put off: its due date moved later.\nCounted by the vault when a task is saved, never set by hand; what the\ncoach reads to see that something is stuck. See\n`docs/plans/behaviour-change.md`.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
       "dueDate": {
         "format": "date",
         "type": [
@@ -17220,6 +17497,14 @@
           "tally": {
             "$ref": "#/$defs/Tally",
             "default": "value"
+          },
+          "tiny": {
+            "description": "The tiny version: a value below `min` that still counts as keeping\nthe target -- five minutes of a thirty-minute walk, one page of\ntwenty. Counts as a hit for streaks, consistency and Karma, so a hard\nday keeps the habit alive instead of breaking it. Only for a target\nwith a `min`; below it, and above zero. See\n`docs/plans/behaviour-change.md`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "type": "object"

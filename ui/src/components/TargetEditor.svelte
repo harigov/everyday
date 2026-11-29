@@ -63,7 +63,38 @@
   )
 
   function update(i: number, patch: Partial<Target>) {
-    onchange(targets.map((t, j) => (j === i ? { ...t, ...patch } : t)))
+    onchange(
+      targets.map((t, j) => {
+        if (j !== i) return t
+        const next = { ...t, ...patch }
+        // A tiny version is a fraction of the minimum: with no minimum
+        // there is nothing for it to be a fraction of.
+        if (next.min == null || (next.tiny != null && next.tiny >= next.min)) delete next.tiny
+        return next
+      }),
+    )
+  }
+
+  /** Whether a target can have a tiny version: a daily amount with a minimum. */
+  const canTiny = (t: Target) => t.min != null && t.per === 'day' && t.tally === 'value'
+
+  /** What was typed in each row's tiny field that was not kept, and why. */
+  let tinyProblem = $state<Record<number, string | undefined>>({})
+
+  /** Set a row's tiny version, refusing one that is not below the minimum. */
+  function setTiny(i: number, text: string) {
+    const t = targets[i]!
+    const n = number(text)
+    if (n === undefined) return
+    if (n === null || n === 0) {
+      tinyProblem[i] = undefined
+      update(i, { tiny: null })
+    } else if (t.min != null && n >= t.min) {
+      tinyProblem[i] = 'The tiny version has to be less than the minimum.'
+    } else {
+      tinyProblem[i] = undefined
+      update(i, { tiny: n })
+    }
   }
 
   function setBound(i: number, bound: Bound) {
@@ -183,6 +214,29 @@
           <Icon name="close" size={13} />
         </button>
       </div>
+      {#if canTiny(t)}
+        <div class="line tiny">
+          <label>
+            <span class="word">Tiny version</span>
+            <input
+              class="num"
+              type="number"
+              min="0"
+              step="any"
+              aria-label="Tiny version"
+              aria-describedby="tiny-hint-{i}"
+              aria-invalid={tinyProblem[i] ? 'true' : undefined}
+              value={t.tiny ?? ''}
+              onchange={(e) => setTiny(i, e.currentTarget.value)}
+            />
+          </label>
+          <span class="word">{tracker.unit}</span>
+        </div>
+        <p class="reads" id="tiny-hint-{i}">
+          {tinyProblem[i] ??
+            'Counts as kept on a hard day: 5 minutes of a 30-minute walk. Optional.'}
+        </p>
+      {/if}
       <!-- The sentence it will be read back as, with time in hours: typing
            "90" into a minutes field is easy to get wrong by a factor. -->
       <p class="reads">
@@ -233,6 +287,12 @@
   .num:focus {
     outline: none;
     border-color: var(--accent);
+  }
+
+  .tiny label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .and,

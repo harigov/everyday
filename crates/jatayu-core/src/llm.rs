@@ -369,6 +369,7 @@ where
 /// on the wire and in the record by serde alone; the request is built by
 /// serialising this, not from a second table of names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ReasoningEffort {
     /// Do not reason at all. `gpt-5.1` and later; Gemini.

@@ -312,6 +312,17 @@
       sub: true,
       about: 'When each brief comes, what it covers and where it goes.',
     },
+    // The assistant looking in on you: its own reasons, its own hours, and
+    // what you have told it matters. Beside Briefs, which are the other thing
+    // it does unprompted.
+    {
+      id: 'coach',
+      label: 'Coach',
+      icon: 'target',
+      group: 'apps',
+      sub: true,
+      about: 'When the assistant reaches out, how hard it pushes, and what you want from it.',
+    },
     {
       id: 'runs',
       label: PANE_LABELS.runs,
@@ -463,6 +474,7 @@
           t.id !== 'ai' &&
           t.id !== 'skills' &&
           t.id !== 'chat' &&
+          t.id !== 'coach' &&
           !isPane(t.id)) ||
         agent.supported,
     )

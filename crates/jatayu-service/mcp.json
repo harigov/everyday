@@ -87,6 +87,36 @@
       "title": "Add lab result"
     },
     {
+      "domain": "agent",
+      "effect": "write",
+      "name": "add_pause",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "First day of the pause. Format: YYYY-MM-DD.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Last day of the pause, inclusive. Format: YYYY-MM-DD.",
+            "type": "string"
+          },
+          "why": {
+            "description": "Sick, travelling, on holiday -- in a few words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Add pause"
+    },
+    {
       "domain": "tasks",
       "effect": "write",
       "name": "add_talking_point",
@@ -221,6 +251,25 @@
       "scope": "money",
       "sensitivity": "ordinary",
       "title": "Categorize transactions"
+    },
+    {
+      "domain": "agent",
+      "effect": "read",
+      "name": "coach_record",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "How many days back, 1 to 14. Defaults to 3.",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Coach record"
     },
     {
       "domain": "health",
@@ -1875,6 +1924,25 @@
       "scope": "health",
       "sensitivity": "ordinary",
       "title": "Glucose report"
+    },
+    {
+      "domain": "trackers",
+      "effect": "read",
+      "name": "habit_stats",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "tracker_id": {
+            "description": "From list_trackers. Leave out to read every habit that has a target.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "scope": "trackers",
+      "sensitivity": "ordinary",
+      "title": "Habit stats"
     },
     {
       "domain": "health",
@@ -3719,6 +3787,36 @@
       "title": "People due"
     },
     {
+      "domain": "tasks",
+      "effect": "write",
+      "name": "prepare_task",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "minutes": {
+            "description": "About how long it takes, once started.",
+            "type": "integer"
+          },
+          "steps": {
+            "description": "The steps in Markdown, short and concrete, the first one small enough to start in two minutes. At most 2,000 characters.",
+            "type": "string"
+          },
+          "task_id": {
+            "description": "From stuck_tasks or list_tasks.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "scope": "tasks",
+      "sensitivity": "ordinary",
+      "title": "Prepare task"
+    },
+    {
       "domain": "agent",
       "effect": "read",
       "name": "read_conversation",
@@ -3825,6 +3923,25 @@
       "scope": "health",
       "sensitivity": "ordinary",
       "title": "Read health document"
+    },
+    {
+      "domain": "agent",
+      "effect": "read",
+      "name": "read_karma",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "Days back, 1 to 90. Defaults to 14.",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Read karma"
     },
     {
       "domain": "journals",
@@ -4405,6 +4522,65 @@
       "title": "Set budget"
     },
     {
+      "domain": "agent",
+      "effect": "write",
+      "name": "set_next_wake",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "A time of day like 14:40 -- today, or tomorrow if that has passed -- or a full date and time like 2026-09-09T09:00:00-07:00.",
+            "type": "string"
+          },
+          "minutes": {
+            "description": "Minutes from now, 5 to 1440. Give this or `at`, not both.",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why then, in a sentence: 'when his 2pm ends', 'at 9:40 if he still has not answered'.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Set next wake"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "set_priority",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "horizon": {
+            "description": "Which one: this month, this week or today.",
+            "enum": [
+              "month",
+              "week",
+              "day"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "description": "What matters, in their words. Leave it empty to clear it -- when they say it no longer applies.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "horizon"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Set priority"
+    },
+    {
       "domain": "purpose",
       "effect": "write",
       "name": "set_purpose",
@@ -4553,6 +4729,10 @@
           "shelf_id": {
             "description": "For 'finished': which shelf. From list_shelves. Omit for every shelf.",
             "type": "string"
+          },
+          "tiny": {
+            "description": "The tiny version of a target with a `min`: a smaller amount, above zero and below `min`, that still keeps the habit alive on a hard day (5 minutes of a 30-minute walk). It counts as kept for streaks, consistency and Karma. 0 or null clears it; leave it out to keep what is there.",
+            "type": "number"
           },
           "tracker_id": {
             "description": "An existing tracker to set a target on. From list_trackers. Omit to make a new one with `measure`.",
@@ -4775,6 +4955,25 @@
       "scope": "agent",
       "sensitivity": "ordinary",
       "title": "Start watch"
+    },
+    {
+      "domain": "tasks",
+      "effect": "read",
+      "name": "stuck_tasks",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Most to return, 1 to 20. Defaults to 8.",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "scope": "tasks",
+      "sensitivity": "ordinary",
+      "title": "Stuck tasks"
     },
     {
       "domain": "purpose",
@@ -5937,6 +6136,27 @@
       "scope": "journals",
       "sensitivity": "ordinary",
       "title": "Write own journal"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "write_picture",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "markdown": {
+            "description": "The whole picture, in Markdown. It replaces the last one, so keep what is still true.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Write picture"
     }
   ]
 }

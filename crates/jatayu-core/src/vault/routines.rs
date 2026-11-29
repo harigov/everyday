@@ -26,9 +26,18 @@ const BRIEF_IS_THE_APPLICATIONS: &str =
 /// Held while [`Vault::set_brief`] looks for a brief's routine and saves it.
 static SET_BRIEF: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The same for the coach: made by switching the coach on in Settings.
+const COACH_IS_THE_APPLICATIONS: &str =
+    "the coach belongs to the application; switch it on or off in Settings \u{2192} Coach instead";
+
+/// Held while [`Vault::set_coach`] looks for the coach's routine and saves it.
+static SET_COACH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The refusal for making, unmaking or deleting `kind` by hand.
 fn owned_refusal(kind: &RoutineKind) -> Error {
-    if kind.brief().is_some() {
+    if kind.is_coach() {
+        Error::Invalid(COACH_IS_THE_APPLICATIONS.into())
+    } else if kind.brief().is_some() {
         Error::Invalid(BRIEF_IS_THE_APPLICATIONS.into())
     } else {
         Error::Invalid(DREAM_IS_THE_APPLICATIONS.into())
@@ -178,6 +187,26 @@ impl Vault {
         routine.touch();
         self.put_routine_unchecked(&routine)?;
         Ok(routine)
+    }
+
+    /// Switch the coach's deep pass on or off, thinking at `effort`, and hand
+    /// back its routine as saved. Made the first time through the one path
+    /// that may give a routine the `Coach` kind; after that only `enabled`
+    /// and the effort move.
+    pub fn set_coach(&self, on: bool, effort: crate::llm::ReasoningEffort) -> Result<Routine> {
+        self.writable()?;
+        let _held = SET_COACH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut routine = self.coach_routine()?.unwrap_or_else(|| Routine::coach(effort));
+        routine.enabled = on;
+        routine.effort = Some(effort);
+        routine.touch();
+        self.put_routine_unchecked(&routine)?;
+        Ok(routine)
+    }
+
+    /// The coach's routine, if the coach has ever been switched on.
+    pub fn coach_routine(&self) -> Result<Option<Routine>> {
+        Ok(self.routines()?.into_iter().find(|r| r.kind.is_coach()))
     }
 
     /// The routine behind one brief, if it has ever been switched on.

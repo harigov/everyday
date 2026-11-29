@@ -305,6 +305,7 @@ fn turn(svc: &Arc<Service>, conversation: ConversationId, prompt: &str) -> Turn 
         max_steps: None,
         tier: None,
         read_only: false,
+        effort: None,
     }
 }
 

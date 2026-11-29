@@ -54,7 +54,14 @@ import {
   type WidgetSize,
   type WidgetType,
 } from './dashboard'
-import { periodStart, streakTarget, summarise, type HabitSummary } from './habits'
+import {
+  consistency,
+  periodStart,
+  streakTarget,
+  summarise,
+  type Consistency,
+  type HabitSummary,
+} from './habits'
 import { promoteGmailInbox } from './mail'
 import type { Showing } from './onscreen'
 import { inShell } from './platform'
@@ -74,6 +81,7 @@ import type {
   BalanceReport,
   CalendarEvent,
   CalendarInfo,
+  CurrentPriorities,
   EntrySummary,
   HealthDay,
   Item,
@@ -88,6 +96,8 @@ import type {
   MeetingActivity,
   MonthSummary,
   NoteSummary,
+  Pause,
+  PriorityHorizon,
   ScreenReport,
   SourceSummary,
   Story,
@@ -163,6 +173,17 @@ const WEEK_NEEDS: ReadonlySet<Need> = new Set<Need>(['balance', 'weekTasks'])
  * minutes, so asking again costs a lookup rather than a trip to the network.
  */
 const EVERY_VISIT: ReadonlySet<Need> = new Set<Need>(['weather'])
+
+/** Whether the Karma card hides its numbers, kept on this device like the page picked. */
+const HIDE_POINTS_KEY = 'jatayu.overview.hidePoints'
+
+function savedHidePoints(): boolean {
+  try {
+    return localStorage.getItem(HIDE_POINTS_KEY) === 'on'
+  } catch {
+    return false
+  }
+}
 
 const layoutPref = pref<Widget[]>(
   'jatayu.overview.layout',
@@ -370,6 +391,13 @@ class OverviewState {
 
   /** Karma over the last year and in all, for the Karma card. */
   karma = $state<KarmaReport | null>(null)
+
+  /** The priorities as they read today, for "Priorities". */
+  priorities = $state<CurrentPriorities>({})
+  /** Days habits are not expected, so a streak can step over them. */
+  pauses = $state<Pause[]>([])
+  /** Whether the Karma card hides its numbers (the rank and squares stay). Per device. */
+  hidePoints = $state(savedHidePoints())
 
   /**
    * Open tasks due today or before, for "Tasks for today". A row ticked on
@@ -740,6 +768,54 @@ class OverviewState {
     return out
   }
 
+  /** Hide or show the Karma card's numbers. */
+  setHidePoints(hide: boolean) {
+    this.hidePoints = hide
+    try {
+      localStorage.setItem(HIDE_POINTS_KEY, hide ? 'on' : 'off')
+    } catch {
+      /* a preference that did not stick is not worth a banner */
+    }
+  }
+
+  /**
+   * Say what matters for `horizon`. The card shows the new words at once and
+   * is put back to what it had if the write does not go; the answer is the
+   * coach's own reading of all three, so it replaces them.
+   */
+  async setPriority(horizon: PriorityHorizon, text: string): Promise<boolean> {
+    const before = $state.snapshot(this.priorities)
+    const today = todayIso()
+    const words = text.trim()
+    this.priorities = {
+      ...this.priorities,
+      [horizon]: words ? { text: words, setOn: today, fresh: true } : null,
+    }
+    try {
+      this.priorities = await api.setPriority(horizon, words)
+      return true
+    } catch (e) {
+      this.priorities = before
+      await handle(e)
+      return false
+    }
+  }
+
+  /** `pauses` as a predicate over days, for `consistency`. */
+  paused = (iso: string): boolean => this.pauses.some((p) => iso >= p.from && iso <= p.to)
+
+  /** How a habit is going -- consistency over a fortnight or eight weeks, shields, returns. */
+  consistency(trackerId: string): Consistency | null {
+    const tracker = tracking.tracker(trackerId)
+    if (!tracker) return null
+    return consistency(
+      this.habitDays.filter((d) => d.trackerId === trackerId),
+      { kind: tracker.kind, source: tracker.source },
+      streakTarget(tracker),
+      { today: todayIso(), weekStart: this.#weekStart, paused: this.paused },
+    )
+  }
+
   reset() {
     this.#reading.clear()
     this.#fetched.clear()
@@ -765,6 +841,8 @@ class OverviewState {
     this.goingItems = []
     this.goingShelves = []
     this.karma = null
+    this.priorities = {}
+    this.pauses = []
     this.todayTasks = []
     this.importantMail = []
     this.snoozedMail = []
@@ -945,6 +1023,7 @@ class OverviewState {
           screenToday,
         ],
         karma,
+        coach,
       ] = await Promise.all([
         Promise.all([
           ask('balance', () => api.balance(this.weekStart, this.weekEnd), null),
@@ -1068,6 +1147,9 @@ class OverviewState {
         // A year of Karma, whatever the card's size: the narrower heatmap
         // draws fewer of the same weeks.
         ask('karma', () => api.karma(addDays(today, -KARMA_DAYS), today), null),
+        // Only the priorities, as said, and the pauses are drawn from it. A
+        // vault without the assistant has no coach to ask.
+        ask('coach', () => api.coachView(), null, app.supportsAssistant),
       ])
 
       // What lands is what this call read and nothing newer is reading:
@@ -1109,6 +1191,10 @@ class OverviewState {
       if (landed.has('healthToday')) this.healthDay = healthDay
       if (landed.has('screenToday')) this.screenToday = screenToday
       if (landed.has('karma')) this.karma = karma
+      if (landed.has('coach')) {
+        this.priorities = coach?.priorities ?? {}
+        this.pauses = coach?.pauses ?? []
+      }
       if (landed.has('today')) {
         this.bookedToday = blocks.reduce(
           (sum, b) => {

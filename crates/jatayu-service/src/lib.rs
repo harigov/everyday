@@ -49,6 +49,7 @@ pub mod browser;
 pub mod calendar_refresh;
 pub mod chat;
 pub mod clock;
+pub mod coach;
 pub mod command;
 pub mod connections;
 pub(crate) mod covers;

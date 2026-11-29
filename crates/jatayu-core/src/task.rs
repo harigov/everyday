@@ -420,6 +420,16 @@ pub struct Task {
     /// agree to. `None`: never looked at. See [`crate::filing`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filed: Option<crate::filing::FilingMark>,
+    /// How many times the task has been put off: its due date moved later.
+    /// Counted by the vault when a task is saved, never set by hand; what the
+    /// coach reads to see that something is stuck. See
+    /// `docs/plans/behaviour-change.md`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deferrals: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// What filing put a record under, when it did.
@@ -706,6 +716,7 @@ impl Task {
             nudged_at: None,
             source: None,
             filed: None,
+            deferrals: 0,
         }
     }
 
@@ -725,6 +736,7 @@ impl Task {
     /// copy from before a deadline's reminder went out does not send it again.
     pub fn keep_server_fields(&mut self, stored: &Task) {
         self.nudged_at = self.nudged_at.max(stored.nudged_at);
+        self.deferrals = self.deferrals.max(stored.deferrals);
         if self.filed.is_some() || stored.filed.is_none() {
             return;
         }

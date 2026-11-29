@@ -88,6 +88,8 @@ mod micwatch;
 mod mobile;
 mod navigation;
 mod notice;
+#[cfg(desktop)]
+mod presence;
 // A meeting's notes and action items on the panel. See `notescard`.
 #[cfg(desktop)]
 mod notescard;

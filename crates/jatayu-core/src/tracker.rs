@@ -282,24 +282,48 @@ pub struct Target {
     pub per: Period,
     #[serde(default)]
     pub tally: Tally,
+    /// The tiny version: a value below `min` that still counts as keeping
+    /// the target -- five minutes of a thirty-minute walk, one page of
+    /// twenty. Counts as a hit for streaks, consistency and Karma, so a hard
+    /// day keeps the habit alive instead of breaking it. Only for a target
+    /// with a `min`; below it, and above zero. See
+    /// `docs/plans/behaviour-change.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiny: Option<f64>,
 }
 
 impl Target {
     pub fn at_least(min: f64, per: Period) -> Self {
-        Self { min: Some(min), max: None, per, tally: Tally::Value }
+        Self { min: Some(min), max: None, per, tally: Tally::Value, tiny: None }
     }
 
     pub fn at_most(max: f64, per: Period) -> Self {
-        Self { min: None, max: Some(max), per, tally: Tally::Value }
+        Self { min: None, max: Some(max), per, tally: Tally::Value, tiny: None }
     }
 
     pub fn between(min: f64, max: f64, per: Period) -> Self {
-        Self { min: Some(min), max: Some(max), per, tally: Tally::Value }
+        Self { min: Some(min), max: Some(max), per, tally: Tally::Value, tiny: None }
     }
 
     /// Something recorded on at least `times` days of every `per`.
     pub fn days(times: u32, per: Period) -> Self {
-        Self { min: Some(f64::from(times)), max: None, per, tally: Tally::Days }
+        Self { min: Some(f64::from(times)), max: None, per, tally: Tally::Days, tiny: None }
+    }
+
+    /// Whether `value` keeps this target: within its bounds, or at least its
+    /// tiny version without going over a max. The one rule streaks,
+    /// consistency and Karma share.
+    pub fn kept_by(&self, value: f64) -> bool {
+        let within = self.min.is_none_or(|m| value >= m) && self.max.is_none_or(|x| value <= x);
+        if within {
+            return true;
+        }
+        // The tiny version: short of the minimum, but a real, deliberate
+        // amount. Never past a maximum -- tiny forgives effort, not excess.
+        match (self.tiny, self.min) {
+            (Some(t), Some(_)) => value > 0.0 && value >= t && self.max.is_none_or(|x| value <= x),
+            _ => false,
+        }
     }
 
     /// Pull the bounds back into sense, answering whether any are left.
@@ -319,6 +343,12 @@ impl Target {
             self.min = Some(hi);
             self.max = Some(lo);
         }
+        // A tiny version only makes sense below a minimum: it is the
+        // smaller thing that still counts.
+        self.tiny = self
+            .tiny
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .filter(|t| self.min.is_some_and(|m| *t < m));
         self.min.is_some() || self.max.is_some()
     }
 
@@ -367,7 +397,13 @@ impl Target {
             (None, Some(hi)) => format!("at most {}", quantity(hi)),
             (None, None) => return "no target".into(),
         };
-        format!("{bound} a {}", self.per.as_str())
+        let mut text = format!("{bound} a {}", self.per.as_str());
+        if let Some(tiny) = self.tiny {
+            // "30 min a day, 5 at the least": the smaller version that
+            // still keeps it.
+            text.push_str(&format!(", {} at the least", format_number(tiny)));
+        }
+        text
     }
 }
 
@@ -381,6 +417,12 @@ pub struct TargetProgress {
     /// So far, up to and including the day asked about.
     pub value: f64,
     pub standing: Standing,
+    /// The period's value keeps the target so far: within its bounds, or at
+    /// least its tiny version ([`Target::kept_by`]). `standing` stays the
+    /// bounds-only answer, so a tiny keep reads `Short` there and `true`
+    /// here.
+    #[serde(default)]
+    pub kept: bool,
     /// What the minimum would come to by now at an even pace, for a period
     /// longer than a day. `None` where pace means nothing: a daily target,
     /// or one with no minimum. "5 of 12 books" means nothing without it.
@@ -820,7 +862,14 @@ impl Tracker {
             (Period::Day, _) | (_, None) => None,
             (_, Some(min)) => Some(min * span(from, today) / span(from, to)),
         };
-        TargetProgress { from, to, value, standing: target.standing(value), on_pace }
+        TargetProgress {
+            from,
+            to,
+            value,
+            standing: target.standing(value),
+            kept: target.kept_by(value),
+            on_pace,
+        }
     }
 
     pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
@@ -1089,6 +1138,66 @@ pub fn format_number(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tiny_version_keeps_a_target_the_full_one_would_miss() {
+        let walk = Target { tiny: Some(5.0), ..Target::at_least(30.0, Period::Day) };
+        assert!(walk.kept_by(30.0));
+        assert!(walk.kept_by(5.0), "the tiny version is inclusive");
+        assert!(walk.kept_by(12.0));
+        assert!(!walk.kept_by(4.0));
+        assert!(!walk.kept_by(0.0));
+        // The bounds-only answer is unchanged.
+        assert_eq!(walk.standing(5.0), Standing::Short);
+        // Without a tiny version it is just the bounds.
+        assert!(!Target::at_least(30.0, Period::Day).kept_by(5.0));
+        // Never past a maximum.
+        let capped = Target { tiny: Some(5.0), ..Target::between(30.0, 60.0, Period::Day) };
+        assert!(capped.kept_by(10.0));
+        assert!(!capped.kept_by(61.0));
+        // A limit has nothing to be tiny about.
+        assert!(Target::at_most(60.0, Period::Day).kept_by(60.0));
+        assert!(!Target::at_most(60.0, Period::Day).kept_by(61.0));
+    }
+
+    #[test]
+    fn normalize_drops_a_tiny_version_that_makes_no_sense() {
+        let keep = |tiny: Option<f64>, base: Target| {
+            let mut t = Target { tiny, ..base };
+            assert!(t.normalize());
+            t.tiny
+        };
+        let min30 = Target::at_least(30.0, Period::Day);
+        assert_eq!(keep(Some(5.0), min30), Some(5.0));
+        assert_eq!(keep(Some(0.0), min30), None);
+        assert_eq!(keep(Some(-1.0), min30), None);
+        assert_eq!(keep(Some(30.0), min30), None, "not smaller than the minimum");
+        assert_eq!(keep(Some(40.0), min30), None);
+        assert_eq!(keep(Some(f64::NAN), min30), None);
+        assert_eq!(keep(Some(5.0), Target::at_most(60.0, Period::Day)), None, "no minimum");
+    }
+
+    #[test]
+    fn a_tiny_version_is_described_and_progress_reports_it_kept() {
+        let walk = Target { tiny: Some(5.0), ..Target::at_least(30.0, Period::Day) };
+        assert_eq!(walk.describe("minutes"), "at least 30 minutes a day, 5 at the least");
+        let mut t = Tracker::new("Walk", TrackerKind::Amount);
+        t.targets = vec![walk];
+        let today = Date::constant(2026, 9, 9);
+        let day = |sum: f64| TrackerDay {
+            tracker_id: t.id,
+            date: today,
+            count: 1,
+            sum,
+            max: sum,
+            first_at: None,
+            last_at: None,
+        };
+        let p = t.progress(&walk, &[day(8.0)], today);
+        assert_eq!(p.standing, Standing::Short);
+        assert!(p.kept);
+        assert!(!t.progress(&walk, &[day(3.0)], today).kept);
+    }
 
     #[test]
     fn a_target_with_no_bound_left_is_no_target() {

@@ -22,7 +22,8 @@
 //! A tracker's targets are one column, `; `-separated, each written
 //! `min..max per period` with either bound left out when there is none and
 //! `days` before `per` when it counts days rather than adding values up:
-//! `60..120 per week`, `..60 per day`, `3.. days per week`. Its source is
+//! `60..120 per week`, `..60 per day`, `3.. days per week`, and `30.. per day tiny 5` with a tiny
+//! version. Its source is
 //! `manual`, `time`, or `finished` with a shelf's id after it when it counts
 //! one shelf; a tracker counting screen time or a health metric has what it
 //! counts after the word, as JSON. A derived tracker's file holds no
@@ -347,14 +348,18 @@ fn cadence(text: &str) -> Option<Target> {
     (times > 0).then(|| Target::days(times, Period::parse(per.trim()).unwrap_or(Period::Day)))
 }
 
-/// `60..120 per week; 3.. days per week`. See the module docs.
+/// `60..120 per week; 3.. days per week; 30.. per day tiny 5`. See the
+/// module docs.
 fn targets_text(targets: &[Target]) -> String {
     targets
         .iter()
         .map(|t| {
             let bound = |b: Option<f64>| b.map(|v| v.to_string()).unwrap_or_default();
             let days = if t.tally == Tally::Days { " days" } else { "" };
-            format!("{}..{}{days} per {}", bound(t.min), bound(t.max), t.per.as_str())
+            // The tiny version after the period: `30.. per day tiny 5`. Older
+            // archives have none, and read as before.
+            let tiny = t.tiny.map(|v| format!(" tiny {v}")).unwrap_or_default();
+            format!("{}..{}{days} per {}{tiny}", bound(t.min), bound(t.max), t.per.as_str())
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -366,15 +371,24 @@ fn targets_text(targets: &[Target]) -> String {
 fn parse_targets(text: &str) -> Vec<Target> {
     text.split(';')
         .filter_map(|piece| {
-            let (bounds, per) = piece.trim().split_once(" per ")?;
+            let (piece, tiny) = match piece.trim().rsplit_once(" tiny ") {
+                Some((rest, tiny)) => (rest, tiny.trim().parse::<f64>().ok()),
+                None => (piece.trim(), None),
+            };
+            let (bounds, per) = piece.split_once(" per ")?;
             let (bounds, tally) = match bounds.trim().strip_suffix(" days") {
                 Some(b) => (b, Tally::Days),
                 None => (bounds.trim(), Tally::Value),
             };
             let (min, max) = bounds.split_once("..")?;
             let bound = |b: &str| b.trim().parse::<f64>().ok();
-            let mut target =
-                Target { min: bound(min), max: bound(max), per: Period::parse(per.trim())?, tally };
+            let mut target = Target {
+                min: bound(min),
+                max: bound(max),
+                per: Period::parse(per.trim())?,
+                tally,
+                tiny,
+            };
             target.normalize().then_some(target)
         })
         .collect()
@@ -455,11 +469,13 @@ mod tests {
             Target::days(3, Period::Week),
             Target::at_least(12.0, Period::Year),
             Target::at_least(1.5, Period::Quarter),
+            Target { tiny: Some(5.0), ..Target::at_least(30.0, Period::Day) },
         ];
         let text = targets_text(&targets);
         assert_eq!(
             text,
-            "60..120 per week; ..60 per day; 3.. days per week; 12.. per year; 1.5.. per quarter"
+            "60..120 per week; ..60 per day; 3.. days per week; 12.. per year; \
+             1.5.. per quarter; 30.. per day tiny 5"
         );
         assert_eq!(parse_targets(&text), targets);
         assert!(parse_targets("").is_empty());

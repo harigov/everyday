@@ -235,6 +235,16 @@ const REFUSED_WHILE_DRAFTING: &[&str] = &[
     // `Drafting::direct` -- see the scheduler -- and a drafting caller that
     // has not is refused like any other write with no builder.
     "write_own_journal",
+    // What the coach keeps is its own, and the deep pass writes it for real by
+    // naming these in `Drafting::direct`, which bypasses drafting. Priorities
+    // and pauses are only ever the person's own words, so a drafting caller
+    // is refused them; so is writing steps onto a task, which is a change to
+    // the person's task a dream proposes through `update_task` instead.
+    "write_picture",
+    "set_priority",
+    "set_next_wake",
+    "add_pause",
+    "prepare_task",
     // The library, and how much of a tracker's target was hit, are not one
     // of the five kinds `docs/plans/dreaming.md` lets a dream propose.
     "create_item",
@@ -596,6 +606,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
         source: Some(ProposalSource::Run { run_id }),
         direct: Vec::new(),
         max_proposals: Some(2),
+        coach: false,
     };
     let drafting_ctx = ctx_drafting(&v, drafting);
 
@@ -626,6 +637,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
             }),
             direct: Vec::new(),
             max_proposals: Some(1),
+            coach: false,
         },
     );
     tools::dispatch(&unbounded, "remember", &json!({ "fact": "Not a run" }))

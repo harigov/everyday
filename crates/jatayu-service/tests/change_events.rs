@@ -1339,6 +1339,22 @@ async fn every_offline_write_announces_what_was_written_down() {
         json!({ "settings": serde_json::to_value(&agent_settings).unwrap() }),
     )
     .await;
+    // The coach: its settings (switching it on makes its routine, so a
+    // `Routine` change comes beside the declared `Settings` one), a priority
+    // and the pauses -- the person's own writes into its book -- and a pass
+    // asked for by hand, which only queues a run, as `run_routine` does.
+    let mut coach_settings = call(&svc, &h, "coach_view", json!({})).await["settings"].clone();
+    coach_settings["on"] = json!(true);
+    run(&svc, &h, "save_coach_settings", json!({ "settings": coach_settings })).await;
+    run(&svc, &h, "set_priority", json!({ "horizon": "week", "text": "Ship the beta" })).await;
+    run(
+        &svc,
+        &h,
+        "save_pauses",
+        json!({ "pauses": [{ "from": "2026-12-20", "to": "2026-12-27", "why": "Away" }] }),
+    )
+    .await;
+    run(&svc, &h, "coach_think_now", json!({})).await;
     // A site given as an address is listed as its host, and taken off by any
     // spelling of it.
     run(&svc, &h, "trust_site", json!({ "site": "https://www.Docs.example/guide?page=2" })).await;

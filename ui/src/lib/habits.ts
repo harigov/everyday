@@ -74,6 +74,11 @@ export interface HabitPeriod {
    * as one would make every streak break on a Tuesday.
    */
   partial: boolean
+  /**
+   * Inside a pause. The state reads `unrecorded` -- the period is skipped by
+   * every count and never breaks a streak -- and this says why.
+   */
+  paused?: boolean
 }
 
 /** What the habits list draws for one tracker. */
@@ -88,6 +93,10 @@ export interface HabitSummary {
   periods: HabitPeriod[]
   /** Days with something recorded, newest last. What the heatmap draws. */
   days: string[]
+  /** Shields held now: spent on a miss they covered, so `streak` carried on. */
+  shields?: number
+  /** Times a kept period followed at least two missed ones. */
+  returns?: number
 }
 
 /** What a tracker with no target of its own is held to: some of it, daily. */
@@ -219,14 +228,84 @@ function stateOf(
   const standing = standingOf(target, value)
   if (!partial) {
     if (!anything && (reading || (manual && target.min == null))) return 'unrecorded'
-    return standing === 'within' ? 'met' : 'missed'
+    return keptBy(target, value) ? 'met' : 'missed'
   }
   // Still running. Past a maximum is past it for good; a minimum reached
   // with no maximum above it is reached for good. Anything else can go
   // either way before the period ends.
   if (standing === 'over') return 'missed'
-  if (target.max == null && standing === 'within') return 'met'
+  // A tiny version counts as reached too: it keeps the habit, and a bigger
+  // day cannot take that back.
+  if (target.max == null && keptBy(target, value)) return 'met'
   return 'open'
+}
+
+/**
+ * Is every day of a period that has begun inside a pause?
+ *
+ * All of them, not any: a week with one sick day in it is still a week you
+ * could have kept, and skipping it would hide a real miss. Days after
+ * `today` are not yet anything, so they are left out of the question.
+ */
+function wholePeriodPaused(
+  start: string,
+  end: string,
+  today: string,
+  paused: (iso: string) => boolean,
+): boolean {
+  const last = end < today ? end : today
+  if (last < start) return false
+  for (let at = start, guard = 0; at <= last && guard < 400; at = addDays(at, 1), guard++) {
+    if (!paused(at)) return false
+  }
+  return true
+}
+
+/** Kept periods in a row that earn a shield. */
+function shieldEvery(per: Period): number {
+  return per === 'day' ? SHIELD_EVERY_DAYS : SHIELD_EVERY_WEEKS
+}
+
+/**
+ * Walk periods oldest to newest, the one simulation streaks, bests, shields
+ * and returns all come out of -- the same as `jatayu_core::habit`.
+ *
+ * Kept: the run grows, and every seventh (daily) or fourth (longer) in a
+ * row earns a shield, up to `MAX_SHIELDS`. Missed: a held shield is spent
+ * and the run carries on; with none the run is zero. Open, unrecorded and
+ * paused periods are stepped over, so they neither extend nor break
+ * anything. A period after `current` has not begun.
+ *
+ * A return is a kept period after at least two missed in a row, whether or
+ * not a shield covered them: the person still came back.
+ */
+function walk(periods: HabitPeriod[], current: string, per: Period) {
+  const every = shieldEvery(per)
+  let run = 0
+  let best = 0
+  let keptRow = 0
+  let shields = 0
+  let missedRow = 0
+  let returns = 0
+  let total = 0
+  for (const p of periods) {
+    if (p.start > current) continue
+    if (p.state === 'met') {
+      total++
+      if (missedRow >= RETURN_AFTER_MISSED) returns++
+      missedRow = 0
+      run++
+      keptRow++
+      best = Math.max(best, run)
+      if (keptRow % every === 0) shields = Math.min(MAX_SHIELDS, shields + 1)
+    } else if (p.state === 'missed') {
+      missedRow++
+      keptRow = 0
+      if (shields > 0) shields--
+      else run = 0
+    }
+  }
+  return { streak: run, best, shields, returns, total }
 }
 
 /**
@@ -243,6 +322,7 @@ export function summarise(
   target: Target | null | undefined,
   window: { from: string; to: string; today: string },
   weekStart: number,
+  paused?: (iso: string) => boolean,
 ): HabitSummary {
   const goal = target ?? DAILY
   const manual = !tracker.source || tracker.source.type === 'manual'
@@ -264,44 +344,28 @@ export function summarise(
       // after it -- a window that runs into next week has periods that
       // have not begun, and neither kind is a failure.
       const partial = start >= current
+      const isPaused = !!paused && wholePeriodPaused(start, end, window.today, paused)
       return {
         start,
         end,
         value,
         standing: standingOf(goal, value),
-        state: stateOf(
-          goal,
-          value,
-          partial,
-          inside.some((d) => d.count > 0),
-          manual,
-          reading,
-        ),
+        state: isPaused
+          ? 'unrecorded'
+          : stateOf(
+              goal,
+              value,
+              partial,
+              inside.some((d) => d.count > 0),
+              manual,
+              reading,
+            ),
         partial,
+        ...(isPaused ? { paused: true } : {}),
       }
     })
 
-  // The streak walks back from the current period. A met period extends
-  // it, a missed one ends it, and one not yet decided -- or never recorded
-  // -- is stepped over: one of three runs on a Wednesday is not yet a break.
-  let streak = 0
-  for (let i = periods.length - 1; i >= 0; i--) {
-    const p = periods[i]!
-    if (p.start > current) continue
-    if (p.state === 'met') streak++
-    else if (p.state === 'missed') break
-  }
-
-  let best = 0
-  let run = 0
-  for (const p of periods) {
-    if (p.state === 'met') {
-      run++
-      best = Math.max(best, run)
-    } else if (p.state === 'missed') {
-      run = 0
-    }
-  }
+  const { streak, best, shields, returns } = walk(periods, current, goal.per)
 
   // Rate over *closed*, decided periods only. Counting the week you are two
   // days into as a miss reports every Tuesday as a decline.
@@ -309,7 +373,7 @@ export function summarise(
   const rate =
     decided.length === 0 ? null : decided.filter((p) => p.state === 'met').length / decided.length
 
-  return { streak, best, rate, periods, days: hitDays }
+  return { streak, best, rate, periods, days: hitDays, shields, returns }
 }
 
 /** Where the current period of one target has got to. */
@@ -374,4 +438,124 @@ export function progress(
 export function describeStreak(streak: number, per: Period): string {
   if (streak === 0) return 'no streak'
   return `${streak} ${per}${streak === 1 ? '' : 's'}`
+}
+
+// ── Consistency, shields, pauses, the tiny version ──────────────────────
+// The mirror of `jatayu_core::habit` (see its module docs for the rules):
+// how a habit is going, the way a person reads it.
+
+/** Days the consistency of a daily habit is read over. */
+export const CONSISTENCY_DAYS = 14
+/** Weeks the consistency of a weekly (or longer) habit is read over. */
+export const CONSISTENCY_WEEKS = 8
+/** The most shields held at once. */
+export const MAX_SHIELDS = 2
+/** Kept periods in a row that earn a shield, for a daily habit. */
+export const SHIELD_EVERY_DAYS = 7
+/** Kept periods in a row that earn a shield, for a weekly (or longer) one. */
+export const SHIELD_EVERY_WEEKS = 4
+/** How many missed periods in a row make the next kept one a return. */
+export const RETURN_AFTER_MISSED = 2
+
+/** How one habit is going -- `jatayu_core::habit::HabitStats`. */
+export interface Consistency {
+  /** Kept periods in the window. */
+  kept: number
+  /** Periods in the window that counted. */
+  of: number
+  unit: 'days' | 'weeks'
+  /** The current streak, shields spent included. */
+  streak: number
+  best: number
+  /** Shields held now. */
+  shields: number
+  /** Returns after a miss. */
+  returns: number
+  /** Kept periods in all. */
+  total: number
+  lastKept: string | null
+  keptNow: boolean
+}
+
+/**
+ * Whether `value` keeps `target`: within its bounds, or at least its tiny
+ * version. One rule for streaks, consistency and Karma.
+ *
+ * The tiny version only exists below a minimum, only counts above nothing,
+ * and never rescues a value over the maximum. A target with no minimum is
+ * kept by zero (staying under a limit), which is why the "above nothing"
+ * is asked of the tiny path alone.
+ */
+export function keptBy(target: Target, value: number): boolean {
+  if (target.max != null && value > target.max) return false
+  if (target.min == null || value >= target.min) return true
+  return target.tiny != null && value > 0 && value >= target.tiny
+}
+
+/**
+ * How `tracker` is going against `target` up to `today`, from its days, with
+ * `paused` saying which days are in a pause. `weekStart` is 0 for Sunday.
+ *
+ * `days` may be any span: the more history, the truer `best`, `total` and
+ * `returns`. Counting starts at the first day there is anything for, so a
+ * habit begun last week has not missed the months before it. The window the
+ * headline reads over (`kept` of `of`) is the last fourteen days, or eight
+ * periods for a weekly one, and counts the open period only once it is kept.
+ */
+export function consistency(
+  days: TrackerDay[],
+  tracker: Pick<Tracker, 'kind' | 'source'>,
+  target: Target,
+  opts: { today: string; weekStart: number; paused?: (iso: string) => boolean },
+): Consistency {
+  const { today, weekStart, paused } = opts
+  const per = target.per
+  const unit = per === 'day' ? 'days' : 'weeks'
+  const upto = days.filter((d) => d.date <= today)
+  const recordedDays = [
+    ...new Set(upto.filter((d) => recorded(d, tracker)).map((d) => d.date)),
+  ].sort()
+  const first = upto.length === 0 ? today : upto.reduce((a, d) => (d.date < a ? d.date : a), today)
+  // `periodsBetween` stops after a thousand; walking from the oldest, that
+  // would drop today. A few years back is plenty for a best or a total.
+  const floor = addDays(today, -900)
+  const from = periodStart(first > floor ? first : floor, per, weekStart)
+  const summary = summarise(upto, tracker, target, { from, to: today, today }, weekStart, paused)
+  const current = periodStart(today, per, weekStart)
+  const counted = summary.periods.filter((p) => p.start <= current)
+
+  const windowStart =
+    per === 'day'
+      ? addDays(today, -(CONSISTENCY_DAYS - 1))
+      : (counted[Math.max(0, counted.length - CONSISTENCY_WEEKS)]?.start ?? from)
+  let kept = 0
+  let of = 0
+  for (const p of counted) {
+    if (p.start < windowStart) continue
+    if (p.state === 'met') {
+      kept++
+      of++
+    } else if (p.state === 'missed' && !p.partial) of++
+  }
+
+  const lastMet = [...counted].reverse().find((p) => p.state === 'met')
+  let lastKept: string | null = null
+  if (lastMet) {
+    const inside = recordedDays.filter((d) => d >= lastMet.start && d <= lastMet.end)
+    lastKept = inside[inside.length - 1] ?? lastMet.start
+  }
+  const now = counted.find((p) => p.start === current)
+
+  return {
+    kept,
+    of,
+    unit,
+    streak: summary.streak,
+    best: summary.best,
+    shields: summary.shields ?? 0,
+    returns: summary.returns ?? 0,
+    total: counted.filter((p) => p.state === 'met').length,
+    lastKept,
+    keptNow: now?.state === 'met',
+  }
 }

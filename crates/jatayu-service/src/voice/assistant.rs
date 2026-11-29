@@ -102,6 +102,7 @@ impl VoiceAssistant for ServiceAssistant {
                 max_steps: None,
                 tier: None,
                 read_only: false,
+                effort: None,
             })
             .await?;
             service.announce_turn(&turned, conversation, Some(origin.to_string()));

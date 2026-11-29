@@ -16,8 +16,13 @@ const {
   habitPoints,
   karmaLevel,
   karmaSummary,
+  rankFor,
   scoreDay,
   signed,
+  standingFor,
+  LOSS_FLOOR,
+  RETURN_POINTS,
+  DEED_CAPS,
 } = karma
 
 const { check, finish } = makeCheck()
@@ -93,7 +98,26 @@ check(
   DAY_CEILING,
 )
 const bad = scoreDay('2026-11-16', [deed('task', 10), deed('habit', -50), deed('habit', -50)])
-check('losses are never capped', [bad.earned, bad.lost, bad.net], [10, -100, -90])
+check('losses are held to the floor', [bad.earned, bad.lost, bad.net], [10, LOSS_FLOOR, -30])
+check('the floor is -40', LOSS_FLOOR, -40)
+check('the deeds still list every slip', bad.deeds.filter((d) => d.points < 0).length, 2)
+check(
+  'losses under the floor are untouched',
+  scoreDay('2026-11-16', [deed('habit', -15), deed('habit', -10)]).lost,
+  -25,
+)
+const back = scoreDay('2026-11-16', [deed('return', RETURN_POINTS), deed('return', RETURN_POINTS)])
+check('a return is a gain', [RETURN_POINTS, back.earned], [5, 10])
+check(
+  'returns are capped at ten',
+  scoreDay('2026-11-16', [deed('return', 5), deed('return', 5), deed('return', 5)]).earned,
+  DEED_CAPS.return,
+)
+check(
+  'a return does not lift a loss',
+  scoreDay('2026-11-16', [deed('return', 5), deed('habit', -50)]).net,
+  5 + LOSS_FLOOR,
+)
 check('gains are listed first', bad.deeds[0].points > 0, true)
 
 check('a day of nothing is the neutral square', karmaLevel(0), 0)
@@ -133,6 +157,55 @@ check(
   null,
 )
 check('nothing at all', karmaSummary([], '2026-11-16', 1), { week: 0, best: null, streak: 0 })
+
+const tiny = tracker('amount', {
+  targets: [{ min: 30, per: 'day', tally: 'value', tiny: 5 }],
+})
+check('a tiny day earns', habitPoints(tiny, day(1, 5)), HABIT_DEFAULT)
+check('below the tiny does not', habitPoints(tiny, day(1, 4)), 0)
+check('a nought is no tiny', habitPoints(tiny, day(1, 0)), 0)
+check('a full day still earns', habitPoints(tiny, day(1, 30)), HABIT_DEFAULT)
+check(
+  'a tiny does not get past a maximum',
+  habitPoints(
+    tracker('amount', { targets: [{ min: 30, max: 60, per: 'day', tally: 'value', tiny: 5 }] }),
+    day(1, 90),
+  ),
+  0,
+)
+
+check(
+  'ranks by threshold',
+  [0, 299, 300, 999, 1000, 2499, 2500, 4999, 5000, 8999, 9000, 14999, 15000, 1e6].map(rankFor),
+  [
+    'shishya',
+    'shishya',
+    'abhyasi',
+    'abhyasi',
+    'sadhaka',
+    'sadhaka',
+    'tapasvi',
+    'tapasvi',
+    'yogi',
+    'yogi',
+    'muni',
+    'muni',
+    'siddha',
+    'siddha',
+  ],
+)
+check('below zero is still the first rank', rankFor(-50), 'shishya')
+check('standing says what is next', standingFor(250), {
+  rank: 'shishya',
+  next: 'abhyasi',
+  toNext: 50,
+})
+check('the top has no next', standingFor(20000), { rank: 'siddha', next: null, toNext: null })
+check('a rank reached is not lost', standingFor(200, 'abhyasi'), {
+  rank: 'abhyasi',
+  next: 'sadhaka',
+  toNext: 800,
+})
 
 await close()
 finish('karma')

@@ -318,6 +318,7 @@ async fn a_typed_turn_is_not_offered_dictation_even_with_a_typist_about() {
         max_steps: None,
         tier: None,
         read_only: false,
+        effort: None,
     })
     .await
     .unwrap();

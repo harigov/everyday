@@ -1,4 +1,5 @@
 use super::*;
+use jatayu_core::coach::prompts::COACH_RUN;
 
 /// The zone to reckon a turn in: the person's, else this machine's.
 ///
@@ -78,6 +79,9 @@ pub(super) struct TurnMeta {
     /// Set when this turn may only read -- see [`Turn::read_only`]. Read by
     /// [`build`], which offers it reading tools and nothing that reaches out.
     pub(super) read_only: bool,
+    /// How hard the model thinks on this turn, over its tier's setting.
+    /// See `Turn::effort`.
+    pub(super) effort: Option<jatayu_core::llm::ReasoningEffort>,
     /// Which kits of tools this turn is offered besides the core, and whether
     /// it is routed at all -- see [`kits`]. Shared with `load_tools`, which
     /// adds to it, and with [`stream`], which builds the agent again when it
@@ -338,6 +342,12 @@ pub(super) fn build(
     // handed the model. (`start_research` is the one exception, and not
     // because of that: see [`JobTools`].)
     let is_dream = meta.drafting.is_some();
+    // Whether it is the coach's deep pass: drafting like a dream, but a pass
+    // that senses and reaches out through tools of its own, and may look
+    // things up on the web -- a goal's research, a place for a plan. Nothing
+    // else a dream is kept from is handed to it: no browser, pictures,
+    // connections, plan or choices.
+    let is_coach = meta.drafting.as_ref().is_some_and(|d| d.coach);
     // Whether this turn may change anything. A brief and a watch's look may
     // not: they are offered what reads, and every paragraph of guidance that
     // describes a way to write, ask or plan is left out with the tools.
@@ -474,23 +484,30 @@ pub(super) fn build(
     // whether the assistant may talk to strangers' computers at all.
     // A turn that may only read is kept to the vault, a watch's look
     // excepted: see `may_reach_out`.
-    let web = may_reach_out && settings.web;
+    let web = (may_reach_out || is_coach) && settings.web;
     if web {
         offered.push(web_search_tool());
         offered.push(read_web_page_tool());
         offered.push(get_weather_tool(home.clone()));
         // Searching and weather are the core's; looking an item up for the
         // library, finding pictures and finding places are each a kit's.
-        if joined.has(tools::Kit::Library) {
+        // The coach is handed the first three only.
+        if may_reach_out && joined.has(tools::Kit::Library) {
             offered.push(look_up_item_tool(vault.clone()));
         }
-        if joined.has(tools::Kit::Pictures) {
+        if may_reach_out && joined.has(tools::Kit::Pictures) {
             offered.push(search_images_tool());
         }
-        if joined.has(tools::Kit::Places) {
+        if may_reach_out && joined.has(tools::Kit::Places) {
             offered.push(crate::maps::search_places_tool(home.clone()));
             offered.push(crate::maps::get_directions_tool(home.clone(), zone.clone()));
         }
+    }
+    // What a coach pass senses with and reaches the owner by. Declared here
+    // rather than in the catalogue, so drafting does not turn them into
+    // proposals: they run for real, and `reach` keeps the limits.
+    if is_coach {
+        offered.extend(coach_tools(meta.service.clone()));
     }
     // The browser: on its own switch, under the web's, wherever a person
     // could be there to answer for what it types -- not a dream, and not a
@@ -678,7 +695,7 @@ pub(super) fn build(
     };
     preamble.push_str(
         &Guidance {
-            web: match (may_reach_out, web) {
+            web: match (may_reach_out || is_coach, web) {
                 (false, _) => None,
                 (true, on) => Some(on),
             },
@@ -758,6 +775,11 @@ pub(super) fn build(
     // the next, and a provider's cache shares everything above it between
     // them all. (The guidance changes too, once, the turn a long thread
     // first has its start left out; one turn's miss, and then it holds.)
+    // A coach pass is told it is one, in place of the dream's account of
+    // itself, which is what `scheduled_context` hands every drafting run.
+    let coach_context = (is_coach && context.is_some())
+        .then(|| context.unwrap_or_default().replacen(DREAM_RUN, COACH_RUN, 1));
+    let context = coach_context.as_deref().or(context);
     if let Some(context) = context.map(str::trim).filter(|c| !c.is_empty()) {
         preamble.push_str("\n\n");
         preamble.push_str(context);
@@ -782,7 +804,7 @@ pub(super) fn build(
     let builder = AgentBuilder::new(client.completion_model(&model.model))
         .preamble(&preamble)
         .default_max_turns(meta.max_steps);
-    let model = model_for_turn(model, meta.spoken);
+    let model = model_for_turn(model, meta.spoken, meta.effort);
     let builder = crate::llm::configure(builder, &model);
 
     // The builder is a typestate: the first tool moves it from "no tools" to
@@ -809,10 +831,18 @@ pub(super) fn build(
 pub(super) fn model_for_turn(
     model: &jatayu_core::llm::LLMModelConfig,
     spoken: bool,
+    effort: Option<jatayu_core::llm::ReasoningEffort>,
 ) -> std::borrow::Cow<'_, jatayu_core::llm::LLMModelConfig> {
     if spoken && model.reasoning_effort.is_some() {
         std::borrow::Cow::Owned(jatayu_core::llm::LLMModelConfig {
             reasoning_effort: None,
+            ..model.clone()
+        })
+    } else if !spoken && effort.is_some() && effort != model.reasoning_effort {
+        // A turn that asked to think harder (or less) than the tier's own
+        // setting: the coach's deep pass.
+        std::borrow::Cow::Owned(jatayu_core::llm::LLMModelConfig {
+            reasoning_effort: effort,
             ..model.clone()
         })
     } else {
@@ -1204,7 +1234,31 @@ pub(super) fn prompt_context(
     jatayu_core::agent::PromptContext {
         apps: apps.into_iter().map(String::from).collect(),
         priorities: priorities_for(vault, job),
+        coach: coach_prompt(vault),
     }
+}
+
+/// What the coach adds to the system prompt, while it is on: the person's
+/// charter, the three priorities as they read today, and the picture the
+/// coach keeps. `None` while it is off, so the prompt is exactly what it was
+/// before the coach existed. Anything that cannot be read is left out.
+fn coach_prompt(vault: &Vault) -> Option<jatayu_core::agent::CoachPrompt> {
+    let settings = vault.agent_settings().ok()?;
+    if !settings.coach.on {
+        return None;
+    }
+    let book = vault.coach_book().unwrap_or_default();
+    let today = settings.now().date();
+    Some(jatayu_core::agent::CoachPrompt {
+        charter: settings.coach.charter.clone(),
+        priorities: book.priorities.current(today, jiff::civil::Weekday::Monday),
+        picture: vault
+            .picture_note()
+            .ok()
+            .flatten()
+            .map(|note| note.body.to_markdown())
+            .filter(|markdown| !markdown.trim().is_empty()),
+    })
 }
 
 /// What they have said matters, read from the vault: the areas of their life

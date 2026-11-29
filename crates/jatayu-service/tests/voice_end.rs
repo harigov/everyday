@@ -257,6 +257,7 @@ async fn a_typed_turn_is_not_offered_it() {
         max_steps: None,
         tier: None,
         read_only: false,
+        effort: None,
     })
     .await
     .unwrap();

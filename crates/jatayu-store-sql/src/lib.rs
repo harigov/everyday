@@ -173,6 +173,7 @@ pub mod schema;
 mod agent;
 mod backup;
 mod calendars;
+mod coach;
 mod connections;
 mod files;
 mod health;

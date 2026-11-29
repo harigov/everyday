@@ -81,6 +81,11 @@ import type {
   AgentMailAccess,
   Attachment,
   AgentSettings,
+  CoachSettings,
+  CoachView,
+  CurrentPriorities,
+  Pause,
+  PriorityHorizon,
   BackupSettings,
   BadgeSources,
   BlockId,
@@ -2026,6 +2031,14 @@ export const api = {
 
   /** Returns what was actually stored. */
   saveAgentSettings: (settings: AgentSettings) => call('saveAgentSettings', { settings }),
+  // The coach -- see `jatayu_core::coach` and docs/plans/behaviour-change.md.
+  coachView: (): Promise<CoachView> => call('coachView', {}),
+  saveCoachSettings: (settings: CoachSettings): Promise<CoachSettings> =>
+    call('saveCoachSettings', { settings }),
+  setPriority: (horizon: PriorityHorizon, text: string): Promise<CurrentPriorities> =>
+    call('setPriority', { horizon, text }),
+  savePauses: (pauses: Pause[]): Promise<Pause[]> => call('savePauses', { pauses }),
+  coachThinkNow: (): Promise<void> => call('coachThinkNow', {}),
 
   // ── The models ────────────────────────────────────────────────────────
   //
