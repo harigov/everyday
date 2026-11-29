@@ -52,7 +52,7 @@ impl LocalTranscriber {
         let samples = chunk.samples.clone();
         let turns = blocking({
             let kit = kit.clone();
-            move || Ok(kit.vad(&samples))
+            move || kit.try_vad(&samples)
         })
         .await?;
 

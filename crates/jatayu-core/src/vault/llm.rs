@@ -261,6 +261,7 @@ impl Vault {
                 config: config.clone(),
                 key,
                 acknowledgement: models.settings.acknowledgement_name(),
+                meter: None,
             })
         }
     }
@@ -324,6 +325,7 @@ impl Vault {
                 config: config.clone(),
                 key,
                 acknowledgement: models.settings.acknowledgement_name(),
+                meter: None,
             })
         }
     }
@@ -348,7 +350,7 @@ impl Vault {
             // A recogniser on this computer has no endpoint, so no key.
             let (config, key) =
                 card_access(&models, models.settings.speech.as_ref(), ModelSlot::Speech)?;
-            Ok(Some(SpeechAccess { config, key }))
+            Ok(Some(SpeechAccess { config, key, meter: None }))
         })?;
         match (own, shared) {
             (Some(access), _) => Ok(access),
@@ -393,7 +395,7 @@ impl Vault {
             return Ok(access);
         }
         let (config, key) = own.ok_or_else(no_server_models)?;
-        Ok(VoiceAccess { config, key, pronunciations })
+        Ok(VoiceAccess { config, key, pronunciations, meter: None })
     }
 
     /// The picture model, with the key it needs -- [`Vault::speech_access`]
@@ -409,7 +411,7 @@ impl Vault {
             }
             let (config, key) =
                 card_access(&models, models.settings.image.as_ref(), ModelSlot::Image)?;
-            Ok(Some(ImageAccess { config, key }))
+            Ok(Some(ImageAccess { config, key, meter: None }))
         })?;
         match (own, shared) {
             (Some(access), _) => Ok(access),
@@ -841,6 +843,7 @@ mod tests {
                     config: LLMConfig::small(),
                     key: Some("the-servers-key".into()),
                     acknowledgement: "api.example.com".into(),
+                    meter: None,
                 })
             } else {
                 Err(Error::Invalid("the server's other tiers".into()))

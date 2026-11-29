@@ -1188,11 +1188,18 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
             // unless the provider already refused that.
             let model =
                 &*super::prompt::model_for_turn(&access.config.model, spoken, meta.effort_now());
+            // The person's share of the server's models ran out mid-turn: the
+            // sentence is made plain below, so say it with the code too, or a
+            // routine could not tell "later" from "failed".
+            let quota = jatayu_core::usage::is_quota_text(&e.message);
             e.message = crate::llm::refused_effort(&e.message, model)
                 .or_else(|| {
                     sees_pictures.then(|| crate::llm::refused_pictures(&e.message, model)).flatten()
                 })
                 .unwrap_or_else(|| crate::llm::friendly(&e.message));
+            if quota {
+                e.code = crate::error::codes::QUOTA_REACHED.to_string();
+            }
             e
         });
 

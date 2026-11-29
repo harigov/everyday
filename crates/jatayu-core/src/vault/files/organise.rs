@@ -76,7 +76,11 @@ impl Vault {
         Ok(entry)
     }
 
-    /// Move plain files into `dir`, each under a free name there.
+    /// Move plain files into `dir`, each under a free name there. A sealed
+    /// file that has a folder (one added on a server holding several
+    /// people's vaults) moves by changing that folder in its record; it
+    /// keeps its name, and the mirror, not this, tells two of one name
+    /// apart. A sealed file with no folder has none to leave and is refused.
     pub fn move_files(&self, ids: &[FileId], dir: &str) -> Result<Vec<FileEntry>> {
         self.writable()?;
         check_batch(ids.len())?;
@@ -84,7 +88,7 @@ impl Vault {
         let entries = self.entries_of(ids)?;
         for entry in &entries {
             match (&entry.storage, &entry.status) {
-                (FileStorage::Sealed { .. }, _) => {
+                (FileStorage::Sealed { .. }, _) if entry.folder.is_none() => {
                     return Err(Error::Invalid(format!(
                         "{} is sealed in the vault and has no folder to move out of",
                         entry.name
@@ -97,19 +101,35 @@ impl Vault {
                 _ => {}
             }
         }
-        let folder = self.usable_folder()?;
-        folder.ensure_dir(&dir)?;
+        // The files folder is asked for only when a plain file is among them:
+        // a server holding several people's vaults has none to be usable.
+        let folder =
+            if entries.iter().any(|e| !e.is_sealed()) { Some(self.usable_folder()?) } else { None };
+        if let Some(folder) = &folder {
+            folder.ensure_dir(&dir)?;
+        }
         let _place = placing();
         let now = Timestamp::now();
         let mut moved = Vec::with_capacity(entries.len());
         for mut entry in entries {
+            if entry.is_sealed() {
+                if entry.folder.as_deref() != Some(dir.as_str()) {
+                    entry.folder = Some(dir.clone());
+                    entry.updated_at = now;
+                    self.with_files(|s| s.put_file(&entry))?;
+                    self.wrote(RecordKind::File, entry.id);
+                }
+                moved.push(entry);
+                continue;
+            }
+            let Some(folder) = folder.as_ref() else { continue };
             let Some(from) = entry.path().map(str::to_string) else { continue };
             let (from_dir, name) = disk::split(&from);
             if from_dir == dir {
                 moved.push(entry);
                 continue;
             }
-            let to = self.free_path(&folder, &dir, name)?;
+            let to = self.free_path(folder, &dir, name)?;
             folder.rename(&from, &to)?;
             set_plain_path(&mut entry, to.clone());
             entry.updated_at = now;
@@ -502,6 +522,9 @@ impl Vault {
             let abs = folder.resolve(path)?;
             let blob = self.read(|u| u.store.put_blob_file(&abs))?;
             entry.storage = FileStorage::Sealed { blob };
+            if crate::host::is_multi_user() {
+                entry.folder = Some(disk::split(path).0.to_string());
+            }
             entry.properties.insert(PROP_WAS_AT.into(), PropValue::Text(path.clone()));
             // The record first, then the plain copy goes: the other way
             // round, a failure between them would lose the file.
@@ -531,6 +554,8 @@ impl Vault {
             let modified_us = stamp_mtime(&folder, &written.path, before.modified_at)
                 .unwrap_or(written.modified_us);
             set_plain_path(&mut entry, written.path.clone());
+            // Its place is its path now.
+            entry.folder = None;
             entry.size = written.size;
             entry.hash = written.hash;
             entry.modified_at = from_micros(modified_us);

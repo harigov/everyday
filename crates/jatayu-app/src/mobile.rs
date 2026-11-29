@@ -83,6 +83,13 @@ pub fn run() {
             commands::reconnect_remote,
             commands::disconnect_remote,
             commands::forget_remote,
+            // When the server restarts: how it reaches this person while
+            // their vault is locked -- the phone's gap, since a closed app is
+            // told nothing. The server answers these itself.
+            commands::get_wake_contact,
+            commands::set_wake_contact,
+            commands::rotate_wake_topic,
+            commands::test_wake_contact,
             commands::put_blob,
             commands::send_message,
             notice::post_notification,

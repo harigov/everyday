@@ -56,6 +56,51 @@ pub fn invitation(host: &str, fingerprint: &str, code: &str, vault_name: &str) -
     }
 }
 
+/// The link somebody opens to join a server that holds several people: where
+/// to dial, the certificate to pin, the one-time invitation code, the name
+/// they were invited as and what the server is called, written as a pairing
+/// link is.
+///
+/// Built from the address the one inviting actually reached the server by,
+/// because the server does not know its own public address, and from the code
+/// the invitation answered with. The certificate field is left out for a
+/// server with none to pin.
+pub fn enroll_link(
+    host: &str,
+    fingerprint: &str,
+    code: &str,
+    user: &str,
+    server_name: &str,
+) -> String {
+    let mut link = String::from("jatayu://enroll?host=");
+    link.push_str(&encode(host));
+    if !fingerprint.is_empty() {
+        let _ = write!(link, "&fp={}", encode(fingerprint));
+    }
+    let _ = write!(link, "&code={}", encode(code));
+    let _ = write!(link, "&user={}", encode(user));
+    let _ = write!(link, "&name={}", encode(server_name));
+    link
+}
+
+/// [`enroll_link`] with its QR code, drawn the way a pairing one is.
+pub fn enroll_invitation(
+    host: &str,
+    fingerprint: &str,
+    code: &str,
+    user: &str,
+    server_name: &str,
+) -> Invitation {
+    let url = enroll_link(host, fingerprint, code, user, server_name);
+    Invitation {
+        qr_svg: qr_svg(&url),
+        url,
+        code: code.to_string(),
+        host: host.to_string(),
+        fingerprint: fingerprint.to_string(),
+    }
+}
+
 /// What a pairing URL says, once it has been read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -230,6 +275,20 @@ mod tests {
         assert_eq!(parse("everyday://pair?host=a:1&code=Y").unwrap().code, "Y");
         assert!(parse("karmayoga://other?host=a:1&code=X").unwrap_err().contains("pairing link"));
         assert!(parse("jatayu://pair?host=a:1").unwrap_err().contains("pairing code"));
+    }
+
+    #[test]
+    fn an_enrollment_link_carries_everything_and_encodes_it() {
+        assert_eq!(
+            enroll_link("10.0.0.5:7397", "ab12", "CODE 1/2", "alice", "Jatayu server"),
+            "jatayu://enroll?host=10.0.0.5:7397&fp=ab12&code=CODE%201%2F2&user=alice&name=Jatayu%20server"
+        );
+        // No certificate to pin: the field is left out, not left empty.
+        assert!(!enroll_link("h:1", "", "c", "u", "n").contains("fp="));
+        let invitation = enroll_invitation("h:1", "ab", "C", "u", "n");
+        assert!(invitation.url.starts_with("jatayu://enroll?"));
+        assert!(invitation.qr_svg.starts_with("<svg"));
+        assert_eq!(invitation.code, "C");
     }
 
     #[test]

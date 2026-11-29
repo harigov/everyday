@@ -11,6 +11,15 @@ authors.workspace = true
 name = "jatayu"
 path = "src/main.rs"
 
+[features]
+# Local decision models and the Qwen3-ASR recognisers, run by llama.cpp.
+# Off by default for the reason `jatayu-service` gives: a plain `cargo test`
+# must not build llama.cpp. The distribution of a server holding several
+# people turns it on, and the engine process it starts (this same binary,
+# `jatayu __infer`) is where those models run. See
+# docs/plans/multi-user.md.
+decisions = ["jatayu-service/decisions"]
+
 [dependencies]
 jatayu-core.workspace = true
 jatayu-vault.workspace = true
@@ -18,6 +27,10 @@ jatayu-service.workspace = true
 jatayu-transfer.workspace = true
 jatayu-server.workspace = true
 jatayu-chat.workspace = true
+# The restart notice's mail channel: `jatayu_mail::smtp` connects to the
+# administrator's relay and sends one plain message. The library the mail app
+# already uses, not a second one.
+jatayu-mail.workspace = true
 # For `expected_headers`: the pipe mirrors the same `_meta` fields into
 # headers that `jatayu-server` validates, and must derive them the exact
 # same way rather than growing a second implementation of the rule to drift

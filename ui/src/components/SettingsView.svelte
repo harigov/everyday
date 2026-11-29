@@ -45,6 +45,7 @@
 
   import { onMount, untrack } from 'svelte'
   import { api, isWeb, mobileShell } from '../lib/api'
+  import { admin } from '../lib/admin.svelte'
   import { agent } from '../lib/agent.svelte'
   import { files } from '../lib/files.svelte'
   import { assistant, PANE_LABELS, type Pane } from '../lib/assistant.svelte'
@@ -60,6 +61,7 @@
   import { tray } from '../lib/tray.svelte'
   import { badge } from '../lib/badge.svelte'
   import AssistantPanes from './AssistantPanes.svelte'
+  import AdminTokenSetup from './AdminTokenSetup.svelte'
   import Connect from './Connect.svelte'
   import PhoneBack from './PhoneBack.svelte'
   import McpPanel from './McpPanel.svelte'
@@ -68,6 +70,7 @@
   import SubTabs from './SubTabs.svelte'
   import RemoteNote from './RemoteNote.svelte'
   import RecoveryCode from './RecoveryCode.svelte'
+  import WakeContactPanel from './WakeContactPanel.svelte'
   import { shownTab } from '../lib/subtabs'
   import { settingsPage } from '../lib/settings-pages'
   import { userAgentMac, userAgentWindows } from '../lib/platform'
@@ -276,6 +279,17 @@
       group: 'platform',
       about: 'How your vault is locked, who else may reach it, and what it is.',
     },
+    // Not the person's vault but the server it is on: who has an account, the
+    // invitations, the shared models. Listed only on a computer's own window
+    // onto a server that holds several people, once it holds an
+    // administrator's token -- see `admin.visible`.
+    {
+      id: 'server',
+      label: 'Server',
+      icon: 'people',
+      group: 'platform',
+      about: 'Who is on this server, invitations, shared models and backups.',
+    },
     {
       id: 'accounts',
       label: 'Accounts',
@@ -475,6 +489,7 @@
       .filter((t) => t.id !== 'money' || app.supportsMoney)
       .filter((t) => t.id !== 'screentime' || app.supportsScreenTime)
       .filter((t) => t.id !== 'files' || files.supported)
+      .filter((t) => t.id !== 'server' || admin.visible)
       .filter((t) => t.id !== 'feed' || app.supportsNews)
       .filter((t) => t.id !== 'health' || app.supportsHealth)
       .filter((t) => t.id !== 'keepintouch' || app.supportsLibrary)
@@ -508,6 +523,14 @@
       { id: 'about' as VaultSub, label: 'About', show: true },
     ].filter((t) => t.show),
   )
+  // Whether this window can administer its server, and whether the token is
+  // held, is asked of the shell when Settings opens and when the connection
+  // changes: cheap, and no network.
+  $effect(() => {
+    void app.remote?.id
+    if (!isWeb && !mobileShell) void admin.refresh()
+  })
+
   /** A window onto somebody else's vault serves none itself: a phone, a
    *  browser over web access, a computer using another's vault. */
   const servesNothing = $derived(isWeb || app.remote || mobileShell)
@@ -1077,6 +1100,10 @@
                 {/if}
                 {#if notice}<p class="notice" role="status">{notice}</p>{/if}
               </section>
+
+              <!-- Beside it: how the server reaches this person after a
+                   restart, while the vault is still shut. -->
+              <WakeContactPanel />
             {:else if !isWeb && !mobileShell}
               <section>
                 <h3 class="eyebrow">Opening this vault</h3>
@@ -1260,6 +1287,11 @@
                  and somebody looking for web access on a phone found no
                  trace of it. -->
               <RemoteNote what="Sharing" />
+              {#if app.onSharedServer && !isWeb && !mobileShell}
+                <!-- Where somebody who runs this server pastes the
+                     administrator's token, which makes the Server tab appear. -->
+                <AdminTokenSetup />
+              {/if}
             {:else}
               <!-- Said first, and always: each of the three draws nothing
                  until the shell has answered whether it can serve the vault,

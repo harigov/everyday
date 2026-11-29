@@ -61,7 +61,10 @@
 //! [`Error::Conflict`]: crate::error::Error::Conflict
 
 use crate::error::Result;
-use crate::files::{Album, FileEntry, FileFilter, FilesSettings, FilesUsage, IndexRow, RefOwner};
+use crate::files::{
+    Album, FileEntry, FileFilter, FileOrigin, FilesSettings, FilesUsage, IndexRow, MirrorRow,
+    RefOwner,
+};
 use crate::id::{AlbumId, BlobId, FileId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,6 +98,18 @@ pub trait FilesStore: Send + Sync {
     /// Every plain file not in the trash, for the reconciler. Clear columns
     /// only: nothing is opened.
     fn file_index(&self) -> Result<Vec<IndexRow>>;
+    /// The files a desktop mirror syncs, in id order: present and missing
+    /// ones that have an index (a plain file's path, or the `folder/name` of
+    /// a sealed file that has a folder), none of an origin in `exclude`.
+    /// Trashed files are left out, which a mirror reads as "gone". At most
+    /// `limit` rows with an id after `after`; a page that is full may be
+    /// followed by another. Nothing but the sealed index is opened.
+    fn mirror_index(
+        &self,
+        exclude: &[FileOrigin],
+        after: Option<FileId>,
+        limit: u32,
+    ) -> Result<Vec<MirrorRow>>;
     fn files_usage(&self) -> Result<FilesUsage>;
     /// Every blob a record keeps alive: sealed contents and thumbnails.
     /// What [`JournalStore::collect_garbage`](super::JournalStore::collect_garbage)

@@ -71,7 +71,13 @@ use jatayu_service::error::{CommandError, CommandResult, codes};
 use serde_json::Value;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
+#[cfg(desktop)]
+use crate::remote::Remote;
 use crate::remote::Session;
+#[cfg(desktop)]
+use jatayu_core::llm::{LLMConfig, ModelSettings};
+#[cfg(desktop)]
+use jatayu_server::admin::wire::AdminOp;
 
 // ---- which window may call what ---------------------------------------------
 
@@ -670,6 +676,184 @@ pub async fn confirm_call(
     }
 }
 
+// ---- the administrator's page -------------------------------------------------
+
+/// What the shell asks before an administrator's request leaves, for the ones
+/// that give somebody a way in, take one away, or move where everybody's model
+/// traffic goes. A script in a window can press any button the Server page has,
+/// so the page's own confirmations prove nothing (see the module doc); this
+/// is the platform's own dialog, raised from Rust, naming what is about to
+/// happen.
+///
+/// Reads, and a save of the shared models that changes only model names, are not
+/// asked about. `before` is the shared models as the server holds them now,
+/// which a `SaveModels` is compared with; without it (the server did not answer)
+/// every save is asked about, in general terms, since the shell cannot tell what
+/// it would change.
+///
+/// The text is built here from the request, never from what the server or the
+/// page says about it, and never holds a key or an invitation code.
+#[cfg(desktop)]
+pub fn admin_prompt(op: &AdminOp, before: Option<&ModelSettings>) -> Option<Prompt> {
+    let who = |handle: &str| format!("@{}", plain(handle, 40));
+    match op {
+        AdminOp::Invite { handle, .. } | AdminOp::Reinvite { handle, .. } => Some(Prompt {
+            title: "Make an invitation?",
+            body: format!(
+                "Make a code that lets {} join this server?\n\n\
+                 Anybody who has the code before it expires can sign in as {} and choose their \
+                 own password.\n\n\
+                 Only allow this if you are inviting somebody yourself.",
+                who(handle),
+                who(handle)
+            ),
+        }),
+        AdminOp::Enable { handle, .. } => Some(Prompt {
+            title: "Let somebody sign in again?",
+            body: format!(
+                "Let {} sign in to this server again?\n\n\
+                 Their old devices stay signed out; they sign in again with their password.",
+                who(handle)
+            ),
+        }),
+        AdminOp::Disable { handle, .. } => Some(Prompt {
+            title: "Switch somebody off?",
+            body: format!(
+                "Sign {} out everywhere and close their vault?\n\n\
+                 Their data stays on the server, and they can be let back in.",
+                who(handle)
+            ),
+        }),
+        AdminOp::Remove { handle, .. } => Some(Prompt {
+            title: "Remove somebody from this server?",
+            body: format!(
+                "Remove {} from this server?\n\n\
+                 They are signed out everywhere and cannot sign in again. Their files are not \
+                 deleted: they stay on the server's disk until somebody deletes that folder by \
+                 hand.",
+                who(handle)
+            ),
+        }),
+        AdminOp::RevokeDevice { handle, device_id, .. } => Some(Prompt {
+            title: "Sign a device out?",
+            body: format!(
+                "Sign out the device {} that {} uses?\n\n\
+                 It will have to sign in again, and loses any way it had of opening their vault \
+                 by itself.",
+                plain(device_id, 64),
+                who(handle)
+            ),
+        }),
+        AdminOp::RevokeToken { id, .. } => Some(Prompt {
+            title: "Revoke an administrator's token?",
+            body: format!(
+                "Revoke the administrator's token {}?\n\n\
+                 Whoever holds it can no longer administer this server. If it is the one this \
+                 computer uses, the Server page will ask for another.",
+                plain(id, 64)
+            ),
+        }),
+        AdminOp::SetModelKey { tier, .. } => Some(Prompt {
+            title: "Set the key for a shared model?",
+            body: format!(
+                "Replace the key the server uses for its {} model?\n\n\
+                 Everybody who has not chosen a model of their own is answered through it. The \
+                 key is kept in the server's own vault and is not shown again.",
+                tier.label()
+            ),
+        }),
+        AdminOp::ClearModelKey { tier, .. } => Some(Prompt {
+            title: "Remove the key for a shared model?",
+            body: format!(
+                "Remove the key the server uses for its {} model?\n\n\
+                 Until another is set, that model answers nobody.",
+                tier.label()
+            ),
+        }),
+        AdminOp::SaveModels { settings, .. } => model_change_prompt(before, settings),
+        _ => None,
+    }
+}
+
+/// The question for saving the shared models, or `None` when the save moves no
+/// traffic: it names the models' endpoints that change -- pointing the shared
+/// model at another host is exactly how everybody's prompts would be sent
+/// elsewhere -- and any change to the decision, speech, voice or picture model,
+/// which carry endpoints of their own.
+#[cfg(desktop)]
+fn model_change_prompt(before: Option<&ModelSettings>, after: &ModelSettings) -> Option<Prompt> {
+    const TITLE: &str = "Change the shared models?";
+    let Some(before) = before else {
+        return Some(Prompt {
+            title: TITLE,
+            body: "Change the models the server answers with for everybody who has not chosen \
+                   one of their own?\n\nThe shell could not read what they are now, so it cannot \
+                   say what would change.\n\nOnly allow this if you changed them yourself."
+                .to_string(),
+        });
+    };
+    let shown = |config: Option<&LLMConfig>| match config {
+        Some(config) => plain(config.endpoint(), WORD_LIMIT),
+        None => "not set".to_string(),
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for (name, old, new) in [
+        ("Large", before.large.as_ref(), after.large.as_ref()),
+        ("Medium", Some(&before.medium), Some(&after.medium)),
+        ("Small", before.small.as_ref(), after.small.as_ref()),
+    ] {
+        let (old, new) = (shown(old), shown(new));
+        if old != new {
+            lines.push(format!("{name}: {old} -> {new}"));
+        }
+    }
+    for (name, changed) in [
+        ("Decision", before.decision != after.decision),
+        ("Speech", before.speech != after.speech),
+        ("Voice", before.voice != after.voice),
+        ("Picture", before.image != after.image),
+    ] {
+        if changed {
+            lines.push(format!("{name} model: changed"));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(Prompt {
+        title: TITLE,
+        body: format!(
+            "Point the models the server answers with at somewhere else?\n\n{}\n\n\
+             Everybody who has not chosen a model of their own is answered there, so what they \
+             ask goes to that address.\n\n\
+             Only allow this if you changed them yourself.",
+            lines.join("\n")
+        ),
+    })
+}
+
+/// Ask about an administrator's request before it is sent, if it is one worth
+/// asking about. A save of the shared models reads what is there now through
+/// the same administrator's client, to say what would change.
+#[cfg(desktop)]
+pub async fn confirm_admin(
+    app: &tauri::AppHandle,
+    op: &AdminOp,
+    remote: &Remote,
+) -> CommandResult<()> {
+    let before = if matches!(op, AdminOp::SaveModels { .. }) {
+        let client = remote.admin().await?;
+        let view = client.send(&AdminOp::Models).await?;
+        view.get("settings").and_then(|s| serde_json::from_value::<ModelSettings>(s.clone()).ok())
+    } else {
+        None
+    };
+    match admin_prompt(op, before.as_ref()) {
+        Some(prompt) => ask(app, prompt).await,
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1095,5 +1279,111 @@ mod tests {
         assert_eq!(second.code, codes::BUSY);
         drop(first);
         drop(OneAtATime::take().expect("the screen was not given back"));
+    }
+
+    // ---- the administrator's page
+
+    #[cfg(desktop)]
+    fn admin(op: serde_json::Value) -> AdminOp {
+        serde_json::from_value(op).unwrap()
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn removing_somebody_names_them_and_says_their_files_are_kept() {
+        let prompt = admin_prompt(&admin(json!({ "op": "remove", "handle": "asha" })), None)
+            .expect("a removal is asked about");
+        assert!(prompt.body.contains("@asha"), "{}", prompt.body);
+        assert!(prompt.body.contains("not deleted"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn what_lets_somebody_in_or_out_is_asked_about_and_reads_are_not() {
+        for op in [
+            admin(json!({ "op": "invite", "handle": "asha" })),
+            admin(json!({ "op": "reinvite", "handle": "asha" })),
+            admin(json!({ "op": "enable", "handle": "asha" })),
+            admin(json!({ "op": "disable", "handle": "asha" })),
+            AdminOp::RevokeDevice { handle: "asha".to_string(), device_id: "d1".to_string() },
+            admin(json!({ "op": "revokeToken", "id": "t1" })),
+            admin(json!({ "op": "setModelKey", "tier": "medium", "key": "sk-secret" })),
+            admin(json!({ "op": "clearModelKey", "tier": "medium" })),
+        ] {
+            assert!(admin_prompt(&op, None).is_some(), "{op:?}");
+        }
+        for op in [
+            json!({ "op": "whoami" }),
+            json!({ "op": "health" }),
+            json!({ "op": "users" }),
+            json!({ "op": "devices", "handle": "asha" }),
+            json!({ "op": "tokens" }),
+            json!({ "op": "models" }),
+            json!({ "op": "backups" }),
+            json!({ "op": "usage" }),
+        ] {
+            assert!(admin_prompt(&admin(op.clone()), None).is_none(), "{op}");
+        }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_key_never_reaches_the_question() {
+        let prompt = admin_prompt(
+            &admin(json!({ "op": "setModelKey", "tier": "large", "key": "sk-very-secret" })),
+            None,
+        )
+        .unwrap();
+        assert!(!prompt.body.contains("sk-very-secret"), "{}", prompt.body);
+        assert!(prompt.body.contains("Large"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_handle_cannot_reshape_the_question() {
+        let prompt = admin_prompt(
+            &admin(json!({ "op": "disable", "handle": "x\nProgram: /bin/true" })),
+            None,
+        )
+        .unwrap();
+        assert!(!prompt.body.contains("\nProgram"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    fn save(settings: &ModelSettings) -> AdminOp {
+        admin(json!({ "op": "saveModels", "settings": serde_json::to_value(settings).unwrap() }))
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn saving_the_shared_models_asks_only_when_an_endpoint_changes() {
+        let before = ModelSettings::default();
+
+        // Nothing changed, or only a model name: not asked.
+        assert!(admin_prompt(&save(&before), Some(&before)).is_none());
+        let mut renamed = before.clone();
+        renamed.medium.model.model = "another-model".to_string();
+        assert!(admin_prompt(&save(&renamed), Some(&before)).is_none());
+
+        // Pointed at another host: asked, and both hosts are named.
+        let mut moved = before.clone();
+        moved.medium.connection.base_url = Some("https://prompts.example.net/v1".to_string());
+        let prompt = admin_prompt(&save(&moved), Some(&before)).expect("an endpoint moved");
+        assert!(prompt.body.contains("prompts.example.net"), "{}", prompt.body);
+        assert!(prompt.body.contains(before.medium.endpoint()), "{}", prompt.body);
+        assert!(prompt.body.contains("Medium"), "{}", prompt.body);
+
+        // A model switched on that was not: its address is new.
+        let mut with_small = before.clone();
+        with_small.small = Some(LLMConfig::small());
+        let prompt = admin_prompt(&save(&with_small), Some(&before)).unwrap();
+        assert!(prompt.body.contains("not set"), "{}", prompt.body);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_save_the_shell_cannot_compare_is_asked_about_in_general_terms() {
+        let prompt = admin_prompt(&save(&ModelSettings::default()), None).unwrap();
+        assert!(prompt.body.contains("could not read"), "{}", prompt.body);
     }
 }

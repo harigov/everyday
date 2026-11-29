@@ -15,6 +15,7 @@ pub use jatayu_core::host;
 pub mod layout;
 pub mod legacy;
 pub mod system;
+pub mod usage;
 pub mod users;
 
 use jatayu_core::store::{BackendInfo, BackendRegistry, BackendSettings, SettingSpec};

@@ -2254,6 +2254,29 @@
       "events": []
     },
     {
+      "command": "replace_file_content",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "file",
+          "op": "updated",
+          "origin": "local"
+        },
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "file",
+          "op": "updated",
+          "origin": null
+        }
+      ]
+    },
+    {
+      "command": "begin_upload",
+      "events": []
+    },
+    {
       "command": "cancel_upload",
       "events": []
     },
@@ -3059,6 +3082,13 @@
           "kind": "backgroundTask",
           "op": "updated",
           "origin": null
+        },
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "settings",
+          "op": "updated",
+          "origin": "local"
         }
       ]
     },
@@ -3209,7 +3239,15 @@
     },
     {
       "command": "reset_password_with_recovery",
-      "events": []
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "settings",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
     },
     {
       "command": "unlock",
@@ -3358,6 +3396,13 @@
           "kind": "backgroundTask",
           "op": "updated",
           "origin": null
+        },
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "settings",
+          "op": "updated",
+          "origin": "local"
         }
       ]
     }

@@ -91,6 +91,7 @@
     "io",
     "serde",
     "backend",
+    "quota_reached",
     "agent",
     "busy",
     "confirm_required",

@@ -46,6 +46,8 @@ use crate::remotes;
 use crate::state::AppState;
 #[cfg(desktop)]
 use crate::tray::{Tray, TrayItem};
+#[cfg(desktop)]
+use jatayu_server::admin::wire::AdminOp;
 use jatayu_server::client::{Connection, RemoteClient};
 #[cfg(desktop)]
 use jatayu_service::shellview::BadgeSources;
@@ -875,6 +877,220 @@ pub async fn disable_remote_unlock(state: State<'_, AppState>) -> CommandResult<
     })
     .await?;
     Ok(false)
+}
+
+// ---- when the server restarts ------------------------------------------------
+//
+// On a server holding several people's vaults a restart leaves every vault
+// locked until somebody unlocks it, and a phone with its app closed is told
+// nothing. The server can send one fixed sentence -- "<server> restarted. Please
+// unlock your diary." -- to a topic of the person's own on an ntfy server the
+// administrator runs, or to an address they give. The contact is kept by the
+// *server*, in its directory, because it has to be there while the person's vault
+// is locked; so these are calls the server answers itself, ahead of the vault
+// (`jatayu_server::wake::intercept`), and the shell only carries them.
+//
+// None of them reads or writes anything in the vault. On a personal server they
+// are refused here, before a request is made.
+
+/// The remote this window is on, if it is a person's on a server holding
+/// several: the only kind the restart notice is for.
+fn this_person_remote(state: &AppState) -> CommandResult<Arc<Remote>> {
+    let remote = match state.session() {
+        crate::state::SessionHandle::Remote(remote) => remote,
+        crate::state::SessionHandle::Local(_) => {
+            return Err(CommandError::new(
+                jatayu_service::error::codes::UNSUPPORTED,
+                "this window is looking at a vault on this computer, which is not restarted \
+                 from somewhere else",
+            ));
+        }
+    };
+    if remote.client.connection().user.is_empty() {
+        return Err(CommandError::new(
+            jatayu_service::error::codes::UNSUPPORTED,
+            "only a server holding several people's vaults sends a notice when it restarts",
+        ));
+    }
+    Ok(remote)
+}
+
+/// How the server reaches this person while their vault is locked: the ntfy
+/// topic and the address it would use, what the administrator has switched on,
+/// and the server's name. Nothing in it is from the vault.
+#[tauri::command]
+pub async fn get_wake_contact(state: State<'_, AppState>) -> CommandResult<Value> {
+    let remote = this_person_remote(&state)?;
+    remote.client.call(&Ctx::local(), "get_wake_contact", serde_json::json!({})).await
+}
+
+/// Change how the server reaches this person after a restart: switch ntfy on
+/// (`ntfy: true` makes a topic of their own) or off, set or clear (`""`) an
+/// address, or set how many hours pass between reminders (`0` for none). A field
+/// left out is left as it is. Answers the contact as it is now.
+///
+/// No password is asked: the notice carries no content, and the person sees the
+/// new contact the next time they look.
+#[tauri::command]
+pub async fn set_wake_contact(
+    state: State<'_, AppState>,
+    ntfy: Option<bool>,
+    email: Option<String>,
+    remind_hours: Option<u32>,
+) -> CommandResult<Value> {
+    let remote = this_person_remote(&state)?;
+    let mut args = serde_json::Map::new();
+    if let Some(ntfy) = ntfy {
+        args.insert("ntfy".into(), Value::Bool(ntfy));
+    }
+    if let Some(email) = email {
+        // The server checks an address properly; this only keeps a request from
+        // carrying something that is not a line of text.
+        if email.len() > 254 || email.chars().any(char::is_control) {
+            return Err(CommandError::new(
+                jatayu_service::error::codes::INVALID,
+                "that is not an email address",
+            ));
+        }
+        args.insert("email".into(), Value::String(email));
+    }
+    if let Some(hours) = remind_hours {
+        args.insert("remindHours".into(), Value::from(hours));
+    }
+    remote.client.call(&Ctx::local(), "set_wake_contact", Value::Object(args)).await
+}
+
+/// Make a new ntfy topic: the old one stops working. For a topic somebody else
+/// has learned.
+#[tauri::command]
+pub async fn rotate_wake_topic(state: State<'_, AppState>) -> CommandResult<Value> {
+    let remote = this_person_remote(&state)?;
+    remote.client.call(&Ctx::local(), "rotate_wake_topic", serde_json::json!({})).await
+}
+
+/// Send this person the notice now, to see that it arrives. Answers what each
+/// way of reaching them came to. The server allows one a minute.
+#[tauri::command]
+pub async fn test_wake_contact(state: State<'_, AppState>) -> CommandResult<Value> {
+    let remote = this_person_remote(&state)?;
+    remote.client.call(&Ctx::local(), "test_wake_contact", serde_json::json!({})).await
+}
+
+// ---- administering the server -----------------------------------------------------
+//
+// On a server holding several people's vaults the administrator may run the
+// Server page from a person's own connection, with a token `jatayu admin token`
+// printed on the server. The token goes from the page to the keychain once
+// (`set_admin_token`) and is never given back: after that the page asks the
+// shell to make a request (`admin_call`) and the shell adds the token. The page
+// cannot name a path -- `AdminOp` is a closed set of requests, each of a fixed
+// method and route -- so there is one place that decides what the page may ask,
+// and one place (`guard::confirm_admin`) that asks the person about the ones that
+// matter. Nothing here reaches a vault: these are the server's own routes, and
+// they see names, sizes, dates and devices.
+
+/// Whether this window can administer a server, and whether this computer holds
+/// the token to.
+#[cfg(desktop)]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminStatus {
+    /// This window is on a person's vault on a server holding several.
+    pub supported: bool,
+    /// This computer keeps an administrator's token for that server.
+    pub held: bool,
+}
+
+/// What the Server page needs to know before it shows anything. No request is
+/// made: the answer is from the connection and the keychain.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn admin_status(state: State<'_, AppState>) -> CommandResult<AdminStatus> {
+    let crate::state::SessionHandle::Remote(remote) = state.session() else {
+        return Ok(AdminStatus { supported: false, held: false });
+    };
+    let connection = remote.client.connection().clone();
+    if connection.user.is_empty() {
+        return Ok(AdminStatus { supported: false, held: false });
+    }
+    // The keychain is a blocking call.
+    let held = blocking(move || Ok(remotes::has_admin_token(&connection))).await?;
+    Ok(AdminStatus { supported: true, held })
+}
+
+/// The remote this window is on, if its server can be administered.
+#[cfg(desktop)]
+fn this_admin_remote(state: &AppState) -> CommandResult<Arc<Remote>> {
+    let remote = this_remote(state).map_err(|_| {
+        CommandError::new(
+            jatayu_service::error::codes::UNSUPPORTED,
+            "a server is administered from a window that looks at a vault on it",
+        )
+    })?;
+    if remote.client.connection().user.is_empty() {
+        return Err(CommandError::new(
+            jatayu_service::error::codes::UNSUPPORTED,
+            "only a server holding several people's vaults has an administrator's page",
+        ));
+    }
+    Ok(remote)
+}
+
+/// Keep an administrator's token for this connection's server.
+///
+/// The server is asked who the token is *first*, and the token is stored only if
+/// it is good, so a mistyped one never replaces one that works. Answers what the
+/// server said (its name and version, whose token it is); the token is not
+/// echoed, logged, or kept anywhere the page can read.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn set_admin_token(state: State<'_, AppState>, token: String) -> CommandResult<Value> {
+    let remote = this_admin_remote(&state)?;
+    let token = token.trim().to_string();
+    if token.is_empty() || token.len() > 512 || token.chars().any(char::is_control) {
+        return Err(CommandError::new(
+            jatayu_service::error::codes::INVALID,
+            "that is not an administrator's token",
+        ));
+    }
+    let client = Arc::new(remote.client.admin(token.clone()));
+    let who = client.send(&AdminOp::Whoami).await?;
+    let connection = remote.client.connection().clone();
+    blocking(move || remotes::put_admin_token(&connection, &token)).await?;
+    remote.set_admin(client);
+    Ok(who)
+}
+
+/// Forget this computer's administrator's token for this connection's server.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn clear_admin_token(state: State<'_, AppState>) -> CommandResult<()> {
+    let remote = this_admin_remote(&state)?;
+    let connection = remote.client.connection().clone();
+    blocking(move || {
+        remotes::forget_admin_token(&connection);
+        Ok(())
+    })
+    .await?;
+    remote.clear_admin();
+    Ok(())
+}
+
+/// Make one of the administrator's requests and answer the server's JSON
+/// unchanged. Asks the person first about the ones that give somebody a way in,
+/// take one away, or move where everybody's model traffic goes
+/// ([`crate::guard::admin_prompt`]).
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn admin_call(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    op: AdminOp,
+) -> CommandResult<Value> {
+    let remote = this_admin_remote(&state)?;
+    crate::guard::confirm_admin(&app, &op, &remote).await?;
+    let client = remote.admin().await?;
+    client.send(&op).await
 }
 
 /// Reconnect to a server this copy already paired with.

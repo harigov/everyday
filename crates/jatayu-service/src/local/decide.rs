@@ -106,7 +106,7 @@ fn asked_interactively() -> bool {
 /// Which kind of question wants the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(feature = "decisions"), allow(dead_code))]
-enum Class {
+pub(crate) enum Class {
     /// A person is waiting: the assistant choosing tools, a spoken turn.
     Interactive,
     /// Sorting mail, following up, ranking: nobody is waiting.
@@ -336,6 +336,9 @@ pub async fn choose(
     instructions: &str,
     options: &[ChoiceOption],
 ) -> CommandResult<Choice> {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::choose(pool, model, content, instructions, options).await;
+    }
     #[cfg(feature = "decisions")]
     {
         let (state, instructions, options) =
@@ -355,6 +358,10 @@ pub async fn choose(
 /// put to it does not wait for the load. On a blocking thread; a failure is
 /// left for that question to report, as it would have been anyway.
 pub async fn warm(model: LocalDecisionModel) {
+    if let Some(pool) = crate::infer::pool() {
+        remote::warm(pool, model).await;
+        return;
+    }
     #[cfg(feature = "decisions")]
     {
         let _ = crate::service::blocking(move || run::warm(model)).await;
@@ -369,6 +376,9 @@ pub async fn warm(model: LocalDecisionModel) {
 /// it was not in memory, then the average of a few decisions about made-up
 /// mail, the way Settings → Mail sorting starts out.
 pub async fn benchmark(model: LocalDecisionModel) -> CommandResult<DecisionBenchmark> {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::benchmark(pool, model).await;
+    }
     #[cfg(feature = "decisions")]
     {
         crate::service::blocking(move || run::benchmark(model)).await
@@ -389,6 +399,9 @@ pub fn ready(model: LocalDecisionModel) -> bool {
 /// Why `model` cannot be asked now, as a few words that follow "which is"
 /// or sit in brackets after its name -- `None` when it can.
 pub fn not_ready(model: LocalDecisionModel) -> Option<String> {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::not_ready(pool, model);
+    }
     if !cfg!(feature = "decisions") {
         return Some("not something this copy of Jatayu can run".into());
     }
@@ -406,6 +419,9 @@ pub fn not_ready(model: LocalDecisionModel) -> Option<String> {
 /// milliseconds -- a running average of its answers since the app started,
 /// loading left out. `None` before its first.
 pub fn ms_per_message(model: LocalDecisionModel) -> Option<u64> {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().decide_for(model.id()).and_then(|d| d.ms_per_message);
+    }
     let ms = pace(model).load(std::sync::atomic::Ordering::Relaxed);
     (ms > 0).then_some(ms)
 }
@@ -437,6 +453,9 @@ fn record_pace(model: LocalDecisionModel, took: std::time::Duration) {
 /// still being put to it, whose holder keeps it (and its file open) until
 /// done. Blocking: it waits for a load in progress.
 pub fn unload(model: LocalDecisionModel) -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return remote::unload(pool, model);
+    }
     #[cfg(feature = "decisions")]
     {
         run::unload(model)
@@ -452,6 +471,9 @@ pub fn unload(model: LocalDecisionModel) -> bool {
 /// the time the question takes rather than after a load of gigabytes. What a
 /// caller that cannot wait for a load -- choosing a turn's tools -- asks first.
 pub fn resident(model: LocalDecisionModel) -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().decide_for(model.id()).is_some_and(|d| d.resident);
+    }
     #[cfg(feature = "decisions")]
     {
         run::resident(model)
@@ -475,6 +497,9 @@ pub fn resident(model: LocalDecisionModel) -> bool {
 /// skip the model because of another's inbox. Only a question somebody is
 /// waiting on does ([`Turnstile`]).
 pub fn idle(model: LocalDecisionModel) -> bool {
+    if let Some(pool) = crate::infer::pool() {
+        return pool.status().decide_for(model.id()).is_some_and(|d| d.idle);
+    }
     #[cfg(feature = "decisions")]
     {
         run::idle(model)
@@ -499,15 +524,101 @@ pub struct DecisionBenchmark {
 }
 
 #[cfg(not(feature = "decisions"))]
-fn unsupported() -> CommandError {
+pub(crate) fn unsupported() -> CommandError {
     CommandError::new(
         codes::UNSUPPORTED,
         "this copy of Jatayu was built without decision models that run on this computer",
     )
 }
 
+/// Questions put to the engine worker, on a server holding several people.
+///
+/// The model, its one-at-a-time lock, the turnstile and the graphics card are
+/// all in the worker, which runs the very code a personal installation runs
+/// in its own process. What stays here is what only this side can know:
+/// whether the question is one somebody is waiting on (a task-local that
+/// does not cross a socket, so it is read here and sent), and the model's
+/// state as the worker last published it.
+mod remote {
+    use super::{Choice, ChoiceOption, Content, DecisionBenchmark, asked_interactively};
+    use crate::error::{CommandResult, codes};
+    use crate::infer::wire::{Class, WireBenchmark, WireChoice, WireOption};
+    use crate::infer::{Kind, Pool, Req};
+    use jatayu_core::llm::LocalDecisionModel;
+
+    pub(super) async fn choose(
+        pool: &'static Pool,
+        model: LocalDecisionModel,
+        content: &Content,
+        instructions: &str,
+        options: &[ChoiceOption],
+    ) -> CommandResult<Choice> {
+        let req = Req::DecideChoose {
+            model: model.id().to_string(),
+            instructions: instructions.to_string(),
+            state: content.text.clone(),
+            options: options
+                .iter()
+                .map(|o| WireOption { name: o.name.clone(), description: o.description.clone() })
+                .collect(),
+            class: if asked_interactively() { Class::Interactive } else { Class::Background },
+        };
+        let reply = crate::service::blocking(move || pool.call(Kind::Llama, &req, &[])).await?;
+        let chosen: WireChoice = reply.parse()?;
+        Ok(Choice {
+            name: chosen.name,
+            confidence: chosen.confidence,
+            probability: chosen.probability,
+        })
+    }
+
+    pub(super) async fn warm(pool: &'static Pool, model: LocalDecisionModel) {
+        let req = Req::DecideWarm { model: model.id().to_string() };
+        let _ = crate::service::blocking(move || pool.call(Kind::Llama, &req, &[])).await;
+    }
+
+    pub(super) async fn benchmark(
+        pool: &'static Pool,
+        model: LocalDecisionModel,
+    ) -> CommandResult<DecisionBenchmark> {
+        let req = Req::DecideBenchmark { model: model.id().to_string() };
+        let reply = crate::service::blocking(move || pool.call(Kind::Llama, &req, &[])).await?;
+        let b: WireBenchmark = reply.parse()?;
+        Ok(DecisionBenchmark { load_ms: b.load_ms, ms_per_message: b.ms_per_message, gpu: b.gpu })
+    }
+
+    /// Why `model` cannot be asked now, from the file on the shared disk and
+    /// what the worker last said. A worker that has not been started says
+    /// nothing is wrong: it has not been asked yet.
+    pub(super) fn not_ready(pool: &Pool, model: LocalDecisionModel) -> Option<String> {
+        let status = pool.status();
+        if status.decisions_built == Some(false) {
+            return Some("not something this copy of Jatayu can run".into());
+        }
+        if !crate::local::files::decision_installed(model) {
+            return Some("not downloaded yet".into());
+        }
+        let failed = status.decide_for(model.id()).and_then(|d| d.failed.clone())?;
+        Some(format!("failing to load: {failed}"))
+    }
+
+    /// Let go of `model` in the worker, if there is one. Never starts a worker
+    /// to say so.
+    pub(super) fn unload(pool: &Pool, model: LocalDecisionModel) -> bool {
+        if !pool.running(Kind::Llama) {
+            return true;
+        }
+        let req = Req::DecideUnload { model: model.id().to_string() };
+        match pool.call(Kind::Llama, &req, &[]) {
+            Ok(reply) => reply.header["freed"].as_bool().unwrap_or(true),
+            // A worker that has gone has nothing in memory.
+            Err(e) => e.code == codes::UNREACHABLE || e.code == codes::INTERNAL,
+        }
+    }
+}
+
 #[cfg(feature = "decisions")]
-mod run {
+pub(crate) mod run {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -543,7 +654,21 @@ mod run {
 
     fn threads() -> i32 {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-        (cores / 2).clamp(1, MAX_THREADS) as i32
+        let most = match THREADS_CAP.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => MAX_THREADS,
+            cap => cap as usize,
+        };
+        (cores / 2).clamp(1, most.max(1)) as i32
+    }
+
+    /// A lower cap than [`MAX_THREADS`], or `0` for none: what a server that
+    /// runs several engine workers over the same cores tells this one.
+    static THREADS_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Cap the threads one decision uses at `cap` (`0` leaves the default).
+    /// Only the engine worker calls it.
+    pub(crate) fn set_threads(cap: u32) {
+        THREADS_CAP.store(cap, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// One decision model, loaded.

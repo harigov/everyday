@@ -32,6 +32,8 @@
 use jatayu_core::files::{FileEntry, FileOrigin};
 #[cfg(desktop)]
 use jatayu_core::id::FileId;
+#[cfg(desktop)]
+use jatayu_server::client::AdminClient;
 use jatayu_server::client::{Connection, RemoteClient, ServerEvent};
 use jatayu_service::error::{CommandError, CommandResult};
 use jatayu_service::events::EventSink;
@@ -70,6 +72,12 @@ pub struct Remote {
     /// last said -- `false` until it says otherwise, so a gate that asks
     /// before the first word fails closed. See [`Remote::unlocked`].
     unlocked: std::sync::atomic::AtomicBool,
+    /// The administrator's client for this connection's server, built from the
+    /// token this device holds the first time it is asked for and dropped with
+    /// the connection (or when the token is forgotten). The token itself stays
+    /// in the keychain; the page never has it. See [`Remote::admin`].
+    #[cfg(desktop)]
+    admin: std::sync::Mutex<Option<Arc<AdminClient>>>,
 }
 
 impl Drop for Remote {
@@ -171,6 +179,8 @@ impl Remote {
             client: client.clone(),
             stop,
             unlocked: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(desktop)]
+            admin: std::sync::Mutex::new(None),
         });
         // The device's id is what the server prefixes this shell's windows'
         // origins with.
@@ -208,11 +218,20 @@ impl Remote {
                     ServerEvent::Notify(notification) => sink_for_stream.notify(notification),
                     ServerEvent::Changed(mut change) => {
                         change.origin = localize_origin(&me, change.origin.take());
+                        // A file changed by anybody but the mirror asks it
+                        // for a pass. See `mirror::on_change`.
+                        #[cfg(desktop)]
+                        crate::mirror::on_change(&me, &change);
                         sink_for_stream.changed(change)
                     }
                     ServerEvent::LockState { locked } => {
                         if let Some(remote) = lock_owner.upgrade() {
                             remote.set_unlocked(!locked);
+                        }
+                        // A mirror waiting on the lock can go now.
+                        #[cfg(desktop)]
+                        if !locked {
+                            crate::mirror::on_unlocked(&me);
                         }
                         if locked {
                             // Every cached byte belongs to a vault that is no
@@ -510,6 +529,45 @@ impl Remote {
     /// Record what the other end said about its lock.
     pub fn set_unlocked(&self, unlocked: bool) {
         self.unlocked.store(unlocked, std::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(desktop)]
+impl Remote {
+    /// The administrator's client for this connection's server, from the token
+    /// this device holds for it.
+    ///
+    /// Built once and kept; the token is read from the keychain off the async
+    /// runtime, because that is a blocking call and on Linux a D-Bus round trip.
+    /// A device with no token answers `unauthorized`, which the Server page reads
+    /// as "paste one".
+    pub async fn admin(&self) -> CommandResult<Arc<AdminClient>> {
+        if let Some(client) = self.admin.lock().unwrap().clone() {
+            return Ok(client);
+        }
+        let connection = self.client.connection().clone();
+        let token =
+            jatayu_service::blocking(move || Ok(crate::remotes::admin_token(&connection))).await?;
+        let Some(token) = token else {
+            return Err(CommandError::new(
+                "unauthorized",
+                "this device holds no administrator's token for this server",
+            ));
+        };
+        let client = Arc::new(self.client.admin(token));
+        *self.admin.lock().unwrap() = Some(client.clone());
+        Ok(client)
+    }
+
+    /// Keep `client`, which has just been shown to work, as this connection's
+    /// administrator's client.
+    pub fn set_admin(&self, client: Arc<AdminClient>) {
+        *self.admin.lock().unwrap() = Some(client);
+    }
+
+    /// Drop the administrator's client: its token was forgotten.
+    pub fn clear_admin(&self) {
+        *self.admin.lock().unwrap() = None;
     }
 }
 

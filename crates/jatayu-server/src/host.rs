@@ -71,6 +71,13 @@ pub const USER_IN_FLIGHT: usize = 16;
 /// takes as long as answering one somebody does.
 const LOGIN_FLOOR: Duration = Duration::from_millis(1000);
 
+/// Wrong administrator's tokens one address may send before it is turned away.
+const ADMIN_FAILURES: u32 = 10;
+
+/// How long an address that sent too many wrong administrator's tokens is
+/// turned away for.
+const ADMIN_HOLD: Duration = Duration::from_secs(5 * 60);
+
 /// Added to [`LOGIN_FLOOR`], at random, so the time is not a constant a
 /// stopwatch could be tuned to.
 const LOGIN_JITTER_MS: u64 = 250;
@@ -123,6 +130,11 @@ pub struct UserRuntime {
 }
 
 impl UserRuntime {
+    /// This person's backup slot (see `Service::backup_slot`).
+    pub fn backup_slot(&self) -> Arc<jatayu_service::backup::BackupSlot> {
+        self.service.backup_slot()
+    }
+
     /// A runtime for `id`, signing in as `handle`, over `service`, with an
     /// event stream of its own. For a shared server: network unlock is the
     /// only way in there, so it starts allowed.
@@ -286,6 +298,23 @@ pub trait UserBackend: Send + Sync + 'static {
     fn admin(&self) -> Option<Arc<dyn crate::admin::UserAdmin>> {
         None
     }
+    /// How the server reaches `id` while their vault is locked, or `None`
+    /// when they have set nothing (or this backend keeps none). Held in the
+    /// clear in the directory -- the one place there is anything address-like
+    /// -- because the notice it serves is sent when nothing in a vault can be
+    /// read. See `crate::wake`.
+    fn contact(&self, _id: &UserId) -> Option<jatayu_vault::users::Contact> {
+        None
+    }
+    /// Keep `contact` as how the server reaches `id`. A backend that keeps
+    /// none says so, and the call that asked answers it.
+    fn set_contact(
+        &self,
+        _id: &UserId,
+        _contact: jatayu_vault::users::Contact,
+    ) -> CommandResult<()> {
+        Err(CommandError::new(codes::UNSUPPORTED, "not supported by this server"))
+    }
 }
 
 /// Wrong tries counted per key, with a lockout once there are too many: the
@@ -381,6 +410,12 @@ pub struct Host {
     tenants: RwLock<HashMap<UserId, Arc<UserRuntime>>>,
     backend: Option<Arc<dyn UserBackend>>,
     joining: Throttle,
+    /// Wrong administrator's tokens, by address.
+    admin_tries: Throttle,
+    /// What the administrator's listing has already measured.
+    admin_cache: crate::admin::stats::AdminCache,
+    /// The sender of restart notices, when the server was set up with one.
+    notifier: std::sync::OnceLock<Arc<crate::wake::Notifier>>,
 }
 
 impl Host {
@@ -431,7 +466,44 @@ impl Host {
             tenants: RwLock::default(),
             backend,
             joining: Throttle::new(ENROLL_FAILURES, ENROLL_HOLD),
+            admin_tries: Throttle::new(ADMIN_FAILURES, ADMIN_HOLD),
+            admin_cache: crate::admin::stats::AdminCache::default(),
+            notifier: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Sizes the administrator's listing has measured, kept so it does not
+    /// walk a person's folders on every look.
+    pub fn admin_cache(&self) -> &crate::admin::stats::AdminCache {
+        &self.admin_cache
+    }
+
+    /// Is `source` turned away from the administrator's routes for sending
+    /// too many wrong tokens?
+    pub fn admin_turned_away(&self, source: Option<IpAddr>) -> bool {
+        self.admin_tries.locked(&source_label(source), Instant::now())
+    }
+
+    /// `source` sent a token that is not an administrator's.
+    pub fn admin_failed(&self, source: Option<IpAddr>) {
+        self.admin_tries.failed(&source_label(source), Instant::now());
+    }
+
+    /// `source` sent an administrator's token: its count of wrong ones starts
+    /// again.
+    pub fn admin_ok(&self, source: Option<IpAddr>) {
+        self.admin_tries.succeeded(&source_label(source));
+    }
+
+    /// Hand the host the sender of restart notices, once, when the server
+    /// starts. A second is ignored.
+    pub fn set_notifier(&self, notifier: Arc<crate::wake::Notifier>) {
+        let _ = self.notifier.set(notifier);
+    }
+
+    /// The sender of restart notices, when the server has one.
+    pub fn notifier(&self) -> Option<Arc<crate::wake::Notifier>> {
+        self.notifier.get().cloned()
     }
 
     /// Does this host hold several people? Everything that differs for them
@@ -486,6 +558,18 @@ impl Host {
             && let Err(e) = self.registry.revoke_user(user)
         {
             tracing::warn!(error = %e.message, "could not revoke a removed person's devices");
+        }
+        rt
+    }
+
+    /// Take `user`'s runtime out of the host and stop what watches it, without
+    /// revoking their devices: for a restore, which swaps the vault's folder
+    /// under a person who stays who they are. Answers the runtime that was
+    /// held, for the caller to lock.
+    pub fn retire(&self, user: &UserId) -> Option<Arc<UserRuntime>> {
+        let rt = self.tenants.write().unwrap_or_else(|p| p.into_inner()).remove(user);
+        if let Some(rt) = &rt {
+            rt.stop_now();
         }
         rt
     }
@@ -821,6 +905,84 @@ mod tests {
         assert_ne!(login_caller(&user, Some(here)), login_caller(&user, Some(there)));
         assert_ne!(login_caller(&user, Some(here)), login_caller(&UserId::new(), Some(here)));
         assert_ne!(login_caller(&user, None), login_caller(&user, Some(here)));
+    }
+
+    /// A backend that keeps no contacts says so, and a person asking to set
+    /// one is told: the defaulted methods are what the personal host and any
+    /// backend from before notices answer with.
+    #[test]
+    fn a_backend_that_keeps_no_contacts_says_so() {
+        struct Bare;
+        impl UserBackend for Bare {
+            fn by_handle(&self, _: &str) -> Option<UserEntry> {
+                None
+            }
+            fn by_id(&self, _: &UserId) -> Option<UserEntry> {
+                None
+            }
+            fn list(&self) -> Vec<UserEntry> {
+                Vec::new()
+            }
+            fn enroll(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+            ) -> futures::future::BoxFuture<'static, CommandResult<(UserId, String)>> {
+                Box::pin(async { Err(not_known()) })
+            }
+            fn runtime(
+                &self,
+                _: &UserId,
+            ) -> futures::future::BoxFuture<'static, CommandResult<Arc<UserRuntime>>> {
+                Box::pin(async { Err(not_known()) })
+            }
+        }
+        let id = UserId::new();
+        assert!(Bare.contact(&id).is_none());
+        let refused = Bare.set_contact(&id, jatayu_vault::users::Contact::default()).unwrap_err();
+        assert_eq!(refused.code, codes::UNSUPPORTED);
+        assert!(Bare.admin().is_none());
+    }
+
+    #[test]
+    fn a_wrong_administrators_token_is_counted_per_address_and_forgiven_on_a_right_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open(dir.path().join("devices.json")).unwrap());
+        let host = Host::bare("x".into(), HostMode::Multi, registry, None);
+        let here: IpAddr = "10.0.0.1".parse().unwrap();
+        let there: IpAddr = "10.0.0.2".parse().unwrap();
+        for _ in 0..ADMIN_FAILURES - 1 {
+            host.admin_failed(Some(here));
+        }
+        assert!(!host.admin_turned_away(Some(here)));
+        host.admin_ok(Some(here));
+        for _ in 0..ADMIN_FAILURES {
+            host.admin_failed(Some(here));
+        }
+        assert!(host.admin_turned_away(Some(here)));
+        assert!(!host.admin_turned_away(Some(there)), "another address was turned away");
+    }
+
+    #[test]
+    fn retiring_a_runtime_takes_it_out_without_revoking_anybodys_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open(dir.path().join("devices.json")).unwrap());
+        let host = Host::bare("x".into(), HostMode::Multi, registry.clone(), None);
+        let user = UserId::new();
+        let (token, _) = registry
+            .issue_for(&user, "Phone", vec![jatayu_service::ctx::Scope::All], false)
+            .unwrap();
+        host.insert(UserRuntime::new(user, "asha".into(), Arc::new(Service::new())));
+        assert!(host.resolve(&user).is_some());
+        let rt = host.retire(&user).expect("it was held");
+        assert!(*rt.stop.borrow(), "what watched it was not told");
+        assert!(host.resolve(&user).is_none());
+        assert!(
+            registry.authenticate_user(&token).is_ok(),
+            "a retired person's device was revoked"
+        );
+        assert!(host.retire(&user).is_none());
     }
 
     #[test]

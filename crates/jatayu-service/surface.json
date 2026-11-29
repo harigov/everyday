@@ -1409,7 +1409,10 @@
           "type": "string"
         }
       ],
-      "changes": null,
+      "changes": {
+        "kind": "settings",
+        "op": "updated"
+      },
       "effect": "write",
       "name": "clear_recovery_code",
       "orScope": null,
@@ -4877,6 +4880,28 @@
     {
       "args": [
         {
+          "name": "after",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "type": "number"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "list_file_index",
+      "orScope": null,
+      "returns": "MirrorPage",
+      "scope": "files",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "query",
           "required": true,
           "type": "FileQuery"
@@ -7886,6 +7911,36 @@
       "streams": false
     },
     {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "upload",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "baseHash",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "file",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "replace_file_content",
+      "orScope": null,
+      "returns": "FileEntry",
+      "scope": "files",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [],
       "changes": null,
       "effect": "write",
@@ -7923,7 +7978,10 @@
           "type": "string"
         }
       ],
-      "changes": null,
+      "changes": {
+        "kind": "settings",
+        "op": "updated"
+      },
       "effect": "write",
       "name": "reset_password_with_recovery",
       "orScope": null,
@@ -10430,7 +10488,10 @@
           "type": "string"
         }
       ],
-      "changes": null,
+      "changes": {
+        "kind": "settings",
+        "op": "updated"
+      },
       "effect": "write",
       "name": "set_recovery_code",
       "orScope": null,
@@ -11763,6 +11824,17 @@
       "orScope": null,
       "returns": "UploadState",
       "scope": "files",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "usage_this_month",
+      "orScope": null,
+      "returns": "UsageSummary",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },

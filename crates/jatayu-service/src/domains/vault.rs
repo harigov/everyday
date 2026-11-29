@@ -318,18 +318,21 @@ pub static COMMANDS: &[crate::command::Command] = &[
     },
     command! {
         name: "set_recovery_code", scope: Journals, effect: Write,
+        change: Settings / Updated,
         args: Unlock, returns: "RecoveryIssued",
         signature: &[("password", "string", true)],
         run: set_recovery_code,
     },
     command! {
         name: "clear_recovery_code", scope: Journals, effect: Write,
+        change: Settings / Updated,
         args: Unlock, returns: "void",
         signature: &[("password", "string", true)],
         run: clear_recovery_code,
     },
     command! {
         name: "reset_password_with_recovery", scope: Journals, effect: Write,
+        change: Settings / Updated,
         args: ResetWithRecovery, returns: "RecoveryIssued",
         signature: &[("code", "string", true), ("next", "string", true)],
         run: reset_password_with_recovery,

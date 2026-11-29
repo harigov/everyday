@@ -84,6 +84,11 @@ pub struct AppState {
     /// whatever `Arc` a caller hands them.
     #[cfg(desktop)]
     registry: Mutex<Option<Arc<Registry>>>,
+    /// The copy of the connected server's files kept on this computer, while
+    /// this window looks at a vault on another one. See `mirror`: off until the
+    /// person turns it on, and never present for a vault in this process.
+    #[cfg(desktop)]
+    mirror: Mutex<Option<Arc<crate::mirror::Mirror>>>,
 }
 
 impl Default for AppState {
@@ -118,6 +123,8 @@ impl AppState {
             dictation: Mutex::new(None),
             #[cfg(desktop)]
             registry: Mutex::new(None),
+            #[cfg(desktop)]
+            mirror: Mutex::new(None),
         }
     }
 
@@ -263,12 +270,31 @@ impl AppState {
         // Release the local vault first. Its write lock is this process's, and
         // a window that has gone remote has no business holding one.
         self.service.close().await;
+        #[cfg(desktop)]
+        let mirror = Arc::new(crate::mirror::attach(remote.clone()));
         *self.session.write().unwrap() = Session::Remote(remote);
+        // The old connection's mirror, if there was one, stops with its session.
+        #[cfg(desktop)]
+        if let Some(old) = self.mirror.lock().unwrap().replace(mirror) {
+            old.stop();
+        }
     }
 
     /// Look at a vault in this process again.
     pub fn disconnect(&self) {
         *self.session.write().unwrap() = Session::Local(self.service.clone());
+        // No mirror without a connection: its task ends with the session.
+        #[cfg(desktop)]
+        if let Some(old) = self.mirror.lock().unwrap().take() {
+            old.stop();
+        }
+    }
+
+    /// The mirror of the server this window is on, when it is on one. See
+    /// `mirror`.
+    #[cfg(desktop)]
+    pub fn mirror(&self) -> Option<Arc<crate::mirror::Mirror>> {
+        self.mirror.lock().unwrap().clone()
     }
 
     pub fn is_remote(&self) -> bool {

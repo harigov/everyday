@@ -106,6 +106,27 @@ pub struct ListFiles {
     pub query: FileQuery,
 }
 
+/// A page of the mirror's index: where to start (the last id of the page
+/// before) and how many rows at most.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListFileIndex {
+    #[serde(default)]
+    pub after: Option<FileId>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// Replace what a file holds with a finished upload, if the file is still
+/// what the caller last saw (`base_hash`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceFileContent {
+    pub id: FileId,
+    pub upload: String,
+    pub base_hash: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListFolder {
@@ -454,6 +475,41 @@ async fn list_files(svc: Arc<Service>, ctx: Ctx, args: ListFiles) -> CommandResu
         query.filter.exclude_origins.push(FileOrigin::Health);
     }
     svc.on_vault(move |vault| vault.files(&query)).await
+}
+
+/// One page of what a mirror syncs: id, mirror path, size, hash, kind. Health's
+/// files are left out by the vault itself, for any caller whatever it holds,
+/// so this does not consult [`sees_health`]. `includeSealed` in the page says
+/// whether sealed files are among the rows (only on a server holding several
+/// people's vaults).
+async fn list_file_index(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: ListFileIndex,
+) -> CommandResult<jatayu_core::files::MirrorPage> {
+    svc.on_vault(move |vault| vault.mirror_index(args.after, args.limit.unwrap_or(5000))).await
+}
+
+/// Replace a file's bytes with a finished upload, compare-and-swap on the hash.
+/// A file changed since `base_hash` answers `conflict` and the upload stays
+/// staged for the caller to cancel. The id, caption, tags and albums survive.
+async fn replace_file_content(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: ReplaceFileContent,
+) -> CommandResult<FileEntry> {
+    let vault = svc.require()?;
+    let id = args.id;
+    let entry = {
+        let vault = vault.clone();
+        blocking(move || {
+            refuse_healths(&ctx, &vault, &[id])?;
+            Ok(vault.replace_file(id, &args.upload, &args.base_hash)?)
+        })
+        .await?
+    };
+    files::probe_later(&svc, &vault, vec![entry.id]);
+    Ok(entry)
 }
 
 async fn list_folder(
@@ -972,6 +1028,20 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: ListFiles, returns: "FilePage",
         signature: &[("query", "FileQuery", true)],
         run: list_files,
+    },
+    command! {
+        name: "list_file_index", scope: Files, effect: Read,
+        args: ListFileIndex, returns: "MirrorPage",
+        signature: &[("after", "string", false), ("limit", "number", false)],
+        run: list_file_index,
+    },
+    command! {
+        name: "replace_file_content", scope: Files, effect: Write,
+        change: File / Updated,
+        id: |a: &ReplaceFileContent| Some(a.id.to_string()),
+        args: ReplaceFileContent, returns: "FileEntry",
+        signature: &[("id", "string", true), ("upload", "string", true), ("baseHash", "string", true)],
+        run: replace_file_content,
     },
     command! {
         name: "list_folder", scope: Files, effect: Read,

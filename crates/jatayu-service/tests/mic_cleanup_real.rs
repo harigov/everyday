@@ -62,6 +62,7 @@ async fn voice(speaker: u32) -> Arc<dyn Synthesiser> {
         config: VoiceConfig::new(SynthesiserConfig::Local { voice: LocalVoice::Phonon, speaker }),
         key: None,
         pronunciations: Vec::new(),
+        meter: None,
     })
     .await
     .unwrap()

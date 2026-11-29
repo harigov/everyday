@@ -246,7 +246,7 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
                 .route(path::OAUTH_CALLBACK, get(oauth_callback));
         }
     }
-    router
+    let router = router
         // The phone's Health Auto Export pushes, on every transport -- web
         // access is the one a phone can reach. Bearer-token authenticated
         // even there; see `crate::health`.
@@ -284,7 +284,17 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
         // `call`, `stream` and `put_blob` can still take up to their own
         // limits: they read through `read_body`, after `authenticate`.
         .layer(DefaultBodyLimit::max(UNAUTHENTICATED_BODY_BYTES))
-        .with_state((server, transport))
+        .with_state((server.clone(), transport));
+    // The administrator's routes ride the same listener as everybody's, but
+    // only on a server holding several people and only over the network: the
+    // socket and the browser's gatekeeper never reach them, and on a
+    // personal server `/v1/admin` is a plain 404 as it always was. They carry
+    // their own gate -- an administrator's token or the admin socket.
+    if transport == Transport::Network && server.host.is_multi() {
+        router.merge(crate::admin::admin_router(server.host.clone()))
+    } else {
+        router
+    }
 }
 
 type Ctxt = State<(Arc<Server>, Transport)>;
@@ -567,6 +577,11 @@ pub(crate) fn status_for(code: &str) -> StatusCode {
         | codes::PROVIDER => StatusCode::BAD_GATEWAY,
         // Nobody's browser came back inside the sign-in's own window.
         codes::TIMED_OUT => StatusCode::REQUEST_TIMEOUT,
+        // A person's share of the server's AI for the month is used up. Not
+        // 429: clients retry that, and retrying cannot help until the month
+        // turns. The code is spelled out because it is added to
+        // `jatayu-service` beside this change.
+        "quota_reached" => StatusCode::PAYMENT_REQUIRED,
         // The flow this call named was withdrawn -- `cancel_oauth_sign_in`
         // -- and, unlike `not_found`, once existed and will not answer
         // again under the same id.
@@ -778,6 +793,14 @@ async fn call(
         serde_json::from_slice(&body)
             .map_err(|e| CommandError::new("invalid", format!("{name}: {e}")))?
     };
+
+    // How a person is reached while their vault is locked: set, read, rotated
+    // and tested here, in the directory, because nothing in a vault can be
+    // read when the notice is sent. Only on a shared server; on a personal
+    // one these names are not commands, as they never were.
+    if let Some(answer) = crate::wake::intercept(&server.host, user, &ctx, &name, &args).await {
+        return Ok(Json(answer?).into_response());
+    }
 
     // A device unlocking the person's vault after the server restarted, from
     // a key of its own: the server's half of it lives beside the device's

@@ -22,28 +22,55 @@
 //!   credentials, because the server owns the directory of people and the
 //!   device list while it runs. They carry names and states, never anything
 //!   from a vault.
+//! - **The shared models are metered.** What a person is handed from the
+//!   system vault comes through [`MeteredModels`], which refuses a person
+//!   whose month is used up and records counts -- never a prompt -- in the
+//!   usage ledger the administrator sets limits on.
+//! - **Everybody is backed up, locked or not,** by the coordinator in
+//!   `jatayu_service::backup::server`, sealed under the server's backup key;
+//!   the server's own state goes to its own folder of the destination
+//!   (`admin_backups`).
+//! - **The engines run in a process of their own** (`jatayu __infer`), so a
+//!   native library aborting takes that child down and not this process,
+//!   which holds every unlocked key. See `jatayu_service::infer`.
+//! - **Somebody still locked after a restart is told so,** by a notice that
+//!   carries no content: a fixed sentence and the server's name
+//!   (`jatayu_server::wake`).
 
 use crate::args::{Cli, Command};
 use crate::mcp_pipe::{command_error, mcp_address};
 use crate::serve::{Brought, bring_up};
-use crate::users::{apply, control_socket, ensure_layout, server_layout};
+use crate::users::{
+    apply, apply_ledger, control_socket, ensure_layout, host_with_port, server_layout, text,
+    tls_fingerprint,
+};
 use jatayu_core::crypto::KdfParams;
 use jatayu_core::host::{HostMode, set_host_mode};
 use jatayu_core::id::UserId;
+use jatayu_core::llm::SharedModels;
+use jatayu_core::server_backup::ServerBackupKey;
+use jatayu_core::usage::UsageSink;
 use jatayu_core::{Error, Journal, Result, Vault, VaultConfig};
 use jatayu_server::Registry;
+use jatayu_server::admin::wire::{UsageLine, UsageReport};
+use jatayu_server::admin::{Invited, Person, PersonDetail, PersonState, UserAdmin};
 use jatayu_server::host::{Host, UserBackend, UserEntry, UserRuntime};
+use jatayu_server::wake::{EmailChannel, EmailConfig, Notifier, WakeConfig, WakeKind};
 use jatayu_service::Service;
-use jatayu_service::backup::ServerBackup;
+use jatayu_service::backup::keyless::person_prefix;
+use jatayu_service::backup::restore::{RestoreUserOptions, restore_user};
+use jatayu_service::backup::server::{BackupPeople, BackupPerson, Coordinator, CoordinatorHandle};
+use jatayu_service::backup::{BackupSlot, ServerBackup, target::Target, under_prefix};
 use jatayu_service::error::{CommandError, CommandResult, codes};
 use jatayu_vault::layout::ServerLayout;
 use jatayu_vault::system::SystemVault;
-use jatayu_vault::users::{UserDirectory, UserRecord, UserState};
+use jatayu_vault::usage::{MeteredModels, UsageLedger};
+use jatayu_vault::users::{Contact, UserDirectory, UserRecord, UserState};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the host's trait returns, spelled out: the same type as
 /// `futures::future::BoxFuture<'static, T>` without a dependency for a name.
@@ -55,6 +82,19 @@ pub(crate) const SERVER_NAME: &str = "Jatayu server";
 /// How long a person who is switched off may keep the scheduler finishing a
 /// run before it is cut off.
 const RETIRE_GRACE: Duration = Duration::from_secs(30);
+
+/// How often the usage ledger is written down. A crash loses what was
+/// counted since; the counts in memory are what enforces the limits.
+const USAGE_FLUSH: Duration = Duration::from_secs(15);
+
+/// How long a person kept out of the server for a restore stays out if the
+/// command that began it never says it has finished.
+const RESTORE_HOLD: Duration = Duration::from_secs(6 * 3600);
+
+/// How long, at most, the backup coordinator and the server's own backup are
+/// waited for when the server stops. A backup in flight is cancelled and
+/// nothing is recorded for it.
+const BACKUP_STOP_WAIT: Duration = Duration::from_secs(20);
 
 /// Everything `serve --multi-user` takes from the command line.
 struct Flags {
@@ -69,6 +109,7 @@ pub(crate) fn serve_from_cli(cli: &Cli) -> Result<()> {
     // First, before anything reads a path or a setting that depends on it:
     // see `jatayu_core::host`.
     set_host_mode(HostMode::MultiUser);
+    enable_engines();
 
     let Command::Serve {
         listen,
@@ -132,6 +173,23 @@ pub(crate) fn serve_from_cli(cli: &Cli) -> Result<()> {
     runtime.block_on(run(layout, flags))
 }
 
+/// Have the local engines -- the decision models, the recognisers, the
+/// voices -- run in a process of their own from here on. Only here: a
+/// personal installation never asks, and its engines stay in its own process
+/// as they always were. Not fatal: with no worker to start (an odd platform,
+/// a binary that cannot find itself) they stay in this process, which is
+/// where they were.
+fn enable_engines() {
+    use jatayu_service::infer;
+    let models = jatayu_service::local::files::models_dir();
+    let enabled = infer::Config::for_current_exe(models)
+        .map_err(|e| e.to_string())
+        .and_then(|config| infer::enable(config).map_err(|e| e.to_string()));
+    if let Err(why) = enabled {
+        eprintln!("warning: the local engines will run inside this process ({why})");
+    }
+}
+
 async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
     jatayu_server::install_crypto_provider();
     let Flags { config, mcp, mcp_listen, web } = flags;
@@ -144,20 +202,36 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
             .map_err(command_error)?,
     );
     let system = open_system_vault(&layout);
+    // What each person uses of the shared models, counted and capped. Not
+    // fatal: without it nobody is capped, which is how a server with no
+    // limits set behaves anyway, and the warning says why.
+    let ledger = match UsageLedger::open(&layout) {
+        Ok(ledger) => Some(ledger),
+        Err(e) => {
+            eprintln!("warning: use of the shared models is not being counted or capped ({e})");
+            None
+        }
+    };
+    let _flusher = ledger.as_ref().map(|l| l.start_flusher(USAGE_FLUSH));
 
     let inner = Arc::new(Inner {
         layout: layout.clone(),
         directory,
         registry: registry.clone(),
         system,
+        ledger: ledger.clone(),
+        listen: config.listen,
+        no_tls: config.no_tls,
         host: OnceLock::new(),
         oauth_redirect: Mutex::new(None),
         cells: Mutex::new(HashMap::new()),
         live: Mutex::new(Vec::new()),
         sink_sources: Mutex::new(Vec::new()),
+        coordinator: OnceLock::new(),
+        restoring: Mutex::new(HashMap::new()),
     });
     let backend: Arc<dyn UserBackend> = Arc::new(MultiBackend { inner: inner.clone() });
-    let host = Host::multi(registry.clone(), backend, SERVER_NAME.to_string());
+    let host = Host::multi(registry.clone(), backend.clone(), SERVER_NAME.to_string());
     let _ = inner.host.set(Arc::downgrade(&host));
 
     // The certificate is the server's, kept with its other state and never
@@ -194,6 +268,42 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
                 None
             }
         };
+
+    // Everything that runs beside the listeners and ends with the server.
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let mut background: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    if let Some(system) = &inner.system {
+        let people = Arc::new(PeopleForBackup { inner: inner.clone(), slots: Mutex::default() });
+        let (handle, task) = Coordinator::spawn(
+            people,
+            system.vault.clone(),
+            jatayu_vault::registry(),
+            stop_rx.clone(),
+        );
+        let _ = inner.coordinator.set(handle);
+        background.push(task);
+        background.push(crate::admin_backups::spawn_system_backup(
+            layout.clone(),
+            system.clone(),
+            stop_rx.clone(),
+        ));
+    }
+    // The notice a person gets when the server restarted and their vault is
+    // still shut: only when the administrator set one up.
+    match WakeConfig::load(&layout) {
+        Ok(Some(config)) => {
+            let relay = config.email.clone();
+            let notifier = Notifier::new(config, backend.clone(), layout.wake_ledger());
+            if let Some(relay) = relay {
+                notifier.set_email(Arc::new(SmtpRelay(relay)));
+            }
+            host.set_notifier(notifier.clone());
+            background.push(tokio::spawn(notifier.watch_boot(host.clone(), stop_rx.clone())));
+            println!("Restart notices are on.");
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("warning: restart notices are off ({})", e.message),
+    }
 
     let mcp_running = if mcp {
         let mut config = jatayu_server::mcp::Config::load(&layout.server_dir());
@@ -272,6 +382,12 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
     println!();
     println!("Stopping.");
 
+    // Backups stop being started, and one under way is cancelled, before the
+    // vaults are shut.
+    let _ = stop_tx.send(true);
+    for task in background {
+        let _ = tokio::time::timeout(BACKUP_STOP_WAIT, task).await;
+    }
     // Everybody's scheduler first, and genuinely waited on, for the reason
     // `serve` gives: a routine mid-run holds its vault's writer.
     inner.shut_down_all().await;
@@ -289,6 +405,10 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
     if let Some(system) = &inner.system {
         let _ = system.vault.flush();
         system.vault.lock();
+    }
+    // What was counted since the last write, before the process ends.
+    if let Some(ledger) = &ledger {
+        let _ = ledger.flush();
     }
     Ok(())
 }
@@ -354,6 +474,11 @@ struct Inner {
     directory: UserDirectory,
     registry: Arc<Registry>,
     system: Option<Arc<SystemVault>>,
+    /// What each person has used of the shared models, and their limits.
+    ledger: Option<Arc<UsageLedger>>,
+    /// Where the server listens, for the address in an invitation's link.
+    listen: std::net::SocketAddr,
+    no_tls: bool,
     /// The host these runtimes are inserted into. Weak: the host holds the
     /// backend, which holds this.
     host: OnceLock<Weak<Host>>,
@@ -366,6 +491,11 @@ struct Inner {
     /// What each listener that wants to hear about a person's lock and
     /// unlock gives for them: web access's and MCP's.
     sink_sources: Mutex<Vec<SinkSource>>,
+    /// The one that backs everybody up, once it has started.
+    coordinator: OnceLock<CoordinatorHandle>,
+    /// People kept out while their vault is put back from a backup, and since
+    /// when: nothing may open a vault's folder while it is being swapped.
+    restoring: Mutex<HashMap<UserId, Instant>>,
 }
 
 /// A listener's part of one person's event fan-out.
@@ -411,6 +541,18 @@ impl UserBackend for MultiBackend {
         let inner = self.inner.clone();
         let user = *user;
         Box::pin(async move { inner.runtime_of(user).await })
+    }
+
+    fn admin(&self) -> Option<Arc<dyn UserAdmin>> {
+        Some(Arc::new(MultiAdmin { inner: self.inner.clone() }))
+    }
+
+    fn contact(&self, id: &UserId) -> Option<Contact> {
+        self.inner.directory.contact_of(id).ok()
+    }
+
+    fn set_contact(&self, id: &UserId, contact: Contact) -> CommandResult<()> {
+        Ok(self.inner.directory.set_contact(id, contact)?)
     }
 }
 
@@ -492,6 +634,12 @@ impl Inner {
 
     /// `user`'s runtime, built the first time it is asked for.
     async fn runtime_of(self: Arc<Self>, user: UserId) -> CommandResult<Arc<UserRuntime>> {
+        if self.is_restoring(&user) {
+            return Err(CommandError::new(
+                codes::BUSY,
+                "Your data is being put back from a backup. Try again in a few minutes.",
+            ));
+        }
         let record = self
             .directory
             .by_id(&user)?
@@ -538,8 +686,7 @@ impl Inner {
         service.set_user(user);
         service.set_layout(layout);
         if let Some(system) = &self.system {
-            let shared: Arc<dyn jatayu_core::llm::SharedModels> = system.vault.clone();
-            service.set_shared_models(Some(shared));
+            service.set_shared_models(Some(self.shared_models_for(system, user)));
         }
         service.set_oauth_redirect(
             self.oauth_redirect.lock().unwrap_or_else(|e| e.into_inner()).clone(),
@@ -573,7 +720,45 @@ impl Inner {
         }
         let settings = system.vault.backup_settings().ok()?;
         settings.destination.as_ref()?;
-        Some(ServerBackup { settings, prefix: format!("users/{user}") })
+        // Their copies are sealed under a key made from the server's and
+        // their id, so a person who is away -- their vault shut -- is still
+        // backed up. With the server's key not made yet there is none, and
+        // the person's pane says so.
+        let keys =
+            system.vault.server_backup_key().ok().flatten().map(|key| Arc::new(key.for_user(user)));
+        Some(ServerBackup {
+            settings,
+            prefix: person_prefix(&user.to_string()),
+            keys,
+            observer: None,
+        })
+    }
+
+    /// The server's models as `user` may use them: the system vault's door,
+    /// with their month counted and capped when the ledger is there.
+    fn shared_models_for(&self, system: &SystemVault, user: UserId) -> Arc<dyn SharedModels> {
+        let server: Arc<dyn SharedModels> = system.vault.clone();
+        match &self.ledger {
+            Some(ledger) => {
+                let sink: Arc<dyn UsageSink> = ledger.clone();
+                Arc::new(MeteredModels::new(server, sink, user))
+            }
+            None => server,
+        }
+    }
+
+    /// Whether `user` is being kept out for a restore. A hold the command
+    /// never ended lapses on its own.
+    fn is_restoring(&self, user: &UserId) -> bool {
+        let mut held = self.restoring.lock().unwrap_or_else(|e| e.into_inner());
+        match held.get(user) {
+            Some(since) if since.elapsed() < RESTORE_HOLD => true,
+            Some(_) => {
+                held.remove(user);
+                false
+            }
+            None => false,
+        }
     }
 
     /// Hand every running person the server's backup settings again -- the
@@ -684,7 +869,632 @@ impl Inner {
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
         self.refresh_server_backup();
+        if let Some(coordinator) = self.coordinator.get() {
+            coordinator.wake();
+        }
         Ok(json!({}))
+    }
+}
+
+/// Said when a verb needs the system vault and there is none.
+const NO_SYSTEM_VAULT: &str =
+    "this server has no system vault: make one with `jatayu admin init`, then restart it";
+
+fn io_text(e: Error) -> String {
+    e.to_string()
+}
+
+impl Inner {
+    /// Forget a removed person's use of the shared models and their own
+    /// limits. Best effort: a ledger that cannot be written is said once at
+    /// the next flush.
+    fn forget_use(&self, user: &UserId) {
+        if let Some(ledger) = &self.ledger {
+            let _ = ledger.forget(user);
+        }
+    }
+
+    /// The person who signs in as `handle`, or a plain sentence.
+    fn person(&self, handle: &str) -> std::result::Result<UserRecord, String> {
+        self.directory
+            .by_handle(handle.trim())
+            .map_err(io_text)?
+            .ok_or_else(|| format!("there is nobody called {}", handle.trim()))
+    }
+
+    /// Keep the server's backup key in the system vault, once the
+    /// administrator has typed back the end of its code.
+    fn backup_key_set(&self, code: &str, tail: &str) -> std::result::Result<Value, String> {
+        let system = self.system.as_ref().ok_or(NO_SYSTEM_VAULT)?;
+        if !system.vault.is_unlocked() {
+            return Err("the system vault is locked: run `jatayu admin unlock` first".into());
+        }
+        if system.vault.server_backup_key().map_err(io_text)?.is_some() {
+            return Err(crate::admin_backups::already_has_a_key().into());
+        }
+        let key = ServerBackupKey::from_code(code).map_err(io_text)?;
+        system.vault.set_server_backup_key(&key, tail).map_err(io_text)?;
+        // Everybody running learns they now have a key to be backed up under,
+        // and the coordinator looks at once.
+        self.refresh_server_backup();
+        if let Some(coordinator) = self.coordinator.get() {
+            coordinator.wake();
+        }
+        Ok(json!({}))
+    }
+
+    /// The server's backup code again, for somebody who proves they know the
+    /// system vault's passphrase.
+    async fn backup_key_show(
+        self: &Arc<Self>,
+        passphrase: String,
+    ) -> std::result::Result<Value, String> {
+        let system = self.system.clone().ok_or(NO_SYSTEM_VAULT)?;
+        tokio::task::spawn_blocking(move || -> std::result::Result<Value, String> {
+            // The passphrase is checked, whatever else is true: a code is not
+            // shown to somebody who only reached the socket.
+            system.export_key(&passphrase).map_err(io_text)?;
+            if !system.vault.is_unlocked() {
+                return Err("the system vault is locked: run `jatayu admin unlock` first".into());
+            }
+            let key = system
+                .vault
+                .server_backup_key()
+                .map_err(io_text)?
+                .ok_or("this server has no backup key yet: `jatayu admin backup-key init`")?;
+            Ok(json!({ "code": key.to_code().display() }))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    /// Where backups go, whether they can be made, and how each person's last
+    /// one went.
+    fn backups_status(&self) -> std::result::Result<Value, String> {
+        let mut answer =
+            crate::admin_backups::status_json(&self.layout, &self.directory).map_err(io_text)?;
+        if let Some(system) = &self.system {
+            let open = system.vault.is_unlocked();
+            answer["systemVault"] = json!(if open { "unlocked" } else { "locked" });
+            if open {
+                if let Ok(settings) = system.vault.backup_settings()
+                    && let Some(destination) = &settings.destination
+                {
+                    answer["destination"] = json!(destination.label());
+                    answer["enabled"] = json!(settings.enabled);
+                    answer["everyHours"] = json!(settings.every_hours);
+                    answer["keep"] = json!(settings.keep);
+                }
+                answer["keySet"] = json!(matches!(system.vault.server_backup_key(), Ok(Some(_))));
+            }
+        }
+        if let Some(why) = self.coordinator.get().and_then(CoordinatorHandle::blocked) {
+            answer["blocked"] = json!(why);
+        }
+        Ok(answer)
+    }
+
+    /// Ask the coordinator to back up `handle` -- or everybody who has joined
+    /// -- as soon as it is their turn.
+    fn backups_run(&self, handle: Option<&str>) -> std::result::Result<Value, String> {
+        let coordinator = self.coordinator.get().ok_or(NO_SYSTEM_VAULT)?;
+        let targets: Vec<UserId> = match handle {
+            Some(handle) => vec![self.person(handle)?.id],
+            None => self
+                .directory
+                .list()
+                .map_err(io_text)?
+                .into_iter()
+                .filter(|r| matches!(r.state, UserState::Active))
+                .map(|r| r.id)
+                .collect(),
+        };
+        let mut started = 0u64;
+        for id in &targets {
+            coordinator.run_now(id).map_err(|e| e.to_string())?;
+            started += 1;
+        }
+        Ok(json!({ "started": started }))
+    }
+
+    /// Take `handle` off the server for a restore: their runtime wound down
+    /// and their vault let go, and nobody let back in until it is over.
+    async fn restore_begin(self: &Arc<Self>, handle: &str) -> std::result::Result<Value, String> {
+        let record = self.person(handle)?;
+        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).insert(record.id, Instant::now());
+        self.retire(&record.id).await;
+        Ok(json!({ "id": record.id.to_string() }))
+    }
+
+    /// The restore is over, or was given up: let them back in.
+    fn restore_end(&self, handle: &str) -> std::result::Result<Value, String> {
+        let record = self.person(handle)?;
+        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).remove(&record.id);
+        Ok(json!({}))
+    }
+
+    /// A test restart notice to `handle`, over whatever they and the
+    /// administrator have set up.
+    async fn wake_test(&self, handle: &str) -> std::result::Result<Value, String> {
+        let record = self.person(handle)?;
+        let notifier = self.host.get().and_then(Weak::upgrade).and_then(|h| h.notifier()).ok_or(
+            "restart notices are not set up: the administrator's settings are notify.json in \
+             the server's directory",
+        )?;
+        let outcomes = notifier.wake(&record.id, WakeKind::Test).await;
+        Ok(json!({ "outcomes": outcomes }))
+    }
+
+    /// Put `handle`'s newest copy back in place of their vault, in this
+    /// process: for the administrator's page. The route has taken their
+    /// runtime out of the host already; this lets go of what still holds the
+    /// folder, keeps them out, and swaps the folders.
+    async fn restore_in_process(
+        self: Arc<Self>,
+        handle: String,
+        snapshot: Option<String>,
+        use_backup_header: bool,
+    ) -> CommandResult<Value> {
+        let invalid = |m: String| CommandError::new(codes::INVALID, m);
+        let record = self.person(&handle).map_err(|m| CommandError::new(codes::NOT_FOUND, m))?;
+        let system = self.system.clone().ok_or_else(|| invalid(NO_SYSTEM_VAULT.into()))?;
+        let (destination, key) = {
+            let system = system.clone();
+            tokio::task::spawn_blocking(move || -> CommandResult<_> {
+                if !system.vault.is_unlocked() {
+                    return Err(CommandError::new(
+                        codes::LOCKED,
+                        "The server's own vault is locked. Run `jatayu admin unlock` on the server.",
+                    ));
+                }
+                let destination = system.vault.backup_settings()?.destination.ok_or_else(|| {
+                    CommandError::new(codes::INVALID, "no destination for backups is set")
+                })?;
+                let key = system.vault.server_backup_key()?.ok_or_else(|| {
+                    CommandError::new(codes::INVALID, "this server has no backup key yet")
+                })?;
+                Ok((destination, key))
+            })
+            .await
+            .map_err(|e| CommandError::new(codes::INTERNAL, e.to_string()))??
+        };
+        let target = Target::open(
+            &under_prefix(&destination, &person_prefix(&record.id.to_string())).map_err(invalid)?,
+            None,
+        )
+        .map_err(|e| CommandError::new(codes::INVALID, e.message))?;
+        let user_key = key.for_user(&record.id);
+        let layout = self.layout.user(&record.id);
+
+        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).insert(record.id, Instant::now());
+        self.retire(&record.id).await;
+        let options = RestoreUserOptions { snapshot, use_backup_header };
+        let mut result = None;
+        for attempt in 0..8 {
+            let done = restore_user(&target, &user_key, &layout, options.clone(), None).await;
+            // The vault lets go a moment after the runtime does.
+            let held = matches!(&done, Err(jatayu_service::backup::BackupError::Refused(why))
+                if why.contains("is open"));
+            result = Some(done);
+            if !held || attempt == 7 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).remove(&record.id);
+        match result {
+            Some(Ok(report)) => Ok(json!({
+                "snapshot": report.restore.snapshot,
+                "files": report.restore.files,
+                "bytes": report.restore.bytes,
+                "keptOld": report.kept_old.map(|p| p.display().to_string()),
+                "usedBackupHeader": report.used_backup_header,
+            })),
+            Some(Err(e)) => Err(CommandError::new(codes::INVALID, e.to_string())),
+            None => Err(CommandError::new(codes::INTERNAL, "the restore did not run")),
+        }
+    }
+}
+
+// ---- the backup coordinator's view of the people -----------------------------
+
+/// Who the backup coordinator backs up: everybody in the directory who has
+/// joined, with where their folders are, and a backup slot for each -- the
+/// running person's own when there is one, so a "Back up now" in their app
+/// and the coordinator claim the same one.
+struct PeopleForBackup {
+    inner: Arc<Inner>,
+    /// Slots for people with no runtime yet, the same one every time.
+    slots: Mutex<HashMap<UserId, Arc<BackupSlot>>>,
+}
+
+impl BackupPeople for PeopleForBackup {
+    fn people(&self) -> Vec<BackupPerson> {
+        self.inner
+            .directory
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            // Somebody invited and never joined has no vault to copy.
+            .filter(|r| !matches!(r.state, UserState::Invited { .. }))
+            .map(|r| BackupPerson {
+                layout: self.inner.layout.user(&r.id),
+                id: r.id,
+                handle: r.handle,
+                display_name: r.display_name,
+                is_admin: r.is_admin,
+                // Somebody switched off is backed up too: their data is still
+                // the server's to keep.
+                active: matches!(r.state, UserState::Active),
+            })
+            .collect()
+    }
+
+    fn slot(&self, id: &UserId) -> Arc<BackupSlot> {
+        if let Some(host) = self.inner.host.get().and_then(Weak::upgrade)
+            && let Some(rt) = host.resolve(id)
+        {
+            return rt.backup_slot();
+        }
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).entry(*id).or_default().clone()
+    }
+
+    fn status_file(&self) -> PathBuf {
+        self.inner.layout.backup_status_file()
+    }
+}
+
+// ---- the administrator's routes -----------------------------------------------
+
+/// What the administrator's HTTP routes ask of the directory and the disk.
+/// Names, states, sizes and counts; no vault is opened to answer any of it.
+struct MultiAdmin {
+    inner: Arc<Inner>,
+}
+
+fn invalid(message: impl Into<String>) -> CommandError {
+    CommandError::new(codes::INVALID, message)
+}
+
+/// A refusal from the directory, with the code a route should say it with:
+/// a name already taken is a conflict, a name nobody has is not found.
+fn directory_refusal(message: String) -> CommandError {
+    let code = if message.contains("already") {
+        codes::CONFLICT
+    } else if message.contains("nobody called") {
+        codes::NOT_FOUND
+    } else {
+        codes::INVALID
+    };
+    CommandError::new(code, message)
+}
+
+impl Inner {
+    /// The address clients reach this server at, for the link in an
+    /// invitation: the one it listens on, or when that is every address, this
+    /// machine's first.
+    fn invitation_link(&self, code: &str, handle: &str) -> String {
+        let fingerprint = if self.no_tls { String::new() } else { tls_fingerprint(&self.layout) };
+        let ip = self.listen.ip();
+        let host = if ip.is_unspecified() {
+            jatayu_server::tls::interface_addresses()
+                .first()
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| "127.0.0.1".to_string())
+        } else {
+            ip.to_string()
+        };
+        crate::users::enroll_link(
+            &host_with_port(&host, self.listen.port()),
+            &fingerprint,
+            code,
+            handle,
+            SERVER_NAME,
+        )
+    }
+}
+
+/// How a person's last backup is said in the list, from the status file.
+fn person_backup_line(
+    statuses: &std::collections::BTreeMap<String, jatayu_core::backup::BackupStatus>,
+    id: &UserId,
+    now: jiff::Timestamp,
+) -> Option<String> {
+    statuses.get(&id.to_string()).and_then(|s| crate::admin_backups::backup_line(s, now))
+}
+
+impl UserAdmin for MultiAdmin {
+    fn people(&self) -> CommandResult<Vec<Person>> {
+        let statuses = crate::admin_backups::read_status(&self.inner.layout);
+        let now = jiff::Timestamp::now();
+        Ok(self
+            .inner
+            .directory
+            .list()?
+            .into_iter()
+            .map(|r| Person {
+                backup: person_backup_line(&statuses, &r.id, now),
+                id: r.id,
+                handle: r.handle,
+                display_name: r.display_name,
+                state: match r.state {
+                    UserState::Invited { .. } => PersonState::Invited,
+                    UserState::Active => PersonState::Active,
+                    UserState::Disabled { .. } => PersonState::Disabled,
+                },
+                is_admin: r.is_admin,
+                created_at: r.created_at,
+                last_login: r.last_login,
+                // Measured by the route itself, off its thread and cached.
+                vault_bytes: None,
+            })
+            .collect())
+    }
+
+    fn details(&self) -> CommandResult<Vec<PersonDetail>> {
+        Ok(self
+            .inner
+            .directory
+            .list()?
+            .into_iter()
+            .map(|r| {
+                let (invite_expires_at, disabled_since) = match r.state {
+                    UserState::Invited { expires_at, .. } => (Some(expires_at), None),
+                    UserState::Disabled { since } => (None, Some(since)),
+                    UserState::Active => (None, None),
+                };
+                PersonDetail { id: r.id, invite_expires_at, disabled_since }
+            })
+            .collect())
+    }
+
+    fn invite(&self, handle: &str, display_name: &str, days: u32) -> CommandResult<Invited> {
+        let answer = apply(
+            &self.inner.directory,
+            &self.inner.registry,
+            &self.inner.layout,
+            &json!({ "op": "invite", "handle": handle, "displayName": display_name, "days": days }),
+        )
+        .map_err(directory_refusal)?;
+        let code = answer.get("code").and_then(Value::as_str).unwrap_or_default().to_string();
+        let user = answer
+            .get("user")
+            .and_then(Value::as_str)
+            .and_then(|u| UserId::parse(u).ok())
+            .ok_or_else(|| {
+            CommandError::new(codes::INTERNAL, "the invitation has no person")
+        })?;
+        let link = self.inner.invitation_link(&code, handle);
+        Ok(Invited { user, code, link })
+    }
+
+    fn reinvite(&self, handle: &str, days: u32) -> CommandResult<Invited> {
+        let record =
+            self.inner.person(handle).map_err(|m| CommandError::new(codes::NOT_FOUND, m))?;
+        // Somebody who joined is refused by the directory itself, as a name
+        // already taken.
+        let made = self
+            .inner
+            .directory
+            .invite(&record.handle, &record.display_name, days)
+            .map_err(|e| directory_refusal(e.to_string()))?;
+        let link = self.inner.invitation_link(&made.code, &record.handle);
+        Ok(Invited { user: made.user, code: made.code, link })
+    }
+
+    fn set_active(&self, handle: &str, active: bool) -> BoxFuture<CommandResult<UserId>> {
+        let inner = self.inner.clone();
+        let handle = handle.to_string();
+        Box::pin(async move {
+            let record =
+                inner.person(&handle).map_err(|m| CommandError::new(codes::NOT_FOUND, m))?;
+            if active {
+                inner.directory.enable(&record.id)?;
+            } else {
+                inner.directory.disable(&record.id)?;
+                // Their devices were revoked by the route; their scheduler,
+                // jobs and mail tasks are wound down here.
+                inner.retire(&record.id).await;
+            }
+            Ok(record.id)
+        })
+    }
+
+    fn remove(&self, handle: &str) -> BoxFuture<CommandResult<UserId>> {
+        let inner = self.inner.clone();
+        let handle = handle.to_string();
+        Box::pin(async move {
+            let record =
+                inner.person(&handle).map_err(|m| CommandError::new(codes::NOT_FOUND, m))?;
+            let _ = inner.registry.revoke_user(&record.id);
+            inner.directory.remove(&record.id)?;
+            inner.retire(&record.id).await;
+            inner.forget_use(&record.id);
+            Ok(record.id)
+        })
+    }
+
+    fn system_vault(&self) -> Option<Arc<Vault>> {
+        self.inner.system.as_ref().map(|s| s.vault.clone())
+    }
+
+    fn data_root(&self) -> Option<PathBuf> {
+        Some(self.inner.layout.root().to_path_buf())
+    }
+
+    fn storage_dirs(&self, user: &UserId) -> Option<(PathBuf, PathBuf)> {
+        let layout = self.inner.layout.user(user);
+        Some((layout.vault, layout.files))
+    }
+
+    fn backup_status_file(&self) -> Option<PathBuf> {
+        Some(self.inner.layout.backup_status_file())
+    }
+
+    fn usage(&self, month: Option<&str>) -> CommandResult<Option<UsageReport>> {
+        let Some(ledger) = &self.inner.ledger else { return Ok(None) };
+        let names: HashMap<UserId, String> =
+            self.inner.directory.list()?.into_iter().map(|r| (r.id, r.handle)).collect();
+        let rows = ledger.report(month)?;
+        let month = rows
+            .first()
+            .map(|p| p.month.clone())
+            .or_else(|| month.map(str::to_string))
+            .unwrap_or_else(|| jiff::Timestamp::now().strftime("%Y-%m").to_string());
+        let mut people: Vec<UsageLine> = rows
+            .iter()
+            .filter_map(|p| {
+                // Somebody since removed has nothing to be shown against.
+                let handle = names.get(&p.who)?.clone();
+                // One number to put against the bar: the cap on the first of
+                // the language models the person has one for.
+                let limit_tokens =
+                    p.caps.large_units.or(p.caps.medium_units).or(p.caps.small_units);
+                Some(UsageLine {
+                    handle,
+                    calls: p.total.requests,
+                    input_tokens: p.total.input_tokens.saturating_add(p.total.cached_tokens),
+                    output_tokens: p.total.output_tokens,
+                    limit_tokens,
+                })
+            })
+            .collect();
+        people.sort_by(|a, b| a.handle.cmp(&b.handle));
+        Ok(Some(UsageReport { month, people }))
+    }
+
+    fn limits(&self) -> CommandResult<Value> {
+        let ledger = self.inner.ledger.as_ref().ok_or_else(no_ledger)?;
+        apply_ledger(ledger, &self.inner.directory, &json!({ "op": "limits" })).map_err(invalid)
+    }
+
+    fn set_limits(&self, handle: Option<&str>, caps: Option<Value>) -> CommandResult<Value> {
+        let ledger = self.inner.ledger.as_ref().ok_or_else(no_ledger)?;
+        // No caps for a person takes their own away; none for everybody means
+        // no limit at all.
+        let op = match &caps {
+            Some(caps) => json!({ "op": "limits", "handle": handle, "caps": caps }),
+            None => json!({ "op": "limits", "handle": handle, "clear": true }),
+        };
+        apply_ledger(ledger, &self.inner.directory, &op).map_err(directory_refusal)
+    }
+
+    fn run_backup(&self, handle: Option<&str>) -> BoxFuture<CommandResult<()>> {
+        let inner = self.inner.clone();
+        let handle = handle.map(str::to_string);
+        Box::pin(async move {
+            inner
+                .backups_run(handle.as_deref())
+                .map(|_| ())
+                .map_err(|m| CommandError::new(codes::UNSUPPORTED, m))
+        })
+    }
+
+    fn restore_user(
+        &self,
+        handle: &str,
+        snapshot: Option<String>,
+        use_backup_header: bool,
+    ) -> BoxFuture<CommandResult<Value>> {
+        let inner = self.inner.clone();
+        let handle = handle.to_string();
+        Box::pin(async move { inner.restore_in_process(handle, snapshot, use_backup_header).await })
+    }
+}
+
+fn no_ledger() -> CommandError {
+    CommandError::new(
+        codes::UNSUPPORTED,
+        "use of the shared models is not being counted: the usage ledger could not be opened \
+         when the server started",
+    )
+}
+
+// ---- mail for the restart notice ------------------------------------------------
+
+/// Sends the restart notice by the administrator's mail relay. The message is
+/// built here by hand, from a fixed title and sentence and two addresses that
+/// were checked for line breaks where they were made, so nothing a person
+/// typed can reach a header.
+struct SmtpRelay(EmailConfig);
+
+/// What goes on the wire for one notice, as `jatayu_mail` wants it. `Err`
+/// for anything that could break a header apart.
+fn relay_message(
+    from: &str,
+    to: &str,
+    subject: &str,
+    body: &str,
+    at: jiff::Timestamp,
+    unique: &str,
+) -> std::result::Result<jatayu_mail::compose::Built, String> {
+    // Nothing that could start a header of its own, or an address list.
+    if [from, to, subject].iter().any(|s| s.chars().any(char::is_control)) {
+        return Err("an address or subject has a line break in it".into());
+    }
+    if to.chars().any(|c| c.is_whitespace() || "<>,;\"".contains(c)) {
+        return Err("that is not one address".into());
+    }
+    // `Name <address>`, or a bare address.
+    let sender = match (from.rfind('<'), from.rfind('>')) {
+        (Some(open), Some(close)) if open < close => from[open + 1..close].trim(),
+        _ => from.trim(),
+    };
+    let domain = sender.rsplit_once('@').map(|(_, d)| d).filter(|d| !d.is_empty());
+    let (Some(domain), true) = (domain, to.contains('@')) else {
+        return Err("the relay's sender or the recipient is not an address".into());
+    };
+    let date = at.strftime("%a, %d %b %Y %H:%M:%S +0000");
+    let raw = format!(
+        "From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\nDate: {date}\r\n\
+         Message-ID: <{unique}@{domain}>\r\nMIME-Version: 1.0\r\n\
+         Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n\
+         {body}\r\n"
+    );
+    Ok(jatayu_mail::compose::Built {
+        raw: raw.into_bytes(),
+        message_id: format!("<{unique}@{domain}>"),
+        envelope_from: sender.to_string(),
+        envelope_to: vec![to.to_string()],
+    })
+}
+
+impl EmailChannel for SmtpRelay {
+    fn send(
+        &self,
+        to: &str,
+        subject: &str,
+        body: &str,
+    ) -> BoxFuture<std::result::Result<(), String>> {
+        let config = self.0.clone();
+        let built = relay_message(
+            &config.from,
+            to,
+            subject,
+            body,
+            jiff::Timestamp::now(),
+            &UserId::new().as_uuid().simple().to_string(),
+        );
+        Box::pin(async move {
+            let built = built?;
+            if config.user.is_empty() {
+                return Err("the relay needs a user name".to_string());
+            }
+            let security = if config.tls.eq_ignore_ascii_case("tls") {
+                jatayu_mail::imap::Security::Tls
+            } else {
+                jatayu_mail::imap::Security::StartTls
+            };
+            let credential = jatayu_mail::session::Credential::Password {
+                user: config.user.clone(),
+                pass: config.password.clone().into(),
+            };
+            let transport =
+                jatayu_mail::smtp::connect(&config.host, config.port, security, &credential)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            transport.send(&built).await.map(|_| ()).map_err(|e| e.to_string())
+        })
     }
 }
 
@@ -703,7 +1513,7 @@ async fn dispatch(inner: &Arc<Inner>, op: Value) -> std::result::Result<Value, S
                 .to_string();
             inner.unlock_system(passphrase).await
         }
-        Some("disable" | "remove") => {
+        Some(verb @ ("disable" | "remove")) => {
             // The directory and the device list first, so nothing signed in
             // as them is answered again; then their runtime is wound down.
             let handle = op.get("handle").and_then(Value::as_str).map(str::to_string);
@@ -711,9 +1521,28 @@ async fn dispatch(inner: &Arc<Inner>, op: Value) -> std::result::Result<Value, S
             let answer = apply(&inner.directory, &inner.registry, &inner.layout, &op)?;
             if let Some(record) = person {
                 inner.retire(&record.id).await;
+                if verb == "remove" {
+                    inner.forget_use(&record.id);
+                }
             }
             Ok(answer)
         }
+        Some("usage" | "limits") => {
+            let ledger = inner.ledger.as_ref().ok_or(
+                "use of the shared models is not being counted: the usage ledger could not be \
+                 opened when the server started",
+            )?;
+            apply_ledger(ledger, &inner.directory, &op)
+        }
+        Some("wake_test") => inner.wake_test(text(&op, "handle")?).await,
+        Some("backup_key_set") => inner.backup_key_set(text(&op, "code")?, text(&op, "tail")?),
+        Some("backup_key_show") => {
+            inner.backup_key_show(text(&op, "passphrase")?.to_string()).await
+        }
+        Some("backups_status") => inner.backups_status(),
+        Some("backups_run") => inner.backups_run(op.get("handle").and_then(Value::as_str)),
+        Some("restore_begin") => inner.restore_begin(text(&op, "handle")?).await,
+        Some("restore_end") => inner.restore_end(text(&op, "handle")?),
         _ => apply(&inner.directory, &inner.registry, &inner.layout, &op),
     }
 }
@@ -806,6 +1635,167 @@ mod tests {
         assert!(!usable_zone(&"x".repeat(100)));
     }
 
+    /// A server with nobody and no system vault, in `dir`.
+    fn bare_inner(dir: &std::path::Path) -> Arc<Inner> {
+        let layout = ServerLayout::new(dir, Some(dir.join("run")));
+        layout.ensure().unwrap();
+        let registry = Arc::new(Registry::open(layout.server_dir().join("devices.json")).unwrap());
+        Arc::new(Inner {
+            directory: UserDirectory::open(&layout.users_file()).unwrap(),
+            layout,
+            registry,
+            system: None,
+            ledger: None,
+            listen: "127.0.0.1:7397".parse().unwrap(),
+            no_tls: true,
+            host: OnceLock::new(),
+            oauth_redirect: Mutex::new(None),
+            cells: Mutex::new(HashMap::new()),
+            live: Mutex::new(Vec::new()),
+            sink_sources: Mutex::new(Vec::new()),
+            coordinator: OnceLock::new(),
+            restoring: Mutex::new(HashMap::new()),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_restore_keeps_the_person_out_until_it_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = bare_inner(tmp.path());
+        let asha = inner.directory.adopt("asha", "Asha", None, false).unwrap();
+        assert!(!inner.is_restoring(&asha.id));
+
+        inner.restore_begin("asha").await.unwrap();
+        assert!(inner.is_restoring(&asha.id));
+        // Nothing opens their vault while it is being swapped.
+        match inner.clone().runtime_of(asha.id).await {
+            Err(e) => assert_eq!(e.code, codes::BUSY),
+            Ok(_) => panic!("a person being restored got a runtime"),
+        }
+        // Somebody else is not kept out.
+        let ravi = inner.directory.adopt("ravi", "Ravi", None, false).unwrap();
+        assert!(!inner.is_restoring(&ravi.id));
+
+        inner.restore_end("asha").unwrap();
+        assert!(!inner.is_restoring(&asha.id));
+        assert!(inner.restore_begin("nobody").await.is_err());
+    }
+
+    #[test]
+    fn a_hold_nobody_ended_lapses_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = bare_inner(tmp.path());
+        let id = UserId::new();
+        let Some(long_ago) = Instant::now().checked_sub(RESTORE_HOLD + Duration::from_secs(1))
+        else {
+            return; // a machine up for less than the hold: nothing to age
+        };
+        inner.restoring.lock().unwrap().insert(id, long_ago);
+        assert!(!inner.is_restoring(&id));
+        assert!(inner.restoring.lock().unwrap().is_empty(), "and it is forgotten");
+    }
+
+    #[test]
+    fn with_no_system_vault_the_backup_verbs_say_so_and_the_status_is_the_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = bare_inner(tmp.path());
+        inner.directory.adopt("asha", "Asha", None, false).unwrap();
+        let status = inner.backups_status().unwrap();
+        assert_eq!(status["people"][0]["handle"], "asha");
+        assert!(status.get("destination").is_none() && status.get("systemVault").is_none());
+        assert!(inner.backups_run(None).unwrap_err().contains("system vault"));
+        assert!(inner.backup_key_set("JBK1-x", "XXXXXXXX").unwrap_err().contains("system vault"));
+    }
+
+    #[test]
+    fn the_administrators_list_names_people_with_their_state_and_never_their_vault() {
+        let tmp = tempfile::tempdir().unwrap();
+        let admin = MultiAdmin { inner: bare_inner(tmp.path()) };
+        admin.inner.directory.adopt("asha", "Asha", None, true).unwrap();
+        let invited = admin.invite("meera", "Meera", 3).unwrap();
+        assert!(
+            invited.link.starts_with("jatayu://enroll?host=127.0.0.1:7397&code="),
+            "{}",
+            invited.link
+        );
+        assert!(!invited.link.contains("fp="), "no certificate to pin on a server without TLS");
+        let people = admin.people().unwrap();
+        let state = |h: &str| people.iter().find(|p| p.handle == h).map(|p| p.state);
+        assert_eq!(state("asha"), Some(PersonState::Active));
+        assert_eq!(state("meera"), Some(PersonState::Invited));
+        assert!(people.iter().all(|p| p.vault_bytes.is_none() && p.backup.is_none()));
+        // The invitation's lapse is a detail of it, not of the list.
+        let details = admin.details().unwrap();
+        let meera = people.iter().find(|p| p.handle == "meera").unwrap();
+        assert!(details.iter().any(|d| d.id == meera.id && d.invite_expires_at.is_some()));
+        // Somebody who joined cannot be invited again, and says so as a conflict.
+        assert_eq!(admin.reinvite("asha", 3).unwrap_err().code, codes::CONFLICT);
+        assert_eq!(admin.reinvite("nobody", 3).unwrap_err().code, codes::NOT_FOUND);
+        // A new code for the one still invited.
+        let again = admin.reinvite("meera", 3).unwrap();
+        assert_ne!(again.code, invited.code);
+        assert_eq!(again.user, invited.user);
+    }
+
+    #[test]
+    fn nothing_is_measured_or_capped_without_a_ledger() {
+        let tmp = tempfile::tempdir().unwrap();
+        let admin = MultiAdmin { inner: bare_inner(tmp.path()) };
+        assert!(admin.usage(None).unwrap().is_none());
+        assert_eq!(admin.limits().unwrap_err().code, codes::UNSUPPORTED);
+        assert_eq!(admin.set_limits(None, None).unwrap_err().code, codes::UNSUPPORTED);
+    }
+
+    #[test]
+    fn a_notice_by_mail_is_one_plain_message_to_one_address() {
+        let at: jiff::Timestamp = "2026-11-29T12:00:00Z".parse().unwrap();
+        let built = relay_message(
+            "Jatayu <jatayu@example.org>",
+            "asha@example.com",
+            "Jatayu restarted",
+            "Home restarted. Please unlock your diary.",
+            at,
+            "abc123",
+        )
+        .unwrap();
+        assert_eq!(built.envelope_from, "jatayu@example.org");
+        assert_eq!(built.envelope_to, ["asha@example.com"]);
+        assert_eq!(built.message_id, "<abc123@example.org>");
+        let raw = String::from_utf8(built.raw).unwrap();
+        assert!(raw.starts_with("From: Jatayu <jatayu@example.org>\r\nTo: asha@example.com\r\n"));
+        assert!(raw.contains("Subject: Jatayu restarted\r\n"));
+        assert!(raw.contains("Date: Sun, 29 Nov 2026 12:00:00 +0000\r\n"), "{raw}");
+        assert!(raw.ends_with("\r\n\r\nHome restarted. Please unlock your diary.\r\n"), "{raw}");
+        // A bare sender is its own envelope address.
+        let bare = relay_message("j@example.org", "a@b.c", "s", "b", at, "u").unwrap();
+        assert_eq!(bare.envelope_from, "j@example.org");
+    }
+
+    #[test]
+    fn nothing_that_breaks_a_header_or_names_two_people_is_sent() {
+        let at = jiff::Timestamp::now();
+        let ok = ("j@example.org", "a@b.c", "s");
+        for (from, to, subject) in [
+            ("j@example.org\r\nBcc: x@y.z", ok.1, ok.2),
+            (ok.0, "a@b.c\r\nBcc: x@y.z", ok.2),
+            (ok.0, ok.1, "s\nX: y"),
+            (ok.0, "a@b.c, d@e.f", ok.2),
+            (ok.0, "a@b.c;d@e.f", ok.2),
+            (ok.0, "<a@b.c>", ok.2),
+            (ok.0, "nobody", ok.2),
+            ("not an address", ok.1, ok.2),
+        ] {
+            assert!(relay_message(from, to, subject, "b", at, "u").is_err(), "{from:?} {to:?}");
+        }
+    }
+
+    #[test]
+    fn a_directory_refusal_is_said_with_the_code_that_fits() {
+        assert_eq!(directory_refusal("asha is already somebody here".into()).code, codes::CONFLICT);
+        assert_eq!(directory_refusal("there is nobody called x".into()).code, codes::NOT_FOUND);
+        assert_eq!(directory_refusal("not a handle".into()).code, codes::INVALID);
+    }
+
     #[test]
     fn a_person_is_active_only_when_their_state_says_so() {
         let now = jiff::Timestamp::now();
@@ -818,6 +1808,7 @@ mod tests {
             is_admin: true,
             created_at: now,
             last_login: None,
+            contact: Default::default(),
         };
         assert!(entry(record(UserState::Active)).active);
         assert!(!entry(record(UserState::Disabled { since: now })).active);

@@ -71,6 +71,7 @@ pub mod http;
 pub mod idempotency;
 pub mod illustrate;
 pub mod images;
+pub mod infer;
 pub mod jobs;
 pub mod keepintouch;
 pub mod listen;

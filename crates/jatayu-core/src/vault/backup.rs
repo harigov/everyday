@@ -11,6 +11,7 @@ use crate::backup::{
     S3Keys, StagedFile, list_files,
 };
 use crate::error::{Error, Result};
+use crate::store::BackendRegistry;
 use std::path::Path;
 
 /// The folder under the vault directory a backup's database copies are made
@@ -22,6 +23,26 @@ pub const BACKUP_STAGING_DIRNAME: &str = ".backup-staging";
 /// The folder beside the store that holds recordings not yet written up. See
 /// `jatayu_service::meeting::spool`.
 const SPOOL_DIRNAME: &str = "spool";
+
+/// What staging a vault directory that is not open gives back: the files a
+/// copy is made of, and the header to keep beside it.
+#[derive(Debug)]
+pub struct AtRestStaged {
+    pub files: Vec<StagedFile>,
+    /// The vault's header exactly as it is on disk, byte for byte, so that
+    /// fields this build does not know survive a restore.
+    pub header: Vec<u8>,
+    /// The vault's display name.
+    pub name: String,
+    /// The storage backend's id.
+    pub backend: String,
+    /// The vault's identity, when a build that mints them has opened it
+    /// writable -- see [`Vault::vault_id`].
+    pub vault_id: Option<uuid::Uuid>,
+    /// When the header was made: what [`crate::backup::vault_identity`]
+    /// names a vault by.
+    pub created_at: jiff::Timestamp,
+}
 
 impl Vault {
     /// Where backups go and how often. The defaults -- off, nowhere chosen,
@@ -137,4 +158,71 @@ impl Vault {
         }
         Ok(files)
     }
+
+    /// Stage a vault directory that is not open: needs no key and no
+    /// [`Vault`], which is what lets a server back up somebody who is locked.
+    ///
+    /// Everything in the directory is already sealed on disk, and a backup
+    /// copies those bytes -- see [`Vault::stage_for_backup`], whose job holds
+    /// no key either. The header is read as the raw bytes of `vault.json`,
+    /// or of the spare `vault.json.bak` when that one does not parse, and
+    /// is only looked into for what the caller needs to say whose it is.
+    /// Nothing is written to the vault directory except under `staging`.
+    ///
+    /// A backend whose data is not in the directory has no such job, and is
+    /// refused as [`Vault::stage_for_backup`] refuses it.
+    ///
+    /// A person who unlocks while this runs is safe for the reasons a backup
+    /// of an open vault is: the database is copied in one read transaction,
+    /// files are read only up to the size listed, and one that goes away is
+    /// skipped and said.
+    pub fn stage_at_rest(
+        registry: &BackendRegistry,
+        vault_dir: &Path,
+        staging: &Path,
+    ) -> Result<AtRestStaged> {
+        let (header_bytes, header) = read_raw_header(vault_dir)?;
+        let factory = registry
+            .factory(&header.backend)
+            .ok_or_else(|| Error::UnknownBackend(header.backend.clone()))?;
+        let job = factory
+            .at_rest_backup_job(&vault_dir.join(super::STORE_DIRNAME))?
+            .ok_or(Error::Unsupported("backing up this storage backend"))?;
+        let mut files = job(staging)?;
+        let spool = vault_dir.join(SPOOL_DIRNAME);
+        if spool.is_dir() {
+            files.extend(list_files(&spool, SPOOL_DIRNAME, &|_| false)?);
+        }
+        Ok(AtRestStaged {
+            files,
+            header: header_bytes,
+            name: header.name,
+            backend: header.backend,
+            vault_id: header.vault_id,
+            created_at: header.created_at,
+        })
+    }
+}
+
+/// The header's raw bytes and what they parse to: the live file, or the
+/// spare when the live one is missing or damaged. Read-only, unlike
+/// opening the vault, which would put a recovered header back.
+fn read_raw_header(dir: &Path) -> Result<(Vec<u8>, super::VaultHeader)> {
+    let mut first_error = None;
+    for name in [super::HEADER_FILENAME, super::HEADER_BACKUP_FILENAME] {
+        let path = dir.join(name);
+        match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<super::VaultHeader>(&bytes) {
+                Ok(header) => return Ok((bytes, header)),
+                Err(e) => {
+                    first_error.get_or_insert(Error::Serde(e));
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                first_error.get_or_insert(Error::io(&path, e));
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| Error::NoVault(dir.to_path_buf())))
 }

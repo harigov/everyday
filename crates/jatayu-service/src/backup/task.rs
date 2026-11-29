@@ -108,6 +108,13 @@ async fn run(svc: Arc<Service>, vault: Arc<Vault>, mut stop: watch::Receiver<boo
 }
 
 fn is_due(vault: &Vault, slot: &super::BackupSlot) -> bool {
+    // On a server the coordinator makes every person's backups, from outside
+    // their vault: two schedulers to one repository would not exclude each
+    // other (a lock held by this very process is taken for our own), and
+    // could prune each other's chunks.
+    if slot.managed() {
+        return false;
+    }
     let Ok(settings) = slot.settings(vault) else { return false };
     let Some(destination) = &settings.destination else { return false };
     let Ok(status) = vault.backup_status() else { return false };
@@ -119,6 +126,19 @@ fn is_due(vault: &Vault, slot: &super::BackupSlot) -> bool {
 /// Start a backup of `vault`, in the background. Fails at once, with why,
 /// if one is already running.
 pub fn start(svc: &Arc<Service>, vault: &Arc<Vault>, trigger: Trigger) -> Result<(), String> {
+    // On a server it is the coordinator that makes the backup, from outside
+    // the vault; this only asks it to, and the pane follows it through the
+    // slot's progress once it has begun.
+    if svc.state.backup.keyless() {
+        if svc.state.backup.running() {
+            return Err("a backup is already running".to_string());
+        }
+        svc.state.backup.request_run();
+        return Ok(());
+    }
+    if svc.state.backup.managed() {
+        return Err(NO_SERVER_KEY.to_string());
+    }
     let claim = svc
         .state
         .backup
@@ -191,6 +211,7 @@ pub fn refusal(vault: &Vault, slot: &super::BackupSlot) -> Option<String> {
         Ok(settings) if settings.destination.is_none() => {
             Some("choose where backups go first".into())
         }
+        Ok(_) if slot.managed() && !slot.keyless() => Some(NO_SERVER_KEY.into()),
         Ok(_) if !vault.supports_backup() => Some(UNSUPPORTED.into()),
         Ok(_) => None,
         Err(e) => Some(e.to_string()),
@@ -201,6 +222,10 @@ pub fn refusal(vault: &Vault, slot: &super::BackupSlot) -> Option<String> {
 /// destination: it is not theirs to choose.
 pub const NO_SERVER_DESTINATION: &str =
     "backups on this server are set up by its administrator, who has not chosen where they go yet";
+
+/// What a person on a shared server is told when the server has no backup key
+/// to seal their copies under yet.
+pub const NO_SERVER_KEY: &str = "the server's backup key is not set up";
 
 const UNSUPPORTED: &str =
     "this vault's database is on a server, which is backed up by whoever runs it";
@@ -223,6 +248,10 @@ fn plan(
         return (None, Err(BackupError::Refused(why.into())));
     };
     let planned = (|| {
+        if slot.managed() {
+            // A server's backups are made by its coordinator, never from here.
+            return Err(BackupError::Refused(NO_SERVER_KEY.into()));
+        }
         if !vault.supports_backup() {
             return Err(BackupError::Refused(UNSUPPORTED.into()));
         }
@@ -301,6 +330,26 @@ pub fn save_outcome(
     stopped_by_user: bool,
 ) -> Option<BackupStatus> {
     let mut status: BackupStatus = vault.backup_status().ok()?.for_destination(destination);
+    if !fold_outcome(&mut status, destination, attempt, result, stopped_by_user) {
+        return None;
+    }
+    if let Err(e) = vault.save_backup_status(&status) {
+        tracing::warn!(error = %e, "backup: could not record how it went");
+    }
+    Some(status)
+}
+
+/// Fold what became of a backup into `status`. `false` when nothing changed:
+/// a backup stopped by the vault locking. Shared by [`save_outcome`], which
+/// writes the status into a person's vault, and the server's coordinator,
+/// which keeps it outside every vault.
+pub(super) fn fold_outcome(
+    status: &mut BackupStatus,
+    destination: &jatayu_core::backup::Destination,
+    attempt: Timestamp,
+    result: &Result<BackupReport, BackupError>,
+    stopped_by_user: bool,
+) -> bool {
     match result {
         Ok(report) => {
             status.last_attempt = Some(attempt);
@@ -314,17 +363,14 @@ pub fn save_outcome(
             status.last_attempt = Some(attempt);
             status.stopped_at = Some(Timestamp::now());
         }
-        Err(BackupError::Cancelled) => return None,
+        Err(BackupError::Cancelled) => return false,
         Err(e) => {
             status.last_attempt = Some(attempt);
             status.last_error = Some(e.to_string());
             status.failing_since.get_or_insert(attempt);
         }
     }
-    if let Err(e) = vault.save_backup_status(&status) {
-        tracing::warn!(error = %e, "backup: could not record how it went");
-    }
-    Some(status)
+    true
 }
 
 /// Write down what became of a backup, and say so if it is news.
@@ -340,6 +386,16 @@ fn record(
     let Some(status) = save_outcome(vault, destination, attempt, result, stopped_by_user) else {
         return;
     };
+    // On a server, the administrator's page reads the outcome from a clear
+    // file the host keeps -- times and an error sentence, nothing from the
+    // vault. A personal install has no `ServerBackup`, so nothing happens.
+    if let Some(observer) = svc.state.backup.server().and_then(|s| s.observer) {
+        match result {
+            Ok(_) => observer.finished(true, status.last_success.unwrap_or(attempt), None),
+            Err(BackupError::Cancelled) => {}
+            Err(e) => observer.finished(false, attempt, Some(&e.to_string())),
+        }
+    }
     match result {
         Ok(_) => {
             if svc.state.backup.said.swap(false, Ordering::Relaxed) {

@@ -1,7 +1,9 @@
 use jatayu_core::meeting::TranscriberConfig;
+use jatayu_core::speech::SpeechAccess;
+use jatayu_core::usage::{Counts, Meter};
 
-use crate::error::{CommandError, CommandResult, codes};
-use crate::speech::transcribe::Transcriber;
+use crate::error::{CommandError, CommandResult, codes, quota_reached};
+use crate::speech::transcribe::{BoxFuture, Hints, Limits, RawSegment, SpeechChunk, Transcriber};
 
 // ============================================================================
 // Building a transcriber from settings
@@ -51,6 +53,59 @@ pub fn build_transcriber(
             )))
         }
         TranscriberConfig::Local { model } => build_local_transcriber(*model),
+    }
+}
+
+/// The transcriber `access` says to use -- what every caller that holds a
+/// [`SpeechAccess`] builds from, which is all of them.
+///
+/// [`build_transcriber`] with one thing added: when the speech model is the
+/// server's, shared by several people, the audio it hears is counted against
+/// whoever it is for, and refused once their month's share is used up. With
+/// no meter -- a personal install, a speech model of the person's own, one
+/// on this computer -- this is [`build_transcriber`] and nothing else.
+pub fn build_transcriber_for(access: SpeechAccess) -> CommandResult<Box<dyn Transcriber>> {
+    let inner = build_transcriber(&access.config.transcriber, access.key)?;
+    Ok(match access.meter {
+        Some(meter) => Box::new(MeteredTranscriber { inner, meter }),
+        None => inner,
+    })
+}
+
+/// A transcriber that asks the meter before each request and counts the
+/// audio it was given after.
+struct MeteredTranscriber {
+    inner: Box<dyn Transcriber>,
+    meter: Meter,
+}
+
+impl Transcriber for MeteredTranscriber {
+    fn limits(&self) -> Limits {
+        self.inner.limits()
+    }
+
+    fn diarises(&self) -> bool {
+        self.inner.diarises()
+    }
+
+    fn transcribe<'a>(
+        &'a self,
+        chunk: &'a SpeechChunk,
+        hints: &'a Hints,
+    ) -> BoxFuture<'a, CommandResult<Vec<RawSegment>>> {
+        Box::pin(async move {
+            self.meter.admit(false).map_err(quota_reached)?;
+            let answer = self.inner.transcribe(chunk, hints).await;
+            // Counted whether it worked or not: the provider heard the audio
+            // either way, and an answer that failed halfway still took the
+            // request.
+            self.meter.record(&Counts {
+                requests: 1,
+                audio_ms: chunk.duration_ms(),
+                ..Counts::default()
+            });
+            answer
+        })
     }
 }
 

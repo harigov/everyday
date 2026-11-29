@@ -14,15 +14,19 @@
 //! files directly ([`apply`] is the one function both ends call, so the two
 //! paths cannot disagree about what a verb means).
 
-use crate::args::{AdminCmd, Cli, UsersCmd};
+use crate::args::{AdminCmd, Cli, LimitFlags, UsersCmd};
 use crate::mcp_pipe::command_error;
 use crate::verbs::prompt_password;
+use jatayu_core::id::UserId;
+use jatayu_core::usage::Caps;
 use jatayu_core::{Error, Result};
 use jatayu_server::Registry;
 use jatayu_vault::layout::ServerLayout;
 use jatayu_vault::system::SystemVault;
+use jatayu_vault::usage::UsageLedger;
 use jatayu_vault::users::{UserDirectory, UserState};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -73,13 +77,8 @@ pub(crate) fn ensure_layout(layout: &ServerLayout) -> Result<()> {
 /// Strict because the handle ends up in links, file names in logs and a
 /// sign-in form, and an administrator typing it is the only place it is made.
 pub(crate) fn valid_handle(handle: &str) -> bool {
-    let mut chars = handle.chars();
-    let Some(first) = chars.next() else { return false };
-    handle.chars().count() <= 32
-        && (first.is_ascii_lowercase() || first.is_ascii_digit())
-        && handle
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    // One rule for a handle, the directory's own.
+    jatayu_vault::users::valid_handle(handle)
 }
 
 fn state_word(state: &UserState) -> &'static str {
@@ -90,7 +89,7 @@ fn state_word(state: &UserState) -> &'static str {
     }
 }
 
-fn text<'a>(op: &'a Value, key: &str) -> std::result::Result<&'a str, String> {
+pub(crate) fn text<'a>(op: &'a Value, key: &str) -> std::result::Result<&'a str, String> {
     op.get(key).and_then(Value::as_str).ok_or_else(|| format!("the request has no {key}"))
 }
 
@@ -205,7 +204,7 @@ pub(crate) fn parse_reply(text: &str) -> Result<Value> {
 
 /// Ask the running server, or `None` when there is none to ask. A socket
 /// nobody is listening on (left behind by a server that crashed) is none.
-fn ask_server(socket: &Path, request: &Value) -> Option<Result<Value>> {
+pub(crate) fn ask_server(socket: &Path, request: &Value) -> Option<Result<Value>> {
     use std::os::unix::net::UnixStream;
     let mut stream = match UnixStream::connect(socket) {
         Ok(stream) => stream,
@@ -252,9 +251,275 @@ fn run(layout: &ServerLayout, op: Value) -> Result<Value> {
         )));
     }
     let directory = UserDirectory::open(&layout.users_file())?;
+    // What is counted and capped is the ledger's, and with no server running
+    // nobody else is writing it: open it here, and it writes what it changed
+    // before it is dropped.
+    if matches!(op.get("op").and_then(Value::as_str), Some("usage" | "limits")) {
+        let ledger = UsageLedger::open(layout)?;
+        let answer = apply_ledger(&ledger, &directory, &op).map_err(Error::Invalid)?;
+        ledger.flush()?;
+        return Ok(answer);
+    }
     let registry = Registry::open(layout.server_dir().join(jatayu_server::DEVICES_FILE))
         .map_err(command_error)?;
     apply(&directory, &registry, layout, &op).map_err(Error::Invalid)
+}
+
+/// What the answer to `jatayu users usage` and `limits` need of the ledger
+/// and the directory: the one function the running server and the offline
+/// path both call, as [`apply`] is for the directory's verbs.
+///
+/// Counts only. The ledger holds ids; the directory is what puts a handle to
+/// each, so a person who has since been removed reads as `(removed)`.
+pub(crate) fn apply_ledger(
+    ledger: &UsageLedger,
+    directory: &UserDirectory,
+    op: &Value,
+) -> std::result::Result<Value, String> {
+    let es = |e: Error| e.to_string();
+    let people: HashMap<UserId, (String, String)> = directory
+        .list()
+        .map_err(es)?
+        .into_iter()
+        .map(|r| (r.id, (r.handle, r.display_name)))
+        .collect();
+    let name_of = |id: &UserId| -> (String, String) {
+        people.get(id).cloned().unwrap_or_else(|| ("(removed)".to_string(), String::new()))
+    };
+    match text(op, "op")? {
+        "usage" => {
+            let month = op.get("month").and_then(Value::as_str).map(str::to_string);
+            if let Some(month) = &month
+                && !valid_month(month)
+            {
+                return Err(format!("{month:?} is not a month: write it as YYYY-MM"));
+            }
+            let mut rows = ledger.report(month.as_deref()).map_err(es)?;
+            let shown = rows
+                .first()
+                .map(|p| (p.month.clone(), p.resets_at.clone()))
+                .or_else(|| month.clone().map(|m| (m, String::new())))
+                .unwrap_or_else(|| {
+                    (jiff::Timestamp::now().strftime("%Y-%m").to_string(), String::new())
+                });
+            // By handle, so the table reads the same every time.
+            rows.sort_by_key(|p| name_of(&p.who).0);
+            let people_json: Vec<Value> = rows
+                .iter()
+                .map(|p| {
+                    let (handle, display) = name_of(&p.who);
+                    json!({
+                        "handle": handle,
+                        "displayName": display,
+                        "overridden": p.overridden,
+                        "caps": p.caps,
+                        "kinds": p.kinds,
+                        "total": p.total,
+                    })
+                })
+                .collect();
+            Ok(json!({ "month": shown.0, "resetsAt": shown.1, "people": people_json }))
+        }
+        "limits" => {
+            let who = match op.get("handle").and_then(Value::as_str) {
+                Some(handle) => Some(
+                    directory
+                        .by_handle(handle)
+                        .map_err(es)?
+                        .ok_or_else(|| format!("there is nobody called {handle}"))?
+                        .id,
+                ),
+                None => None,
+            };
+            let clear = op.get("clear").and_then(Value::as_bool).unwrap_or(false);
+            match op.get("caps").filter(|c| !c.is_null()) {
+                Some(caps) => {
+                    let caps: Caps = serde_json::from_value(caps.clone())
+                        .map_err(|e| format!("those limits were not understood ({e})"))?;
+                    let saved = match &who {
+                        Some(id) => ledger.set_person(id, Some(caps)),
+                        None => ledger.set_default(caps),
+                    };
+                    saved.map_err(es)?;
+                }
+                None if clear => match &who {
+                    Some(id) => ledger.set_person(id, None).map_err(es)?,
+                    None => ledger.set_default(Caps::default()).map_err(es)?,
+                },
+                None => {}
+            }
+            let limits = ledger.limits();
+            let mut own: Vec<Value> = limits
+                .people
+                .iter()
+                .map(|(id, caps)| json!({ "handle": name_of(id).0, "caps": caps }))
+                .collect();
+            own.sort_by_key(|v| v["handle"].as_str().unwrap_or_default().to_string());
+            let mut answer = json!({ "default": limits.default, "people": own });
+            if let Some(id) = &who {
+                answer["handle"] = json!(name_of(id).0);
+                answer["caps"] = json!(ledger.caps_for(id));
+                answer["overridden"] = json!(ledger.is_overridden(id));
+            }
+            Ok(answer)
+        }
+        other => Err(format!("the server does not know the request {other:?}")),
+    }
+}
+
+/// `YYYY-MM`, month one to twelve.
+fn valid_month(month: &str) -> bool {
+    let bytes = month.as_bytes();
+    bytes.len() == 7
+        && bytes[4] == b'-'
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..].iter().all(u8::is_ascii_digit)
+        && matches!(
+            &month[5..],
+            "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
+        )
+}
+
+/// The caps a `users limits` names, as the ledger's JSON (camelCase), with
+/// speech in the seconds the ledger counts. Only what was named: the rest of
+/// the record is left out and so unlimited.
+pub(crate) fn caps_value(flags: &LimitFlags) -> Value {
+    let mut caps = serde_json::Map::new();
+    for (key, value) in [
+        ("largeUnits", flags.large),
+        ("mediumUnits", flags.medium),
+        ("smallUnits", flags.small),
+        ("heavyUnits", flags.heavy),
+        ("decisionRequests", flags.decisions),
+        ("speechSeconds", flags.speech_min.map(|m| m.saturating_mul(60))),
+        ("voiceChars", flags.voice_chars),
+        ("images", flags.images),
+    ] {
+        if let Some(value) = value {
+            caps.insert(key.to_string(), json!(value));
+        }
+    }
+    Value::Object(caps)
+}
+
+/// A count with thousands separated: `1,234,567`.
+pub(crate) fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A set of caps in a line: `large 5,000,000 tokens, speech 120 minutes`, or
+/// `no limits`.
+pub(crate) fn format_caps(caps: &Value) -> String {
+    const ROWS: [(&str, &str, &str); 8] = [
+        ("largeUnits", "large", "tokens"),
+        ("mediumUnits", "medium", "tokens"),
+        ("smallUnits", "small", "tokens"),
+        ("heavyUnits", "heavy", "tokens"),
+        ("decisionRequests", "decisions", "requests"),
+        ("speechSeconds", "speech", "minutes"),
+        ("voiceChars", "voice", "characters"),
+        ("images", "images", "pictures"),
+    ];
+    let parts: Vec<String> = ROWS
+        .iter()
+        .filter_map(|(key, name, unit)| {
+            let n = caps.get(*key).and_then(Value::as_u64)?;
+            let n = if *key == "speechSeconds" { n / 60 } else { n };
+            Some(format!("{name} {} {unit}", grouped(n)))
+        })
+        .collect();
+    if parts.is_empty() { "no limits".to_string() } else { parts.join(", ") }
+}
+
+/// The month's use as a table, person by person, only what was used or has a
+/// limit.
+pub(crate) fn format_usage(answer: &Value) -> String {
+    let month = answer.get("month").and_then(Value::as_str).unwrap_or("this month");
+    let mut out = format!("Use of the shared models, {month}");
+    match answer.get("resetsAt").and_then(Value::as_str).filter(|r| !r.is_empty()) {
+        Some(resets) => out.push_str(&format!(" (limits start again {resets})\n")),
+        None => out.push('\n'),
+    }
+    let Some(people) = answer.get("people").and_then(Value::as_array).filter(|p| !p.is_empty())
+    else {
+        out.push_str("Nobody has used them yet.\n");
+        return out;
+    };
+    for person in people {
+        let handle = person.get("handle").and_then(Value::as_str).unwrap_or("?");
+        let display = person.get("displayName").and_then(Value::as_str).unwrap_or_default();
+        let own = person.get("overridden").and_then(Value::as_bool).unwrap_or(false);
+        out.push_str(&format!(
+            "\n{handle}{}{}\n",
+            if display.is_empty() || display == handle {
+                String::new()
+            } else {
+                format!(" ({display})")
+            },
+            if own { "  [own limits]" } else { "" },
+        ));
+        let mut any = false;
+        for kind in person.get("kinds").and_then(Value::as_array).into_iter().flatten() {
+            let used = kind.get("used").and_then(Value::as_u64).unwrap_or(0);
+            let cap = kind.get("cap").and_then(Value::as_u64);
+            if used == 0 && cap.is_none() {
+                continue;
+            }
+            any = true;
+            let metric = kind.get("metric").and_then(Value::as_str).unwrap_or_default();
+            let label = if metric == "heavy" {
+                "heavy"
+            } else {
+                kind.get("kind").and_then(Value::as_str).unwrap_or("?")
+            };
+            let word = match metric {
+                "units" => "tokens",
+                "heavy" => "tokens at top effort",
+                "requests" => "requests",
+                "seconds" => "seconds",
+                "chars" => "characters",
+                "images" => "pictures",
+                _ => "",
+            };
+            let against = match cap {
+                Some(0) => " of 0 (none allowed)".to_string(),
+                Some(c) => format!(" of {} ({}%)", grouped(c), used.saturating_mul(100) / c),
+                None => String::new(),
+            };
+            out.push_str(&format!("  {label:9} {} {word}{against}\n", grouped(used)));
+        }
+        if !any {
+            out.push_str("  nothing yet\n");
+        }
+    }
+    out
+}
+
+/// The caps in force, as `limits` answers them.
+pub(crate) fn format_limits(answer: &Value) -> String {
+    let mut out = String::new();
+    if let Some(handle) = answer.get("handle").and_then(Value::as_str) {
+        let own = answer.get("overridden").and_then(Value::as_bool).unwrap_or(false);
+        let caps = answer.get("caps").map(format_caps).unwrap_or_default();
+        out.push_str(&format!("{handle}: {caps}{}\n", if own { "" } else { " (the default)" }));
+        return out;
+    }
+    let default = answer.get("default").map(format_caps).unwrap_or_default();
+    out.push_str(&format!("Everybody, unless they have their own: {default}\n"));
+    for person in answer.get("people").and_then(Value::as_array).into_iter().flatten() {
+        let handle = person.get("handle").and_then(Value::as_str).unwrap_or("?");
+        let caps = person.get("caps").map(format_caps).unwrap_or_default();
+        out.push_str(&format!("{handle}: {caps}\n"));
+    }
+    out
 }
 
 // ---- jatayu users ---------------------------------------------------------
@@ -345,6 +610,33 @@ pub(crate) fn users(cli: &Cli, cmd: &UsersCmd) -> Result<()> {
             println!("nothing was deleted. Remove that folder by hand when you are sure.");
             Ok(())
         }
+        UsersCmd::Usage { month } => {
+            let answer = run(&layout, json!({ "op": "usage", "month": month }))?;
+            print!("{}", format_usage(&answer));
+            Ok(())
+        }
+        UsersCmd::Limits { handle, caps, none, clear } => {
+            if *none && caps.any() {
+                return Err(Error::Invalid(
+                    "--none means no limit at all; it cannot be given with a limit".into(),
+                ));
+            }
+            let mut op = json!({ "op": "limits", "handle": handle });
+            if *clear {
+                op["clear"] = json!(true);
+            } else if *none {
+                op["caps"] = json!({});
+            } else if caps.any() {
+                op["caps"] = caps_value(caps);
+            }
+            let changed = op.get("caps").is_some() || *clear;
+            let answer = run(&layout, op)?;
+            if changed {
+                println!("Saved. In force now:");
+            }
+            print!("{}", format_limits(&answer));
+            Ok(())
+        }
     }
 }
 
@@ -383,7 +675,7 @@ pub(crate) fn format_users(rows: &Value) -> String {
 /// The certificate fingerprint the server will present, read from the file
 /// it keeps, so a link can be made with no server running. Empty when there
 /// is no certificate yet.
-fn tls_fingerprint(layout: &ServerLayout) -> String {
+pub(crate) fn tls_fingerprint(layout: &ServerLayout) -> String {
     std::fs::read_to_string(layout.tls_dir().join(jatayu_server::tls::CERT_FILE))
         .ok()
         .and_then(|pem| jatayu_server::tls::pem_to_der(&pem).ok())
@@ -443,7 +735,7 @@ fn percent_encode(value: &str) -> String {
 
 /// The administrator's passphrase: `--password` / `JATAYU_PASSWORD` when
 /// given, otherwise asked for (twice when it is being chosen).
-fn passphrase(cli: &Cli, prompt: &str, confirm: bool) -> Result<String> {
+pub(crate) fn passphrase(cli: &Cli, prompt: &str, confirm: bool) -> Result<String> {
     if let Some(p) = cli.password.clone() {
         return Ok(p);
     }
@@ -458,8 +750,53 @@ fn passphrase(cli: &Cli, prompt: &str, confirm: bool) -> Result<String> {
 }
 
 pub(crate) fn admin(cli: &Cli, cmd: &AdminCmd) -> Result<()> {
+    // The one verb that names its own root: it makes the state directory it
+    // restores into, so there is none to look for yet.
+    if let AdminCmd::RestoreServer { from, into, backup_code, location } = cmd {
+        return crate::admin_backups::restore_server(
+            cli,
+            from,
+            into,
+            backup_code.as_deref(),
+            location,
+        );
+    }
     let layout = server_layout(cli.root.as_deref(), cli.runtime.as_deref())?;
     match cmd {
+        AdminCmd::BackupKey(cmd) => crate::admin_backups::backup_key(cli, &layout, cmd),
+        AdminCmd::Backups(cmd) => crate::admin_backups::backups(cli, &layout, cmd),
+        AdminCmd::RestoreUser {
+            handle,
+            snapshot,
+            use_backup_header,
+            from,
+            backup_code,
+            location,
+        } => crate::admin_backups::restore_user(
+            cli,
+            &layout,
+            crate::admin_backups::RestoreUserArgs {
+                handle,
+                snapshot: snapshot.as_deref(),
+                use_backup_header: *use_backup_header,
+                from: from.as_deref(),
+                backup_code: backup_code.as_deref(),
+                location,
+            },
+        ),
+        AdminCmd::RestoreServer { .. } => unreachable!("handled above"),
+        AdminCmd::WakeTest { handle } => {
+            let request = json!({ "op": "wake_test", "handle": handle });
+            let Some(answer) = ask_server(&control_socket(&layout), &request) else {
+                return Err(Error::Invalid(
+                    "the server is not running, and it is the one that sends notices: start it \
+                     first"
+                        .into(),
+                ));
+            };
+            print!("{}", format_wake_test(&answer?, handle));
+            Ok(())
+        }
         AdminCmd::Init { adopt, handle, name } => {
             ensure_layout(&layout)?;
             if jatayu_vault::exists(&layout.system_vault()) {
@@ -531,6 +868,29 @@ pub(crate) fn admin(cli: &Cli, cmd: &AdminCmd) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// What a test notice did, a line a channel. Never what was sent: the notice
+/// is a fixed sentence, and the topic or the address it went to is a secret.
+pub(crate) fn format_wake_test(answer: &Value, handle: &str) -> String {
+    let outcomes = answer.get("outcomes").and_then(Value::as_array).cloned().unwrap_or_default();
+    if outcomes.is_empty() {
+        return format!(
+            "Nothing was sent: {handle} has no way to be reached set up, or the administrator \
+             has switched no channel on.\n"
+        );
+    }
+    let mut out = String::new();
+    for outcome in outcomes {
+        let channel = outcome.get("channel").and_then(Value::as_str).unwrap_or("?");
+        if outcome.get("sent").and_then(Value::as_bool) == Some(true) {
+            out.push_str(&format!("{channel}: sent to {handle}\n"));
+        } else {
+            let why = outcome.get("error").and_then(Value::as_str).unwrap_or("it did not go");
+            out.push_str(&format!("{channel}: not sent ({why})\n"));
+        }
+    }
+    out
 }
 
 /// Make an existing vault the server's first person and administrator, in
@@ -671,6 +1031,91 @@ mod tests {
         assert_eq!(control_socket(&layout), PathBuf::from("/run/jatayu/control.sock"));
         let default = ServerLayout::new("/srv/jatayu", None);
         assert_eq!(control_socket(&default), PathBuf::from("/srv/jatayu/run/control.sock"));
+    }
+
+    #[test]
+    fn counts_are_grouped_and_caps_read_plainly() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_000), "1,000");
+        assert_eq!(grouped(1_234_567), "1,234,567");
+        assert_eq!(format_caps(&json!({})), "no limits");
+        let caps = json!({ "largeUnits": 5_000_000, "speechSeconds": 7200, "images": 20 });
+        assert_eq!(
+            format_caps(&caps),
+            "large 5,000,000 tokens, speech 120 minutes, images 20 pictures"
+        );
+    }
+
+    #[test]
+    fn limit_flags_become_the_ledgers_json_with_speech_in_seconds() {
+        let flags = LimitFlags {
+            large: Some(5_000_000),
+            heavy: Some(2_000_000),
+            speech_min: Some(120),
+            ..LimitFlags::default()
+        };
+        let caps = caps_value(&flags);
+        assert_eq!(caps["largeUnits"], 5_000_000);
+        assert_eq!(caps["heavyUnits"], 2_000_000);
+        assert_eq!(caps["speechSeconds"], 7_200);
+        assert!(caps.get("mediumUnits").is_none() && caps.get("images").is_none());
+        // And the ledger reads it back as the same caps.
+        let read: Caps = serde_json::from_value(caps).unwrap();
+        assert_eq!(read.large_units, Some(5_000_000));
+        assert_eq!(read.speech_seconds, Some(7_200));
+        assert_eq!(read.small_units, None);
+        assert_eq!(caps_value(&LimitFlags::default()), json!({}));
+    }
+
+    #[test]
+    fn a_month_is_four_digits_a_dash_and_one_to_twelve() {
+        assert!(valid_month("2026-11") && valid_month("2026-01") && valid_month("1999-12"));
+        for bad in ["", "2026-13", "2026-00", "2026-1", "26-11", "2026/11", "2026-111", "abcd-ef"] {
+            assert!(!valid_month(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn use_is_a_table_of_what_was_counted_and_says_so_when_there_is_none() {
+        let empty = format_usage(&json!({ "month": "2026-11", "resetsAt": "", "people": [] }));
+        assert!(empty.contains("2026-11") && empty.contains("Nobody has used"), "{empty}");
+        let table = format_usage(&json!({
+            "month": "2026-11",
+            "resetsAt": "2026-12-01T00:00:00Z",
+            "people": [{
+                "handle": "asha", "displayName": "Asha", "overridden": true,
+                "kinds": [
+                    { "kind": "large", "used": 1_200_000, "cap": 5_000_000, "metric": "units" },
+                    { "kind": "medium", "used": 0, "cap": null, "metric": "units" },
+                    { "kind": "voice", "used": 52, "cap": 0, "metric": "chars" },
+                    { "kind": "large", "used": 300, "cap": 1000, "metric": "heavy" },
+                ],
+            }, {
+                "handle": "ravi", "displayName": "ravi", "overridden": false, "kinds": [],
+            }],
+        }));
+        assert!(table.contains("limits start again 2026-12-01"), "{table}");
+        assert!(table.contains("asha (Asha)  [own limits]"), "{table}");
+        assert!(table.contains("1,200,000 tokens of 5,000,000 (24%)"), "{table}");
+        assert!(table.contains("52 characters of 0 (none allowed)"), "{table}");
+        assert!(table.contains("heavy") && table.contains("30%"), "{table}");
+        // A kind with nothing used and no cap is not a line.
+        assert!(!table.contains("medium"), "{table}");
+        assert!(table.contains("ravi\n  nothing yet"), "{table}");
+    }
+
+    #[test]
+    fn a_test_notice_reports_each_channel_and_never_the_address() {
+        let said = format_wake_test(
+            &json!({ "outcomes": [
+                { "channel": "ntfy", "sent": true },
+                { "channel": "email", "sent": false, "error": "refused" },
+            ] }),
+            "asha",
+        );
+        assert!(said.contains("ntfy: sent to asha") && said.contains("email: not sent (refused)"));
+        assert!(format_wake_test(&json!({ "outcomes": [] }), "asha").contains("Nothing was sent"));
     }
 
     #[test]

@@ -12,6 +12,14 @@ mod status_tests {
     /// see `auth.rs` and `client.rs` -- mapped somewhere other than the
     /// default 500, so a status new to this list is a choice rather than an
     /// accident.
+    /// A month's share of shared AI used up is its own status, and not the
+    /// 429 a client retries: retrying cannot help until the month turns.
+    #[test]
+    fn a_used_up_share_is_payment_required_and_never_retried() {
+        assert_eq!(status_of("quota_reached"), StatusCode::PAYMENT_REQUIRED);
+        assert_ne!(status_of("quota_reached"), StatusCode::TOO_MANY_REQUESTS);
+    }
+
     #[test]
     fn this_servers_own_codes_are_covered() {
         assert_eq!(status_of("unauthorized"), StatusCode::UNAUTHORIZED);
@@ -74,6 +82,7 @@ mod status_tests {
             (codes::CANCELLED, StatusCode::GONE),
             (codes::NO_DEVICE_KEY, StatusCode::UNPROCESSABLE_ENTITY),
             (codes::BAD_DEVICE_KEY, StatusCode::UNPROCESSABLE_ENTITY),
+            (codes::QUOTA_REACHED, StatusCode::PAYMENT_REQUIRED),
         ];
         // Every constant is in the table above, and the table has nothing
         // beyond the constants -- so a code added to `codes::ALL` without a
@@ -1318,6 +1327,36 @@ mod personal_stays_personal_tests {
                 .unwrap();
             let response = app.oneshot(request).await.unwrap();
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_wake_contact_calls_are_not_commands_on_a_personal_server() {
+        let (server, _dir) = server();
+        let (token, _) = server.registry.issue("Laptop", vec![Scope::All], false).unwrap();
+        for name in
+            ["get_wake_contact", "set_wake_contact", "rotate_wake_topic", "test_wake_contact"]
+        {
+            let app = router(server.clone(), Transport::Network);
+            let request = Request::builder()
+                .method("POST")
+                .uri(format!("/v1/call/{name}"))
+                .header("x-jatayu-protocol", PROTOCOL.to_string())
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::from("{}"))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_administrators_routes_are_not_there_on_a_personal_server() {
+        let (server, _dir) = server();
+        for path in ["/v1/admin/users", "/v1/admin/health", "/v1/admin/whoami"] {
+            let app = router(server.clone(), Transport::Network);
+            let (status, _) = send(app, "GET", path, json!({})).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path} answered on a personal server");
         }
     }
 

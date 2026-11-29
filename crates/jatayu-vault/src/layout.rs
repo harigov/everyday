@@ -8,6 +8,11 @@
 //!     tls/                   the server's certificate
 //!     system/                the system vault: the server's own key
 //!     server.json            listeners, policies, public OAuth ids
+//!     limits.json            monthly caps on the shared models, by person
+//!     usage/<month>.json     what each person used of them, counts only
+//!     notify.json            the administrator's restart-notice settings
+//!     wake.json              which restart notices went out, and when
+//!     backup-status.json     when each person's backup last ran, no content
 //!   models/                  downloaded models, shared by everybody
 //!   users/<id>/
 //!     vault/                 that person's vault, sealed under their key
@@ -24,6 +29,34 @@ use jatayu_core::fsutil::create_private_dir;
 use jatayu_core::host::UserLayout;
 use jatayu_core::id::UserId;
 use std::path::{Path, PathBuf};
+
+/// What a person takes on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUse {
+    pub vault_bytes: u64,
+    pub files_bytes: u64,
+}
+
+/// The bytes under `dir`, counted by file length. A link is counted as the
+/// link, not followed, so a loop or a link out of the tree cannot inflate or
+/// hang it; anything unreadable counts as nothing.
+pub fn dir_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else { continue };
+        for entry in entries.flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+            if meta.is_dir() {
+                pending.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
 
 /// See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +88,44 @@ impl ServerLayout {
     /// The directory of people.
     pub fn users_file(&self) -> PathBuf {
         self.server_dir().join("users.json")
+    }
+
+    /// Monthly caps on the shared models: the default, and any one person's
+    /// own. Outside every vault, because the administrator sets them.
+    pub fn limits_file(&self) -> PathBuf {
+        self.server_dir().join("limits.json")
+    }
+
+    /// What each person has used of the shared models, one file a month.
+    /// Counts and dates only, never a prompt: see [`crate::usage`].
+    pub fn usage_dir(&self) -> PathBuf {
+        self.server_dir().join("usage")
+    }
+
+    /// The administrator's settings for the notice sent when the server
+    /// restarts and somebody's vault is shut. Holds a token, so owner-only,
+    /// and kept outside the system vault, which may itself be shut then.
+    pub fn notify_file(&self) -> PathBuf {
+        self.server_dir().join("notify.json")
+    }
+
+    /// Which restart notices have gone out, and when, so a crash loop does
+    /// not send one a second.
+    pub fn wake_ledger(&self) -> PathBuf {
+        self.server_dir().join("wake.json")
+    }
+
+    /// When each person's backup last ran and whether it failed: times and
+    /// counts, readable by the administrator without opening a vault.
+    pub fn backup_status_file(&self) -> PathBuf {
+        self.server_dir().join("backup-status.json")
+    }
+
+    /// How much room `user`'s vault and files take on disk. Sizes of files,
+    /// never their names or contents, so it works while the vault is shut.
+    pub fn storage_use(&self, user: &UserId) -> StorageUse {
+        let layout = self.user(user);
+        StorageUse { vault_bytes: dir_bytes(&layout.vault), files_bytes: dir_bytes(&layout.files) }
     }
 
     /// The system vault: an ordinary vault whose key is the server's.
@@ -114,5 +185,38 @@ impl ServerLayout {
         create_private_dir(&self.runtime.join("users"))?;
         create_private_dir(&layout.scratch)?;
         Ok(layout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_new_paths_sit_in_the_server_directory() {
+        let layout = ServerLayout::new("/srv/j", Some(PathBuf::from("/run/j")));
+        for path in [
+            layout.limits_file(),
+            layout.usage_dir(),
+            layout.notify_file(),
+            layout.wake_ledger(),
+            layout.backup_status_file(),
+        ] {
+            assert_eq!(path.parent(), Some(layout.server_dir().as_path()));
+        }
+    }
+
+    #[test]
+    fn storage_counts_file_sizes_below_a_directory_and_a_missing_one_as_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = ServerLayout::new(tmp.path(), Some(tmp.path().join("run")));
+        let user = UserId::new();
+        assert_eq!(layout.storage_use(&user), StorageUse::default());
+        let dirs = layout.user_dirs(&user).unwrap();
+        std::fs::create_dir_all(dirs.vault.join("a/b")).unwrap();
+        std::fs::write(dirs.vault.join("one"), [0u8; 10]).unwrap();
+        std::fs::write(dirs.vault.join("a/b/two"), [0u8; 5]).unwrap();
+        std::fs::write(dirs.files.join("three"), [0u8; 7]).unwrap();
+        assert_eq!(layout.storage_use(&user), StorageUse { vault_bytes: 15, files_bytes: 7 });
     }
 }

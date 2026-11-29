@@ -163,12 +163,7 @@ fn is_network(e: &CommandError) -> bool {
 }
 
 /// Upload one file from this machine to the vault the session is looking at:
-/// `begin_upload`, the chunks, `finish_upload`. A chunk that fails for the
-/// network's sake is not the end: the other end is asked how much it has
-/// (`upload_status`) and the file is read on from there, a few times over.
-/// Any other failure -- or the last of those -- cancels the upload, so what was
-/// staged for it does not sit on the other machine's disk until something
-/// sweeps it.
+/// [`upload_staged`], then `finish_upload`.
 async fn upload_path(
     session: &Session,
     remote: &Remote,
@@ -176,6 +171,28 @@ async fn upload_path(
     path: &Path,
     placement: &Placement,
 ) -> CommandResult<FileEntry> {
+    let ticket = upload_staged(session, remote, ctx, path, placement).await?;
+    let finished = session.call(ctx.clone(), "finish_upload", json!({ "upload": ticket.upload }));
+    from_value(finished.await?)
+}
+
+/// The first half of an upload: `begin_upload` and the chunks, ending with the
+/// file staged on the other machine and not yet placed. What happens to it next
+/// -- `finish_upload` for a new file, the mirror's `replace_file_content` for
+/// one that replaces another -- is the caller's, who answers with the ticket.
+///
+/// A chunk that fails for the network's sake is not the end: the other end is
+/// asked how much it has (`upload_status`) and the file is read on from there,
+/// a few times over. Any other failure -- or the last of those -- cancels the
+/// upload, so what was staged for it does not sit on the other machine's disk
+/// until something sweeps it.
+pub(crate) async fn upload_staged(
+    session: &Session,
+    remote: &Remote,
+    ctx: &Ctx,
+    path: &Path,
+    placement: &Placement,
+) -> CommandResult<UploadTicket> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -226,11 +243,10 @@ async fn upload_path(
             }
         }
     }
-    let finished = session.call(ctx.clone(), "finish_upload", json!({ "upload": ticket.upload }));
-    from_value(finished.await?)
+    Ok(ticket)
 }
 
-async fn cancel_upload(session: &Session, ctx: &Ctx, upload: &str) {
+pub(crate) async fn cancel_upload(session: &Session, ctx: &Ctx, upload: &str) {
     let _ = session.call(ctx.clone(), "cancel_upload", json!({ "upload": upload })).await;
 }
 
@@ -705,7 +721,7 @@ async fn download(remote: &Remote, id: FileId, dir: &Path, name: &str) -> Comman
     finished
 }
 
-async fn copy_down(
+pub(crate) async fn copy_down(
     remote: &Remote,
     id: &str,
     file: &mut std::fs::File,
@@ -785,7 +801,7 @@ async fn ask_files(app: &tauri::AppHandle) -> Option<Vec<PathBuf>> {
         .map(|paths| paths.into_iter().filter_map(|p| p.into_path().ok()).collect())
 }
 
-async fn ask_folder(app: &tauri::AppHandle, title: &str) -> Option<PathBuf> {
+pub(crate) async fn ask_folder(app: &tauri::AppHandle, title: &str) -> Option<PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title(title).pick_folder(move |path| {
         let _ = tx.send(path);
@@ -809,7 +825,7 @@ fn fill(reader: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
     Ok(filled)
 }
 
-fn from_value<T: serde::de::DeserializeOwned>(value: Value) -> CommandResult<T> {
+pub(crate) fn from_value<T: serde::de::DeserializeOwned>(value: Value) -> CommandResult<T> {
     serde_json::from_value(value).map_err(|e| {
         CommandError::new(codes::INTERNAL, format!("the vault's answer was not understood: {e}"))
     })

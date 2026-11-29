@@ -292,6 +292,13 @@ pub fn scan_now(svc: &Arc<Service>, vault: &Arc<Vault>) -> ScanReport {
 /// one: not when there was no folder to look at, which is nobody's scan.
 fn pass(svc: &Arc<Service>, vault: &Arc<Vault>) -> (ScanReport, bool) {
     let mut report = ScanReport::default();
+    // On a server holding several people's vaults every file is sealed, so
+    // there is nothing plain in the person's folder to compare the catalog
+    // with: a stray file there is not somebody's to adopt, and the catalog is
+    // not the folder's to follow.
+    if jatayu_core::host::is_multi_user() {
+        return (report, false);
+    }
     let folder = match vault.files_folder() {
         Ok(Some(folder)) => folder,
         Ok(None) => return (report, false),

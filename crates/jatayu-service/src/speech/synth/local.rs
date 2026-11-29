@@ -65,8 +65,32 @@ fn speaker_name(speaker: u32) -> CommandResult<&'static str> {
 /// The voice, loaded, as a [`Synthesiser`]. It is loaded here so that a voice
 /// that is missing is found out when speech is asked for, not on its first
 /// sentence.
+///
+/// On a server holding several people Kokoro runs in the ONNX engine worker
+/// (`crate::infer`) and this is a voice that asks it; the pronunciations,
+/// pauses and pace stay in the caller's `Delivery`, as ever. Phonon stays in
+/// this process for now: it keeps a thread pool of its own, and gets a worker
+/// kind of its own later by changing only this routing.
 #[cfg(feature = "speech")]
 pub(super) async fn build(
+    voice: jatayu_core::speech::LocalVoice,
+    speaker: u32,
+    speed: f32,
+) -> CommandResult<Arc<dyn Synthesiser>> {
+    if let Some(pool) = crate::infer::pool()
+        && voice == jatayu_core::speech::LocalVoice::Kokoro
+    {
+        return Ok(Arc::new(
+            in_worker::RemoteSynthesiser::open(pool, voice, speaker, speed).await?,
+        ));
+    }
+    build_local(voice, speaker, speed).await
+}
+
+/// [`build`], in this process whatever the host: what an engine worker makes
+/// when it is asked for a voice.
+#[cfg(feature = "speech")]
+pub(crate) async fn build_local(
     voice: jatayu_core::speech::LocalVoice,
     speaker: u32,
     speed: f32,
@@ -102,6 +126,111 @@ pub(super) async fn build(
         codes::UNSUPPORTED,
         "this copy of Jatayu was built without voices that run on this computer",
     ))
+}
+
+/// A voice that lives in an engine worker, held under a handle.
+#[cfg(feature = "speech")]
+mod in_worker {
+    use crate::error::{CommandError, CommandResult, codes};
+    use crate::infer::wire;
+    use crate::infer::{Kind, Pool, Req};
+    use crate::speech::synth::{Speech, Synthesiser};
+    use crate::speech::transcribe::BoxFuture;
+    use jatayu_core::speech::LocalVoice;
+    use std::sync::{Arc, Mutex};
+
+    struct Held {
+        pool: &'static Pool,
+        voice: LocalVoice,
+        speaker: u32,
+        speed: f32,
+        handle: Mutex<u64>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Opened {
+        handle: u64,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Said {
+        sample_rate: u32,
+    }
+
+    pub struct RemoteSynthesiser {
+        held: Arc<Held>,
+    }
+
+    impl Held {
+        fn open_handle(&self) -> CommandResult<u64> {
+            let req = Req::SayOpen { voice: self.voice, speaker: self.speaker, speed: self.speed };
+            let opened: Opened = self.pool.call(Kind::Onnx, &req, &[])?.parse()?;
+            Ok(opened.handle)
+        }
+
+        fn handle(&self) -> u64 {
+            *self.handle.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        /// Blocking. A worker restarted since the voice was opened has
+        /// forgotten the handle: open another and say it again, once.
+        fn say(&self, text: &str) -> CommandResult<Speech> {
+            for attempt in 0..2 {
+                let req = Req::Say { handle: self.handle(), text: text.to_string() };
+                match self.pool.call(Kind::Onnx, &req, &[]) {
+                    Ok(reply) => {
+                        let said: Said = reply.parse()?;
+                        let samples = wire::bytes_to_i16s(&reply.payload).ok_or_else(|| {
+                            CommandError::new(
+                                codes::INTERNAL,
+                                "the engine's speech was not understood",
+                            )
+                        })?;
+                        return Ok(Speech { samples, sample_rate: said.sample_rate });
+                    }
+                    Err(e) if crate::infer::is_stale(&e) && attempt == 0 => {
+                        let fresh = self.open_handle()?;
+                        *self.handle.lock().unwrap_or_else(|e| e.into_inner()) = fresh;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(crate::infer::stale())
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.pool.notify(Kind::Onnx, &Req::Close { handle: self.handle() });
+        }
+    }
+
+    impl RemoteSynthesiser {
+        /// Get the voice ready in the worker, which loads it if need be.
+        pub async fn open(
+            pool: &'static Pool,
+            voice: LocalVoice,
+            speaker: u32,
+            speed: f32,
+        ) -> CommandResult<Self> {
+            let held = crate::service::blocking(move || {
+                let held = Held { pool, voice, speaker, speed, handle: Mutex::new(0) };
+                let handle = held.open_handle()?;
+                *held.handle.lock().unwrap_or_else(|e| e.into_inner()) = handle;
+                Ok(held)
+            })
+            .await?;
+            Ok(Self { held: Arc::new(held) })
+        }
+    }
+
+    impl Synthesiser for RemoteSynthesiser {
+        fn synthesise<'a>(&'a self, text: &'a str) -> BoxFuture<'a, CommandResult<Speech>> {
+            let held = self.held.clone();
+            let text = text.to_string();
+            Box::pin(async move { crate::service::blocking(move || held.say(&text)).await })
+        }
+    }
 }
 
 #[cfg(feature = "speech")]

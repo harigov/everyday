@@ -27,13 +27,13 @@
   // when another tab of Settings is). See `docs/plans/reading.md`.
 
   import { onDestroy } from 'svelte'
-  import { api } from '../lib/api'
+  import { api, isWeb, mobileShell } from '../lib/api'
   import { lookupFiles } from '../lib/file-lookup'
   import { files } from '../lib/files.svelte'
   import { crumbsOf } from '../lib/files-ui.svelte'
   import { formatSize } from '../lib/files'
   import { plural, relativeTime } from '../lib/format'
-  import { quietly } from '../lib/state.svelte'
+  import { app, quietly } from '../lib/state.svelte'
   import { latest } from '../lib/store/latest'
   import type {
     DocIndexStatus,
@@ -46,6 +46,7 @@
   } from '../lib/types'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
+  import MirrorSettingsPanel from './MirrorSettingsPanel.svelte'
 
   // The panel needs the status and nothing else, whether or not Files was
   // ever opened.
@@ -746,6 +747,12 @@
         </p>
       {/if}
     </section>
+
+    <!-- This computer's own copy of a server's files: only for a window on a
+         server, from the desktop app, which is the one that keeps it. -->
+    {#if app.remote && !isWeb && !mobileShell}
+      <MirrorSettingsPanel />
+    {/if}
   {/if}
 </div>
 

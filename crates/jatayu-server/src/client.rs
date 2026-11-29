@@ -48,11 +48,13 @@ use std::time::Duration;
 
 use crate::pairing::Invite;
 
+mod admin;
 mod desk_link;
 mod files;
 mod multi;
 mod streams;
 
+pub use admin::AdminClient;
 pub use desk_link::{DeskOffer, TypistGetter};
 pub use files::UploadState;
 pub use streams::VoiceOpen;

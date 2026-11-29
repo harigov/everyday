@@ -40,6 +40,7 @@
 //! - [`settings`] -- the folder and the settings.
 //! - [`read`] -- reading the catalog and the bytes.
 //! - [`add`] -- imports and uploads.
+//! - [`mirror`] -- what a desktop's mirror folder reads and replaces.
 //! - [`organise`] -- renaming, moving, tagging, sealing, trashing.
 //! - [`albums`] -- albums.
 //! - [`references`] -- which records use which files.
@@ -67,6 +68,7 @@ mod albums;
 mod helpers;
 mod internals;
 mod legacy;
+mod mirror;
 mod organise;
 mod prepare;
 mod read;

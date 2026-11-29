@@ -47,6 +47,30 @@ impl std::error::Error for CommandError {}
 
 pub type CommandResult<T> = Result<T, CommandError>;
 
+/// The answer for a request the meter refused before it was sent: the
+/// quota's own sentence, under [`codes::QUOTA_REACHED`].
+///
+/// For the senders that are not a model conversation -- the decision model,
+/// speech, voices, pictures -- which answer in [`CommandError`]s. A chat
+/// request refused mid-turn cannot, since rig turns its error into text, and
+/// is recognised by the marker in that text instead: see
+/// [`jatayu_core::usage::is_quota_text`].
+pub fn quota_reached(refused: jatayu_core::usage::QuotaReached) -> CommandError {
+    CommandError::new(codes::QUOTA_REACHED, refused.to_string())
+}
+
+impl CommandError {
+    /// Whether this is a refusal because a month's share is used up, from
+    /// the door (its own code) or from a turn that rig reported as text.
+    ///
+    /// What background work asks before deciding to try again later instead
+    /// of giving up: a cap that holds until the first of the month is not a
+    /// failure to count, or to tell anyone about.
+    pub fn is_quota(&self) -> bool {
+        self.code == codes::QUOTA_REACHED || jatayu_core::usage::is_quota_text(&self.message)
+    }
+}
+
 /// Refuse a change to the machine's models unless the caller is the server's
 /// administrator, on a server holding several people.
 ///
@@ -95,6 +119,11 @@ pub mod codes {
     pub const IO: &str = "io";
     pub const SERDE: &str = "serde";
     pub const BACKEND: &str = "backend";
+    /// A person's month of the server's shared models, or of one kind of
+    /// them, is used up. Not [`RATE_LIMITED`]: a client retries that, and
+    /// nothing retried would change this until the month turns. The message
+    /// is a sentence for a person, with the date it starts again.
+    pub const QUOTA_REACHED: &str = "quota_reached";
 
     // ---- minted by this crate ---------------------------------------------
     pub const AGENT: &str = "agent";
@@ -176,6 +205,7 @@ pub mod codes {
         IO,
         SERDE,
         BACKEND,
+        QUOTA_REACHED,
         AGENT,
         BUSY,
         CONFIRM_REQUIRED,

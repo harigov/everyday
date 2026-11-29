@@ -323,6 +323,7 @@ mod tests {
             place: None,
             stack: None,
             properties: BTreeMap::new(),
+            folder: None,
         }
     }
 

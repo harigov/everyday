@@ -464,9 +464,30 @@ pub struct FileEntry {
     /// dots, at least two parts ([`valid_property_key`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, PropValue>,
+    /// A sealed file's place in the tree the person sees (the mirror, the
+    /// Files app on a server): `""` is the top. `Some` only for a sealed
+    /// file added on a server holding several people's vaults. Lives in the
+    /// sealed record, never in a clear column, so the administrator still
+    /// sees no folder names at rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 impl FileEntry {
+    /// What a mirror calls this file's path: a plain file's own, or
+    /// `folder/name` for a sealed file that has a folder. `None` for a
+    /// sealed file with none (every one a personal installation seals).
+    ///
+    /// Not [`FileEntry::dir`], which the store turns into the `dir_key`
+    /// token and which must stay `None` for a sealed file.
+    pub fn mirror_path(&self) -> Option<String> {
+        match (&self.storage, &self.folder) {
+            (FileStorage::Plain { path }, _) => Some(path.clone()),
+            (FileStorage::Sealed { .. }, Some(folder)) => Some(disk::join(folder, &self.name)),
+            (FileStorage::Sealed { .. }, None) => None,
+        }
+    }
+
     /// A plain file's path, `None` for a sealed one.
     pub fn path(&self) -> Option<&str> {
         match &self.storage {
@@ -1023,6 +1044,37 @@ pub struct IndexRow {
     pub missing: bool,
 }
 
+/// One file as the desktop mirror compares it against its own folder: a
+/// plain file's real path, or a sealed file's `folder/name`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorRow {
+    pub id: FileId,
+    /// The mirror path, `/`-separated and relative.
+    pub path: String,
+    pub size: u64,
+    /// BLAKE3 of the contents, lowercase hex; empty when never read.
+    pub hash: String,
+    pub sealed: bool,
+    /// A plain file the server's folder has lost: frozen, and never acted
+    /// on from either side.
+    pub missing: bool,
+}
+
+/// One page of [`MirrorRow`]s, ordered by id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorPage {
+    pub rows: Vec<MirrorRow>,
+    /// The id to pass as `after` for the next page; `None` on the last.
+    pub next: Option<FileId>,
+    /// Whether sealed files are in the index: true only on a server holding
+    /// several people's vaults, where every file is sealed. A personal
+    /// installation's sealed files are the person's deliberate choice and
+    /// stay out of a mirror.
+    pub include_sealed: bool,
+}
+
 /// What one pass of the reconciler did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1189,6 +1241,31 @@ mod tests {
             place: None,
             stack: None,
             properties: BTreeMap::new(),
+            folder: None,
         }
+    }
+
+    #[test]
+    fn a_mirror_path_is_the_plain_path_or_the_sealed_folder_and_name() {
+        let mut f = sample();
+        assert_eq!(f.mirror_path().as_deref(), Some("Photos/2024/a.jpg"));
+        f.storage = FileStorage::Sealed { blob: BlobId::of(b"x") };
+        assert_eq!(f.mirror_path(), None, "a sealed file with no folder has no mirror path");
+        f.folder = Some("Docs".into());
+        assert_eq!(f.mirror_path().as_deref(), Some("Docs/a.jpg"));
+        f.folder = Some(String::new());
+        assert_eq!(f.mirror_path().as_deref(), Some("a.jpg"));
+        assert_eq!(f.dir(), None, "the clear dir stays empty for a sealed file");
+    }
+
+    #[test]
+    fn the_folder_is_left_out_of_the_record_unless_there_is_one() {
+        let mut f = sample();
+        assert!(!serde_json::to_string(&f).unwrap().contains("folder"));
+        f.folder = Some("Docs".into());
+        let json = serde_json::to_string(&f).unwrap();
+        assert!(json.contains("\"folder\":\"Docs\""));
+        let back: FileEntry = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.folder.as_deref(), Some("Docs"));
     }
 }

@@ -15,7 +15,7 @@ pub mod gemini;
 pub mod local;
 pub mod openai;
 
-pub use build::{OPENAI_BASE_URL, build_transcriber};
+pub use build::{OPENAI_BASE_URL, build_transcriber, build_transcriber_for};
 
 use crate::error::CommandResult;
 use jatayu_core::speech::words::Expected;

@@ -1300,6 +1300,32 @@ pub trait StoreFactory: Send + Sync {
     }
 
     fn open(&self, ctx: StoreContext) -> Result<Box<dyn JournalStore>>;
+
+    /// The backup job for a store directory that is *not open*: what a
+    /// server needs to back up a person who is locked, without their key.
+    /// `root` is the store's own directory (`<vault>/store`).
+    ///
+    /// A store's rows and files are sealed on disk already, and a backup
+    /// copies those bytes -- see [`JournalStore::backup_job`], whose job
+    /// holds no key either -- so a store that keeps everything in its
+    /// directory can answer without being opened. `None`, the default, is a
+    /// backend whose data is elsewhere, backed up by whoever runs it.
+    fn at_rest_backup_job(
+        &self,
+        root: &std::path::Path,
+    ) -> Result<Option<crate::backup::BackupJob>> {
+        let _ = root;
+        Ok(None)
+    }
+
+    /// Check a copy of a store directory that is not open, as far as can be
+    /// done without a key: that each database in it is whole. Problems are
+    /// described in plain words, one each; none means no fault was found.
+    /// Used to prove a restored copy is sound before anybody relies on it.
+    fn check_at_rest_copy(&self, root: &std::path::Path) -> Result<Vec<String>> {
+        let _ = root;
+        Ok(Vec::new())
+    }
 }
 
 /// Registry of available backends, populated at startup.
@@ -1338,6 +1364,13 @@ impl BackendRegistry {
     /// What `id` must be configured with, or `None` if it is not registered.
     pub fn settings_for(&self, id: &str) -> Option<Vec<SettingSpec>> {
         self.factories.iter().find(|f| f.id() == id).map(|f| f.settings())
+    }
+
+    /// The factory registered as `id`, for the few things that are asked of
+    /// a backend without opening it -- see
+    /// [`StoreFactory::at_rest_backup_job`].
+    pub fn factory(&self, id: &str) -> Option<Arc<dyn StoreFactory>> {
+        self.factories.iter().find(|f| f.id() == id).cloned()
     }
 
     pub fn open(&self, id: &str, ctx: StoreContext) -> Result<Box<dyn JournalStore>> {

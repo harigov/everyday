@@ -145,6 +145,7 @@ pub(super) fn new_entry(
         place: None,
         stack: None,
         properties: BTreeMap::new(),
+        folder: None,
     }
 }
 

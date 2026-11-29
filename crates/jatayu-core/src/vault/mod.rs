@@ -61,6 +61,7 @@ mod purpose;
 mod recovery;
 mod routines;
 mod screentime;
+mod server_backup;
 mod session;
 mod tasks;
 mod templates;
@@ -71,7 +72,7 @@ mod trackers;
 pub mod upnext_entry;
 mod writing;
 
-pub use backup::BACKUP_STAGING_DIRNAME;
+pub use backup::{AtRestStaged, BACKUP_STAGING_DIRNAME};
 pub use device_key::{DEVICE_UNLOCK_LABEL, DeviceWrap, device_unlock_aad};
 pub use files::UploadState;
 pub use header::{KeySlot, SLOT_RECOVERY, VaultHeader};

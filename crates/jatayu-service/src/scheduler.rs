@@ -1429,6 +1429,21 @@ async fn skip_queued(
     service.events().changed(run_change(run.id));
 }
 
+/// The reason to give for a run that stopped because the person's share of
+/// the server's models is used up, if that is what `error` says.
+///
+/// The refusal reaches here as a turn's error: rig puts the HTTP client's
+/// error into the turn as text, and the turn gives it the quota code when it
+/// reads it (see `agent::turn`), keeping the sentence. Either the code or the
+/// meter's own mark in the text is enough to know it, and the sentence is
+/// the reason.
+fn quota_pause(error: &crate::error::CommandError) -> Option<String> {
+    error.is_quota().then(|| {
+        let said = jatayu_core::usage::plain_from_text(&error.message).unwrap_or(&error.message);
+        said.trim().to_string()
+    })
+}
+
 /// Record a dream as skipped, stamp its slot so it is not reported again on
 /// the next tick, and raise the change every other skip raises.
 async fn skip_dream(
@@ -1684,7 +1699,20 @@ async fn resume(
                 }
             }
         }
-        Some(Err(e)) => run.fail(e.to_string()),
+        Some(Err(e)) => {
+            match quota_pause(&e) {
+                // A month's share of the server's models used up mid-run is
+                // a wait, not a failure: skipped, so it starts no failure
+                // streak and tells nobody, and its slot is stamped below so
+                // the next one is tried when it comes round.
+                Some(reason) => {
+                    run.reason = reason;
+                    run.finish(Outcome::Skipped, String::new());
+                    run.seen = true;
+                }
+                None => run.fail(e.to_string()),
+            }
+        }
         None => run.fail(format!(
             "it was still going after {} minutes and was stopped",
             RUN_TIMEOUT.as_secs() / 60
@@ -2461,6 +2489,30 @@ impl SchedulerMarks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_used_up_share_pauses_a_run_and_anything_else_fails_it() {
+        // As the turn leaves it: the code, and the sentence alone.
+        let by_code = crate::error::CommandError::new(
+            crate::error::codes::QUOTA_REACHED,
+            "Your share is used up.",
+        );
+        assert_eq!(quota_pause(&by_code).as_deref(), Some("Your share is used up."));
+        // As rig left it, before anything has read it.
+        let text = format!(
+            "Completion error: Http client error: {} Your share is used up.",
+            jatayu_core::usage::QUOTA_MARK
+        );
+        let by_mark = crate::error::CommandError::new(crate::error::codes::AGENT, text);
+        let reason = quota_pause(&by_mark).expect("the marker is recognised");
+        assert!(reason.contains("Your share is used up."), "{reason}");
+        assert!(!reason.contains("Completion error"), "{reason}");
+        let other = crate::error::CommandError::new(
+            crate::error::codes::AGENT,
+            "Http client error: connection refused",
+        );
+        assert_eq!(quota_pause(&other), None);
+    }
 
     #[test]
     fn a_lateness_reads_as_a_person_would_say_it() {

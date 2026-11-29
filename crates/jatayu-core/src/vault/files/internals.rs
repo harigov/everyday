@@ -46,6 +46,18 @@ impl Vault {
         let mime = disk::guess_mime(&name, &head);
         let mut entry = new_entry(FileId::new(), opts.origin, &name, mime, now);
 
+        // On a server holding several people's vaults a sealed file keeps the
+        // place it would have had in a folder, inside its sealed record, so
+        // the person's mirror can show it as a tree. A personal
+        // installation's sealed files have none, as before. Settled before
+        // any bytes are sealed, so a bad folder leaves no blob behind.
+        if sealed && crate::host::is_multi_user() {
+            entry.folder = Some(match &opts.dir {
+                Some(dir) => disk::validate_rel(dir)?,
+                None => opts.origin.default_dir(today),
+            });
+        }
+
         if sealed {
             let (blob, size, hash) = match &source {
                 Source::Path(path) => {

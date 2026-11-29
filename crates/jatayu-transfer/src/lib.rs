@@ -587,6 +587,7 @@ pub(crate) fn seal_into_catalog(
         place: None,
         stack: None,
         properties: Default::default(),
+        folder: None,
     };
     catalog.put_file(&entry)?;
     Ok(Some(entry.id))

@@ -84,6 +84,8 @@ mod microphone;
 pub mod meeting;
 #[cfg(desktop)]
 mod micwatch;
+#[cfg(desktop)]
+mod mirror;
 #[cfg(mobile)]
 mod mobile;
 mod navigation;
@@ -588,6 +590,18 @@ pub fn run() {
             commands::reconnect_remote,
             commands::disconnect_remote,
             commands::forget_remote,
+            // When the server restarts: how it reaches this person while their
+            // vault is locked. The server answers these itself.
+            commands::get_wake_contact,
+            commands::set_wake_contact,
+            commands::rotate_wake_topic,
+            commands::test_wake_contact,
+            // Administering a server holding several people's vaults: the
+            // token stays in the keychain, the page asks by name.
+            commands::admin_status,
+            commands::set_admin_token,
+            commands::clear_admin_token,
+            commands::admin_call,
             // Serving this vault to other machines.
             commands::share_status,
             commands::share_start,
@@ -674,6 +688,14 @@ pub fn run() {
             files::reveal_file,
             files::export_files,
             files::upload_chunk,
+            // A plain copy of the connected server's files on this computer,
+            // kept in step. Off until switched on. See `mirror`.
+            mirror::commands::mirror_status,
+            mirror::commands::mirror_save_settings,
+            mirror::commands::mirror_pick_root,
+            mirror::commands::mirror_sync_now,
+            mirror::commands::mirror_confirm_held_back,
+            mirror::commands::mirror_reveal,
             // Where the player plays a file from, on Linux -- see `player.rs`.
             player::media_address,
             // This process's own furniture.

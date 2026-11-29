@@ -55,6 +55,7 @@ pub mod screentime;
 pub mod sse;
 pub mod tls;
 pub mod voice;
+pub mod wake;
 pub mod web;
 pub mod wire;
 
@@ -68,6 +69,7 @@ use std::sync::Arc;
 pub use auth::{DeviceInfo, Registry};
 pub use routes::{Server, Transport};
 pub use sse::{Broadcaster, Fanout};
+pub use wake::{Notifier, WakeConfig};
 
 /// The port a vault is served on by default.
 ///
@@ -495,7 +497,8 @@ pub async fn serve_admin_socket_for(
     restrict_socket(path);
 
     let (shutdown, mut rx) = tokio::sync::watch::channel(false);
-    let router = admin::admin_router(host);
+    // Marked as the administrator's own: the peer was checked at accept.
+    let router = admin::admin_socket_router(host);
     let listener = CredentialedListener { inner: listener, allowed };
     let path = path.to_path_buf();
     tokio::spawn(async move {

@@ -64,6 +64,13 @@ pub enum Error {
     #[error("too many mail actions: {0}")]
     RateLimited(String),
 
+    /// A person's share of the server's models is used up for the month.
+    /// Built only by the shared door on a multi-user server
+    /// ([`crate::usage::QuotaReached`]); the text already carries the
+    /// `quota_reached:` mark and a plain sentence, so it is shown as it is.
+    #[error("{0}")]
+    QuotaReached(String),
+
     #[error("io error at {path}: {source}")]
     Io {
         path: PathBuf,
@@ -119,6 +126,7 @@ impl Error {
             // exactly -- see `Error::RateLimited`'s own doc for why that
             // has to be true.
             Error::RateLimited(_) => "rate_limited",
+            Error::QuotaReached(_) => "quota_reached",
             Error::Io { .. } | Error::RawIo(_) => "io",
             Error::Serde(_) => "serde",
             Error::Backend(_) => "backend",

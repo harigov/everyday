@@ -213,6 +213,7 @@ import type {
   MemoryOrigin,
   Metric,
   MetricEntry,
+  MirrorPage,
   ModelBenchmark,
   ModelSettings,
   ModelSettingsView,
@@ -378,6 +379,7 @@ import type {
   UnsubscribeOutcome,
   UploadState,
   UploadTicket,
+  UsageSummary,
   VaultStatus,
   VerificationAnswer,
   VisitBrief,
@@ -767,6 +769,7 @@ export interface Commands {
   listDrafts: { args: { account: AccountId }; result: Draft[] }
   listEntries: { args: { query: EntryQuery }; result: EntrySummary[] }
   listEvents: { args: { query: EventQuery }; result: CalendarEvent[] }
+  listFileIndex: { args: { after?: string; limit?: number }; result: MirrorPage }
   listFiles: { args: { query: FileQuery }; result: FilePage }
   listFolder: { args: { dir?: string }; result: FolderListing }
   listFoods: { args: { query: string }; result: Food[] }
@@ -1021,6 +1024,7 @@ export interface Commands {
     args: { template: Template; date?: string | null; journalId?: JournalId | null }
     result: RenderedTemplate
   }
+  replaceFileContent: { args: { id: string; upload: string; baseHash: string }; result: FileEntry }
   rerank: { args: Record<string, never>; result: void }
   rescanFiles: { args: Record<string, never>; result: ScanReport }
   resetPasswordWithRecovery: { args: { code: string; next: string }; result: RecoveryIssued }
@@ -1289,6 +1293,7 @@ export interface Commands {
   updateFiles: { args: { ids: string[]; update: FileUpdate }; result: FileEntry[] }
   updateTransactions: { args: { ids: TxnId[]; patch: TxnPatch }; result: TxnId[] }
   uploadStatus: { args: { upload: string }; result: UploadState }
+  usageThisMonth: { args: Record<string, never>; result: UsageSummary }
   vaultStats: { args: Record<string, never>; result: StoreStats }
   verifyPassword: { args: { password: string }; result: void }
   voiceLearning: { args: Record<string, never>; result: VoiceLearningView }
@@ -1546,6 +1551,7 @@ export const COMMAND_NAMES = {
   listDrafts: 'list_drafts',
   listEntries: 'list_entries',
   listEvents: 'list_events',
+  listFileIndex: 'list_file_index',
   listFiles: 'list_files',
   listFolder: 'list_folder',
   listFoods: 'list_foods',
@@ -1710,6 +1716,7 @@ export const COMMAND_NAMES = {
   renderIllustration: 'render_illustration',
   renderStoryAudio: 'render_story_audio',
   renderTemplate: 'render_template',
+  replaceFileContent: 'replace_file_content',
   rerank: 'rerank',
   rescanFiles: 'rescan_files',
   resetPasswordWithRecovery: 'reset_password_with_recovery',
@@ -1895,6 +1902,7 @@ export const COMMAND_NAMES = {
   updateFiles: 'update_files',
   updateTransactions: 'update_transactions',
   uploadStatus: 'upload_status',
+  usageThisMonth: 'usage_this_month',
   vaultStats: 'vault_stats',
   verifyPassword: 'verify_password',
   voiceLearning: 'voice_learning',
@@ -2162,6 +2170,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_drafts',
   'list_entries',
   'list_events',
+  'list_file_index',
   'list_files',
   'list_folder',
   'list_foods',
@@ -2326,6 +2335,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'render_illustration',
   'render_story_audio',
   'render_template',
+  'replace_file_content',
   'rerank',
   'rescan_files',
   'reset_password_with_recovery',
@@ -2510,6 +2520,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'update_files',
   'update_transactions',
   'upload_status',
+  'usage_this_month',
   'vault_stats',
   'verify_password',
   'voice_learning',
@@ -2710,6 +2721,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'rename_file',
   'rename_folder',
   'render_story_audio',
+  'replace_file_content',
   'rerank',
   'rescan_files',
   'reset_password_with_recovery',
@@ -2899,6 +2911,7 @@ export const CHANGE_KINDS = {
   clear_health_keys: 'settings',
   clear_model_key: 'settings',
   clear_plaid_credentials: 'settings',
+  clear_recovery_code: 'settings',
   create_event: 'event',
   create_folder: 'file',
   create_item_from_file: 'item',
@@ -3016,7 +3029,9 @@ export const CHANGE_KINDS = {
   remove_pronunciation: 'settings',
   rename_file: 'file',
   rename_folder: 'file',
+  replace_file_content: 'file',
   rescan_files: 'file',
+  reset_password_with_recovery: 'settings',
   restore_draft: 'draft',
   restore_file_from_backup: 'file',
   restore_files: 'file',
@@ -3109,6 +3124,7 @@ export const CHANGE_KINDS = {
   set_priority: 'assistantBook',
   set_pronunciation: 'settings',
   set_quick_ask: 'settings',
+  set_recovery_code: 'settings',
   set_sender_category: 'thread',
   set_this_computer: 'calendar',
   set_thread_category: 'thread',

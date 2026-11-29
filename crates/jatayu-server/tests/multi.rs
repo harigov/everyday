@@ -34,6 +34,8 @@ const PROTOCOL: u32 = jatayu_service::PROTOCOL;
 struct Directory {
     people: Mutex<Vec<UserEntry>>,
     runtimes: HashMap<UserId, Arc<UserRuntime>>,
+    /// How each person asked to be reached while their vault is locked.
+    contacts: Mutex<HashMap<UserId, jatayu_vault::users::Contact>>,
 }
 
 impl Directory {
@@ -79,6 +81,15 @@ impl UserBackend for Directory {
     ) -> futures::future::BoxFuture<'static, CommandResult<Arc<UserRuntime>>> {
         let rt = self.runtimes.get(user).cloned();
         Box::pin(async move { rt.ok_or_else(|| CommandError::new("not_found", "no such person")) })
+    }
+
+    fn contact(&self, id: &UserId) -> Option<jatayu_vault::users::Contact> {
+        self.contacts.lock().unwrap().get(id).cloned()
+    }
+
+    fn set_contact(&self, id: &UserId, contact: jatayu_vault::users::Contact) -> CommandResult<()> {
+        self.contacts.lock().unwrap().insert(*id, contact);
+        Ok(())
     }
 }
 
@@ -150,6 +161,7 @@ async fn world() -> World {
                 .collect(),
         ),
         runtimes: [(ada.id, ada.rt.clone()), (bob.id, bob.rt.clone())].into_iter().collect(),
+        contacts: Mutex::default(),
     });
     let host = Host::multi(registry.clone(), directory.clone(), "Shared".into());
     // Ada's runtime is up; Bob's is opened by the backend on his first
@@ -505,4 +517,66 @@ async fn a_personal_server_beside_a_shared_one_is_unchanged() {
     // No way in by name.
     let (status, _, _) = send(&server, "POST", "/v1/login", None, json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_person_sets_and_reads_their_own_contact_and_never_anybody_elses() {
+    let w = world().await;
+    let (status, view) = call(
+        &w.server,
+        &w.ada.token,
+        "set_wake_contact",
+        json!({ "ntfy": true, "email": " ada@example.org " }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let topic = view["ntfyTopic"].as_str().expect("a topic was made").to_string();
+    assert!(topic.len() >= 16);
+    assert_eq!(view["email"], "ada@example.org");
+    // Nothing is set up on this server to send a notice with, and the view
+    // says so, so a screen hides what cannot work.
+    assert_eq!(
+        (view["ntfyAvailable"].clone(), view["emailAvailable"].clone()),
+        (json!(false), json!(false))
+    );
+
+    // Asking again keeps the topic; rotating makes another and the old is gone.
+    let (_, again) = call(&w.server, &w.ada.token, "get_wake_contact", Value::Null).await;
+    assert_eq!(again["ntfyTopic"], topic);
+    let (status, rotated) = call(&w.server, &w.ada.token, "rotate_wake_topic", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(rotated["ntfyTopic"], topic);
+
+    // Bob sees none of Ada's, and what he sets is his.
+    let (_, bobs) = call(&w.server, &w.bob.token, "get_wake_contact", Value::Null).await;
+    assert!(bobs["ntfyTopic"].is_null() && bobs["email"].is_null(), "{bobs}");
+    let (status, _) =
+        call(&w.server, &w.bob.token, "set_wake_contact", json!({ "ntfy": true })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, adas) = call(&w.server, &w.ada.token, "get_wake_contact", Value::Null).await;
+    assert_eq!(adas["ntfyTopic"], rotated["ntfyTopic"]);
+    assert_ne!(adas["ntfyTopic"], json!(null));
+
+    // What would do harm further on is refused where it is typed.
+    let (status, refused) = call(
+        &w.server,
+        &w.ada.token,
+        "set_wake_contact",
+        json!({ "email": "a@b.example,c@d.example" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    // A test notice has nothing to go out by here.
+    let (status, refused) = call(&w.server, &w.ada.token, "test_wake_contact", Value::Null).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+}
+
+#[tokio::test]
+async fn an_administrators_token_is_no_way_to_set_a_persons_contact() {
+    let w = world().await;
+    let (admin, _) = w.host.registry().issue_admin("ops").unwrap();
+    for name in ["get_wake_contact", "set_wake_contact", "rotate_wake_topic", "test_wake_contact"] {
+        let (status, _) = call(&w.server, &admin, name, json!({})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{name}");
+    }
 }

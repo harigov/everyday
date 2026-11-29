@@ -700,7 +700,15 @@ impl Setup {
                 Err(if off {
                     "the assistant is switched off, so no model wrote this".to_string()
                 } else {
-                    format!("no model is set up for the assistant ({e}), so none wrote this")
+                    match jatayu_core::usage::plain_from_text(&e.to_string()) {
+                        // Used up for the month, not missing: the sentence says when
+                        // it starts again, and the next meeting's brief is written
+                        // as usual once it has.
+                        Some(sentence) => format!("{sentence} So no model wrote this."),
+                        None => format!(
+                            "no model is set up for the assistant ({e}), so none wrote this"
+                        ),
+                    }
                 })
             }
         };
@@ -794,9 +802,12 @@ pub(crate) async fn make_with(
         Ok(access) => match write(outside, access, &facts).await {
             Ok(written) => Some(written),
             Err(why) => {
-                facts.gaps.push(format!(
-                    "A model could not write it up ({why}); this is the facts alone."
-                ));
+                facts.gaps.push(match jatayu_core::usage::plain_from_text(&why.to_string()) {
+                    Some(sentence) => format!("{sentence} This is the facts alone."),
+                    None => {
+                        format!("A model could not write it up ({why}); this is the facts alone.")
+                    }
+                });
                 None
             }
         },
@@ -1377,6 +1388,7 @@ mod tests {
                 config: jatayu_core::llm::LLMConfig::medium(),
                 key: None,
                 acknowledgement: String::new(),
+                meter: None,
             }),
             ..no_model(web)
         }

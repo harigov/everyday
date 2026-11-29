@@ -20,6 +20,7 @@
 //! chose, which is what that client is for.
 
 use jatayu_core::llm::{DecisionAccess, DecisionApi};
+use jatayu_core::usage::Counts;
 use serde_json::{Map, Value, json};
 
 use crate::error::{CommandError, CommandResult, codes};
@@ -81,13 +82,30 @@ pub async fn choose(
     let Some(endpoint) = access.config.endpoint() else {
         return Err(CommandError::new(codes::INVALID, "the decision model has no address"));
     };
+    // A request to the server's shared model counts against the person it is
+    // for, and is refused before anything is sent once their month's share
+    // is used up. No meter -- a personal install, a model of the person's
+    // own, one on this machine -- and none of this happens.
+    if let Some(meter) = &access.meter {
+        meter.admit(false).map_err(crate::error::quota_reached)?;
+    }
     let body = request_body(access, content, instructions, options);
     let mut request = crate::http::client()?.post(endpoint).timeout(DECISION_TIMEOUT).json(&body);
     if let Some(key) = &access.key {
         request = request.bearer_auth(key);
     }
-    let response = request.send().await.map_err(|e| crate::http::transport(&e))?;
+    let response = request.send().await.map_err(|e| {
+        if let Some(meter) = &access.meter {
+            meter.record(&Counts { requests: 1, ..Counts::default() });
+        }
+        crate::http::transport(&e)
+    })?;
     let status = response.status();
+    // Counted once it has answered, an error answer too: the provider took
+    // the request either way.
+    if let Some(meter) = &access.meter {
+        meter.record(&Counts { requests: 1, ..Counts::default() });
+    }
     let bytes = crate::http::read_capped(response, MAX_RESPONSE_BYTES, || {
         "the decision model's answer was too large to read".into()
     })
@@ -252,6 +270,7 @@ mod tests {
             config: DecisionConfig { api, url: None, model: api.default_model().into() },
             key: Some("k".into()),
             acknowledgement: String::new(),
+            meter: None,
         }
     }
 

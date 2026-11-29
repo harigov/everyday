@@ -12,11 +12,21 @@ use super::{
     hello_with, transport,
 };
 use crate::pairing::Invite;
-use crate::wire::{EnrollRequest, Enrolled, Hello, LoginRequest, Paired, path, protocol_headers};
+use crate::wake::ChannelOutcome;
+use crate::wire::{
+    ContactView, EnrollRequest, Enrolled, Hello, LoginRequest, Paired, SetContact, path,
+    protocol_headers,
+};
 use jatayu_core::VaultStatus;
 use jatayu_service::Ctx;
 use jatayu_service::error::{CommandError, CommandResult};
 use serde_json::json;
+
+/// What a call about the person's own contact answered, as a view.
+fn contact_view(answer: serde_json::Value) -> CommandResult<ContactView> {
+    serde_json::from_value(answer)
+        .map_err(|e| CommandError::new("network", format!("that computer's answer: {e}")))
+}
 
 /// What reaching a server and checking who it is leaves in hand, before
 /// anything secret is sent.
@@ -206,6 +216,31 @@ impl RemoteClient {
     /// Stop this device unlocking the vault: the server drops its half.
     pub async fn disable_device_unlock(&self, ctx: &Ctx) -> CommandResult<()> {
         self.call(ctx, "disable_device_unlock", json!({})).await.map(|_| ())
+    }
+
+    /// How the server reaches this person while their vault is locked, and
+    /// what the administrator has switched on.
+    pub async fn wake_contact(&self, ctx: &Ctx) -> CommandResult<ContactView> {
+        contact_view(self.call(ctx, "get_wake_contact", json!({})).await?)
+    }
+
+    /// Change how the server reaches this person; answers the new contact.
+    pub async fn set_wake_contact(&self, ctx: &Ctx, set: SetContact) -> CommandResult<ContactView> {
+        let args = serde_json::to_value(set)
+            .map_err(|e| CommandError::new("invalid", format!("set_wake_contact: {e}")))?;
+        contact_view(self.call(ctx, "set_wake_contact", args).await?)
+    }
+
+    /// Make a new topic and drop the old one; answers the new contact.
+    pub async fn rotate_wake_topic(&self, ctx: &Ctx) -> CommandResult<ContactView> {
+        contact_view(self.call(ctx, "rotate_wake_topic", json!({})).await?)
+    }
+
+    /// Send a test notice now, and say how each way of reaching them did.
+    pub async fn test_wake_contact(&self, ctx: &Ctx) -> CommandResult<Vec<ChannelOutcome>> {
+        let answer = self.call(ctx, "test_wake_contact", json!({})).await?;
+        serde_json::from_value(answer.get("outcomes").cloned().unwrap_or_else(|| json!([])))
+            .map_err(|e| CommandError::new("network", format!("that computer's answer: {e}")))
     }
 }
 

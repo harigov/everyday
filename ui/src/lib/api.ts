@@ -230,6 +230,10 @@ import type {
   ToolPolicy,
 } from './types'
 import { VaultError } from './types'
+import type { AdminOp, AdminStatus, AdminWhoami } from './admin'
+import type { MirrorSettings, MirrorStatus } from './mirror'
+import type { UsageSummary } from './usage'
+import type { WakeChange, WakeContact, WakeTest } from './wake'
 import { CHANGE_KINDS, COMMAND_NAMES, SERVICE_COMMANDS } from './generated/commands'
 import type { ChangeKind, Commands } from './generated/commands'
 import type { Section } from './apps'
@@ -1080,6 +1084,50 @@ export const api = {
 
   /** Forget a pairing: the connection and its token. */
   forgetRemote: (id: string) => invoke<void>('forget_remote', { id }),
+
+  // ── Administering a server ─────────────────────────────────────────
+  //
+  // Shell commands, not service commands: they act on the server, not on this
+  // person's vault, and the administrator's token stays in the shell. The page
+  // names an operation (`AdminOp`) and never a path.
+
+  /** Whether this window can offer the page, and whether a token is held. No network. */
+  adminStatus: () => invoke<AdminStatus>('admin_status'),
+  /** Check a pasted token with the server and keep it only if it is accepted. */
+  setAdminToken: (token: string) => invoke<AdminWhoami>('set_admin_token', { token }),
+  /** Forget the token this computer holds for the server. */
+  clearAdminToken: () => invoke<void>('clear_admin_token'),
+  /** One administration request; answers the route's JSON as it came. */
+  adminCall: <T>(op: AdminOp) => invoke<T>('admin_call', { op }),
+
+  // ── A copy of your files on this computer ──────────────────────────
+
+  mirrorStatus: () => invoke<MirrorStatus>('mirror_status'),
+  /** Save the settings. `adoptExisting` agrees to upload what is already in a folder that is not empty. */
+  mirrorSaveSettings: (settings: MirrorSettings, adoptExisting = false) =>
+    invoke<MirrorStatus>('mirror_save_settings', { settings, adoptExisting }),
+  /** Ask where the copy should live; null if cancelled. */
+  mirrorPickRoot: () => invoke<string | null>('mirror_pick_root'),
+  mirrorSyncNow: () => invoke<void>('mirror_sync_now'),
+  /** Go ahead with removals a pass held back. */
+  mirrorConfirmHeldBack: () => invoke<void>('mirror_confirm_held_back'),
+  /** Show the folder in the file manager. */
+  mirrorReveal: () => invoke<void>('mirror_reveal'),
+
+  // ── When the server restarts ───────────────────────────────────────
+
+  /** How the server reaches this person while their vault is locked. */
+  wakeContact: () => invoke<WakeContact>('get_wake_contact'),
+  setWakeContact: (change: WakeChange) => invoke<WakeContact>('set_wake_contact', { ...change }),
+  /** A new topic; the old one stops working. */
+  rotateWakeTopic: () => invoke<WakeContact>('rotate_wake_topic'),
+  /** Send the fixed test notice over every channel that is on. */
+  testWakeContact: () => invoke<WakeTest>('test_wake_contact'),
+
+  // ── This month's share of the server's models ──────────────────────
+
+  /** Counts only. A personal installation answers `shared: false`. */
+  usageThisMonth: () => callCommand<UsageSummary>('usage_this_month', {}),
 
   // ── Sharing this vault ─────────────────────────────────────────────
   //

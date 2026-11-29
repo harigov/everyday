@@ -591,6 +591,50 @@ impl Folder {
         written(rel, &path, size, hash)
     }
 
+    /// Put a finished upload over the file already at `dest`, in one atomic
+    /// rename, so a reader sees the old contents or the new and never half
+    /// of either. [`Folder::finish_upload`]'s opposite: that refuses an
+    /// existing destination, this requires one.
+    ///
+    /// The staging file is hashed and synced first, as there. Where `dest`
+    /// is not an ordinary file (missing, a folder, a link) nothing is
+    /// changed and the upload stays staged, so the caller can cancel it or
+    /// choose again.
+    pub fn replace_upload(&self, upload: &str, dest: &str) -> Result<Written> {
+        let staging = self.upload_file(upload)?;
+        let rel = validate_rel(dest)?;
+        if rel.is_empty() {
+            return Err(Error::Invalid("a file needs a name".into()));
+        }
+        let path = self.resolve(&rel)?;
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(Error::Invalid(format!("{rel:?} is not a file"))),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(Error::not_found("file", &rel));
+            }
+            Err(e) => return Err(Error::io(&path, e)),
+        }
+        let mut file = match OpenOptions::new().read(true).write(true).open(&staging) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(Error::not_found("upload", upload));
+            }
+            Err(e) => return Err(Error::io(&staging, e)),
+        };
+        let (size, hash) = hash_reader(&mut file).map_err(|e| path_err(e, &staging))?;
+        file.sync_all().map_err(|e| Error::io(&staging, e))?;
+        drop(file);
+        // The staging file was made owner-only; the file it replaces gets
+        // the mode any file the person makes would, as `place` does.
+        ordinary(&staging);
+        fs::rename(&staging, &path).map_err(|e| Error::io(&path, e))?;
+        if let Some(parent) = path.parent() {
+            sync_dir(parent);
+        }
+        written(rel, &path, size, hash)
+    }
+
     /// The staging file of an upload, for a caller that seals it instead of
     /// placing it.
     pub fn upload_path(&self, upload: &str) -> Result<PathBuf> {

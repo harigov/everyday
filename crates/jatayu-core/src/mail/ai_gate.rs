@@ -239,6 +239,7 @@ mod tests {
             config: DecisionConfig { api, url: None, model: model.into() },
             key: None,
             acknowledgement: "https://api.openai.com/v1".into(),
+            meter: None,
         };
         let local = access(DecisionApi::Local, "d3Lite");
         let remote = access(DecisionApi::TypeSafe, "jev-latest");

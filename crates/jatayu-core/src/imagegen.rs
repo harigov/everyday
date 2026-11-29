@@ -185,6 +185,9 @@ pub struct ImageAccess {
     pub config: ImageConfig,
     /// `None` only where none is needed.
     pub key: Option<String>,
+    /// As [`crate::llm::ModelAccess::meter`].
+    #[doc(hidden)]
+    pub meter: Option<crate::usage::Meter>,
 }
 
 impl std::fmt::Debug for ImageAccess {
@@ -192,6 +195,7 @@ impl std::fmt::Debug for ImageAccess {
         f.debug_struct("ImageAccess")
             .field("config", &self.config)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("metered", &self.meter.is_some())
             .finish()
     }
 }

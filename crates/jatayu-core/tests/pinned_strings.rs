@@ -663,3 +663,99 @@ fn recovery_and_device_unlock_labels_are_pinned() {
     // The header's slot kind is a word in a file that outlives the build.
     assert_eq!(vault::SLOT_RECOVERY, "recovery");
 }
+
+// ---- backups a server makes for people who may be locked -------------------
+//
+// The key a person's backups are sealed under, and the associated data each
+// chunk, manifest and header is bound to, pinned by their effect and computed
+// here from the literals: a chunk uploaded today must open when the
+// administrator restores it in a year. `jatayu.server-backup.*` keeps these
+// apart from the `karmayoga.backup.*` labels a person's own backups use, which
+// stay as pinned above.
+
+#[test]
+fn server_backup_labels_and_code_prefix_are_pinned() {
+    use jatayu_core::server_backup as sb;
+    assert_eq!(sb::SERVER_BACKUP_USER_LABEL, "jatayu.server-backup.user.v1");
+    assert_eq!(sb::SERVER_BACKUP_SEAL_LABEL, "jatayu.server-backup.seal.v1");
+    assert_eq!(sb::SERVER_BACKUP_NAME_LABEL, "jatayu.server-backup.name.v1");
+    assert_eq!(sb::SERVER_BACKUP_CODE_LABEL, "jatayu.server-backup.code.v1");
+    assert_eq!(sb::SERVER_BACKUP_REPOSITORY_LABEL, "jatayu.server-backup.repository");
+    assert_eq!(sb::SERVER_BACKUP_KEY_OWNER_ID, "server-key");
+    assert_eq!(sb::SERVER_BACKUP_CODE_PREFIX, "JBK1");
+    assert_eq!(jatayu_core::backup::BACKUP_SECRET_OWNER_KIND, "backup");
+}
+
+#[test]
+fn server_backup_keys_names_and_aad_are_pinned_by_effect() {
+    use jatayu_core::backup::{BackupKeys, Scheme};
+    use jatayu_core::crypto::{AeadCipher, Cipher, SecretKey};
+    use jatayu_core::server_backup::ServerBackupKey;
+    let user: UserId = id();
+    let server = ServerBackupKey::from_bytes([7u8; 32]);
+    let keys = BackupKeys::from_server_key(&server.for_user(&user));
+    assert_eq!(keys.scheme(), Scheme::Server);
+
+    // K_u, then the two subkeys, from the literal labels.
+    let mut material = vec![7u8; 32];
+    material.extend_from_slice(FIXED.parse::<uuid::Uuid>().unwrap().as_bytes());
+    let k_u = blake3::derive_key("jatayu.server-backup.user.v1", &material);
+    let name_key = blake3::derive_key("jatayu.server-backup.name.v1", &k_u);
+    let seal = AeadCipher::new(&SecretKey::from_bytes(blake3::derive_key(
+        "jatayu.server-backup.seal.v1",
+        &k_u,
+    )));
+
+    let expected_name = blake3::keyed_hash(&name_key, b"chunk").to_hex()[..32].to_string();
+    assert_eq!(keys.chunk_name(b"chunk"), expected_name);
+    let mut repo_input = b"jatayu.server-backup.repository\0".to_vec();
+    repo_input.extend_from_slice(FIXED.as_bytes());
+    assert_eq!(
+        keys.repository_id(),
+        blake3::keyed_hash(&name_key, &repo_input).to_hex()[..32].to_string()
+    );
+
+    let sealed = keys.seal_chunk(&expected_name, b"chunk").unwrap();
+    let aad = format!("jatayu.server-backup.chunk.v1:{expected_name}");
+    assert_eq!(seal.open(aad.as_bytes(), &sealed).unwrap(), b"chunk");
+    let manifest = keys.seal_manifest("2026-11-14T030512Z", b"{}").unwrap();
+    assert_eq!(
+        seal.open(b"jatayu.server-backup.snapshot.v1:2026-11-14T030512Z", &manifest).unwrap(),
+        b"{}"
+    );
+    let header = keys.seal_header(b"header").unwrap();
+    let aad = format!("jatayu.server-backup.header.v1:{FIXED}");
+    assert_eq!(seal.open(aad.as_bytes(), &header).unwrap(), b"header");
+}
+
+#[test]
+fn the_server_backup_code_spelling_is_pinned() {
+    use jatayu_core::server_backup::ServerBackupKey;
+    // 32 bytes of key and four of checksum, five bits a character: 58 after
+    // the prefix, grouped by six when shown.
+    let code = ServerBackupKey::from_bytes([0u8; 32]).to_code();
+    assert!(code.as_str().starts_with("JBK1"));
+    assert_eq!(code.as_str().len(), 4 + 58);
+    assert!(code.display().starts_with("JBK1-"));
+    // An all-zero key spells as zeros until its checksum begins.
+    assert!(code.as_str()["JBK1".len()..].starts_with(&"0".repeat(51)));
+}
+
+// ---- limits on the server's models ---------------------------------------
+
+#[test]
+fn quota_refusal_mark_and_code_are_pinned() {
+    assert_eq!(jatayu_core::usage::QUOTA_MARK, "quota_reached:");
+    assert_eq!(jatayu_core::Error::QuotaReached(String::new()).code(), "quota_reached");
+    // The wire spelling of a kind and a limit's unit.
+    assert_eq!(serde_json::to_value(jatayu_core::usage::Kind::Decision).unwrap(), "decision");
+    assert_eq!(serde_json::to_value(jatayu_core::usage::Metric::Units).unwrap(), "units");
+    assert_eq!(
+        serde_json::to_value(jatayu_core::usage::Caps {
+            large_units: Some(1),
+            ..Default::default()
+        })
+        .unwrap()["largeUnits"],
+        1
+    );
+}

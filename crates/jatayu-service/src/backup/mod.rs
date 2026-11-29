@@ -17,6 +17,17 @@
 //!     lock.json                  while a backup is writing
 //! ```
 //!
+//! # On a server holding several people
+//!
+//! A person's repository there is the same shape with three differences, so
+//! that a backup can be made whether or not the person is signed in and so
+//! that no personal build mistakes it for its own: it is sealed under a key
+//! the server derives for the person (`jatayu_core::server_backup`) instead
+//! of the person's own; its marker says version 2 and `"server"`, which every
+//! older build refuses; and its header is `vault-header.sealed`, itself
+//! sealed. One coordinator ([`server::Coordinator`]) makes them, one person
+//! at a time, from [`keyless`]; a person's own scheduler never does.
+//!
 //! A repository made while the application was called Karma Yoga has a
 //! `karmayoga-backup.json` where this says `jatayu-backup.json`, and nothing
 //! else different: it is found by that, backed up into and restored from as
@@ -78,15 +89,18 @@
 mod creds;
 pub mod folder;
 pub mod gcs;
+pub mod keyless;
 mod manifest;
 mod repo;
 pub mod restore;
 mod run;
 pub mod s3;
+pub mod server;
 pub mod target;
 pub mod task;
 
-pub use repo::{VerifyReport, verify};
+pub use manifest::ServerInfo;
+pub use repo::{VerifyReport, verify, verify_scoped};
 pub use restore::{RestoreOptions, RestoreReport, restore};
 pub use run::{Plan, run};
 
@@ -311,10 +325,12 @@ impl Drop for Claim {
 ///
 /// The administrator chooses the destination and its credentials once; they
 /// are never in a person's vault. Each person's copies go to `prefix` inside
-/// it -- a folder, or a bucket key prefix -- sealed under that person's own
-/// key, in the format a personal backup has, so `jatayu restore` with their
-/// password brings them back and the administrator, who has neither the
-/// password nor the key, can restore a copy but not read one.
+/// it -- a folder, or a bucket key prefix -- sealed under a key the server
+/// derives for that person ([`ServerBackup::keys`]) around the person's own
+/// sealed data, so the administrator can restore a copy but cannot read one.
+/// They are made by the server's coordinator whether or not the person is
+/// signed in, in the repository format of [`keyless`], not by the person's
+/// own scheduler.
 ///
 /// What the person's own settings say is ignored while one is set: where,
 /// how often and how many are the server's, and "this computer's settings"
@@ -325,8 +341,28 @@ pub struct ServerBackup {
     /// The server's destination, schedule and number of copies kept.
     pub settings: BackupSettings,
     /// This person's folder inside the destination: one path segment, or
-    /// several joined by `/`, with nothing in them that leaves it.
+    /// several joined by `/`, with nothing in them that leaves it. See
+    /// [`keyless::person_prefix`].
     pub prefix: String,
+    /// The person's backup key (`K_u`), when the server makes their backups
+    /// from outside their vault -- which, on a server, is always. While it is
+    /// set the person's own scheduler starts nothing and "Back up now" asks
+    /// the server's coordinator ([`server::Coordinator`]) instead; with none,
+    /// there is no key to seal under and a person's backups are refused.
+    pub keys: Option<Arc<jatayu_core::server_backup::UserBackupKey>>,
+    /// Told how each of this person's backups came out, so the administrator
+    /// can see it without opening anybody's vault. Only the host sets one.
+    pub observer: Option<Arc<dyn BackupObserver>>,
+}
+
+/// Where the outcome of a person's backup goes besides their own vault: the
+/// server's clear-text status file, which the administrator's page reads. The
+/// outcome holds times and an error sentence, never a name of anything in the
+/// vault. A failure in an observer never fails a backup.
+pub trait BackupObserver: Send + Sync + std::fmt::Debug {
+    /// A backup finished: `ok`, when, and why not when it did not. Not told
+    /// of one stopped by the vault locking, which is not an outcome.
+    fn finished(&self, ok: bool, at: Timestamp, error: Option<&str>);
 }
 
 impl ServerBackup {
@@ -438,6 +474,14 @@ pub struct BackupSlot {
     /// The server's destination, on a server holding several people. `None`
     /// on a personal install, where the person's own settings rule.
     server: std::sync::RwLock<Option<ServerBackup>>,
+    /// How the server's last backup of this person came out, pushed by the
+    /// coordinator: the person's own vault is not written to by a backup made
+    /// while it may be locked, so this is where their pane reads it from.
+    server_status: Mutex<Option<BackupStatus>>,
+    /// "Back up now" was pressed and the coordinator has not taken it up yet.
+    requested: AtomicBool,
+    /// The coordinator's wake, to ring when a request is made.
+    nudge: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 
 impl BackupSlot {
@@ -451,6 +495,47 @@ impl BackupSlot {
     /// The server's destination for this person, when there is one.
     pub fn server(&self) -> Option<ServerBackup> {
         self.server.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether the server makes this person's backups from outside their
+    /// vault, with their server-held key, whether or not they are signed in
+    /// ([`ServerBackup::keys`]). Their own scheduler then starts nothing.
+    pub fn keyless(&self) -> bool {
+        self.server().is_some_and(|s| s.keys.is_some())
+    }
+
+    /// How the server's last backup of this person came out, as the
+    /// coordinator last pushed it. `None` before the first.
+    pub fn server_status(&self) -> Option<BackupStatus> {
+        self.server_status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Record how the server's backup of this person came out, for their
+    /// pane. Only the coordinator calls this.
+    pub fn set_server_status(&self, status: BackupStatus) {
+        *self.server_status.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
+    }
+
+    /// Ask the server's coordinator for a backup of this person now: noted
+    /// here, and the coordinator woken if it has made itself known
+    /// ([`BackupSlot::attach_nudge`]). Taken up within seconds; if it is
+    /// busy with somebody else's, when that is done.
+    pub fn request_run(&self) {
+        self.requested.store(true, Ordering::Relaxed);
+        if let Some(nudge) = self.nudge.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            nudge.notify_one();
+        }
+    }
+
+    /// Whether a run was asked for since this was last called, and forget it.
+    pub fn take_run_request(&self) -> bool {
+        self.requested.swap(false, Ordering::Relaxed)
+    }
+
+    /// Let this person's requests ring `nudge`. The coordinator does this for
+    /// every person it looks after.
+    pub fn attach_nudge(&self, nudge: Arc<tokio::sync::Notify>) {
+        *self.nudge.lock().unwrap_or_else(|e| e.into_inner()) = Some(nudge);
     }
 
     /// Whether this person's backups are the server's to arrange: a server
@@ -539,6 +624,13 @@ impl crate::service::Service {
     /// when it opens a person's service; a personal install never does.
     pub fn set_server_backup(&self, server: Option<ServerBackup>) {
         self.state.backup.set_server(server);
+    }
+
+    /// This person's backup slot -- the running backup, its progress and its
+    /// wake -- for a server's coordinator, which backs up people whose vault
+    /// is locked, so it and the person's own "Back up now" share one slot.
+    pub fn backup_slot(&self) -> std::sync::Arc<BackupSlot> {
+        self.state.backup.clone()
     }
 }
 
@@ -755,6 +847,8 @@ mod server_tests {
                 include_config: true,
             },
             prefix: "u-1".into(),
+            keys: None,
+            observer: None,
         };
         let got = server.effective();
         assert!(got.enabled);
@@ -769,6 +863,8 @@ mod server_tests {
         let server = ServerBackup {
             settings: BackupSettings { enabled: true, ..BackupSettings::default() },
             prefix: "u-1".into(),
+            keys: None,
+            observer: None,
         };
         let got = server.effective();
         assert!(!got.enabled);

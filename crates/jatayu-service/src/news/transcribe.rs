@@ -69,7 +69,7 @@ use crate::service::{Service, blocking};
 use crate::speech::decode;
 use crate::speech::detect::{Detected, SpeechDetector, Tuning, build_detector};
 use crate::speech::transcribe::{
-    Hints, Limits, SpeechChunk, Transcriber, build_transcriber, is_faint,
+    Hints, Limits, SpeechChunk, Transcriber, build_transcriber_for, is_faint,
 };
 use futures::future::BoxFuture;
 use jatayu_core::Vault;
@@ -440,13 +440,17 @@ impl Hearing {
     /// The speech model chosen in Settings → Models, which is refused in a
     /// sentence when there is not one -- or when the one chosen cannot be used.
     fn configured(vault: &Vault) -> CommandResult<Self> {
-        let access = vault.speech_access().map_err(|e| {
-            CommandError::new(codes::INVALID, format!("This cannot be transcribed: {e}."))
+        let access = vault.speech_access().map_err(|e| match e {
+            // A month's share used up has its own sentence, which is shown
+            // as it is, and its own code.
+            jatayu_core::Error::QuotaReached(_) => CommandError::from(e),
+            e => CommandError::new(codes::INVALID, format!("This cannot be transcribed: {e}.")),
         })?;
-        let transcriber = build_transcriber(&access.config.transcriber, access.key)?;
+        let language = access.config.language.clone();
+        let transcriber = build_transcriber_for(access)?;
         Ok(Self {
             transcriber,
-            language: access.config.language.clone(),
+            language,
             detect: Box::new(|| match build_detector(TUNING) {
                 Ok(detector) => Some(detector),
                 Err(e) => {

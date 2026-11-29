@@ -1984,6 +1984,7 @@ fn the_database_file_contains_no_readable_file_path_name_or_hash() {
         place: None,
         stack: None,
         properties: Default::default(),
+        folder: None,
     };
     let plain = file(
         FileStorage::Plain {

@@ -17,7 +17,7 @@ use crate::speech::local as speech;
 use super::adapters::*;
 #[cfg(feature = "speech")]
 use super::enqueue::*;
-use crate::speech::transcribe::build_transcriber;
+use crate::speech::transcribe::build_transcriber_for;
 
 use super::combine::{self, Gate};
 use super::draft::{self, Fill};
@@ -186,7 +186,7 @@ async fn draft_quietly(vault: &Arc<Vault>, id: RecordingId, events: &dyn crate::
 /// once transcription itself is caught up: `do_transcribe` may advance the
 /// stage out of `Transcribing`; `transcribe_live`, mid-call, never does.
 /// Shared so the two can never disagree about what "the configured
-/// transcriber" means, the same reason [`build_transcriber`] itself is
+/// transcriber" means, the same reason [`build_transcriber_for`] itself is
 /// shared with `domains::transcripts`.
 pub(crate) async fn transcribe_pending(
     vault: &Arc<Vault>,
@@ -209,7 +209,8 @@ pub(crate) async fn transcribe_pending(
         let vault = vault.clone();
         blocking(move || Ok(vault.speech_access()?)).await?
     };
-    let transcriber = build_transcriber(&access.config.transcriber, access.key)?;
+    let language = access.config.language.clone();
+    let transcriber = build_transcriber_for(access)?;
 
     let words = {
         let vault = vault.clone();
@@ -217,8 +218,7 @@ pub(crate) async fn transcribe_pending(
         let settings = settings.clone();
         blocking(move || Ok(words_for(&vault, event.as_ref(), &settings))).await?
     };
-    let hints =
-        Hints::new(access.config.language.clone(), jatayu_core::speech::words::for_meeting(&words));
+    let hints = Hints::new(language, jatayu_core::speech::words::for_meeting(&words));
 
     #[cfg(feature = "speech")]
     let kit = transcription_kit(id).await;

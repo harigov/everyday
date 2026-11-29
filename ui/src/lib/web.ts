@@ -184,6 +184,9 @@ function lockedStatus(name: string, from: VaultStatus | null): VaultStatus {
  */
 const SHELL: Record<string, (args: Record<string, unknown>) => unknown> = {
   list_remotes: () => [],
+  // A browser is never an administrator's computer: no token is kept in one,
+  // and the page that uses it is not drawn.
+  admin_status: () => ({ supported: false, held: false }),
   meeting_status: () => null,
   meeting_offers: () => [],
   set_badge: () => undefined,

@@ -2,7 +2,10 @@
 //!
 //! In the clear, by design, and holding nothing secret: who exists, what
 //! they sign in as, whether they are active, which vault is theirs, when
-//! they last signed in. Never a password, a key, a record or an address.
+//! they last signed in. Never a password, a key or a record. The one thing
+//! address-like it may hold is a person's [`Contact`]: how to tell them the
+//! server restarted while their vault is shut, which cannot be kept in the
+//! vault because nothing in it can be read then.
 //! One JSON file, written whole and atomically, by the one server process.
 //!
 //! Invitations are single-use codes of 128 random bits. Only a keyed BLAKE3
@@ -50,6 +53,88 @@ pub struct UserRecord {
     pub created_at: Timestamp,
     #[serde(default)]
     pub last_login: Option<Timestamp>,
+    /// How to reach them while their vault is shut. Left out of the file
+    /// while empty, so a directory nobody set one in is written as before;
+    /// an older build reading a newer file ignores it and drops it on its
+    /// next write.
+    #[serde(default, skip_serializing_if = "Contact::is_empty")]
+    pub contact: Contact,
+}
+
+/// How the server reaches somebody while their vault is locked. The one
+/// place the directory holds anything address-like -- see the module docs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Contact {
+    /// A random topic the server made. A bearer secret: whoever knows it can
+    /// read what is sent to it, so it is made here and never chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ntfy_topic: Option<String>,
+    /// One address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// This person's own interval between reminders, in hours; 0 for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_hours: Option<u32>,
+}
+
+impl Contact {
+    /// Nothing set at all.
+    pub fn is_empty(&self) -> bool {
+        self.ntfy_topic.is_none() && self.email.is_none() && self.remind_hours.is_none()
+    }
+
+    /// Refuse what could do harm further on: a topic is a path segment in a
+    /// request the server makes, and an address ends up in a mail header, so
+    /// neither may carry a slash, a space or a line break.
+    ///
+    /// A topic is 16 to 64 of letters, digits, dash and underscore. An
+    /// address is at most 254 bytes with exactly one `@` and nothing among
+    /// whitespace, control characters or `<>,;"`.
+    pub fn validate(&self) -> Result<()> {
+        if let Some(topic) = &self.ntfy_topic {
+            let ok = (16..=64).contains(&topic.len())
+                && topic.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if !ok {
+                return Err(Error::Invalid(
+                    "a notification topic is 16 to 64 of a-z, A-Z, 0-9, dash and underscore".into(),
+                ));
+            }
+        }
+        if let Some(email) = &self.email {
+            let bad = |c: char| c.is_whitespace() || c.is_control() || "<>,;\"".contains(c);
+            let at = email.matches('@').count();
+            let (local, domain) = email.split_once('@').unwrap_or(("", ""));
+            if email.len() > 254
+                || at != 1
+                || local.is_empty()
+                || domain.is_empty()
+                || email.chars().any(bad)
+            {
+                return Err(Error::Invalid("that is not an email address".into()));
+            }
+        }
+        if self.remind_hours.is_some_and(|h| h > 24 * 31) {
+            return Err(Error::Invalid("reminders are at most a month apart".into()));
+        }
+        Ok(())
+    }
+
+    /// A fresh topic: `jatayu-` and 26 characters from 128 random bits.
+    pub fn new_topic() -> String {
+        // The characters of a code, with the dashes left out.
+        format!("jatayu-{}", new_code().replace('-', "").to_lowercase())
+    }
+}
+
+/// How many people are in each state, for the administrator's overview.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeopleCount {
+    pub total: u32,
+    pub active: u32,
+    pub invited: u32,
+    pub disabled: u32,
 }
 
 /// What `UserDirectory::invite` hands back: the person's id and the code to
@@ -96,18 +181,30 @@ pub struct UserDirectory {
     path: PathBuf,
 }
 
+/// Whether `handle` is already in its plain form: what the administrator
+/// pages and the command line check as it is typed.
+pub fn valid_handle(handle: &str) -> bool {
+    normalise_handle(handle).is_ok_and(|h| h == handle)
+}
+
 /// The form of a handle: what people sign in as.
 ///
 /// Lower-case letters, digits, dot, dash and underscore, one to thirty-two of
-/// them. Deliberately plain: it appears in links, logs and file names the
+/// them, with a letter or digit among them and no dot or dash first.
+/// Deliberately plain: it appears in links, logs and file names the
 /// admin reads, and must never be confusable with another handle.
 pub fn normalise_handle(handle: &str) -> Result<String> {
     let handle = handle.trim().to_lowercase();
+    // At least one letter or digit, and not beginning with a dot or a dash:
+    // "." and ".." are directory names, "-x" reads as an option on a command
+    // line, and neither is anybody's name.
     let ok = !handle.is_empty()
         && handle.len() <= 32
         && handle
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        && handle.bytes().any(|b| b.is_ascii_alphanumeric())
+        && !handle.starts_with(['.', '-']);
     if !ok {
         return Err(Error::Invalid(
             "a name to sign in as is one to 32 of a-z, 0-9, dot, dash and underscore".into(),
@@ -285,6 +382,7 @@ impl UserDirectory {
                 is_admin: false,
                 created_at: now,
                 last_login: None,
+                contact: Contact::default(),
             });
             Ok(Invitation { user: id, code })
         })
@@ -387,6 +485,35 @@ impl UserDirectory {
         })
     }
 
+    /// How many people there are in each state.
+    pub fn counts(&self) -> Result<PeopleCount> {
+        let mut out = PeopleCount::default();
+        for user in self.list()? {
+            out.total += 1;
+            match user.state {
+                UserState::Active => out.active += 1,
+                UserState::Invited { .. } => out.invited += 1,
+                UserState::Disabled { .. } => out.disabled += 1,
+            }
+        }
+        Ok(out)
+    }
+
+    /// How to reach `user` while their vault is shut: nothing set if there
+    /// is nothing, or no such person.
+    pub fn contact_of(&self, user: &UserId) -> Result<Contact> {
+        Ok(self.by_id(user)?.map(|u| u.contact).unwrap_or_default())
+    }
+
+    /// Replace `user`'s contact, after checking it. An empty one clears it.
+    pub fn set_contact(&self, user: &UserId, contact: Contact) -> Result<()> {
+        contact.validate()?;
+        self.edit(|file| {
+            file.find_mut(user)?.contact = contact;
+            Ok(())
+        })
+    }
+
     /// Add an already-made vault as an active person -- the server's first
     /// person, adopting an existing installation's vault in place.
     pub fn adopt(
@@ -412,6 +539,7 @@ impl UserDirectory {
                 is_admin,
                 created_at: Timestamp::now(),
                 last_login: None,
+                contact: Contact::default(),
             };
             file.users.push(rec.clone());
             Ok(rec)
@@ -435,6 +563,65 @@ mod tests {
     #[test]
     fn two_codes_differ() {
         assert_ne!(new_code(), new_code());
+    }
+
+    #[test]
+    fn a_valid_handle_is_one_that_needs_no_changing() {
+        assert!(valid_handle("asha.k_1-x"));
+        assert!(!valid_handle("Asha"));
+        assert!(!valid_handle(" asha"));
+        assert!(!valid_handle(""));
+        assert!(!valid_handle("a/b"));
+    }
+
+    #[test]
+    fn a_topic_is_made_valid_and_unlike_the_last() {
+        let topic = Contact::new_topic();
+        assert!(topic.starts_with("jatayu-"));
+        assert_eq!(topic.len(), 7 + 26);
+        let contact = Contact { ntfy_topic: Some(topic.clone()), ..Contact::default() };
+        contact.validate().unwrap();
+        assert_ne!(topic, Contact::new_topic());
+    }
+
+    #[test]
+    fn a_contact_that_could_inject_is_refused() {
+        let topic = |t: &str| Contact { ntfy_topic: Some(t.into()), ..Contact::default() };
+        let mail = |m: &str| Contact { email: Some(m.into()), ..Contact::default() };
+        assert!(topic("short").validate().is_err());
+        assert!(topic("jatayu-aaaaaaaaaaaaaaaa/../x").validate().is_err());
+        assert!(topic(&"a".repeat(65)).validate().is_err());
+        assert!(topic(&"a".repeat(64)).validate().is_ok());
+        assert!(mail("a@b.example").validate().is_ok());
+        assert!(mail("a@b@c").validate().is_err());
+        assert!(mail("nobody").validate().is_err());
+        assert!(mail("a b@c.example").validate().is_err());
+        assert!(mail("a@c.example\r\nBcc: x@y").validate().is_err());
+        assert!(mail("a@c.example,d@e.example").validate().is_err());
+        assert!(mail("\"a\"@c.example").validate().is_err());
+        assert!(mail(&format!("a@{}", "b".repeat(260))).validate().is_err());
+        assert!(Contact { remind_hours: Some(100_000), ..Contact::default() }.validate().is_err());
+        assert!(Contact::default().is_empty());
+    }
+
+    #[test]
+    fn an_empty_contact_is_left_out_of_the_file() {
+        let rec = UserRecord {
+            id: UserId::new(),
+            handle: "a".into(),
+            display_name: "A".into(),
+            state: UserState::Active,
+            vault_id: None,
+            is_admin: false,
+            created_at: Timestamp::now(),
+            last_login: None,
+            contact: Contact::default(),
+        };
+        let json = serde_json::to_string(&rec).unwrap();
+        assert!(!json.contains("contact"), "{json}");
+        // A file written before contacts existed reads as nobody having one.
+        let back: UserRecord = serde_json::from_str(&json).unwrap();
+        assert!(back.contact.is_empty());
     }
 
     #[test]

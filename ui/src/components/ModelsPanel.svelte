@@ -70,6 +70,7 @@
   import Loading from './Loading.svelte'
   import Meter from './Meter.svelte'
   import SubTabs from './SubTabs.svelte'
+  import UsageCard from './UsageCard.svelte'
 
   // Edited on a copy. The pane has a Save, so a half-typed base URL must not
   // be what the next message is sent to.
@@ -817,6 +818,11 @@
       keys. Downloading, deleting and timing models on the server's computer is set by the server's
       administrator. A model you choose here overrides the server's for that slot.
     </p>
+  {/if}
+
+  <!-- Their month so far against what the administrator allows: counts only. -->
+  {#if app.onSharedServer}
+    <UsageCard />
   {/if}
 
   <div class="panes">

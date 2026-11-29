@@ -68,6 +68,12 @@ impl Registry {
         self.issue_as(name, vec![Scope::Admin], false, false, None, true)
     }
 
+    /// The administrators' tokens, for the admin page's list of them.
+    pub fn admin_tokens(&self) -> Vec<DeviceInfo> {
+        let now = jiff::Timestamp::now();
+        lock(&self.devices).iter().filter(|d| d.admin).map(|d| d.info(now)).collect()
+    }
+
     /// `user`'s devices. Never another person's, never an administrator's.
     pub fn devices_for(&self, user: &UserId) -> Vec<DeviceInfo> {
         let now = jiff::Timestamp::now();

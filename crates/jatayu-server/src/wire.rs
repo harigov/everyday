@@ -271,6 +271,45 @@ pub struct Enrolled {
     pub recovery_code: String,
 }
 
+/// How the server reaches a person while their vault is locked, as they are
+/// shown it: the topic to subscribe to in the ntfy app, the server it is on,
+/// their email address, and what the administrator has switched on, so a
+/// screen hides what cannot work. Left out of nothing: every field is read
+/// with a default, so an older client reads a newer server's answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactView {
+    #[serde(default)]
+    pub ntfy_topic: Option<String>,
+    /// The administrator's ntfy address, for "add this topic in the app".
+    #[serde(default)]
+    pub ntfy_server: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub remind_hours: Option<u32>,
+    #[serde(default)]
+    pub ntfy_available: bool,
+    #[serde(default)]
+    pub email_available: bool,
+    #[serde(default)]
+    pub server_name: String,
+}
+
+/// What a person asks to change about how the server reaches them. A field
+/// left out is left alone: `ntfy` true makes a topic if there is none and
+/// false removes it, an empty `email` clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetContact {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ntfy: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_hours: Option<u32>,
+}
+
 /// One thing the server has to say, in the shape a client reads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -490,5 +529,29 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_contact_is_camel_case_and_reads_from_an_older_answer() {
+        let view = ContactView {
+            ntfy_topic: Some("t".into()),
+            ntfy_server: Some("https://ntfy.example".into()),
+            email: None,
+            remind_hours: Some(4),
+            ntfy_available: true,
+            email_available: false,
+            server_name: "Home".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            json!({"ntfyTopic":"t","ntfyServer":"https://ntfy.example","email":null,
+                   "remindHours":4,"ntfyAvailable":true,"emailAvailable":false,
+                   "serverName":"Home"})
+        );
+        let older: ContactView = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(older, ContactView::default());
+        let set: SetContact = serde_json::from_value(json!({"ntfy":true})).unwrap();
+        assert_eq!(set, SetContact { ntfy: Some(true), ..SetContact::default() });
+        assert_eq!(serde_json::to_value(SetContact::default()).unwrap(), json!({}));
     }
 }

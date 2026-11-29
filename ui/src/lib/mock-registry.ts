@@ -16,11 +16,13 @@
 // that is the shell's own -- this computer's, answered locked or not -- is in
 // its `*_SHELL_COMMANDS`.
 
+import { MOCK_ADMIN_SHELL_COMMANDS, mockAdmin } from './mock-admin'
 import { MOCK_BACKUP_COMMANDS, MOCK_BACKUP_SHELL_COMMANDS, mockBackup } from './mock-backup'
 import { MOCK_ASSISTANT_DAY_COMMANDS, mockAssistantDay } from './mock-assistant-day'
 import { MOCK_CONNECTION_COMMANDS, mockConnections } from './mock-connections'
 import { MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth } from './mock-health'
 import { MOCK_MONEY_COMMANDS, mockMoney } from './mock-money'
+import { MOCK_SERVER_COMMANDS, MOCK_SERVER_SHELL_COMMANDS, mockServer } from './mock-server'
 import {
   MOCK_SCREENTIME_COMMANDS,
   MOCK_SCREENTIME_SHELL_COMMANDS,
@@ -59,6 +61,8 @@ export const MOCK_DOMAINS: readonly MockDomain[] = [
   domain(MOCK_MONEY_COMMANDS, NONE, mockMoney),
   domain(MOCK_SCREENTIME_COMMANDS, MOCK_SCREENTIME_SHELL_COMMANDS, mockScreenTime),
   domain(MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth),
+  domain(NONE, MOCK_ADMIN_SHELL_COMMANDS, mockAdmin),
+  domain(MOCK_SERVER_COMMANDS, MOCK_SERVER_SHELL_COMMANDS, mockServer),
 ]
 
 /** The domain that answers `cmd`, if one does. */

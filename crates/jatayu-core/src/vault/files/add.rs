@@ -199,7 +199,7 @@ impl Vault {
     /// folder for one that will be sealed, the folder's own for one that will
     /// not -- which is then the folder that is usable, or an error saying why
     /// not.
-    fn upload_area(&self, sealed: bool) -> Result<UploadArea> {
+    pub(super) fn upload_area(&self, sealed: bool) -> Result<UploadArea> {
         if sealed {
             Ok(UploadArea::Private(self.upload_staging()))
         } else {

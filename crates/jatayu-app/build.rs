@@ -60,6 +60,16 @@ const APP_COMMANDS: &[&str] = &[
     "reconnect_remote",
     "disconnect_remote",
     "forget_remote",
+    // When the server restarts: how it reaches this person.
+    "get_wake_contact",
+    "set_wake_contact",
+    "rotate_wake_topic",
+    "test_wake_contact",
+    // Administering a server holding several people's vaults.
+    "admin_status",
+    "set_admin_token",
+    "clear_admin_token",
+    "admin_call",
     // Serving this vault to other machines.
     "share_status",
     "share_start",
@@ -133,6 +143,13 @@ const APP_COMMANDS: &[&str] = &[
     "reveal_file",
     "export_files",
     "upload_chunk",
+    // A plain copy of the connected server's files on this computer.
+    "mirror_status",
+    "mirror_save_settings",
+    "mirror_pick_root",
+    "mirror_sync_now",
+    "mirror_confirm_held_back",
+    "mirror_reveal",
     // Where the player plays a file from, on Linux.
     "media_address",
     // This process's own furniture.

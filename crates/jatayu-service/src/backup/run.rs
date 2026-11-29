@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use tokio::task::JoinSet;
 
-use super::manifest::{Area, FILES_PREFIX, FORMAT, FileEntry, Manifest};
+use super::manifest::{Area, FILES_PREFIX, FORMAT, FileEntry, Manifest, ServerInfo};
 use super::repo::{self, Lock, ManifestCache, chunk_object, snapshot_object};
 use super::target::Target;
 use super::{BackupError, BackupPhase, Progress};
@@ -65,6 +65,45 @@ pub struct Plan {
     pub host: String,
 }
 
+/// What a backup is made from, as the engine needs it: the keys to seal under,
+/// the header to keep beside the copies, the way to stage the files. Built by
+/// the two callers -- [`run`] for a vault that is open, and
+/// `keyless::run_at_rest` for one that is not -- so everything from taking the
+/// destination's lock to pruning is one piece of code for both.
+pub(super) struct SourceKind {
+    pub keys: Arc<BackupKeys>,
+    /// What the header is called at the destination: [`repo::HEADER`] for a
+    /// personal repository, [`repo::SERVER_HEADER`] for a server's.
+    pub header_object: &'static str,
+    /// The header to write before anything else, when it is known before the
+    /// files are staged. `None` when staging is what reads it: the header is
+    /// then written as soon as staging is done, which is still before a single
+    /// chunk is sent.
+    pub header: Option<Vec<u8>>,
+    pub vault_name: String,
+    /// The folder the staging folder goes in.
+    pub root: PathBuf,
+    /// Copy the databases and list every file, into the staging folder given.
+    pub stage: StageFn,
+}
+
+/// What copies a vault's databases and lists its files into a staging
+/// folder: the vault's own keyed staging, or a locked vault's bytes at rest.
+pub type StageFn = Box<dyn FnOnce(&Path) -> Result<Staged, BackupError> + Send>;
+
+/// What staging came back with.
+pub(super) struct Staged {
+    pub files: Vec<(Area, StagedFile)>,
+    pub files_folder: FilesFolder,
+    /// The header, when [`SourceKind::header`] was `None`.
+    pub header: Option<Vec<u8>>,
+    /// The name to put in the manifest, when staging learned a truer one than
+    /// [`SourceKind::vault_name`].
+    pub vault_name: Option<String>,
+    /// Whose copy this is, for a server's manifest.
+    pub server: Option<ServerInfo>,
+}
+
 /// Make one backup of `vault` as `plan` says. `progress` is read by whoever
 /// is watching, and stops the run when cancelled.
 pub async fn run(
@@ -72,30 +111,66 @@ pub async fn run(
     plan: Plan,
     progress: Arc<Progress>,
 ) -> Result<BackupReport, BackupError> {
-    let started = Instant::now();
     let keys = {
         let vault = vault.clone();
         Arc::new(blocking(move || Ok(vault.backup_keys()?)).await?)
     };
     let header = vault.backup_header()?;
+    let (config, with_files) = (plan.config_dir.clone(), plan.files);
+    let source = SourceKind {
+        keys,
+        header_object: repo::HEADER,
+        header: Some(header),
+        vault_name: vault.name(),
+        root: vault.path().to_path_buf(),
+        stage: {
+            let vault = vault.clone();
+            Box::new(move |staging: &Path| {
+                let mut files: Vec<(Area, StagedFile)> = vault
+                    .stage_for_backup(staging)?
+                    .into_iter()
+                    .map(|f| (Area::Vault, f))
+                    .collect();
+                if let Some(config) = config.filter(|c| c.is_dir()) {
+                    files.extend(
+                        config_files(&config, vault.path())?.into_iter().map(|f| (Area::Config, f)),
+                    );
+                }
+                let files_folder = if with_files {
+                    stage_files_folder(&vault, &mut files)
+                } else {
+                    FilesFolder::Left
+                };
+                Ok(Staged { files, files_folder, header: None, vault_name: None, server: None })
+            })
+        },
+    };
+    run_source(source, plan, progress).await
+}
+
+/// The engine: make one backup of `source` as `plan` says.
+pub(super) async fn run_source(
+    source: SourceKind,
+    plan: Plan,
+    progress: Arc<Progress>,
+) -> Result<BackupReport, BackupError> {
+    let started = Instant::now();
     let target = Arc::new(Target::open(&plan.destination, plan.s3_keys.clone())?);
 
     progress.set_phase(BackupPhase::Listing);
     if !plan.expect_existing {
         target.create_root().await?;
     }
-    repo::prepare(&target, &keys, plan.expect_existing).await?;
+    repo::prepare(&target, &source.keys, plan.expect_existing).await?;
 
     // The staging folder before the lock: nothing between taking the lock
     // and letting it go may return early, or a lock nobody holds is left to
     // refuse every backup to this destination for an hour.
-    let staging = repo::staging_dir(vault.path())
-        .map_err(|e| BackupError::Vault(jatayu_core::Error::io(vault.path(), e)))?;
+    let staging = repo::staging_dir(&source.root)
+        .map_err(|e| BackupError::Vault(jatayu_core::Error::io(&source.root, e)))?;
     let result = match Lock::acquire(&target, &plan.host).await {
         Ok(mut lock) => {
-            let result =
-                run_locked(&vault, &plan, &keys, &target, header, &staging, &progress, &mut lock)
-                    .await;
+            let result = run_locked(source, &plan, &target, &staging, &progress, &mut lock).await;
             lock.release(&target).await;
             result
         }
@@ -108,20 +183,21 @@ pub async fn run(
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_locked(
-    vault: &Arc<Vault>,
+    source: SourceKind,
     plan: &Plan,
-    keys: &Arc<BackupKeys>,
     target: &Arc<Target>,
-    header: Vec<u8>,
     staging: &Path,
     progress: &Arc<Progress>,
     lock: &mut Lock,
 ) -> Result<BackupReport, BackupError> {
+    let SourceKind { keys, header_object, header, vault_name, root: _, stage } = source;
     // The header first: everything after it is sealed under the key it
     // opens, and a copy with no header beside it opens for nobody.
-    target.put(repo::HEADER, Bytes::from(header)).await?;
+    if let Some(header) = header {
+        target.put(header_object, Bytes::from(header)).await?;
+    }
+    let keys = &keys;
 
     let cache = ManifestCache::new(plan.cache_dir.clone());
     let existing = repo::snapshots(target).await?;
@@ -204,23 +280,17 @@ async fn run_locked(
         .unwrap_or_default();
 
     progress.set_phase(BackupPhase::Preparing);
-    let (files, files_folder) = {
-        let (vault, staging, config, with_files) =
-            (vault.clone(), staging.to_path_buf(), plan.config_dir.clone(), plan.files);
-        let staged = tokio::task::spawn_blocking(move || -> Result<_, BackupError> {
-            let mut files: Vec<(Area, StagedFile)> =
-                vault.stage_for_backup(&staging)?.into_iter().map(|f| (Area::Vault, f)).collect();
-            if let Some(config) = config.filter(|c| c.is_dir()) {
-                files.extend(
-                    config_files(&config, vault.path())?.into_iter().map(|f| (Area::Config, f)),
-                );
-            }
-            let files_folder =
-                if with_files { stage_files_folder(&vault, &mut files) } else { FilesFolder::Left };
-            Ok((files, files_folder))
-        });
+    let staged = {
+        let staging = staging.to_path_buf();
+        let staged = tokio::task::spawn_blocking(move || stage(&staging));
         until_cancelled(staged, progress).await??
     };
+    let Staged { files, files_folder, header: late_header, vault_name: staged_name, server } =
+        staged;
+    if let Some(header) = late_header {
+        target.put(header_object, Bytes::from(header)).await?;
+    }
+    let vault_name = staged_name.unwrap_or(vault_name);
     progress.totals(files.len() as u64, files.iter().map(|(_, f)| f.size).sum());
     check(progress)?;
 
@@ -309,13 +379,14 @@ async fn run_locked(
         created: now,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         host: plan.host.clone(),
-        vault_name: vault.name(),
+        vault_name,
         // Where the files folder was: as it says now, or -- when it cannot
         // be asked -- as the copy whose files this one carries said.
         files_folder: match &files_folder {
             FilesFolder::Unavailable(None) => previous_files_folder,
             other => other.path().map(str::to_string),
         },
+        server,
         files: entries,
     };
     let manifest = repo::store_manifest(target, keys, &snapshot, manifest, &cache).await?;
@@ -560,7 +631,7 @@ async fn delete_all(
 }
 
 /// What became of the files folder when a copy was staged.
-enum FilesFolder {
+pub(super) enum FilesFolder {
     /// Not asked for, or never set up, or a vault that keeps no files.
     Left,
     /// Listed, and its files added to the copy's; the folder's own path.

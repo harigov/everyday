@@ -7324,6 +7324,12 @@ export interface FileEntry {
   stack?: FileId
   /** Namespaced keys: `user.*`, `<app>.*`, `index.*`. */
   properties?: Record<string, PropValue>
+  /**
+   * A sealed file's place in the tree the person sees -- what the copy on a
+   * computer is laid out by: `''` is the top. Only on a server holding several
+   * people's vaults, where every file is sealed; absent everywhere else.
+   */
+  folder?: string
 }
 
 export interface Album {
@@ -8917,3 +8923,28 @@ export interface TraySummary {
 export interface RecoveryIssued {
   code: string
 }
+
+/** One file as the desktop mirror compares it with its own folder. */
+export interface MirrorRow {
+  id: string
+  /** The mirror path, `/`-separated and relative. */
+  path: string
+  size: number
+  /** BLAKE3 of the contents, lowercase hex; empty when never read. */
+  hash: string
+  sealed: boolean
+  /** A plain file the server's folder has lost: never acted on from either side. */
+  missing: boolean
+}
+
+/** One page of the mirror index (`list_file_index`), ordered by id. */
+export interface MirrorPage {
+  rows: MirrorRow[]
+  /** The id to pass as `after` for the next page; `null` on the last. */
+  next?: string | null
+  /** Whether sealed files are in the index: true only on a shared server. */
+  includeSealed: boolean
+}
+
+/** A person's month in the server's models (`usage_this_month`); see `usage.ts`. */
+export type UsageSummary = import('./usage').UsageSummary

@@ -1228,6 +1228,7 @@ mod tests {
             place: None,
             stack: None,
             properties: std::collections::BTreeMap::new(),
+            folder: None,
         }
     }
 

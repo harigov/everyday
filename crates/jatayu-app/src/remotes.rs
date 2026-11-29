@@ -130,7 +130,17 @@ pub fn forget(id: &str) -> CommandResult<()> {
     // is found by the row that is going.
     for connection in &gone {
         forget_unlock_key(connection);
+        // The administrator's token is the server's, not this pairing's: it goes
+        // only with the last row that names the server, so forgetting one
+        // person on a shared laptop does not cost another their access.
+        if !server_still_paired(&connections, connection) {
+            forget_admin_token(connection);
+        }
     }
+    // What the person chose about a copy of this connection's files is about
+    // the connection; the files themselves are theirs and stay.
+    #[cfg(desktop)]
+    crate::mirror::settings::forget(id);
     Ok(())
 }
 
@@ -376,6 +386,116 @@ pub fn has_unlock_key(connection: &Connection) -> bool {
     unlock_key(connection).is_some()
 }
 
+// ---- the administrator's token --------------------------------------------------
+//
+// On a server holding several people's vaults the administrator may use the
+// Server page of Settings from a person's own connection, by pasting a token
+// `jatayu admin token` printed on the server. The token is a bearer credential
+// to every administrator's route, so it is kept as the device token is: in the
+// keychain, never in a settings file, never in the webview after it has been
+// pasted. It is filed under the *server* -- its certificate, or its address where
+// nothing was pinned -- and not under a connection id or a person, because it
+// belongs to the server's administration: two people on one laptop share it, and
+// forgetting one of them keeps it ([`forget`]).
+//
+// An account of its own, `admin-token:...`, that cannot be a bare device id's,
+// `vault-key:...` or `device-unlock:...`. On a phone it goes in the private tokens
+// file under `admin:<server>`.
+
+/// The server `connection` is to: the certificate it pinned, or where nothing
+/// was pinned, its address.
+fn server_of(connection: &Connection) -> &str {
+    if connection.fingerprint.is_empty() { &connection.host } else { &connection.fingerprint }
+}
+
+/// Whether some row in `remaining` is still paired with `gone`'s server.
+fn server_still_paired(remaining: &[Connection], gone: &Connection) -> bool {
+    remaining.iter().any(|c| server_of(c) == server_of(gone))
+}
+
+/// The keychain account `connection`'s server's administrator token is filed
+/// under.
+fn admin_account(connection: &Connection) -> String {
+    format!("admin-token:{}", server_of(connection))
+}
+
+/// Where the same token sits in a phone's tokens file.
+#[cfg(target_os = "android")]
+fn admin_slot(connection: &Connection) -> String {
+    format!("admin:{}", server_of(connection))
+}
+
+/// Keep the administrator's token for `connection`'s server.
+#[cfg(not(target_os = "android"))]
+pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()> {
+    refuse_under_test()?;
+    let entry =
+        keyring::Entry::new(SERVICE, &admin_account(connection)).map_err(keychain_unavailable)?;
+    entry.set_password(token).map_err(keychain_unavailable)
+}
+
+/// The administrator's token for `connection`'s server, when this computer
+/// keeps one. `None` on any failure: a keychain that does not answer is a device
+/// with no token.
+#[cfg(not(target_os = "android"))]
+pub fn admin_token(connection: &Connection) -> Option<String> {
+    if jatayu_vault::under_test() {
+        return None;
+    }
+    keyring::Entry::new(SERVICE, &admin_account(connection))
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|token| !token.is_empty())
+}
+
+/// Forget the administrator's token for `connection`'s server.
+#[cfg(not(target_os = "android"))]
+pub fn forget_admin_token(connection: &Connection) {
+    if jatayu_vault::under_test() {
+        return;
+    }
+    if let Ok(entry) = keyring::Entry::new(SERVICE, &admin_account(connection)) {
+        let _ = entry.delete_credential();
+    }
+}
+
+/// Keep the administrator's token for `connection`'s server.
+#[cfg(target_os = "android")]
+pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()> {
+    refuse_under_test()?;
+    let mut all = tokens();
+    all.insert(admin_slot(connection), token.to_string());
+    write_tokens(&all)
+}
+
+/// The administrator's token for `connection`'s server, when this phone keeps one.
+#[cfg(target_os = "android")]
+pub fn admin_token(connection: &Connection) -> Option<String> {
+    if jatayu_vault::under_test() {
+        return None;
+    }
+    tokens().remove(&admin_slot(connection)).filter(|token| !token.is_empty())
+}
+
+/// Forget the administrator's token for `connection`'s server.
+#[cfg(target_os = "android")]
+pub fn forget_admin_token(connection: &Connection) {
+    if jatayu_vault::under_test() {
+        return;
+    }
+    let mut all = tokens();
+    if all.remove(&admin_slot(connection)).is_some() {
+        let _ = write_tokens(&all);
+    }
+}
+
+/// Whether this device keeps an administrator's token for `connection`'s
+/// server.
+pub fn has_admin_token(connection: &Connection) -> bool {
+    admin_token(connection).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +573,48 @@ mod tests {
             &paired("a", "Journal", "10.0.0.2:7397", ""),
             &paired("b", "Journal", "10.0.0.3:7397", "")
         ));
+    }
+
+    #[test]
+    fn the_admin_token_is_filed_under_the_server_and_not_a_person_or_a_device() {
+        let mut asha = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
+        asha.user = "asha".into();
+        let mut ravi = paired("dev2", "Home", "100.64.0.9:7397", "ab12");
+        ravi.user = "ravi".into();
+        // Two people on one laptop, reaching one server: one token.
+        assert_eq!(admin_account(&asha), "admin-token:ab12");
+        assert_eq!(admin_account(&asha), admin_account(&ravi));
+        // Nothing pinned: the address stands in for the certificate.
+        let unpinned = paired("dev3", "Home", "10.0.0.2:7397", "");
+        assert_eq!(admin_account(&unpinned), "admin-token:10.0.0.2:7397");
+        // Never the account a device token, a vault key or a device's half of one
+        // is filed under.
+        for other in [admin_account(&asha), admin_account(&unpinned)] {
+            assert_ne!(other, asha.id);
+            assert!(!other.starts_with("vault-key:"));
+            assert!(!other.starts_with("device-unlock:"));
+        }
+    }
+
+    #[test]
+    fn forgetting_one_person_keeps_the_servers_token_until_the_last_row_goes() {
+        let mut asha = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
+        asha.user = "asha".into();
+        let mut ravi = paired("dev2", "Home", "10.0.0.2:7397", "ab12");
+        ravi.user = "ravi".into();
+        let elsewhere = paired("dev3", "Work", "10.0.0.9:7397", "cd34");
+        // Ravi's row is still there when Asha's goes.
+        assert!(server_still_paired(&[ravi.clone(), elsewhere.clone()], &asha));
+        // Only another server's row is left.
+        assert!(!server_still_paired(&[elsewhere], &ravi));
+        assert!(!server_still_paired(&[], &ravi));
+    }
+
+    #[test]
+    fn no_administrator_token_is_held_under_test() {
+        let c = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
+        assert!(admin_token(&c).is_none());
+        assert!(!has_admin_token(&c));
+        assert_eq!(put_admin_token(&c, "x").unwrap_err().code, "no_keychain");
     }
 }

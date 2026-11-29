@@ -101,8 +101,25 @@ pub fn local_model_id(model: LocalModel) -> &'static str {
 
 /// Where models are kept: the platform's data directory, beside vaults but
 /// not in one. See this module's doc.
+///
+/// An engine worker (`crate::infer`) keeps them where the server it works for
+/// says, which is what [`set_models_dir_override`] is for; nothing else sets
+/// it, so everywhere else this is the data directory's `models`.
 pub fn models_dir() -> PathBuf {
-    jatayu_vault::machine_data_dir().join("models")
+    match MODELS_DIR_OVERRIDE.get() {
+        Some(dir) => dir.clone(),
+        None => jatayu_vault::machine_data_dir().join("models"),
+    }
+}
+
+static MODELS_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Take the models from `dir`, not the data directory. Only the engine
+/// worker calls it, once, from what the server told it. A second call is
+/// ignored.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn set_models_dir_override(dir: PathBuf) {
+    let _ = MODELS_DIR_OVERRIDE.set(dir);
 }
 
 /// One file this application ends up with, once a [`Source`] is downloaded

@@ -1488,3 +1488,438 @@ fn two_slots_do_not_share_a_running_backup() {
     drop(claim);
     assert!(!mine.running() && yours.running());
 }
+
+/// A person's backups on a server: made from a vault directory nobody has
+/// open, sealed under the server's key for them, and put back under whichever
+/// header the person can still open.
+mod keyless_tests {
+    use super::*;
+    use crate::backup::keyless::{self, AtRestInput, PersonInfo};
+    use crate::backup::restore::{RestoreUserOptions, restore_user};
+    use crate::backup::server::{VerifyDepth, verify_person};
+    use jatayu_core::host::UserLayout;
+    use jatayu_core::id::UserId;
+    use jatayu_core::server_backup::{ServerBackupKey, UserBackupKey};
+
+    fn layout(root: &Path) -> UserLayout {
+        std::fs::create_dir_all(root).unwrap();
+        UserLayout {
+            root: root.to_path_buf(),
+            vault: root.join("vault"),
+            files: root.join("files"),
+            scratch: root.join("scratch"),
+            backup_cache: root.join("backup-cache"),
+        }
+    }
+
+    fn key(server: u8, user: &UserId) -> Arc<UserBackupKey> {
+        Arc::new(ServerBackupKey::from_bytes([server; 32]).for_user(user))
+    }
+
+    fn input(key: &Arc<UserBackupKey>, layout: &UserLayout) -> AtRestInput {
+        AtRestInput {
+            key: key.clone(),
+            registry: jatayu_vault::registry(),
+            vault_dir: layout.vault.clone(),
+            person: PersonInfo {
+                user_id: key.user().to_string(),
+                handle: "asha".into(),
+                display_name: "Asha".into(),
+                is_admin: false,
+            },
+        }
+    }
+
+    /// A vault made in `layout.vault` with one note, then closed: nothing
+    /// holds it, and nothing here ever unlocks it again but the restore's
+    /// check at the end.
+    fn closed_vault(layout: &UserLayout, password: &str, title: &str) -> jatayu_core::note::Note {
+        let v = vault(&layout.vault, password);
+        let n = note(&v, title);
+        drop(v);
+        n
+    }
+
+    fn chunk_names(dest: &Path) -> std::collections::HashSet<String> {
+        rt().block_on(repo::chunks(&Target::folder(dest))).unwrap()
+    }
+
+    #[test]
+    fn a_closed_vault_is_backed_up_and_restored_under_the_current_password() {
+        let (home, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (user, layout) = (UserId::new(), layout(home.path()));
+        let k = key(1, &user);
+        let kept = closed_vault(&layout, PASSWORD, "Kept");
+
+        rt().block_on(async {
+            let report =
+                keyless::run_at_rest(plan(dest.path(), 3), input(&k, &layout), Progress::new(true))
+                    .await
+                    .unwrap();
+            assert!(report.uploaded_chunks > 0, "{report:?}");
+
+            // What is at the destination is a server repository: version 2,
+            // a sealed header, and no plain one for an older build to find.
+            let marker: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(dest.path().join("jatayu-backup.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(marker["version"], 2);
+            assert_eq!(marker["scheme"], "server");
+            assert!(dest.path().join("vault-header.sealed").is_file());
+            assert!(!dest.path().join("vault-header.json").exists());
+
+            // A restore that knows only personal repositories fails cleanly.
+            let target = Target::folder(dest.path());
+            let old_way = super::super::restore(
+                &target,
+                RestoreOptions {
+                    snapshot: None,
+                    into: home.path().join("elsewhere"),
+                    config_into: None,
+                    files_into: None,
+                    password: Some(PASSWORD.into()),
+                    allow_unencrypted: false,
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(old_way, BackupError::Refused(_)), "{old_way}");
+
+            // The person's vault is lost; the server puts the copy back.
+            std::fs::remove_dir_all(&layout.vault).unwrap();
+            let done = restore_user(&target, &k, &layout, RestoreUserOptions::default(), None)
+                .await
+                .unwrap();
+            assert!(done.used_backup_header, "nothing on disk to keep");
+            assert!(done.kept_old.is_none());
+            assert_eq!(done.restore.server.as_ref().unwrap().handle, "asha");
+        });
+
+        let back = jatayu_vault::open(&layout.vault).unwrap();
+        back.unlock(Some(PASSWORD)).unwrap();
+        assert_eq!(back.note(kept.id).unwrap().title, "Kept");
+    }
+
+    #[test]
+    fn restoring_keeps_the_password_the_person_has_now() {
+        let (home, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (user, layout) = (UserId::new(), layout(home.path()));
+        let k = key(1, &user);
+        let v = vault(&layout.vault, PASSWORD);
+        let kept = note(&v, "Before");
+
+        rt().block_on(async {
+            keyless::run_at_rest(plan(dest.path(), 3), input(&k, &layout), Progress::new(true))
+                .await
+                .unwrap();
+            // The password changes after the copy was made; the data key does not.
+            v.change_password(Some(PASSWORD), Some("a newer password")).unwrap();
+            drop(v);
+
+            let target = Target::folder(dest.path());
+            let done = restore_user(&target, &k, &layout, RestoreUserOptions::default(), None)
+                .await
+                .unwrap();
+            assert!(!done.used_backup_header);
+            let kept_old = done.kept_old.expect("what was there is kept, not deleted");
+            assert!(kept_old.join("vault.json").is_file());
+        });
+
+        let back = jatayu_vault::open(&layout.vault).unwrap();
+        assert!(back.unlock(Some(PASSWORD)).is_err(), "the old password is the old header's");
+        back.unlock(Some("a newer password")).unwrap();
+        assert_eq!(back.note(kept.id).unwrap().title, "Before");
+    }
+
+    #[test]
+    fn a_vault_that_is_not_the_one_copied_is_refused_without_the_backed_up_header() {
+        let (home, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (user, layout) = (UserId::new(), layout(home.path()));
+        let k = key(1, &user);
+        let kept = closed_vault(&layout, PASSWORD, "Original");
+
+        rt().block_on(async {
+            keyless::run_at_rest(plan(dest.path(), 3), input(&k, &layout), Progress::new(true))
+                .await
+                .unwrap();
+            // They were enrolled again: a different vault is in its place.
+            std::fs::remove_dir_all(&layout.vault).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            closed_vault(&layout, "another password", "Replacement");
+
+            let target = Target::folder(dest.path());
+            let refused = restore_user(&target, &k, &layout, RestoreUserOptions::default(), None)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("not the one that was backed up"), "{refused}");
+            // Nothing was touched.
+            assert!(!layout.root.join("vault.restoring").exists());
+
+            let opts = RestoreUserOptions { use_backup_header: true, ..Default::default() };
+            let done = restore_user(&target, &k, &layout, opts, None).await.unwrap();
+            assert!(done.used_backup_header);
+        });
+        let back = jatayu_vault::open(&layout.vault).unwrap();
+        back.unlock(Some(PASSWORD)).unwrap();
+        assert_eq!(back.note(kept.id).unwrap().title, "Original");
+    }
+
+    #[test]
+    fn an_unfinished_restore_beside_the_vault_is_not_written_over() {
+        let (home, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (user, layout) = (UserId::new(), layout(home.path()));
+        let k = key(1, &user);
+        closed_vault(&layout, PASSWORD, "A");
+        rt().block_on(async {
+            keyless::run_at_rest(plan(dest.path(), 3), input(&k, &layout), Progress::new(true))
+                .await
+                .unwrap();
+            let restoring = layout.root.join("vault.restoring");
+            std::fs::create_dir_all(&restoring).unwrap();
+            std::fs::write(restoring.join("left"), "x").unwrap();
+            let target = Target::folder(dest.path());
+            let refused = restore_user(&target, &k, &layout, RestoreUserOptions::default(), None)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("not empty"), "{refused}");
+            assert!(restoring.join("left").is_file());
+            assert!(layout.vault.join("vault.json").is_file());
+        });
+    }
+
+    #[test]
+    fn a_second_run_of_an_unchanged_vault_sends_next_to_nothing() {
+        let (home, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (user, layout) = (UserId::new(), layout(home.path()));
+        let k = key(1, &user);
+        let v = vault(&layout.vault, PASSWORD);
+        note(&v, "One");
+        v.put_blob(&noise(3_000_000, 4)).unwrap();
+        drop(v);
+        rt().block_on(async {
+            let first = keyless::run_at_rest(
+                plan(dest.path(), 3),
+                input(&k, &layout),
+                Progress::new(false),
+            )
+            .await
+            .unwrap();
+            let mut again = plan(dest.path(), 3);
+            again.expect_existing = true;
+            let second = keyless::run_at_rest(again, input(&k, &layout), Progress::new(false))
+                .await
+                .unwrap();
+            assert!(
+                second.uploaded_bytes * 10 < first.uploaded_bytes,
+                "first sent {}, second {}",
+                first.uploaded_bytes,
+                second.uploaded_bytes
+            );
+        });
+    }
+
+    #[test]
+    fn two_people_with_the_same_bytes_share_no_chunk() {
+        let (home, dest_a, dest_b) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let (a, b) = (UserId::new(), UserId::new());
+        let (la, lb) = (layout(&home.path().join("a")), layout(&home.path().join("b")));
+        closed_vault(&la, PASSWORD, "Same");
+        copy_dir(&la.vault, &lb.vault);
+        let (ka, kb) = (key(1, &a), key(1, &b));
+        rt().block_on(async {
+            keyless::run_at_rest(plan(dest_a.path(), 3), input(&ka, &la), Progress::new(true))
+                .await
+                .unwrap();
+            keyless::run_at_rest(plan(dest_b.path(), 3), input(&kb, &lb), Progress::new(true))
+                .await
+                .unwrap();
+        });
+        let (ca, cb) = (chunk_names(dest_a.path()), chunk_names(dest_b.path()));
+        assert!(!ca.is_empty() && !cb.is_empty());
+        assert!(ca.is_disjoint(&cb), "dedup is within one person");
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_personal_destination_and_a_server_one_refuse_each_others_marker() {
+        let (home, personal, server) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let (user, layout) = (UserId::new(), layout(&home.path().join("p")));
+        let k = key(1, &user);
+        let v = vault(&layout.vault, PASSWORD);
+        let personal_keys = v.backup_keys().unwrap();
+        let server_keys = BackupKeys::from_server_key(&k);
+        rt().block_on(async {
+            super::super::run(v.clone(), plan(personal.path(), 3), Progress::new(true))
+                .await
+                .unwrap();
+            drop(v);
+            keyless::run_at_rest(plan(server.path(), 3), input(&k, &layout), Progress::new(true))
+                .await
+                .unwrap();
+            // A personal marker has no scheme and says version 1.
+            let marker: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(personal.path().join("jatayu-backup.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(marker["version"], 1);
+            assert!(marker.get("scheme").is_none());
+            assert!(personal.path().join("vault-header.json").is_file());
+
+            let (pt, st) = (Target::folder(personal.path()), Target::folder(server.path()));
+            assert!(repo::prepare(&pt, &personal_keys, true).await.is_ok());
+            assert!(repo::prepare(&st, &server_keys, true).await.is_ok());
+            assert!(repo::prepare(&pt, &server_keys, true).await.is_err());
+            assert!(repo::prepare(&st, &personal_keys, true).await.is_err());
+        });
+    }
+
+    #[test]
+    fn verification_finds_a_damaged_or_missing_chunk_without_any_persons_key() {
+        let (home, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (user, layout) = (UserId::new(), layout(home.path()));
+        let k = key(1, &user);
+        let v = vault(&layout.vault, PASSWORD);
+        note(&v, "N");
+        v.put_blob(&noise(200_000, 9)).unwrap();
+        drop(v);
+        let registry = jatayu_vault::registry();
+        rt().block_on(async {
+            keyless::run_at_rest(plan(dest.path(), 3), input(&k, &layout), Progress::new(true))
+                .await
+                .unwrap();
+            let target = Target::folder(dest.path());
+            let deep = VerifyDepth { read: true, all_snapshots: true, drill: true };
+            let (report, drill) =
+                verify_person(&target, &k, &layout, &registry, deep).await.unwrap();
+            assert!(report.sound(), "{report:?}");
+            assert!(report.chunks_read > 0);
+            let drill = drill.unwrap();
+            assert!(drill.sound(), "{drill:?}");
+            assert!(!layout.root.join("vault.drill").exists(), "the scratch copy is deleted");
+
+            // Flip a byte in one chunk, remove another.
+            let mut chunks: Vec<_> = repo::chunks(&target).await.unwrap().into_iter().collect();
+            chunks.sort();
+            let damaged = dest.path().join(repo::chunk_object(&chunks[0]));
+            let mut bytes = std::fs::read(&damaged).unwrap();
+            let last = bytes.len() - 1;
+            bytes[last] ^= 0xff;
+            std::fs::write(&damaged, bytes).unwrap();
+            std::fs::remove_file(dest.path().join(repo::chunk_object(&chunks[1]))).unwrap();
+
+            let shallow = VerifyDepth { read: true, ..Default::default() };
+            let (report, _) =
+                verify_person(&target, &k, &layout, &registry, shallow).await.unwrap();
+            assert!(!report.sound());
+            assert_eq!(report.missing, [chunks[1].clone()]);
+            assert_eq!(report.damaged, [chunks[0].clone()]);
+
+            // Another person's key opens nothing here.
+            let other = key(1, &UserId::new());
+            assert!(verify_person(&target, &other, &layout, &registry, shallow).await.is_err());
+        });
+    }
+
+    #[test]
+    fn a_status_the_coordinator_pushed_is_what_a_persons_slot_answers_with() {
+        let slot = crate::backup::BackupSlot::default();
+        assert!(slot.server_status().is_none());
+        assert!(!slot.keyless());
+        let status = jatayu_core::backup::BackupStatus {
+            last_error: Some("down".into()),
+            ..Default::default()
+        };
+        slot.set_server_status(status.clone());
+        assert_eq!(slot.server_status(), Some(status));
+        // A request is remembered until it is taken, once.
+        slot.request_run();
+        assert!(slot.take_run_request());
+        assert!(!slot.take_run_request());
+    }
+
+    /// The people a coordinator test backs up: a fixed list, and a slot each.
+    struct Fixed {
+        people: Vec<crate::backup::server::BackupPerson>,
+        slots: std::sync::Mutex<std::collections::HashMap<UserId, Arc<crate::backup::BackupSlot>>>,
+        status: std::path::PathBuf,
+    }
+
+    impl crate::backup::server::BackupPeople for Fixed {
+        fn people(&self) -> Vec<crate::backup::server::BackupPerson> {
+            self.people.clone()
+        }
+        fn slot(&self, id: &UserId) -> Arc<crate::backup::BackupSlot> {
+            self.slots.lock().unwrap().entry(*id).or_default().clone()
+        }
+        fn status_file(&self) -> std::path::PathBuf {
+            self.status.clone()
+        }
+    }
+
+    #[test]
+    fn the_coordinator_says_why_it_is_not_backing_anybody_up() {
+        let (home, system_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (user, layout) = (UserId::new(), layout(home.path()));
+        closed_vault(&layout, PASSWORD, "A");
+        // A system vault with no backup key set up.
+        let system = vault(system_dir.path(), "system passphrase");
+        let people = Arc::new(Fixed {
+            people: vec![crate::backup::server::BackupPerson {
+                id: user,
+                handle: "asha".into(),
+                display_name: "Asha".into(),
+                is_admin: false,
+                active: true,
+                layout: layout.clone(),
+            }],
+            slots: Default::default(),
+            status: home.path().join("backup-status.json"),
+        });
+        rt().block_on(async {
+            let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+            let (handle, task) = crate::backup::server::Coordinator::spawn(
+                people,
+                system,
+                jatayu_vault::registry(),
+                stop_rx,
+            );
+            assert!(handle.run_now(&UserId::new()).is_err(), "nobody by that id");
+            handle.run_now(&user).unwrap();
+            let mut why = None;
+            for _ in 0..100 {
+                why = handle.blocked();
+                if why.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            assert_eq!(why.as_deref(), Some("the server's backup key has not been set up"));
+            assert!(handle.status().is_empty());
+            stop_tx.send(true).unwrap();
+            task.await.unwrap();
+        });
+    }
+}

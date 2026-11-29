@@ -160,6 +160,7 @@ fn blank(storage: FileStorage, name: &str) -> FileEntry {
         place: None,
         stack: None,
         properties: BTreeMap::new(),
+        folder: None,
     }
 }
 

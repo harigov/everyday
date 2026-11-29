@@ -706,12 +706,20 @@ fn pick_judge(vault: &Vault) -> Result<Judge, String> {
     };
     match vault.decision_access() {
         Ok(decision) => Ok(Judge::Decision(decision)),
+        // A month's share used up is a wait, and no reason to ask the other
+        // model instead.
+        Err(jatayu_core::Error::QuotaReached(text)) => {
+            Err(crate::mail::followup::quota_sentence(&text))
+        }
         Err(e) if vault.model_settings().is_ok_and(|m| m.decision.is_some()) => Err(format!(
             "Recommended is ranked by the decision model, and it is not ready: {}",
             why_of(e)
         )),
         Err(_) => match vault.model_access(ModelTier::Small) {
             Ok(small) => Ok(Judge::Small(small)),
+            Err(jatayu_core::Error::QuotaReached(text)) => {
+                Err(crate::mail::followup::quota_sentence(&text))
+            }
             Err(e) if vault.model_settings().is_ok_and(|m| m.small.is_some()) => Err(format!(
                 "Recommended is ranked by the Small model, and it is not ready: {}",
                 why_of(e)
@@ -1817,6 +1825,7 @@ mod tests {
             config: jatayu_core::llm::LLMConfig::small(),
             key: None,
             acknowledgement: String::new(),
+            meter: None,
         }
     }
 
@@ -2097,6 +2106,7 @@ mod tests {
             config: jatayu_core::llm::DecisionConfig::fresh(),
             key: None,
             acknowledgement: String::new(),
+            meter: None,
         });
         assert_eq!(decision.requests_per_story(&asked), 4, "three criteria and the goals");
         assert_eq!(decision.requests_per_story(&self::asked(&["a"], vec![])), 1);

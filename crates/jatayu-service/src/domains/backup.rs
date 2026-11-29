@@ -58,8 +58,8 @@ pub struct BackupView {
 /// What a person on a shared server is told when they try to change where
 /// their backups go.
 const MANAGED: &str = "backups on this server are arranged by its administrator: where they go, \
-    how often, and how many are kept. Yours are sealed with your own password, so the \
-    administrator can restore one but cannot read it.";
+    how often, and how many are kept. What is in them stays sealed under your own password, so \
+    the administrator can restore a copy for you but cannot read one.";
 
 /// Refuse, with a sentence, a change that is the administrator's on a shared
 /// server. Personal installs pass.
@@ -73,9 +73,17 @@ fn not_managed(slot: &backup::BackupSlot) -> CommandResult<()> {
 pub(crate) fn view(slot: &backup::BackupSlot, vault: &Vault) -> jatayu_core::Result<BackupView> {
     let managed = slot.managed();
     let settings = slot.settings(vault)?;
-    let status = match &settings.destination {
-        Some(d) => vault.backup_status()?.for_destination(d),
-        None => BackupStatus::default(),
+    // On a server the backups are made from outside the vault, which may be
+    // locked, so how they came out is not in it: the coordinator pushes it
+    // into the slot, and that is what the pane shows. Nothing pushed yet is
+    // nothing having happened yet.
+    let status = if slot.keyless() {
+        slot.server_status().unwrap_or_default()
+    } else {
+        match &settings.destination {
+            Some(d) => vault.backup_status()?.for_destination(d),
+            None => BackupStatus::default(),
+        }
     };
     let next_due = backup::next_due(&settings, &status);
     Ok(BackupView {

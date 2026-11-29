@@ -466,6 +466,41 @@ mod tests {
         use clap::CommandFactory;
         Cli::command().debug_assert();
     }
+
+    #[test]
+    fn an_amount_takes_a_unit_and_refuses_anything_else() {
+        assert_eq!(parse_amount("5M"), Ok(5_000_000));
+        assert_eq!(parse_amount("2k"), Ok(2_000));
+        assert_eq!(parse_amount("1B"), Ok(1_000_000_000));
+        assert_eq!(parse_amount("1,500,000"), Ok(1_500_000));
+        assert_eq!(parse_amount(" 42 "), Ok(42));
+        assert_eq!(parse_amount("0"), Ok(0));
+        for bad in ["", "M", "five", "1.5M", "-3", "5MM", "1e6"] {
+            assert!(parse_amount(bad).is_err(), "{bad:?}");
+        }
+        assert!(parse_amount("99999999999999999999").is_err());
+        assert!(parse_amount("99999999999B").is_err());
+    }
+
+    #[test]
+    fn a_clear_needs_somebody_and_cannot_be_asked_with_none() {
+        use clap::Parser;
+        let ok = Cli::try_parse_from(["jatayu", "users", "limits", "asha", "--clear"]);
+        assert!(ok.is_ok(), "{ok:?}");
+        assert!(Cli::try_parse_from(["jatayu", "users", "limits", "--clear"]).is_err());
+        assert!(
+            Cli::try_parse_from(["jatayu", "users", "limits", "asha", "--none", "--clear"])
+                .is_err()
+        );
+        let set = Cli::try_parse_from(["jatayu", "users", "limits", "--large", "5M"]).unwrap();
+        match set.command {
+            Command::Users(UsersCmd::Limits { handle: None, caps, none: false, clear: false }) => {
+                assert_eq!(caps.large, Some(5_000_000));
+                assert!(caps.any());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -508,6 +543,106 @@ pub enum UsersCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// What each person has used of the shared models this month: requests,
+    /// tokens, minutes of speech, pictures. Counts only -- never what was
+    /// asked or answered.
+    Usage {
+        /// A month, as `YYYY-MM`. This month by default.
+        #[arg(long)]
+        month: Option<String>,
+    },
+    /// Monthly caps on the shared models: the default for everybody, or one
+    /// person's own.
+    ///
+    /// With no flag it lists what is in force. With flags it sets the caps
+    /// named and leaves the rest unlimited: a person's own caps replace the
+    /// default as a whole, never field by field. `--none` gives no limit at
+    /// all; `--clear HANDLE` takes a person's own caps away so the default
+    /// applies to them again. A number takes `K`, `M` or `B` after it:
+    /// `--large 5M` is five million.
+    Limits {
+        /// Whose caps. Without one, the default for everybody.
+        handle: Option<String>,
+        #[command(flatten)]
+        caps: LimitFlags,
+        /// No limit at all, for this person or (with no handle) by default.
+        #[arg(long, conflicts_with_all = ["clear"])]
+        none: bool,
+        /// Take this person's own caps away, so the default applies again.
+        #[arg(long, requires = "handle")]
+        clear: bool,
+    },
+}
+
+/// The caps a `jatayu users limits` names. Tokens are counted as the
+/// server's meter counts them: what was sent plus what came back, with
+/// cached prompts at a tenth.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct LimitFlags {
+    /// The Large model, in tokens a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub large: Option<u64>,
+    /// The Medium model, in tokens a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub medium: Option<u64>,
+    /// The Small model, in tokens a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub small: Option<u64>,
+    /// Work at the highest reasoning effort, over every language model: what
+    /// the nightly plan runs on. Tokens a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub heavy: Option<u64>,
+    /// Requests to the decision model a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub decisions: Option<u64>,
+    /// Minutes of speech recognised a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub speech_min: Option<u64>,
+    /// Characters spoken aloud a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub voice_chars: Option<u64>,
+    /// Pictures made a month.
+    #[arg(long, value_name = "N", value_parser = parse_amount)]
+    pub images: Option<u64>,
+}
+
+impl LimitFlags {
+    /// Whether any cap was named.
+    pub fn any(&self) -> bool {
+        [
+            self.large,
+            self.medium,
+            self.small,
+            self.heavy,
+            self.decisions,
+            self.speech_min,
+            self.voice_chars,
+            self.images,
+        ]
+        .iter()
+        .any(Option::is_some)
+    }
+}
+
+/// A count as typed: digits, with `K` (thousand), `M` (million) or `B`
+/// (billion) after them, and `_` or `,` allowed between digits.
+pub(crate) fn parse_amount(raw: &str) -> Result<u64, String> {
+    let raw = raw.trim();
+    let (digits, factor) = match raw.chars().last().map(|c| c.to_ascii_uppercase()) {
+        Some('K') => (&raw[..raw.len() - 1], 1_000u64),
+        Some('M') => (&raw[..raw.len() - 1], 1_000_000),
+        Some('B') | Some('G') => (&raw[..raw.len() - 1], 1_000_000_000),
+        _ => (raw, 1),
+    };
+    let cleaned: String = digits.chars().filter(|c| !matches!(c, '_' | ',')).collect();
+    if cleaned.is_empty() || !cleaned.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("{raw:?} is not a count: digits, then K, M or B if you like"));
+    }
+    cleaned
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(factor))
+        .ok_or_else(|| format!("{raw:?} is too large"))
 }
 
 #[derive(Subcommand, Debug)]
@@ -540,5 +675,104 @@ pub enum AdminCmd {
         /// What the token is called in the server's device list.
         #[arg(long, default_value = "command line")]
         name: String,
+    },
+    /// The key that seals everybody's backups, kept in the system vault and
+    /// written down once as a code.
+    ///
+    /// Backups of the people on this server are sealed under a key the
+    /// server holds, so a person who is away -- vault shut -- is still backed
+    /// up. Lose both the system vault and this code and no backup can be
+    /// opened.
+    #[command(subcommand)]
+    BackupKey(BackupKeyCmd),
+    /// The server's backups of everybody: how they are doing, one now,
+    /// whether they are whole. Needs no person's key or password.
+    #[command(subcommand)]
+    Backups(AdminBackupsCmd),
+    /// Put one person's data back from the server's backups.
+    ///
+    /// Their vault is shut on the server while it happens, and the folder
+    /// it replaces is kept beside it as `vault.before-restore-<time>` --
+    /// nothing is deleted. They sign in with the password they have now.
+    /// Asks for the system vault's passphrase, unless `--backup-code` is
+    /// given.
+    RestoreUser {
+        handle: String,
+        /// Which copy, by name (`jatayu admin backups status`). The newest
+        /// that opens by default.
+        #[arg(long)]
+        snapshot: Option<String>,
+        /// Use the vault header the copy holds, with the password that was
+        /// current then, even though the person's vault has since been made
+        /// again. Refused without this when the two are different vaults.
+        #[arg(long)]
+        use_backup_header: bool,
+        /// Where the backups are, instead of the destination the system
+        /// vault names: a folder, `s3://bucket/prefix` or `gs://bucket/prefix`.
+        #[arg(long, value_name = "DEST")]
+        from: Option<String>,
+        /// The server's backup code, instead of reading it from the system
+        /// vault.
+        #[arg(long, value_name = "CODE", env = "JATAYU_BACKUP_CODE", hide_env_values = true)]
+        backup_code: Option<String>,
+        #[command(flatten)]
+        location: LocationArgs,
+    },
+    /// Lay a whole server down again from its backups, into a new root.
+    ///
+    /// The system vault and the server's settings come back from the
+    /// `_server` copy, then each person in the directory from their own.
+    /// Asks for the system vault's passphrase.
+    RestoreServer {
+        /// Where the backups are: a folder, `s3://bucket/prefix` or
+        /// `gs://bucket/prefix`.
+        #[arg(long, value_name = "DEST")]
+        from: String,
+        /// The new state directory. Empty, or not there yet.
+        #[arg(long, value_name = "ROOT")]
+        into: PathBuf,
+        /// The server's backup code, for the people's copies, when the
+        /// system vault cannot give it.
+        #[arg(long, value_name = "CODE", env = "JATAYU_BACKUP_CODE", hide_env_values = true)]
+        backup_code: Option<String>,
+        #[command(flatten)]
+        location: LocationArgs,
+    },
+    /// Send a test restart notice to somebody, over the channels they and the
+    /// administrator have set up. Says only that it is a test; needs the
+    /// server running.
+    WakeTest { handle: String },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BackupKeyCmd {
+    /// Make the key, show its code once, and keep it in the system vault once
+    /// the end of the code has been typed back. Backups wait for this.
+    Init,
+    /// Show the code again. Asks for the system vault's passphrase.
+    Show,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AdminBackupsCmd {
+    /// Where the server's backups go, and when each person's last one ran.
+    Status,
+    /// Make a backup now: of one person, or of everybody. Needs the server
+    /// running.
+    Run { handle: Option<String> },
+    /// Check one person's copies, or everybody's, are whole. Asks for the
+    /// system vault's passphrase.
+    Verify {
+        handle: Option<String>,
+        /// Also download and open every piece of the newest copy.
+        #[arg(long)]
+        read: bool,
+        /// Also lay the newest copy down in a scratch folder, check what
+        /// came back is a whole vault, and delete it again.
+        #[arg(long)]
+        drill: bool,
+        /// Read back every piece of every copy, not only the newest's.
+        #[arg(long)]
+        all_snapshots: bool,
     },
 }

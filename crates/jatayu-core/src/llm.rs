@@ -1117,6 +1117,13 @@ pub struct ModelAccess {
     /// read from, so the mail gate compares against the same snapshot the
     /// request is about to be made under.
     pub acknowledgement: String,
+    /// Counts what this model is used for against a person's share of the
+    /// server's. `Some` only where the shared door on a multi-user server
+    /// handed this out for a model that costs money; a person's own model
+    /// and every personal installation have `None`, and nothing is counted
+    /// or refused.
+    #[doc(hidden)]
+    pub meter: Option<crate::usage::Meter>,
 }
 
 impl std::fmt::Debug for ModelAccess {
@@ -1126,6 +1133,7 @@ impl std::fmt::Debug for ModelAccess {
             .field("config", &self.config)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
             .field("acknowledgement", &self.acknowledgement)
+            .field("metered", &self.meter.is_some())
             .finish()
     }
 }
@@ -1139,6 +1147,9 @@ pub struct DecisionAccess {
     pub key: Option<String>,
     /// As [`ModelAccess::acknowledgement`].
     pub acknowledgement: String,
+    /// As [`ModelAccess::meter`].
+    #[doc(hidden)]
+    pub meter: Option<crate::usage::Meter>,
 }
 
 impl std::fmt::Debug for DecisionAccess {
@@ -1147,6 +1158,7 @@ impl std::fmt::Debug for DecisionAccess {
             .field("config", &self.config)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
             .field("acknowledgement", &self.acknowledgement)
+            .field("metered", &self.meter.is_some())
             .finish()
     }
 }
@@ -1178,6 +1190,13 @@ pub trait SharedModels: Send + Sync {
     /// The server's settings, keyless, for drawing which slots are the
     /// server's.
     fn model_settings(&self) -> crate::error::Result<ModelSettings>;
+    /// What this person has used of the server's models this month, against
+    /// their limits. `None` where nothing is counted -- the default, so an
+    /// implementation that does not meter needs say nothing. Always for the
+    /// asking person only: the door that answers holds their id.
+    fn usage(&self) -> crate::error::Result<Option<crate::usage::UsageSummary>> {
+        Ok(None)
+    }
 }
 
 /// What an acknowledgement of the server's models starts with. Mail's
@@ -1809,12 +1828,15 @@ mod tests {
             config: LLMConfig::medium(),
             key: Some("sk-secret".into()),
             acknowledgement: String::new(),
+            meter: None,
         };
         assert!(!format!("{access:?}").contains("sk-secret"));
+        assert!(format!("{access:?}").contains("metered: false"));
         let access = DecisionAccess {
             config: DecisionConfig::fresh(),
             key: Some("ts-secret".into()),
             acknowledgement: String::new(),
+            meter: None,
         };
         assert!(!format!("{access:?}").contains("ts-secret"));
     }

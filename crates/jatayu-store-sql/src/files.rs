@@ -58,8 +58,8 @@ use std::str::FromStr;
 use jatayu_core::crypto::SecretKey;
 use jatayu_core::error::{Error, Result};
 use jatayu_core::files::{
-    Album, FileEntry, FileFilter, FileKind, FileSort, FileStorage, FilesSettings, FilesUsage,
-    IndexRow, KindUsage, RefKind, RefOwner, StatusFilter, StorageKind,
+    Album, FileEntry, FileFilter, FileKind, FileOrigin, FileSort, FileStorage, FilesSettings,
+    FilesUsage, IndexRow, KindUsage, MirrorRow, RefKind, RefOwner, StatusFilter, StorageKind,
 };
 use jatayu_core::id::{AlbumId, BlobId, FileId};
 use jatayu_core::store::files::{FilesStore, album_aad, file_aad, files_settings_aad};
@@ -170,7 +170,9 @@ impl SqlStore {
 }
 
 /// A plain file's path and contents hash, sealed in `idx`: what
-/// [`FilesStore::file_index`] reads instead of opening every record.
+/// [`FilesStore::file_index`] reads instead of opening every record. A
+/// sealed file that has a folder (a server's) keeps its `folder/name` here
+/// too, for [`FilesStore::mirror_index`]; one that has none keeps no index.
 #[derive(Serialize, Deserialize)]
 struct Index {
     path: String,
@@ -511,11 +513,14 @@ impl FilesStore for SqlStore {
         let mut sealed = Vec::with_capacity(files.len());
         for file in files {
             let data = self.seal(&file_aad(file.id), file)?;
-            let idx = match file.path() {
-                Some(path) => Some(self.seal(
-                    &index_aad(file.id),
-                    &Index { path: path.to_string(), hash: file.hash.clone() },
-                )?),
+            // A plain file's path, or a sealed file's `folder/name` when it
+            // has a folder (a server's): the mirror reads both from here. A
+            // sealed file with none -- every one a personal installation
+            // has -- still writes no index, as before.
+            let idx = match file.path().map(String::from).or_else(|| file.mirror_path()) {
+                Some(path) => {
+                    Some(self.seal(&index_aad(file.id), &Index { path, hash: file.hash.clone() })?)
+                }
                 None => None,
             };
             sealed.push((data, idx));
@@ -691,6 +696,53 @@ impl FilesStore for SqlStore {
                     modified_us: r.opt_i64(3)?.unwrap_or(0),
                     hash: index.hash,
                     missing: r.text(4)? == "missing",
+                })
+            })
+            .collect()
+    }
+
+    fn mirror_index(
+        &self,
+        exclude: &[FileOrigin],
+        after: Option<FileId>,
+        limit: u32,
+    ) -> Result<Vec<MirrorRow>> {
+        // The sealed `idx` again, as `file_index` reads it, and in id order
+        // so that a client can page through by the last id it was given. The
+        // origins to leave out are bound; the limit is a number of ours, so
+        // it is written in.
+        let mut args: Vec<Value> =
+            exclude.iter().map(|o| Value::Text(o.as_str().to_string())).collect();
+        let mut sql = String::from(
+            "SELECT id, idx, size, status, storage FROM files
+             WHERE status IN ('present', 'missing') AND idx IS NOT NULL",
+        );
+        if !exclude.is_empty() {
+            sql.push_str(&format!(" AND origin NOT IN ({})", placeholders(1, exclude.len())));
+        }
+        if let Some(after) = after {
+            args.push(Value::Text(after.to_string()));
+            sql.push_str(&format!(" AND id > ?{}", args.len()));
+        }
+        sql.push_str(&format!(" ORDER BY id LIMIT {limit}"));
+        let rows = self.read().query(&sql, &args)?;
+        rows.iter()
+            .map(|r| {
+                let id: FileId = id_of(&r.text(0)?)?;
+                let index: Index = match r.opt_bytes(1)? {
+                    Some(sealed) => self.unseal(&index_aad(id), &sealed)?,
+                    None => {
+                        let file = self.get_file(id)?;
+                        Index { path: file.mirror_path().unwrap_or_default(), hash: file.hash }
+                    }
+                };
+                Ok(MirrorRow {
+                    id,
+                    path: index.path,
+                    size: r.u64(2)?,
+                    hash: index.hash,
+                    sealed: r.text(4)? == storage_word(StorageKind::Sealed),
+                    missing: r.text(3)? == "missing",
                 })
             })
             .collect()
@@ -1011,6 +1063,7 @@ mod tests {
             place: Some(format!("{WORD} Lake")),
             stack: None,
             properties: Default::default(),
+            folder: None,
         };
         file.media.taken_at = Some(Timestamp::from_second(1_700_000_000).unwrap());
         file.media.camera_model = Some(format!("{WORD} 3000"));

@@ -423,28 +423,28 @@ mod checked {
     }
 
     /// What of `samples` to hear. Blocking: it runs the embedding model, once
-    /// for the whole utterance and, if that is not enough, once a slice.
+    /// for the whole utterance and, if that is not enough, once a slice. An
+    /// engine that failed (a worker that died) fails the turn, which is heard
+    /// again, rather than being taken for a voice that is nobody's.
     fn verdict(
         kit: &crate::speech::local::SpeechKit,
         voice: &OwnerVoice,
         strictness: Strictness,
         samples: &[i16],
-    ) -> Verdict {
+    ) -> CommandResult<Verdict> {
         if samples.len() < pcm::sample_count(MIN_JUDGED_MS) {
-            return Verdict::All;
+            return Ok(Verdict::All);
         }
-        let whole = kit.embed(samples).map(|e| voice.similarity(&e));
+        let whole = kit.try_embed(samples)?.map(|e| voice.similarity(&e));
         if whole.is_none_or(|s| s >= strictness.sure()) {
-            return Verdict::All;
+            return Ok(Verdict::All);
         }
-        let slices: Vec<(Range<usize>, Option<f32>)> = slices(samples.len())
-            .into_iter()
-            .map(|r| {
-                let similarity = kit.embed(&samples[r.clone()]).map(|e| voice.similarity(&e));
-                (r, similarity)
-            })
-            .collect();
-        judge(samples.len(), whole, &slices, strictness)
+        let mut judged: Vec<(Range<usize>, Option<f32>)> = Vec::new();
+        for r in slices(samples.len()) {
+            let similarity = kit.try_embed(&samples[r.clone()])?.map(|e| voice.similarity(&e));
+            judged.push((r, similarity));
+        }
+        Ok(judge(samples.len(), whole, &judged, strictness))
     }
 
     impl UtteranceTranscriber for OwnerOnly {
@@ -457,7 +457,7 @@ mod checked {
                 let kit = crate::speech::local::speech_kit_async().await?;
                 let voice = self.voice.clone();
                 let owned = samples.to_vec();
-                let judged = blocking(move || Ok(verdict(&kit, &voice, strictness, &owned)));
+                let judged = blocking(move || verdict(&kit, &voice, strictness, &owned));
                 // The words are worked out while the voice is: most of what
                 // is heard is the owner's, and the check would otherwise add
                 // its time to every answer. Thrown away when it is not.

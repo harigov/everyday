@@ -4,7 +4,7 @@ use jatayu_core::crypto::KdfParams;
 use jatayu_core::id::UserId;
 use jatayu_vault::layout::ServerLayout;
 use jatayu_vault::system::{CREDENTIAL_NAME, SystemVault};
-use jatayu_vault::users::{UserDirectory, UserState};
+use jatayu_vault::users::{Contact, UserDirectory, UserState, valid_handle};
 use jiff::{SignedDuration, Timestamp};
 
 fn directory() -> (tempfile::TempDir, UserDirectory) {
@@ -190,4 +190,88 @@ fn the_system_vault_creates_unlocks_and_exports_its_key() {
     std::fs::write(creds.join(CREDENTIAL_NAME), "00".repeat(32)).unwrap();
     assert!(stale.unlock_from_credential_in(&creds).is_err());
     assert!(!stale.vault.is_unlocked());
+}
+
+#[test]
+fn a_contact_is_kept_in_the_clear_validated_and_cleared() {
+    let (tmp, dir) = directory();
+    let asha = dir.adopt("asha", "Asha", None, false).unwrap().id;
+    let ben = dir.adopt("ben", "Ben", None, false).unwrap().id;
+    assert!(dir.contact_of(&asha).unwrap().is_empty());
+    assert!(dir.contact_of(&UserId::new()).unwrap().is_empty(), "nobody is nothing, not an error");
+
+    let before = std::fs::read_to_string(tmp.path().join("server/users.json")).unwrap();
+    assert!(!before.contains("contact"), "a directory nobody set one in reads as it always did");
+
+    let topic = Contact::new_topic();
+    let contact = Contact {
+        ntfy_topic: Some(topic.clone()),
+        email: Some("asha@example.org".into()),
+        remind_hours: Some(6),
+    };
+    dir.set_contact(&asha, contact.clone()).unwrap();
+    assert_eq!(dir.contact_of(&asha).unwrap(), contact);
+    assert!(dir.contact_of(&ben).unwrap().is_empty(), "it is one person's");
+    let after = std::fs::read_to_string(tmp.path().join("server/users.json")).unwrap();
+    assert!(after.contains(&topic));
+
+    let bad = Contact { email: Some("a@b\r\nBcc: c@d".into()), ..Contact::default() };
+    assert!(dir.set_contact(&asha, bad).is_err());
+    assert_eq!(dir.contact_of(&asha).unwrap(), contact, "a refused one changes nothing");
+    assert!(dir.set_contact(&UserId::new(), Contact::default()).is_err());
+
+    dir.set_contact(&asha, Contact::default()).unwrap();
+    assert!(dir.contact_of(&asha).unwrap().is_empty());
+    let cleared = std::fs::read_to_string(tmp.path().join("server/users.json")).unwrap();
+    assert!(!cleared.contains("contact"));
+}
+
+#[test]
+fn a_directory_written_before_contacts_still_loads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("server/users.json");
+    let old = UserDirectory::open(&path).unwrap();
+    let id = old.adopt("asha", "Asha", None, true).unwrap().id;
+    // Whatever an older build wrote has no `contact` key; take it out to be sure.
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("contact"));
+    let again = UserDirectory::open(&path).unwrap();
+    assert!(again.by_id(&id).unwrap().unwrap().contact.is_empty());
+}
+
+#[test]
+fn people_are_counted_by_state() {
+    let (_tmp, dir) = directory();
+    assert_eq!(dir.counts().unwrap().total, 0);
+    let joined = dir.invite("asha", "", 1).unwrap();
+    dir.activate(&joined.user, uuid::Uuid::new_v4()).unwrap();
+    let gone = dir.invite("ben", "", 1).unwrap();
+    dir.activate(&gone.user, uuid::Uuid::new_v4()).unwrap();
+    dir.disable(&gone.user).unwrap();
+    dir.invite("cy", "", 1).unwrap();
+    let counts = dir.counts().unwrap();
+    assert_eq!((counts.total, counts.active, counts.invited, counts.disabled), (3, 1, 1, 1));
+}
+
+#[test]
+fn a_handle_is_valid_only_in_its_plain_form() {
+    assert!(valid_handle("asha"));
+    assert!(!valid_handle("Asha"));
+    assert!(!valid_handle("a b"));
+}
+
+#[test]
+fn storage_is_measured_from_sizes_alone_and_the_new_files_have_homes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let layout = ServerLayout::new(tmp.path(), Some(tmp.path().join("run")));
+    let user = UserId::new();
+    let dirs = layout.user_dirs(&user).unwrap();
+    std::fs::write(dirs.vault.join("db"), vec![0u8; 100]).unwrap();
+    std::fs::write(dirs.files.join("f"), vec![0u8; 40]).unwrap();
+    let used = layout.storage_use(&user);
+    assert_eq!((used.vault_bytes, used.files_bytes), (100, 40));
+    for file in [layout.notify_file(), layout.wake_ledger(), layout.backup_status_file()] {
+        assert_eq!(file.parent().unwrap(), layout.server_dir());
+        assert_eq!(file.extension().unwrap(), "json");
+    }
 }

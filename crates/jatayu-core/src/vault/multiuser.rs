@@ -36,6 +36,22 @@ impl Vault {
         self.shared_models.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// What this person has used of the server's models this month, against
+    /// their limits -- see [`crate::usage`]. `shared: false`, with nothing
+    /// in it, on a personal installation and wherever the server's models
+    /// are not counted. Counts only; never what was asked.
+    pub fn usage_summary(&self) -> crate::usage::UsageSummary {
+        self.shared_models()
+            .and_then(|shared| match shared.usage() {
+                Ok(summary) => summary,
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not read this month's usage");
+                    None
+                }
+            })
+            .unwrap_or_default()
+    }
+
     /// This vault's identity, minted when it was made (or the first time a
     /// build that knows about it opened it writable): what a server's
     /// directory records, and what a device's unlock wrap is bound to.

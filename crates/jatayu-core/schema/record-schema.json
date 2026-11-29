@@ -3340,6 +3340,13 @@
         "default": false,
         "type": "boolean"
       },
+      "folder": {
+        "description": "A sealed file's place in the tree the person sees (the mirror, the\nFiles app on a server): `\"\"` is the top. `Some` only for a sealed\nfile added on a server holding several people's vaults. Lives in the\nsealed record, never in a clear column, so the administrator still\nsees no folder names at rest.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "hash": {
         "default": "",
         "description": "BLAKE3 of the contents, lowercase hex; empty until it has been read.\nWhat a file that moved while nobody watched is recognised by.",

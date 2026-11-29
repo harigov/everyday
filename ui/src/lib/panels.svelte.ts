@@ -92,6 +92,11 @@ export const SETTINGS_TABS = [
   'backup',
   'data',
   'vault',
+  // Administering a server that holds several people's vaults: who is on it,
+  // invitations, devices, the shared models, backups and usage. Drawn only on
+  // a connection to such a server from a computer that holds an
+  // administrator's token -- see `admin.svelte.ts`.
+  'server',
 ] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
