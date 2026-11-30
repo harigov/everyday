@@ -582,6 +582,7 @@ pub fn run() {
             commands::call,
             // Looking at a vault on another computer.
             commands::list_remotes,
+            commands::find_servers,
             commands::connect_remote,
             commands::connect_remote_login,
             commands::enroll_remote,

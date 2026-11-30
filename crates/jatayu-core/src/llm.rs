@@ -580,6 +580,21 @@ pub enum DecisionApi {
     TypeSafe,
     /// OpenAI's Decisions API.
     OpenAi,
+    /// Google's Gemini Decisions API (`gemini-decision-1`): `POST
+    /// {base}/decisions` with an `input` and `questions` keyed by name, each
+    /// with `criteria`, answered by name with `probabilities` -- TypeSafe's
+    /// answer shape with OpenAI's `input`. [`DecisionConfig::url`] is the
+    /// Gemini API's base ([`crate::speech::GOOGLE_ENDPOINT`] when unset), so
+    /// one Google key serves this, the Google recogniser, voice and pictures.
+    Google,
+    /// Any language model in place of a decision model: [`DecisionConfig::url`]
+    /// is an OpenAI-compatible chat base URL (OpenAI's own when unset) and
+    /// [`DecisionConfig::model`] the model there -- Claude Haiku through
+    /// Anthropic's compatible endpoint, say. It is asked the same question
+    /// and answers with a choice but no probability. The address is spelt as
+    /// [`LLMProviderConfig::endpoint`] spells a base URL, so a tier at the
+    /// same address shares its key and its mail acknowledgement.
+    Llm,
     /// On this computer: [`DecisionConfig::model`] names a
     /// [`LocalDecisionModel`]. There is no address and no key, and nothing
     /// leaves the machine -- so a local model is not one of
@@ -596,6 +611,8 @@ impl DecisionApi {
         match self {
             Self::TypeSafe => Some("https://api.typesafe.ai/v1/systemone"),
             Self::OpenAi => Some("https://api.openai.com/v1/decisions"),
+            Self::Google => Some(crate::speech::GOOGLE_ENDPOINT),
+            Self::Llm => Some("https://api.openai.com/v1"),
             Self::Local => None,
         }
     }
@@ -605,6 +622,8 @@ impl DecisionApi {
         match self {
             Self::TypeSafe => "jev-latest",
             Self::OpenAi => "gpt-6-luna",
+            Self::Google => "gemini-decision-1",
+            Self::Llm => DEFAULT_QUICK_MODEL,
             Self::Local => LocalDecisionModel::default().id(),
         }
     }
@@ -705,6 +724,20 @@ impl DecisionConfig {
             .map(|u| u.trim_end_matches('/'))
             .filter(|u| !u.is_empty())
             .or_else(|| self.api.default_url())
+    }
+
+    /// Where a question is posted: the endpoint itself, except for Google's
+    /// API, whose endpoint is the Gemini API's base (so its key is the one
+    /// Google key) and whose method is `/decisions` under it. `None` for a
+    /// model on this computer, and for [`DecisionApi::Llm`], which is asked
+    /// through the chat client at [`DecisionConfig::endpoint`] instead.
+    pub fn request_url(&self) -> Option<String> {
+        let endpoint = self.endpoint()?;
+        match self.api {
+            DecisionApi::Google => Some(format!("{endpoint}/decisions")),
+            DecisionApi::Llm | DecisionApi::Local => None,
+            DecisionApi::TypeSafe | DecisionApi::OpenAi => Some(endpoint.to_string()),
+        }
     }
 
     /// Whether this model runs on this computer rather than at an address.

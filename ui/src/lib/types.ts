@@ -4422,7 +4422,13 @@ export type ModelSlot = ModelTier | 'decision' | 'speech' | 'voice' | 'image'
  * `openAi` is OpenAI's Decisions API; `local` runs one of the
  * `LocalDecisionModel`s on this computer, sent nothing at all.
  */
-export type DecisionApi = 'typeSafe' | 'openAi' | 'local'
+/**
+ * How a decision model is reached -- `DecisionApi` in `llm.rs`. `google` is the
+ * Gemini Decisions API (its `url` is the Gemini API base); `llm` is any
+ * OpenAI-compatible language model answering instead (its `url` is a chat base
+ * URL, OpenAI's when null, and shares that address's key).
+ */
+export type DecisionApi = 'typeSafe' | 'openAi' | 'google' | 'llm' | 'local'
 
 /** The decision models that run on this computer -- `LocalDecisionModel::id`. */
 export type LocalDecisionModel = 'd3Lite' | 'd3Nano' | 'd3Mini'
@@ -5922,6 +5928,8 @@ export type LocalVoice = 'phonon' | 'kokoro'
 export type SynthesiserConfig =
   | { type: 'local'; voice: LocalVoice; speaker: number }
   | { type: 'openAi'; model: string; voice: string }
+  /** Gemini speech generation at the Google endpoint (the one Google key). */
+  | { type: 'google'; model: string; voice: string }
   | { type: 'compatible'; baseUrl: string; model: string; voice: string }
 
 /**
@@ -5944,7 +5952,19 @@ export const OPENAI_IMAGE_MODELS = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunbur
 
 /** Who makes a picture -- `jatayu_core::imagegen::ImageGeneratorConfig`. */
 export type ImageGeneratorConfig =
-  { type: 'local'; model: LocalImageModel } | { type: 'openAi'; model: string }
+  | { type: 'local'; model: LocalImageModel }
+  | { type: 'openAi'; model: string }
+  /** A Gemini image model at the Google endpoint (the one Google key). */
+  | { type: 'google'; model: string }
+  /** OpenAI's images request at a base URL of the person's choosing (OpenRouter too). */
+  | { type: 'compatible'; baseUrl: string; model: string }
+
+/** Gemini's picture models, newest first -- `GOOGLE_IMAGE_MODELS` in `imagegen.rs`. */
+export const GOOGLE_IMAGE_MODELS = [
+  'gemini-nano-banana-2.1',
+  'gemini-3.1-flash-image',
+  'gemini-3.1-flash-lite-image',
+] as const
 
 /** The picture model: the seventh card in Settings → Models. */
 export interface ImageConfig {
@@ -8955,3 +8975,118 @@ export interface MirrorPage {
 
 /** A person's month in the server's models (`usage_this_month`); see `usage.ts`. */
 export type UsageSummary = import('./usage').UsageSummary
+
+// ---- setting up (crates/jatayu-core/src/setup.rs) ----------------------------
+
+/** Who will use this Jatayu -- `Audience` in `setup.rs`. */
+export type Audience = 'justMe' | 'household'
+
+/** Somebody in the family, as the interview asks for them. */
+export interface FamilyMember {
+  name: string
+  /** The person's own word: "Partner", "Daughter". */
+  relationship: string
+  /** `YYYY-MM-DD`, or `MM-DD` without a year; empty when not said. */
+  birthday: string
+}
+
+/**
+ * The interview's answers -- `InterviewAnswers` in `setup.rs`. Chips are ids the
+ * interface names; everything else is the person's words. Every field may be
+ * empty.
+ */
+export interface InterviewAnswers {
+  callMe: string
+  /** Roughly where they live: About you's location, which the weather reads. */
+  city: string
+  tone: string[]
+  /** 'gentle' | 'steady' | 'firm', or empty. */
+  push: string
+  dislikes: string
+  language: string
+  interests: string[]
+  interestsMore: string
+  /** `HH:MM` or empty. */
+  wake: string
+  sleep: string
+  /** 'mon' ... 'sun'. */
+  workDays: string[]
+  workStart: string
+  workEnd: string
+  scheduleMore: string
+  family: FamilyMember[]
+  familyMore: string
+  /** One thing to a line. */
+  priorities: string
+  hobbies: string[]
+  hobbiesMore: string
+  soulMore: string
+}
+
+/** How far the setup wizard has got -- `SetupProgress` in `setup.rs`. */
+export interface SetupProgress {
+  done: string[]
+  skipped: string[]
+  finished: boolean
+  dismissed: boolean
+  audience: Audience
+  devices: boolean
+  /** App section ids switched off; the journal is never among them. */
+  appsOff: string[]
+  answers?: InterviewAnswers
+  updatedAt?: string
+}
+
+export interface DraftGoal {
+  title: string
+  area: string
+}
+
+export interface DraftHabit {
+  name: string
+  /** 1..=7. */
+  perWeek: number
+}
+
+/** What the model made of the answers -- `InterviewDraft` in `setup.rs`. */
+export interface InterviewDraft {
+  soul: string
+  about: string
+  month: string
+  goals: DraftGoal[]
+  habits: DraftHabit[]
+}
+
+/** Which kind of model a provider's list is read for -- `ModelKind` in `modellist.rs`. */
+export type ModelKind = 'chat' | 'decision' | 'transcription' | 'speech' | 'image'
+
+/** One model a provider offers. */
+export interface ModelChoice {
+  id: string
+  name: string
+  /** The voices a speech model offers, when the provider says. */
+  voices?: string[]
+}
+
+export interface GpuInfo {
+  name: string
+  freeBytes: number
+}
+
+/** What this machine has for local models. */
+export interface MachineInfo {
+  memoryBytes: number | null
+  cpus: number
+  gpus: GpuInfo[]
+}
+
+/** A Jatayu server found nearby -- `jatayu_server::discovery::FoundServer`. */
+export interface FoundServer {
+  name: string
+  /** `host:port`. */
+  host: string
+  via: 'lan' | 'tailnet'
+  fingerprint: string
+  multiUser: boolean
+  locked: boolean
+}

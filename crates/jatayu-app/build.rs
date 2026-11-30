@@ -52,6 +52,7 @@ const APP_COMMANDS: &[&str] = &[
     "call",
     // Looking at a vault on another computer.
     "list_remotes",
+    "find_servers",
     "connect_remote",
     "connect_remote_login",
     "enroll_remote",

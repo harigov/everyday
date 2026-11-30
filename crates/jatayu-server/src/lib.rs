@@ -44,6 +44,7 @@ pub mod auth;
 pub mod client;
 pub mod desk;
 pub mod dictation;
+pub mod discovery;
 pub mod frames;
 pub mod health;
 pub mod host;

@@ -58,6 +58,8 @@
     ImageGeneratorConfig,
     LocalImageModel,
     LocalVoice,
+    ModelChoice,
+    ModelKind,
     ModelSettings,
     ModelSlot,
     ModelTier,
@@ -65,7 +67,7 @@
     SynthesiserConfig,
     TranscriberConfig,
   } from '../lib/types'
-  import { OPENAI_IMAGE_MODELS } from '../lib/types'
+  import { GOOGLE_IMAGE_MODELS, OPENAI_IMAGE_MODELS } from '../lib/types'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
   import Meter from './Meter.svelte'
@@ -137,6 +139,90 @@
     { id: 'image', label: 'Image' },
   ]
   let sub = $state<Sub>('language')
+
+  // ── Names the providers offer ────────────────────────────────────
+  //
+  // Every model-name box suggests what its provider lists, once there is a key
+  // at that address (or the address is this machine). The boxes stay free
+  // text: a list is a convenience, and a provider that will not give one -- or
+  // a model too new to be in it -- must not stop anyone typing a name.
+
+  /** Every (kind, address) the draft's cards could ask a list of. */
+  function listsWanted(d: ModelSettings): [ModelKind, string | null][] {
+    const wanted: [ModelKind, string | null][] = []
+    for (const tier of ['large', 'medium', 'small'] as const) {
+      const c = d[tier]
+      if (c) wanted.push(['chat', endpointOf(c.baseUrl)])
+    }
+    if (d.decision) {
+      wanted.push([d.decision.api === 'llm' ? 'chat' : 'decision', decisionEndpointOf(d.decision)])
+    }
+    if (d.speech) wanted.push(['transcription', speechEndpointOf(d.speech.transcriber)])
+    if (d.voice) wanted.push(['speech', voiceEndpointOf(d.voice.synthesiser)])
+    if (d.image) wanted.push(['image', imageEndpointOf(d.image.generator)])
+    return wanted
+  }
+
+  // A moment after the last change, so typing an address does not ask every
+  // half-typed one; and again when a key is stored, which `models.view`'s
+  // `keyed` carries.
+  $effect(() => {
+    if (!draft) return
+    const wanted = listsWanted($state.snapshot(draft))
+    void models.view?.keyed
+    const timer = setTimeout(() => {
+      for (const [kind, endpoint] of wanted) void models.ensureChoices(kind, endpoint)
+    }, 400)
+    return () => clearTimeout(timer)
+  })
+
+  /** The ids offered for `kind` at `endpoint`, or `fallback` when the list is not known. */
+  function namesAt(kind: ModelKind, endpoint: string | null, fallback: readonly string[] = []) {
+    const listed = models.choicesFor(kind, endpoint).map((m) => m.id)
+    return listed.length > 0 ? listed : [...fallback]
+  }
+
+  /** The voices a speech model offers, when its provider's list says. */
+  function voicesAt(endpoint: string | null, model: string, fallback: readonly string[] = []) {
+    const choice: ModelChoice | undefined = models
+      .choicesFor('speech', endpoint)
+      .find((m) => m.id === model)
+    return choice?.voices?.length ? choice.voices : [...fallback]
+  }
+
+  /** Gemini's prebuilt voices, for when its list does not name them. */
+  const GOOGLE_VOICES = [
+    'Zephyr',
+    'Puck',
+    'Charon',
+    'Kore',
+    'Fenrir',
+    'Leda',
+    'Orus',
+    'Aoede',
+    'Callirrhoe',
+    'Autonoe',
+    'Enceladus',
+    'Iapetus',
+    'Umbriel',
+    'Algieba',
+    'Despina',
+    'Erinome',
+    'Algenib',
+    'Rasalgethi',
+    'Laomedeia',
+    'Achernar',
+    'Alnilam',
+    'Schedar',
+    'Gacrux',
+    'Pulcherrima',
+    'Achird',
+    'Zubenelgenubi',
+    'Vindemiatrix',
+    'Sadachbia',
+    'Sadaltager',
+    'Sulafat',
+  ]
 
   type Card = {
     tier: ModelTier
@@ -247,6 +333,27 @@
     d.model = preset.model
   }
 
+  /** "A language model" at the Small tier's address, its model too: the
+   *  likeliest answer to "which one", and one key already stored. */
+  function pickLlm(d: DecisionConfig) {
+    if (d.api === 'llm') return
+    const small = draft?.small
+    d.api = 'llm'
+    d.url = small ? endpointOf(small.baseUrl) : null
+    d.model = small?.model ?? ''
+  }
+
+  /** The request format changed in the select: the address and model typed
+   *  for the old one mean nothing to the new. */
+  function setDecisionApi(d: DecisionConfig, api: DecisionApi) {
+    if (d.api === api) return
+    if (api === 'llm') return pickLlm(d)
+    const preset = KNOWN_DECISION_ENDPOINTS.find((k) => k.api === api)
+    d.api = api
+    d.url = preset?.url ?? null
+    d.model = preset?.model ?? ''
+  }
+
   function pickLocal(d: DecisionConfig) {
     // Clicking the chip that is already on keeps the model picked under it.
     if (d.api === 'local') return
@@ -299,6 +406,8 @@
   const DECISION_APIS: { value: DecisionApi; label: string }[] = [
     { value: 'typeSafe', label: 'TypeSafe System One (Jev, and Jev on OpenRouter)' },
     { value: 'openAi', label: 'OpenAI Decisions' },
+    { value: 'google', label: 'Gemini Decisions' },
+    { value: 'llm', label: 'A language model (any OpenAI-compatible chat address)' },
   ]
 
   function configOf(tier: ModelTier): LLMConfig | null {
@@ -473,11 +582,14 @@
         ? localVoice('phonon')
         : kind === 'compatible'
           ? { type: 'compatible', baseUrl: '', model: '', voice: '' }
-          : { type: 'openAi', model: 'gpt-4o-mini-tts', voice: 'alloy' }
+          : kind === 'google'
+            ? { type: 'google', model: 'gemini-3.8-flash-tts', voice: 'Kore' }
+            : { type: 'openAi', model: 'gpt-4o-mini-tts', voice: 'alloy' }
   }
 
   const VOICE_CHOICES: { kind: SynthesiserConfig['type']; label: string }[] = [
     { kind: 'openAi', label: 'OpenAI' },
+    { kind: 'google', label: 'Google' },
     { kind: 'compatible', label: 'Compatible server' },
   ]
 
@@ -585,6 +697,7 @@
   function voiceProviderLabel(t: SynthesiserConfig): string {
     if (t.type === 'local') return 'this computer'
     if (t.type === 'openAi') return 'OpenAI'
+    if (t.type === 'google') return 'Google'
     const endpoint = voiceEndpointOf(t)
     return endpoint ? providerLabel(endpoint) : 'a compatible server'
   }
@@ -677,8 +790,12 @@
 
   // ── Image ────────────────────────────────────────────────────────
 
-  const IMAGE_CHOICES: { kind: 'openAi' | LocalImageModel; label: string }[] = [
+  type ImageChoice = 'openAi' | 'google' | 'compatible' | LocalImageModel
+
+  const IMAGE_CHOICES: { kind: ImageChoice; label: string }[] = [
     { kind: 'openAi', label: 'OpenAI' },
+    { kind: 'google', label: 'Google' },
+    { kind: 'compatible', label: 'Compatible server' },
     { kind: 'flux2KleinQ4', label: 'FLUX.2 Klein' },
     { kind: 'zImageTurboQ4', label: 'Z-Image Turbo' },
   ]
@@ -688,18 +805,31 @@
     draft.image = !on ? null : { generator: { type: 'local', model: 'flux2KleinQ4' } }
   }
 
-  function chooseImage(kind: 'openAi' | LocalImageModel) {
+  function chooseImage(kind: ImageChoice) {
     if (!draft?.image) return
     if (imageChoiceOn(draft.image.generator, kind)) return
     draft.image.generator =
       kind === 'openAi'
         ? { type: 'openAi', model: OPENAI_IMAGE_MODELS[0] }
-        : { type: 'local', model: kind }
+        : kind === 'google'
+          ? { type: 'google', model: GOOGLE_IMAGE_MODELS[0] }
+          : kind === 'compatible'
+            ? { type: 'compatible', baseUrl: '', model: '' }
+            : { type: 'local', model: kind }
   }
 
-  function imageChoiceOn(g: ImageGeneratorConfig, kind: 'openAi' | LocalImageModel): boolean {
-    if (kind === 'openAi') return g.type === 'openAi'
+  function imageChoiceOn(g: ImageGeneratorConfig, kind: ImageChoice): boolean {
+    if (kind === 'openAi' || kind === 'google' || kind === 'compatible') return g.type === kind
     return g.type === 'local' && g.model === kind
+  }
+
+  /** What to call where the pictures are made, in a sentence. */
+  function imageProviderLabel(g: ImageGeneratorConfig): string {
+    if (g.type === 'local') return 'this computer'
+    if (g.type === 'openAi') return 'OpenAI'
+    if (g.type === 'google') return 'Google'
+    const endpoint = imageEndpointOf(g)
+    return endpoint ? providerLabel(endpoint) : 'a compatible server'
   }
 
   const savedImageEndpoint = $derived(
@@ -879,7 +1009,17 @@
 
             <label class="setting">
               <span>Model name</span>
-              <input bind:value={config.model} placeholder={card.placeholder} spellcheck="false" />
+              <input
+                list="names-{card.tier}"
+                bind:value={config.model}
+                placeholder={card.placeholder}
+                spellcheck="false"
+              />
+              <datalist id="names-{card.tier}">
+                {#each namesAt('chat', endpointOf(config.baseUrl)) as id (id)}
+                  <option value={id}></option>
+                {/each}
+              </datalist>
             </label>
 
             <!-- Rarely changed, so folded away -- but open when the card
@@ -901,7 +1041,8 @@
                 />
               </label>
               <p class="hint">
-                Anything that speaks the OpenAI chat API works. Leave it empty for OpenAI itself.
+                Anything that speaks the OpenAI chat API works -- Google's and Anthropic's do, at
+                the addresses above. Leave it empty for OpenAI itself.
               </p>
 
               <label class="setting">
@@ -1003,7 +1144,8 @@
               </button>
             {/if}
             {#each KNOWN_DECISION_ENDPOINTS as preset (preset.label)}
-              {@const on = !here && decisionEndpointOf(decision) === preset.url}
+              {@const on =
+                !here && decision.api === preset.api && decisionEndpointOf(decision) === preset.url}
               <button
                 class="chip"
                 class:on
@@ -1013,6 +1155,14 @@
                 {preset.label}
               </button>
             {/each}
+            <button
+              class="chip"
+              class:on={decision.api === 'llm'}
+              aria-pressed={decision.api === 'llm'}
+              onclick={() => pickLlm(decision)}
+            >
+              A language model
+            </button>
           </div>
 
           {#if here}
@@ -1077,7 +1227,7 @@
               <span>Request format</span>
               <select
                 value={decision.api}
-                onchange={(e) => (decision.api = e.currentTarget.value as DecisionApi)}
+                onchange={(e) => setDecisionApi(decision, e.currentTarget.value as DecisionApi)}
               >
                 {#each DECISION_APIS as api (api.value)}
                   <option value={api.value}>{api.label}</option>
@@ -1094,22 +1244,40 @@
                 spellcheck="false"
               />
             </label>
-            <p class="hint">The whole address requests are posted to, path and all.</p>
+            {#if decision.api === 'llm'}
+              <p class="hint">
+                The chat address of any OpenAI-compatible provider, ending in /v1. It is asked to
+                choose among your categories like any other decision model, and it uses the key
+                stored for that address: the same one the language models there use.
+              </p>
+            {:else}
+              <p class="hint">The whole address requests are posted to, path and all.</p>
+            {/if}
 
             <label class="setting">
               <span>Model name</span>
               <input
+                list="names-decision"
                 bind:value={decision.model}
-                placeholder={KNOWN_DECISION_ENDPOINTS.find((k) => k.api === decision.api)?.model}
+                placeholder={decision.api === 'llm'
+                  ? (draft.small?.model ?? 'gpt-6-luna')
+                  : KNOWN_DECISION_ENDPOINTS.find((k) => k.api === decision.api)?.model}
                 spellcheck="false"
               />
+              <datalist id="names-decision">
+                {#each namesAt(decision.api === 'llm' ? 'chat' : 'decision', endpoint) as id (id)}
+                  <option value={id}></option>
+                {/each}
+              </datalist>
             </label>
 
             {#if keyed}
               <div class="stored">
                 <span>
                   <Icon name="lock" size={14} />
-                  A key for {decisionProviderLabel(decision)} is stored.
+                  A key for {decisionProviderLabel(decision)} is stored{decision.api === 'llm'
+                    ? ', shared with the language models there'
+                    : ''}.
                 </span>
                 {#if models.settings?.decision && decisionEndpointOf(models.settings.decision) === endpoint}
                   <button class="link" onclick={() => void removeKey('decision')}>Remove</button>
@@ -1296,8 +1464,9 @@
                 spellcheck="false"
               />
               <datalist id="openai-speech-models">
-                <option value="gpt-4o-transcribe-diarize"></option>
-                <option value="gpt-4o-transcribe"></option>
+                {#each namesAt( 'transcription', endpoint, ['gpt-4o-transcribe-diarize', 'gpt-4o-transcribe'] ) as id (id)}
+                  <option value={id}></option>
+                {/each}
               </datalist>
             </label>
           {:else if t.type === 'google'}
@@ -1310,7 +1479,9 @@
                 spellcheck="false"
               />
               <datalist id="google-speech-models">
-                <option value="gemini-2.5-flash"></option>
+                {#each namesAt('transcription', endpoint, ['gemini-2.5-flash']) as id (id)}
+                  <option value={id}></option>
+                {/each}
               </datalist>
             </label>
           {:else if t.type === 'compatible'}
@@ -1325,10 +1496,21 @@
             </label>
             <label class="setting">
               <span>Model name</span>
-              <input bind:value={t.model} placeholder="whisper-1" spellcheck="false" />
+              <input
+                list="compatible-speech-models"
+                bind:value={t.model}
+                placeholder="whisper-1"
+                spellcheck="false"
+              />
+              <datalist id="compatible-speech-models">
+                {#each namesAt('transcription', endpoint) as id (id)}
+                  <option value={id}></option>
+                {/each}
+              </datalist>
             </label>
             <p class="hint">
-              Anything that speaks OpenAI's transcription API: whisper.cpp's server, Speaches.
+              Anything that speaks OpenAI's transcription API: whisper.cpp's server, Speaches, and
+              OpenRouter.
             </p>
           {/if}
 
@@ -1428,7 +1610,9 @@
           {@const keyed = endpoint != null && models.hasKeyAt(endpoint)}
           {@const shared = cardsAt(endpoint, 'Voice')}
           {@const needsKey =
-            t.type === 'openAi' || (t.type === 'compatible' && !!endpoint && !isLoopback(endpoint))}
+            t.type === 'openAi' ||
+            t.type === 'google' ||
+            (t.type === 'compatible' && !!endpoint && !isLoopback(endpoint))}
 
           <p class="hint">
             Talking also needs a speech model, under
@@ -1547,25 +1731,58 @@
                 />
               </label>
               <p class="hint">
-                Any server that speaks OpenAI's speech API works, such as Kokoro-FastAPI. Its base
-                URL ends in /v1.
+                Any server that speaks OpenAI's speech API works, such as Kokoro-FastAPI or
+                OpenRouter. Its base URL ends in /v1.
               </p>
             {/if}
+            {@const voices = voicesAt(
+              endpoint,
+              'model' in t ? t.model : '',
+              t.type === 'google' ? GOOGLE_VOICES : [],
+            )}
             <label class="setting">
               <span>Model name</span>
               <input
+                list="names-voice"
                 bind:value={t.model}
-                placeholder={t.type === 'openAi' ? 'gpt-4o-mini-tts' : 'kokoro'}
+                placeholder={t.type === 'openAi'
+                  ? 'gpt-4o-mini-tts'
+                  : t.type === 'google'
+                    ? 'gemini-3.8-flash-tts'
+                    : 'kokoro'}
                 spellcheck="false"
               />
+              <datalist id="names-voice">
+                {#each namesAt('speech', endpoint, t.type === 'google' ? ['gemini-3.8-flash-tts'] : []) as id (id)}
+                  <option value={id}></option>
+                {/each}
+              </datalist>
             </label>
             <label class="setting">
               <span>Voice</span>
-              <input
-                bind:value={t.voice}
-                placeholder={t.type === 'openAi' ? 'alloy' : 'af_heart'}
-                spellcheck="false"
-              />
+              {#if t.type === 'google'}
+                <select bind:value={t.voice}>
+                  <!-- A saved voice the list does not name is kept, not dropped. -->
+                  {#if t.voice && !voices.includes(t.voice)}
+                    <option value={t.voice}>{t.voice}</option>
+                  {/if}
+                  {#each voices as name (name)}
+                    <option value={name}>{name}</option>
+                  {/each}
+                </select>
+              {:else}
+                <input
+                  list="voices-voice"
+                  bind:value={t.voice}
+                  placeholder={t.type === 'openAi' ? 'alloy' : 'af_heart'}
+                  spellcheck="false"
+                />
+                <datalist id="voices-voice">
+                  {#each voices as name (name)}
+                    <option value={name}></option>
+                  {/each}
+                </datalist>
+              {/if}
             </label>
 
             {#if keyed}
@@ -1770,17 +1987,47 @@
               picture at 512 pixels can take a few minutes.
             </p>
           {:else}
+            {@const needsKey = g.type !== 'compatible' || (!!endpoint && !isLoopback(endpoint))}
+            {#if g.type === 'compatible'}
+              <label class="setting">
+                <span>Server address</span>
+                <input
+                  value={g.baseUrl}
+                  oninput={(e) => (g.baseUrl = e.currentTarget.value.trim())}
+                  placeholder="https://openrouter.ai/api/v1"
+                  spellcheck="false"
+                />
+              </label>
+              <p class="hint">
+                Any server that speaks OpenAI's images API works. OpenRouter works here: its base
+                URL is https://openrouter.ai/api/v1.
+              </p>
+            {/if}
             <label class="setting">
               <span>Model</span>
-              <select bind:value={g.model}>
-                {#each OPENAI_IMAGE_MODELS as name (name)}
-                  <option value={name}>{name}</option>
-                {/each}
-              </select>
+              {#if g.type === 'openAi'}
+                <select bind:value={g.model}>
+                  {#each OPENAI_IMAGE_MODELS as name (name)}
+                    <option value={name}>{name}</option>
+                  {/each}
+                </select>
+              {:else}
+                <input
+                  list="names-image"
+                  bind:value={g.model}
+                  placeholder={g.type === 'google' ? GOOGLE_IMAGE_MODELS[0] : 'a model name'}
+                  spellcheck="false"
+                />
+                <datalist id="names-image">
+                  {#each namesAt('image', endpoint, g.type === 'google' ? GOOGLE_IMAGE_MODELS : []) as id (id)}
+                    <option value={id}></option>
+                  {/each}
+                </datalist>
+              {/if}
             </label>
             {#if keyed}
               <p class="hint">
-                A key for OpenAI is stored{shared.length
+                A key for {imageProviderLabel(g)} is stored{shared.length
                   ? `, shared with ${shared.join(' and ')}`
                   : ''}.
                 {#if savedImageEndpoint === endpoint}
@@ -1801,7 +2048,13 @@
                 <p class="hint">One key serves Image and {shared.join(' and ')}.</p>
               {/if}
             {/if}
-            <p class="hint">The prompt is sent to OpenAI, and the picture comes back.</p>
+            {#if needsKey}
+              <p class="hint">
+                The prompt is sent to {imageProviderLabel(g)}, and the picture comes back.
+              </p>
+            {:else if endpoint}
+              <p class="hint">The prompt never leaves this computer: the server runs here.</p>
+            {/if}
           {/if}
 
           <label class="setting">

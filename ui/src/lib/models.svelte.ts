@@ -33,6 +33,8 @@ import type {
   LLMConfig,
   LocalModelInfo,
   ModelBenchmark,
+  ModelChoice,
+  ModelKind,
   ModelSettings,
   ModelSettingsView,
   ModelSlot,
@@ -50,6 +52,11 @@ const VOICE_POLL_MS = 500
  *  speech kit is small enough that a slower poll would miss most of it. */
 const SPEECH_POLL_MS = 500
 
+/** Where a list read for `kind` at `endpoint` is kept. */
+function choiceKey(kind: ModelKind, endpoint: string): string {
+  return `${kind}|${endpoint}`
+}
+
 class ModelsState {
   view = $state<ModelSettingsView | null>(null)
   /** The decision models that run on this computer: `decision_models`. */
@@ -64,6 +71,16 @@ class ModelsState {
   /** The picture models and the image engine: `image_models`. */
   imageModels = $state<LocalModelInfo[]>([])
   #imageTimer: ReturnType<typeof setInterval> | null = null
+  /**
+   * The model names each provider offers, by `kind|endpoint`, read with
+   * `list_models` so the name fields can suggest what exists rather than make
+   * somebody remember it. Only ever a suggestion: a card whose list cannot be
+   * read is a plain text box, as it always was.
+   */
+  choices = $state<Record<string, ModelChoice[]>>({})
+  /** The lists already asked for (or being asked for), so a card is not
+   *  re-read at every keystroke. */
+  #asked = new Set<string>()
   /**
    * Whose each slot is on a server with shared models: `server` for a slot
    * the person has set nothing for. Only read on somebody's vault on such a
@@ -84,6 +101,8 @@ class ModelsState {
   }
 
   reset() {
+    this.choices = {}
+    this.#asked.clear()
     this.view = null
     this.sources = { shared: false, slots: [] }
     this.error = null
@@ -196,6 +215,36 @@ class ModelsState {
     }
   }
 
+  /** The names `endpoint` offers for `kind`, or none when not read (yet). */
+  choicesFor(kind: ModelKind, endpoint: string | null): ModelChoice[] {
+    return endpoint ? (this.choices[choiceKey(kind, endpoint)] ?? []) : []
+  }
+
+  /**
+   * Read the list `endpoint` offers for `kind`, once. Only where it can work
+   * without asking for a key: an address that has one stored, or one on this
+   * machine. A failure leaves the list empty and says nothing -- the name
+   * field is free text either way -- and is tried again once a key is stored,
+   * because that changes the question.
+   */
+  async ensureChoices(kind: ModelKind, endpoint: string | null) {
+    if (!endpoint) return
+    const local = isLoopback(endpoint)
+    if (!local && !this.hasKeyAt(endpoint)) return
+    const key = choiceKey(kind, endpoint)
+    const asked = `${key}|${local ? 'local' : 'keyed'}`
+    if (this.#asked.has(asked)) return
+    this.#asked.add(asked)
+    try {
+      this.choices[key] = await api.listModels(kind, endpoint)
+    } catch {
+      // A server on this machine may simply not be up yet, so it is asked
+      // again next time; a provider that refused is not asked again until
+      // its key changes.
+      if (local) this.#asked.delete(asked)
+    }
+  }
+
   async save(settings: ModelSettings) {
     this.view = await api.saveModelSettings(settings)
     await this.readSources()
@@ -203,10 +252,14 @@ class ModelsState {
 
   async setKey(tier: ModelSlot, key: string) {
     this.view = await api.setModelKey(tier, key)
+    // A new key is a new answer: a list that failed with the old one is asked
+    // again the next time a card wants it.
+    this.#asked.clear()
   }
 
   async clearKey(tier: ModelSlot) {
     this.view = await api.clearModelKey(tier)
+    this.#asked.clear()
   }
 
   // ── Decision models on this computer ─────────────────────────────

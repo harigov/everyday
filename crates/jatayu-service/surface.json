@@ -3131,6 +3131,23 @@
     {
       "args": [
         {
+          "name": "answers",
+          "required": true,
+          "type": "InterviewAnswers"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "draft_interview",
+      "orScope": null,
+      "returns": "InterviewDraft",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "account",
           "required": true,
           "type": "AccountId"
@@ -5141,6 +5158,33 @@
       "streams": false
     },
     {
+      "args": [
+        {
+          "name": "kind",
+          "required": true,
+          "type": "ModelKind"
+        },
+        {
+          "name": "endpoint",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "key",
+          "required": false,
+          "type": "string | null"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "list_models",
+      "orScope": null,
+      "returns": "ModelChoice[]",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [],
       "changes": null,
       "effect": "read",
@@ -5727,6 +5771,17 @@
       "orScope": null,
       "returns": "SearchResult[]",
       "scope": "web",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "machine_info",
+      "orScope": null,
+      "returns": "MachineInfo",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },
@@ -9456,6 +9511,26 @@
     {
       "args": [
         {
+          "name": "progress",
+          "required": true,
+          "type": "SetupProgress"
+        }
+      ],
+      "changes": {
+        "kind": "settings",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "save_setup_progress",
+      "orScope": null,
+      "returns": "SetupProgress",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "skill",
           "required": true,
           "type": "Skill"
@@ -10654,6 +10729,17 @@
       "orScope": null,
       "returns": "WritingAssist",
       "scope": "all",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "setup_progress",
+      "orScope": null,
+      "returns": "SetupProgress | null",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },

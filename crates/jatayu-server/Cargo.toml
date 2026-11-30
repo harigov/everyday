@@ -74,3 +74,10 @@ tempfile = "3"
 # routing it checks is the exact shape the sync engine seals into a body.
 # Test-only: nothing in the shipped server parses a message's HTML itself.
 jatayu-mail.workspace = true
+
+# DNS-SD, so a server is found on the local network (`discovery.rs`). Pure
+# Rust and desktop only: the phone shells never announce and have no
+# multicast business here. Default features off -- no async runtime or
+# logging layer of its own.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+mdns-sd = { version = "0.22", default-features = false }

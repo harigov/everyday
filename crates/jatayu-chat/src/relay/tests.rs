@@ -925,18 +925,12 @@ fn silence_is_later_if_it_can_be_and_otherwise_no_and_never_yes() {
 // ---- help ----
 
 #[test]
-fn help_lists_the_commands_and_uses_the_name_when_there_is_one() {
-    let text = help_text("Juniper");
-    assert!(text.contains("Juniper, your assistant"));
+fn help_lists_the_commands_and_always_says_jatayu() {
+    let text = help_text();
+    assert!(text.contains("I'm Jatayu, your assistant, from Jatayu"));
     for command in ["!new", "!stop", "!help"] {
         assert!(text.contains(command), "{command} missing from {text}");
     }
-}
-
-#[test]
-fn help_without_a_name_says_the_assistant() {
-    let text = help_text("  ");
-    assert!(text.contains("I'm your assistant"));
 }
 
 // ---- the chat's shared state ----

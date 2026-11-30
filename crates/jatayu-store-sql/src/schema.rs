@@ -25,7 +25,7 @@ use crate::dialect::Dialect;
 use jatayu_core::error::{Error, Result};
 
 /// Schema the code in this crate expects. Bumped by adding a step below.
-pub const SCHEMA_VERSION: i64 = 37;
+pub const SCHEMA_VERSION: i64 = 38;
 
 /// How a driver remembers which step a database has reached.
 ///
@@ -126,7 +126,22 @@ pub fn steps(d: Dialect) -> Vec<Vec<String>> {
         v35(d),
         v36(),
         v37(d),
+        v38(d),
     ]
+}
+
+/// Version 38: the setup wizard's record -- `jatayu_core::setup::SetupProgress`:
+/// how far the wizard got, what the interview was told and which apps are
+/// switched off. One sealed row on [`v33`]'s pattern. Nothing in the clear.
+/// Additive.
+fn v38(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS setup_progress (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             data        {blob} NOT NULL
+         )"
+    )]
 }
 
 /// Version 37: the assistant's book --

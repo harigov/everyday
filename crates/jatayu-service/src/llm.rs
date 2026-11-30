@@ -143,33 +143,88 @@ pub struct CacheMarks {
     /// person's own key -- leaves requests and answers exactly as they were,
     /// unread.
     meter: Option<Meter>,
+    /// Whether this connection goes to Anthropic's own OpenAI-compatible
+    /// endpoint, which refuses some of what other servers accept: see
+    /// [`speak_to_anthropic`]. Every chat request on it is rewritten, a
+    /// one-shot's as much as a conversation's.
+    anthropic: bool,
 }
 
 impl Default for CacheMarks {
     fn default() -> Self {
-        Self { shared: &PLAIN, on: false, meter: None }
+        Self { shared: &PLAIN, on: false, meter: None, anthropic: false }
     }
+}
+
+/// The host of `endpoint`, lower-cased; empty when it is not a URL.
+fn host_of_endpoint(endpoint: &str) -> String {
+    reqwest::Url::parse(endpoint)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default()
+}
+
+/// Whether `endpoint` is Anthropic's own API, not a gateway that serves a
+/// Claude model.
+fn is_anthropic(endpoint: &str) -> bool {
+    host_of_endpoint(endpoint) == "api.anthropic.com"
+}
+
+/// Make a chat request one Anthropic's OpenAI-compatible endpoint accepts.
+///
+/// Its documentation lists what it answers with a 400 or ignores: a
+/// `temperature` below 1 and a `top_p` on the current models, a
+/// `reasoning_effort` (ignored), and a forced tool call -- `tool_choice`
+/// `"required"` or a named function -- on the newest models. None of them
+/// is something this app needs from Claude: the model is asked for its
+/// defaults, and a turn that wanted a tool is left to choose (`"auto"`),
+/// where the quick asks already read an answer written out as JSON text.
+/// Returns whether anything was changed.
+fn speak_to_anthropic(body: &mut Value) -> bool {
+    let Some(map) = body.as_object_mut() else { return false };
+    let mut changed = false;
+    for field in ["temperature", "top_p", "reasoning_effort"] {
+        changed |= map.remove(field).is_some();
+    }
+    let forced = match map.get("tool_choice") {
+        Some(Value::String(choice)) => choice == "required",
+        Some(Value::Object(choice)) => {
+            choice.get("type").and_then(Value::as_str) == Some("function")
+        }
+        _ => false,
+    };
+    if forced {
+        map.insert("tool_choice".into(), Value::String("auto".into()));
+        changed = true;
+    }
+    changed
 }
 
 impl CacheMarks {
     /// The marks for a conversation with `model` at `endpoint`.
     pub fn for_conversation(endpoint: &str, model: &str) -> Self {
-        let host = reqwest::Url::parse(endpoint)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
-            .unwrap_or_default();
+        let host = host_of_endpoint(endpoint);
         let on_host = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
         let model = model.to_lowercase();
-        let on = model.contains("claude")
-            || (on_host("openrouter.ai") && !model.contains("gemini"))
-            || on_host("aliyuncs.com");
-        Self { shared: shared_for(endpoint), on, meter: None }
+        // Anthropic's compatibility layer ignores `cache_control`, so a mark
+        // there is a field it does not read; a Claude served anywhere else
+        // is marked as before.
+        let on = !is_anthropic(endpoint)
+            && (model.contains("claude")
+                || (on_host("openrouter.ai") && !model.contains("gemini"))
+                || on_host("aliyuncs.com"));
+        Self { shared: shared_for(endpoint), on, meter: None, anthropic: is_anthropic(endpoint) }
     }
 
     /// A connection that marks nothing, to `endpoint`: what a one-shot
     /// request goes out on.
     fn unmarked(endpoint: &str) -> Self {
-        Self { shared: shared_for(endpoint), on: false, meter: None }
+        Self {
+            shared: shared_for(endpoint),
+            on: false,
+            meter: None,
+            anthropic: is_anthropic(endpoint),
+        }
     }
 
     /// These marks, counting their chat requests against `meter` if there
@@ -191,13 +246,20 @@ impl CacheMarks {
     fn marked<T: Into<Bytes>>(&self, req: Request<T>) -> Request<Bytes> {
         let (mut parts, body) = req.into_parts();
         let body: Bytes = body.into();
-        if !self.on || !parts.uri.path().ends_with("/chat/completions") {
+        if !(self.on || self.anthropic) || !parts.uri.path().ends_with("/chat/completions") {
             return Request::from_parts(parts, body);
         }
         let Ok(mut json) = serde_json::from_slice::<Value>(&body) else {
             return Request::from_parts(parts, body);
         };
-        if !mark_cache_breakpoints(&mut json) {
+        let mut changed = false;
+        if self.anthropic {
+            changed |= speak_to_anthropic(&mut json);
+        }
+        if self.on {
+            changed |= mark_cache_breakpoints(&mut json);
+        }
+        if !changed {
             return Request::from_parts(parts, body);
         }
         // The length changed; reqwest works it out again from the body.
@@ -1169,6 +1231,8 @@ mod tests {
             // Gemini reads only the last mark, which never repeats.
             ("https://openrouter.ai/api/v1", "google/gemini-2.5-pro"),
             ("https://notopenrouter.ai/v1", "deepseek-chat"),
+            // Anthropic's own compatibility layer ignores cache_control.
+            ("https://api.anthropic.com/v1", "claude-sonnet-5-5"),
         ] {
             let body = chat(model, messages.clone());
             assert_eq!(sent(&marks(endpoint, model), &body), body, "{endpoint} {model}");
@@ -1185,6 +1249,42 @@ mod tests {
         let one_shot = CacheMarks::default();
         let body = chat("anthropic/claude-opus-4.1", messages);
         assert_eq!(sent(&one_shot, &body), body);
+    }
+
+    #[test]
+    fn what_anthropic_s_compatible_endpoint_refuses_is_taken_out_of_every_chat_request() {
+        let body = serde_json::json!({
+            "model": "claude-sonnet-5-5",
+            "temperature": 0.2,
+            "top_p": 0.9,
+            "reasoning_effort": "high",
+            "tool_choice": "required",
+            "messages": [{ "role": "user", "content": "hi" }],
+        });
+        let expected = serde_json::json!({
+            "model": "claude-sonnet-5-5",
+            "tool_choice": "auto",
+            "messages": [{ "role": "user", "content": "hi" }],
+        });
+        // A conversation and a one-shot are rewritten alike.
+        let conversation = CacheMarks::for_conversation("https://api.anthropic.com/v1", "claude");
+        assert_eq!(sent(&conversation, &body), expected);
+        let one_shot = CacheMarks::unmarked("https://api.anthropic.com/v1");
+        assert_eq!(sent(&one_shot, &body), expected);
+
+        let named = serde_json::json!({ "tool_choice": { "type": "function", "function": { "name": "answer" } } });
+        let mut named = named;
+        assert!(speak_to_anthropic(&mut named));
+        assert_eq!(named["tool_choice"], "auto");
+        let mut auto = serde_json::json!({ "tool_choice": "auto", "temperature": 1 });
+        assert!(speak_to_anthropic(&mut auto));
+        assert_eq!(auto, serde_json::json!({ "tool_choice": "auto" }));
+        let mut plain = serde_json::json!({ "tool_choice": "none" });
+        assert!(!speak_to_anthropic(&mut plain));
+
+        // Anyone else keeps what was asked, forced tools included.
+        let elsewhere = CacheMarks::unmarked("https://api.openai.com/v1");
+        assert_eq!(sent(&elsewhere, &body), body);
     }
 
     #[test]
@@ -1289,7 +1389,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         static OURS: Shared = Shared::new(direct);
         let (endpoint, accepted) = model_server(true).await;
-        let marks = CacheMarks { shared: &OURS, on: false, meter: None };
+        let marks = CacheMarks { shared: &OURS, on: false, meter: None, anthropic: false };
         let within = |what| tokio::time::timeout(Duration::from_secs(20), what);
         let ask = || {
             Request::builder()

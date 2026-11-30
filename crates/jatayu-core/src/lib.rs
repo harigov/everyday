@@ -136,6 +136,7 @@ pub mod schema;
 pub mod screentime;
 pub mod search;
 pub mod server_backup;
+pub mod setup;
 pub mod speech;
 pub mod store;
 pub mod task;

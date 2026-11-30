@@ -1206,6 +1206,27 @@ pub async fn hello(host: &str, cert_pem: &str) -> CommandResult<Hello> {
     hello_with(&http, &format!("https://{host}")).await
 }
 
+/// Ask whatever is at `host` whether it is a Jatayu server, without trusting
+/// it: fetch its certificate unverified, pin that, and say hello, all within
+/// `within`. Returns what it said and the fingerprint of the certificate it
+/// answered with -- a claim to compare with a pairing link later, not trust.
+///
+/// For discovery, which looks at machines nobody has vouched for and must
+/// give up on a quiet one quickly. Nothing is sent but the handshake and the
+/// unauthenticated `GET /v1/hello`.
+pub async fn probe(host: &str, within: Duration) -> CommandResult<(Hello, String)> {
+    let asked = async {
+        let cert_pem = fetch_certificate(host).await?;
+        let der = crate::tls::pem_to_der(&cert_pem)?;
+        let fingerprint = crate::tls::fingerprint_of(&der);
+        let hello = hello(host, &cert_pem).await?;
+        Ok::<_, CommandError>((hello, fingerprint))
+    };
+    tokio::time::timeout(within, asked)
+        .await
+        .map_err(|_| CommandError::new("network", format!("{host} did not answer in time")))?
+}
+
 async fn hello_with(http: &reqwest::Client, base: &str) -> CommandResult<Hello> {
     http.get(format!("{base}{}", path::HELLO))
         .send()

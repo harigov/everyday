@@ -645,6 +645,15 @@ pub async fn list_remotes() -> CommandResult<Vec<Connection>> {
     Ok(remotes::list())
 }
 
+/// Jatayu servers nearby: announced on this network, or answering on the
+/// tailnet. Lists only -- connecting still needs a code or a password. See
+/// `jatayu_server::discovery`.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn find_servers() -> CommandResult<Vec<jatayu_server::discovery::FoundServer>> {
+    Ok(jatayu_server::discovery::find(std::time::Duration::from_secs(3)).await)
+}
+
 /// What connecting answers with.
 ///
 /// Both halves, because the caller needs both and cannot derive either from

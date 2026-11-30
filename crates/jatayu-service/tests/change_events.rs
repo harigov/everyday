@@ -416,6 +416,7 @@ async fn every_offline_write_announces_what_was_written_down() {
     run(&svc, &h, "save_template", json!({ "template": template })).await;
 
     run(&svc, &h, "save_profile", json!({ "profile": Profile::default() })).await;
+    run(&svc, &h, "save_setup_progress", json!({ "progress": {} })).await;
 
     // ---- tasks, projects, blocks --------------------------------------
     let project = call(&svc, &h, "new_project", json!({ "name": "Renovate" })).await;

@@ -256,6 +256,7 @@ import { bindAssistantOn } from './mock-assistant-day'
 import { MOCK_SECTIONS, mockBrief, mockBriefRoutine, mockBriefRun } from './mock-brief'
 import { isMockDocumentsCommand, mockDocumentFields, mockDocumentsInvoke } from './mock-documents'
 import { mockDomainFor } from './mock-registry'
+import { mockFreshVault } from './mock-setup'
 import { mockScreenMinutes } from './mock-screentime'
 import { isMockFilesCommand, mockFilesInvoke, mockMadePicture } from './mock-files'
 import { mockHealthDaily } from './mock-health'
@@ -4242,12 +4243,19 @@ const modelKeys = new Set<string>(['https://api.openai.com/v1'])
  *  a model on this computer. */
 function mockDecisionEndpoint(d: DecisionConfig): string | null {
   if (d.api === 'local') return null
-  return (
-    (d.url ?? '').replace(/\/+$/, '') ||
-    (d.api === 'openAi'
-      ? 'https://api.openai.com/v1/decisions'
-      : 'https://api.typesafe.ai/v1/systemone')
-  )
+  const typed = (d.url ?? '').replace(/\/+$/, '')
+  if (typed) return typed
+  switch (d.api) {
+    case 'openAi':
+      return 'https://api.openai.com/v1/decisions'
+    case 'google':
+      return 'https://generativelanguage.googleapis.com/v1beta'
+    case 'llm':
+      // A language model answering instead: OpenAI's chat base, its key too.
+      return 'https://api.openai.com/v1'
+    default:
+      return 'https://api.typesafe.ai/v1/systemone'
+  }
 }
 
 /** Every endpoint a configured card points at, sorted, each once. */
@@ -5695,7 +5703,9 @@ export const mockInvoke = async <T>(
   switch (cmd) {
     case 'bootstrap':
       return {
-        vaultExists: true,
+        // `?fresh`: no vault yet, so the first-run screen and then the setup
+        // wizard show (`mock-setup.ts`).
+        vaultExists: !mockFreshVault(),
         defaultPath: '/Users/you/Library/Application Support/Jatayu',
         backends: [
           {

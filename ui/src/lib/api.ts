@@ -7,6 +7,10 @@
 
 import type {
   Account,
+  FoundServer,
+  InterviewAnswers,
+  ModelKind,
+  SetupProgress,
   BriefKind,
   AccountId,
   AccountKind,
@@ -1028,6 +1032,8 @@ export const api = {
 
   /** Every server this copy has paired with. */
   remotes: () => invoke<Connection[]>('list_remotes'),
+  /** Jatayu servers nearby (this network, the tailnet). Desktop shell only. */
+  findServers: () => invoke<FoundServer[]>('find_servers'),
 
   /**
    * Pair from a link somebody copied, and connect.
@@ -1603,6 +1609,16 @@ export const api = {
    */
   profile: () => call('profile', {}),
   saveProfile: (profile: Profile) => call('saveProfile', { profile }),
+  /** The setup wizard's record; null for a vault that never had one. */
+  setupProgress: () => call('setupProgress', {}),
+  saveSetupProgress: (progress: SetupProgress) => call('saveSetupProgress', { progress }),
+  /** The Medium model's draft of the interview: soul, About you, goals, habits. */
+  draftInterview: (answers: InterviewAnswers) => call('draftInterview', { answers }),
+  /** The models of `kind` the provider at `endpoint` offers; `key` is one just typed. */
+  listModels: (kind: ModelKind, endpoint: string, key?: string | null) =>
+    call('listModels', { kind, endpoint, key: key ?? null }),
+  /** This machine's memory, processors and cards, to size local models. */
+  machineInfo: () => call('machineInfo', {}),
 
   /** The assistant's standing work, with when each next runs. */
   routines: () => call('listRoutines', {}),

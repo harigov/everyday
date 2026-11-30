@@ -62,6 +62,8 @@
     SearchSite,
   } from '../lib/types'
   import Companion from './Companion.svelte'
+  import InterviewSheet from './interview/InterviewSheet.svelte'
+  import type { Applied } from './interview/apply'
   import Loading from './Loading.svelte'
   import MailActionsList from './MailActionsList.svelte'
   import SubTabs from './SubTabs.svelte'
@@ -389,6 +391,23 @@
     draft.searchSites = draft.searchSites.filter((_, i) => i !== at)
   }
 
+  // "Help me write this": the interview's sheet, which saves the soul itself.
+  // Its writes bypass this draft, so afterwards the store (which they update) is read and only
+  // the fields the sheet can touch are taken into the draft -- the rest of the
+  // draft keeps whatever was typed here and unsaved, and a Save sends nothing
+  // older than what the sheet kept.
+  let helping = $state(false)
+  function helped(results: Applied[]) {
+    if (!results.some((r) => r.ok)) return
+    // The sheet's own writes put what the vault kept into the store.
+    const fresh = agent.settings
+    if (!fresh || !draft) return
+    draft.instructions = fresh.instructions
+    draft.push = fresh.push
+    draft.timezone = fresh.timezone
+    draft.quietHours = fresh.quietHours
+  }
+
   async function save() {
     if (!draft) return
     if (noticeTimer) clearTimeout(noticeTimer)
@@ -472,34 +491,11 @@
   <div class="panes">
     {#if sub === 'who'}
       <section>
-        <span class="eyebrow">Name</span>
-        <label class="setting">
-          <span>What to call it</span>
-          <input
-            bind:value={draft.name}
-            placeholder="The assistant"
-            maxlength="40"
-            spellcheck="false"
-          />
-        </label>
-        <p class="hint">
-          Used in its own instructions, so it answers to the name, and in the header of the rail.
-          Leave it empty and it is simply “the assistant” — nothing here picks one for you.
-        </p>
-      </section>
-
-      <section>
         <span class="eyebrow">Young Jatayu</span>
         <div class="bird">
           <div class="stage">
             {#if look}
-              <Companion
-                {look}
-                act={SHOW[showing]!.act}
-                width={200}
-                height={170}
-                name={draft.name.trim() || 'Jatayu'}
-              />
+              <Companion {look} act={SHOW[showing]!.act} width={200} height={170} name="Jatayu" />
               <span class="caption">{SHOW[showing]!.caption}</span>
             {:else}
               <span class="caption">Hidden</span>
@@ -541,6 +537,7 @@
           something up, at a laptop while it writes, head tilted while it thinks, a wing up while it
           waits for your answer. It watches the pointer, and it likes being petted — click it.
         </p>
+        <p class="hint">Your assistant is called Jatayu — the wake word is trained on it.</p>
       </section>
 
       <!-- What used to be three sections here -- the endpoint, the key, and the
@@ -569,6 +566,9 @@
          so what goes here is temperament rather than procedure. -->
       <section>
         <span class="eyebrow">Soul</span>
+        <div>
+          <button class="btn" onclick={() => (helping = true)}>Help me write this</button>
+        </div>
         <textarea
           bind:value={draft.instructions}
           rows="6"
@@ -1161,6 +1161,10 @@
       {saving ? 'Saving…' : 'Save'}
     </button>
   </div>
+
+  {#if helping}
+    <InterviewSheet onclose={() => (helping = false)} onapplied={helped} />
+  {/if}
 {/if}
 
 <style>

@@ -79,6 +79,10 @@ pub struct Sharing {
     /// authenticates against, whether or not one happens to be running.
     parts: Mutex<Option<SharedParts>>,
     invitation: Mutex<Option<jatayu_server::pairing::Invitation>>,
+    /// The announcement on the local network, held for as long as the
+    /// listener is. Never set for the loopback listener, and dropped (which
+    /// withdraws it) wherever the listener stops.
+    announcer: Mutex<Option<jatayu_server::discovery::Announcer>>,
 }
 
 struct SharedParts {
@@ -149,11 +153,24 @@ impl Sharing {
 
         let name = service.get().map(|v| v.name()).unwrap_or_else(|| "Jatayu".into());
         let running = jatayu_server::start(service, parts, &config, name).await?;
+        // Findable by other machines on this network while it is on, under
+        // this machine's name rather than the vault's (which is often its
+        // owner's). Nothing listens for it, so nothing is lost where the
+        // network will not carry it. Announced only once the listener is
+        // kept: a failed save below drops `running`, which stops the server,
+        // and an announcement made before it would outlive it.
+        let address = running.address;
+        let fingerprint = running.fingerprint().to_string();
 
         config.enabled = true;
         config.save(&dir)?;
         *self.parts.lock().unwrap() = Some(SharedParts { broadcaster });
         self.listener.set(running);
+        *self.announcer.lock().unwrap() = jatayu_server::discovery::Announcer::start_for(
+            &jatayu_server::discovery::machine_name(),
+            address,
+            &fingerprint,
+        );
         Ok(self.status(&registry))
     }
 
@@ -204,6 +221,7 @@ impl Sharing {
 
     /// Stop answering. Paired devices are remembered.
     pub fn stop(&self) {
+        *self.announcer.lock().unwrap() = None;
         self.listener.stop();
         *self.invitation.lock().unwrap() = None;
     }
@@ -213,6 +231,7 @@ impl Sharing {
     /// For a caller that is about to bind the same address. Signalling a
     /// shutdown is not the same as having shut down.
     pub async fn stop_and_wait(&self) {
+        *self.announcer.lock().unwrap() = None;
         *self.invitation.lock().unwrap() = None;
         self.listener.stop_and_wait().await;
     }

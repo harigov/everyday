@@ -79,7 +79,10 @@ pub async fn choose(
         })?;
         return crate::local::decide::choose(model, content, instructions, options).await;
     }
-    let Some(endpoint) = access.config.endpoint() else {
+    if access.config.api == DecisionApi::Llm {
+        return choose_with_language_model(access, content, instructions, options).await;
+    }
+    let Some(endpoint) = access.config.request_url() else {
         return Err(CommandError::new(codes::INVALID, "the decision model has no address"));
     };
     // A request to the server's shared model counts against the person it is
@@ -92,7 +95,12 @@ pub async fn choose(
     let body = request_body(access, content, instructions, options);
     let mut request = crate::http::client()?.post(endpoint).timeout(DECISION_TIMEOUT).json(&body);
     if let Some(key) = &access.key {
-        request = request.bearer_auth(key);
+        // Gemini's API takes its key in a header of its own, not as a bearer.
+        request = if access.config.api == DecisionApi::Google {
+            request.header("x-goog-api-key", key)
+        } else {
+            request.bearer_auth(key)
+        };
     }
     let response = request.send().await.map_err(|e| {
         if let Some(meter) = &access.meter {
@@ -176,7 +184,139 @@ pub fn request_body(
                 }],
             })
         }
+        // Gemini's Decisions API is TypeSafe's shape with an `input` (text)
+        // where TypeSafe has a `state`, and a description that is an empty
+        // string rather than null.
+        DecisionApi::Google => {
+            let criteria: Map<String, Value> = options
+                .iter()
+                .map(|o| (o.name.trim().to_string(), o.description.trim().into()))
+                .collect();
+            json!({
+                "model": model,
+                "input": content.text,
+                "questions": {
+                    QUESTION: {
+                        "type": "choice",
+                        "instructions": instructions,
+                        "criteria": criteria,
+                    }
+                },
+            })
+        }
+        // A language model is asked through the chat client, never posted a
+        // body of this kind -- see `choose_with_language_model`.
+        DecisionApi::Llm => Value::Null,
     }
+}
+
+/// The most a language model's one-word answer may cost: the Small tier's own
+/// cap, so a model that reasons before it answers still reaches `submit`.
+const LLM_MAX_TOKENS: u32 = jatayu_core::llm::QUICK_MAX_TOKENS;
+
+/// The JSON schema a language model answers a choice under: one property,
+/// `choice`, which can only be the name of an option.
+pub fn llm_schema(options: &[ChoiceOption]) -> Value {
+    let names: Vec<&str> = options.iter().map(|o| o.name.trim()).collect();
+    json!({
+        "type": "object",
+        "properties": { "choice": { "type": "string", "enum": names } },
+        "required": ["choice"],
+    })
+}
+
+/// The system prompt and the message a language model is asked a choice
+/// with: the instructions, each option and when it applies, and the content.
+pub fn llm_prompts(
+    content: &Content,
+    instructions: &str,
+    options: &[ChoiceOption],
+) -> (String, String) {
+    let system = "You sort content into exactly one of a fixed set of options. Follow the \
+        instructions, use each option's description to decide when it applies, and answer \
+        with the name of the single best option."
+        .to_string();
+    let mut user = format!("Instructions:\n{}\n\nOptions:\n", instructions.trim());
+    for o in options {
+        let d = o.description.trim();
+        if d.is_empty() {
+            user.push_str(&format!("- {}\n", o.name.trim()));
+        } else {
+            user.push_str(&format!("- {}: {d}\n", o.name.trim()));
+        }
+    }
+    user.push_str(&format!("\nContent:\n{}", content.text));
+    (system, user)
+}
+
+/// The option a language model's answer names. One that names none is about
+/// this message -- asking again would get the same -- so it is
+/// [`codes::INVALID`]. No probability: mail sorting believes an answer that
+/// carries none.
+pub fn llm_choice(answer: &Value, options: &[ChoiceOption]) -> CommandResult<Choice> {
+    let named = answer.get("choice").and_then(Value::as_str).map(str::trim);
+    match named.and_then(|n| options.iter().find(|o| o.name.trim() == n)) {
+        Some(o) => {
+            Ok(Choice { name: o.name.trim().to_string(), confidence: None, probability: None })
+        }
+        None => Err(CommandError::new(
+            codes::INVALID,
+            "the language model's answer named none of the options",
+        )),
+    }
+}
+
+/// Ask a language model over the chat API, at the address the decision card
+/// holds, with the key it holds.
+async fn choose_with_language_model(
+    access: &DecisionAccess,
+    content: &Content,
+    instructions: &str,
+    options: &[ChoiceOption],
+) -> CommandResult<Choice> {
+    use jatayu_core::llm::{
+        LLMConfig, LLMModelConfig, LLMProviderConfig, ModelAccess, ModelTier, Provider,
+    };
+    let Some(endpoint) = access.config.endpoint() else {
+        return Err(CommandError::new(codes::INVALID, "the decision model has no address"));
+    };
+    let model = LLMModelConfig {
+        model: access.config.model.trim().to_string(),
+        temperature: Some(0.0),
+        max_tokens: Some(LLM_MAX_TOKENS),
+        reasoning_effort: None,
+    };
+    let config = LLMConfig {
+        connection: LLMProviderConfig {
+            provider: Provider::OpenAi,
+            base_url: Some(endpoint.to_string()),
+        },
+        model: model.clone(),
+    };
+    let model_access = ModelAccess {
+        tier: ModelTier::Small,
+        config,
+        key: access.key.clone(),
+        acknowledgement: access.acknowledgement.clone(),
+        meter: access.meter.clone(),
+    };
+    let client =
+        crate::llm::client_for(&model_access).map_err(|e| CommandError::new(codes::PROVIDER, e))?;
+    let (system, user) = llm_prompts(content, instructions, options);
+    let answer = crate::quick::run_prompt(client, &model, &system, &user, llm_schema(options))
+        .await
+        .map_err(|e| {
+            // "Did not answer" is about this message -- asking again would get
+            // the same -- where a failed request is about the model: the first
+            // is passed over like a refusal, the second waited out. Without
+            // this, one message a model will not classify stopped sorting.
+            if e.code == codes::QUICK && e.message == crate::quick::NO_ANSWER {
+                CommandError::new(codes::INVALID, "the language model replied without answering")
+            } else {
+                e
+            }
+        })?;
+    llm_choice(&answer, options)
 }
 
 /// The one answer, out of either API's response.
@@ -191,6 +331,10 @@ pub fn parse_answer(api: DecisionApi, response: &Value) -> CommandResult<Choice>
         DecisionApi::OpenAi => response.get("answers").and_then(Value::as_array).and_then(|a| {
             a.iter().find(|x| x.get("name").and_then(Value::as_str) == Some(QUESTION))
         }),
+        // Gemini keys answers by question name, as TypeSafe does.
+        DecisionApi::Google => response.get("answers").and_then(|a| a.get(QUESTION)),
+        // A language model's answer is read by `llm_choice`, not here.
+        DecisionApi::Llm => None,
     };
     let Some(answer) = answer else {
         return Err(CommandError::new(codes::PROVIDER, "the decision model did not answer"));
@@ -245,7 +389,14 @@ fn refused(status: u16, body: &[u8]) -> CommandError {
         })
         .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
     let detail: String = crate::http::strip_url(detail.trim()).chars().take(300).collect();
+    // Gemini answers a bad key as a 400, the same status it uses for content
+    // it will not take. Only the first is about the model rather than this
+    // message, and mistaking it for the second would skip every message
+    // instead of waiting out a bad key.
+    let key_trouble = matches!(status, 400 | 403)
+        && (body_has(body, "API_KEY_INVALID") || body_has(body, "PERMISSION_DENIED"));
     let (code, what) = match status {
+        _ if key_trouble => (codes::PROVIDER, "the decision model's key was refused".to_string()),
         401 | 403 => (codes::PROVIDER, "the decision model's key was refused".to_string()),
         404 => (codes::PROVIDER, "nothing answers at the decision model's address".to_string()),
         429 | 529 => (codes::RATE_LIMITED, "the decision model is busy".to_string()),
@@ -258,6 +409,10 @@ fn refused(status: u16, body: &[u8]) -> CommandError {
     };
     let message = if detail.is_empty() { what } else { format!("{what}: {detail}") };
     CommandError::new(code, message)
+}
+
+fn body_has(body: &[u8], needle: &str) -> bool {
+    String::from_utf8_lossy(body).contains(needle)
 }
 
 #[cfg(test)]
@@ -328,6 +483,50 @@ mod tests {
                 }]
             })
         );
+    }
+
+    #[test]
+    fn google_is_asked_with_an_input_and_named_questions() {
+        let a = access(DecisionApi::Google);
+        let body = request_body(&a, &content(), "Which?", &options());
+        assert_eq!(body["input"], "subject: Your order has shipped");
+        assert_eq!(body["questions"]["category"]["criteria"]["Other"], "");
+        assert_eq!(body["questions"]["category"]["criteria"]["Receipts"], "Orders and shipping.");
+        assert!(a.config.request_url().unwrap().ends_with("/decisions"));
+        let answer = json!({ "answers": { "category": {
+            "type": "choice", "choice": "Other", "confidence": 0.9,
+            "probabilities": { "Receipts": 0.1, "Other": 0.9 }
+        }}});
+        assert_eq!(
+            parse_answer(DecisionApi::Google, &answer).unwrap(),
+            Choice { name: "Other".into(), confidence: Some(0.9), probability: Some(0.9) }
+        );
+    }
+
+    #[test]
+    fn a_google_bad_key_is_not_a_bad_message() {
+        let key = refused(400, br#"{"error":{"code":400,"message":"API key not valid","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}"#);
+        assert_eq!(key.code, codes::PROVIDER);
+        assert!(!about_this_request(&key));
+        assert_eq!(
+            refused(403, br#"{"error":{"status":"PERMISSION_DENIED"}}"#).code,
+            codes::PROVIDER
+        );
+        let safety = refused(400, br#"{"error":{"code":"safety","message":"blocked"}}"#);
+        assert!(about_this_request(&safety), "a content refusal is about the message");
+    }
+
+    #[test]
+    fn a_language_model_chooses_among_the_names() {
+        let schema = llm_schema(&options());
+        assert_eq!(schema["properties"]["choice"]["enum"], json!(["Receipts", "Other"]));
+        let (_, user) = llm_prompts(&content(), "Which?", &options());
+        assert!(user.contains("- Receipts: Orders and shipping."), "{user}");
+        assert!(user.contains("- Other\n"), "{user}");
+        let ok = llm_choice(&json!({ "choice": " Other " }), &options()).unwrap();
+        assert_eq!(ok, Choice { name: "Other".into(), confidence: None, probability: None });
+        let e = llm_choice(&json!({ "choice": "Nope" }), &options()).unwrap_err();
+        assert!(about_this_request(&e));
     }
 
     #[test]

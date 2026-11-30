@@ -284,6 +284,8 @@ export function accessEqual(a: AgentMailAccess, b: AgentMailAccess): boolean {
  *  the two never disagree about what a base URL is called. */
 export const KNOWN_LLM_ENDPOINTS: { label: string; url: string }[] = [
   { label: 'OpenAI', url: '' },
+  { label: 'Google', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { label: 'Anthropic', url: 'https://api.anthropic.com/v1' },
   { label: 'Ollama', url: 'http://localhost:11434/v1' },
   { label: 'LM Studio', url: 'http://localhost:1234/v1' },
   { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
@@ -345,6 +347,13 @@ export const KNOWN_DECISION_ENDPOINTS: {
     url: 'https://api.openai.com/v1/decisions',
     model: 'gpt-6-luna',
   },
+  {
+    label: 'Gemini Decisions',
+    provider: 'Google',
+    api: 'google',
+    url: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-decision-1',
+  },
 ]
 
 /** What a decision model on this computer starts as: `LocalDecisionModel::default`. */
@@ -358,9 +367,12 @@ export const LOCAL_DECISION_MODEL: LocalDecisionModel = 'd3Nano'
  */
 export function decisionEndpointOf(d: Pick<DecisionConfig, 'api' | 'url'>): string | null {
   if (d.api === 'local') return null
-  return (
-    (d.url ?? '').replace(/\/+$/, '') || KNOWN_DECISION_ENDPOINTS.find((k) => k.api === d.api)!.url
-  )
+  const typed = (d.url ?? '').replace(/\/+$/, '')
+  if (typed) return typed
+  // A language model answering instead: OpenAI's base when no address is set,
+  // as `DecisionApi::Llm.default_url()` says.
+  if (d.api === 'llm') return OPENAI_BASE_URL
+  return KNOWN_DECISION_ENDPOINTS.find((k) => k.api === d.api)?.url ?? null
 }
 
 /** What to call a decision model's provider in a sentence. */
@@ -415,6 +427,10 @@ export function imageEndpointOf(g: ImageGeneratorConfig): string | null {
       return null
     case 'openAi':
       return OPENAI_BASE_URL
+    case 'google':
+      return GOOGLE_SPEECH_ENDPOINT
+    case 'compatible':
+      return g.baseUrl.trim().replace(/\/+$/, '') || null
   }
 }
 
@@ -432,6 +448,8 @@ export function voiceEndpointOf(s: SynthesiserConfig): string | null {
       return null
     case 'openAi':
       return OPENAI_BASE_URL
+    case 'google':
+      return GOOGLE_SPEECH_ENDPOINT
     case 'compatible':
       return s.baseUrl.trim().replace(/\/+$/, '') || null
   }

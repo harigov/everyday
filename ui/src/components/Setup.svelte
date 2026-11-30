@@ -3,6 +3,7 @@
   import { mobileShell } from '../lib/api'
   import Logo from './Logo.svelte'
   import Connect from './Connect.svelte'
+  import type { Audience } from '../lib/types'
 
   /**
    * Which of the two things somebody is here to do.
@@ -25,6 +26,11 @@
   let password = $state('')
   let confirm = $state('')
   let encrypt = $state(true)
+  // The wizard's first two questions. Kept on `app` rather than sent with the
+  // vault: the record they belong to cannot be written until the vault
+  // exists, and `createVault` is what starts it.
+  let audience = $state<Audience>('justMe')
+  let devices = $state(true)
   let busy = $state(false)
   let acknowledged = $state(false)
   // The storage and encryption choices, folded away: nearly everybody keeps
@@ -99,6 +105,7 @@
         const v = value(f.key).trim()
         if (v) chosen[f.key] = v
       }
+      app.pendingSetup = { audience, devices }
       await app.createVault({
         path,
         name: name.trim() || 'My Vault',
@@ -145,14 +152,17 @@
           role="tab"
           aria-selected={mode === 'create'}
           class:on={mode === 'create'}
-          onclick={() => (mode = 'create')}>Make a new vault</button
+          onclick={() => (mode = 'create')}
+          ><span class="full">Set up a new Jatayu</span><span class="short">New</span></button
         >
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'connect'}
           class:on={mode === 'connect'}
-          onclick={() => (mode = 'connect')}>Use one on another computer</button
+          onclick={() => (mode = 'connect')}
+          ><span class="full">Connect to an existing one</span><span class="short">Connect</span
+          ></button
         >
       </div>
     {/if}
@@ -160,6 +170,42 @@
     {#if mode === 'connect'}
       <Connect />
     {:else}
+      <span class="field-label" id="who-label">Who will use it?</span>
+      <div class="seg-group" role="radiogroup" aria-labelledby="who-label">
+        <button
+          type="button"
+          class="seg-opt"
+          class:on={audience === 'justMe'}
+          role="radio"
+          aria-checked={audience === 'justMe'}
+          onclick={() => (audience = 'justMe')}>Just me</button
+        >
+        <button
+          type="button"
+          class="seg-opt"
+          class:on={audience === 'household'}
+          role="radio"
+          aria-checked={audience === 'household'}
+          onclick={() => (audience = 'household')}>Me and others</button
+        >
+      </div>
+      <p class="hint">
+        {audience === 'household'
+          ? 'A household server: each person has their own private vault, sealed under their own password.'
+          : 'One vault, yours alone.'}
+      </p>
+
+      <label class="check-row devices">
+        <input type="checkbox" bind:checked={devices} />
+        <span>
+          <b>Use it from your phone and other computers</b>
+          <small
+            >Each phone or computer is paired once with a one-time code, over an encrypted
+            connection.</small
+          >
+        </span>
+      </label>
+
       <label class="field-label" for="name">What should we call it?</label>
       <input id="name" class="field" bind:value={name} placeholder="My Vault" />
 
@@ -296,6 +342,10 @@
     font-weight: 600;
   }
 
+  .devices {
+    margin-top: var(--sp-3);
+  }
+
   .advanced {
     margin-top: var(--sp-3);
   }
@@ -430,12 +480,26 @@
      the screen allows, and a finger's height for each thing to press. The
      page scrolls (`.scroll`), so a long form stays reachable with the
      keyboard up. */
+  .short {
+    display: none;
+  }
   :global([data-phone]) .setup {
-    padding: calc(var(--safe-top) + var(--sp-6)) calc(var(--safe-right) + var(--sp-4))
-      calc(var(--safe-bottom) + var(--sp-6)) calc(var(--safe-left) + var(--sp-4));
+    padding: 0;
   }
   :global([data-phone]) .card {
-    padding: var(--sp-6) var(--sp-4) var(--sp-5);
+    width: 100%;
+    min-height: 100%;
+    padding: calc(var(--safe-top) + var(--sp-6)) calc(var(--safe-right) + var(--sp-4))
+      calc(var(--safe-bottom) + var(--sp-6)) calc(var(--safe-left) + var(--sp-4));
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global([data-phone]) .modes .full {
+    display: none;
+  }
+  :global([data-phone]) .modes .short {
+    display: inline;
   }
   :global([data-phone]) .sub {
     margin-bottom: var(--sp-5);

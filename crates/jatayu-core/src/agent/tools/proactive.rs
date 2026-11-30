@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::trackers::is_out_of_reach;
 use super::{Args, Tool, ToolContext, day, number, one_of, schema, text};
+use crate::agent::ASSISTANT_NAME;
 use crate::agent::proactive::{
     Horizon, MAX_PAUSE_WHY_CHARS, MAX_PICTURE_CHARS, MAX_PRIORITY_CHARS, MAX_WAKE_REASON_CHARS,
     NextWake, Pause, reply_rates, validate_pauses,
@@ -32,9 +33,6 @@ const HORIZONS: &[&str] = &["month", "week", "day"];
 const HABIT_HISTORY_DAYS: i64 = 120;
 /// The most a prepared set of steps may run to, in characters.
 const MAX_STEPS_CHARS: usize = 2_000;
-/// The name a section prepared for a task is signed with when the assistant
-/// has not been given one of its own.
-const PREPARED_BY: &str = "Jatayu";
 
 pub(super) static TOOLS: &[Tool] = &[
     tool!(
@@ -686,9 +684,8 @@ fn run_prepare_task(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         );
     }
 
-    // Signed with the name the person gave the assistant, as its journal is.
-    let named = ctx.vault.agent_settings().map(|s| s.name.trim().to_string()).unwrap_or_default();
-    let by = if named.is_empty() { PREPARED_BY } else { named.as_str() };
+    // Signed with the assistant's name, which is always the same one.
+    let by = ASSISTANT_NAME;
     let heading = match minutes {
         Some(m) => format!("Prepared by {by} on {}, about {m} minutes:", ctx.today),
         None => format!("Prepared by {by} on {}:", ctx.today),

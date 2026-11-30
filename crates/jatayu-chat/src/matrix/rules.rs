@@ -9,6 +9,7 @@
 //! any of them has to get past a test that says what it is for.
 
 use crate::connector::{ChatError, ChatId, MessageRef};
+use jatayu_core::agent::ASSISTANT_NAME;
 use jiff::Timestamp;
 use matrix_sdk::deserialized_responses::EncryptionInfo;
 use matrix_sdk::encryption::LocalTrust;
@@ -356,14 +357,10 @@ impl Reported {
     }
 }
 
-/// What the bot says when it makes a room for itself and the owner.
-///
-/// `assistant_name` is what the person called their assistant; empty means it
-/// has no name.
-pub(crate) fn greeting(assistant_name: &str) -> String {
-    let name = assistant_name.trim();
-    let name = if name.is_empty() { "the assistant" } else { name };
-    format!("Hi \u{2014} this is {name}. Ask me anything. `!help` lists commands.")
+/// What the bot says when it makes a room for itself and the owner. The
+/// assistant is always called [`ASSISTANT_NAME`], whatever name is stored.
+pub(crate) fn greeting() -> String {
+    format!("Hi \u{2014} this is {ASSISTANT_NAME}. Ask me anything. `!help` lists commands.")
 }
 
 /// The sentence Settings shows while the connector is up.
@@ -816,12 +813,9 @@ mod tests {
     #[test]
     fn the_greeting_names_the_assistant_and_points_at_help() {
         assert_eq!(
-            greeting("Juno"),
-            "Hi \u{2014} this is Juno. Ask me anything. `!help` lists commands."
+            greeting(),
+            "Hi \u{2014} this is Jatayu. Ask me anything. `!help` lists commands."
         );
-        assert!(greeting("").contains("this is the assistant."));
-        assert!(greeting("  \n").contains("this is the assistant."));
-        assert!(greeting("Juno").contains("!help"));
     }
 
     #[test]

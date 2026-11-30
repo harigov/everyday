@@ -556,7 +556,7 @@ mod tests {
             date(2026, 9, 8),
         );
         let mine = prompt.find("I am a nurse").unwrap();
-        let house = prompt.find("the assistant built into Jatayu").unwrap();
+        let house = prompt.find("the assistant built into this app").unwrap();
         assert!(mine < house, "the person's own instructions should be read first");
         assert_eq!(prompt.matches("I am a nurse").count(), 1, "said once, not twice");
     }
@@ -583,7 +583,7 @@ mod tests {
         assert!(intro < soul, "it says whose it is before it is read: {prompt}");
         assert!(prompt.contains("this wins"), "and that it governs tone and style");
         assert!(
-            !prompt.contains("You are the assistant built into"),
+            !prompt.contains("You are Jatayu, the assistant"),
             "the house sentence must not answer it with an identity of its own: {prompt}"
         );
         assert!(prompt.contains("holds whoever you are"), "the house rules still hold");
@@ -602,11 +602,11 @@ mod tests {
         );
         assert!(!plain.contains("who they want you to be"));
         assert!(!plain.contains("However the conversation"));
-        assert!(plain.starts_with("You are the assistant built into Jatayu"));
+        assert!(plain.starts_with("You are Jatayu, the assistant built into this app"));
     }
 
     #[test]
-    fn a_named_assistant_is_told_its_name_and_an_unnamed_one_is_not() {
+    fn the_assistant_is_always_told_it_is_called_jatayu_whatever_is_stored() {
         let anonymous = system_prompt(
             &AgentSettings::default(),
             &crate::profile::Profile::default(),
@@ -614,15 +614,15 @@ mod tests {
             &[],
             date(2026, 9, 8),
         );
-        assert!(anonymous.starts_with("You are the assistant built into Jatayu"));
-        assert!(!anonymous.contains("Your name is"), "nothing names it on anybody's behalf");
+        assert!(anonymous.starts_with("You are Jatayu, the assistant built into this app"));
 
         let s = AgentSettings { name: "  Robin  ".into(), ..Default::default() };
         let named =
             system_prompt(&s, &crate::profile::Profile::default(), &[], &[], date(2026, 9, 8));
-        assert!(named.starts_with("Your name is Robin."), "got: {named}");
+        assert!(named.starts_with("You are Jatayu,"), "got: {named}");
+        assert!(!named.contains("Robin"), "the stored name is ignored: {named}");
         assert!(
-            named.contains("the assistant built into Jatayu. It is where the person you work for keeps their life"),
+            named.contains("the assistant built into this app. It is where the person you work for keeps their life"),
             "the house sentence still has to follow it: {named}"
         );
     }
@@ -702,7 +702,7 @@ mod tests {
         );
         assert!(
             prompt.contains(
-                "built into Jatayu. It is where Hari keeps their life: a journal, tasks and \
+                "built into this app. It is where Hari keeps their life: a journal, tasks and \
                  projects, mail and the Feed.\n\nYou work for them, and only them"
             ),
             "{prompt}"
@@ -1198,7 +1198,7 @@ mod tests {
             system_prompt(&s, &crate::profile::Profile::default(), &[], &[], date(2026, 9, 8));
         assert!(!prompt.contains("---"), "whitespace is not instructions");
         assert!(!prompt.ends_with("\n\n"), "no empty section at the end");
-        assert!(prompt.starts_with("You are the assistant"));
+        assert!(prompt.starts_with("You are Jatayu, the assistant"));
     }
 
     #[test]

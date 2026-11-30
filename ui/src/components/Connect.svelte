@@ -11,7 +11,9 @@
   // point of the arrangement, so it can do nothing at all without a route to
   // the machine that holds it.
   import { app } from '../lib/state.svelte'
-  import { hasShell, mobileShell } from '../lib/api'
+  import { api, hasShell, isMock, mobileShell } from '../lib/api'
+  import type { FoundServer } from '../lib/types'
+  import { foundServerLink } from './onboarding/setup-helpers'
   import { friendlyDate } from '../lib/format'
   import { isoDate } from '../lib/time'
   import { isPairingLink, parseEnrollLink } from '../lib/legacy'
@@ -47,7 +49,62 @@
   // is let through too: the shell reads every spelling and says what is wrong
   // with a link it cannot use, so this only keeps the button off for text that
   // is plainly not a link at all.
+  // Servers found nearby. Asking is a few seconds of looking, so it starts
+  // when the screen opens and the list fills in; it never connects by itself.
+  const canFind = (hasShell && !mobileShell) || isMock
+  let looking = $state(canFind)
+  let found = $state<FoundServer[]>([])
+  /** The found server picked, and the code shown on that computer for it. */
+  let picked = $state<FoundServer | null>(null)
+  let code = $state('')
+  /** A server found on the local network that was tapped: only a claim (see
+   *  `pick`), so it gets a note and the pairing link field, nothing else. */
+  let unverified = $state<FoundServer | null>(null)
+  let linkInput = $state<HTMLInputElement>()
+
+  if (canFind) {
+    void api
+      .findServers()
+      .then((list) => (found = list))
+      .catch(() => {})
+      .finally(() => (looking = false))
+  }
+
+  function pick(server: FoundServer) {
+    code = ''
+    unverified = null
+    if (server.via !== 'tailnet') {
+      // Anybody on the same Wi-Fi can announce a "My Vault" with a certificate
+      // of their own, and pinning the fingerprint the probe saw would send the
+      // one-time code (or a person's password) to them. Only a link copied
+      // from the real computer carries a fingerprint that can be trusted, so
+      // nothing is built from the probe: say so and ask for the link.
+      picked = null
+      link = ''
+      way = 'pair'
+      unverified = server
+      linkInput?.focus()
+      return
+    }
+    if (server.multiUser) {
+      // A household server is joined or signed in to, with the fields below.
+      picked = null
+      link = foundServerLink(server)
+      way = 'login'
+      password = ''
+      repeat = ''
+    } else {
+      picked = server
+      link = ''
+      way = 'pair'
+    }
+  }
+
+  /** What Connect sends: the picked server's link with the typed code, or
+   *  whatever was pasted. */
+  const pairLink = $derived(picked ? foundServerLink(picked, code) : link.trim())
   const ready = $derived(isPairingLink(link))
+  const pairReady = $derived(picked ? code.trim().length > 0 : ready)
   const loginReady = $derived(ready && user.trim().length > 0 && password.length > 0)
   const joinProblem = $derived.by(() => {
     if (password.length > 0 && password.length < 8) return 'Use at least 8 characters.'
@@ -61,6 +118,8 @@
   /** An invitation link pasted in: it is for joining, and it carries the
    *  code and the name, so the join form is ready without retyping. */
   function linkChanged() {
+    picked = null
+    unverified = null
     const enroll = parseEnrollLink(link)
     if (!enroll) return
     way = 'join'
@@ -100,10 +159,10 @@
   const known = $derived(app.remotes)
 
   async function connect() {
-    if (!ready || busy) return
+    if (!pairReady || busy) return
     busy = true
     try {
-      await app.connectRemote(link.trim())
+      await app.connectRemote(pairLink)
     } finally {
       busy = false
     }
@@ -165,11 +224,75 @@
     </ul>
   {/if}
 
+  {#if canFind && (looking || found.length > 0)}
+    <div class="nearby">
+      <span class="eyebrow">Found nearby</span>
+      {#if looking}
+        <p class="lead">Looking nearby…</p>
+      {/if}
+      {#each found as server (server.fingerprint + server.host)}
+        <button
+          class="row"
+          class:picked={(picked ?? unverified)?.host === server.host}
+          onclick={() => pick(server)}
+          disabled={busy}
+        >
+          <Icon name="monitor" />
+          <span class="what">
+            <span class="name">{server.name}</span>
+            <span class="host"
+              ><span class="addr">{server.host}</span> · {server.via === 'tailnet'
+                ? 'on your tailnet'
+                : 'on this network'}</span
+            >
+            {#if server.multiUser || server.locked}
+              <span class="badges">
+                {#if server.multiUser}<span class="badge">Household server</span>{/if}
+                {#if server.locked}<span class="badge">Locked</span>{/if}
+              </span>
+            {/if}
+          </span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if unverified}
+    <p class="lead" role="status">
+      <strong>{unverified.name}</strong> was found on this network, but anybody on the same Wi-Fi
+      could pretend to be it. To connect safely, copy the pairing link from that computer (<strong
+        >Settings → Vault → Share on the network</strong
+      >) and paste it below.
+    </p>
+  {/if}
+
+  {#if picked}
+    <p class="lead">
+      <strong>{picked.name}</strong> is ready to be paired with. On that computer, open
+      <strong>Settings → Vault → Share on the network</strong> and choose
+      <strong>Add a computer</strong>; type the code it shows.
+    </p>
+    <label class="linkfield">
+      <span>Code shown on that computer</span>
+      <input
+        type="text"
+        bind:value={code}
+        placeholder="The one-time code"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="none"
+        disabled={busy}
+        onkeydown={(e) => e.key === 'Enter' && connect()}
+      />
+    </label>
+  {/if}
+
   <label class="linkfield">
     <span>Pairing link</span>
     <input
       type="text"
       bind:value={link}
+      bind:this={linkInput}
       oninput={linkChanged}
       placeholder="jatayu://pair?host=…"
       spellcheck="false"
@@ -180,7 +303,7 @@
   </label>
 
   {#if way === 'pair'}
-    <button class="primary" onclick={connect} disabled={!ready || busy}>
+    <button class="primary" onclick={connect} disabled={!pairReady || busy}>
       {busy ? 'Connecting…' : 'Connect'}
     </button>
     <p class="ways">
@@ -369,6 +492,7 @@
 
   .what {
     display: flex;
+    flex: 1;
     flex-direction: column;
     min-width: 0;
   }
@@ -378,6 +502,25 @@
   }
 
   .host {
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+  }
+
+  .nearby {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .row.picked {
+    border-color: var(--accent);
+  }
+
+  .badge {
+    flex: none;
+    padding: 0 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
     color: var(--fg-muted);
     font-size: var(--text-xs);
   }
@@ -482,6 +625,15 @@
     font-size: var(--text-sm);
   }
   :global([data-phone]) .host {
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
+  }
+  :global([data-phone]) .addr {
+    white-space: nowrap;
+  }
+  :global([data-phone]) .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+    margin-top: 2px;
   }
 </style>

@@ -196,6 +196,7 @@ mod record;
 mod routines;
 mod screentime;
 mod secrets;
+mod setup_progress;
 mod tasks;
 mod trackers;
 mod writing;

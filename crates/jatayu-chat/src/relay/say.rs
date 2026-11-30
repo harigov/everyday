@@ -1,6 +1,7 @@
 //! What is said: the wording of replies, questions and notices, as small pure functions.
 
 use super::*;
+use jatayu_core::agent::ASSISTANT_NAME;
 
 // ---- what is said -----------------------------------------------------------
 
@@ -40,15 +41,9 @@ pub(crate) fn final_reply(
 }
 
 /// What the bot says about itself: what it is, what to type.
-pub(crate) fn help_text(assistant_name: &str) -> String {
-    let name = assistant_name.trim();
-    let who = if name.is_empty() {
-        "your assistant".to_string()
-    } else {
-        format!("{}, your assistant", escape_markdown(name))
-    };
+pub(crate) fn help_text() -> String {
     format!(
-        "I'm {who} from Jatayu \u{2014} the same one that lives on your computer, answering \
+        "I'm {ASSISTANT_NAME}, your assistant, from Jatayu \u{2014} the same one that lives on your computer, answering \
          from this chat. Ask for what you would ask for there: what's on today, a reply to \
          someone, a task added.\n\n\
          - `!new` starts a new conversation\n\
