@@ -665,8 +665,10 @@ impl Service {
     /// `send_message`, for somebody who is not at this machine.
     ///
     /// Creates the conversation, marked with `via`, if it does not exist.
-    /// Destructive calls always ask, whatever `confirm_destructive` says,
-    /// and the context tells the model where the person is writing from.
+    /// A destructive call still asks when this message did not ask for it,
+    /// whatever `confirm_destructive` says. One this message did ask for, or
+    /// that they already agreed to, does not: the message is the yes. The
+    /// context tells the model where the person is writing from.
     /// Raises the same change events `send_message` does, stamped with the
     /// origin `"chat"`.
     ///

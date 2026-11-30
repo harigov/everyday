@@ -148,7 +148,10 @@ pub fn spoken_answer(heard: &str) -> SpokenAnswer {
 /// deleting one is here with deleting an event. A project, a whole shelf's
 /// worth, a tracker, a memory, a note, a journal entry and a reading or log
 /// are not: nobody asked for them by voice, and removing one is not undone,
-/// or is a personal record that stays behind a card.
+/// or is a personal record that stays behind a card. A typed chat message
+/// may approve a wider set of those deletes -- a project, a note, a memory --
+/// because the person can put the record back. That list lives with the
+/// chat gate, not here.
 pub const CHANGED_BY_VOICE: &[&str] = &[
     "create_task",
     "update_task",
@@ -184,6 +187,8 @@ const REMOVING: &[&str] = &[
     "wipe",
     "rid",
     "bin",
+    "forget",
+    "undo",
 ];
 
 /// Words that ask for an event to move or go. All an event's guests are
@@ -239,14 +244,100 @@ const NEGATION_REACH: usize = 4;
 /// but don't delete anything"). A request that asked in other words is asked
 /// about aloud, and a yes does it.
 pub fn request_asks_for(kind: &str, request: &str) -> bool {
-    let wanted = match kind {
-        "destructive" => REMOVING,
-        "outward" => RESCHEDULING,
-        "keep" => ADDING,
+    match words_for(kind) {
+        Some(wanted) => text_asks(request, wanted, WhoAsked::Person),
+        None => false,
+    }
+}
+
+/// [`request_asks_for`] for what the assistant just proposed. A proposal is
+/// often itself a question ("Should I delete the dentist?"), which the
+/// person's own message is not allowed to be, so the question-opener check
+/// is skipped. A negation still governs the verb.
+pub fn proposal_asks_for(kind: &str, proposal: &str) -> bool {
+    match words_for(kind) {
+        Some(wanted) => text_asks(proposal, wanted, WhoAsked::Assistant),
+        None => false,
+    }
+}
+
+fn words_for(kind: &str) -> Option<&'static [&'static str]> {
+    match kind {
+        "destructive" => Some(REMOVING),
+        "outward" => Some(RESCHEDULING),
+        "keep" => Some(ADDING),
+        _ => None,
+    }
+}
+
+/// Whose words `text` is. A person's message that opens as a question is not
+/// a request; the assistant's previous reply often is a question, and still is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhoAsked {
+    Person,
+    Assistant,
+}
+
+/// Whether `text` asks, in so many words, to save what `tool` saves.
+///
+/// Finer than [`request_asks_for`] of kind `keep`, which is any adding: "remind
+/// me" is a task, not a memory, and "add a skill" is not a reminder. A task
+/// matches task and reminder words only, so "create a routine" does not
+/// approve one. [`WhoAsked::Assistant`] may open as a question. A person's
+/// own message that only asks about the thing ("what skills do I have?")
+/// does not ask to save one.
+pub fn save_was_asked(tool: &str, text: &str, who: WhoAsked) -> bool {
+    let wanted: &[&str] = match tool {
+        "remember" | "confirm_memory" => &["remember", "memorise", "memorize", "memory"],
+        // Not [`ADDING`]: "add", "create" and "make" also name a skill, a
+        // routine or a note, and those must not skip the keep question for
+        // a task.
+        "create_task" | "update_task" => &["task", "tasks", "remind", "reminder", "reminders"],
+        "create_skill" | "update_skill" => &["skill"],
+        "create_routine" | "update_routine" => &["routine"],
+        "update_profile" => &["profile"],
+        "accept_proposal" => &["proposal"],
+        "remember_pronunciation" => &["pronounce", "pronounced", "pronunciation"],
         _ => return false,
     };
-    let words = words(request);
-    if words.first().is_some_and(|first| ASKING_ABOUT.contains(&first.as_str())) {
+    text_asks(text, wanted, who)
+}
+
+/// Whether `text` uses a word for removing something or moving an event,
+/// whatever else it says. A typed reply that does is a new message, not a
+/// bare no to a waiting question: "cancel the team sync" and "what did I
+/// cancel?" both say cancel.
+pub fn mentions_a_change(text: &str) -> bool {
+    words(text).iter().any(|word| {
+        let word = word.as_str();
+        REMOVING.contains(&word) || RESCHEDULING.contains(&word)
+    })
+}
+
+/// Words that make a short agreement a real yes. "Please" and "thanks" on
+/// their own are polite, not a decision, so they are not here; "yes please"
+/// and "of course" are.
+const ASSENT: &[&str] =
+    &["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "absolutely", "go", "do", "course"];
+
+/// A short reply that agrees, and says so with a word of assent. "Thanks" or
+/// "please" alone is not one.
+pub fn agrees(heard: &str) -> bool {
+    spoken_answer(heard) == SpokenAnswer::Yes
+        && words(heard).iter().any(|word| ASSENT.contains(&word.as_str()))
+}
+
+/// Whether `text` uses one of `wanted` as a request to act.
+///
+/// [`WhoAsked::Person`] rejects a leading question word ("what did I
+/// cancel?"). [`WhoAsked::Assistant`] does not: the assistant's own last
+/// message is allowed to be a question. A negation within [`NEGATION_REACH`]
+/// still cancels the verb, either way.
+fn text_asks(text: &str, wanted: &[&str], who: WhoAsked) -> bool {
+    let words = words(text);
+    if who == WhoAsked::Person
+        && words.first().is_some_and(|first| ASKING_ABOUT.contains(&first.as_str()))
+    {
         return false;
     }
     words.iter().enumerate().any(|(at, word)| {
@@ -548,6 +639,8 @@ mod tests {
             "I cancelled it, so drop it from the list",
             "can you delete the dentist task?",
             "I don't need it any more, delete it",
+            "undo that",
+            "forget that memory",
         ] {
             assert!(request_asks_for("destructive", said), "{said}");
         }
@@ -563,10 +656,45 @@ mod tests {
             "did you delete it?",
             "save it to Dropbox",
             "I cancelled the meeting",
+            "don't forget the milk",
+            "Should I delete the dentist?",
             "",
         ] {
             assert!(!request_asks_for("destructive", said), "{said}");
         }
+        assert!(
+            proposal_asks_for("destructive", "Should I delete the dentist?"),
+            "a proposal may be a question"
+        );
+        assert!(!proposal_asks_for("destructive", "I would not delete it."));
+        assert!(save_was_asked("remember", "remember that I take the train", WhoAsked::Person));
+        assert!(!save_was_asked("remember", "remind me to take the train", WhoAsked::Person));
+        assert!(save_was_asked("remember", "Should I remember that?", WhoAsked::Assistant));
+        assert!(save_was_asked(
+            "create_skill",
+            "add a skill for filing receipts",
+            WhoAsked::Person
+        ));
+        assert!(!save_was_asked("create_skill", "add a task to file receipts", WhoAsked::Person));
+        assert!(save_was_asked("create_task", "remind me to take the train", WhoAsked::Person));
+        assert!(save_was_asked("create_task", "add a task to file receipts", WhoAsked::Person));
+        assert!(save_was_asked("create_task", "a reminder at nine", WhoAsked::Person));
+        assert!(!save_was_asked(
+            "create_task",
+            "add a skill for filing receipts",
+            WhoAsked::Person
+        ));
+        assert!(!save_was_asked("create_task", "create a routine", WhoAsked::Person));
+        assert!(!save_was_asked("create_task", "make a note of it", WhoAsked::Person));
+        assert!(mentions_a_change("cancel the team sync"));
+        assert!(mentions_a_change("what did I cancel?"));
+        assert!(!mentions_a_change("no thanks"));
+        assert!(agrees("yeah, go ahead"));
+        assert!(agrees("yes please"));
+        assert!(agrees("of course"));
+        assert!(!agrees("thanks"));
+        assert!(!agrees("please"));
+        assert!(!agrees("yes, and also book a table"));
     }
 
     #[test]

@@ -159,7 +159,7 @@ async fn a_failed_send_is_logged_and_the_relay_carries_on() {
 async fn a_delete_asks_first_and_a_tap_on_yes_does_it() {
     let mut h = Harness::start(|task| deleting(task, "Deleted it."), Timing::default()).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     let (question, reference) = h.connector.wait_for_question().await;
 
     assert!(
@@ -182,6 +182,21 @@ async fn a_delete_asks_first_and_a_tap_on_yes_does_it() {
         vec![true, false, true, false],
         "nobody is shown typing while the bot waits to be told"
     );
+}
+
+/// They already asked for the delete. The message is the yes: no reaction
+/// question, and the task is gone.
+#[tokio::test]
+async fn asking_to_delete_in_the_message_does_not_ask_again() {
+    let mut h = Harness::start(|task| deleting(task, "Deleted it."), Timing::default()).await;
+
+    h.say("delete the dentist task").await;
+    h.connector.wait_for_sent(1).await;
+    h.finish().await;
+
+    assert!(h.vault.task(h.task.id).is_err(), "the task was deleted");
+    assert!(h.connector.questions().is_empty(), "no question was posted");
+    assert_eq!(h.connector.sent(), vec!["Deleted it."]);
 }
 
 /// A turn that reads a page at an address the model put together itself,
@@ -240,9 +255,9 @@ async fn a_plain_yes_to_a_page_question_saves_no_site() {
 async fn a_typed_yes_does_it_too() {
     let mut h = Harness::start(|task| deleting(task, "Deleted it."), Timing::default()).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     h.connector.wait_for_question().await;
-    h.say("Yes.").await;
+    h.say("yeah, go ahead").await;
     h.connector.wait_for_sent(1).await;
     h.finish().await;
 
@@ -255,7 +270,7 @@ async fn a_typed_no_leaves_the_task_alone_and_is_not_run_as_a_message() {
     let mut h =
         Harness::start(|task| deleting(task, "Understood, I left it."), Timing::default()).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     h.connector.wait_for_question().await;
     h.say("no").await;
     h.connector.wait_for_sent(1).await;
@@ -274,14 +289,14 @@ async fn a_typed_no_leaves_the_task_alone_and_is_not_run_as_a_message() {
         .filter(|m| m.role == Role::User)
         .map(|m| m.content)
         .collect();
-    assert_eq!(said, vec!["delete the dentist task"], "the \"no\" was an answer, not a message");
+    assert_eq!(said, vec!["what's on today?"], "the \"no\" was an answer, not a message");
 }
 
 #[tokio::test]
 async fn always_is_not_a_yes_to_a_delete_it_was_never_offered_on() {
     let mut h = Harness::start(|task| deleting(task, "Left it."), Timing::default()).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     let (question, reference) = h.connector.wait_for_question().await;
     assert!(!question.choices.contains(&Choice::Always), "{:?}", question.choices);
     h.choose(&reference, Choice::Always).await;
@@ -290,7 +305,7 @@ async fn always_is_not_a_yes_to_a_delete_it_was_never_offered_on() {
     assert!(h.vault.task(h.task.id).is_ok(), "a reaction that was not offered did not delete it");
 
     let mut h = Harness::start(|task| deleting(task, "Left it."), Timing::default()).await;
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     h.connector.wait_for_question().await;
     h.say("trust it").await;
     h.connector.wait_for_sent(1).await;
@@ -302,7 +317,7 @@ async fn always_is_not_a_yes_to_a_delete_it_was_never_offered_on() {
 async fn a_tap_on_no_declines_too() {
     let mut h = Harness::start(|task| deleting(task, "Left it."), Timing::default()).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     let (_, reference) = h.connector.wait_for_question().await;
     h.choose(&reference, Choice::No).await;
     h.connector.wait_for_sent(1).await;
@@ -315,7 +330,7 @@ async fn a_tap_on_no_declines_too() {
 async fn something_else_declines_the_question_and_is_then_answered_in_its_own_right() {
     let mut h = Harness::start(|task| deleting(task, "Noted."), Timing::default()).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     h.connector.wait_for_question().await;
     h.say("actually, what's on my list?").await;
     h.connector.wait_for_sent(2).await;
@@ -331,7 +346,7 @@ async fn an_unanswered_question_is_saved_for_later_and_the_chat_is_told() {
     let timing = Timing { confirm_timeout: Duration::from_millis(200), ..Timing::default() };
     let mut h = Harness::start(|task| deleting(task, "Left it for you."), timing).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     h.connector.wait_for_question().await;
     // Nobody answers.
     h.connector.wait_for_sent(2).await;
@@ -410,7 +425,7 @@ async fn stop_ends_a_running_turn_and_says_so_once() {
 async fn stop_while_a_question_waits_declines_it_and_ends_the_turn() {
     let mut h = Harness::start(|task| deleting(task, "Deleted it."), Timing::default()).await;
 
-    h.say("delete the dentist task").await;
+    h.say("what's on today?").await;
     h.connector.wait_for_question().await;
     h.say("!stop").await;
     h.connector.wait_for_sent(1).await;
@@ -2029,7 +2044,7 @@ mod calls {
         h.ring("c1").await;
         h.until_answered("c1").await;
 
-        h.fake.start_turn("delete the dentist task");
+        h.fake.start_turn("what's on today?");
         let (question, reference) = h.connector.chat.wait_for_question().await;
         assert!(question.markdown.contains("Book the dentist"), "{}", question.markdown);
         assert!(question.choices.starts_with(&[Choice::Yes, Choice::No]), "{:?}", question.choices);
@@ -2118,7 +2133,7 @@ mod calls {
         h.ring("c1").await;
         h.until_answered("c1").await;
 
-        h.fake.start_turn("delete the dentist task");
+        h.fake.start_turn("what's on today?");
         h.connector.chat.wait_for_question().await;
         h.say("no").await;
         // The turn goes on to say it left it; wait for the turn's end.
@@ -2351,7 +2366,7 @@ mod calls {
         h.until_answered("c1").await;
         let conversation = h.fake.opened()[0].conversation;
 
-        h.fake.start_turn("delete the dentist task");
+        h.fake.start_turn("what's on today?");
         h.connector.chat.wait_for_question().await;
         assert!(h.service.pending().is_running(conversation));
 

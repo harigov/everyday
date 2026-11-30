@@ -64,8 +64,11 @@ impl Choice {
     }
 
     /// The answer a typed reply stands for: "yes", "no", "later", "always" and
-    /// their usual short forms, case and a trailing full stop ignored. Anything
-    /// else is not an answer, and is treated as a new message.
+    /// their usual short forms, case and a trailing full stop ignored. A short
+    /// agreement in their own words ("yeah", "yes please", "of course") is a
+    /// yes too, and a short refusal ("no thanks", "don't") is a no. "Thanks"
+    /// or "please" alone is not a decision. Anything else is not an answer,
+    /// and is treated as a new message.
     pub fn from_text(text: &str) -> Option<Self> {
         let word = text.trim().trim_end_matches(['.', '!']).to_lowercase();
         match word.as_str() {
@@ -74,8 +77,29 @@ impl Choice {
             "later" | "not now" | "save it" | "park it" => Some(Choice::Later),
             "always" | "always allow" | "allow always" | "always allow it" | "trust it"
             | "trust this site" => Some(Choice::Always),
-            _ => Choice::from_emoji(&word),
+            _ => Choice::from_emoji(&word).or_else(|| verbal(text)),
         }
+    }
+}
+
+/// A short yes or no that is not one of the exact phrases above.
+///
+/// A sentence that asks for a change ("cancel the team sync", "what did I
+/// cancel?") is not a no, even though "cancel" is a refusal word. It has to
+/// reach the turn, which declines the open card and runs the message.
+fn verbal(text: &str) -> Option<Choice> {
+    use jatayu_service::voice::confirm::{SpokenAnswer, agrees, mentions_a_change, spoken_answer};
+    if agrees(text) {
+        return Some(Choice::Yes);
+    }
+    if mentions_a_change(text) {
+        return None;
+    }
+    match spoken_answer(text) {
+        // Only a refusal. `SpokenAnswer::Yes` here is "thanks" or "please"
+        // alone, which [`agrees`] already rejected, so it is not a yes.
+        SpokenAnswer::No => Some(Choice::No),
+        SpokenAnswer::Yes | SpokenAnswer::Unclear => None,
     }
 }
 
@@ -475,6 +499,18 @@ mod tests {
         assert_eq!(Choice::from_text("later"), Some(Choice::Later));
         assert_eq!(Choice::from_text("✅"), Some(Choice::Yes));
         assert_eq!(Choice::from_text("yes, and also book a table"), None);
+        assert_eq!(Choice::from_text("yeah, go ahead"), Some(Choice::Yes));
+        assert_eq!(Choice::from_text("yes please"), Some(Choice::Yes));
+        assert_eq!(Choice::from_text("of course"), Some(Choice::Yes));
+        assert_eq!(Choice::from_text("no thanks"), Some(Choice::No));
+        assert_eq!(Choice::from_text("thanks"), None);
+        assert_eq!(Choice::from_text("please"), None);
+        assert_eq!(Choice::from_text("cancel"), Some(Choice::No));
+        // A change they are asking for, not a no to the card that is up.
+        assert_eq!(Choice::from_text("cancel the team sync"), None);
+        assert_eq!(Choice::from_text("ok, cancel it"), None);
+        assert_eq!(Choice::from_text("yes, cancel it"), None);
+        assert_eq!(Choice::from_text("what did I cancel?"), None);
     }
 
     #[test]

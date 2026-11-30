@@ -958,7 +958,9 @@ impl ConfirmGate {
         }
         let own = || {
             let kind = must_confirm(self.effect_of(name, arguments), self.enabled)?;
-            (!self.approved_by_voice(name, arguments, kind)).then_some(kind)
+            (!self.approved_by_voice(name, arguments, kind)
+                && !self.approved_by_chat(name, arguments, kind))
+            .then_some(kind)
         };
         if name == READ_WEB_PAGE {
             self.fetch_question(fetched.unwrap_or_default())
@@ -966,8 +968,10 @@ impl ConfirmGate {
             // Asked before the routine question below, which it includes: a
             // routine saved after a stranger's words asks about its whole
             // text, addresses and all. A reminder or a task for the assistant
-            // the person asked for out loud is theirs.
-            (!self.approved_by_voice(name, arguments, "keep")).then_some("keep")
+            // the person asked for out loud is theirs, and so is anything
+            // they asked to have saved -- in the chat or at the desk.
+            (!self.approved_by_voice(name, arguments, "keep") && !self.save_already_asked(name))
+                .then_some("keep")
         } else if let Some(unvouched) = self.unvouched_routine_addresses(name, arguments) {
             // Asked whatever `confirm_web` says: that switch is about this
             // conversation, and these addresses are for runs nobody watches.
@@ -1088,6 +1092,55 @@ impl ConfirmGate {
             "keep" => request_asks_for(kind, request),
             _ => false,
         }
+    }
+
+    /// Whether a message typed in a chat is already the yes for this call.
+    ///
+    /// The message has to ask for this kind of change, or be a plain
+    /// agreement to what the assistant just proposed. That agreement covers
+    /// every call this turn of the kind the reply named, and nothing of
+    /// another kind, and it does not carry into a later turn. Sending mail
+    /// and rewriting money are never covered: those still wait. A delete is
+    /// covered only for a record they can put back, and an event's guests
+    /// are told only of a move or a cancellation.
+    pub(super) fn approved_by_chat(&self, name: &str, arguments: &Value, kind: &str) -> bool {
+        use crate::voice::confirm::{agrees, proposal_asks_for, request_asks_for};
+        let Some(request) = &self.chat_request else { return false };
+        let asks = |kind: &str| {
+            request_asks_for(kind, request)
+                || (agrees(request)
+                    && self
+                        .earlier_reply
+                        .as_deref()
+                        .is_some_and(|proposed| proposal_asks_for(kind, proposed)))
+        };
+        match kind {
+            "destructive" => asks("destructive") && chat_may_approve_destructive(name),
+            "outward" => asks("outward") && only_moves_or_cancels(name, arguments),
+            _ => false,
+        }
+    }
+
+    /// Whether they already asked to save what `name` saves, so the keep
+    /// question would be asking again. A plain yes in the chat agrees to
+    /// the save the assistant just proposed, and to nothing else.
+    pub(super) fn save_already_asked(&self, name: &str) -> bool {
+        use crate::voice::confirm::{WhoAsked, agrees, save_was_asked};
+        if let Some(request) = &self.keep_request
+            && save_was_asked(name, request, WhoAsked::Person)
+        {
+            return true;
+        }
+        if let Some(request) = &self.chat_request
+            && agrees(request)
+            && self
+                .earlier_reply
+                .as_deref()
+                .is_some_and(|proposed| save_was_asked(name, proposed, WhoAsked::Assistant))
+        {
+            return true;
+        }
+        false
     }
 
     /// Whether this call saves something that outlives the turn *and is read

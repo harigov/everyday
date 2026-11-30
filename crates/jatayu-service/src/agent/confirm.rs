@@ -304,6 +304,19 @@ pub(super) struct ConfirmGate {
     /// that may not -- see [`Turn::voice_approves`]. See
     /// [`ConfirmGate::approved_by_voice`].
     pub(super) spoken_request: Option<String>,
+    /// What they typed in a chat this turn, when that message may be the yes
+    /// for a change it asks for. `None` on a call, at the desk, and for any
+    /// turn they did not start. See [`ConfirmGate::approved_by_chat`].
+    pub(super) chat_request: Option<String>,
+    /// The assistant's previous reply, as text, when [`Self::chat_request`]
+    /// may be a plain agreement. A "yes" binds that reply and nothing later.
+    /// Not a parked [`jatayu_core::proposal::Proposal`].
+    pub(super) earlier_reply: Option<String>,
+    /// What they said this turn, typed or spoken, when it may approve a
+    /// save they asked for (a memory, a skill, a routine, a reminder). `None`
+    /// when the words are not theirs to trust: a routine, a job, a follow-up,
+    /// an echo, a call. See [`ConfirmGate::save_already_asked`].
+    pub(super) keep_request: Option<String>,
     /// The conversation was opened by the wake word: see [`Turn::woken`].
     pub(super) woken: bool,
     /// Whether there is anybody to ask.
@@ -519,6 +532,22 @@ pub(super) fn rewrites_money(name: &str, arguments: &Value) -> bool {
             .is_some_and(|ids| ids.len() > MONEY_SWEEP),
         _ => false,
     }
+}
+
+/// A delete a typed chat message may approve on its own. These are records
+/// the person can put back; a skill, a routine, a journal entry and the like
+/// stay behind the question even when the message said "delete".
+pub(super) fn chat_may_approve_destructive(name: &str) -> bool {
+    matches!(
+        name,
+        "delete_task"
+            | "delete_event"
+            | "delete_time_block"
+            | "delete_item"
+            | "delete_project"
+            | "delete_note"
+            | "forget"
+    )
 }
 
 /// Whether a call that tells an event's guests tells them nothing but a new

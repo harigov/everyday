@@ -546,19 +546,71 @@ pub(super) fn chat_context(service: &str) -> String {
          a file is one, so name a file in words instead. Only your reply \
          after the last tool you call reaches them, not what you say on the way. Keep replies \
          short; Markdown is fine. When a choice comes down to their taste, number two to \
-         five options in your reply and ask which they would like."
+         five options in your reply and ask which they would like. A change they asked for in \
+         this message, or agreed to in so many words after you proposed it, is already \
+         confirmed: make the call and do not ask again. That agreement covers only what you \
+         just proposed. Sending, spending, and anything they did not ask for still wait for them."
     )
+}
+
+/// Which of this turn's words may approve a call the gate would otherwise stop.
+pub(super) struct WordsThatApprove {
+    pub(super) spoken_request: Option<String>,
+    pub(super) chat_request: Option<String>,
+    pub(super) earlier_reply: Option<String>,
+    pub(super) keep_request: Option<String>,
+}
+
+/// A typed chat message may approve what it asks for, and a plain yes agrees
+/// to `earlier_reply`. A call is spoken and comes through a chat, so none of
+/// its words approve anything. At the desk, typed words and a request spoken
+/// clearly at this computer (`asked_aloud`) may approve a save. A routine, a
+/// job, or a follow-up is not the person (`person_is_here`).
+pub(super) fn words_that_approve(
+    prompt: &str,
+    earlier_reply: Option<String>,
+    person_is_here: bool,
+    from_chat: bool,
+    spoken: bool,
+    asked_aloud: bool,
+) -> WordsThatApprove {
+    let typed_chat = person_is_here && from_chat && !spoken;
+    WordsThatApprove {
+        spoken_request: asked_aloud.then(|| prompt.to_string()),
+        chat_request: typed_chat.then(|| prompt.to_string()),
+        earlier_reply: typed_chat.then_some(earlier_reply).flatten(),
+        keep_request: (person_is_here && (!spoken || asked_aloud)).then(|| prompt.to_string()),
+    }
+}
+
+/// The assistant's last message with words in it, before `current`. A plain
+/// "yes" in the chat agrees to that, and to nothing else. An empty turn that
+/// only called tools is not a reply, and nor is a tool result.
+fn earlier_reply(thread: &[VaultMessage], current: MessageId) -> Option<String> {
+    thread.iter().rev().find_map(|message| {
+        if message.id == current || message.role != Role::Assistant {
+            return None;
+        }
+        let text = message.content.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    })
 }
 
 /// Whether a destructive call stops to ask, given what the person's settings
 /// say and where the turn came from.
 ///
-/// A turn from a chat always asks, whatever `confirm_destructive` says on the
-/// desktop. That setting is a decision about a desk -- somebody who has
+/// A turn from a chat arms the gate, whatever `confirm_destructive` says on
+/// the desktop. That setting is a decision about a desk -- somebody who has
 /// turned it off has said they would rather the assistant just got on with
 /// it while they are watching -- and a phone is a likelier thing to lose, to
 /// leave unlocked or to have borrowed. The answer is a message in the same
 /// chat, so it costs a tap.
+///
+/// Arming the gate is not the same as asking. A message that already asks
+/// for the change, or a plain yes to what the assistant just proposed, is
+/// that confirmation: [`ConfirmGate::approved_by_chat`] runs the call and
+/// does not post a question. Sending, spending, and anything the message
+/// does not cover still ask.
 ///
 /// `remote` is that: a turn from a chat, or a scheduled run that asks its
 /// person in one -- the same phone, the same tap. See [`asks_remotely`]. A
@@ -889,6 +941,9 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
             }
         }
     }
+    // What a plain "yes" in the chat is agreeing to: the assistant's last
+    // message with words in it. Computed while the thread is still here.
+    let reply_before = earlier_reply(&thread, asked.id);
     drop(thread);
 
     let reply = VaultMessage::assistant(conversation, String::new());
@@ -971,6 +1026,9 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let provenance = Arc::new(Mutex::new(provenance));
     let mail_read = Arc::new(AtomicBool::new(screen_quotes_mail || sees_pictures || earlier_words));
     let asked_aloud = spoken && voice_approves && via.is_none();
+    // A routine, a job and the turn that comes back with a job's answer are
+    // not the person talking. Their words must not approve a save or a delete.
+    let person_is_here = follow_up.is_none() && !nobody_watching;
     let meta = TurnMeta {
         service: service.clone(),
         conversation,
@@ -1085,6 +1143,18 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let ledger: Arc<Mutex<Vec<Ran>>> = Arc::default();
     let issued: Arc<Mutex<Vec<String>>> = Arc::default();
     let site_trusted: Arc<AtomicBool> = Arc::default();
+    // A typed chat message can be the yes. A call's words cannot: a phone is
+    // easier to lose, and an echo of the assistant must not approve a delete.
+    // The desk is not a chat, so it has no `chat_request`; what they typed
+    // there can still approve a save they asked for (`keep_request`).
+    let said = words_that_approve(
+        &prompt,
+        reply_before,
+        person_is_here,
+        via.is_some(),
+        spoken,
+        asked_aloud,
+    );
     let gate = ConfirmGate {
         pending: pending.clone(),
         issued: issued.clone(),
@@ -1103,7 +1173,10 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         // a job's follow-up was not asked for by anybody who is.
         confirm_web: settings.confirm_web || nobody_watching || follow_up.is_some(),
         watched: !nobody_watching && follow_up.is_none(),
-        spoken_request: asked_aloud.then(|| prompt.clone()),
+        spoken_request: said.spoken_request,
+        chat_request: said.chat_request,
+        earlier_reply: said.earlier_reply,
+        keep_request: said.keep_request,
         woken,
         unattended: nobody_watching,
         job: job.is_some(),

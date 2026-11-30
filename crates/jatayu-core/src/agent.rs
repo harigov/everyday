@@ -657,6 +657,8 @@ mod tests {
             "## Whose words to trust",
             "Look before you answer",
             "Ask only when the answer would change what you do",
+            "When they ask you to create a task, a project, a note or a memory",
+            "Do not ask first. If they then tell you to undo it, delete that one.",
             "Never make up an id, a web address, a number or a fact",
             "work through all of them",
             "might surprise them, name it",

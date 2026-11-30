@@ -422,6 +422,8 @@ fn push_priorities(out: &mut String, priorities: &Priorities) {
 /// them get better -- and that it is at it all the time, a few days ahead,
 /// setting up what comes next. Initiative stops where the application's
 /// confirmations are: anything that sends, deletes, spends or commits them.
+/// A create they asked for -- a task, a project, a note, a memory -- is not
+/// one of those: it is done, and undone by deleting it if they say so.
 ///
 /// After that, the how-to. **Ground**: their records are the truth, and
 /// nothing is invented -- an id, an address, a price -- because on 19 October
@@ -464,6 +466,8 @@ read as a fact. General questions can be answered from general knowledge.\n\
 - Ask only when the answer would change what you do and you cannot sensibly choose, and then \
 one short question. Otherwise take the most sensible reading, act, and say which reading you \
 took.\n\
+- When they ask you to create a task, a project, a note or a memory, create it and tell them \
+what you made, by its title. Do not ask first. If they then tell you to undo it, delete that one.\n\
 - Never make up an id, a web address, a number or a fact. Ids are UUIDs: take them from your \
 tools or from what is on their screen in the application note, and look a record up before you \
 act on it. A link, a cover picture, a phone number, a price or an amount must come from \

@@ -9,8 +9,8 @@
 //! and the real agent harness talking to a scripted Chat Completions model on
 //! loopback (the pattern from `jatayu-service/tests/routines.rs`). It is
 //! what shows that a message typed in Element comes out as an answer in
-//! Element, that a delete waits for a tapped reaction, and that a stranger
-//! gets nothing at all.
+//! Element, that a delete they did not ask for waits for a tapped reaction,
+//! and that a stranger gets nothing at all.
 //!
 //! # Running it
 //!
@@ -1131,19 +1131,19 @@ async fn an_owner_talks_to_the_assistant_over_encrypted_matrix_and_a_stranger_do
         "a command is the bot's own business and must not reach the model"
     );
 
-    // ---- scenario 2: a delete waits for a tapped reaction ---------------
+    // ---- scenario 2: a delete they did not ask for waits for a reaction --
     step("scenario 2: delete a task, confirmed by reacting");
     model.push(calls("delete_task", json!({ "task_id": rig.task.id.to_string() })));
     model.push(says("Deleted it."));
-    owner.say(&room, "Please delete the passport task.").await;
+    owner.say(&room, "What's on today?").await;
 
     let question =
         owner.wait_for(&mut seen, "the question before the delete", text_from(&bot)).await;
     assert_ne!(
         body(&question),
         "Deleted it.",
-        "the bot answered instead of asking: a chat turn must confirm a delete even with \
-         confirm_destructive off"
+        "the bot answered instead of asking: a delete they did not ask for is still confirmed, \
+         even with confirm_destructive off"
     );
     assert!(
         body(&question).contains("Renew the passport"),

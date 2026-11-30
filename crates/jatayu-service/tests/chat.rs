@@ -1089,10 +1089,11 @@ async fn a_drawing_made_in_a_turn_is_kept_in_files_and_named_on_its_call() {
     assert_eq!((entry.media.width, entry.media.height), (Some(400), Some(200)));
 }
 
-/// Ask the assistant, through a chat, to delete a task it has been given, and
-/// answer the question it asks with `answer`. What the turn said, what it
-/// asked, and whether the task survived.
+/// Have the assistant, through a chat, try to delete a task, saying `prompt`,
+/// and answer the question it asks with `answer` if it asks one. What the
+/// turn said, what it asked, and whether the task survived.
 async fn delete_through_a_chat(
+    prompt: &str,
     answer: ConfirmAnswer,
 ) -> (jatayu_service::agent::Turned, Vec<AgentEvent>, bool) {
     let (svc, dir) = assistant_service("http://127.0.0.1:1/v1");
@@ -1126,7 +1127,7 @@ async fn delete_through_a_chat(
         })
     };
     let turned = svc
-        .chat_turn(via(), ConversationId::new(), "Delete the paint task.".into(), Vec::new(), sink)
+        .chat_turn(via(), ConversationId::new(), prompt.into(), Vec::new(), sink)
         .await
         .expect("the turn finishes once the question is answered");
     let events = events.lock().unwrap().clone();
@@ -1137,7 +1138,10 @@ async fn delete_through_a_chat(
 
 #[tokio::test]
 async fn a_chat_turn_asks_before_deleting_even_with_confirmation_off_and_a_no_stops_it() {
-    let (turned, events, survived) = delete_through_a_chat(ConfirmAnswer::Decline).await;
+    // They did not ask for a delete. The model trying one still asks, and a
+    // no stops it, whatever the desktop's setting says.
+    let (turned, events, survived) =
+        delete_through_a_chat("What's on today?", ConfirmAnswer::Decline).await;
 
     let asked: Vec<_> = events
         .iter()
@@ -1156,7 +1160,8 @@ async fn a_chat_turn_asks_before_deleting_even_with_confirmation_off_and_a_no_st
 
 #[tokio::test]
 async fn a_chat_turn_deletes_once_the_person_says_yes() {
-    let (_turned, events, survived) = delete_through_a_chat(ConfirmAnswer::Confirm).await;
+    let (_turned, events, survived) =
+        delete_through_a_chat("What's on today?", ConfirmAnswer::Confirm).await;
 
     assert!(events.iter().any(|e| matches!(e, AgentEvent::ConfirmationRequired { .. })));
     assert!(!survived, "confirmed, so it went");
@@ -1167,10 +1172,22 @@ async fn a_chat_turn_deletes_once_the_person_says_yes() {
 }
 
 #[tokio::test]
+async fn a_chat_message_that_asks_to_delete_does_not_ask_again() {
+    let (_turned, events, survived) =
+        delete_through_a_chat("Delete the paint task.", ConfirmAnswer::Decline).await;
+
+    assert!(
+        !events.iter().any(|e| matches!(e, AgentEvent::ConfirmationRequired { .. })),
+        "the message was the yes: {events:?}"
+    );
+    assert!(!survived, "it was deleted");
+}
+
+#[tokio::test]
 async fn the_rail_still_honours_the_setting_that_a_chat_ignores() {
-    // The contrast that gives the two tests above their meaning: the very
-    // same assistant, with confirmation off, deletes without asking when
-    // somebody is typing at the desk.
+    // With confirmation off, the desk deletes without asking. A chat still
+    // asks when the message did not ask for the delete; the tests above are
+    // that. This one is the desk.
     let (svc, _dir) = assistant_service("http://127.0.0.1:1/v1");
     let vault = svc.get().unwrap();
     let task = Task::new("Buy paint");

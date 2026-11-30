@@ -297,6 +297,13 @@ fn other_text_declines_the_question_then_runs_as_a_new_message() {
         Route::DeclineThen(Work::say("actually, what's on tomorrow?"))
     );
     assert_eq!(routed(&said("!new"), Asked::Sent(&question)), Route::DeclineThen(Work::New));
+    // "cancel" alone declines the card. A sentence that asks to cancel is the
+    // next message, not a no.
+    assert_eq!(routed(&said("cancel"), Asked::Sent(&question)), Route::Answer(Choice::No));
+    assert_eq!(
+        routed(&said("cancel the team sync"), Asked::Sent(&question)),
+        Route::DeclineThen(Work::say("cancel the team sync"))
+    );
 }
 
 #[test]
