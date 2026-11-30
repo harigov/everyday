@@ -153,6 +153,8 @@ import type {
   ImproveMode,
   InboxSender,
   IngestReport,
+  InterviewAnswers,
+  InterviewDraft,
   Item,
   ItemId,
   ItemQuery,
@@ -182,6 +184,7 @@ import type {
   LogEvent,
   LogId,
   LogQuery,
+  MachineInfo,
   MailActionByOrigin,
   MailActivity,
   MailAddress,
@@ -215,6 +218,8 @@ import type {
   MetricEntry,
   MirrorPage,
   ModelBenchmark,
+  ModelChoice,
+  ModelKind,
   ModelSettings,
   ModelSettingsView,
   ModelSlot,
@@ -328,6 +333,7 @@ import type {
   SeriesQuery,
   SeriesResult,
   SeriesScope,
+  SetupProgress,
   Skill,
   SkillId,
   SleepNight,
@@ -620,6 +626,7 @@ export interface Commands {
   downloadImageModel: { args: { id: string }; result: void }
   downloadSpeechModel: { args: { id: string }; result: void }
   downloadVoiceModel: { args: { id: string }; result: void }
+  draftInterview: { args: { answers: InterviewAnswers }; result: InterviewDraft }
   draftWithAi: {
     args: {
       account: AccountId
@@ -786,6 +793,10 @@ export interface Commands {
   listMeals: { args: { from: string; to: string }; result: Meal[] }
   listMedications: { args: Record<string, never>; result: Medication[] }
   listMemories: { args: Record<string, never>; result: Memory[] }
+  listModels: {
+    args: { kind: ModelKind; endpoint: string; key?: string | null }
+    result: ModelChoice[]
+  }
   listMoneyCategories: { args: Record<string, never>; result: MoneyCategory[] }
   listMoneyRules: { args: Record<string, never>; result: MoneyRule[] }
   listNewsSources: { args: Record<string, never>; result: SourceSummary[] }
@@ -852,6 +863,7 @@ export interface Commands {
     args: { kindId: KindId; query: string; limit?: number | null }
     result: SearchResult[]
   }
+  machineInfo: { args: Record<string, never>; result: MachineInfo }
   mailActionsByOrigin: {
     args: { kind: string; limit?: number | null; cursor?: string | null }
     result: MailActionByOrigin[]
@@ -1119,6 +1131,7 @@ export interface Commands {
   saveScreenApp: { args: { app: ScreenApp }; result: void }
   saveScreenCategory: { args: { category: ScreenCategory }; result: void }
   saveScreenTimeSettings: { args: { settings: ScreenTimeSettings }; result: void }
+  saveSetupProgress: { args: { progress: SetupProgress }; result: SetupProgress }
   saveSkill: { args: { skill: Skill }; result: Skill }
   saveStories: { args: { ids: StoryId[]; saved: boolean }; result: void }
   saveTask: { args: { task: Task }; result: void }
@@ -1220,6 +1233,7 @@ export interface Commands {
   setTranscriberKey: { args: { key?: string | null }; result: MeetingSettingsView }
   setUpFilesFolder: { args: { path?: string }; result: FilesStatus }
   settleWritingAssist: { args: { id: WritingId; outcome: WritingOutcome }; result: WritingAssist }
+  setupProgress: { args: Record<string, never>; result: SetupProgress | null }
   shrinkCover: { args: { blob: string }; result: string }
   signOutConnection: { args: { id: ConnectionId }; result: ConnectionView }
   snooze: { args: { threads: ThreadId[]; until: string }; result: Op[] }
@@ -1458,6 +1472,7 @@ export const COMMAND_NAMES = {
   downloadImageModel: 'download_image_model',
   downloadSpeechModel: 'download_speech_model',
   downloadVoiceModel: 'download_voice_model',
+  draftInterview: 'draft_interview',
   draftWithAi: 'draft_with_ai',
   editThreadDraft: 'edit_thread_draft',
   emptyFilesTrash: 'empty_files_trash',
@@ -1568,6 +1583,7 @@ export const COMMAND_NAMES = {
   listMeals: 'list_meals',
   listMedications: 'list_medications',
   listMemories: 'list_memories',
+  listModels: 'list_models',
   listMoneyCategories: 'list_money_categories',
   listMoneyRules: 'list_money_rules',
   listNewsSources: 'list_news_sources',
@@ -1605,6 +1621,7 @@ export const COMMAND_NAMES = {
   logReading: 'log_reading',
   lookupBarcode: 'lookup_barcode',
   lookupMetadata: 'lookup_metadata',
+  machineInfo: 'machine_info',
   mailActionsByOrigin: 'mail_actions_by_origin',
   mailActivity: 'mail_activity',
   mailFollowUps: 'mail_follow_ups',
@@ -1790,6 +1807,7 @@ export const COMMAND_NAMES = {
   saveScreenApp: 'save_screen_app',
   saveScreenCategory: 'save_screen_category',
   saveScreenTimeSettings: 'save_screen_time_settings',
+  saveSetupProgress: 'save_setup_progress',
   saveSkill: 'save_skill',
   saveStories: 'save_stories',
   saveTask: 'save_task',
@@ -1841,6 +1859,7 @@ export const COMMAND_NAMES = {
   setTranscriberKey: 'set_transcriber_key',
   setUpFilesFolder: 'set_up_files_folder',
   settleWritingAssist: 'settle_writing_assist',
+  setupProgress: 'setup_progress',
   shrinkCover: 'shrink_cover',
   signOutConnection: 'sign_out_connection',
   snooze: 'snooze',
@@ -2077,6 +2096,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'download_image_model',
   'download_speech_model',
   'download_voice_model',
+  'draft_interview',
   'draft_with_ai',
   'edit_thread_draft',
   'empty_files_trash',
@@ -2187,6 +2207,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_meals',
   'list_medications',
   'list_memories',
+  'list_models',
   'list_money_categories',
   'list_money_rules',
   'list_news_sources',
@@ -2224,6 +2245,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'log_reading',
   'lookup_barcode',
   'lookup_metadata',
+  'machine_info',
   'mail_actions_by_origin',
   'mail_activity',
   'mail_follow_ups',
@@ -2409,6 +2431,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'save_screen_app',
   'save_screen_category',
   'save_screen_time_settings',
+  'save_setup_progress',
   'save_skill',
   'save_stories',
   'save_task',
@@ -2459,6 +2482,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'set_transcriber_key',
   'set_up_files_folder',
   'settle_writing_assist',
+  'setup_progress',
   'shrink_cover',
   'sign_out_connection',
   'snooze',
@@ -2793,6 +2817,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'save_screen_app',
   'save_screen_category',
   'save_screen_time_settings',
+  'save_setup_progress',
   'save_skill',
   'save_stories',
   'save_task',
@@ -3094,6 +3119,7 @@ export const CHANGE_KINDS = {
   save_screen_app: 'screenApp',
   save_screen_category: 'screenCategory',
   save_screen_time_settings: 'settings',
+  save_setup_progress: 'settings',
   save_skill: 'skill',
   save_stories: 'story',
   save_task: 'task',

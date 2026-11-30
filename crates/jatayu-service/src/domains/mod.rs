@@ -52,6 +52,7 @@ pub mod ranking;
 pub mod rendering;
 pub mod routines;
 pub mod screentime;
+pub mod setup;
 pub mod shellview;
 pub mod signin;
 pub mod speech;
@@ -149,6 +150,7 @@ pub fn catalog() -> &'static [&'static Command] {
             assistant::COMMANDS,
             proactive::COMMANDS,
             models::COMMANDS,
+            setup::COMMANDS,
             chat::COMMANDS,
             quick::COMMANDS,
             writing::COMMANDS,

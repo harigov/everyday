@@ -60,6 +60,8 @@
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { tray } from '../lib/tray.svelte'
   import { badge } from '../lib/badge.svelte'
+  import { onboarding } from '../lib/onboarding.svelte'
+  import { APP_ORDER, APPS } from '../lib/apps'
   import AssistantPanes from './AssistantPanes.svelte'
   import AdminTokenSetup from './AdminTokenSetup.svelte'
   import Connect from './Connect.svelte'
@@ -974,6 +976,44 @@
                 Show every shortcut
               </button>
             </div>
+          </section>
+
+          <section>
+            <h3 class="eyebrow">Setup</h3>
+            <p class="hint">
+              Walk through choosing your AI, telling Jatayu about you, adding accounts and picking
+              your apps again. Nothing you have set is undone.
+            </p>
+            <div>
+              <button class="btn btn-outline" onclick={() => void onboarding.rerun('ai')}>
+                Run setup again
+              </button>
+            </div>
+          </section>
+
+          <!-- Shown on a vault made before the wizard too: its first switch writes
+             a finished record, so the wizard does not come back. -->
+          <section>
+            <h3 class="eyebrow">Apps</h3>
+            <p class="hint">
+              Switch off the apps you do not use and they leave the sidebar. Nothing in them is
+              deleted, and you can turn one back on whenever you like.
+            </p>
+            {#each APP_ORDER.filter((s) => APPS[s].supported(app)) as s (s)}
+              <label class="check-row" class:disabled={s === 'journal'}>
+                <input
+                  type="checkbox"
+                  checked={!onboarding.isAppOff(s)}
+                  disabled={s === 'journal' || onboarding.busy}
+                  onchange={(e) =>
+                    void onboarding.setAppOff(s, !e.currentTarget.checked).catch(() => {})}
+                />
+                <span>
+                  <b>{APPS[s].label}</b>
+                  {#if s === 'journal'}<small>Always on.</small>{/if}
+                </span>
+              </label>
+            {/each}
           </section>
         {:else}
           {#if vaultSubs.length > 1}

@@ -61,6 +61,11 @@ impl Companion {
     }
 }
 
+/// What the assistant is called, everywhere it says so: its system prompt,
+/// "Prepared by", the Matrix greeting, the recogniser's word list. One word,
+/// because the wake word is trained on it; see [`AgentSettings::name`].
+pub const ASSISTANT_NAME: &str = "Jatayu";
+
 /// Everything the assistant is configured to be.
 ///
 /// Crosses to the interface whole, which is why it holds no credential. See
@@ -73,19 +78,16 @@ pub struct AgentSettings {
     /// wrote to a computer you do not own, so it does not begin switched on
     /// and it does not begin switched on quietly.
     pub enabled: bool,
-    /// What to call it.
+    /// What to call it. **Ignored since Nov 2026**: the assistant is always
+    /// [`ASSISTANT_NAME`], because the wake word is trained on that one word
+    /// and an assistant that answers to a name it cannot be woken by is
+    /// worse than none.
     ///
-    /// Empty means it has not been named, and an unnamed assistant is
-    /// "the assistant" everywhere -- in the rail's header, and in the first
-    /// sentence of [`crate::agent::system_prompt`]. Naming it is not decoration: a model
-    /// that has been told it is called Robin answers to "Robin, what did I
-    /// say about the boat" instead of treating the word as a person in the
-    /// journal, and it is the difference between a feature and a colleague
-    /// for the people who want that.
-    ///
-    /// The application does not pick one on anybody's behalf. A default name
-    /// would be this software introducing itself under a name its owner did
-    /// not choose, in the one place that is most theirs.
+    /// Still stored, validated and serialised exactly as before, so that
+    /// letting people name it again comes back without a migration -- and
+    /// because the assistant's own journal is still named after what is
+    /// stored here (see `own_journal_name`): renaming that journal would
+    /// start a second one beside the first in every vault that has one.
     #[serde(default)]
     pub name: String,
     /// Young Jatayu, the bird drawn in the header of the rail and of the

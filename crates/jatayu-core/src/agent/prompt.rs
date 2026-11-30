@@ -6,7 +6,8 @@
 //! the sibling `records` module; `agent` re-exports everything public here.
 
 use super::records::{
-    AgentSettings, MAX_INFERRED, MAX_MEMORIES, MAX_REJECTED, Memory, MemoryOrigin, Skill,
+    ASSISTANT_NAME, AgentSettings, MAX_INFERRED, MAX_MEMORIES, MAX_REJECTED, Memory, MemoryOrigin,
+    Skill,
 };
 
 /// Render the index of enabled skills, or nothing at all when there are
@@ -580,28 +581,21 @@ pub fn system_prompt(
         );
     }
 
-    // Who it is, before what it does. The name is the person's, so it is
-    // trimmed and dropped straight in; `validate` has already refused a
-    // newline in it, which is the only thing here that could pass for a
-    // second instruction rather than a word.
+    // Who it is, before what it does. Always [`ASSISTANT_NAME`]: the stored
+    // name is ignored (the wake word is trained on one word), so nothing the
+    // person typed reaches the prompt here. One sentence, because the name
+    // and the application's are the same word, and "Your name is Jatayu. You
+    // are the assistant built into Jatayu" said it twice.
     //
     // With a soul above, the house sentence says what the work is rather
     // than who the assistant *is* -- "you are" a second time, straight after
     // the person has said who it is, is the line that used to win.
     let house = if soul.is_empty() {
-        "You are the assistant built into Jatayu"
+        format!("You are {ASSISTANT_NAME}, the assistant built into this app")
     } else {
-        "You work as the assistant built into Jatayu"
+        format!("Your name is {ASSISTANT_NAME}, and you work as the assistant built into this app")
     };
-    match settings.name.trim() {
-        "" => out.push_str(house),
-        name => {
-            out.push_str("Your name is ");
-            out.push_str(name);
-            out.push_str(". The person you work for chose it, so answer to it. ");
-            out.push_str(house);
-        }
-    }
+    out.push_str(&house);
     out.push_str(". It is where ");
     let owner = prompt_line(profile.first_name.trim());
     out.push_str(if owner.is_empty() { "the person you work for" } else { &owner });

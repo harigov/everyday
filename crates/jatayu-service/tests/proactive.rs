@@ -120,7 +120,8 @@ async fn a_phone_contact_goes_to_the_chat_in_todays_thread_and_the_limit_holds()
         let posts = outlet.posts.lock().unwrap();
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0].0.conversation, Some(thread), "a reply carries on in the thread");
-        assert_eq!(posts[0].0.routine, "Robin");
+        // A stored name is ignored: the assistant is always Jatayu.
+        assert_eq!(posts[0].0.routine, jatayu_core::agent::ASSISTANT_NAME);
         assert!(posts[0].1.contains("One thing today?"));
     }
     let messages = vault.messages(thread).unwrap();

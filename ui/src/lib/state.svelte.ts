@@ -35,6 +35,8 @@ import { DocBinding } from './store/doc-binding'
 import { mergeTags } from './tags'
 import { todayIso } from './time'
 import type {
+  Audience,
+  SetupProgress,
   Bootstrap,
   Connected,
   Connection,
@@ -106,7 +108,7 @@ const LIST_MAX_WAIT_MS = 20_000
  */
 const MAX_SAVE_RETRY_MS = 30_000
 
-export type Screen = 'loading' | 'setup' | 'locked' | 'main' | 'error' | 'recovery'
+export type Screen = 'loading' | 'setup' | 'onboarding' | 'locked' | 'main' | 'error' | 'recovery'
 
 /**
  * Which app the sidebar is showing.
@@ -141,6 +143,23 @@ class AppState {
   boot = $state<Bootstrap | null>(null)
   status = $state<VaultStatus | null>(null)
   error = $state<string | null>(null)
+
+  /**
+   * The setup wizard's record -- `SetupProgress` -- or null for a vault that
+   * never had one (made before there was a wizard), which is never walked
+   * through it. Held here because the shell decides the screen from it and
+   * `canShow` reads its switched-off apps; `onboarding.svelte.ts` owns
+   * everything else about the wizard. See docs/plans/onboarding.md.
+   */
+  setup = $state<SetupProgress | null>(null)
+  /**
+   * What Setup's first screen chose before the vault existed: who will use
+   * it and whether other devices will. Written into the record once the
+   * vault is made.
+   */
+  pendingSetup: { audience: Audience; devices: boolean } | null = null
+  /** Joined a server just now with an invitation: a new person, walked through. */
+  #joined = false
 
   /**
    * The vault on another computer that this window is looking at.
@@ -464,8 +483,12 @@ class AppState {
     this.screen = 'loading'
     try {
       const { recoveryCode, ...connected } = await api.enrollRemote(link, code, password, desktop)
+      // Only once the server has made the person: a failed join must not
+      // leave the next vault opened -- an old one, perhaps -- marked new.
+      this.#joined = true
       await this.afterConnect(connected, recoveryCode)
     } catch (e) {
+      this.#joined = false
       this.error = errorMessage(e)
       this.screen = 'error'
     }
@@ -819,7 +842,45 @@ class AppState {
    * query. `APPS` does not compile until the new section says what it needs.
    */
   canShow(section: Section): boolean {
-    return APPS[section].supported(this)
+    // The journal is never switched off: it is the one app every backend
+    // carries, and where a vault lands when nothing else can show.
+    const off = section !== 'journal' && (this.setup?.appsOff ?? []).includes(section)
+    return APPS[section].supported(this) && !off
+  }
+
+  /**
+   * Start the wizard's record for a vault made or joined just now. A failure
+   * is not a reason to stop somebody using the vault they just made: the
+   * wizard is simply not shown.
+   */
+  async beginSetup(start: { audience: Audience; devices: boolean }) {
+    try {
+      this.setup = await api.saveSetupProgress({
+        done: [],
+        skipped: [],
+        finished: false,
+        dismissed: false,
+        audience: start.audience,
+        devices: start.devices,
+        appsOff: [],
+      })
+    } catch {
+      this.setup = null
+    }
+  }
+
+  /** Read the wizard's record; an older server that has none answers null. */
+  async loadSetup() {
+    try {
+      this.setup = await api.setupProgress()
+    } catch {
+      this.setup = null
+    }
+  }
+
+  /** Whether the vault just opened is one to walk through the wizard. */
+  get setupPending(): boolean {
+    return !pinned && this.setup != null && !this.setup.finished
   }
 
   setSection(section: Section) {
@@ -945,6 +1006,7 @@ class AppState {
     this.error = null
     try {
       this.status = await api.createVault(opts)
+      await this.beginSetup(this.pendingSetup ?? { audience: 'justMe', devices: true })
       await this.enterMain()
     } catch (e) {
       this.error = errorMessage(e)
@@ -1075,7 +1137,13 @@ class AppState {
   }
 
   private async enterMain() {
-    this.screen = 'main'
+    if (this.#joined) {
+      this.#joined = false
+      await this.beginSetup({ audience: 'justMe', devices: false })
+    } else {
+      await this.loadSetup()
+    }
+    this.screen = this.setupPending ? 'onboarding' : 'main'
     // A vault opened on a backend that stores journals only cannot show the
     // section the last one left us in.
     if (!this.canShow(this.section)) {

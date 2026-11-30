@@ -142,7 +142,6 @@ where
         report: report_through(&service, link_id),
         trust: trust_through(&service, link_id),
         untrusted: untrusted_through(&service, link_id),
-        assistant_name: loaded.assistant_name,
     };
 
     // Signing in is a network round trip and may be a slow one. A stop that
@@ -259,7 +258,6 @@ struct Loaded {
     secret: ChatSecret,
     state_dir: PathBuf,
     store_passphrase: String,
-    assistant_name: String,
 }
 
 /// What loading a link found.
@@ -294,20 +292,7 @@ async fn load(vault: &Arc<Vault>, link_id: ChatLinkId) -> jatayu_service::Comman
         let state_dir = state_dir(&vault, link_id);
         std::fs::create_dir_all(&state_dir).map_err(jatayu_core::Error::from)?;
         let store_passphrase = store_passphrase(&vault, link_id)?;
-        // Only the greeting uses it, so a vault that cannot say is not a
-        // reason not to start.
-        let assistant_name = vault
-            .agent_settings()
-            .map(|settings| settings.name.trim().to_string())
-            .unwrap_or_default();
-
-        Ok(Load::Ready(Box::new(Loaded {
-            link,
-            secret,
-            state_dir,
-            store_passphrase,
-            assistant_name,
-        })))
+        Ok(Load::Ready(Box::new(Loaded { link, secret, state_dir, store_passphrase })))
     })
     .await
 }

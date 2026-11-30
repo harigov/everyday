@@ -63,6 +63,7 @@ mod routines;
 mod screentime;
 mod server_backup;
 mod session;
+mod setup;
 mod tasks;
 mod templates;
 #[cfg(test)]

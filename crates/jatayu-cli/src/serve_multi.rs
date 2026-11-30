@@ -272,6 +272,14 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
     };
     let running =
         jatayu_server::start_host(host.clone(), identity, &config).await.map_err(command_error)?;
+    // Findable on the local network (the server's name only, never who
+    // uses it) for as long as the process serves, unless it listens on
+    // loopback only.
+    let announcer = jatayu_server::discovery::Announcer::start_for(
+        &host.name,
+        running.address,
+        running.fingerprint(),
+    );
 
     // The administrator's commands, then the administrator's HTTP routes.
     let control = match serve_control(inner.clone(), control_socket(&layout)) {
@@ -420,6 +428,7 @@ async fn run(layout: ServerLayout, flags: Flags) -> Result<()> {
     if let Some(mcp) = &mcp_running {
         mcp.stop();
     }
+    drop(announcer);
     running.stop();
     if let Some(task) = control {
         task.abort();

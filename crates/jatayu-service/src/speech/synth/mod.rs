@@ -1,6 +1,6 @@
 //! From words to audio.
 //!
-//! Two kinds of voice, one [`Synthesiser`]:
+//! Three kinds of voice, one [`Synthesiser`]:
 //!
 //! - **OpenAI, or anything that speaks its dialect** ([`remote`]).
 //!   `POST {base}/audio/speech` with the words, a model and a voice, answered
@@ -10,6 +10,8 @@
 //!   transcription. `wav` is asked for rather than `mp3` or `opus` because it
 //!   is the one format that can be read here without a codec; reading it is
 //!   [`crate::speech::wav`]'s.
+//! - **Gemini's speech models** ([`gemini`]): `generateContent` asked for
+//!   audio, one of Google's prebuilt voices by name, read as WAV or bare PCM.
 //! - **A voice on this computer** ([`local`], feature `speech`): Gradium's
 //!   Phonon 31M, run by `ptts`, or hexgrad's Kokoro 82M, run by sherpa-onnx
 //!   ([`kokoro`]), both English. Held in a
@@ -26,11 +28,13 @@
 //! [`script`](crate::speech::script)'s terms -- prose, and perhaps a
 //! `{word|respelling}` -- which each voice says in its own way.
 
+mod gemini;
 mod kokoro;
 pub(crate) mod local;
 mod pace;
 mod remote;
 
+pub use gemini::GeminiSynthesiser;
 pub use remote::OpenAiSynthesiser;
 
 use super::script::{self, Book, LINE_END};
@@ -129,6 +133,7 @@ fn engine_of(config: &SynthesiserConfig) -> String {
     match config {
         SynthesiserConfig::Local { voice, .. } => format!("{voice:?}"),
         SynthesiserConfig::OpenAi { model, .. } => format!("OpenAI {model}"),
+        SynthesiserConfig::Google { model, .. } => format!("Google {model}"),
         SynthesiserConfig::Compatible { base_url, model, .. } => format!("{base_url} {model}"),
     }
 }
@@ -168,6 +173,9 @@ pub async fn build_synthesiser_with(
         ),
         SynthesiserConfig::Compatible { base_url, model, voice } => {
             Arc::new(OpenAiSynthesiser::new(base_url, key, model, voice, speed))
+        }
+        SynthesiserConfig::Google { model, voice } => {
+            Arc::new(gemini::GeminiSynthesiser::new(key, model, voice))
         }
     };
     // Under the delivery, so that what is counted is what the provider was

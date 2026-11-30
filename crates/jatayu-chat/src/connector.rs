@@ -393,9 +393,6 @@ pub struct Setup {
     pub trust: TrustReport,
     /// Where an owner's device that is not trusted is reported.
     pub untrusted: UntrustedReport,
-    /// What the person named their assistant, for the greeting. Empty means
-    /// it has no name: "the assistant".
-    pub assistant_name: String,
 }
 
 /// One signed-in bot account on one chat service.

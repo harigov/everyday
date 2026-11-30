@@ -49,7 +49,7 @@ fn subject_of(api: DecisionApi, body: &Value) -> String {
         DecisionApi::TypeSafe | DecisionApi::Local => {
             body["state"]["subject"].as_str().unwrap_or("").to_string()
         }
-        DecisionApi::OpenAi => body["input"]
+        DecisionApi::OpenAi | DecisionApi::Google | DecisionApi::Llm => body["input"]
             .as_str()
             .and_then(|t| t.lines().find_map(|l| l.strip_prefix("subject: ")))
             .unwrap_or("")
@@ -142,12 +142,12 @@ async fn fake_decisions(api: DecisionApi) -> FakeDecisions {
                 };
                 seen.lock().unwrap().push(Seen { authorization, body });
                 let answer = match api {
-                    DecisionApi::TypeSafe | DecisionApi::Local => json!({
+                    DecisionApi::TypeSafe | DecisionApi::Local | DecisionApi::Google => json!({
                         "model": "jev-latest",
                         "answers": { "category": { "type": "choice", "choice": pick, "confidence": 0.9 } },
                         "usage": { "input_tokens": 100, "output_tokens": 10 },
                     }),
-                    DecisionApi::OpenAi => json!({
+                    DecisionApi::OpenAi | DecisionApi::Llm => json!({
                         "answers": [{ "type": "choice", "name": "category", "choice": pick, "confidence": 0.9 }],
                     }),
                 }
@@ -164,6 +164,9 @@ async fn fake_decisions(api: DecisionApi) -> FakeDecisions {
     let path = match api {
         DecisionApi::TypeSafe | DecisionApi::Local => "/v1/systemone",
         DecisionApi::OpenAi => "/v1/decisions",
+        // Google's address is the API's base; `/decisions` is added to it.
+        DecisionApi::Google => "/v1beta",
+        DecisionApi::Llm => "/v1",
     };
     FakeDecisions { url: format!("http://127.0.0.1:{port}{path}"), seen, _shutdown: tx }
 }

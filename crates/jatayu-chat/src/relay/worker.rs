@@ -177,8 +177,7 @@ async fn do_work(
             context.tell(chat, NEW_CONVERSATION).await;
         }
         Work::Help => {
-            let name = context.assistant_name().await;
-            context.tell(chat, &help_text(&name)).await;
+            context.tell(chat, &help_text()).await;
         }
         Work::Say { text, reply_to } => {
             // Looked up now, when the turn is about to run, and not when the

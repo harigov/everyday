@@ -158,7 +158,6 @@ impl MatrixConnector {
                 client,
                 &self.bot,
                 &self.owner,
-                &self.assistant_name,
                 self.trust.trusts_anybody(),
             ) => counterpart?,
         };

@@ -27,6 +27,7 @@
     "allow-open-vault",
     "allow-call",
     "allow-list-remotes",
+    "allow-find-servers",
     "allow-connect-remote",
     "allow-connect-remote-login",
     "allow-enroll-remote",

@@ -1333,7 +1333,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     tray: true,
     // A backend that holds journals only has no task domain, so the action is
     // not hidden behind a disabled item -- it is not there.
-    when: () => app.screen === 'main' && app.supportsTasks,
+    when: () => app.screen === 'main' && app.canShow('todo'),
     run: async () => {
       if (await app.goTo('todo')) todo.focusCapture()
     },
@@ -1347,7 +1347,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['book', 'time', 'schedule', 'event', 'meeting', 'hour'],
     icon: 'calendar',
     tray: true,
-    when: () => app.screen === 'main' && app.supportsCalendar,
+    when: () => app.screen === 'main' && app.canShow('calendar'),
     run: async () => {
       if (await app.goTo('calendar')) await calendar.bookNow()
     },
@@ -1368,7 +1368,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     checked: () => calendar.timer !== null,
     // Starting or stopping a timer is a thing you do on your way past.
     raise: false,
-    when: () => app.screen === 'main' && app.supportsCalendar,
+    when: () => app.screen === 'main' && app.canShow('calendar'),
     run: () => (calendar.timer ? calendar.stopTimer() : calendar.startTimer({ type: 'adhoc' })),
   },
   {
@@ -1422,7 +1422,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['goal', 'aim', 'intention', 'purpose', 'area', 'role'],
     icon: 'target',
     quick: true,
-    when: () => app.screen === 'main' && app.supportsOverview && app.supportsTasks,
+    when: () => app.screen === 'main' && app.supportsOverview && app.canShow('todo'),
     run: async () => {
       if (await app.goTo('todo')) await todo.setScope({ kind: 'goals' })
     },
@@ -1435,7 +1435,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     group: 'Todo',
     keywords: ['new goal', 'aim'],
     icon: 'plus',
-    when: () => app.screen === 'main' && app.supportsOverview && app.supportsTasks,
+    when: () => app.screen === 'main' && app.supportsOverview && app.canShow('todo'),
     run: () => void newGoal(),
   },
   {
@@ -1459,7 +1459,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     ],
     icon: 'plus',
     tray: true,
-    when: () => app.screen === 'main' && app.supportsLibrary,
+    when: () => app.screen === 'main' && app.canShow('library'),
     run: async () => {
       if (await app.goTo('library')) library.focusCapture()
     },
@@ -1471,7 +1471,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['email', 'new', 'write'],
     icon: 'plus',
     tray: true,
-    when: () => app.screen === 'main' && app.supportsMail,
+    when: () => app.screen === 'main' && app.canShow('mail'),
     run: async () => {
       if (await app.goTo('mail')) await mail.compose()
     },
@@ -1483,7 +1483,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['follow', 'rss', 'subscribe', 'newsletter', 'hacker news', 'site'],
     icon: 'plus',
     quick: true,
-    when: () => app.screen === 'main' && app.supportsNews,
+    when: () => app.screen === 'main' && app.canShow('feed'),
     run: async () => {
       if (await app.goTo('feed')) feed.openAdd()
     },
@@ -1498,7 +1498,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     // Asking the network is a thing you do on your way past; the window has
     // nothing to show for it until you look.
     raise: false,
-    when: () => app.screen === 'main' && app.supportsNews,
+    when: () => app.screen === 'main' && app.canShow('feed'),
     run: () => void feed.refresh(),
   },
   {
@@ -1511,7 +1511,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     // The Feed's refresh, for the same reason: nothing to look at until you
     // choose to.
     raise: false,
-    when: () => app.screen === 'main' && app.supportsMoney,
+    when: () => app.screen === 'main' && app.canShow('money'),
     run: () => void money.syncNow(),
   },
   {
@@ -1521,7 +1521,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     group: 'Money',
     keywords: ['link', 'plaid', 'account', 'bank', 'money'],
     icon: 'landmark',
-    when: () => app.screen === 'main' && app.supportsMoney,
+    when: () => app.screen === 'main' && app.canShow('money'),
     run: async () => {
       if (!(await app.goTo('money'))) return
       money.setView('accounts')
@@ -1550,7 +1550,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['pictures', 'images', 'camera', 'timeline', 'albums', 'files'],
     icon: 'image',
     quick: true,
-    when: () => app.screen === 'main' && app.supportsFiles,
+    when: () => app.screen === 'main' && app.canShow('files'),
     run: async () => {
       if (!(await app.goTo('files'))) return
       files.setView('photos')
@@ -1563,7 +1563,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['upload', 'import', 'save', 'picture', 'document', 'files'],
     icon: 'upload',
     quick: true,
-    when: () => app.screen === 'main' && app.supportsFiles,
+    when: () => app.screen === 'main' && app.canShow('files'),
     run: async () => {
       if (!(await app.goTo('files'))) return
       files.create()
@@ -1576,7 +1576,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['steps', 'sleep', 'heart', 'medication', 'doses', 'glucose', 'today', 'health'],
     icon: 'heart-pulse',
     quick: true,
-    when: () => app.screen === 'main' && app.supportsHealth,
+    when: () => app.screen === 'main' && app.canShow('health'),
     run: async () => {
       if (!(await app.goTo('health'))) return
       health.setView('today')
@@ -1667,7 +1667,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['write', 'jot', 'memo', 'draft'],
     icon: 'pencil',
     tray: true,
-    when: () => app.screen === 'main' && app.supportsNotes,
+    when: () => app.screen === 'main' && app.canShow('notes'),
     run: async () => {
       if (await app.goTo('notes')) await notes.create()
     },
@@ -1677,7 +1677,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     group: 'Notes',
     keywords: ['find', 'note'],
     icon: 'search',
-    when: () => app.screen === 'main' && app.supportsNotes,
+    when: () => app.screen === 'main' && app.canShow('notes'),
     run: async () => {
       if (await app.goTo('notes')) focusSearch()
     },
@@ -1738,7 +1738,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     label: 'Refresh subscribed calendars',
     group: 'Calendar',
     keywords: ['sync', 'feed', 'ics'],
-    when: () => app.screen === 'main' && app.supportsCalendar,
+    when: () => app.screen === 'main' && app.canShow('calendar'),
     run: () => calendar.syncAll(),
   },
   {

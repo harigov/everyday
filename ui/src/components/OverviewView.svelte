@@ -42,6 +42,7 @@
   import Icon from './Icon.svelte'
   import LogReading from './LogReading.svelte'
   import NeedsAttention from './NeedsAttention.svelte'
+  import SetupChecklist from './SetupChecklist.svelte'
   import OverviewWidget from './OverviewWidget.svelte'
   import SubTabs from './SubTabs.svelte'
   import WidgetCard from './WidgetCard.svelte'
@@ -381,6 +382,7 @@
          assistant is waiting on an answer. Not above the brief: a brief is
          read top to bottom, and what is waiting on you is in it already. -->
     {#if home}
+      <SetupChecklist />
       <NeedsAttention />
     {/if}
     {#if !home}

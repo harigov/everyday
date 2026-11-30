@@ -85,6 +85,18 @@
       ]
     },
     {
+      "command": "save_setup_progress",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "settings",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
       "command": "save_project",
       "events": [
         {

@@ -76,6 +76,37 @@ pub struct Node {
     pub tags: Option<Vec<String>>,
 }
 
+/// One of the tailnet's other machines, as `status?peers=true` lists it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Peer {
+    #[serde(rename = "HostName", default)]
+    pub host_name: String,
+    /// `machine.tailnet.ts.net.`, with the trailing dot.
+    #[serde(rename = "DNSName", default)]
+    pub dns_name: String,
+    #[serde(rename = "TailscaleIPs", default)]
+    pub tailscale_ips: Vec<IpAddr>,
+    #[serde(rename = "Online", default)]
+    pub online: bool,
+}
+
+/// `status?peers=true`, of which only the peers matter here: `Peer` is a map
+/// keyed by node key, and `null` on a tailnet of one.
+#[derive(Debug, Deserialize)]
+struct PeerList {
+    #[serde(rename = "Peer", default)]
+    peers: Option<std::collections::HashMap<String, Peer>>,
+}
+
+/// The online peers of a `status?peers=true` answer, in a stable order.
+fn online_peers(body: &str) -> Result<Vec<Peer>, serde_json::Error> {
+    let list: PeerList = serde_json::from_str(body)?;
+    let mut peers: Vec<Peer> =
+        list.peers.unwrap_or_default().into_values().filter(|p| p.online).collect();
+    peers.sort_by(|a, b| a.dns_name.cmp(&b.dns_name));
+    Ok(peers)
+}
+
 /// What `whois` says about the other end of a connection.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WhoIs {
@@ -159,6 +190,22 @@ impl LocalApi {
         }
         response.json().await.map_err(|e| {
             CommandError::new("unreadable", format!("tailscaled's status was not readable: {e}"))
+        })
+    }
+
+    /// The tailnet's other machines that are online right now. Separate from
+    /// [`LocalApi::status`], which leaves peers out on purpose: listing them
+    /// is the larger answer and web access never needs it.
+    pub async fn peers(&self) -> CommandResult<Vec<Peer>> {
+        let response = self.get("/status?peers=true", QUICK).await?;
+        if !response.status().is_success() {
+            return Err(daemon_error(response).await);
+        }
+        let body = response.text().await.map_err(|e| {
+            CommandError::new("unreadable", format!("tailscaled's peers were not readable: {e}"))
+        })?;
+        online_peers(&body).map_err(|e| {
+            CommandError::new("unreadable", format!("tailscaled's peers were not readable: {e}"))
         })
     }
 
@@ -271,6 +318,28 @@ mod tests {
         assert_eq!(me.tailscale_ips.len(), 2);
         assert_eq!(me.user_id, 42);
         assert_eq!(status.cert_domains.unwrap(), vec!["box.tail1.ts.net"]);
+    }
+
+    #[test]
+    fn peers_keeps_the_online_ones() {
+        let peers = online_peers(
+            r#"{"BackendState":"Running","Self":{"DNSName":"me.tail1.ts.net."},
+                "Peer":{
+                  "nodekey:aa":{"HostName":"nas","DNSName":"nas.tail1.ts.net.",
+                    "TailscaleIPs":["100.101.102.103","fd7a:115c:a1e0::1"],"Online":true,"OS":"linux"},
+                  "nodekey:bb":{"HostName":"phone","DNSName":"phone.tail1.ts.net.",
+                    "TailscaleIPs":["100.101.102.104"],"Online":false}}}"#,
+        )
+        .unwrap();
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].host_name, "nas");
+        assert_eq!(peers[0].tailscale_ips[0].to_string(), "100.101.102.103");
+    }
+
+    #[test]
+    fn a_tailnet_of_one_has_no_peers() {
+        assert!(online_peers(r#"{"BackendState":"Running","Peer":null}"#).unwrap().is_empty());
+        assert!(online_peers(r#"{"BackendState":"Running"}"#).unwrap().is_empty());
     }
 
     #[test]

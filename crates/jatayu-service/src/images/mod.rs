@@ -10,6 +10,7 @@
 //! [`crate::illustrate`], put in Files under the name and caption it was
 //! given. [`tools`] is both, as the assistant's tools.
 
+mod gemini;
 mod local;
 mod openai;
 pub mod tools;
@@ -68,6 +69,15 @@ impl Shape {
         }
     }
 
+    /// The aspect ratio Gemini's image models are asked for.
+    fn aspect_ratio(self) -> &'static str {
+        match self {
+            Shape::Square => "1:1",
+            Shape::Wide => "3:2",
+            Shape::Tall => "2:3",
+        }
+    }
+
     /// Width and height for a model on this computer: 512 on the short side,
     /// the size these quantized builds are documented to finish at on a
     /// small machine, and a multiple of 64 on the long one.
@@ -90,6 +100,9 @@ pub fn painter(vault: &Vault) -> Option<bool> {
     let access = vault.image_access().ok()?;
     match access.config.generator {
         ImageGeneratorConfig::OpenAi { .. } => Some(false),
+        ImageGeneratorConfig::Google { .. } | ImageGeneratorConfig::Compatible { .. } => {
+            Some(false)
+        }
         ImageGeneratorConfig::Local { model } => {
             (files::image_paths(model).is_some() && local::engine_present()).then_some(true)
         }
@@ -120,22 +133,39 @@ impl Service {
         let vault = self.require_unlocked()?;
         let access = blocking(move || Ok(vault.image_access()?)).await?;
         match access.config.generator.clone() {
-            ImageGeneratorConfig::OpenAi { model } => {
-                let key = access.key.unwrap_or_default();
-                let base = access
-                    .config
+            ImageGeneratorConfig::OpenAi { .. }
+            | ImageGeneratorConfig::Google { .. }
+            | ImageGeneratorConfig::Compatible { .. } => {
+                let generator = access.config.generator.clone();
+                let base = generator
                     .endpoint()
                     .unwrap_or(jatayu_core::llm::Provider::OpenAi.default_base_url())
                     .to_string();
+                let key = access.key.clone().filter(|k| !k.is_empty());
                 // On the server's shared model, refused before anything is
                 // sent once the person's month of pictures is used up, and
                 // counted once one has been made.
                 if let Some(meter) = &access.meter {
                     meter.admit(false).map_err(crate::error::quota_reached)?;
                 }
-                let made = openai::OpenAiPainter::new(base, key, model)
-                    .paint(&prompt, shape.openai_size())
-                    .await;
+                let made = match generator {
+                    ImageGeneratorConfig::Google { model } => {
+                        gemini::GeminiPainter::new(base, key.unwrap_or_default(), model)
+                            .paint(&prompt, shape.aspect_ratio())
+                            .await
+                    }
+                    ImageGeneratorConfig::OpenAi { model } => {
+                        openai::OpenAiPainter::new(base, Some(key.unwrap_or_default()), model)
+                            .paint(&prompt, shape.openai_size())
+                            .await
+                    }
+                    ImageGeneratorConfig::Compatible { model, .. } => {
+                        openai::OpenAiPainter::new(base, key, model)
+                            .paint(&prompt, shape.openai_size())
+                            .await
+                    }
+                    ImageGeneratorConfig::Local { .. } => unreachable!("matched above"),
+                };
                 if let Some(meter) = &access.meter {
                     let images = u64::from(made.is_ok());
                     meter.record(&jatayu_core::usage::Counts {
@@ -188,6 +218,29 @@ impl Service {
             }
         }
     }
+}
+
+/// A picture a hosted model sent as base64, as PNG bytes. Gemini and
+/// OpenRouter's models answer in JPEG or WebP as they please, and everything
+/// downstream expects PNG, so anything else readable is decoded and written
+/// again. `host` names the sender in an error.
+fn picture_from_base64(host: &str, b64: Option<&str>) -> CommandResult<Vec<u8>> {
+    use base64::Engine;
+    let unreadable =
+        || CommandError::new(codes::UNREADABLE, format!("{host} did not send back a picture"));
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64.ok_or_else(unreadable)?.trim())
+        .map_err(|_| unreadable())?;
+    if raw.is_empty() {
+        return Err(unreadable());
+    }
+    if raw.starts_with(b"\x89PNG") {
+        return Ok(raw);
+    }
+    let decoded = image::load_from_memory(&raw).map_err(|_| unreadable())?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    decoded.write_to(&mut png, image::ImageFormat::Png).map_err(|_| unreadable())?;
+    Ok(png.into_inner())
 }
 
 /// How [`keep`] stores what it is given.
@@ -276,6 +329,7 @@ fn file_stem(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
 
     #[test]
     fn shapes_are_named_as_a_model_would_name_them() {
@@ -293,6 +347,19 @@ mod tests {
             let (w, h) = shape.local_size();
             assert_eq!((w % 64, h % 64), (0, 0));
         }
+    }
+
+    #[test]
+    fn gemini_is_asked_for_a_ratio_and_other_formats_become_png() {
+        assert_eq!(Shape::Wide.aspect_ratio(), "3:2");
+        assert_eq!(Shape::Tall.aspect_ratio(), "2:3");
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg.into_inner());
+        let png = picture_from_base64("h", Some(&b64)).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        assert!(picture_from_base64("h", Some("AAAA")).is_err());
+        assert!(picture_from_base64("h", None).is_err());
     }
 
     #[test]

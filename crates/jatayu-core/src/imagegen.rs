@@ -23,7 +23,8 @@
 //! where a key may be kept: [`crate::llm::ModelSettings::all_endpoints`].
 
 use crate::error::{Error, Result};
-use crate::llm::Provider;
+use crate::llm::{LLMProviderConfig, Provider, is_loopback};
+use crate::speech::GOOGLE_ENDPOINT;
 use serde::{Deserialize, Serialize};
 
 /// The everyday OpenAI image model: fast generation.
@@ -108,13 +109,36 @@ impl LocalImageModel {
     }
 }
 
-/// Who makes the picture: this computer, or OpenAI's Images API.
+/// Gemini's picture models ("Nano Banana"), newest first: what the card
+/// suggests before the provider's own list has been read.
+pub const GOOGLE_IMAGE_MODELS: &[&str] =
+    &["gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image"];
+
+/// Who makes the picture: this computer, OpenAI's Images API, Gemini, or any
+/// server that takes OpenAI's images request (OpenRouter's `/images` among
+/// them).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ImageGeneratorConfig {
-    Local { model: LocalImageModel },
-    OpenAi { model: String },
+    Local {
+        model: LocalImageModel,
+    },
+    OpenAi {
+        model: String,
+    },
+    /// `generateContent` on a Gemini image model, asked for an image, at
+    /// [`GOOGLE_ENDPOINT`] -- the one Google key.
+    Google {
+        model: String,
+    },
+    /// OpenAI's images request at a base URL of the person's choosing:
+    /// `{base}/images/generations`, or OpenRouter's `{base}/images`. Keyless
+    /// on this machine.
+    Compatible {
+        base_url: String,
+        model: String,
+    },
 }
 
 impl ImageGeneratorConfig {
@@ -124,17 +148,25 @@ impl ImageGeneratorConfig {
         match self {
             ImageGeneratorConfig::Local { .. } => None,
             ImageGeneratorConfig::OpenAi { .. } => Some(Provider::OpenAi.default_base_url()),
+            ImageGeneratorConfig::Google { .. } => Some(GOOGLE_ENDPOINT),
+            ImageGeneratorConfig::Compatible { base_url, .. } => {
+                Some(base_url.trim_end_matches('/')).filter(|u| !u.is_empty())
+            }
         }
     }
 
     pub fn needs_key(&self) -> bool {
-        matches!(self, ImageGeneratorConfig::OpenAi { .. })
+        match self {
+            ImageGeneratorConfig::Local { .. } => false,
+            ImageGeneratorConfig::OpenAi { .. } | ImageGeneratorConfig::Google { .. } => true,
+            ImageGeneratorConfig::Compatible { base_url, .. } => !is_loopback(base_url),
+        }
     }
 
     pub fn local_model(&self) -> Option<LocalImageModel> {
         match self {
             ImageGeneratorConfig::Local { model } => Some(*model),
-            ImageGeneratorConfig::OpenAi { .. } => None,
+            _ => None,
         }
     }
 
@@ -143,7 +175,18 @@ impl ImageGeneratorConfig {
     pub fn validate(&self) -> Result<()> {
         match self {
             ImageGeneratorConfig::Local { .. } => Ok(()),
-            ImageGeneratorConfig::OpenAi { model } => {
+            ImageGeneratorConfig::OpenAi { model } | ImageGeneratorConfig::Google { model } => {
+                if model.trim().is_empty() {
+                    return Err(Error::Invalid("a model name is required".into()));
+                }
+                Ok(())
+            }
+            ImageGeneratorConfig::Compatible { base_url, model } => {
+                if base_url.trim().is_empty() {
+                    return Err(Error::Invalid("a compatible server needs a base URL".into()));
+                }
+                LLMProviderConfig { provider: Provider::OpenAi, base_url: Some(base_url.clone()) }
+                    .validate()?;
                 if model.trim().is_empty() {
                     return Err(Error::Invalid("a model name is required".into()));
                 }

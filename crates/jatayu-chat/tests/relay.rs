@@ -444,7 +444,7 @@ async fn help_says_what_the_bot_is_and_lists_the_commands() {
     h.finish().await;
 
     let sent = h.connector.sent();
-    assert!(sent[0].contains("Juniper"), "it uses the assistant's name: {}", sent[0]);
+    assert!(sent[0].contains("Jatayu"), "it uses the assistant's name: {}", sent[0]);
     for command in ["!new", "!stop", "!help"] {
         assert!(sent[0].contains(command), "{command} missing from {}", sent[0]);
     }
@@ -656,7 +656,6 @@ async fn the_connector_is_given_what_it_needs_and_a_stop_ends_the_link_cleanly()
     let setup = within("the connector to be set up", seen_rx).await.expect("it was set up");
     assert_eq!(setup.link.id, link.id);
     assert_eq!(setup.secret.password.as_deref(), Some("hunter2"));
-    assert_eq!(setup.assistant_name, "Juniper");
     assert!(setup.state_dir.is_dir(), "its directory exists: {}", setup.state_dir.display());
     assert!(setup.state_dir.ends_with(link.id.to_string()));
     assert!(!setup.store_passphrase.is_empty());

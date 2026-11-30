@@ -779,14 +779,9 @@ async fn open(
     chime: bool,
 ) {
     let woken = said.is_some();
-    // The assistant's name, from the vault wherever it is.
-    let session = app.state::<AppState>().session().as_session();
-    let name = session
-        .call(jatayu_service::ctx::Ctx::local(), "agent_settings", serde_json::json!({}))
-        .await
-        .ok()
-        .and_then(|settings| settings.get("name").and_then(|n| n.as_str()).map(str::to_string))
-        .unwrap_or_default();
+    // Always Jatayu: the wake word is trained on that one word, and a name
+    // stored before it was fixed is kept but no longer said anywhere.
+    let name = jatayu_core::agent::ASSISTANT_NAME.to_string();
     let shown = key_text(&app);
     {
         let mut inner = lock();

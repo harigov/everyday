@@ -97,7 +97,6 @@ pub(super) async fn ensure(
     client: &Client,
     bot: &UserId,
     owner: &UserId,
-    assistant_name: &str,
     greet: bool,
 ) -> Result<Counterpart, ChatError> {
     let mut waiting = false;
@@ -133,9 +132,7 @@ pub(super) async fn ensure(
     // The greeting is a courtesy. The room is made and the owner invited
     // whether or not it goes out, and making a second room on the next start
     // because the first greeting failed would be worse than no greeting.
-    if let Err(error) =
-        room.send(RoomMessageEventContent::text_markdown(rules::greeting(assistant_name))).await
-    {
+    if let Err(error) = room.send(RoomMessageEventContent::text_markdown(rules::greeting())).await {
         tracing::warn!("couldn't send the greeting: {error}");
     }
     Ok(Counterpart { owner_joined: false })

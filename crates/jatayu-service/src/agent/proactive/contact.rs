@@ -15,8 +15,6 @@ use crate::chat::{CallDelivered, FromRun};
 use crate::events::{Change, Kind, Op};
 use crate::service::{Service, blocking};
 
-/// Who the assistant is called when the owner has not named the assistant.
-const DEFAULT_NAME: &str = "Jatayu";
 /// A card on the panel nobody answered for this long is lost: a restart took
 /// the question that was waiting for it.
 const DESK_LOST_HOURS: i64 = 1;
@@ -159,7 +157,7 @@ fn prepare(
             settings.max_contacts
         ));
     }
-    let name = assistant_name(&settings.name);
+    let name = jatayu_core::agent::ASSISTANT_NAME.to_string();
     let will_send = !held && channel != Channel::Silent;
     let contact = Contact {
         id: uuid::Uuid::now_v7().to_string(),
@@ -198,9 +196,12 @@ fn prepare(
         })
         .map_err(|e| e.to_string())?;
     let line = journal_line(&contact, &tz, held);
-    let journal = format!("{name}'s journal");
-    let journal =
-        if settings.name.trim().is_empty() { "The assistant's journal".into() } else { journal };
+    // Named after the *stored* name, not the one now always used: a vault
+    // that already has a journal under that name must not get a second.
+    let journal = match settings.name.trim() {
+        "" => "The assistant's journal".to_string(),
+        stored => format!("{stored}'s journal"),
+    };
     if let Err(e) = vault.append_assistant_journal(&journal, today, &line) {
         tracing::warn!(error = %e, "could not note a contact in the assistant's journal");
     }
@@ -265,12 +266,6 @@ fn ensure_thread(
     vault.save_conversation(&conversation)?;
     book.thread = Some(DayThread { date: today, conversation: conversation.id });
     Ok(conversation.id)
-}
-
-/// The assistant's name, or "Jatayu" when it has none.
-fn assistant_name(name: &str) -> String {
-    let name = name.trim();
-    if name.is_empty() { DEFAULT_NAME.into() } else { name.into() }
 }
 
 /// What the journal keeps of a contact.

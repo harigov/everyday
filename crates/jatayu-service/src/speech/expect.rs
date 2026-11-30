@@ -172,9 +172,9 @@ impl Service {
 pub fn gather(vault: &Vault, wake: &[String], now: Timestamp) -> WordSources {
     let mut sources = WordSources::default();
 
-    if let Ok(agent) = vault.agent_settings() {
-        sources.assistant.push(agent.name);
-    }
+    // Always the one name: the stored one is ignored, and the wake word is
+    // trained on this.
+    sources.assistant.push(jatayu_core::agent::ASSISTANT_NAME.to_string());
     sources.assistant.extend(wake.iter().cloned());
 
     let owner = crate::meeting::pipeline::owner_of(vault);
@@ -319,6 +319,7 @@ mod tests {
     fn the_vault_gives_the_names_people_places_and_work_to_expect() {
         let (vault, _dir) = test_vault();
         let mut agent = vault.agent_settings().unwrap();
+        // A stored name is ignored: the assistant is always Jatayu.
         agent.name = "Karma".into();
         agent.timezone = Some("UTC".into());
         vault.save_agent_settings(&agent).unwrap();
@@ -338,7 +339,7 @@ mod tests {
 
         let now: Timestamp = "2026-11-24T20:00:00Z".parse().unwrap();
         let sources = gather(&vault, &["Jarvis".to_string()], now);
-        assert_eq!(sources.assistant, vec!["Karma".to_string(), "Jarvis".to_string()]);
+        assert_eq!(sources.assistant, vec!["Jatayu".to_string(), "Jarvis".to_string()]);
         assert_eq!(sources.owner, "Hari Govardhanam");
         assert_eq!(sources.own, vec!["OKR".to_string(), "Tailscale".to_string()]);
         // Only the event coming up, not the one long gone or the one called off.
@@ -349,11 +350,11 @@ mod tests {
 
         let told = words::expected(Occasion::Conversation, &sources);
         assert!(
-            told.prompt.starts_with("Hari Govardhanam talks to Karma or Jarvis."),
+            told.prompt.starts_with("Hari Govardhanam talks to Jatayu or Jarvis."),
             "{}",
             told.prompt
         );
-        for word in ["Karma", "Jarvis", "OKR", "Tailscale", "Priya Shah", "Konark Café", "Acme"] {
+        for word in ["Jatayu", "Jarvis", "OKR", "Tailscale", "Priya Shah", "Konark Café", "Acme"] {
             assert!(told.boosted.iter().any(|w| w == word), "{word} not in {:?}", told.boosted);
         }
     }
@@ -374,7 +375,7 @@ mod tests {
             gathered: Mutex::default(),
         });
         let first = words.current();
-        assert!(first.boosted.contains(&"Karma".to_string()), "{first:?}");
+        assert!(first.boosted.contains(&"Jatayu".to_string()), "{first:?}");
 
         // Closed: the listener's hold on it is not what keeps it.
         let weak = Arc::downgrade(&vault);

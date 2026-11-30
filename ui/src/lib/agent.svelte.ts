@@ -103,17 +103,12 @@ class AgentState {
   }
 
   /**
-   * What to call it on screen.
-   *
-   * The settings are loaded when the rail opens, so this reads "Assistant"
-   * for the frame before they land and then the name. That is the right way
-   * round: a header that is briefly generic is better than one that is
-   * briefly blank, and the app bar's tab says "Assistant" either way -- that
-   * label is also the key its quick actions are filed under, so it is not
-   * free to change.
+   * What to call it on screen: always Jatayu. The wake word is trained on that
+   * name, so the assistant is no longer named by the person; a vault that
+   * still holds an old name keeps it in the record and nowhere else.
    */
   get displayName(): string {
-    return this.settings?.name.trim() || 'Assistant'
+    return 'Jatayu'
   }
 
   /** Does this vault's backend carry the assistant's domain at all? */

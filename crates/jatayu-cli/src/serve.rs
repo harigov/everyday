@@ -117,6 +117,14 @@ pub(crate) fn serve(
         let running = jatayu_server::start(service.clone(), parts, &config, name.clone())
             .await
             .map_err(command_error)?;
+        // Findable on the local network for as long as the process serves,
+        // unless it listens on loopback only, under this machine's name
+        // rather than the vault's. Dropped on the way out.
+        let announcer = jatayu_server::discovery::Announcer::start_for(
+            &jatayu_server::discovery::machine_name(),
+            running.address,
+            running.fingerprint(),
+        );
 
         // MCP, on the same runtime and -- this is the part that matters --
         // the same `Registry`. Two of those over one `devices.json` write
@@ -277,6 +285,7 @@ pub(crate) fn serve(
         if let Some(web) = &web_running {
             web.stop_and_wait().await;
         }
+        drop(announcer);
         running.stop();
         // Give the vault its checkpoint before the process goes.
         if let Some(v) = service.get() {

@@ -438,6 +438,13 @@ pub enum SynthesiserConfig {
         model: String,
         voice: String,
     },
+    /// Gemini's speech generation (`gemini-3.8-flash-tts`): `generateContent`
+    /// asked for audio, one of Google's prebuilt voices by name (`Kore`). At
+    /// [`GOOGLE_ENDPOINT`], so the one Google key serves it.
+    Google {
+        model: String,
+        voice: String,
+    },
     Compatible {
         base_url: String,
         model: String,
@@ -453,6 +460,7 @@ impl SynthesiserConfig {
         match self {
             SynthesiserConfig::Local { .. } => None,
             SynthesiserConfig::OpenAi { .. } => Some(Provider::OpenAi.default_base_url()),
+            SynthesiserConfig::Google { .. } => Some(GOOGLE_ENDPOINT),
             SynthesiserConfig::Compatible { base_url, .. } => {
                 Some(base_url.trim_end_matches('/')).filter(|u| !u.is_empty())
             }
@@ -464,7 +472,7 @@ impl SynthesiserConfig {
     pub fn needs_key(&self) -> bool {
         match self {
             SynthesiserConfig::Local { .. } => false,
-            SynthesiserConfig::OpenAi { .. } => true,
+            SynthesiserConfig::OpenAi { .. } | SynthesiserConfig::Google { .. } => true,
             SynthesiserConfig::Compatible { base_url, .. } => !is_loopback(base_url),
         }
     }
@@ -473,7 +481,7 @@ impl SynthesiserConfig {
     pub fn is_remote(&self) -> bool {
         match self {
             SynthesiserConfig::Local { .. } => false,
-            SynthesiserConfig::OpenAi { .. } => true,
+            SynthesiserConfig::OpenAi { .. } | SynthesiserConfig::Google { .. } => true,
             SynthesiserConfig::Compatible { base_url, .. } => !is_loopback(base_url),
         }
     }
@@ -500,7 +508,8 @@ impl SynthesiserConfig {
                 }
                 return Ok(());
             }
-            SynthesiserConfig::OpenAi { model, voice } => (model, voice),
+            SynthesiserConfig::OpenAi { model, voice }
+            | SynthesiserConfig::Google { model, voice } => (model, voice),
             SynthesiserConfig::Compatible { base_url, model, voice } => {
                 if base_url.trim().is_empty() {
                     return Err(Error::Invalid("a compatible server needs a base URL".into()));

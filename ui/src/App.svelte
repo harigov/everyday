@@ -62,6 +62,7 @@
   import LockScreen from './components/LockScreen.svelte'
   import RecoveryCode from './components/RecoveryCode.svelte'
   import Setup from './components/Setup.svelte'
+  import Onboarding from './components/onboarding/Onboarding.svelte'
   import ErrorScreen from './components/ErrorScreen.svelte'
   import Logo from './components/Logo.svelte'
   import Notices from './components/Notices.svelte'
@@ -581,6 +582,8 @@
     <ErrorScreen />
   {:else if app.screen === 'setup'}
     <Setup />
+  {:else if app.screen === 'onboarding'}
+    <Onboarding />
   {:else if app.screen === 'locked'}
     <LockScreen />
   {:else if app.screen === 'recovery' && app.recovery}

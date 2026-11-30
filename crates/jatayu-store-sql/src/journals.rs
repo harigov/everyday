@@ -218,6 +218,14 @@ impl JournalStore for SqlStore {
         self.write_assistant_book(book)
     }
 
+    fn setup_progress(&self) -> Result<Option<jatayu_core::setup::SetupProgress>> {
+        self.read_setup_progress()
+    }
+
+    fn put_setup_progress(&self, progress: &jatayu_core::setup::SetupProgress) -> Result<()> {
+        self.write_setup_progress(progress)
+    }
+
     fn connection_settings(&self) -> Result<Option<jatayu_core::connection::ConnectionSettings>> {
         self.read_connection_settings()
     }

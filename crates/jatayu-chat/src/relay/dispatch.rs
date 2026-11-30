@@ -78,17 +78,6 @@ impl Context {
         }
     }
 
-    /// What the person named their assistant, or empty. Read when it is
-    /// wanted rather than once at the start: it is a setting, and the owner
-    /// may have just changed it on the desktop.
-    pub(super) async fn assistant_name(&self) -> String {
-        let vault = self.vault.clone();
-        jatayu_service::blocking(move || Ok(vault.agent_settings()?.name))
-            .await
-            .map(|name| name.trim().to_string())
-            .unwrap_or_default()
-    }
-
     /// Mark a routine run's conversation as one this chat carries on, so that
     /// a relay started afresh -- which remembers nothing -- still finds it for
     /// the owner's reply. Best effort: without it the reply starts a new

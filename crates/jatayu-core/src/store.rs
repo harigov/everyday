@@ -921,6 +921,20 @@ pub trait JournalStore: Send + Sync {
         Err(Error::Unsupported("keeping the assistant's book"))
     }
 
+    // ---- setting up -------------------------------------------------------
+
+    /// How far the setup wizard has got -- see [`crate::setup::SetupProgress`]
+    /// -- or `None` for a vault that never had one. On the base trait, as the
+    /// assistant's book is: setting up touches every domain.
+    fn setup_progress(&self) -> Result<Option<crate::setup::SetupProgress>> {
+        Ok(None)
+    }
+
+    fn put_setup_progress(&self, progress: &crate::setup::SetupProgress) -> Result<()> {
+        let _ = progress;
+        Err(Error::Unsupported("keeping setup progress"))
+    }
+
     // ---- connections ------------------------------------------------------
 
     /// The MCP servers the assistant may use -- see [`crate::connection`] --

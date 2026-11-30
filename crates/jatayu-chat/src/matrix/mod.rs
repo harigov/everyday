@@ -63,8 +63,6 @@ pub struct MatrixConnector {
     bot: OwnedUserId,
     /// The one person it answers, exactly as the link names them.
     owner: OwnedUserId,
-    /// What the person named their assistant, for the greeting.
-    assistant_name: String,
     /// Whether this store has never completed a sync, so that the first one
     /// must not be answered: it holds the history of rooms the bot has only
     /// just joined. See `listen`.
@@ -155,7 +153,6 @@ impl MatrixConnector {
             client,
             bot,
             owner,
-            assistant_name: setup.assistant_name.clone(),
             skip_history,
             encryption_problem,
             report: Arc::clone(&setup.report),

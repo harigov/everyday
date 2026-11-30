@@ -41,6 +41,18 @@ impl Vault {
         self.read(|u| Ok(Models::read(u.store.as_ref())?.settings))
     }
 
+    /// The key filed under `endpoint`, spelt as the models spell it (no
+    /// trailing slash), whether or not any model points there yet: what lets
+    /// the setup wizard list a provider's models with a key typed on an
+    /// earlier step. Opened here and handed to the caller, who must never
+    /// log or echo it.
+    pub fn model_key_at(&self, endpoint: &str) -> Result<Option<String>> {
+        self.read(|u| {
+            let models = Models::read(u.store.as_ref())?;
+            Ok(models.key_for(endpoint.trim_end_matches('/')).map(str::to_string))
+        })
+    }
+
     /// The models, and which of the endpoints they name have a key stored --
     /// what Settings → Models draws, read together so the two cannot
     /// disagree. The keys are opened to answer, inside this function, and
