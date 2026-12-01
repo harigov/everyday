@@ -123,7 +123,8 @@ pub(crate) async fn link_to_calendar(
             if is_generic(&r.title) {
                 r.title = event.title.clone();
             }
-            if sure && r.continues.is_none() {
+            // A recording the person kept apart carries nothing on.
+            if sure && r.continues.is_none() && r.apart_from.is_none() {
                 r.continues = spool::continued_by(&vault, Some(&event), r.started_at, r.id)?;
             }
             r.event = Some(event);
@@ -157,9 +158,16 @@ fn load(vault: &Vault, id: RecordingId) -> CommandResult<Option<Loaded>> {
     let settings = vault.meeting_settings()?;
     let owners = watch::owner_addresses(vault)?;
     let calendars = vault.calendars()?;
+    // The meeting of the recording the person kept this one apart from is
+    // the one meeting it is known not to be.
+    let not_this =
+        recording.apart_from.and_then(|id| vault.recording(id).ok()).and_then(|r| r.event);
     let events = events
         .into_iter()
         .filter_map(|e| {
+            if not_this.as_ref().is_some_and(|n| n.calendar_id == e.calendar_id && n.uid == e.uid) {
+                return None;
+            }
             // A meeting the owner turned down stays on the calendar; a call
             // that merely overlaps it is not that meeting.
             if linking::declined_by_owner(&e, &owners) {

@@ -1303,7 +1303,12 @@ async fn every_offline_write_announces_what_was_written_down() {
     .await;
 
     let recording_id = {
-        let recording = Recording::new("Design sync", None, jatayu_core::TemplateId::new());
+        // Taken for a rejoin of an earlier recording, so it can be kept apart
+        // below.
+        let earlier = Recording::new("Standup", None, jatayu_core::TemplateId::new());
+        vault.save_recording(&earlier).unwrap();
+        let mut recording = Recording::new("Design sync", None, jatayu_core::TemplateId::new());
+        recording.continues = Some(earlier.id);
         let id = recording.id;
         vault.save_recording(&recording).unwrap();
         id
@@ -1328,6 +1333,14 @@ async fn every_offline_write_announces_what_was_written_down() {
         &h,
         "add_recording_note",
         json!({ "id": recording_id.to_string(), "text": "Ask about the budget" }),
+    )
+    .await;
+    // It was not a rejoin: the person keeps it apart, as a note of its own.
+    run(
+        &svc,
+        &h,
+        "separate_recording",
+        json!({ "id": recording_id.to_string(), "title": "Call on Zoom" }),
     )
     .await;
 

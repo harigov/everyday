@@ -488,8 +488,10 @@ export interface MeetingOfferPayload {
 
 /** How an offer was answered. `never`: for a calendar offer, never for this
  *  meeting's series; for a microphone offer, stop offering when the
- *  microphone turns on. */
-export type MeetingOfferAnswer = 'take' | 'join' | 'notNow' | 'never'
+ *  microphone turns on. `fresh`: for an offer to carry on an earlier note
+ *  (`continues`), a new note instead -- this is another meeting; for any
+ *  other offer, the same as `take`. */
+export type MeetingOfferAnswer = 'take' | 'fresh' | 'join' | 'notNow' | 'never'
 
 // The other three offer events, besides `meeting-offer` itself.
 //

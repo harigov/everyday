@@ -122,6 +122,8 @@ pub struct BeginArgs {
     pub automatic: bool,
     /// See `BeginRecording::continues`.
     pub continues: Option<RecordingId>,
+    /// See `BeginRecording::apart_from`.
+    pub apart_from: Option<RecordingId>,
 }
 
 /// The earlier recording a recording of `event` starting at `started_at`
@@ -496,11 +498,26 @@ pub fn begin(svc: &Arc<Service>, args: BeginArgs) -> CommandResult<Recording> {
     let template_id = args.template_id.unwrap_or_else(|| vault.meeting_template(None).id);
     let mut carried_template = None;
 
+    // A new note in place of an earlier one: none of that one's -- not its
+    // note, nor its meeting, which the person has just said this is not.
+    let apart = args.apart_from.and_then(|id| vault.recording(id).ok());
+    if let Some(prev) = &apart
+        && let (Some(new), Some(old)) = (&event_ref, &prev.event)
+        && new.calendar_id == old.calendar_id
+        && new.uid == old.uid
+    {
+        event_ref = None;
+        if !typed_title {
+            title = "Recording".to_string();
+        }
+    }
+
     // Carrying on an earlier recording: the shell may say which, or, for a
     // recording of a calendar meeting, it is worked out below. A named
     // recording of a *different* meeting is the next meeting, not a rejoin.
     let mut continues = None;
-    if let Some(id) = args.continues
+    if args.apart_from.is_none()
+        && let Some(id) = args.continues
         && let Some(prev) = valid_continuation(&vault, id, svc.now())
     {
         let same_meeting = match (&event_ref, &prev.event) {
@@ -524,9 +541,13 @@ pub fn begin(svc: &Arc<Service>, args: BeginArgs) -> CommandResult<Recording> {
 
     let mut recording = Recording::new(title, event_ref, template_id);
     recording.automatic = args.automatic;
+    recording.apart_from = args.apart_from;
+    // Kept apart, the recording's meeting is not the apart one's (dropped
+    // above), so what this finds is an earlier part of its own meeting.
     recording.continues = match continues {
         Some(id) => Some(id),
-        None => continued_by(&vault, recording.event.as_ref(), recording.started_at, recording.id)?,
+        None => continued_by(&vault, recording.event.as_ref(), recording.started_at, recording.id)?
+            .filter(|id| Some(*id) != args.apart_from),
     };
     // The meeting's note is one note, written again over both parts, so it
     // keeps the layout the first part was asked for; only a template asked
@@ -542,6 +563,69 @@ pub fn begin(svc: &Arc<Service>, args: BeginArgs) -> CommandResult<Recording> {
     }
     vault.save_recording(&recording)?;
     Ok(recording)
+}
+
+/// The recording `id`, still being made, stops carrying on the earlier one it
+/// was begun to carry on: the person left one meeting and joined the next
+/// before the first was over, and the shell took the call for a rejoin. It
+/// becomes a note of its own, kept apart from that recording for good
+/// (`Recording::apart_from`): not tied to its meeting, which is not this
+/// one's, and called `title` -- or "Recording" -- until the pipeline finds the
+/// calendar meeting it was, which it looks for as for any recording begun
+/// without one. Nothing has been written into the earlier note yet: a part
+/// that carries one on adopts it only once the call ends.
+///
+/// Refused once the recording is no longer being made, or when it carries
+/// nothing on.
+pub fn separate(
+    svc: &Arc<Service>,
+    id: RecordingId,
+    title: Option<String>,
+) -> CommandResult<Recording> {
+    let vault = svc.require()?;
+    let now = svc.now();
+    mutate_recording(&vault, id, |recording| {
+        if !matches!(recording.stage, Stage::Recording) {
+            return Err(CommandError::new(
+                codes::INVALID,
+                "only a recording still being made can be kept apart",
+            ));
+        }
+        let Some(earlier) = recording.continues.take() else {
+            return Err(CommandError::new(
+                codes::INVALID,
+                "this recording does not carry on another one",
+            ));
+        };
+        // Its meeting came from the earlier recording, or is that one's.
+        let earlier_row = vault.recording(earlier).ok();
+        let theirs = earlier_row.as_ref().and_then(|e| e.event.clone());
+        let same = match (&recording.event, &theirs) {
+            (Some(own), Some(old)) => own.calendar_id == old.calendar_id && own.uid == old.uid,
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        if same {
+            recording.event = None;
+            recording.link_checked = false;
+        }
+        // A meeting of its own keeps its title; the earlier one's goes with
+        // its meeting.
+        if same {
+            recording.title = title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map_or_else(|| "Recording".to_string(), str::to_string);
+        }
+        // Nor the layout carried over from the earlier part's note.
+        if earlier_row.is_some_and(|e| e.template_id == recording.template_id) {
+            recording.template_id = vault.meeting_template(None).id;
+        }
+        recording.apart_from = Some(earlier);
+        recording.updated_at = now;
+        Ok(())
+    })
 }
 
 /// Largest a chunk's samples may be: [`CHUNK_SECONDS`] at [`SAMPLE_RATE`],
@@ -1647,7 +1731,74 @@ this note fills in by itself when the summary is ready._"
             template_id: None,
             automatic: false,
             continues,
+            apart_from: None,
         }
+    }
+
+    #[test]
+    fn a_new_note_apart_from_an_earlier_one_carries_nothing_on() {
+        let (svc, vault, _dir) = env();
+        enable(&vault);
+        let calendar = account_calendar(&vault);
+        let event = event_on(calendar.id, "Design sync");
+        seed_event(&vault, &event);
+        let prev = ended_recording(&vault, &event, 2 * 60 * 1000);
+
+        // Begun for the same meeting moments after it ended -- which alone
+        // would carry it on -- and even told to: kept apart, it is a note of
+        // its own, and not of that meeting.
+        let mut a = args(Some(&event), Some(prev.id));
+        a.apart_from = Some(prev.id);
+        let fresh = begin(&svc, a).unwrap();
+        assert_eq!(fresh.continues, None);
+        assert_eq!(fresh.apart_from, Some(prev.id));
+        assert!(fresh.event.is_none(), "not the meeting it was kept apart from");
+        assert_eq!(fresh.title, "Recording");
+        discard(&svc, fresh.id).unwrap();
+
+        // A title the shell gives is kept.
+        let mut a = args(None, None);
+        a.apart_from = Some(prev.id);
+        a.title = Some("Call on Zoom".into());
+        let named = begin(&svc, a).unwrap();
+        assert_eq!((named.title.as_str(), named.continues), ("Call on Zoom", None));
+        discard(&svc, named.id).unwrap();
+
+        // Apart from one meeting, a recording of another still carries on
+        // that other meeting's own earlier part: the next meeting, rejoined.
+        let other = event_on(calendar.id, "Planning");
+        seed_event(&vault, &other);
+        let earlier = ended_recording(&vault, &other, 60 * 1000);
+        let mut a = args(Some(&other), None);
+        a.apart_from = Some(prev.id);
+        let next = begin(&svc, a).unwrap();
+        assert_eq!(next.continues, Some(earlier.id));
+        assert_eq!(next.title, "Planning");
+    }
+
+    #[test]
+    fn a_rejoin_being_made_can_be_kept_apart_once() {
+        let (svc, vault, _dir) = env();
+        enable(&vault);
+        let calendar = account_calendar(&vault);
+        let event = event_on(calendar.id, "Design sync");
+        seed_event(&vault, &event);
+        let prev = ended_recording(&vault, &event, 2 * 60 * 1000);
+        let rejoin = begin(&svc, args(Some(&event), None)).unwrap();
+        assert_eq!(rejoin.continues, Some(prev.id), "taken for a rejoin");
+
+        let apart = separate(&svc, rejoin.id, Some("Call on Zoom".into())).unwrap();
+        assert_eq!(apart.continues, None);
+        assert_eq!(apart.apart_from, Some(prev.id));
+        assert!(apart.event.is_none(), "the earlier meeting is not this one's");
+        assert_eq!(apart.title, "Call on Zoom");
+        assert_ne!(apart.template_id, prev.template_id, "nor the earlier note's layout");
+        assert_eq!(vault.recording(rejoin.id).unwrap().apart_from, Some(prev.id), "saved");
+
+        // Nothing left to keep apart, and nothing once it is no longer made.
+        assert!(separate(&svc, rejoin.id, None).is_err());
+        let plain = ended_recording(&vault, &event, 0);
+        assert!(separate(&svc, plain.id, None).is_err());
     }
 
     #[test]

@@ -81,6 +81,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::meeting::Carry;
 use crate::state::AppState;
 
 /// Tauri event: an offer to show. Payload: [`OfferPayload`].
@@ -175,6 +176,28 @@ struct LastStop {
     key: Option<String>,
     /// The call application it was taken on, if one was named.
     app: Option<String>,
+    /// It stopped within [`ROLLOVER_LEAD`] of its meeting's end, or after
+    /// it: the person may well have left for the next meeting rather than
+    /// dropped out of this one, so a call that starts now is not carried on
+    /// without asking.
+    near_end: bool,
+}
+
+impl LastStop {
+    /// The last stop of `running`, for `cause`, at `now`.
+    fn of(running: Running, cause: StopCause, now: jiff::Timestamp) -> LastStop {
+        let near_end = running
+            .end
+            .is_some_and(|end| end.checked_sub(ROLLOVER_LEAD).is_ok_and(|from| now >= from));
+        LastStop {
+            id: running.id,
+            at: std::time::Instant::now(),
+            cause,
+            key: running.key,
+            app: running.app,
+            near_end,
+        }
+    }
 }
 
 /// What to do about a call that starts while a recording of the same
@@ -199,9 +222,12 @@ enum Rejoin {
 /// otherwise be folded into the earlier note. So carrying on without asking
 /// needs the call to have ended by itself, the new session to be of the same
 /// application (both named, compared without regard to case), the speech
-/// models to be ready, and the meeting chosen now, if one is, to be the one
-/// that was recorded. When only the application or only the meeting
-/// matches it asks; when neither does the hint is ignored.
+/// models to be ready, the meeting chosen now, if one is, to be the one
+/// that was recorded, and the stop not to have come at or near the end of
+/// its meeting -- leaving then and joining a call is how the next meeting
+/// starts, and the calendar may still say the first is on. When only the
+/// application or only the meeting matches it asks; when neither does the
+/// hint is ignored. The ask offers a new note as well as carrying on.
 fn rejoin_for(
     last: Option<&LastStop>,
     resume: Option<&ResumeHint>,
@@ -220,7 +246,7 @@ fn rejoin_for(
         (Some(a), Some(b)) if a.to_lowercase() == b.to_lowercase());
     let same_event = event.is_some() && event == last.key.as_deref();
     let event_fits = event.is_none() || same_event;
-    if last.cause == StopCause::CallEnded && same_app && ready && event_fits {
+    if last.cause == StopCause::CallEnded && same_app && ready && event_fits && !last.near_end {
         Rejoin::Continue
     } else if same_app || same_event {
         Rejoin::Ask
@@ -341,6 +367,9 @@ struct Card {
 pub enum OfferAnswer {
     /// Start recording.
     Take,
+    /// Start a new note, for an offer to carry on an earlier one: this is
+    /// another meeting. The same as `Take` for any other offer.
+    Fresh,
     /// Open the join link, then start recording.
     Join,
     /// Not this time.
@@ -1149,6 +1178,19 @@ fn meeting_panel(
                 };
                 vec![Action::new("join", first).primary().icon("join"), not_now("Not now")]
             }
+            // An offer to carry on an earlier note: carrying it on, or a
+            // new note -- the call that looked like a rejoin may be the next
+            // meeting.
+            CardPhase::Countdown if payload.continues.is_some() => vec![
+                Action::new("take", "Continue").primary().icon("mic"),
+                Action::new("fresh", "New note"),
+                not_now("Cancel"),
+            ],
+            CardPhase::Ask if payload.continues.is_some() => vec![
+                Action::new("take", "Continue").primary().icon("mic"),
+                Action::new("fresh", "New note"),
+                not_now("Not now"),
+            ],
             CardPhase::Countdown => {
                 vec![Action::new("take", "Take notes").primary().icon("mic"), not_now("Cancel")]
             }
@@ -1361,7 +1403,7 @@ pub fn on_panel_action(app: &AppHandle, key: &str, action: &str) {
             crate::panel::dismiss(app, key);
         }
         on_notice_action(app, key, "notNow");
-    } else if matches!(action, "take" | "join" | "notNow") {
+    } else if matches!(action, "take" | "fresh" | "join" | "notNow") {
         on_notice_action(app, key, action);
     } else if let Some(task) = point_of(action) {
         let (app, key) = (app.clone(), key.to_string());
@@ -1789,7 +1831,7 @@ async fn mic_restarted(app: &AppHandle, _app_name: Option<String>) {
         None,
         None,
         true,
-        None,
+        Carry::Apart(current.id),
     )
     .await
     {
@@ -1868,7 +1910,7 @@ async fn mic_started(app: &AppHandle, app_name: Option<String>) {
             Some(resume.title.clone()),
             None,
             true,
-            Some(resume.recording_id),
+            Carry::On(resume.recording_id),
         )
         .await;
         match began {
@@ -2031,19 +2073,20 @@ pub(crate) fn on_recording_started(app: &AppHandle, recording: &Recording) {
 /// offers held back while this was recording -- see `Book::deferred` -- are
 /// made now, if their meetings are not over.
 pub(crate) fn on_recording_stopped(app: &AppHandle, cause: StopCause) {
-    let (stale, deferred) =
-        offers(app).with(|o| {
-            o.mic_linked = false;
-            o.recording_started = None;
-            // Kept to carry on if the call is rejoined; see `mic_started`.
-            o.last_stop = o.running.take().filter(|_| cause != StopCause::Rollover).map(|r| {
-                LastStop { id: r.id, at: std::time::Instant::now(), cause, key: r.key, app: r.app }
-            });
-            let stale: Vec<String> =
-                o.shown.iter().filter(|k| *k != CALL_ENDED_KEY).cloned().collect();
-            o.shown.retain(|k| k == CALL_ENDED_KEY);
-            (stale, o.book.take_deferred(jiff::Timestamp::now()))
-        });
+    let (stale, deferred) = offers(app).with(|o| {
+        o.mic_linked = false;
+        o.recording_started = None;
+        // Kept to carry on if the call is rejoined; see `mic_started`.
+        let now = jiff::Timestamp::now();
+        o.last_stop = o
+            .running
+            .take()
+            .filter(|_| cause != StopCause::Rollover)
+            .map(|r| LastStop::of(r, cause, now));
+        let stale: Vec<String> = o.shown.iter().filter(|k| *k != CALL_ENDED_KEY).cloned().collect();
+        o.shown.retain(|k| k == CALL_ENDED_KEY);
+        (stale, o.book.take_deferred(jiff::Timestamp::now()))
+    });
     for key in stale {
         crate::notice::withdraw(app, &key);
     }
@@ -2089,6 +2132,7 @@ pub(crate) fn on_locked(app: &AppHandle) {
 pub fn on_notice_action(app: &AppHandle, key: &str, action: &str) {
     let answer = match action {
         "take" => OfferAnswer::Take,
+        "fresh" => OfferAnswer::Fresh,
         "join" => OfferAnswer::Join,
         "notNow" => OfferAnswer::NotNow,
         "never" => OfferAnswer::Never,
@@ -2164,10 +2208,107 @@ pub(crate) fn take_now(app: &AppHandle) {
 
 async fn take_now_inner(app: &AppHandle) {
     if let Err(e) =
-        crate::meeting::begin(app.clone(), Ctx::local(), None, None, None, false, None).await
+        crate::meeting::begin(app.clone(), Ctx::local(), None, None, None, false, Carry::Auto).await
     {
         report_failure(app, "", &e);
     }
+}
+
+/// "New note", on the recording card or the tray: the recording `from` is
+/// stopped -- kept, and written up -- and a new one begun at once, apart from
+/// it (`Carry::Apart`): the person has moved on to another meeting, which the
+/// shell did not see. The new note is of the calendar meeting on now, if
+/// there is one other than `from`'s (asked before the stop: while `from` is
+/// being captured its own meeting is not offered), else a call of its own.
+///
+/// What is on now is asked first, and a recording that is no longer `from`
+/// by then is left alone. The recording card shows the stop under way; a
+/// start that fails is said, as any other is.
+pub(crate) async fn new_note(app: &AppHandle, from: RecordingId) {
+    let session = app.state::<AppState>().session().as_session();
+    let next = match session.call(Ctx::local(), "meeting_now", json!({})).await {
+        Ok(value) => serde_json::from_value::<MeetingNow>(value).ok().and_then(|n| n.event),
+        Err(e) => {
+            tracing::debug!(error = %e, "no meeting looked for to begin a new note for");
+            None
+        }
+    };
+    let current = offers(app).with(|o| o.running.clone());
+    let Some(current) = current.filter(|r| r.id == from) else { return };
+    let next =
+        next.filter(|n| current.key.as_deref() != Some(event_key(n.calendar_id, &n.uid).as_str()));
+    let title = match &next {
+        Some(_) => None,
+        None => Some(call_title(app)),
+    };
+    if let Err(e) = crate::meeting::stop_because(app, false, StopCause::Rollover).await {
+        report_failure(app, "", &e);
+        return;
+    }
+    if let Some(next) = &next {
+        // The calendar's own offer for it must not come as well.
+        let key = event_key(next.calendar_id, &next.uid);
+        offers(app).with(|o| o.book.mark_offered(&key, next.end, jiff::Timestamp::now()));
+    }
+    let event_id = next.map(|n| n.event_id);
+    let began = crate::meeting::begin(
+        app.clone(),
+        Ctx::local(),
+        event_id,
+        title,
+        None,
+        false,
+        Carry::Apart(from),
+    )
+    .await;
+    if let Err(e) = began {
+        report_failure(app, "", &e);
+        // The call is not to go unrecorded with nothing to press: the
+        // recording just stopped is offered back, to carry on.
+        crate::recordcard::offer_resume(app, from, current.title.clone()).await;
+    }
+}
+
+/// "Separate note", on the card of a recording that carries on an earlier
+/// one: it was not a rejoin, and becomes a note of its own while it goes on
+/// (`separate_recording`). `Ok` with the recording as it is now.
+pub(crate) async fn separate(app: &AppHandle, id: RecordingId) -> CommandResult<Recording> {
+    let session = app.state::<AppState>().session().as_session();
+    let title = call_title(app);
+    let value = session
+        .call(Ctx::local(), "separate_recording", json!({ "id": id, "title": title }))
+        .await?;
+    let recording: Recording = serde_json::from_value(value).map_err(|e| {
+        CommandError::new("invalid", format!("separate_recording answered oddly: {e}"))
+    })?;
+    offers(app).with(|o| {
+        if let Some(r) = o.running.as_mut().filter(|r| r.id == recording.id) {
+            r.title = recording.title.clone();
+            r.key = recording.event.as_ref().map(|e| event_key(e.calendar_id, &e.uid));
+            r.event_start = recording.event.as_ref().map(|e| e.start);
+            r.end = recording.event.as_ref().map(|e| e.end);
+        }
+    });
+    if let Some(tray) = app.try_state::<crate::tray::Tray>() {
+        let _ = tray.set_recording(app, Some(&recording.title));
+    }
+    Ok(recording)
+}
+
+/// What a recording of the call going on is called when it has no meeting:
+/// "Call on Zoom", or "Call" when the application was not named.
+fn call_title(app: &AppHandle) -> String {
+    let name = offers(app)
+        .with(|o| o.running.as_ref().and_then(|r| r.app.clone()).or_else(|| o.mic_app.clone()));
+    match name {
+        Some(name) => format!("Call on {name}"),
+        None => "Call".to_string(),
+    }
+}
+
+/// The recording being made, if the hub knows of one.
+pub(crate) fn running_recording(app: &AppHandle) -> Option<RecordingId> {
+    offers(app).with(|o| o.running.as_ref().map(|r| r.id))
 }
 
 /// Answer an offer from the interface. `Some(recording)` once one started.
@@ -2197,7 +2338,8 @@ async fn answer(
     let session = app.state::<AppState>().session().as_session();
 
     let recording = match answer {
-        OfferAnswer::Take => start(app, &payload).await?,
+        OfferAnswer::Take => start(app, &payload, false).await?,
+        OfferAnswer::Fresh => start(app, &payload, true).await?,
         OfferAnswer::Join => {
             if let Some(url) = payload.join_url.clone()
                 && let Err(e) = app.opener().open_url(url, None::<&str>)
@@ -2206,7 +2348,7 @@ async fn answer(
                 // "Join & take notes", and the second half still stands.
                 tracing::warn!(error = %e, "could not open the meeting link");
             }
-            start(app, &payload).await?
+            start(app, &payload, false).await?
         }
         OfferAnswer::NotNow => {
             if let (Some(calendar_id), Some(uid)) = (payload.calendar_id, &payload.uid) {
@@ -2226,7 +2368,9 @@ async fn answer(
     };
     // Being started by the other of a press and the countdown, which settles
     // it -- or, if starting fails, leaves it pending to be tried again.
-    if recording.is_none() && matches!(answer, OfferAnswer::Take | OfferAnswer::Join) {
+    if recording.is_none()
+        && matches!(answer, OfferAnswer::Take | OfferAnswer::Fresh | OfferAnswer::Join)
+    {
         return Ok(None);
     }
     // After a recording starts `on_recording_started` has already settled
@@ -2242,14 +2386,19 @@ async fn answer(
 ///
 /// `None` if this offer's recording is already being started: the other
 /// start answers for both. If starting fails, the card comes back as the ask
-/// -- the offer is still pending -- so it can be pressed again.
-async fn start(app: &AppHandle, payload: &OfferPayload) -> CommandResult<Option<Recording>> {
+/// -- the offer is still pending -- so it can be pressed again. `fresh`: a
+/// new note, apart from the recording the offer would carry on.
+async fn start(
+    app: &AppHandle,
+    payload: &OfferPayload,
+    fresh: bool,
+) -> CommandResult<Option<Recording>> {
     let key = &payload.key;
     if !offers(app).with(|o| o.claim_start(key)) {
         return Ok(None);
     }
     let had_card = drop_notice(app, key);
-    let result = take(app, payload).await;
+    let result = take(app, payload, fresh).await;
     offers(app).with(|o| o.release_start(key));
     if result.is_err()
         && let Some(face) = had_card
@@ -2262,17 +2411,25 @@ async fn start(app: &AppHandle, payload: &OfferPayload) -> CommandResult<Option<
     result.map(Some)
 }
 
-async fn take(app: &AppHandle, payload: &OfferPayload) -> CommandResult<Recording> {
-    crate::meeting::begin(
-        app.clone(),
-        Ctx::local(),
-        payload.event_id,
-        Some(continued_title(&payload.title).to_string()),
-        None,
-        false,
-        payload.continues,
-    )
-    .await
+async fn take(app: &AppHandle, payload: &OfferPayload, fresh: bool) -> CommandResult<Recording> {
+    let carry = match (payload.continues, fresh) {
+        (Some(earlier), true) => Carry::Apart(earlier),
+        (continues, _) => continues.into(),
+    };
+    // A new note is not the earlier one's: never the "Continue notes for
+    // ..." of the offer, nor the earlier title under it. With a meeting the
+    // service names it from that meeting -- or "Recording", when it is the
+    // very meeting being kept apart from -- and without one it is the call.
+    let title = match carry {
+        Carry::Apart(_) if payload.event_id.is_some() => None,
+        Carry::Apart(_) => Some(match &payload.app {
+            Some(name) => format!("Call on {name}"),
+            None => "Call".to_string(),
+        }),
+        _ => Some(continued_title(&payload.title).to_string()),
+    };
+    crate::meeting::begin(app.clone(), Ctx::local(), payload.event_id, title, None, false, carry)
+        .await
 }
 
 async fn dismiss(
@@ -2419,7 +2576,40 @@ mod tests {
             cause,
             key: Some("event:1:a".into()),
             app: Some("Zoom".into()),
+            near_end: false,
         }
+    }
+
+    #[test]
+    fn a_call_back_after_a_stop_near_the_meetings_end_is_asked_about() {
+        // Left at the end of a meeting, and a call in the same app moments
+        // later: the next meeting, as likely as not -- asked, never carried
+        // on by itself, whatever the calendar still says is on.
+        let last = LastStop { near_end: true, ..stopped(StopCause::CallEnded) };
+        assert_eq!(rejoin(&last, MINUTE), Rejoin::Ask);
+        let same = Some("event:1:a");
+        assert_eq!(
+            rejoin_for(Some(&last), Some(&hint(&last)), MINUTE, Some("Zoom"), same, true),
+            Rejoin::Ask
+        );
+    }
+
+    #[test]
+    fn a_stop_is_near_the_end_from_five_minutes_before_it() {
+        let running = |end: Option<jiff::Timestamp>| Running {
+            id: RecordingId::new(),
+            title: "Standup".into(),
+            key: Some("event:1:a".into()),
+            event_start: None,
+            end,
+            started: at(NOW - 3600),
+            app: Some("Zoom".into()),
+        };
+        let near = |end| LastStop::of(running(end), StopCause::CallEnded, at(NOW)).near_end;
+        assert!(!near(Some(at(NOW + 20 * 60))), "mid-meeting: a drop-out");
+        assert!(near(Some(at(NOW + 4 * 60))));
+        assert!(near(Some(at(NOW - 60))), "after the meeting was over");
+        assert!(!near(None), "no meeting to be near the end of");
     }
 
     fn hint(of: &LastStop) -> ResumeHint {

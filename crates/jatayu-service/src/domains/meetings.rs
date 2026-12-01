@@ -113,6 +113,23 @@ pub struct BeginRecording {
     /// for the same calendar meeting as one that ended moments ago.
     #[serde(default)]
     pub continues: Option<RecordingId>,
+    /// The earlier recording this one is *not* part of: the person asked for
+    /// a new note in place of carrying it on. Nothing is carried on, by
+    /// `continues` or by the service's own reckoning, and that recording's
+    /// meeting is not this one's. Wins over `continues`.
+    #[serde(default)]
+    pub apart_from: Option<RecordingId>,
+}
+
+/// What `separate_recording` is told: the recording being made, which is to
+/// stop carrying on an earlier one, and what to call it now.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeparateRecording {
+    pub id: RecordingId,
+    /// Its own title from now on; a generic one when absent.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// `meeting_now`'s answer: what the desktop shell needs to decide whether,
@@ -598,10 +615,22 @@ async fn begin_recording(
                 template_id: args.template_id,
                 automatic: args.automatic,
                 continues: args.continues,
+                apart_from: args.apart_from,
             },
         )
     })
     .await
+}
+
+/// The recording being made carries on an earlier one and should not: the
+/// person left one meeting and joined the next, which the shell took for a
+/// rejoin. It becomes a note of its own -- see [`spool::separate`].
+async fn separate_recording(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: SeparateRecording,
+) -> CommandResult<Recording> {
+    blocking(move || spool::separate(&svc, args.id, args.title)).await
 }
 
 /// Largest `pcm` may be, base64-encoded, before this even tries to decode
@@ -823,8 +852,17 @@ pub static COMMANDS: &[crate::command::Command] = &[
             ("templateId", "TemplateId | null", false),
             ("automatic", "boolean", false),
             ("continues", "RecordingId | null", false),
+            ("apartFrom", "RecordingId | null", false),
         ],
         run: begin_recording,
+    },
+    command! {
+        name: "separate_recording", scope: Meetings, effect: Write,
+        change: Recording / Updated,
+        id: |a: &SeparateRecording| Some(a.id.to_string()),
+        args: SeparateRecording, returns: "Recording",
+        signature: &[("id", "RecordingId", true), ("title", "string | null", false)],
+        run: separate_recording,
     },
     command! {
         name: "append_recording_chunk", scope: Meetings, effect: Write,

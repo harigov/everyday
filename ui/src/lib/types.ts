@@ -5740,6 +5740,9 @@ export interface Recording {
   /** The earlier recording of the same meeting this one carries on (a
    *  rejoin after trouble); its note is the one written into. */
   continues?: RecordingId | null
+  /** The earlier recording the person said this one is not part of ("New
+   *  note", "Separate note"): never carried on, nor filed under its meeting. */
+  apartFrom?: RecordingId | null
   /** The pipeline already looked for the calendar meeting this belongs to. */
   linkChecked?: boolean
   /** The note's `updatedAt` as the pipeline last wrote it; a note still at

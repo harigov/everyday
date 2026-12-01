@@ -493,6 +493,7 @@ export interface Commands {
       templateId?: TemplateId | null
       automatic?: boolean
       continues?: RecordingId | null
+      apartFrom?: RecordingId | null
     }
     result: Recording
   }
@@ -1185,6 +1186,7 @@ export interface Commands {
     }
     result: void
   }
+  separateRecording: { args: { id: RecordingId; title?: string | null }; result: Recording }
   setAgentAccess: {
     args: { id: AccountId; caller: AgentCallerKind; access: AgentMailAccess }
     result: void
@@ -1832,6 +1834,7 @@ export const COMMAND_NAMES = {
   seedAreas: 'seed_areas',
   sendDraft: 'send_draft',
   sendMessage: 'send_message',
+  separateRecording: 'separate_recording',
   setAgentAccess: 'set_agent_access',
   setAutoLock: 'set_auto_lock',
   setBackupKeys: 'set_backup_keys',
@@ -2455,6 +2458,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'search_sources',
   'seed_areas',
   'send_draft',
+  'separate_recording',
   'set_agent_access',
   'set_auto_lock',
   'set_backup_keys',
@@ -2829,6 +2833,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'seed_areas',
   'send_draft',
   'send_message',
+  'separate_recording',
   'set_agent_access',
   'set_auto_lock',
   'set_backup_keys',
@@ -3131,6 +3136,7 @@ export const CHANGE_KINDS = {
   seed_areas: 'area',
   send_draft: 'draft',
   send_message: 'conversation',
+  separate_recording: 'recording',
   set_agent_access: 'account',
   set_auto_lock: 'settings',
   set_backup_keys: 'settings',

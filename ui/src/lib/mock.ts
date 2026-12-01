@@ -322,6 +322,7 @@ import {
 import {
   mockActiveRecording,
   mockAddRecordingNote,
+  mockSeparateRecording,
   mockAskRecording,
   mockBenchmarkDecisionModel,
   mockBenchmarkSpeechModel,
@@ -9442,6 +9443,12 @@ export const mockInvoke = async <T>(
     case 'add_recording_note':
       requireUnlocked()
       return mockAddRecordingNote(str(args.id), str(args.text)) as T
+    case 'separate_recording':
+      requireUnlocked()
+      return mockSeparateRecording(
+        str(args.id),
+        typeof args.title === 'string' ? args.title : null,
+      ) as T
     case 'ask_recording':
       requireUnlocked()
       return (await mockAskRecording(str(args.id), str(args.question))) as T
