@@ -121,7 +121,12 @@
   )
 </script>
 
-<main class="health" class:opened>
+<main
+  class="health"
+  class:opened
+  class:card-page={view !== 'records'}
+  style:--tint="var(--app-health)"
+>
   <header class="top" class:ranged>
     <div class="pane-titles">
       <h1 class="pane-title">{TITLES[view]}</h1>

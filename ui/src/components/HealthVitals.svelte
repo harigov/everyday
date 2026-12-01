@@ -230,7 +230,7 @@
 <div class="vitals scroll">
   <div class="page">
     {#if groups.length === 0}
-      <section class="card">
+      <section class="card page-card">
         <p class="quiet">
           Nothing has been measured yet. Readings arrive from Apple Health once it is connected, or
           you can add one by hand.
@@ -317,11 +317,11 @@
             </div>
 
             {#if isPressure}
-              <section class="card" aria-labelledby="hv-top">
+              <section class="card page-card" aria-labelledby="hv-top">
                 <h2 class="eyebrow" id="hv-top">Top number (systolic), {health.rangeLabel}</h2>
                 <HealthLine series={line} {unit} color={HEALTH} from={health.from} to={health.to} />
               </section>
-              <section class="card" aria-labelledby="hv-bottom">
+              <section class="card page-card" aria-labelledby="hv-bottom">
                 <h2 class="eyebrow" id="hv-bottom">
                   Bottom number (diastolic), {health.rangeLabel}
                 </h2>
@@ -334,7 +334,7 @@
                 />
               </section>
             {:else}
-              <section class="card" aria-labelledby="hv-line">
+              <section class="card page-card" aria-labelledby="hv-line">
                 <h2 class="eyebrow" id="hv-line">{name}, {health.rangeLabel}</h2>
                 <HealthLine
                   series={line}
@@ -503,10 +503,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
 
   .quiet {

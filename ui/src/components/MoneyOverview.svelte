@@ -88,7 +88,7 @@
       />
     </div>
 
-    <section class="card" aria-labelledby="ov-attention">
+    <section class="card page-card" aria-labelledby="ov-attention">
       <h2 class="eyebrow" id="ov-attention">Needs you</h2>
       {#if money.attention.length === 0 && !(uncategorized && uncategorized.count > 0)}
         <p class="quiet">Nothing needs you. Every bank is syncing and everything is sorted.</p>
@@ -137,7 +137,7 @@
     </section>
 
     <div class="pair">
-      <section class="card" aria-labelledby="ov-budgets">
+      <section class="card page-card" aria-labelledby="ov-budgets">
         <div class="card-head">
           <h2 class="eyebrow" id="ov-budgets">Budgets running over</h2>
           <button class="card-link" onclick={() => money.setView('budget')}>Open budget</button>
@@ -171,7 +171,7 @@
         {/if}
       </section>
 
-      <section class="card" aria-labelledby="ov-upcoming">
+      <section class="card page-card" aria-labelledby="ov-upcoming">
         <h2 class="eyebrow" id="ov-upcoming">Coming up</h2>
         {#if upcoming.length === 0}
           <p class="quiet">
@@ -232,10 +232,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .card-head {
     display: flex;

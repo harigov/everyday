@@ -114,7 +114,11 @@
   }
 </script>
 
-<main class="screentime">
+<main
+  class="screentime"
+  class:card-page={view === 'summary' || view === 'timeline'}
+  style:--tint="var(--app-screentime)"
+>
   <header class="top" class:ranged={view === 'summary'}>
     <div class="pane-titles">
       <h1 class="pane-title">{TITLES[view]}</h1>

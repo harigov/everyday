@@ -154,7 +154,7 @@
   </form>
 {/snippet}
 
-<section class="allergies" aria-labelledby="allergies-h">
+<section class="allergies page-card" aria-labelledby="allergies-h">
   <div class="head">
     <h2 class="eyebrow" id="allergies-h">Allergies</h2>
     <button class="btn btn-outline btn-sm" disabled={!!fresh} onclick={startNew}>
@@ -222,10 +222,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .head {
     display: flex;

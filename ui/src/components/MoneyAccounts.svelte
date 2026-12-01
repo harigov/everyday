@@ -214,7 +214,7 @@
       {@const link = s.link}
       {@const linkKey = `link:${link.id}`}
       <section
-        class="card"
+        class="card page-card"
         class:paused={link.paused}
         aria-label={link.name}
         oncontextmenu={(e) => menu.show(e, linkMenu(s))}
@@ -289,7 +289,7 @@
     {/each}
 
     {#if manual.length > 0 || creating}
-      <section class="card" aria-label="Kept by hand">
+      <section class="card page-card" aria-label="Kept by hand">
         <div class="card-head">
           <span class="bank-mark" aria-hidden="true"><Icon name="pencil" size={15} /></span>
           <div class="titles">
@@ -473,10 +473,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .card.paused .name {
     color: var(--fg-subtle);

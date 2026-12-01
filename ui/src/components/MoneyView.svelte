@@ -138,7 +138,12 @@
   }
 </script>
 
-<main class="money" class:covered style:--tint={money.accent}>
+<main
+  class="money"
+  class:covered
+  class:card-page={view === 'overview' || view === 'reports' || view === 'accounts'}
+  style:--tint={money.accent}
+>
   <div class="pane">
     <header class="top">
       <div class="pane-titles">

@@ -971,6 +971,43 @@ textarea.field {
   }
 }
 
+/* A card on a page of cards: Screen Time's, Money's and Health's, drawn as
+   the Overview draws its own (`WidgetCard`). The page under them is `--bg`
+   (`.card-page`, on those apps' views while they show a page of cards: their
+   lists keep the stage's colour, which what they draw is set against), and
+   each card is raised off it, with the large corners, a
+   wash of its `--tint` -- the app's colour -- across its top that has faded
+   before what it holds begins, and the glass rim the frame's own panels
+   wear (nothing in a flat theme). Unblurred on purpose: a blurred shadow on
+   each card of a page is redrawn for every frame of a scroll in WebKitGTK.
+   What a card lays out inside it stays the app's own. */
+.card-page {
+  background: var(--bg);
+}
+.page-card {
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background:
+    linear-gradient(
+      color-mix(in oklab, var(--tint, var(--accent)) 10%, transparent),
+      transparent 88px
+    ),
+    var(--bg-raised);
+  box-shadow: var(--edge);
+}
+/* A card's name as the Overview's read: at body size in the text colour,
+   not the faint small capitals of a section label, which left every card's
+   name the quietest thing on it. */
+.page-card > h2.eyebrow,
+.page-card > :is(.card-head, .head) > h2.eyebrow {
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--fg);
+}
+
 /* The link at the right of a card's heading: "All medications", "Open
    budget". One style and one kind of wording -- what it opens, not "More". */
 .card-link {

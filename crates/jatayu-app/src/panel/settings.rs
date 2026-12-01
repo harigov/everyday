@@ -55,7 +55,9 @@ impl Default for PanelSettings {
             mail: Route::Panel,
             notes: Route::Panel,
             asks: Route::Panel,
-            mail_seconds: 45,
+            // A new message is a glance: long enough to read who and what,
+            // and the pointer on the card holds it for longer.
+            mail_seconds: 20,
             notes_seconds: 120,
             recording_card: true,
         }
@@ -116,7 +118,7 @@ mod tests {
                 "mail": "panel",
                 "notes": "panel",
                 "asks": "panel",
-                "mailSeconds": 45,
+                "mailSeconds": 20,
                 "notesSeconds": 120,
                 "recordingCard": true,
             })

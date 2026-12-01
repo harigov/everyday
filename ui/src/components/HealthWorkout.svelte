@@ -248,7 +248,7 @@
       </div>
 
       {#if pulse.length > 1}
-        <section class="card" aria-labelledby="hw-hr">
+        <section class="card page-card" aria-labelledby="hw-hr">
           <h2 class="eyebrow" id="hw-hr">Heart rate</h2>
           <HealthLine
             series={pulse}
@@ -261,7 +261,7 @@
       {/if}
 
       {#if route}
-        <section class="card" aria-labelledby="hw-route">
+        <section class="card page-card" aria-labelledby="hw-route">
           <h2 class="eyebrow" id="hw-route">Route</h2>
           <svg
             class="route"
@@ -284,7 +284,7 @@
         </section>
       {/if}
 
-      <section class="card" aria-labelledby="hw-edit">
+      <section class="card page-card" aria-labelledby="hw-edit">
         <h2 class="eyebrow" id="hw-edit">Name and note</h2>
         <div>
           <label class="field-label" for="hw-name">Name</label>
@@ -370,10 +370,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
 
   /* The route fits its frame by aspect ratio and is held to a height a pane

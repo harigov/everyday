@@ -13,6 +13,13 @@
 //! on the card, so a person can see their note went in and read the answer.
 //! "Stop and write notes" stops it as the tray does.
 //!
+//! The card is kept small while nobody types in it -- it sits over the call
+//! for the whole of it: the title, the meter and the clock in its head, and
+//! along its foot "Note" and "Ask" beside the stop button. The box opens
+//! only when one of those is pressed (`Input::tucked`), and the notes and
+//! answers that follow are what make it taller. Its close button puts the
+//! card away and leaves the recording running; the tray still stops it.
+//!
 //! # Where things are kept
 //!
 //! Notes are the service's (`add_recording_note`, kept on the recording and
@@ -79,6 +86,9 @@ pub(crate) struct Live {
     error: Option<String>,
     /// "Stop" was pressed and the recording is being stopped.
     stopping: bool,
+    /// The person closed the card: it stays down until this recording ends,
+    /// though the recording goes on and what the card holds is still kept.
+    hidden: bool,
     /// Numbers the notes and questions sent, so an answer finds its own.
     next: u64,
 }
@@ -110,6 +120,7 @@ impl Live {
             exchanges: Vec::new(),
             error: None,
             stopping: false,
+            hidden: false,
             next: 0,
         }
     }
@@ -195,9 +206,13 @@ impl Live {
     }
 }
 
-/// The card for `live`, as the panel draws it: what is happening and for how
-/// long, the latest notes with their minutes, the latest questions and
-/// answers, the box -- "Note" or "Ask" -- and the button that stops it.
+/// The card for `live`, as the panel draws it: how long it has been recording
+/// (the page draws the clock in the head, beside the meter), the latest notes
+/// with their minutes, the latest questions and answers, the box -- "Note" or
+/// "Ask", tucked away until one is pressed -- and the button that stops it.
+/// The meter, the clock and the kicker say it is recording; only a recording
+/// that has lost the system's sound says more, as an activity: it will not
+/// have what the others said.
 pub(crate) fn card(live: &Live) -> Panel {
     let mut panel = Panel::new(
         card_id(live.recording_id),
@@ -209,11 +224,13 @@ pub(crate) fn card(live: &Live) -> Panel {
     panel.tone = Tone::Listening;
     panel.meter = true;
     panel.busy = live.stopping;
-    panel.blocks.push(Block::Activity {
-        mode: Mode::Recording,
-        label: live.mic_only.then(|| "Recording your microphone only".to_string()),
-        tool: None,
-    });
+    if live.mic_only {
+        panel.blocks.push(Block::Activity {
+            mode: Mode::Recording,
+            label: Some("Recording your microphone only".to_string()),
+            tool: None,
+        });
+    }
     panel.blocks.push(Block::Clock { since_ms: live.started_ms, label: None });
 
     let shown_notes = &live.notes[live.notes.len().saturating_sub(SHOWN_NOTES)..];
@@ -268,6 +285,7 @@ pub(crate) fn card(live: &Live) -> Panel {
             mode("note", "Note", "Add a note\u{2026}", "Add"),
             mode("ask", "Ask", "Ask about the meeting so far\u{2026}", "Ask"),
         ],
+        tucked: true,
         busy: live.asking(),
         error: live.error.clone(),
     }));
@@ -299,8 +317,15 @@ fn edit<R>(app: &AppHandle, id: RecordingId, f: impl FnOnce(&mut Live) -> R) -> 
     let mut book = book();
     let live = book.live.as_mut().filter(|l| l.recording_id == id)?;
     let out = f(live);
-    crate::panel::show(app, card(live));
+    draw(app, live);
     Some(out)
+}
+
+/// Draw the card for `live`, unless the person closed it.
+fn draw(app: &AppHandle, live: &Live) {
+    if !live.hidden {
+        crate::panel::show(app, card(live));
+    }
 }
 
 /// Take the card down, if it is up, remembering which recording it was.
@@ -336,7 +361,7 @@ pub fn on_started(app: &AppHandle, recording: &Recording) {
         book.live = Some(Live::new(recording.id, recording.title.clone(), started_ms));
     }
     if let Some(live) = &book.live {
-        crate::panel::show(app, card(live));
+        draw(app, live);
     }
 }
 
@@ -364,7 +389,7 @@ pub fn on_status(app: &AppHandle, status: &crate::capture::CaptureStatus) {
         if ours {
             if let Some(live) = book.live.as_mut().filter(|l| l.mic_only != mic_only) {
                 live.mic_only = mic_only;
-                crate::panel::show(app, card(live));
+                draw(app, live);
             }
         } else if book.ended != Some(id) {
             take_down(app, &mut book);
@@ -404,14 +429,15 @@ pub fn on_locked(app: &AppHandle) {
     let mut book = book();
     if let Some(live) = book.live.as_mut() {
         live.forget();
-        crate::panel::show(app, card(live));
+        draw(app, live);
     }
 }
 
 // ---- presses ---------------------------------------------------------------------
 
 /// A press or a submit on the recording card: `note` or `ask` with the text
-/// typed, or `stop`.
+/// typed, `stop`, or the card closed ([`crate::panel::DISMISS`]), which puts
+/// it away and leaves the recording running.
 pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<String>) {
     let Some(recording) = recording_of(id) else {
         tracing::debug!(id, "a press on a recording card with no recording in its id");
@@ -421,11 +447,84 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
         "note" => note(app, recording, text.unwrap_or_default()),
         "ask" => ask(app, recording, text.unwrap_or_default()),
         "stop" => {
+            // A card that outlived its recording stops nothing: the capture
+            // in the slot now may be another recording's.
+            if capture_of(app, recording) == Capture::Gone {
+                let mut book = book();
+                if book.live.as_ref().is_some_and(|l| l.recording_id == recording) {
+                    take_down(app, &mut book);
+                } else {
+                    crate::panel::dismiss(app, id);
+                }
+                return;
+            }
             edit(app, recording, |live| live.stopping = true);
-            crate::meeting::stop_from_tray(app.clone());
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::meeting::stop(&app, false).await {
+                    tracing::warn!(error = %e, "could not stop the recording from the panel");
+                }
+                after_stop(&app, recording);
+            });
         }
+        crate::panel::DISMISS => hide(app, recording),
         _ => tracing::debug!(id, action, "a press on a recording card that means nothing"),
     }
+}
+
+/// What the capture slot holds, as far as the card for one recording goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    /// That recording, or one still starting, which may be it.
+    Running,
+    /// Nothing, or another recording: the card outlived its own.
+    Gone,
+}
+
+fn capture_of(app: &AppHandle, recording: RecordingId) -> Capture {
+    let state = app.state::<AppState>();
+    let slot = state.capture().lock().unwrap_or_else(|e| e.into_inner());
+    match &*slot {
+        Some(crate::capture::CaptureSlot::Starting) => Capture::Running,
+        Some(crate::capture::CaptureSlot::Recording(handle))
+            if handle.recording_id == recording =>
+        {
+            Capture::Running
+        }
+        _ => Capture::Gone,
+    }
+}
+
+/// A stop pressed on the card for `recording` has run. The card went with
+/// the recording ([`on_stopped`]); one still up means there was nothing to
+/// stop. With no capture at all, or another recording's, it outlived its own
+/// and goes now -- left up, busy, it would wait for good on a stop that will
+/// never come. A capture still starting, or this one after all, gets its stop
+/// button back, to be pressed again.
+fn after_stop(app: &AppHandle, recording: RecordingId) {
+    let running = capture_of(app, recording) == Capture::Running;
+    let mut book = book();
+    if !book.live.as_ref().is_some_and(|l| l.recording_id == recording) {
+        return;
+    }
+    if running {
+        if let Some(live) = book.live.as_mut() {
+            live.stopping = false;
+            draw(app, live);
+        }
+    } else {
+        take_down(app, &mut book);
+    }
+}
+
+/// The card for `recording` closed: down, and kept down while the recording
+/// goes on.
+fn hide(app: &AppHandle, recording: RecordingId) {
+    let mut book = book();
+    if let Some(live) = book.live.as_mut().filter(|l| l.recording_id == recording) {
+        live.hidden = true;
+    }
+    crate::panel::dismiss(app, &card_id(recording));
 }
 
 /// The service, as the panel's window: what it changes is reloaded by the
@@ -549,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_card_says_it_is_recording_and_how_long_with_a_box_and_a_stop() {
+    fn a_fresh_card_says_how_long_with_a_tucked_box_and_a_stop() {
         let live = live();
         let panel = card(&live);
         assert_eq!(panel.id, format!("recording:{}", live.recording_id));
@@ -558,12 +657,8 @@ mod tests {
         assert_eq!((panel.kind, panel.tone), (Kind::Meeting, Tone::Listening));
         assert_eq!(panel.title, "Design sync");
         assert!(panel.meter && !panel.busy);
-        assert_eq!(
-            panel.blocks[0],
-            Block::Activity { mode: Mode::Recording, label: None, tool: None }
-        );
-        assert_eq!(panel.blocks[1], Block::Clock { since_ms: 1_000_000, label: None });
-        assert_eq!(panel.blocks.len(), 3, "no notes or questions yet: {:?}", panel.blocks);
+        assert_eq!(panel.blocks[0], Block::Clock { since_ms: 1_000_000, label: None });
+        assert_eq!(panel.blocks.len(), 2, "no notes or questions yet: {:?}", panel.blocks);
         let boxed = input(&panel);
         let modes: Vec<_> = boxed
             .modes
@@ -573,6 +668,7 @@ mod tests {
         assert_eq!(modes, [("note", "Note", "Add"), ("ask", "Ask", "Ask")]);
         assert_eq!(boxed.modes[1].placeholder, "Ask about the meeting so far\u{2026}");
         assert!(!boxed.multiline && !boxed.busy && boxed.error.is_none());
+        assert!(boxed.tucked, "kept out of the way until Note or Ask is pressed");
         let stop = &panel.actions[0];
         assert_eq!((stop.id.as_str(), stop.label.as_str()), ("stop", "Stop and write notes"));
         assert!(stop.primary);
@@ -695,12 +791,12 @@ mod tests {
         let json = serde_json::to_value(card(&live)).unwrap();
         assert_eq!(json["owner"], "recording");
         assert_eq!(json["tone"], "listening");
-        assert_eq!(json["blocks"][0]["type"], "activity");
-        assert_eq!(json["blocks"][0]["mode"], "recording");
-        assert_eq!(json["blocks"][1]["sinceMs"], 1_000_000);
-        assert_eq!(json["blocks"][2]["type"], "list");
-        assert_eq!(json["blocks"][3]["type"], "input");
-        assert_eq!(json["blocks"][3]["modes"][1]["id"], "ask");
+        assert_eq!(json["blocks"][0]["type"], "clock");
+        assert_eq!(json["blocks"][0]["sinceMs"], 1_000_000);
+        assert_eq!(json["blocks"][1]["type"], "list");
+        assert_eq!(json["blocks"][2]["type"], "input");
+        assert_eq!(json["blocks"][2]["modes"][1]["id"], "ask");
+        assert_eq!(json["blocks"][2]["tucked"], true);
     }
 
     #[test]

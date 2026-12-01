@@ -147,7 +147,7 @@
         {/if}
       </div>
 
-      <section class="card" aria-labelledby="st-when">
+      <section class="card page-card" aria-labelledby="st-when">
         <h2 class="eyebrow" id="st-when">{range === 'day' ? 'By hour' : 'By day'}</h2>
         {#if report.totalSecs === 0}
           <p class="quiet">Nothing recorded in this range.</p>
@@ -163,7 +163,7 @@
       </section>
 
       <div class="pair">
-        <section class="card" aria-labelledby="st-cats">
+        <section class="card page-card" aria-labelledby="st-cats">
           <div class="card-head">
             <h2 class="eyebrow" id="st-cats">By category</h2>
             <button class="card-link" onclick={() => screentime.setView('categories')}
@@ -173,7 +173,7 @@
           <ScreenTimeShare totals={report.categories} />
         </section>
 
-        <section class="card" aria-labelledby="st-top">
+        <section class="card page-card" aria-labelledby="st-top">
           <div class="card-head">
             <h2 class="eyebrow" id="st-top">Top apps and sites</h2>
             <button class="card-link" onclick={() => screentime.setView('apps')}
@@ -226,7 +226,7 @@
       </div>
 
       {#if deviceRows.length > 1}
-        <section class="card" aria-labelledby="st-devices">
+        <section class="card page-card" aria-labelledby="st-devices">
           <h2 class="eyebrow" id="st-devices">By device</h2>
           <RankTable
             head="Device"
@@ -298,10 +298,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .card-head {
     display: flex;

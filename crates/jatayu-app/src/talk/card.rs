@@ -29,11 +29,13 @@ pub const KICKER: &str = "Assistant";
 
 /// How much of the person's words the card shows. It is for a glance: the
 /// whole of what was said is in the thread.
-const HEARD_MAX: usize = 240;
+const HEARD_MAX: usize = 480;
 
 /// How much of the reply, from its end: the part just read out, or being
-/// read, is the newest.
-const REPLY_MAX: usize = 420;
+/// read, is the newest. Enough for all of nearly any reply -- the card's
+/// blocks scroll, keeping to the newest words -- so an answer is not cut off
+/// with only the thread to read the rest in.
+const REPLY_MAX: usize = 1500;
 
 /// How much of each side of the exchange before the newest: it is there to
 /// say what the newest follows on from, not to be read again.
@@ -732,6 +734,7 @@ impl State {
             multiline: false,
             suggestions: Vec::new(),
             modes: Vec::new(),
+            tucked: false,
             busy: self.turn_running(),
             error: self.said_error.clone(),
         })

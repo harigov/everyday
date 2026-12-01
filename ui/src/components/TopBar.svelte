@@ -1,7 +1,8 @@
 <script lang="ts">
   // The strip across the top of the window: the sidebar's fold button, and
   // the one field that searches and does things -- see `CommandBar.svelte`.
-  // Beside the field, a few counts the person picked (`GlanceStrip.svelte`).
+  // Towards the right end, a few counts the person picked
+  // (`GlanceStrip.svelte`).
   //
   // Across the whole window rather than over one app, because neither thing
   // in it belongs to an app. The fold button is the app bar's neighbour for
@@ -49,17 +50,7 @@
     {#if !mac}<Logo size={18} tile />{/if}
   </div>
 
-  <!-- A right-click anywhere in this column, the strip or the empty part
-       around it, chooses what the strip shows. A control with a menu of its
-       own (the recording pill) answers first. -->
-  <div
-    class="side"
-    data-tauri-drag-region
-    oncontextmenu={(e) => {
-      if (!phone.on) menu.show(e, glance.chooserItems())
-    }}
-    role="presentation"
-  >
+  <div class="side" data-tauri-drag-region>
     {#if foldable}
       <!-- Resting on it shows a folded sidebar for a moment, the way the
            window's left edge does: the button is where somebody looking for
@@ -87,14 +78,26 @@
     {#if pinned && meetings.supported}
       <RecordingPill />
     {/if}
-    <GlanceStrip />
   </div>
 
   <div class="middle">
     <CommandBar />
   </div>
 
-  <div class="end" data-tauri-drag-region>
+  <!-- A right-click on the counts, or on the empty part of this column
+       around them, chooses what they are. The players and the window's own
+       buttons keep their right-click. -->
+  <div
+    class="end"
+    data-tauri-drag-region
+    oncontextmenu={(e) => {
+      if (phone.on || !(e.target instanceof Element)) return
+      if (e.target === e.currentTarget || e.target.closest('[data-glance]')) {
+        menu.show(e, glance.chooserItems())
+      }
+    }}
+    role="presentation"
+  >
     <!-- Whatever is being read aloud: here and not in an app, so it plays on
          and stays in reach while somebody moves between apps. Its buttons are
          not drag regions -- only an element carrying the attribute itself is
@@ -102,6 +105,9 @@
          recordings and films stands beside it for the same reason. -->
     <PlayerBar />
     <ListenPlayer />
+    <!-- The counts take what the column has left and keep to its right end,
+         beside the window's own buttons. -->
+    <GlanceStrip />
     <WindowControls />
   </div>
 </header>

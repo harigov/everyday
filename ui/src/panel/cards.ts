@@ -55,8 +55,51 @@ export interface Visible {
   more: number
 }
 
-export function visible(stack: readonly Panel[], max = MAX_SHOWN): Visible {
-  return { shown: stack.slice(0, max), more: Math.max(0, stack.length - max) }
+export function visible(
+  stack: readonly Panel[],
+  max = MAX_SHOWN,
+  closed: ReadonlySet<string> = new Set(),
+): Visible {
+  const open = closed.size === 0 ? stack : stack.filter((card) => !closed.has(card.id))
+  return { shown: open.slice(0, max), more: Math.max(0, open.length - max) }
+}
+
+/**
+ * The cards closed lately on this page -- their close button pressed -- and
+ * still drawn hidden while the shell takes them down: those pressed less than
+ * `LOCK_MS` ago. A card its owner kept up past that comes back, so a close
+ * that did nothing is never a card lost.
+ */
+export function stillClosed(closing: Record<string, number>, now: number): Set<string> {
+  return new Set(
+    Object.entries(closing)
+      .filter(([, at]) => now - at < LOCK_MS)
+      .map(([id]) => id),
+  )
+}
+
+/**
+ * What a card's close button says it does: for most, put the card away; for
+ * those where that means more -- or less -- than it looks, what it means. A
+ * yes-or-no closed is a no, and says so; a meeting card that offers "Not
+ * now" is answered with it.
+ */
+export function closeLabel(card: Pick<Panel, 'owner' | 'actions'>): string {
+  const offers = (id: string) => (card.actions ?? []).some((a) => a.id === id)
+  switch (card.owner) {
+    case 'recording':
+      return 'Hide this card — the recording goes on'
+    case 'talk':
+      return 'End the conversation'
+    case 'ask':
+      return offers('deny') ? 'Close — the same as Don’t allow' : 'Close without answering'
+    case 'voiceTyping':
+      return 'Stop without typing'
+    case 'meeting':
+      return offers('notNow') ? 'Not now' : 'Close'
+    default:
+      return 'Close'
+  }
 }
 
 /** The quiet line under the cards when some wait. */
@@ -165,10 +208,12 @@ export interface Keyed {
 }
 
 /**
- * A card's blocks in the three places they are drawn:
+ * A card's blocks in the four places they are drawn:
  *
+ * - `head`, beside the title on its right, where a count would be: for how
+ *   long (`clock`) -- a recording's running time costs no line of its own;
  * - `top`, under the head and never scrolled away: what is happening now
- *   (`activity`) and for how long (`clock`) -- drawn on one line together;
+ *   (`activity`);
  * - `body`, everything else, which scrolls when a long brief would push the
  *   buttons off the screen;
  * - `pinned`, under the body and over the buttons: the answers to pick
@@ -182,10 +227,12 @@ export interface Keyed {
  * does not make every list below it start again.
  */
 export function splitBlocks(blocks: readonly PanelBlock[]): {
+  head: Keyed[]
   top: Keyed[]
   body: Keyed[]
   pinned: Keyed[]
 } {
+  const head: Keyed[] = []
   const top: Keyed[] = []
   const body: Keyed[] = []
   const pinned: Keyed[] = []
@@ -195,11 +242,12 @@ export function splitBlocks(blocks: readonly PanelBlock[]): {
     seen[block.type] = n + 1
     const key = block.type === 'input' ? `input:${block.id}` : `${block.type}:${n}`
     const keyed = { key, block }
-    if (block.type === 'activity' || block.type === 'clock') top.push(keyed)
+    if (block.type === 'clock') head.push(keyed)
+    else if (block.type === 'activity') top.push(keyed)
     else if (block.type === 'input' || block.type === 'choices') pinned.push(keyed)
     else body.push(keyed)
   }
-  return { top, body, pinned }
+  return { head, top, body, pinned }
 }
 
 /**
@@ -227,9 +275,12 @@ export const MOST_OF_AREA = 0.8
  * (`cardChrome`). Never so little that a block cannot be read; when even that
  * is too much, the stack scrolls.
  */
+/** The least a card's blocks are given before they scroll: enough to read one by. */
+export const LEAST_BLOCKS = 96
+
 export function blocksBudget(screenHeight: number, cards: number, chrome: number): number {
   const MOST = 440
-  const LEAST = 96
+  const LEAST = LEAST_BLOCKS
   /** The stack's padding, above and below: `.cards.up` in `PanelStack.svelte`. */
   const PADDING = 32
   const GAP = 10
@@ -249,9 +300,14 @@ export function blocksBudget(screenHeight: number, cards: number, chrome: number
  * between them. Read from what the card holds rather than measured, so it is
  * the same before the card is drawn as after; a little generous, as the
  * stack scrolls rather than cut a card off when a guess is short. The sizes
- * are those `PanelCard.svelte` and `blocks/` draw.
+ * are those `PanelCard.svelte` and `blocks/` draw. A tucked box (`tucked`)
+ * counts as open unless `boxOpen` says it is not: its buttons are in the
+ * foot until then.
  */
-export function cardChrome(card: Pick<Panel, 'body' | 'blocks' | 'actions'>): number {
+export function cardChrome(
+  card: Pick<Panel, 'body' | 'blocks' | 'actions'>,
+  boxOpen: (input: PanelInput) => boolean = () => true,
+): number {
   /** Between the parts of a card: `--sp-3`. */
   const GAP = 12
   // The card's padding (12 above, 14 below), the mast (20) and the gap under
@@ -260,16 +316,22 @@ export function cardChrome(card: Pick<Panel, 'body' | 'blocks' | 'actions'>): nu
   let height = 26 + 28 + (card.body ? 64 : 40)
   const { top, body, pinned } = splitBlocks(drawnBlocks(card.blocks, true))
   if (top.length > 0) {
-    // The activity pill (and the tool at work under it), or a clock's two lines.
+    // The activity pill, and the tool at work under it.
     const tool = top.some(({ block }) => block.type === 'activity' && block.tool !== undefined)
     height += GAP + (tool ? 56 : 36)
   }
   if (body.length > 0) height += GAP
+  // A tucked box's ways to use it are buttons along the foot, open or not.
+  let tucked = false
   for (const { block } of pinned) {
+    if (block.type === 'input' && block.tucked) {
+      tucked = true
+      if (!boxOpen(block)) continue
+    }
     height += GAP
     if (block.type === 'input') {
       height += 40
-      if ((block.modes?.length ?? 0) > 1) height += 36
+      if ((block.modes?.length ?? 0) > 1 && !block.tucked) height += 36
       if ((block.suggestions?.length ?? 0) > 0) height += 44
       if (block.error) height += 26
     } else if (block.type === 'choices') {
@@ -278,8 +340,28 @@ export function cardChrome(card: Pick<Panel, 'body' | 'blocks' | 'actions'>): nu
       height += (block.prompt ? 26 : 0) + rows * 36
     }
   }
-  if ((card.actions?.length ?? 0) > 0 || hasFolded(card.blocks)) height += GAP + 32
+  if ((card.actions?.length ?? 0) > 0 || hasFolded(card.blocks) || tucked) height += GAP + 32
   return height
+}
+
+/**
+ * The room the head is given in `cardChrome`: the mast and the gap under it,
+ * and the title beside its symbol, with two lines of body where there is one.
+ */
+export function headAllowance(card: Pick<Panel, 'body'>): number {
+  return 28 + (card.body ? 64 : 40)
+}
+
+/**
+ * A card's blocks budget less whatever its head, as drawn, takes beyond its
+ * allowance (`headAllowance`): a title in a font that wraps it, or a head
+ * opened by "Show all", so the card still fits its share and its buttons
+ * stay in view. `head` is the head's measured height; 0 before it is.
+ */
+export function fitBudget(budget: number, card: Pick<Panel, 'body'>, head: number): number {
+  if (!(head > 0)) return budget
+  const extra = Math.max(0, head - headAllowance(card))
+  return Math.max(LEAST_BLOCKS, Math.floor(budget - extra))
 }
 
 // ── how a card looks ──────────────────────────────────────────────────────
@@ -914,6 +996,50 @@ export function waitingSends(sent: Record<string, Sent>, now: number): Record<st
   return Object.fromEntries(Object.entries(sent).filter(([, s]) => !s.seen && now - s.at < LOCK_MS))
 }
 
+/** What is known of a box beyond what the shell sends, to say whether a tucked one is open. */
+export interface BoxState {
+  /** Opened by a press on one of its buttons, and not folded away since. */
+  opened: boolean
+  /** What is typed in it. */
+  draft: string
+  /** A submit from it that the shell has not yet answered. */
+  waiting: boolean
+}
+
+/**
+ * Whether a box is drawn: always, unless it is tucked (`PanelInput.tucked`);
+ * a tucked one once a press on one of its buttons opens it, and while it has
+ * words in it, a submit not yet answered, is busy or has an error to show --
+ * folding away only when none of those is so.
+ */
+export function boxOpen(
+  input: Pick<PanelInput, 'tucked' | 'busy' | 'error'>,
+  box: BoxState,
+): boolean {
+  if (!input.tucked) return true
+  return (
+    box.opened || box.draft.trim() !== '' || box.waiting || input.busy || input.error !== undefined
+  )
+}
+
+/**
+ * The buttons a tucked box is drawn as along its card's foot: one for each of
+ * its ways to use it, or one for the box where it has none, each naming the
+ * mode it opens the box in.
+ */
+export function tuckButtons(input: Pick<PanelInput, 'id' | 'submit' | 'modes'>): Array<{
+  mode: string
+  label: string
+  glyph: GlyphName
+}> {
+  const glyph = (mode: string): GlyphName =>
+    mode === 'ask' ? 'sparkle' : mode === 'reply' ? 'reply' : 'pencil'
+  const modes = input.modes ?? []
+  if (modes.length > 0)
+    return modes.map((m) => ({ mode: m.id, label: m.label, glyph: glyph(m.id) }))
+  return [{ mode: input.id, label: input.submit, glyph: glyph(input.id) }]
+}
+
 /** Every box on the cards, by `inputKey`. */
 export function inputsOf(stack: readonly Panel[]): Map<string, PanelInput> {
   const found = new Map<string, PanelInput>()
@@ -934,6 +1060,73 @@ export function inputsOf(stack: readonly Panel[]): Map<string, PanelInput> {
  * left goes by itself as it should.
  */
 export const HOVER_LAPSE_MS = 3000
+
+/**
+ * How long the pointer holds a card after the last sign of it even where the
+ * webview has shown that it follows the pointer: a pointer resting on a card
+ * this long, without a move, may be one the webview lost track of -- it went
+ * off the window without a word of it (WebKitGTK, a fast move or a warp), or
+ * the desktop had it for a drag, and the webview still thinks it is where it
+ * was. Long enough to read a card by; short enough that a card is never held
+ * for good by a pointer that is not there, its time stopped and never
+ * running out.
+ */
+export const HOVER_IDLE_MS = 10000
+
+/**
+ * How long a hold by the pointer lasts after the last sign of it: a few
+ * seconds where the webview has not shown it follows the pointer, longer
+ * where it has.
+ */
+export function hoverLapse(followed: boolean): number {
+  return followed ? HOVER_IDLE_MS : HOVER_LAPSE_MS
+}
+
+/**
+ * Whether a pointer event is fresh news of the pointer, that renews its hold:
+ * a press or a release, a move to somewhere it was not, or the pointer found
+ * over another card. What is not is the webview's own event at the place the
+ * pointer was last seen -- sent when the layout changes under a pointer that
+ * did not move, or under one it lost track of -- which must not keep a card
+ * held for ever.
+ */
+export function freshPointer(
+  event: PointerSign,
+  last: { x: number; y: number } | null,
+  card: string | null,
+  was: string | null,
+): boolean {
+  return pointerMoved(event, last) || card !== was
+}
+
+/**
+ * Whether a pointer event shows the pointer itself, rather than the webview
+ * repeating where it last saw it: a press or a release, or anything at a
+ * place other than `last`. Once a hold has lapsed, or the pointer has gone
+ * (left, the window blurred, a drag), only such an event is taken for the
+ * pointer again -- the webview's own events at the place it was given up at
+ * hold nothing.
+ */
+export function pointerMoved(event: PointerSign, last: { x: number; y: number } | null): boolean {
+  if (event.type === 'pointerdown' || event.type === 'pointerup') return true
+  return last === null || last.x !== event.clientX || last.y !== event.clientY
+}
+
+/**
+ * How far, in CSS pixels, the pointer moves with the button down on a card's
+ * head before the press is a drag of the window. A press that does not move
+ * so far is a click -- on the title to read it whole, or the first of a
+ * double-click -- and never starts one: a drag the desktop is asked for after
+ * the button has already come up is one it can keep waiting on, taking the
+ * window's clicks until it ends (X11, XWayland), which leaves the panel
+ * deaf to its buttons.
+ */
+export const DRAG_SLOP = 4
+
+/** Whether the pointer at `to` has moved far enough from the press at `from` to drag. */
+export function dragStarts(from: { x: number; y: number }, to: { x: number; y: number }): boolean {
+  return Math.hypot(to.x - from.x, to.y - from.y) >= DRAG_SLOP
+}
 
 /** A pointer event, as far as holding a card goes. */
 export interface PointerSign {

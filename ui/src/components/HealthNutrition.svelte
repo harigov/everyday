@@ -223,7 +223,7 @@
     </div>
 
     <!-- Totals against targets -->
-    <section class="card" aria-labelledby="nut-totals">
+    <section class="card page-card" aria-labelledby="nut-totals">
       <h2 class="eyebrow" id="nut-totals">The day so far</h2>
       <div class="meters">
         {#each macros as m (m.key)}
@@ -257,7 +257,7 @@
 
     <!-- Meals by slot -->
     {#each groups as group (group.slot)}
-      <section class="card" aria-labelledby="slot-{group.slot}">
+      <section class="card page-card" aria-labelledby="slot-{group.slot}">
         <header class="slot-head">
           <h2 class="eyebrow" id="slot-{group.slot}">{slotName(group.slot)}</h2>
           {#if group.meals.length > 0}
@@ -399,7 +399,7 @@
     {/each}
 
     <!-- Day by day -->
-    <section class="card" aria-labelledby="nut-range">
+    <section class="card page-card" aria-labelledby="nut-range">
       <div class="card-head">
         <h2 class="eyebrow" id="nut-range">Day by day</h2>
         <div class="filters" role="group" aria-label="What to show">
@@ -592,10 +592,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .card-head {
     display: flex;

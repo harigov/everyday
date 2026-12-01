@@ -232,7 +232,7 @@
 
     <!-- Due today -->
     {#if due.length > 0}
-      <section class="card" aria-labelledby="med-due">
+      <section class="card page-card" aria-labelledby="med-due">
         <h2 class="eyebrow" id="med-due">Due {friendlyDate(date).toLowerCase()}</h2>
         <ul class="dues">
           {#each due as d (rowKey(d))}
@@ -288,7 +288,7 @@
     {/if}
 
     <!-- The list -->
-    <section class="card" aria-labelledby="med-list">
+    <section class="card page-card" aria-labelledby="med-list">
       <h2 class="eyebrow" id="med-list">Medications</h2>
       {#if health.medications.length === 0}
         <p class="quiet">
@@ -318,7 +318,7 @@
 
     <!-- Timing notes -->
     {#if alerts.length > 0}
-      <section class="card" aria-labelledby="med-alerts">
+      <section class="card page-card" aria-labelledby="med-alerts">
         <h2 class="eyebrow" id="med-alerts">Timing notes</h2>
         <ul class="notes">
           {#each alerts as a (a.medicationId + a.at + a.message)}
@@ -343,7 +343,7 @@
     {/if}
 
     <!-- History -->
-    <section class="card" aria-labelledby="med-history">
+    <section class="card page-card" aria-labelledby="med-history">
       <h2 class="eyebrow" id="med-history">The last 30 days</h2>
       {#if history.length === 0}
         <p class="quiet">No doses logged in the last 30 days.</p>
@@ -435,10 +435,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
 
   .quiet,

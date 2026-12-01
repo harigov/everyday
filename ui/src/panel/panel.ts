@@ -152,6 +152,12 @@ export interface PanelInput {
   multiline: boolean
   suggestions?: Suggestion[]
   modes?: InputMode[]
+  /**
+   * Kept out of the way until wanted: drawn as a button for each mode (or one
+   * for the box) along the card's foot, and opened, with the keyboard in it,
+   * by a press on one; folded away again once empty and let go.
+   */
+  tucked?: boolean
   busy: boolean
   /** The last submit failed: the page puts the text back and says this. */
   error?: string
@@ -238,6 +244,13 @@ export interface PanelLevel {
   id: string
   level: number
 }
+
+/**
+ * What a card's close button sends: the person wants it gone without doing
+ * anything else with it. Its owner says what that means and takes it down
+ * (`DISMISS` in `crates/jatayu-app/src/panel/mod.rs`).
+ */
+export const DISMISS = 'dismiss'
 
 /** The events the shell sends this page. */
 export const STATE_EVENT = 'jatayu://panel/state'

@@ -160,7 +160,12 @@ screentime.setRange('month')
 await until('the month loads', () => screentime.report?.days.length > 27)
 const month = screentime.report
 addsUp(month, 'this month')
-assert.ok(month.totalSecs > 0)
+// On the first of the month the month is only today, which may have had
+// nothing in it yet -- the small hours, in CI's UTC.
+assert.ok(
+  month.totalSecs > 0 || today.endsWith('-01'),
+  'a month with days behind it has time in it',
+)
 
 // The rules `report.rs` keeps, as the mock keeps them. Over the last
 // thirty days rather than this month, which may be a day old.

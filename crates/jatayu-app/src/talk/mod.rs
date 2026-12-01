@@ -229,6 +229,9 @@ struct Live {
     /// main window has said what it shows -- see [`screen_shared`] -- or
     /// [`SCREEN_WAIT`] has passed.
     first_turn: Option<String>,
+    /// The person closed the card: the conversation is ending, and its card
+    /// is not drawn again on the way. A new conversation is a new `Live`.
+    hidden: bool,
 }
 
 impl Live {
@@ -252,6 +255,7 @@ impl Live {
             announced: false,
             woke: false,
             first_turn: None,
+            hidden: false,
         };
         live.sync_hint();
         live
@@ -540,6 +544,9 @@ fn draw(app: &AppHandle, seq: u64) {
         let mut inner = lock();
         let Some(live) = live_for(&mut inner, seq) else { return };
         live.draw_queued = false;
+        if live.hidden {
+            return;
+        }
         live.drawn_at = Some(Instant::now());
         // The card never reads the clock itself: "Tomorrow" on a task the
         // assistant is adding is said from the day it is here, now.
@@ -1007,6 +1014,36 @@ pub fn on_panel_action(app: &AppHandle, action: &str, text: Option<String>) {
                 live.quiet_since = Instant::now();
                 let fx = finish(live, None);
                 apply(app, live, fx);
+            }
+        }
+        // The card's close button: the conversation ends, as with "End", and
+        // its card goes now rather than after its last words linger -- so a
+        // conversation begun a moment later has its own card at once.
+        // Under the drawing lock, as `dismiss_card` is: a draw already past
+        // its look at `hidden` would otherwise put the card back up.
+        panel::DISMISS => {
+            let over = {
+                let _drawing = DRAW.lock().unwrap_or_else(|e| e.into_inner());
+                let mut inner = lock();
+                let over = match inner.live.as_mut() {
+                    Some(live) if live.active() => {
+                        live.quiet_since = Instant::now();
+                        live.hidden = true;
+                        let fx = finish(live, None);
+                        apply(app, live, fx);
+                        None
+                    }
+                    Some(live) => Some(live.seq),
+                    None => None,
+                };
+                drop(inner);
+                if over.is_none() {
+                    panel::dismiss(app, PANEL_ID);
+                }
+                over
+            };
+            if let Some(seq) = over {
+                dismiss_card(app, seq);
             }
         }
         "mute" => {

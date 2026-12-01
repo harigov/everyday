@@ -256,6 +256,9 @@ pub fn offer(app: &AppHandle, notification: &Notification) -> bool {
 pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<String>) {
     match action {
         EXPIRE => expire(app, id),
+        // Closed by the person, who has seen it: down, and the notification it
+        // stood in for goes no further. A reply already on its way still goes.
+        panel::DISMISS => take_down(app, id),
         "reply" => reply(app, id, text.unwrap_or_default()),
         "sendAnyway" => send_anyway(app, id),
         "undo" => undo(app, id),
@@ -995,6 +998,7 @@ fn reply_box(held: &Held) -> Input {
         multiline: true,
         suggestions: held.suggestions.clone(),
         modes: Vec::new(),
+        tucked: false,
         busy: matches!(held.stage, Stage::Replying(_)),
         error: held.reply_error.clone(),
     }

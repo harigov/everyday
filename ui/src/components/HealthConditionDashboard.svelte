@@ -312,7 +312,7 @@
 {:else}
   <div class="dash">
     <!-- The condition -->
-    <section class="card head" aria-labelledby="cd-name">
+    <section class="card page-card head" aria-labelledby="cd-name">
       {#if editing}
         <form
           class="edit"
@@ -391,7 +391,7 @@
     </section>
 
     <!-- Targets -->
-    <section class="card" aria-labelledby="cd-targets">
+    <section class="card page-card" aria-labelledby="cd-targets">
       <h2 class="eyebrow" id="cd-targets">Targets</h2>
       {#if !report}
         <p class="quiet">Reading where things stand…</p>
@@ -428,7 +428,7 @@
 
     <!-- Tests -->
     {#if report && labsDue.length > 0}
-      <section class="card" aria-labelledby="cd-tests">
+      <section class="card page-card" aria-labelledby="cd-tests">
         <h2 class="eyebrow" id="cd-tests">Tests</h2>
         <ul class="tests">
           {#each labsDue as d, i (i)}
@@ -453,7 +453,7 @@
 
     <!-- Medicines -->
     {#if report}
-      <section class="card" aria-labelledby="cd-meds">
+      <section class="card page-card" aria-labelledby="cd-meds">
         <h2 class="eyebrow" id="cd-meds">Medicines</h2>
         {#if report.medications.length === 0}
           <p class="quiet">
@@ -494,7 +494,7 @@
       </section>
 
       {#if report.alerts.length > 0}
-        <section class="card" aria-labelledby="cd-alerts">
+        <section class="card page-card" aria-labelledby="cd-alerts">
           <h2 class="eyebrow" id="cd-alerts">Timing notes</h2>
           <ul class="notes">
             {#each report.alerts as a (a.medicationId + a.at + a.message)}
@@ -519,7 +519,7 @@
 
     <!-- Glucose -->
     {#if isDiabetes}
-      <section class="card" aria-labelledby="cd-glucose">
+      <section class="card page-card" aria-labelledby="cd-glucose">
         <h2 class="eyebrow" id="cd-glucose">
           Glucose{g?.from && g?.to ? `, ${niceDay(g.from)} to ${niceDay(g.to)}` : ''}
         </h2>
@@ -595,13 +595,13 @@
       </section>
 
       {#if g && g.readings > 0}
-        <section class="card" aria-labelledby="cd-agp">
+        <section class="card page-card" aria-labelledby="cd-agp">
           <h2 class="eyebrow" id="cd-agp">A typical day</h2>
           <HealthAgp report={g} />
         </section>
 
         {#if events.length > 0}
-          <section class="card" aria-labelledby="cd-events">
+          <section class="card page-card" aria-labelledby="cd-events">
             <h2 class="eyebrow" id="cd-events">Lows and highs</h2>
             <ul class="events">
               {#each shownEvents as e (e.start)}
@@ -624,7 +624,7 @@
         {/if}
       {/if}
 
-      <section class="card" aria-labelledby="cd-day">
+      <section class="card page-card" aria-labelledby="cd-day">
         <h2 class="eyebrow" id="cd-day">A day, with what shaped it</h2>
         <HealthGlucoseDay />
       </section>
@@ -632,7 +632,7 @@
 
     <!-- Thyroid -->
     {#if isThyroid}
-      <section class="card" aria-labelledby="cd-thyroid">
+      <section class="card page-card" aria-labelledby="cd-thyroid">
         <h2 class="eyebrow" id="cd-thyroid">Thyroid tests over time</h2>
         {#if thyroidPlots.length === 0}
           <p class="quiet">
@@ -711,10 +711,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
 
   /* The condition */

@@ -59,7 +59,7 @@
   ]
 
   /** How long a mail card stays up, in seconds. */
-  const MAIL_SECONDS = [20, 45, 90, 180]
+  const MAIL_SECONDS = [10, 20, 45, 90, 180]
   /** How long the action items stay up to be decided, in seconds. */
   const NOTES_SECONDS = [60, 120, 300, 600]
 

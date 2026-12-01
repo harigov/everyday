@@ -154,7 +154,9 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
             decide(app, id, pending, true);
         }
         "open" => open(app, id),
-        EXPIRE => expire(app, id),
+        // Closed: as if its time ran out -- what was not decided is left as
+        // proposals, to be decided in the note.
+        EXPIRE | panel::DISMISS => expire(app, id),
         other => tracing::debug!(id, action = other, "a notes card does not know this press"),
     }
 }

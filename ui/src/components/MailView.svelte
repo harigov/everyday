@@ -2392,11 +2392,11 @@
   }
   @container (min-width: 560px) {
     .row {
-      /* The gist stops at a reading width and the date follows it, rather than
-         sitting at the far edge of a 1440px-wide list, a long way from the
-         name it belongs to. The row's card still runs the full width. */
-      grid-template: 'who gist side' auto / 168px minmax(0, var(--measure)) auto;
-      justify-content: start;
+      /* All of the list's width: the gist runs on to the date at the far
+         edge, so a list with nothing open beside it shows as much of each
+         message as it has room for, rather than stopping half way across a
+         wide window. The names' column grows a little with the list. */
+      grid-template: 'who gist side' auto / clamp(168px, 18cqi, 240px) minmax(0, 1fr) auto;
       column-gap: var(--sp-4);
     }
   }
