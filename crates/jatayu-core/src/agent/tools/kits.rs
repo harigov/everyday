@@ -692,7 +692,7 @@ fn catalogue_kit(name: &str, domain: Domain) -> Option<Kit> {
         // core; Karma is part of where they stand, with the goals; the
         // picture, when to look in next and what was said are the assistant's own
         // housekeeping, in the assistant kit by their domain.
-        "set_priority" | "add_pause" => return None,
+        "set_priority" | "add_pause" | "set_growth_focus" => return None,
         "read_karma" => return Some(Kit::Goals),
         _ => {}
     }
@@ -905,6 +905,12 @@ mod tests {
             "set_priority",
             "add_pause",
             "read_karma",
+            "feedback_record",
+            "offer_feedback",
+            "settle_feedback",
+            "set_growth_focus",
+            "set_week_theme",
+            "write_month_review",
         ] {
             assert!(find(name).is_some(), "{name} is not a tool: a rename left the table behind");
         }
@@ -922,6 +928,7 @@ mod tests {
             "ask_owner",
             "end_voice_mode",
             "type_text",
+            "set_growth_focus",
             "no_such_tool",
         ] {
             assert_eq!(kit_of(core), None, "{core}");

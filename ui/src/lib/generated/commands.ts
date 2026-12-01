@@ -132,6 +132,10 @@ import type {
   GoalActivity,
   GoalId,
   GoalQuery,
+  GrowthFocus,
+  GrowthResponse,
+  GrowthSettings,
+  GrowthView,
   HealthDay,
   HealthDocument,
   HealthDocumentId,
@@ -348,6 +352,7 @@ import type {
   Surface,
   SyncReport,
   TagCount,
+  TalkStats,
   Task,
   TaskId,
   TaskQuery,
@@ -685,6 +690,7 @@ export interface Commands {
   getWorkout: { args: { id: WorkoutId }; result: WorkoutDetail }
   glance: { args: { stats: GlanceStat[]; weekStart?: string | null }; result: Glance }
   goalActivity: { args: { id: GoalId }; result: GoalActivity }
+  growth: { args: Record<string, never>; result: GrowthView }
   healthActivity: { args: { from: string; to: string; tz: string }; result: ActivityDay[] }
   healthCatalog: { args: Record<string, never>; result: MetricEntry[] }
   healthDayTimeline: { args: { date: string; tz: string }; result: DayTimeline }
@@ -1041,6 +1047,7 @@ export interface Commands {
   rerank: { args: Record<string, never>; result: void }
   rescanFiles: { args: Record<string, never>; result: ScanReport }
   resetPasswordWithRecovery: { args: { code: string; next: string }; result: RecoveryIssued }
+  respondGrowthNote: { args: { id: string; response: GrowthResponse }; result: GrowthView }
   respondToInvite: {
     args: { messageId: MailMessageId; response: string; comment?: string | null }
     result: void
@@ -1092,6 +1099,8 @@ export interface Commands {
   saveFood: { args: { food: Food }; result: Food }
   saveGoal: { args: { goal: Goal }; result: void }
   saveGoals: { args: { goals: Goal[] }; result: void }
+  saveGrowthFocus: { args: { focus: string[] }; result: GrowthFocus[] }
+  saveGrowthSettings: { args: { settings: GrowthSettings }; result: AgentSettings }
   saveHealthDocument: { args: { document: HealthDocument }; result: HealthDocument }
   saveHealthKeys: { args: { fdcKey: string }; result: void }
   saveHealthSettings: { args: { settings: HealthSettings }; result: void }
@@ -1269,6 +1278,7 @@ export interface Commands {
   syncCalendar: { args: { id: CalendarId }; result: SyncReport }
   syncDueCalendars: { args: { force: boolean }; result: SyncReport[] }
   syncStatus: { args: Record<string, never>; result: MailSyncProgress[] }
+  talkStats: { args: { noteId: NoteId }; result: TalkStats | null }
   taskStats: { args: Record<string, never>; result: TaskStats }
   taskTags: { args: Record<string, never>; result: TagCount[] }
   testTranscriber: { args: Record<string, never>; result: void }
@@ -1519,6 +1529,7 @@ export const COMMAND_NAMES = {
   getWorkout: 'get_workout',
   glance: 'glance',
   goalActivity: 'goal_activity',
+  growth: 'growth',
   healthActivity: 'health_activity',
   healthCatalog: 'health_catalog',
   healthDayTimeline: 'health_day_timeline',
@@ -1739,6 +1750,7 @@ export const COMMAND_NAMES = {
   rerank: 'rerank',
   rescanFiles: 'rescan_files',
   resetPasswordWithRecovery: 'reset_password_with_recovery',
+  respondGrowthNote: 'respond_growth_note',
   respondToInvite: 'respond_to_invite',
   restoreDraft: 'restore_draft',
   restoreFileFromBackup: 'restore_file_from_backup',
@@ -1775,6 +1787,8 @@ export const COMMAND_NAMES = {
   saveFood: 'save_food',
   saveGoal: 'save_goal',
   saveGoals: 'save_goals',
+  saveGrowthFocus: 'save_growth_focus',
+  saveGrowthSettings: 'save_growth_settings',
   saveHealthDocument: 'save_health_document',
   saveHealthKeys: 'save_health_keys',
   saveHealthSettings: 'save_health_settings',
@@ -1890,6 +1904,7 @@ export const COMMAND_NAMES = {
   syncCalendar: 'sync_calendar',
   syncDueCalendars: 'sync_due_calendars',
   syncStatus: 'sync_status',
+  talkStats: 'talk_stats',
   taskStats: 'task_stats',
   taskTags: 'task_tags',
   testTranscriber: 'test_transcriber',
@@ -2144,6 +2159,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'get_workout',
   'glance',
   'goal_activity',
+  'growth',
   'health_activity',
   'health_catalog',
   'health_day_timeline',
@@ -2364,6 +2380,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'rerank',
   'rescan_files',
   'reset_password_with_recovery',
+  'respond_growth_note',
   'respond_to_invite',
   'restore_draft',
   'restore_file_from_backup',
@@ -2400,6 +2417,8 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'save_food',
   'save_goal',
   'save_goals',
+  'save_growth_focus',
+  'save_growth_settings',
   'save_health_document',
   'save_health_keys',
   'save_health_settings',
@@ -2514,6 +2533,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'sync_calendar',
   'sync_due_calendars',
   'sync_status',
+  'talk_stats',
   'task_stats',
   'task_tags',
   'test_transcriber',
@@ -2753,6 +2773,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'rerank',
   'rescan_files',
   'reset_password_with_recovery',
+  'respond_growth_note',
   'respond_to_invite',
   'restore_draft',
   'restore_file_from_backup',
@@ -2787,6 +2808,8 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'save_food',
   'save_goal',
   'save_goals',
+  'save_growth_focus',
+  'save_growth_settings',
   'save_health_document',
   'save_health_keys',
   'save_health_settings',
@@ -3062,6 +3085,7 @@ export const CHANGE_KINDS = {
   replace_file_content: 'file',
   rescan_files: 'file',
   reset_password_with_recovery: 'settings',
+  respond_growth_note: 'assistantBook',
   restore_draft: 'draft',
   restore_file_from_backup: 'file',
   restore_files: 'file',
@@ -3091,6 +3115,8 @@ export const CHANGE_KINDS = {
   save_food: 'food',
   save_goal: 'goal',
   save_goals: 'goal',
+  save_growth_focus: 'assistantBook',
+  save_growth_settings: 'settings',
   save_health_document: 'healthDocument',
   save_health_keys: 'settings',
   save_health_settings: 'settings',

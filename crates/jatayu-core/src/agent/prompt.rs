@@ -257,6 +257,9 @@ pub struct Priorities {
     /// Trackers with targets, filed to an area or a goal. Only the first
     /// [`MAX_PRIORITY_STANDARDS`] are used.
     pub standards: Vec<Standard>,
+    /// What they said they are working on, in their words, while feedback is
+    /// on. Only the first [`MAX_PRIORITY_FOCUS`] are used.
+    pub working_on: Vec<String>,
 }
 
 impl Priorities {
@@ -299,6 +302,10 @@ pub const MAX_PRIORITY_GOALS: usize = 15;
 /// The most standards [`Priorities`] puts in the prompt.
 pub const MAX_PRIORITY_STANDARDS: usize = 10;
 
+/// The most of what they are working on [`Priorities`] puts in the prompt:
+/// the five lines the person may keep.
+pub const MAX_PRIORITY_FOCUS: usize = 5;
+
 /// The most areas [`Priorities`] names in the prompt.
 pub(super) const MAX_PRIORITY_AREAS: usize = 20;
 
@@ -334,6 +341,13 @@ fn first_line_of(text: &str, most: usize) -> String {
 /// and a tracker's name by an import: nothing here may end the block, open a
 /// tag of its own, or begin a line that reads as a heading.
 fn push_priorities(out: &mut String, priorities: &Priorities) {
+    let working_on: Vec<String> = priorities
+        .working_on
+        .iter()
+        .map(|text| prompt_line(text))
+        .filter(|text| !text.is_empty())
+        .take(MAX_PRIORITY_FOCUS)
+        .collect();
     let areas: Vec<String> = priorities
         .areas
         .iter()
@@ -380,7 +394,7 @@ fn push_priorities(out: &mut String, priorities: &Priorities) {
             line
         })
         .collect();
-    if areas.is_empty() && goals.is_empty() && standards.is_empty() {
+    if areas.is_empty() && goals.is_empty() && standards.is_empty() && working_on.is_empty() {
         return;
     }
     out.push_str("\n\n## What matters to them\n<their_priorities>\n");
@@ -400,6 +414,9 @@ fn push_priorities(out: &mut String, priorities: &Priorities) {
             out.push_str(standard);
             out.push('\n');
         }
+    }
+    if !working_on.is_empty() {
+        out.push_str(&format!("What they are working on: {}.\n", working_on.join("; ")));
     }
     out.push_str(
         "</their_priorities>\n\

@@ -899,3 +899,125 @@ fn asked_for_my_brief_the_podcast_is_not_the_newest() {
     let show = brief::newest(&vault, Some(BriefKind::Podcast)).unwrap().unwrap();
     assert_eq!(show.brief.unwrap().headline, "The podcast");
 }
+
+// ---- one thing to try -----------------------------------------------------
+
+fn growth_draft(
+    about: Option<jatayu_core::agent::growth::GrowthAbout>,
+) -> jatayu_core::agent::growth::NoteDraft {
+    jatayu_core::agent::growth::NoteDraft {
+        source: jatayu_core::agent::growth::GrowthSource::Mail,
+        theme: "concise replies".into(),
+        observation: "Your last three replies to Sam ran past 200 words.".into(),
+        suggestion: "Try three lines tomorrow.".into(),
+        about,
+        focus: None,
+        check_days: Some(3),
+    }
+}
+
+fn feedback_on(vault: &jatayu_core::Vault) {
+    let mut settings = vault.agent_settings().unwrap();
+    settings.enabled = true;
+    settings.dreaming = true;
+    vault.save_agent_settings(&settings).unwrap();
+}
+
+#[test]
+fn the_digest_carries_todays_note_and_nothing_when_feedback_is_off() {
+    use jatayu_core::agent::growth::GrowthAbout;
+    let (_dir, vault) = vault_for_test();
+    let sam = GrowthAbout::Person { email: "sam@example.com".into(), name: Some("Sam".into()) };
+    let settings = vault.agent_settings().unwrap();
+    let now = zoned(2026, 11, 21, 7, 0);
+    vault
+        .update_assistant_book(|book| {
+            book.growth.offer(
+                growth_draft(Some(sam)),
+                &settings.growth,
+                jiff::civil::date(2026, 11, 21),
+                now.timestamp(),
+            )
+        })
+        .unwrap();
+    let spec = BriefSpec::new(BriefKind::Morning);
+    assert!(spec.covers(BriefSection::Growth));
+
+    // The assistant is not proactive yet: no feedback, so none in the brief.
+    let d = brief::digest(&vault, &spec, &now, Extras::default()).unwrap();
+    assert!(d.growth.is_none());
+    assert!(!d.to_markdown().contains("One thing to try"));
+
+    feedback_on(&vault);
+    let d = brief::digest(&vault, &spec, &now, Extras::default()).unwrap();
+    let note = d.growth.as_ref().and_then(|g| g.note.as_ref()).expect("today's note");
+    assert_eq!(note.suggestion, "Try three lines tomorrow.");
+    assert_eq!(note.about, "Sam");
+    let md = d.to_markdown();
+    assert!(md.contains("## One thing to try"), "{md}");
+    assert!(md.contains("ran past 200 words"), "{md}");
+
+    // The person turns feedback off: the facts go with it.
+    let mut off = vault.agent_settings().unwrap();
+    off.growth.cadence = jatayu_core::agent::growth::Cadence::Off;
+    vault.save_agent_settings(&off).unwrap();
+    assert!(brief::digest(&vault, &spec, &now, Extras::default()).unwrap().growth.is_none());
+}
+
+#[test]
+fn a_look_back_that_is_due_stands_in_when_there_is_no_note() {
+    use jatayu_core::agent::growth::GrowthResponse;
+    let (_dir, vault) = vault_for_test();
+    feedback_on(&vault);
+    let settings = vault.agent_settings().unwrap();
+    let tried_on = zoned(2026, 11, 17, 9, 0);
+    vault
+        .update_assistant_book(|book| {
+            let note = book.growth.offer(
+                growth_draft(None),
+                &settings.growth,
+                jiff::civil::date(2026, 11, 17),
+                tried_on.timestamp(),
+            )?;
+            book.growth.respond(
+                &note.id,
+                GrowthResponse::Try,
+                jiff::civil::date(2026, 11, 17),
+                tried_on.timestamp(),
+            )
+        })
+        .unwrap();
+    let spec = BriefSpec::new(BriefKind::Morning);
+    let d = brief::digest(&vault, &spec, &zoned(2026, 11, 21, 7, 0), Extras::default()).unwrap();
+    let growth = d.growth.expect("a look back is due");
+    assert!(growth.note.is_none());
+    let back = growth.look_back.expect("the look back");
+    assert_eq!(back.suggestion, "Try three lines tomorrow.");
+    assert_eq!(back.since, Some(jiff::civil::date(2026, 11, 17)));
+}
+
+#[test]
+fn the_weekly_brief_adds_the_weeks_theme() {
+    let (_dir, vault) = vault_for_test();
+    feedback_on(&vault);
+    // Sunday 22 November, the weekly brief's day.
+    let now = zoned(2026, 11, 22, 7, 0);
+    vault
+        .update_assistant_book(|book| {
+            book.growth.set_week(
+                "Shorter mail",
+                "Three long replies this week.",
+                jiff::civil::date(2026, 11, 22),
+                jiff::civil::Weekday::Monday,
+                now.timestamp(),
+            )
+        })
+        .unwrap();
+    let weekly =
+        brief::digest(&vault, &BriefSpec::new(BriefKind::Weekly), &now, Extras::default()).unwrap();
+    assert_eq!(weekly.growth.and_then(|g| g.week_theme).as_deref(), Some("Shorter mail"));
+    let morning =
+        brief::digest(&vault, &BriefSpec::new(BriefKind::Morning), &now, Extras::default())
+            .unwrap();
+    assert!(morning.growth.is_none(), "the theme is the weekly brief's alone");
+}

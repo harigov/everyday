@@ -148,6 +148,19 @@
         "desktop": true,
         "dreaming": false,
         "enabled": true,
+        "growth": {
+          "cadence": "daily",
+          "sources": {
+            "habits": true,
+            "health": false,
+            "journal": false,
+            "mail": true,
+            "meetings": true,
+            "people": true,
+            "reading": true,
+            "time": true
+          }
+        },
         "instructions": "Be a fixture.",
         "maxChecks": 48,
         "maxContacts": 8,

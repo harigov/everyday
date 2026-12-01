@@ -1467,6 +1467,25 @@
       "title": "Draft reply"
     },
     {
+      "domain": "agent",
+      "effect": "read",
+      "name": "feedback_record",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "Days back, 1 to 90. Defaults to 30.",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Feedback record"
+    },
+    {
       "domain": "files",
       "effect": "read",
       "name": "file_info",
@@ -3653,6 +3672,81 @@
       "title": "Nutrition report"
     },
     {
+      "domain": "agent",
+      "effect": "write",
+      "name": "offer_feedback",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "about_email": {
+            "description": "The person it is about, when it is: their email address.",
+            "type": "string"
+          },
+          "about_meeting": {
+            "description": "The meeting it is about, when it is: the id of the meeting's note.",
+            "type": "string"
+          },
+          "about_name": {
+            "description": "Their name, with about_email.",
+            "type": "string"
+          },
+          "about_story_key": {
+            "description": "The story or episode it is about: its key in the Feed.",
+            "type": "string"
+          },
+          "about_story_title": {
+            "description": "Its title, with about_story_key.",
+            "type": "string"
+          },
+          "check_days": {
+            "description": "Days after they try it to look back on it, 2 to 21. Defaults to 7.",
+            "type": "integer"
+          },
+          "focus": {
+            "description": "The id of one of the things they are working on (from feedback_record), when this serves it.",
+            "type": "string"
+          },
+          "observation": {
+            "description": "The evidence, plainly: what you saw, with the numbers or the examples. At most 500 characters.",
+            "type": "string"
+          },
+          "source": {
+            "description": "What it was drawn from.",
+            "enum": [
+              "mail",
+              "meetings",
+              "reading",
+              "people",
+              "habits",
+              "time",
+              "journal",
+              "health",
+              "life"
+            ],
+            "type": "string"
+          },
+          "suggestion": {
+            "description": "One small thing to try, asked rather than told, 'Try three lines in your next reply'. At most 300 characters.",
+            "type": "string"
+          },
+          "theme": {
+            "description": "The theme in a few words, 'concise replies'. The same theme is the same words each time.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "theme",
+          "observation",
+          "suggestion"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Offer feedback"
+    },
+    {
       "domain": "files",
       "effect": "write",
       "name": "organize_files",
@@ -4524,6 +4618,39 @@
     {
       "domain": "agent",
       "effect": "write",
+      "name": "set_growth_focus",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "add one, or remove one.",
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the one to remove, from feedback_record.",
+            "type": "string"
+          },
+          "text": {
+            "description": "What they are working on, in their words (for add).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Set growth focus"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
       "name": "set_next_wake",
       "parameters": {
         "additionalProperties": false,
@@ -4751,6 +4878,68 @@
       "scope": "trackers",
       "sensitivity": "ordinary",
       "title": "Set target"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "set_week_theme",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "The one theme for this week, a short phrase. At most 200 characters.",
+            "type": "string"
+          },
+          "why": {
+            "description": "Why this one, from the evidence, in a sentence or two. At most 400 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "why"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Set week theme"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "settle_feedback",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The note's id, from feedback_record.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "What the evidence since shows, in a sentence or two. At most 400 characters.",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "helped: it stuck, the evidence shows it. not_helpful: it did not take or did not help. still_trying: too early; look again later.",
+            "enum": [
+              "helped",
+              "not_helpful",
+              "still_trying"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "verdict",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Settle feedback"
     },
     {
       "domain": "health",
@@ -6107,6 +6296,31 @@
       "scope": "news",
       "sensitivity": "ordinary",
       "title": "What was said"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "write_month_review",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "markdown": {
+            "description": "The review in Markdown, short: what you offered, what they tried, what helped and what changed. At most 3,000 characters.",
+            "type": "string"
+          },
+          "month": {
+            "description": "The month it reviews, YYYY-MM. Defaults to the month before this one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Write month review"
     },
     {
       "domain": "journals",

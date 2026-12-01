@@ -115,6 +115,12 @@ export const SECTION_INFO: Record<BriefSection, SectionInfo> = {
     blurb: 'Two or three unread stories from your Feed, and why each one.',
     icon: 'newspaper',
   },
+  growth: {
+    title: 'One thing to try',
+    blurb:
+      'The day’s feedback in a line or two: what was noticed, and one small thing to try. Left out when there is none, or when feedback is off.',
+    icon: 'compass',
+  },
 }
 
 /** The order a new brief covers its sections in -- `BriefSection::defaults`. */
@@ -126,6 +132,7 @@ export const DEFAULT_SECTIONS: Record<BriefKind, BriefSection[]> = {
     'mail',
     'weather',
     'goals',
+    'growth',
     'occasions',
     'tidbit',
     'reading',
@@ -138,6 +145,7 @@ export const DEFAULT_SECTIONS: Record<BriefKind, BriefSection[]> = {
     'tasks',
     'people',
     'goals',
+    'growth',
     'weather',
     'occasions',
     'mail',

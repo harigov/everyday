@@ -31,7 +31,7 @@ use jatayu_core::id::MailMessageId;
 use jatayu_core::llm::{ModelAccess, ModelTier};
 use jatayu_core::mail::learning::MAX_NOTES_CHARS;
 use jatayu_core::mail::{
-    MailAiFeature, MailboxRole, Message, OfferedReplies, Origin, VoiceLearning,
+    Address, MailAiFeature, MailboxRole, Message, OfferedReplies, Origin, VoiceLearning,
 };
 use jatayu_core::store::mail::ThreadFilter;
 use jiff::{SignedDuration, Timestamp};
@@ -302,6 +302,16 @@ pub(crate) struct Case {
     pub reply: String,
     /// When they sent it.
     pub sent: Timestamp,
+    /// Who sent the message they answered, as the message gave it.
+    pub sender: Address,
+    /// When the message they answered arrived.
+    pub received: Timestamp,
+    /// Words in the message they answered, its own words only, counted before
+    /// the text was cut to [`THEIRS_CHARS`].
+    pub their_words: u32,
+    /// Words they typed, signature and quote cut, counted before the text was
+    /// cut to [`REPLY_CHARS`].
+    pub your_words: u32,
 }
 
 /// Every reply of theirs in a thread sent after `after`, beside the message
@@ -344,6 +354,7 @@ pub(crate) fn case_from(
     if typed.is_empty() {
         return None;
     }
+    let their_own = mailvoice::their_words(their_text);
     let offered: Vec<String> = offered
         .map(|o| {
             o.replies
@@ -358,10 +369,14 @@ pub(crate) fn case_from(
         answered: theirs.id,
         from: crate::mail::address::display_address(&theirs.from),
         subject: theirs.subject.trim().to_string(),
-        theirs: mailvoice::clamp_chars(&mailvoice::their_words(their_text), THEIRS_CHARS),
+        their_words: their_own.split_whitespace().count() as u32,
+        your_words: typed.split_whitespace().count() as u32,
+        theirs: mailvoice::clamp_chars(&their_own, THEIRS_CHARS),
         offered,
         reply: mailvoice::clamp_chars(typed, REPLY_CHARS),
         sent: reply.date,
+        sender: theirs.from.clone(),
+        received: theirs.date,
     })
 }
 
@@ -378,7 +393,7 @@ async fn gather(
     blocking(move || {
         let mut cases = Vec::new();
         for account in &accounts {
-            match read_cases(&vault, account, after, &learning) {
+            match read_cases(&vault, account, after, &learning, MAX_CASES) {
                 Ok(found) => cases.extend(found),
                 Err(e) => {
                     tracing::debug!(account = %account.id, error = %e, "could not read Sent")
@@ -392,7 +407,21 @@ async fn gather(
     .await
 }
 
-/// `account`'s newest [`MAX_CASES`] replies sent after `after`, read from its
+/// The newest `cap` replies `account` sent after `after`, beside what each
+/// answered, for what reads them without learning from them: feedback on how
+/// the person writes (see `crate::agent::growth::mail`). Nothing was offered
+/// for them that anybody compares, so none is shown. Blocking; the caller
+/// decides whether the account may be read at all.
+pub(crate) fn recent_cases(
+    vault: &Vault,
+    account: &Account,
+    after: Timestamp,
+    cap: usize,
+) -> CommandResult<Vec<Case>> {
+    read_cases(vault, account, after, &VoiceLearning::default(), cap)
+}
+
+/// `account`'s newest `cap` replies sent after `after`, read from its
 /// Sent mailbox newest first. The list runs in order of each thread's newest
 /// message there, so the read stops at the first thread with no reply of
 /// theirs after `after`, or none newer than the oldest of the cases already
@@ -403,6 +432,7 @@ fn read_cases(
     account: &Account,
     after: Timestamp,
     learning: &VoiceLearning,
+    cap: usize,
 ) -> CommandResult<Vec<Case>> {
     let own = crate::mail::address::own_addresses(account);
     let mailboxes = vault.mailboxes(account.id)?;
@@ -419,7 +449,7 @@ fn read_cases(
             let (_thread, messages) = vault.thread(thread.id)?;
             let newest = messages.iter().filter(|m| sent_by(m, &own)).map(|m| m.date).max();
             let Some(newest) = newest else { continue };
-            if newest <= after || nothing_newer_left(&found, newest) {
+            if newest <= after || nothing_newer_left(&found, newest, cap) {
                 break 'pages;
             }
             for (theirs, reply) in replies_in(&messages, &own, after) {
@@ -432,7 +462,7 @@ fn read_cases(
         }
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.1.date));
-    found.truncate(MAX_CASES);
+    found.truncate(cap);
 
     let text = |id: MailMessageId| vault.body(id).ok().map(|b| b.model_text()).unwrap_or_default();
     Ok(found
@@ -445,15 +475,15 @@ fn read_cases(
         .collect())
 }
 
-/// Whether [`MAX_CASES`] replies newer than `newest` are already found, so
+/// Whether `cap` replies newer than `newest` are already found, so
 /// that a thread whose replies are all no newer than it has none to add.
-fn nothing_newer_left(found: &[(Message, Message)], newest: Timestamp) -> bool {
-    if found.len() < MAX_CASES {
+fn nothing_newer_left(found: &[(Message, Message)], newest: Timestamp, cap: usize) -> bool {
+    if cap == 0 || found.len() < cap {
         return false;
     }
     let mut dates: Vec<Timestamp> = found.iter().map(|(_, reply)| reply.date).collect();
     dates.sort_unstable_by(|a, b| b.cmp(a));
-    newest <= dates[MAX_CASES - 1]
+    newest <= dates[cap - 1]
 }
 
 // ---- asking the model --------------------------------------------------------
@@ -801,6 +831,10 @@ mod tests {
             offered: offered.iter().map(|s| s.to_string()).collect(),
             reply: format!("Reply {n}"),
             sent: at(n as i64),
+            sender: Address::new("Sender", format!("s{n}@example.com")),
+            received: at(n as i64 - 1),
+            their_words: 3,
+            your_words: 2,
         }
     }
 
@@ -910,10 +944,10 @@ mod tests {
         let found: Vec<(Message, Message)> = (0..MAX_CASES)
             .map(|n| (message("sam@example.com", 100), message("me@example.com", n as i64)))
             .collect();
-        assert!(!nothing_newer_left(&found[..MAX_CASES - 1], at(1_000)));
+        assert!(!nothing_newer_left(&found[..MAX_CASES - 1], at(1_000), MAX_CASES));
         // The fifteenth newest was sent fourteen hours ago.
-        assert!(nothing_newer_left(&found, at(14)));
-        assert!(!nothing_newer_left(&found, at(13)));
+        assert!(nothing_newer_left(&found, at(14), MAX_CASES));
+        assert!(!nothing_newer_left(&found, at(13), MAX_CASES));
     }
 
     // ---- the notes as kept ------------------------------------------------------

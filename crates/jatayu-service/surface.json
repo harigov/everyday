@@ -3941,6 +3941,17 @@
       "streams": false
     },
     {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "growth",
+      "orScope": null,
+      "returns": "GrowthView",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [
         {
           "name": "from",
@@ -8053,6 +8064,31 @@
     {
       "args": [
         {
+          "name": "id",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "response",
+          "required": true,
+          "type": "GrowthResponse"
+        }
+      ],
+      "changes": {
+        "kind": "assistantBook",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "respond_growth_note",
+      "orScope": null,
+      "returns": "GrowthView",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "messageId",
           "required": true,
           "type": "MailMessageId"
@@ -8798,6 +8834,46 @@
       "orScope": null,
       "returns": "void",
       "scope": "purpose",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "focus",
+          "required": true,
+          "type": "string[]"
+        }
+      ],
+      "changes": {
+        "kind": "assistantBook",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "save_growth_focus",
+      "orScope": null,
+      "returns": "GrowthFocus[]",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "settings",
+          "required": true,
+          "type": "GrowthSettings"
+        }
+      ],
+      "changes": {
+        "kind": "settings",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "save_growth_settings",
+      "orScope": null,
+      "returns": "AgentSettings",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },
@@ -11309,6 +11385,23 @@
       "orScope": null,
       "returns": "MailSyncProgress[]",
       "scope": "mail",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "noteId",
+          "required": true,
+          "type": "NoteId"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "talk_stats",
+      "orScope": null,
+      "returns": "TalkStats | null",
+      "scope": "meetings",
       "sensitive": false,
       "streams": false
     },

@@ -332,6 +332,10 @@ pub struct AgentSettings {
     /// calls for anything.
     #[serde(default = "max_checks_default")]
     pub max_checks: u32,
+    /// Feedback: how often it may come, and where the assistant may look for
+    /// it. See [`crate::agent::growth`].
+    #[serde(default)]
+    pub growth: crate::agent::growth::GrowthSettings,
 }
 
 /// The default for [`AgentSettings::max_contacts`].
@@ -464,6 +468,7 @@ impl Default for AgentSettings {
             max_contacts: max_contacts_default(),
             max_deep: max_deep_default(),
             max_checks: max_checks_default(),
+            growth: crate::agent::growth::GrowthSettings::default(),
         }
     }
 }

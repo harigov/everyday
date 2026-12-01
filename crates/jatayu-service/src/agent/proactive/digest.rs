@@ -46,6 +46,13 @@ const HABIT_HISTORY_DAYS: i64 = 120;
 pub fn daytime_prompt(service: &Arc<Service>, vault: &Vault, woke: &str, extra: &str) -> String {
     let mut prompt = String::from(PLAYBOOK);
     prompt.push_str("\n\n");
+    // How to give feedback, while there is feedback to give.
+    let feedback = vault.agent_settings().unwrap_or_default().growth.cadence
+        != jatayu_core::agent::growth::Cadence::Off;
+    if feedback {
+        prompt.push_str(jatayu_core::agent::growth::prompts::MENTOR);
+        prompt.push_str("\n\n");
+    }
     prompt.push_str(DAYTIME);
     prompt.push_str("\n\nWhat woke you: ");
     prompt.push_str(woke.trim());
@@ -98,7 +105,10 @@ fn sections(service: &Arc<Service>, vault: &Vault, with_yesterday: bool) -> Stri
         .ok()
         .flatten()
         .and_then(|r| r.model)
-        .unwrap_or(jatayu_core::llm::ModelTier::Large);
+        // The tier the run itself is on, worked out as the scheduler does --
+        // a routine left on Medium is stored with no model -- since it is what
+        // decides whose mail this digest may carry to it.
+        .unwrap_or(jatayu_core::llm::ModelTier::Medium);
 
     let mut out = String::new();
     section(&mut out, "Now", &situation.to_markdown(&tz));
@@ -108,6 +118,18 @@ fn sections(service: &Arc<Service>, vault: &Vault, with_yesterday: bool) -> Stri
     section(&mut out, "Goals and projects", &goals_and_projects(vault));
     section(&mut out, "Habits", &habits(vault, &book, today));
     section(&mut out, "Karma", &karma(vault, today));
+    // Said rather than left as "(nothing)": nothing here means none may be
+    // given, not that none is waiting.
+    let feedback = crate::agent::growth::section(service, vault, tier, !with_yesterday);
+    section(
+        &mut out,
+        "Feedback",
+        if feedback.trim().is_empty() {
+            "Switched off: offer none and settle none."
+        } else {
+            &feedback
+        },
+    );
     section(&mut out, "Stuck", &stuck(vault, today, &tz));
     section(&mut out, "Calendar today and tomorrow", &calendar(vault, &situation, &now));
     if with_yesterday {

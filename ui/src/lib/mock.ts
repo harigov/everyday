@@ -129,6 +129,7 @@ import type {
   AgentEvent,
   AgentMessage,
   AgentSettings,
+  GrowthSettings,
   Attachment,
   Conversation,
   DecisionConfig,
@@ -253,6 +254,7 @@ import {
   taskPoints,
 } from './karma'
 import { bindAssistantOn } from './mock-assistant-day'
+import { bindGrowthSettings } from './mock-growth'
 import { MOCK_SECTIONS, mockBrief, mockBriefRoutine, mockBriefRun } from './mock-brief'
 import { isMockDocumentsCommand, mockDocumentFields, mockDocumentsInvoke } from './mock-documents'
 import { mockDomainFor } from './mock-registry'
@@ -4206,6 +4208,10 @@ let agentSettings: AgentSettings = {
 
 // The assistant's day is proactive while it is enabled and dreaming.
 bindAssistantOn(() => agentSettings.enabled && agentSettings.dreaming === true)
+bindGrowthSettings(() => ({
+  on: agentSettings.enabled && agentSettings.dreaming === true,
+  settings: agentSettings.growth,
+}))
 
 /**
  * The models, and which endpoints have a key. Keys by endpoint, as the core
@@ -8027,6 +8033,9 @@ export const mockInvoke = async <T>(
       if (agentSettings.pronunciations?.length)
         next.pronunciations = agentSettings.pronunciations.map((p) => ({ ...p }))
       else delete next.pronunciations
+      // And feedback's settings `save_growth_settings`'.
+      if (agentSettings.growth) next.growth = structuredClone(agentSettings.growth)
+      else delete next.growth
       agentSettings = next
       // The real one makes the three dream routines the first time dreaming
       // is turned on, and switches them with it after that.
@@ -8041,6 +8050,11 @@ export const mockInvoke = async <T>(
     case 'trust_site':
       requireUnlocked()
       return mockTrustSite(str(args.site)) as T
+
+    case 'save_growth_settings':
+      requireUnlocked()
+      agentSettings = { ...agentSettings, growth: structuredClone(args.settings as GrowthSettings) }
+      return agentSettings as T
 
     case 'untrust_site': {
       requireUnlocked()

@@ -44,6 +44,7 @@ import { mail } from './mail.svelte'
 import { assistant } from './assistant.svelte'
 import { briefs } from './brief.svelte'
 import { assistantDay } from './assistant-day.svelte'
+import { growth } from './growth.svelte'
 import { meetings } from './meetings.svelte'
 import { money } from './money.svelte'
 import { applierFor, registerApply, type ChangeWithIds } from './live-apply'
@@ -328,6 +329,7 @@ registerApply(
   'assistant',
   () => {
     if (assistantDay.loaded) void assistantDay.refresh()
+    if (growth.loaded) void growth.refresh()
     return true
   },
   'assistantDay',
@@ -664,6 +666,7 @@ class Live {
     if (target == null) return
     if (target === 'assistant' && briefs.loaded) void briefs.refresh()
     if (target === 'assistant' && assistantDay.loaded) void assistantDay.refresh()
+    if (target === 'assistant' && growth.loaded) void growth.refresh()
     for (const held of HELD) {
       if (held.targets.includes(target) && !onScreen(held.section)) held.markStale()
     }

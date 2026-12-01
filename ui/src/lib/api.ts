@@ -86,6 +86,11 @@ import type {
   Attachment,
   AgentSettings,
   AssistantDay,
+  GrowthFocus,
+  GrowthResponse,
+  GrowthSettings,
+  GrowthView,
+  TalkStats,
   CurrentPriorities,
   Pause,
   PriorityHorizon,
@@ -2221,6 +2226,17 @@ export const api = {
   savePauses: (pauses: Pause[]): Promise<Pause[]> => call('savePauses', { pauses }),
   /** Queue a daytime run of the nightly dream now. */
   thinkNow: (): Promise<void> => call('thinkNow', {}),
+  // Feedback -- see `jatayu_core::agent::growth` and docs/plans/growth.md.
+  // How often and where are `AgentSettings.growth`, saved with the settings.
+  growth: (): Promise<GrowthView> => call('growth', {}),
+  respondGrowthNote: (id: string, response: GrowthResponse): Promise<GrowthView> =>
+    call('respondGrowthNote', { id, response }),
+  /** Its own save: a whole settings save keeps what is stored for feedback. */
+  saveGrowthSettings: (settings: GrowthSettings): Promise<AgentSettings> =>
+    call('saveGrowthSettings', { settings }),
+  saveGrowthFocus: (focus: string[]): Promise<GrowthFocus[]> => call('saveGrowthFocus', { focus }),
+  /** The person's part in the meeting whose words are in `noteId`; null when it cannot tell. */
+  talkStats: (noteId: string): Promise<TalkStats | null> => call('talkStats', { noteId }),
 
   // ── The models ────────────────────────────────────────────────────────
   //

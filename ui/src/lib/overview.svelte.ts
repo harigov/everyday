@@ -27,6 +27,7 @@ import { accounts } from './accounts.svelte'
 import { api } from './api'
 import { byArea, neglected, type AreaTotals } from './balance'
 import { briefs } from './brief.svelte'
+import { growth } from './growth.svelte'
 import { calendar } from './calendar.svelte'
 import {
   activityWindows,
@@ -889,6 +890,8 @@ class OverviewState {
     // only for what `visit` says is wanted. Not awaited -- its own `loading`
     // is what the card reads, and nothing else on the page waits on it.
     if (needs.has('brief')) void briefs.visit()
+    // Feedback loads and reloads itself the same way (an assistantBook change).
+    if (needs.has('growth')) void growth.load()
     // The proposals store loads and reloads itself -- see `todo.start` for
     // why this is idempotent -- so "Plan for tomorrow" only has to ask once,
     // the same as every other app view does on its own way in.

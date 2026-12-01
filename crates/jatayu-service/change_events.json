@@ -1953,6 +1953,42 @@
       ]
     },
     {
+      "command": "respond_growth_note",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "assistantBook",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_growth_focus",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "assistantBook",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_growth_settings",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "settings",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
       "command": "save_pauses",
       "events": [
         {

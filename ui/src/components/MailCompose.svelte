@@ -69,6 +69,7 @@
   import type { MenuItem } from '../lib/menu'
   import { declineItems, proposals } from '../lib/proposals.svelte'
   import { app } from '../lib/state.svelte'
+  import { growth } from '../lib/growth.svelte'
   import { toLocalInputValue } from '../lib/format'
   import type {
     AccountView,
@@ -83,6 +84,7 @@
   } from '../lib/types'
   import Avatar from './Avatar.svelte'
   import Icon from './Icon.svelte'
+  import GrowthHint from './GrowthHint.svelte'
   import SendCheckWarning from './SendCheckWarning.svelte'
 
   /** Polish, Shorter, Longer, Friendlier, More formal, Fix -- the Improve
@@ -209,6 +211,14 @@
     focusFields = !showFields
     showFields = !showFields
   }
+
+  // Feedback about whoever this goes to, shown above the editor. Read once;
+  // the store answers from what it holds. It is drawn outside the editor, so
+  // it can never end up in the sent message.
+  $effect(() => {
+    if (growth.supported) void growth.load()
+  })
+  const growthHint = $derived(growth.hintFor([...working.to, ...working.cc].map((a) => a.email)))
 
   /** Everybody this goes to, Bcc included: folded away, nobody should be a
    *  surprise. */
@@ -1763,6 +1773,10 @@
     </p>
   {/if}
 
+  {#if growthHint}
+    <div class="growth-hint"><GrowthHint note={growthHint} /></div>
+  {/if}
+
   <div class="body" class:fill={!quotedHtml}>
     <div class="prose" bind:this={host}></div>
     {#if quotedHtml}
@@ -2268,6 +2282,9 @@
   /* The editor and the folded quote under it. Filling the pane, this is
      what takes the height the fields leave, and what scrolls; under a
      thread, the reading pane around it already scrolls. */
+  .growth-hint {
+    padding: var(--sp-1) 0 var(--sp-2);
+  }
   .body {
     display: flex;
     flex-direction: column;

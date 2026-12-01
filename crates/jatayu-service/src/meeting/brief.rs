@@ -435,7 +435,8 @@ pub(crate) async fn tick_with(svc: &Arc<Service>, vault: &Arc<Vault>, outside: A
         tokio::spawn(async move {
             match make(&svc, &vault, event, outside.as_ref()).await {
                 Ok(made) => {
-                    let raised = made.brief.clone();
+                    let mut raised = made.brief.clone();
+                    raised.for_you = for_you(&svc, &vault, &raised);
                     if svc.meeting_briefs().finish(generation, made, svc.now()) {
                         svc.events().meeting_brief(raised);
                     }
@@ -540,6 +541,11 @@ fn cached_at(svc: &Service, key: &str, start: Timestamp) -> Option<Held> {
 
 /// `held` with its talking points as the tasks stand now, and the same kept.
 fn refreshed(svc: &Service, mut held: Held) -> Held {
+    if let Some(vault) = svc.get() {
+        // Read afresh each time, never kept: a note offered since the brief
+        // was made shows, and one answered since is gone.
+        held.brief.for_you = for_you(svc, &vault, &held.brief);
+    }
     if let Some(vault) = svc.get()
         && let Some(points) = fresh_points(&vault, &held.brief, &held.guests)
         && points != held.brief.talking_points
@@ -548,6 +554,30 @@ fn refreshed(svc: &Service, mut held: Held) -> Held {
         svc.meeting_briefs().set_points(&held.brief.key, held.brief.start, points);
     }
     held
+}
+
+/// The private "For you" line of `brief`: the suggestion of the newest live
+/// feedback note about anybody coming, when feedback is on (the assistant on,
+/// dreaming on, cadence not off). Set where a brief is handed out, never
+/// while it is made, so no model that writes a brief is ever shown it.
+fn for_you(svc: &Service, vault: &Vault, brief: &MeetingBrief) -> Option<String> {
+    let settings = vault.agent_settings().ok()?;
+    if !(settings.enabled
+        && settings.dreaming
+        && settings.growth.cadence != jatayu_core::agent::growth::Cadence::Off)
+    {
+        return None;
+    }
+    let book = vault.assistant_book().ok()?;
+    let today = jatayu_core::agent::proactive::owner_day(svc.now(), &svc.zone());
+    brief
+        .people
+        .iter()
+        .filter_map(|p| p.email.as_deref())
+        .flat_map(|email| book.growth.about_person(email, today))
+        .max_by_key(|n| n.at)
+        .map(|n| n.suggestion.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// `brief`'s talking points brought up to date, or `None` when the tasks
@@ -603,8 +633,9 @@ async fn prepare_event(
 ) -> CommandResult<ForAssistant> {
     let generation = svc.meeting_briefs().generation();
     let made = make(svc, vault, event, outside).await?;
-    let answer =
+    let mut answer =
         ForAssistant { brief: made.brief.clone(), mail_read_for: made.mail_read_for.clone() };
+    answer.brief.for_you = for_you(svc, vault, &answer.brief);
     svc.meeting_briefs().keep(generation, made, svc.now());
     Ok(answer)
 }
@@ -1789,6 +1820,7 @@ mod tests {
             gaps: Vec::new(),
             prepared_at: start,
             tz: String::new(),
+            for_you: None,
         }
     }
 
@@ -1936,6 +1968,61 @@ mod tests {
             svc.meeting_briefs().held_at("event:k:u", start).unwrap().brief.talking_points,
             fresh.talking_points
         );
+    }
+
+    #[test]
+    fn a_note_about_somebody_coming_shows_as_for_you_when_feedback_is_on() {
+        use jatayu_core::agent::growth::{GrowthAbout, GrowthSource, NoteDraft};
+        use jatayu_core::agent::proactive::owner_day;
+        let (svc, vault, _dir) = env();
+        let start = after(svc.now(), 600);
+        let mut brief = bare_brief("event:k:u", start, after(start, HALF_AN_HOUR));
+        brief.people = vec![mb::MeetingBriefPerson {
+            name: "Josh Smith".into(),
+            email: Some("josh@acme.com".into()),
+            contact: None,
+            line: String::new(),
+            response: None,
+        }];
+        let generation = svc.meeting_briefs().begin(&brief.key, start).unwrap();
+        svc.meeting_briefs().finish(generation, made(brief), svc.now());
+        assert_eq!(cached(&svc, "event:k:u").unwrap().for_you, None, "no note yet");
+
+        let mut settings = vault.agent_settings().unwrap();
+        settings.enabled = true;
+        settings.dreaming = true;
+        vault.save_agent_settings(&settings).unwrap();
+        let today = owner_day(svc.now(), &svc.zone());
+        let draft = |email: &str, suggestion: &str| NoteDraft {
+            source: GrowthSource::Meetings,
+            theme: "listening".into(),
+            observation: "You talked most of the time.".into(),
+            suggestion: suggestion.into(),
+            about: Some(GrowthAbout::Person { email: email.into(), name: None }),
+            focus: None,
+            check_days: None,
+        };
+        vault
+            .update_assistant_book(|book| {
+                book.growth.offer(
+                    draft("josh@acme.com", "Ask one more question."),
+                    &settings.growth,
+                    today,
+                    svc.now(),
+                )
+            })
+            .unwrap();
+
+        // A note offered after the brief was made shows on the next read.
+        let brief = cached(&svc, "event:k:u").unwrap();
+        assert_eq!(brief.for_you.as_deref(), Some("Ask one more question."));
+        // But the held copy carries nothing: it is read, never kept.
+        assert_eq!(svc.meeting_briefs().held_at("event:k:u", start).unwrap().brief.for_you, None);
+
+        // Off, it is gone.
+        settings.dreaming = false;
+        vault.save_agent_settings(&settings).unwrap();
+        assert_eq!(cached(&svc, "event:k:u").unwrap().for_you, None);
     }
 
     // ---- a repeating meeting ---------------------------------------------

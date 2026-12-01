@@ -20,6 +20,7 @@ pub mod downloads;
 pub mod files;
 pub mod filing;
 pub mod glance;
+pub mod growth;
 pub mod health;
 pub mod images;
 pub mod insights;
@@ -149,6 +150,7 @@ pub fn catalog() -> &'static [&'static Command] {
             weather::COMMANDS,
             assistant::COMMANDS,
             proactive::COMMANDS,
+            growth::COMMANDS,
             models::COMMANDS,
             setup::COMMANDS,
             chat::COMMANDS,

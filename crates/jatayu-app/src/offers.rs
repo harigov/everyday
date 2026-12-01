@@ -1364,6 +1364,11 @@ fn brief_blocks(brief: &MeetingBrief) -> Vec<crate::panel::Block> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| Block::Text { heading: None, text: s.to_string(), folded: false });
+    // The one thing they are trying that matters with somebody coming: their
+    // own feedback, so it sits right under what the meeting is for, open.
+    let for_you = brief.for_you.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| {
+        Block::Text { heading: Some("For you".into()), text: s.to_string(), folded: false }
+    });
     let to_raise: Vec<Item> = brief
         .talking_points
         .iter()
@@ -1378,6 +1383,7 @@ fn brief_blocks(brief: &MeetingBrief) -> Vec<crate::panel::Block> {
     [
         people,
         summary,
+        for_you,
         list("To raise", to_raise, false),
         list("Worth covering", lines(&brief.open), false),
         list("Agenda", agenda, false),
@@ -3117,6 +3123,7 @@ mod tests {
             gaps: Vec::new(),
             prepared_at: at(NOW),
             tz: String::new(),
+            for_you: None,
         }
     }
 
@@ -3326,6 +3333,26 @@ mod tests {
             b,
             Block::Text { heading: None, text, folded: false } if text == "Settle the Q3 budget."
         )));
+    }
+
+    #[test]
+    fn the_feedback_for_somebody_coming_sits_under_the_summary_open() {
+        let p = payload();
+        let mut brief = brief_for(&p);
+        brief.summary = Some("Settle the budget.".into());
+        brief.for_you = Some("Ask two open questions before you share your view.".into());
+        let card = draw(CardPhase::Join, &p, Some(&brief));
+        let at = |want: &dyn Fn(&Block) -> bool| card.blocks.iter().position(want);
+        let summary = at(&|b| matches!(b, Block::Text { heading: None, .. })).unwrap();
+        let for_you = at(
+            &|b| matches!(b, Block::Text { heading: Some(h), folded: false, .. } if h == "For you"),
+        )
+        .unwrap();
+        assert_eq!(for_you, summary + 1);
+
+        brief.for_you = Some("  ".into());
+        let card = draw(CardPhase::Join, &p, Some(&brief));
+        assert!(!card.blocks.iter().any(|b| matches!(b, Block::Text { heading: Some(_), .. })));
     }
 
     #[test]

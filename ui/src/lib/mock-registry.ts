@@ -20,6 +20,7 @@ import { MOCK_ADMIN_SHELL_COMMANDS, mockAdmin } from './mock-admin'
 import { MOCK_BACKUP_COMMANDS, MOCK_BACKUP_SHELL_COMMANDS, mockBackup } from './mock-backup'
 import { MOCK_ASSISTANT_DAY_COMMANDS, mockAssistantDay } from './mock-assistant-day'
 import { MOCK_CONNECTION_COMMANDS, mockConnections } from './mock-connections'
+import { MOCK_GROWTH_COMMANDS, mockGrowth } from './mock-growth'
 import { MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth } from './mock-health'
 import { MOCK_MONEY_COMMANDS, mockMoney } from './mock-money'
 import { MOCK_SERVER_COMMANDS, MOCK_SERVER_SHELL_COMMANDS, mockServer } from './mock-server'
@@ -59,6 +60,7 @@ export const MOCK_DOMAINS: readonly MockDomain[] = [
   domain(MOCK_BACKUP_COMMANDS, MOCK_BACKUP_SHELL_COMMANDS, mockBackup),
   domain(MOCK_CONNECTION_COMMANDS, NONE, mockConnections),
   domain(MOCK_ASSISTANT_DAY_COMMANDS, NONE, mockAssistantDay),
+  domain(MOCK_GROWTH_COMMANDS, NONE, mockGrowth),
   domain(MOCK_SETUP_COMMANDS, MOCK_SETUP_SHELL_COMMANDS, mockSetup),
   domain(MOCK_MONEY_COMMANDS, NONE, mockMoney),
   domain(MOCK_SCREENTIME_COMMANDS, MOCK_SCREENTIME_SHELL_COMMANDS, mockScreenTime),

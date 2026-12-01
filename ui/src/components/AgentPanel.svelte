@@ -173,7 +173,11 @@
   // Safe sites are left out of the comparison: they save the moment they
   // change (see `sites` below) and the draft's copy is never written back,
   // so trusting a site would otherwise light Save with nothing to save.
-  const comparable = (s: object) => JSON.stringify({ ...$state.snapshot(s), safeSites: null })
+  // Feedback's settings are About you's to change (GrowthSettings, through a
+  // save of their own that a whole save here leaves alone), so they are not
+  // this pane's unsaved edit either.
+  const comparable = (s: object) =>
+    JSON.stringify({ ...$state.snapshot(s), safeSites: null, growth: null })
   const dirty = $derived(
     !!draft && !!agent.settings && comparable(draft) !== comparable(agent.settings),
   )

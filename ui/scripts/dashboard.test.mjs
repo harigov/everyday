@@ -299,10 +299,10 @@ check(
 // not decrypt the other two's threads. The three shelf cards share `going`.
 // Twenty-four since the brief, whose one need is the briefs store's own load;
 // twenty-seven since Money, Health and Screen time each brought one small
-// read of their own; twenty-eight since the assistant's priorities.
+// read of their own; twenty-eight since the assistant's priorities; twenty-nine since feedback.
 ok(
   'the union of every need is bounded',
-  needsOf(WIDGET_TYPES.reduce((list, t) => addWidget(list, t), [])).size <= 28,
+  needsOf(WIDGET_TYPES.reduce((list, t) => addWidget(list, t), [])).size <= 29,
 )
 check(
   'the three shelf cards share one read with "What\'s going on"',
@@ -627,13 +627,14 @@ check('an empty list means nobody has arranged one', parseLayout('[]'), null)
       'playingNow',
       'brief',
       'priorities',
+      'growth',
       'whatsGoingOn',
       'areaBalance',
     ],
   )
   // A page that had already been shown every home card is shown the brief
   // alone, on top -- the one card it has not seen. (The assistant's priorities
-  // card came later still, and counts as seen here.)
+  // and feedback cards came later still, and count as seen here.)
   const homed = [widget('karma'), widget('todayEvents')]
   const seenHome = INTRODUCED.filter((t) => t !== 'brief')
   check(

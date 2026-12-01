@@ -103,6 +103,7 @@
     tidbit: 'var(--app-assistant)',
     occasions: 'var(--app-library)',
     reading: 'var(--app-feed)',
+    growth: 'var(--app-assistant)',
   }
 
   /** The kinds worth a pill: those with a brief, or switched on at some point. */
