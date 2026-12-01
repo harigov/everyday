@@ -739,6 +739,7 @@ async fn execute(
     };
     let pending = service.pending();
     let turn = Turn {
+        caller_withheld: Vec::new(),
         service: service.clone(),
         vault: vault.clone(),
         pending: pending.clone(),

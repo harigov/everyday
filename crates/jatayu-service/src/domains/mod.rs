@@ -64,6 +64,7 @@ pub mod trackers;
 pub mod transcribing;
 pub mod transcripts;
 pub mod transfer;
+pub mod trash;
 pub mod upnext;
 pub mod vault;
 pub mod voice;
@@ -146,6 +147,7 @@ pub fn catalog() -> &'static [&'static Command] {
             images::COMMANDS,
             transcripts::COMMANDS,
             transfer::COMMANDS,
+            trash::COMMANDS,
             web::COMMANDS,
             weather::COMMANDS,
             assistant::COMMANDS,

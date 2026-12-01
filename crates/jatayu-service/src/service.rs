@@ -1654,6 +1654,7 @@ impl Service {
         let (pictures, files) =
             crate::pictures::with_files(&vault, args.attachments, args.files).await?;
         let turned = crate::agent::run_turn_routed(crate::agent::Turn {
+            caller_withheld: Vec::new(),
             service: self.clone(),
             vault,
             pending: self.pending(),

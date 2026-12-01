@@ -342,6 +342,14 @@ pub struct Turn {
     ///
     /// [`Routine::effort`]: jatayu_core::Routine::effort
     pub effort: Option<jatayu_core::llm::ReasoningEffort>,
+    /// Domains the caller that started this turn may not see, beyond what a
+    /// job is always withheld: a client paired with only `agent` asking the
+    /// assistant to read the journal must be told no, as the command table
+    /// would tell it. Empty for the window, a whole copy of the app, and every
+    /// turn the vault starts itself. Set by `Service::send_message` from the
+    /// caller's scopes; read wherever a turn builds its [`ToolContext`] and
+    /// its catalogue.
+    pub caller_withheld: Vec<jatayu_core::agent::tools::Domain>,
 }
 
 /// What a job's own turn needs to know about the job.
@@ -699,6 +707,7 @@ pub async fn run_turn_routed(turn: Turn) -> CommandResult<Turned> {
 
 pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let Turn {
+        caller_withheld: _,
         service,
         vault,
         pending,

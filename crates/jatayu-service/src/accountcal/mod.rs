@@ -76,6 +76,7 @@
 pub mod caldav;
 pub mod google;
 pub mod graph;
+pub(crate) mod restore;
 pub mod tokens;
 
 use std::collections::HashSet;

@@ -191,6 +191,7 @@ pub mod packs;
 mod pool;
 mod profile;
 mod proposals;
+mod trash;
 mod purpose;
 mod record;
 mod routines;

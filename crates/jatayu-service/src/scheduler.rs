@@ -1737,6 +1737,7 @@ async fn resume(
     // happens, including a timeout.
     service.set_running_routine(Some(routine.name.clone()));
     let turn = Turn {
+        caller_withheld: Vec::new(),
         service: service.clone(),
         vault: vault.clone(),
         pending: service.pending(),

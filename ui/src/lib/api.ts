@@ -168,6 +168,7 @@ import type {
   Project,
   ProjectId,
   ProposalId,
+  TrashId,
   ProposalQuery,
   ProposedRecord,
   Reading,
@@ -1704,6 +1705,14 @@ export const api = {
   markProposalsSeen: (ids: ProposalId[] = []) => call('markProposalsSeen', { ids }),
   /** Pending proposals nobody has looked at. Half the number on the app bar. */
   unseenProposals: () => call('unseenProposals', {}),
+  /** Recently deleted, newest first. See `jatayu_core::trash`. */
+  trash: () => call('listTrash', {}),
+  /** Put one entry back, under the id it had. */
+  restoreTrash: (id: TrashId) => call('restoreTrash', { id }),
+  /** Delete one entry for good. */
+  deleteTrash: (id: TrashId) => call('deleteTrash', { id }),
+  /** Delete everything in Recently deleted for good. Returns how many. */
+  emptyTrash: () => call('emptyTrash', {}),
   /** Confirm an inferred memory, or strike it out as rejected. */
   setMemoryOrigin: (id: MemoryId, origin: MemoryOrigin) => call('setMemoryOrigin', { id, origin }),
 

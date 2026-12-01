@@ -945,6 +945,7 @@ impl Look {
         let pending = self.service.pending();
         let channel: Sink = Arc::new(|_event: AgentEvent| {});
         let turn = Turn {
+            caller_withheld: Vec::new(),
             service: self.service.clone(),
             vault: self.vault.clone(),
             pending: pending.clone(),

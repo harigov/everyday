@@ -112,6 +112,13 @@ macro_rules! tool {
             build: $build,
             outward_when: None,
             destructive_when: None,
+            // Set by each tool with struct-update syntax:
+            // `Tool { keeps: Some(Keeps::No), ..tool!(..) }`. Left `None`, a
+            // write or a read fails the catalogue's own tests.
+            keeps: None,
+            hears: None,
+            recoverable: crate::agent::tools::Recoverable::No,
+            draws_from: &[],
         }
     };
 }
@@ -508,6 +515,97 @@ pub enum Sensitivity {
     Secret,
 }
 
+/// Whether what a write saves is read back later as the person's own wishes,
+/// or as the assistant's own standing instructions.
+///
+/// A memory, a skill, a routine, a priority, a goal, a tracker's target, the
+/// profile: each is read into the prompts of turns that come after it, where
+/// it carries the person's authority. So a stranger who can get words into
+/// one has got words into every conversation after it. That is what this
+/// says about a tool, and it is read in two places:
+///
+/// - the chat gate asks the `keep` question before such a write once a
+///   stranger's words are in the turn (`jatayu_service::agent::gate`), with
+///   the whole text that would be saved;
+/// - an MCP client may not make one at all ([`refused_over_mcp`]).
+///
+/// A field on the tool rather than a list beside the catalogue, for the
+/// reason [`Tool::describe`] gives: a tool added next year without it fails
+/// `every_write_says_whether_it_keeps` instead of shipping unasked.
+#[derive(Clone, Copy)]
+pub enum Keeps {
+    /// Saves nothing a later turn reads as instructions or wishes: a task of
+    /// the person's own, a note, an event, a mail draft.
+    No,
+    /// Always does: `remember`, `create_skill`, `set_priority`, `create_goal`.
+    Always,
+    /// Depends on the call: a task handed to the assistant or given a
+    /// reminder steers what it does later; a task of the person's own does
+    /// not.
+    When(fn(&ToolContext<'_>, &Args<'_>) -> bool),
+}
+
+impl std::fmt::Debug for Keeps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Keeps::No => "No",
+            Keeps::Always => "Always",
+            Keeps::When(_) => "When(..)",
+        })
+    }
+}
+
+/// What a read brings into the turn, for the taint that decides how much the
+/// rest of the turn may do unasked.
+///
+/// Required on every read (`every_read_says_what_it_hears`), so that a new
+/// read of mail, of a stranger's story or of what a background model wrote
+/// cannot leave the turn believing it heard only the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hears {
+    /// Only what the person wrote, or the vault's own figures: their notes,
+    /// tasks, a count, a time.
+    Own,
+    /// Words a stranger wrote: a mail, a story, an invitation's description,
+    /// a bank's memo, a transcript of other people. Arms the taint whenever
+    /// it runs.
+    Strangers,
+    /// Words the assistant, a job, a meeting or a background model saved,
+    /// any of which may carry what a stranger said to it. Arms the taint
+    /// when the answer returned something.
+    Saved,
+    /// Records that each say who wrote them -- a note's or an entry's
+    /// recorded origin. Arms the taint when a returned record was not
+    /// written by the person.
+    OriginMarked,
+}
+
+/// Whether what a delete removes goes to Recently deleted, where it can be
+/// put back for the vault's retention period (see [`crate::trash`]).
+///
+/// What a typed request or a plain "yes" in a chat may approve on its own is
+/// exactly this: a delete that can be undone. Anything else always asks.
+#[derive(Clone, Copy)]
+pub enum Recoverable {
+    /// Gone for good, or not a delete at all.
+    No,
+    /// Always goes to Recently deleted.
+    Yes,
+    /// Depends on the call: an event on a calendar of the vault's own, or
+    /// without guests, can be put back; one whose guests are told cannot.
+    When(fn(&ToolContext<'_>, &Args<'_>) -> bool),
+}
+
+impl std::fmt::Debug for Recoverable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Recoverable::No => "No",
+            Recoverable::Yes => "Yes",
+            Recoverable::When(_) => "When(..)",
+        })
+    }
+}
+
 /// One thing the assistant can do.
 #[derive(Clone, Copy)]
 pub struct Tool {
@@ -562,6 +660,22 @@ pub struct Tool {
     /// no undo. [`effect_for`] answers `Destructive` for exactly those calls.
     /// `None` for every tool whose effect is fixed.
     destructive_when: Option<fn(&ToolContext<'_>, &Args<'_>) -> bool>,
+    /// For a write: whether what it saves steers later turns -- see
+    /// [`Keeps`]. `None` on a read; required on every write.
+    keeps: Option<Keeps>,
+    /// For a read: what it brings into the turn -- see [`Hears`]. `None` on
+    /// a write; required on every read.
+    hears: Option<Hears>,
+    /// For a delete: whether it can be undone from Recently deleted -- see
+    /// [`Recoverable`]. [`Recoverable::No`] for everything else.
+    recoverable: Recoverable,
+    /// For a read whose answer may carry records of domains other than its
+    /// own -- a memory written from a mail, a note of feedback about a
+    /// meeting: every domain its answer may draw on, its own included. A
+    /// caller withheld any of them ([`ToolContext::withheld`]) is not offered
+    /// the tool. Empty means its own [`Tool::domain`] only. Required to be
+    /// non-empty on every read in [`Domain::Agent`].
+    draws_from: &'static [Domain],
 }
 
 /// What a tool's builder produced, on its way to becoming a
@@ -1756,6 +1870,82 @@ pub fn effect_for(ctx: &ToolContext<'_>, name: &str, arguments: &Value) -> Optio
     })
 }
 
+/// Whether this call saves words a later turn reads as the person's wishes
+/// or the assistant's instructions -- see [`Keeps`]. `false` for a tool that
+/// is not in the catalogue, and for a read.
+pub fn keeps(ctx: &ToolContext<'_>, name: &str, arguments: &Value) -> bool {
+    let Some(tool) = find(name) else { return false };
+    match tool.keeps {
+        None | Some(Keeps::No) => false,
+        Some(Keeps::Always) => true,
+        Some(Keeps::When(steers)) => steers(ctx, &Args::new(tool.name, arguments)),
+    }
+}
+
+/// Whether every call of this tool keeps, whatever its arguments: what an
+/// MCP client is not even shown.
+pub fn always_keeps(name: &str) -> bool {
+    find(name).is_some_and(|t| matches!(t.keeps, Some(Keeps::Always)))
+}
+
+/// What this read brings into the turn -- see [`Hears`]. `None` for a tool
+/// that is not in the catalogue, and for a write.
+pub fn hears(name: &str) -> Option<Hears> {
+    find(name).and_then(|t| t.hears)
+}
+
+/// Whether what this call deletes goes to Recently deleted -- see
+/// [`Recoverable`]. `false` for a tool that is not in the catalogue.
+pub fn recoverable(ctx: &ToolContext<'_>, name: &str, arguments: &Value) -> bool {
+    let Some(tool) = find(name) else { return false };
+    match tool.recoverable {
+        Recoverable::No => false,
+        Recoverable::Yes => true,
+        Recoverable::When(can) => can(ctx, &Args::new(tool.name, arguments)),
+    }
+}
+
+/// Every domain this tool's answer may carry -- see [`Tool::draws_from`].
+/// Its own domain alone when it declares none.
+pub fn draws_from(tool: &Tool) -> &'static [Domain] {
+    if tool.draws_from.is_empty() {
+        std::slice::from_ref(match tool.domain {
+            Domain::Journals => &Domain::Journals,
+            Domain::Notes => &Domain::Notes,
+            Domain::Tasks => &Domain::Tasks,
+            Domain::Calendars => &Domain::Calendars,
+            Domain::Library => &Domain::Library,
+            Domain::Trackers => &Domain::Trackers,
+            Domain::Purpose => &Domain::Purpose,
+            Domain::Routines => &Domain::Routines,
+            Domain::Jobs => &Domain::Jobs,
+            Domain::Agent => &Domain::Agent,
+            Domain::Mail => &Domain::Mail,
+            Domain::Meetings => &Domain::Meetings,
+            Domain::News => &Domain::News,
+            Domain::Money => &Domain::Money,
+            Domain::ScreenTime => &Domain::ScreenTime,
+            Domain::Files => &Domain::Files,
+            Domain::Health => &Domain::Health,
+        })
+    } else {
+        tool.draws_from
+    }
+}
+
+/// Whether a caller withheld `withheld` may be offered `tool` at all: none of
+/// the domains its answer draws on is withheld. See [`Tool::draws_from`].
+pub fn offered_despite(tool: &Tool, withheld: &[Domain]) -> bool {
+    !draws_from(tool).iter().any(|d| withheld.contains(d))
+}
+
+/// Whether an MCP client is refused this call: one of [`NOT_OVER_MCP`], or a
+/// call that [keeps](Keeps) -- words read into the assistant's later turns
+/// as the person's own, which an outside model must not be able to write.
+pub fn refused_over_mcp(ctx: &ToolContext<'_>, name: &str, arguments: &Value) -> bool {
+    is_not_over_mcp(name) || keeps(ctx, name, arguments)
+}
+
 /// Whether any string anywhere in `value` holds a [hidden](crate::hidden)
 /// character.
 fn value_has_hidden(value: &Value) -> bool {
@@ -1814,7 +2004,8 @@ pub fn dispatch(ctx: &ToolContext<'_>, name: &str, arguments: &Value) -> Result<
     // server leaves these out of its list and refuses them by name, and this
     // is what stops one reached through any other door -- `run_tool` with
     // the claim of an MCP connection -- from running.
-    if matches!(ctx.caller, Some(Caller::Mcp { .. })) && is_not_over_mcp(tool.name) {
+    if matches!(ctx.caller, Some(Caller::Mcp { .. })) && refused_over_mcp(ctx, tool.name, arguments)
+    {
         return Err(Error::Invalid(not_over_mcp_message(tool.name)));
     }
     if tool.effect.is_write() && !ctx.vault.is_writable() {
@@ -2178,6 +2369,94 @@ mod tests {
                 assert!(
                     is_not_over_mcp(tool.name),
                     "{} writes the assistant's own work or memory and an MCP client could run it",
+                    tool.name
+                );
+            }
+        }
+    }
+
+    /// Every write has said whether what it saves steers later turns, and no
+    /// read pretends to. A tool added without the answer fails here rather
+    /// than shipping past the chat gate's `keep` question and MCP's refusal.
+    #[test]
+    fn every_write_says_whether_it_keeps() {
+        let unanswered: Vec<&str> = catalog()
+            .iter()
+            .filter(|t| (t.effect != Effect::Read) != t.keeps.is_some())
+            .map(|t| t.name)
+            .collect();
+        assert!(
+            unanswered.is_empty(),
+            "a write must set `keeps` and a read must not: {unanswered:?}"
+        );
+    }
+
+    /// Every read has said what it brings into the turn, and no write
+    /// pretends to. A read of a stranger's words added without it would
+    /// leave the turn believing it heard only the person.
+    #[test]
+    fn every_read_says_what_it_hears() {
+        let unanswered: Vec<&str> = catalog()
+            .iter()
+            .filter(|t| (t.effect == Effect::Read) != t.hears.is_some())
+            .map(|t| t.name)
+            .collect();
+        assert!(
+            unanswered.is_empty(),
+            "a read must set `hears` and a write must not: {unanswered:?}"
+        );
+    }
+
+    /// Only a delete can be undone from Recently deleted.
+    #[test]
+    fn only_a_delete_is_recoverable() {
+        for tool in catalog() {
+            if !matches!(tool.recoverable, Recoverable::No) {
+                assert_eq!(
+                    tool.effect,
+                    Effect::Destructive,
+                    "{} says it is recoverable and does not delete",
+                    tool.name
+                );
+            }
+        }
+    }
+
+    /// The assistant's own reads -- memories, feedback, what it reached out
+    /// about -- are written from every other domain, so each says which ones
+    /// its answer may carry, and a caller withheld one is not offered it.
+    #[test]
+    fn every_read_of_the_assistants_own_says_what_it_draws_from() {
+        let silent: Vec<&str> = catalog()
+            .iter()
+            .filter(|t| t.domain == Domain::Agent && t.effect == Effect::Read)
+            .filter(|t| t.draws_from.is_empty())
+            .map(|t| t.name)
+            .collect();
+        assert!(silent.is_empty(), "say what these draw from: {silent:?}");
+    }
+
+    /// What always keeps is refused to an MCP client, whatever its scopes.
+    #[test]
+    fn what_always_keeps_is_kept_from_mcp() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = crate::vault::Vault::create(
+            dir.path(),
+            crate::vault::VaultConfig {
+                name: "Test".into(),
+                backend: "memory".into(),
+                password: None,
+                ..Default::default()
+            },
+            crate::testing::registry(),
+        )
+        .unwrap();
+        let ctx = ToolContext::new(&vault, Date::constant(2026, 9, 16), "UTC");
+        for tool in catalog() {
+            if matches!(tool.keeps, Some(Keeps::Always)) {
+                assert!(
+                    refused_over_mcp(&ctx, tool.name, &serde_json::json!({})),
+                    "{} keeps, and an MCP client could call it",
                     tool.name
                 );
             }

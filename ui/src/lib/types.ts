@@ -30,6 +30,7 @@ export type RoutineRunId = string
 export type JobId = string
 export type WritingId = string
 export type ProposalId = string
+export type TrashId = string
 export type BlobId = string
 export type ProjectId = string
 export type TaskId = string
@@ -9317,4 +9318,54 @@ export interface FoundServer {
   fingerprint: string
   multiUser: boolean
   locked: boolean
+}
+
+// ---- Recently deleted (`jatayu_core::trash`) --------------------------------
+
+/** What kind of thing an entry in Recently deleted holds. */
+export type TrashKind =
+  | 'note'
+  | 'template'
+  | 'writingAssist'
+  | 'entry'
+  | 'journal'
+  | 'project'
+  | 'task'
+  | 'block'
+  | 'goal'
+  | 'area'
+  | 'tracker'
+  | 'reading'
+  | 'memory'
+  | 'skill'
+  | 'routine'
+  | 'conversation'
+  | 'shelf'
+  | 'item'
+  | 'log'
+  | 'album'
+  | 'medication'
+  | 'dose'
+  | 'allergy'
+  | 'condition'
+  | 'lab'
+  | 'meal'
+  | 'food'
+  | 'workout'
+  | 'moneyCategory'
+  | 'moneyRule'
+  | 'event'
+
+/** One thing in Recently deleted, as the list shows it. */
+export interface TrashSummary {
+  id: TrashId
+  kind: TrashKind
+  /** The id the record had, and will have again once put back. */
+  recordId: string
+  title: string
+  /** What else went with it: "with 5 tasks". */
+  detail?: string
+  deletedAt: string
+  /** When it will be deleted for good. Absent when nothing is ever purged. */
+  purgeAt?: string
 }

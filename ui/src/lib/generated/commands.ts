@@ -378,6 +378,8 @@ import type {
   TrackerId,
   TrackerKind,
   Transcript,
+  TrashId,
+  TrashSummary,
   TraySummary,
   Txn,
   TxnId,
@@ -611,6 +613,7 @@ export interface Commands {
   deleteThreadDraft: { args: { draft?: DraftId; copies: MailMessageId[] }; result: void }
   deleteTracker: { args: { id: TrackerId }; result: number }
   deleteTransactions: { args: { ids: TxnId[] }; result: void }
+  deleteTrash: { args: { id: TrashId }; result: void }
   deleteVoiceModel: { args: { id: string }; result: void }
   deleteVoiceprint: { args: { id: VoiceprintId }; result: void }
   deleteWorkout: { args: { id: WorkoutId }; result: void }
@@ -647,6 +650,7 @@ export interface Commands {
   editThreadDraft: { args: { copies: MailMessageId[] }; result: Draft }
   emptyFilesTrash: { args: Record<string, never>; result: number }
   emptyMailbox: { args: { mailbox: MailboxId }; result: number }
+  emptyTrash: { args: Record<string, never>; result: number }
   endExport: { args: { handle: string }; result: void }
   endImport: { args: { handle: string }; result: void }
   enrolVoice: { args: { pcm: string }; result: VoiceprintInfo }
@@ -847,6 +851,7 @@ export interface Commands {
   listTools: { args: Record<string, never>; result: ToolInfo[] }
   listTrackers: { args: Record<string, never>; result: Tracker[] }
   listTransactions: { args: { query: TxnQuery }; result: TxnPage }
+  listTrash: { args: Record<string, never>; result: TrashSummary[] }
   listVoiceprints: { args: Record<string, never>; result: VoiceprintInfo[] }
   listWorkouts: { args: { from: string; to: string }; result: Workout[] }
   listWritingAssists: { args: { query?: WritingQuery }; result: WritingAssist[] }
@@ -1055,6 +1060,7 @@ export interface Commands {
   restoreDraft: { args: { id: DraftId }; result: void }
   restoreFileFromBackup: { args: { id: string }; result: FileEntry }
   restoreFiles: { args: { ids: string[] }; result: FileEntry[] }
+  restoreTrash: { args: { id: TrashId }; result: TrashSummary }
   retryRecording: { args: { id: RecordingId }; result: Recording }
   revokeRemoteImageAllowance: {
     args: { sender?: string | null; domain?: string | null }
@@ -1466,6 +1472,7 @@ export const COMMAND_NAMES = {
   deleteThreadDraft: 'delete_thread_draft',
   deleteTracker: 'delete_tracker',
   deleteTransactions: 'delete_transactions',
+  deleteTrash: 'delete_trash',
   deleteVoiceModel: 'delete_voice_model',
   deleteVoiceprint: 'delete_voiceprint',
   deleteWorkout: 'delete_workout',
@@ -1489,6 +1496,7 @@ export const COMMAND_NAMES = {
   editThreadDraft: 'edit_thread_draft',
   emptyFilesTrash: 'empty_files_trash',
   emptyMailbox: 'empty_mailbox',
+  emptyTrash: 'empty_trash',
   endExport: 'end_export',
   endImport: 'end_import',
   enrolVoice: 'enrol_voice',
@@ -1624,6 +1632,7 @@ export const COMMAND_NAMES = {
   listTools: 'list_tools',
   listTrackers: 'list_trackers',
   listTransactions: 'list_transactions',
+  listTrash: 'list_trash',
   listVoiceprints: 'list_voiceprints',
   listWorkouts: 'list_workouts',
   listWritingAssists: 'list_writing_assists',
@@ -1755,6 +1764,7 @@ export const COMMAND_NAMES = {
   restoreDraft: 'restore_draft',
   restoreFileFromBackup: 'restore_file_from_backup',
   restoreFiles: 'restore_files',
+  restoreTrash: 'restore_trash',
   retryRecording: 'retry_recording',
   revokeRemoteImageAllowance: 'revoke_remote_image_allowance',
   rewriteMeetingNote: 'rewrite_meeting_note',
@@ -2096,6 +2106,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_thread_draft',
   'delete_tracker',
   'delete_transactions',
+  'delete_trash',
   'delete_voice_model',
   'delete_voiceprint',
   'delete_workout',
@@ -2119,6 +2130,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'edit_thread_draft',
   'empty_files_trash',
   'empty_mailbox',
+  'empty_trash',
   'end_export',
   'end_import',
   'enrol_voice',
@@ -2254,6 +2266,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_tools',
   'list_trackers',
   'list_transactions',
+  'list_trash',
   'list_voiceprints',
   'list_workouts',
   'list_writing_assists',
@@ -2385,6 +2398,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'restore_draft',
   'restore_file_from_backup',
   'restore_files',
+  'restore_trash',
   'retry_recording',
   'revoke_remote_image_allowance',
   'rewrite_meeting_note',
@@ -2697,6 +2711,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_thread_draft',
   'delete_tracker',
   'delete_transactions',
+  'delete_trash',
   'delete_voice_model',
   'delete_voiceprint',
   'delete_workout',
@@ -2713,6 +2728,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'edit_thread_draft',
   'empty_files_trash',
   'empty_mailbox',
+  'empty_trash',
   'enrol_voice',
   'extract_health_document',
   'fetch_attachment',
@@ -2778,6 +2794,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'restore_draft',
   'restore_file_from_backup',
   'restore_files',
+  'restore_trash',
   'retry_recording',
   'revoke_remote_image_allowance',
   'rewrite_selection',
@@ -3022,6 +3039,7 @@ export const CHANGE_KINDS = {
   delete_thread_draft: 'draft',
   delete_tracker: 'tracker',
   delete_transactions: 'txn',
+  delete_trash: 'trash',
   delete_voice_model: 'settings',
   delete_voiceprint: 'voiceprint',
   delete_workout: 'workout',
@@ -3036,6 +3054,7 @@ export const CHANGE_KINDS = {
   edit_thread_draft: 'draft',
   empty_files_trash: 'file',
   empty_mailbox: 'thread',
+  empty_trash: 'trash',
   enrol_voice: 'voiceprint',
   extract_health_document: 'healthDocument',
   fetch_full_article: 'story',
@@ -3089,6 +3108,7 @@ export const CHANGE_KINDS = {
   restore_draft: 'draft',
   restore_file_from_backup: 'file',
   restore_files: 'file',
+  restore_trash: 'trash',
   retry_recording: 'recording',
   revoke_remote_image_allowance: 'settings',
   run_keep_in_touch: 'log',
