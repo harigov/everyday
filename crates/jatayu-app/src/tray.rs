@@ -50,6 +50,11 @@ const TRAY_ID: &str = "jatayu";
 /// Chosen by the shell, not the interface -- see [`Tray::set_recording`].
 pub const STOP_RECORDING_ID: &str = "jatayu:stop-recording";
 
+/// "Start a new note", beside "Stop recording": the recording is kept and
+/// another begun at once, for the next meeting -- see
+/// `offers::new_note`. Chosen by the shell for the same reason.
+const NEW_NOTE_ID: &str = "jatayu:new-note";
+
 /// The two ways to start taking notes from the tray, chosen by the shell for
 /// the same reason `STOP_RECORDING_ID` is: there is no quick action behind
 /// either. "Take notes for ..." answers the oldest pending offer (see
@@ -328,6 +333,13 @@ impl Tray {
             ),
             None => None,
         };
+        let new_note = match &recording {
+            Some(_) => Some(
+                MenuItem::with_id(app, NEW_NOTE_ID, "Start a new note", true, NO_ACCEL)
+                    .map_err(menu_error)?,
+            ),
+            None => None,
+        };
         // Something to start, when nothing is running. An offer to take
         // notes of a particular meeting goes first, above everything, because
         // it is the one item that is time-sensitive; "Take notes now" is
@@ -416,6 +428,9 @@ impl Tray {
         let quick_start = all.len();
         all.extend(quick.iter().map(Box::as_ref));
         if let Some(item) = &stop_recording {
+            all.push(item);
+        }
+        if let Some(item) = &new_note {
             all.push(item);
         }
         if let Some(item) = &take_now {
@@ -680,6 +695,14 @@ pub fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     match id {
         SHOW_ID => raise_window(app),
         STOP_RECORDING_ID => crate::meeting::stop_from_tray(app.clone()),
+        NEW_NOTE_ID => {
+            if let Some(from) = crate::offers::running_recording(app) {
+                let app = app.clone();
+                tauri::async_runtime::spawn(
+                    async move { crate::offers::new_note(&app, from).await },
+                );
+            }
+        }
         TAKE_OFFER_ID => crate::offers::take_oldest(app),
         TAKE_NOTES_ID => crate::offers::take_now(app),
         OPEN_MEETING_ID => {

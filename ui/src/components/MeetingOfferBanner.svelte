@@ -139,7 +139,10 @@
       {#if counting != null}
         <strong>Recording starts in {counting}s</strong>
       {:else if headline}
-        <strong>{offer.autoRecord ? headline : `Take notes for ${headline}?`}</strong>
+        <!-- An offer to carry an earlier note on says so in its own title. -->
+        <strong
+          >{offer.autoRecord || offer.continues ? headline : `Take notes for ${headline}?`}</strong
+        >
       {:else}
         <strong>{offer.autoRecord ? 'Start recording?' : 'Taking a call? Take notes'}</strong>
       {/if}
@@ -154,6 +157,13 @@
         <button class="btn" disabled={meetings.starting} onclick={() => void answer('notNow')}>
           Cancel
         </button>
+        {#if offer.continues}
+          <!-- Carrying an earlier note on, or a new one: the call that looked
+               like a rejoin may be the next meeting. -->
+          <button class="btn" disabled={meetings.starting} onclick={() => void answer('fresh')}>
+            New note
+          </button>
+        {/if}
         <button
           class="btn btn-primary"
           disabled={meetings.starting}
@@ -179,6 +189,17 @@
             onclick={() => void answer('join')}
           >
             {offer.joinUrl ? 'Join and start recording' : 'Start recording'}
+          </button>
+        {:else if offer.continues}
+          <button class="btn" disabled={meetings.starting} onclick={() => void answer('fresh')}>
+            New note
+          </button>
+          <button
+            class="btn btn-primary"
+            disabled={meetings.starting}
+            onclick={() => void answer('take')}
+          >
+            {meetings.starting ? 'Starting…' : 'Continue notes'}
           </button>
         {:else if offer.joinUrl}
           <button class="btn" disabled={meetings.starting} onclick={() => void answer('take')}>

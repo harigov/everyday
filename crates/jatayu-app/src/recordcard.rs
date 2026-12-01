@@ -20,6 +20,18 @@
 //! answers that follow are what make it taller. Its close button puts the
 //! card away and leaves the recording running; the tray still stops it.
 //!
+//! # Another meeting, and a stop by mistake
+//!
+//! The shell guesses which meeting a call is, and guesses wrong when
+//! somebody leaves one meeting early and joins the next: the call looks like
+//! a rejoin, and is carried on into the first meeting's note. So the card
+//! says when it carries on an earlier note, with "Separate note", which makes
+//! the recording a note of its own while it goes on
+//! (`offers::separate`); and any other recording has "New note", which
+//! stops it and begins another at once (`offers::new_note`). A recording
+//! stopped by hand leaves a card behind for two minutes, "Notes stopped",
+//! whose Resume carries the same note on.
+//!
 //! # Where things are kept
 //!
 //! Notes are the service's (`add_recording_note`, kept on the recording and
@@ -49,8 +61,11 @@ use jatayu_service::Ctx;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
+use crate::meeting::Carry;
+use crate::offers::StopCause;
 use crate::panel::{
-    Action, Block, Input, InputMode, Item, Kind, Mode, Owner, Panel, Section, Speaker, Tone, Turn,
+    Action, Block, Expiry, Input, InputMode, Item, Kind, Mode, Owner, Panel, Section, Speaker,
+    Tone, Turn,
 };
 use crate::state::AppState;
 
@@ -68,6 +83,24 @@ fn card_id(id: RecordingId) -> String {
 fn recording_of(card: &str) -> Option<RecordingId> {
     card.strip_prefix("recording:")?.parse().ok()
 }
+
+/// The id of the card left behind when recording `id` was stopped by hand.
+fn stopped_id(id: RecordingId) -> String {
+    format!("stopped:{id}")
+}
+
+/// The recording a stopped card's id names.
+fn stopped_of(card: &str) -> Option<RecordingId> {
+    card.strip_prefix("stopped:")?.parse().ok()
+}
+
+/// How long the card a stop by hand leaves behind stays up, for Resume. The
+/// service carries a note on for twice [`jatayu_core::meeting::REJOIN_WINDOW_MS`];
+/// this is the moment a mistaken press is noticed in.
+const RESUME_MS: u64 = 120_000;
+
+/// What the hub tells this module when a stopped card's time is up.
+const EXPIRE: &str = "expire";
 
 /// What the card is drawn from: the recording, and what the person did on the
 /// card. Nothing here that the card does not show.
@@ -89,6 +122,12 @@ pub(crate) struct Live {
     /// The person closed the card: it stays down until this recording ends,
     /// though the recording goes on and what the card holds is still kept.
     hidden: bool,
+    /// It carries on an earlier recording's note: a rejoin, or a resume.
+    continues: bool,
+    /// What went wrong with "Separate note", said on the card.
+    trouble: Option<String>,
+    /// "Separate note" was pressed and the service has not answered.
+    separating: bool,
     /// Numbers the notes and questions sent, so an answer finds its own.
     next: u64,
 }
@@ -121,6 +160,9 @@ impl Live {
             error: None,
             stopping: false,
             hidden: false,
+            continues: false,
+            trouble: None,
+            separating: false,
             next: 0,
         }
     }
@@ -223,7 +265,10 @@ pub(crate) fn card(live: &Live) -> Panel {
     );
     panel.tone = Tone::Listening;
     panel.meter = true;
-    panel.busy = live.stopping;
+    panel.busy = live.stopping || live.separating;
+    panel.body = live.trouble.clone().or_else(|| {
+        live.continues.then(|| "Added to the notes taken earlier in this meeting".to_string())
+    });
     if live.mic_only {
         panel.blocks.push(Block::Activity {
             mode: Mode::Recording,
@@ -289,7 +334,56 @@ pub(crate) fn card(live: &Live) -> Panel {
         busy: live.asking(),
         error: live.error.clone(),
     }));
-    panel.actions.push(Action::new("stop", "Stop and write notes").primary().icon("stop"));
+    panel.actions.push(Action::new("stop", "Stop").primary().icon("stop"));
+    // Not while it is being stopped -- the stop answers for both -- nor while
+    // it is being kept apart, which is pressed once.
+    if !live.stopping && !live.separating {
+        panel.actions.push(if live.continues {
+            Action::new("separate", "Separate note")
+        } else {
+            Action::new("renew", "New note")
+        });
+    }
+    panel
+}
+
+/// A recording stopped by hand, offered back for a while ([`RESUME_MS`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Stopped {
+    recording_id: RecordingId,
+    title: String,
+    /// Resume was pressed and the recording is being begun again.
+    resuming: bool,
+    /// Why the last Resume did not work.
+    trouble: Option<String>,
+}
+
+/// The card a stop by hand leaves behind: whose notes, that they are being
+/// written, and Resume, which carries the same note on.
+pub(crate) fn stopped_card(stopped: &Stopped) -> Panel {
+    let mut panel = Panel::new(
+        stopped_id(stopped.recording_id),
+        Owner::Recording,
+        Kind::Meeting,
+        "Notes stopped",
+        stopped.title.clone(),
+    );
+    panel.body = Some(
+        stopped
+            .trouble
+            .clone()
+            .unwrap_or_else(|| "Stopped by mistake? Resume carries on the same note.".to_string()),
+    );
+    panel.busy = stopped.resuming;
+    if !stopped.resuming {
+        panel.actions = vec![Action::new("resume", "Resume").primary().icon("mic")];
+        panel.expires = Some(Expiry {
+            after_ms: RESUME_MS,
+            action: EXPIRE.into(),
+            remaining_ms: 0,
+            held: false,
+        });
+    }
     panel
 }
 
@@ -301,9 +395,15 @@ pub(crate) fn card(live: &Live) -> Panel {
 struct Book {
     live: Option<Live>,
     ended: Option<RecordingId>,
+    /// A recording stopped by hand, and its title, until its capture has
+    /// finished and it can be resumed ([`on_finished`]).
+    resumable: Option<(RecordingId, String)>,
+    /// The card a stop by hand left behind, while it is up.
+    stopped: Option<Stopped>,
 }
 
-static BOOK: Mutex<Book> = Mutex::new(Book { live: None, ended: None });
+static BOOK: Mutex<Book> =
+    Mutex::new(Book { live: None, ended: None, resumable: None, stopped: None });
 
 fn book() -> MutexGuard<'static, Book> {
     BOOK.lock().unwrap_or_else(|e| e.into_inner())
@@ -328,6 +428,13 @@ fn draw(app: &AppHandle, live: &Live) {
     }
 }
 
+/// Take the stopped card down, if one is up.
+fn take_stopped_down(app: &AppHandle, book: &mut Book) {
+    if let Some(stopped) = book.stopped.take() {
+        crate::panel::dismiss(app, &stopped_id(stopped.recording_id));
+    }
+}
+
 /// Take the card down, if it is up, remembering which recording it was.
 fn take_down(app: &AppHandle, book: &mut Book) {
     if let Some(live) = book.live.take() {
@@ -342,6 +449,10 @@ pub fn on_started(app: &AppHandle, recording: &Recording) {
         return;
     }
     let mut book = book();
+    // A recording is under way again: what was stopped is not to be resumed
+    // into the middle of it.
+    take_stopped_down(app, &mut book);
+    book.resumable = None;
     // Its capture has ended already -- the microphone would not open -- in
     // the moment between the start and this: there is nothing to show.
     if book.ended == Some(recording.id) {
@@ -355,10 +466,13 @@ pub fn on_started(app: &AppHandle, recording: &Recording) {
         if let Some(live) = book.live.as_mut() {
             live.title = recording.title.clone();
             live.started_ms = started_ms;
+            live.continues = recording.continues.is_some();
         }
     } else {
         take_down(app, &mut book);
-        book.live = Some(Live::new(recording.id, recording.title.clone(), started_ms));
+        let mut live = Live::new(recording.id, recording.title.clone(), started_ms);
+        live.continues = recording.continues.is_some();
+        book.live = Some(live);
     }
     if let Some(live) = &book.live {
         draw(app, live);
@@ -406,9 +520,61 @@ pub fn on_status(app: &AppHandle, status: &crate::capture::CaptureStatus) {
     crate::panel::level(app, &card_id(id), status.mic_level);
 }
 
-/// The recording stopped, kept or thrown away (`meeting::stop`).
-pub fn on_stopped(app: &AppHandle) {
-    take_down(app, &mut book());
+/// The recording stopped (`meeting::stop`): `cause` is why, or `None` when it
+/// was thrown away. One stopped by hand leaves a card behind to resume it
+/// from ([`stopped_card`]), once its capture has finished ([`on_finished`]):
+/// a press on Stop in the middle of a meeting is a press that can be a
+/// mistake.
+pub fn on_stopped(app: &AppHandle, cause: Option<StopCause>) {
+    let mut book = book();
+    let was = book.live.as_ref().map(|l| (l.recording_id, l.title.clone()));
+    take_down(app, &mut book);
+    take_stopped_down(app, &mut book);
+    book.resumable = was.filter(|_| cause == Some(StopCause::Manual));
+}
+
+/// The capture of recording `id`, stopped, has finished: a stop by hand now
+/// leaves its card behind, to resume from.
+pub async fn on_finished(app: &AppHandle, id: RecordingId) {
+    let Some((_, title)) = book().resumable.take_if(|(r, _)| *r == id) else {
+        return;
+    };
+    offer_resume(app, id, title).await;
+}
+
+/// Put up the card to resume recording `id` from, called `title`, if the
+/// service has it as finished -- which carrying it on needs, or the recording
+/// begun to resume it would quietly be a note of its own -- and nothing else
+/// is being recorded: after a stop by hand, and when a new note could not
+/// begin after the one before it was stopped.
+pub async fn offer_resume(app: &AppHandle, id: RecordingId, title: String) {
+    if !crate::panel::settings::get().recording_card || !resumable(app, id).await {
+        return;
+    }
+    let mut book = book();
+    // Something else is being recorded already: nothing to resume into.
+    if book.live.is_some() || crate::meeting::state_already_recording(app) {
+        return;
+    }
+    take_stopped_down(app, &mut book);
+    let stopped = Stopped { recording_id: id, title, resuming: false, trouble: None };
+    crate::panel::show(app, stopped_card(&stopped));
+    book.stopped = Some(stopped);
+}
+
+/// Whether the service has recording `id` as no longer being made, with the
+/// time it ended: what it needs to carry it on.
+async fn resumable(app: &AppHandle, id: RecordingId) -> bool {
+    let session = app.state::<AppState>().session().as_session();
+    match session.call(as_panel(), "get_recording", json!({ "id": id })).await {
+        Ok(value) => serde_json::from_value::<Recording>(value).is_ok_and(|r| {
+            !matches!(r.stage, jatayu_core::meeting::Stage::Recording) && r.ended_at.is_some()
+        }),
+        Err(e) => {
+            tracing::debug!(error = %e, "a stopped recording could not be read to offer it back");
+            false
+        }
+    }
 }
 
 /// The capture thread for recording `id` ended, however it ended: its card
@@ -427,6 +593,9 @@ pub fn on_ended(app: &AppHandle, id: RecordingId) {
 /// [`Live::forget`].
 pub fn on_locked(app: &AppHandle) {
     let mut book = book();
+    // Its title is the meeting's.
+    take_stopped_down(app, &mut book);
+    book.resumable = None;
     if let Some(live) = book.live.as_mut() {
         live.forget();
         draw(app, live);
@@ -439,6 +608,10 @@ pub fn on_locked(app: &AppHandle) {
 /// typed, `stop`, or the card closed ([`crate::panel::DISMISS`]), which puts
 /// it away and leaves the recording running.
 pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<String>) {
+    if let Some(recording) = stopped_of(id) {
+        on_stopped_action(app, recording, action);
+        return;
+    }
     let Some(recording) = recording_of(id) else {
         tracing::debug!(id, "a press on a recording card with no recording in its id");
         return;
@@ -468,8 +641,106 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
             });
         }
         crate::panel::DISMISS => hide(app, recording),
+        "renew" => {
+            edit(app, recording, |live| live.stopping = true);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::offers::new_note(&app, recording).await;
+                after_stop(&app, recording);
+            });
+        }
+        "separate" => separate(app, recording),
         _ => tracing::debug!(id, action, "a press on a recording card that means nothing"),
     }
+}
+
+/// "Separate note": the recording stops carrying on the earlier note, and its
+/// card says so -- its own title, and no "added to the notes" any more.
+fn separate(app: &AppHandle, recording: RecordingId) {
+    let go = edit(app, recording, |live| {
+        if live.separating || !live.continues {
+            return false;
+        }
+        live.separating = true;
+        live.trouble = None;
+        true
+    });
+    if go != Some(true) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match crate::offers::separate(&app, recording).await {
+            Ok(separated) => {
+                edit(&app, recording, |live| {
+                    live.title = separated.title.clone();
+                    live.continues = false;
+                    live.separating = false;
+                    live.trouble = None;
+                });
+            }
+            Err(e) => {
+                edit(&app, recording, |live| {
+                    live.separating = false;
+                    live.trouble = Some(sentence(&e.message));
+                });
+            }
+        }
+    });
+}
+
+/// A press on the card a stop by hand left behind: Resume, or the card going.
+fn on_stopped_action(app: &AppHandle, recording: RecordingId, action: &str) {
+    match action {
+        "resume" => resume(app, recording),
+        EXPIRE | crate::panel::DISMISS => {
+            let mut book = book();
+            if book.stopped.as_ref().is_some_and(|s| s.recording_id == recording) {
+                take_stopped_down(app, &mut book);
+            } else {
+                crate::panel::dismiss(app, &stopped_id(recording));
+            }
+        }
+        _ => tracing::debug!(action, "a press on a stopped recording's card that means nothing"),
+    }
+}
+
+/// Begin recording again, carrying on the note of `recording`, stopped by
+/// hand. Its card goes once the recording is up (`on_started`); one that
+/// cannot begin says why, and can be pressed again.
+fn resume(app: &AppHandle, recording: RecordingId) {
+    {
+        let mut book = book();
+        let Some(stopped) =
+            book.stopped.as_mut().filter(|s| s.recording_id == recording && !s.resuming)
+        else {
+            return;
+        };
+        stopped.resuming = true;
+        stopped.trouble = None;
+        crate::panel::show(app, stopped_card(stopped));
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let began = crate::meeting::begin(
+            app.clone(),
+            Ctx::local(),
+            None,
+            None,
+            None,
+            false,
+            Carry::On(recording),
+        )
+        .await;
+        if let Err(e) = began {
+            let mut book = book();
+            if let Some(stopped) = book.stopped.as_mut().filter(|s| s.recording_id == recording) {
+                stopped.resuming = false;
+                stopped.trouble = Some(sentence(&e.message));
+                crate::panel::show(&app, stopped_card(stopped));
+            }
+        }
+    });
 }
 
 /// What the capture slot holds, as far as the card for one recording goes.
@@ -670,9 +941,61 @@ mod tests {
         assert!(!boxed.multiline && !boxed.busy && boxed.error.is_none());
         assert!(boxed.tucked, "kept out of the way until Note or Ask is pressed");
         let stop = &panel.actions[0];
-        assert_eq!((stop.id.as_str(), stop.label.as_str()), ("stop", "Stop and write notes"));
+        assert_eq!((stop.id.as_str(), stop.label.as_str()), ("stop", "Stop"));
         assert!(stop.primary);
         assert_eq!(stop.icon.as_deref(), Some("stop"));
+        let renew = &panel.actions[1];
+        assert_eq!((renew.id.as_str(), renew.label.as_str()), ("renew", "New note"));
+        assert!(!renew.primary && panel.body.is_none());
+    }
+
+    #[test]
+    fn a_recording_that_carries_on_an_earlier_note_says_so_and_can_be_kept_apart() {
+        let mut live = live();
+        live.continues = true;
+        let panel = card(&live);
+        assert_eq!(panel.body.as_deref(), Some("Added to the notes taken earlier in this meeting"));
+        let ids: Vec<&str> = panel.actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["stop", "separate"]);
+        // What went wrong keeping it apart is said in its place.
+        live.trouble = Some("The recording has stopped.".into());
+        assert_eq!(card(&live).body.as_deref(), Some("The recording has stopped."));
+        // While it stops, Stop alone: it answers for both.
+        live.stopping = true;
+        let ids: Vec<String> = card(&live).actions.iter().map(|a| a.id.clone()).collect();
+        assert_eq!(ids, ["stop"]);
+    }
+
+    #[test]
+    fn a_stop_by_hand_leaves_a_card_to_resume_from_for_a_while() {
+        let id = RecordingId::new();
+        let mut stopped = Stopped {
+            recording_id: id,
+            title: "Design sync".into(),
+            resuming: false,
+            trouble: None,
+        };
+        let panel = stopped_card(&stopped);
+        assert_eq!(panel.id, format!("stopped:{id}"));
+        assert_eq!(stopped_of(&panel.id), Some(id));
+        assert_eq!(recording_of(&panel.id), None, "not the live card's id");
+        assert_eq!((panel.kicker.as_str(), panel.title.as_str()), ("Notes stopped", "Design sync"));
+        assert_eq!(panel.actions[0].id, "resume");
+        assert!(panel.actions[0].primary);
+        let expiry = panel.expires.expect("it goes by itself");
+        assert_eq!((expiry.after_ms, expiry.action.as_str()), (RESUME_MS, EXPIRE));
+
+        // Resuming: busy, nothing to press twice, and it does not go.
+        stopped.resuming = true;
+        let busy = stopped_card(&stopped);
+        assert!(busy.busy && busy.actions.is_empty() && busy.expires.is_none());
+
+        // It did not work: why, and Resume again.
+        stopped.resuming = false;
+        stopped.trouble = Some("A recording is already in progress.".into());
+        let failed = stopped_card(&stopped);
+        assert_eq!(failed.body.as_deref(), Some("A recording is already in progress."));
+        assert_eq!(failed.actions[0].id, "resume");
     }
 
     #[test]

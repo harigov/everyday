@@ -428,17 +428,18 @@ pub(crate) fn confirm_card(
     card
 }
 
-/// The card for a question in words: the question as its title, its choices
-/// one press each, and a box for an answer of the person's own. A question
-/// too long for a title -- the assistant reaching out with a message that
-/// ends in one -- is split ([`split_title`]): the page draws a title in two
-/// lines at most, and what is under it scrolls, so nothing of it is cut off.
+/// The card for a question in words -- a routine's, a project's, or the
+/// assistant reaching out: titled by what it is ([`ask_title`]), as a
+/// yes-or-no card is ("Send this?"), with the message itself whole under the
+/// title, where it scrolls however long it is; then its choices, one press
+/// each, and a box for an answer of the person's own.
 pub(crate) fn ask_card(id: &str, from: &str, question: &str, choices: &[String]) -> Panel {
-    let (title, rest) = split_title(question);
-    let mut card = Panel::new(id, Owner::Ask, Kind::Assistant, kicker(from), title);
+    let mut card =
+        Panel::new(id, Owner::Ask, Kind::Assistant, kicker(from), ask_title(question, choices));
     card.tone = Tone::Attention;
-    if let Some(rest) = rest {
-        card.blocks.push(Block::Text { heading: None, text: rest, folded: false });
+    let message = question.trim();
+    if !message.is_empty() {
+        card.blocks.push(Block::Text { heading: None, text: message.to_string(), folded: false });
     }
     if !choices.is_empty() {
         let choices = choices
@@ -463,83 +464,20 @@ pub(crate) fn ask_card(id: &str, from: &str, question: &str, choices: &[String])
     card
 }
 
-/// The longest a question is drawn as a card's title, in characters: about
-/// two lines of the card's title, which the page cuts off past two.
-const TITLE_MAX: usize = 90;
-
-/// A question as a card's title and what of it does not fit there: the whole
-/// of it as the title when it is short and one paragraph; otherwise its first
-/// sentence, when that is short, and the rest under it; otherwise the start
-/// of it, cut at a word, and the whole of it under it.
-pub(crate) fn split_title(question: &str) -> (String, Option<String>) {
-    let question = question.trim();
-    if !question.contains('\n') && question.chars().count() <= TITLE_MAX {
-        return (question.to_string(), None);
-    }
-    if let Some(end) = first_sentence_end(question) {
-        let (first, rest) = (question[..end].trim(), question[end..].trim());
-        if !first.is_empty() && first.chars().count() <= TITLE_MAX && !rest.is_empty() {
-            return (first.to_string(), Some(rest.to_string()));
+/// What a card asking in words is titled: what kind of card it is -- never
+/// the message, which is a chat message and the card's to show whole, under
+/// the title, not cut short in a heading.
+fn ask_title(message: &str, choices: &[String]) -> &'static str {
+    // A question mark that ends a sentence asks; one inside an address does not.
+    let mut chars = message.chars().peekable();
+    let mut asks = false;
+    while let Some(c) = chars.next() {
+        if c == '?' && chars.peek().is_none_or(|next| next.is_whitespace()) {
+            asks = true;
+            break;
         }
     }
-    (cut_at_word(question, TITLE_MAX - 10), Some(question.to_string()))
-}
-
-/// Where the first sentence of `text` ends: at the first line break, or just
-/// after the first stop followed by white space and then what a sentence
-/// starts with -- a capital, a figure, a quote -- that does not end an
-/// abbreviation ("Dr. Patel", "e.g. Friday").
-fn first_sentence_end(text: &str) -> Option<usize> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    for (i, &(at, c)) in chars.iter().enumerate() {
-        if c == '\n' {
-            return Some(at);
-        }
-        if !matches!(c, '.' | '?' | '!' | '\u{2026}') {
-            continue;
-        }
-        if !chars.get(i + 1).is_some_and(|&(_, after)| after.is_whitespace()) {
-            continue;
-        }
-        let next = chars[i + 1..].iter().map(|&(_, ch)| ch).find(|ch| !ch.is_whitespace());
-        let starts = |n: char| {
-            n.is_uppercase()
-                || n.is_numeric()
-                || matches!(n, '"' | '\'' | '(' | '\u{201c}' | '\u{2018}')
-        };
-        if !next.is_some_and(starts) {
-            continue;
-        }
-        if c == '.' && abbreviation(&text[..at]) {
-            continue;
-        }
-        return Some(at + c.len_utf8());
-    }
-    None
-}
-
-/// Whether the word that ends `before`, just ahead of a full stop, is most
-/// likely an abbreviation rather than the end of a sentence: one letter
-/// ("J."), one with stops in it ("e.g"), or a title.
-fn abbreviation(before: &str) -> bool {
-    let word = before.rsplit(char::is_whitespace).next().unwrap_or("");
-    let word = word.trim_start_matches(|c: char| !c.is_alphanumeric());
-    word.chars().count() <= 1
-        || word.contains('.')
-        || matches!(word, "Dr" | "Mr" | "Mrs" | "Ms" | "Mx" | "St" | "Prof" | "Jr" | "Sr" | "vs")
-}
-
-/// The start of `text` on one line, at most `max` characters, cut at a word
-/// and followed by an ellipsis.
-fn cut_at_word(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max {
-        return flat;
-    }
-    let to = flat.char_indices().nth(max).map_or(flat.len(), |(i, _)| i);
-    let kept = &flat[..to];
-    let kept = kept.rsplit_once(' ').map_or(kept, |(before, _)| before);
-    format!("{}\u{2026}", kept.trim_end_matches([',', ';', ':', ' ']))
+    if !choices.is_empty() || asks { "A question for you" } else { "A message for you" }
 }
 
 // ---- a window's questions ------------------------------------------------------
@@ -743,11 +681,16 @@ mod tests {
     fn a_question_in_words_has_its_choices_a_box_and_a_way_out() {
         let choices = vec!["The red one".to_string(), "The blue one".to_string()];
         let card = ask_card("ask:q2", "Project", " Which hotel? ", &choices);
-        assert_eq!(card.title, "Which hotel?");
+        assert_eq!(card.title, "A question for you");
         assert_eq!(card.kicker, "Project asks");
         assert_eq!(card.tone, Tone::Attention);
         match &card.blocks[..] {
-            [Block::Choices { prompt: None, choices }, Block::Input(input)] => {
+            [
+                Block::Text { heading: None, text, folded: false },
+                Block::Choices { prompt: None, choices },
+                Block::Input(input),
+            ] => {
+                assert_eq!(text, "Which hotel?", "the message, whole, under the title");
                 assert_eq!(ids(choices), ["choice:0", "choice:1"]);
                 assert_eq!(choices[1].label, "The blue one");
                 assert_eq!(input.id, "answer");
@@ -759,54 +702,34 @@ mod tests {
         }
         assert_eq!(ids(&card.actions), ["skip"]);
 
-        // An open question: the box alone.
+        // An open question: the message and the box.
         let card = ask_card("ask:q3", "Project", "Which day?", &[]);
-        assert!(matches!(&card.blocks[..], [Block::Input(_)]));
+        assert!(matches!(&card.blocks[..], [Block::Text { .. }, Block::Input(_)]));
     }
 
     #[test]
-    fn a_message_too_long_for_a_title_is_shown_whole_under_its_first_sentence() {
+    fn a_message_is_never_the_title_however_short_or_long() {
         let message = "Morning! Your 2pm with Josh now overlaps the gym block you keep on \
-                       Tuesdays, and the dentist moved to 4. Want me to move the gym to 6?";
+                       Tuesdays.\n\nWant me to move the gym to 6?";
         let card = ask_card("ask:q4", "Asha", message, &[]);
-        assert_eq!(card.title, "Morning!");
+        assert_eq!(card.title, "A question for you");
         match &card.blocks[..] {
             [Block::Text { heading: None, text, folded: false }, Block::Input(_)] => {
-                assert!(text.starts_with("Your 2pm with Josh"), "{text}");
-                assert!(text.ends_with("Want me to move the gym to 6?"), "{text}");
+                assert_eq!(text, message, "whole, paragraphs and all");
             }
-            other => panic!("not the rest of the message and a box: {other:?}"),
+            other => panic!("not the message and a box: {other:?}"),
         }
-    }
-
-    #[test]
-    fn a_title_is_the_question_its_first_sentence_or_its_start() {
-        // Short and one line: the title, with nothing under it.
-        assert_eq!(split_title("  Which day suits?  "), ("Which day suits?".into(), None));
-
-        // A paragraph break: the first line is the title, the rest under it.
-        let (title, rest) = split_title("Two things.\n\nFirst, the venue. Second, the date?");
-        assert_eq!(title, "Two things.");
-        assert_eq!(rest.as_deref(), Some("First, the venue. Second, the date?"));
-
-        // A first sentence too long for a title: its start, and all of it below.
-        let long = "word ".repeat(40) + "end. And more?";
-        let (title, rest) = split_title(&long);
-        assert!(title.ends_with('\u{2026}') && title.chars().count() <= TITLE_MAX, "{title}");
-        assert_eq!(rest.as_deref(), Some(long.trim()));
-
-        // A stop inside a number, or after an abbreviation, is not the end of
-        // a sentence; nor one the next word does not start a sentence after.
-        assert_eq!(first_sentence_end("It costs 3.50 today"), None);
-        assert_eq!(first_sentence_end("Done? Yes"), Some(5));
-        assert_eq!(first_sentence_end("Dr. Patel moved it. Can you go?"), Some(19));
-        assert_eq!(first_sentence_end("Bring e.g. Snacks or J. Smith"), None);
-        assert_eq!(first_sentence_end("Tea vs. coffee? sure thing"), None);
-        let doctor = "Dr. Patel's office moved your appointment to Thursday at 4 and asked \
-                      whether you can still make it, or whether they should offer Friday?";
-        let (title, rest) = split_title(doctor);
-        assert!(title.starts_with("Dr. Patel's office") && title.ends_with('\u{2026}'), "{title}");
-        assert_eq!(rest.as_deref(), Some(doctor));
+        // Something said, with nothing asked: a message -- an address with a
+        // query in it is not a question.
+        let said = ask_card("ask:q5", "Asha", "The report went out at 9.", &[]);
+        assert_eq!(said.title, "A message for you");
+        let link = ask_card("ask:q7", "Asha", "It is ready: https://example.com/r?id=4", &[]);
+        assert_eq!(link.title, "A message for you");
+        let mid = ask_card("ask:q8", "Asha", "Should I book it? It is $40.", &[]);
+        assert_eq!(mid.title, "A question for you");
+        // Choices are a question whatever the words.
+        let picked = ask_card("ask:q6", "Asha", "Lunch options.", &["Thai".to_string()]);
+        assert_eq!(picked.title, "A question for you");
     }
 
     #[test]

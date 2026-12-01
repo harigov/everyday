@@ -627,6 +627,7 @@ Bullets. Only what was actually agreed, with who agreed it.
 
 ## Action items
 - [ ] Owner — what — by when, only if a date was said.
+```
 
 ## What the open questions were settled as
 
@@ -643,3 +644,39 @@ Bullets. Only what was actually agreed, with who agreed it.
 - **Purpose:** a meeting note is filed under its calendar's role
   automatically.
 - **Transcript in search:** indexed as part of its note.
+
+## Another meeting, and a stop by mistake (Nov 30 2026)
+
+Hari: leaving a meeting and joining the next at once sometimes carried the
+new call on into the first meeting's note; there was no way to end the
+recording and start another; and a recording stopped by mistake could not be
+resumed.
+
+* **Why the wrong rejoin.** A call that starts within the rejoin window, in
+  the same application, after the last call ended by itself, is carried on
+  without asking -- and the calendar still says the first meeting is on when
+  somebody leaves it a few minutes early, or the next meeting is not on a
+  calendar at all. Now a stop within `ROLLOVER_LEAD` (5 min) of its meeting's
+  end, or after it, is never carried on by itself (`LastStop::near_end`): the
+  call is asked about, and the ask offers **New note** beside **Continue**,
+  on the panel and in the window's banner (`OfferAnswer::Fresh`).
+* **Kept apart.** `Recording::apart_from` names the recording a note is
+  deliberately not part of. `begin_recording { apartFrom }` carries nothing
+  on (neither `continues` nor the service's own `continued_by`) and drops that
+  recording's meeting if it was given; the pipeline's late calendar link never
+  files it under that meeting and never derives `continues` for it.
+* **Separate note.** A recording that carries on an earlier one says so on its
+  card ("Added to the notes taken earlier in this meeting") and has *Separate
+  note*: `separate_recording` clears `continues` while it is still being made,
+  sets `apart_from`, drops the inherited meeting and gives it its own title;
+  nothing has been written into the earlier note yet, since a later part
+  adopts the note only once its call ends.
+* **New note.** Every other recording card has *New note*, and the tray has
+  "Start a new note": the recording is stopped (as a rollover, so nothing is
+  offered to carry it on) and a new one begun at once, apart from it, for the
+  calendar meeting on now if there is one other than its own -- asked before
+  the stop, while the running recording keeps its own meeting out of the
+  answer -- else as a call of its own.
+* **Resume.** A recording stopped by hand leaves a "Notes stopped" card for two
+  minutes, once its capture has finished, whose *Resume* begins a recording
+  that carries it on (`Carry::On`), exactly as a rejoin does.

@@ -747,6 +747,28 @@ export function mockDiscardRecording(id: RecordingId): void {
   recordings = recordings.filter((r) => r.id !== id)
 }
 
+/** `separate_recording`: a recording being made that carries on an earlier
+ *  one becomes a note of its own, as the real one does -- refused once it has
+ *  stopped, or when it carries nothing on. */
+export function mockSeparateRecording(id: RecordingId, title: string | null): Recording {
+  const r = recordings.find((x) => x.id === id)
+  if (!r) throw new VaultError('notFound', 'no such recording')
+  if (r.stage.type !== 'recording') {
+    throw new VaultError('invalid', 'Only a recording still being made can be kept apart.')
+  }
+  if (!r.continues) throw new VaultError('invalid', 'This recording does not carry on another one.')
+  const earlier = recordings.find((x) => x.id === r.continues)
+  const same = !r.event || (earlier?.event != null && earlier.event.uid === r.event.uid)
+  if (same) {
+    r.event = null
+    r.title = title?.trim() || 'Recording'
+  }
+  r.apartFrom = r.continues
+  r.continues = null
+  r.updatedAt = new Date().toISOString()
+  return r
+}
+
 /** A line written on the panel's recording card: kept on the recording, at
  *  how far into it it was written. Refused once it has stopped, as the real
  *  one is. */
@@ -1174,7 +1196,7 @@ export function mockMeetingOfferAnswer(key: string, answer: MeetingOfferAnswer):
   if (!offer) throw new VaultError('not_found', 'That offer has already been answered.')
   let recording: Recording | null = null
   clearCountdown(key)
-  if (answer === 'take' || answer === 'join') {
+  if (answer === 'take' || answer === 'fresh' || answer === 'join') {
     if (!offersReady()) {
       throw new VaultError('unusable', 'Meeting notes are not set up yet.')
     }

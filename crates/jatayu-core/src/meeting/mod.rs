@@ -259,6 +259,15 @@ pub struct Recording {
     /// added to, rather than a note of this recording's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<RecordingId>,
+    /// The earlier recording the person said this one is not part of -- a
+    /// new note started in place of it, or a rejoin they kept apart ("New
+    /// note", "Separate note"): never carried on, by the shell's rejoin, by
+    /// [`REJOIN_WINDOW_MS`] or by the calendar meeting the pipeline finds for
+    /// it, and never filed under that recording's meeting. A call that looks
+    /// like the last one carried on is not always the last one: somebody
+    /// leaves a meeting early and joins the next before the first is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apart_from: Option<RecordingId>,
     /// Whether the pipeline has already looked for the calendar meeting a
     /// recording begun without one belongs to -- so a retry does not ask
     /// the model twice. Never set on a recording begun with its meeting.
@@ -360,6 +369,7 @@ impl Recording {
             note_id: None,
             notes: Vec::new(),
             continues: None,
+            apart_from: None,
             link_checked: false,
             note_written_at: None,
             updated_at: now,

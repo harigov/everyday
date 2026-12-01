@@ -13260,6 +13260,14 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "A recording: the pipeline's durable state, and afterwards the history of\nwhich call a note came from.",
     "properties": {
+      "apartFrom": {
+        "description": "The earlier recording the person said this one is not part of -- a\nnew note started in place of it, or a rejoin they kept apart (\"New\nnote\", \"Separate note\"): never carried on, by the shell's rejoin, by\n[`REJOIN_WINDOW_MS`] or by the calendar meeting the pipeline finds for\nit, and never filed under that recording's meeting. A call that looks\nlike the last one carried on is not always the last one: somebody\nleaves a meeting early and joins the next before the first is over.",
+        "format": "uuid",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "automatic": {
         "default": false,
         "description": "Started by \"Always\" rather than by a press.",

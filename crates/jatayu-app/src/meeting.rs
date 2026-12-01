@@ -57,7 +57,45 @@ pub async fn meeting_start(
     continues: Option<RecordingId>,
 ) -> CommandResult<Recording> {
     let ctx = crate::windows::ctx_for(webview.label());
-    begin(app, ctx, event_id, title, template_id, false, continues).await
+    begin(app, ctx, event_id, title, template_id, false, continues.into()).await
+}
+
+/// What a recording begun now does with an earlier one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Carry {
+    /// As the service reckons it: a recording of a calendar meeting carries
+    /// on one of the same meeting that ended moments ago.
+    #[default]
+    Auto,
+    /// Carries on this one: the person left the call and is back, or stopped
+    /// by mistake and resumed.
+    On(RecordingId),
+    /// A new note in place of this one, carrying nothing on and not of its
+    /// meeting (`Recording::apart_from`): the person said this is another
+    /// meeting.
+    Apart(RecordingId),
+}
+
+impl Carry {
+    fn continues(self) -> Option<RecordingId> {
+        match self {
+            Carry::On(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn apart_from(self) -> Option<RecordingId> {
+        match self {
+            Carry::Apart(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+impl From<Option<RecordingId>> for Carry {
+    fn from(continues: Option<RecordingId>) -> Self {
+        continues.map_or(Carry::Auto, Carry::On)
+    }
 }
 
 /// Same as [`meeting_start`], but for a call detected on a calendar the
@@ -78,7 +116,9 @@ pub fn start_automatic(app: AppHandle, event_id: EventId) {
         if state_already_recording(&app) {
             return;
         }
-        if let Err(e) = begin(app, Ctx::local(), Some(event_id), None, None, true, None).await {
+        if let Err(e) =
+            begin(app, Ctx::local(), Some(event_id), None, None, true, Carry::Auto).await
+        {
             tracing::warn!(error = %e, "automatic recording could not start");
         }
     });
@@ -98,7 +138,7 @@ pub(crate) async fn begin(
     title: Option<String>,
     template_id: Option<TemplateId>,
     automatic: bool,
-    continues: Option<RecordingId>,
+    carry: Carry,
 ) -> CommandResult<Recording> {
     // One microphone, one listener: `begin_headless_as` refuses while the
     // assistant is being talked to or something is being dictated.
@@ -112,7 +152,7 @@ pub(crate) async fn begin(
         title,
         template_id,
         automatic,
-        continues,
+        carry,
         Some(app.clone()),
     )
     .await?;
@@ -202,7 +242,7 @@ pub async fn begin_headless(
         title,
         template_id,
         automatic,
-        continues,
+        continues.into(),
         app,
     )
     .await
@@ -219,7 +259,7 @@ pub(crate) async fn begin_headless_as(
     title: Option<String>,
     template_id: Option<TemplateId>,
     automatic: bool,
-    continues: Option<RecordingId>,
+    carry: Carry,
     app: Option<AppHandle>,
 ) -> CommandResult<Recording> {
     {
@@ -258,7 +298,7 @@ pub(crate) async fn begin_headless_as(
         title,
         template_id,
         automatic,
-        continues,
+        carry,
         app.clone(),
     )
     .await;
@@ -288,7 +328,7 @@ async fn try_begin(
     title: Option<String>,
     template_id: Option<TemplateId>,
     automatic: bool,
-    continues: Option<RecordingId>,
+    carry: Carry,
     app: Option<AppHandle>,
 ) -> CommandResult<(Recording, CaptureHandle)> {
     let call_session = session.as_session();
@@ -297,7 +337,14 @@ async fn try_begin(
         .call(
             ctx,
             "begin_recording",
-            json!({ "eventId": event_id, "title": title, "templateId": template_id, "automatic": automatic, "continues": continues }),
+            json!({
+                "eventId": event_id,
+                "title": title,
+                "templateId": template_id,
+                "automatic": automatic,
+                "continues": carry.continues(),
+                "apartFrom": carry.apart_from(),
+            }),
         )
         .await?;
     let recording: Recording = serde_json::from_value(value).map_err(|e| {
@@ -443,7 +490,7 @@ pub(crate) async fn stop_because(
         app,
         if discard { crate::offers::StopCause::Manual } else { cause },
     );
-    crate::recordcard::on_stopped(app);
+    crate::recordcard::on_stopped(app, (!discard).then_some(cause));
     if let Some(tray) = app.try_state::<Tray>() {
         let _ = tray.set_recording(app, None);
     }
@@ -451,11 +498,18 @@ pub(crate) async fn stop_because(
     // completion -- disk and, for a remote vault, network, so this belongs
     // off the async runtime the way every other command that touches the
     // vault does.
+    let recording_id = handle.recording_id;
     jatayu_service::service::blocking(move || {
         handle.stop(discard);
         Ok(())
     })
-    .await
+    .await?;
+    // Only now can it be carried on: until its capture has finished, a
+    // recording begun to resume it would find it still being made.
+    if !discard {
+        crate::recordcard::on_finished(app, recording_id).await;
+    }
+    Ok(())
 }
 
 /// What the notes app polls, and what `meeting-status` repeats every

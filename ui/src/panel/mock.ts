@@ -4,7 +4,8 @@
 //
 // `?cards=meeting,mail,talk` picks which cards are up and in what order --
 // any of meeting, countdown, invite, mail, recording, listening (a recording
-// with nothing written yet), notes, ask, question, reach (the assistant
+// with nothing written yet), continuing (one taken for a rejoin), stopped
+// (the card a stop by hand leaves), notes, ask, question, reach (the assistant
 // reaching out with a message too long for a title), long (a title cut
 // short), talk, thinking,
 // speaking, confirm, typing, failed, done and busy -- and
@@ -345,7 +346,7 @@ const SAMPLES: Record<string, () => Panel> = {
         ],
       },
     ],
-    actions: [act('stop', 'Stop and write notes', { primary: true, icon: 'stop' })],
+    actions: [act('stop', 'Stop', { primary: true, icon: 'stop' }), act('renew', 'New note')],
   }),
 
   // The same, just begun: nothing written or asked yet, so nothing but the
@@ -375,7 +376,7 @@ const SAMPLES: Record<string, () => Panel> = {
         ],
       },
     ],
-    actions: [act('stop', 'Stop and write notes', { primary: true, icon: 'stop' })],
+    actions: [act('stop', 'Stop', { primary: true, icon: 'stop' }), act('renew', 'New note')],
   }),
 
   // Notes written, with the action items found in them.
@@ -455,10 +456,11 @@ const SAMPLES: Record<string, () => Panel> = {
     kind: 'assistant',
     tone: 'attention',
     kicker: 'Trip planning asks',
-    title: 'Which train should I book to Leeds?',
+    title: 'A question for you',
     meter: false,
     busy: false,
     blocks: [
+      { type: 'text', folded: false, text: 'Which train should I book to Leeds?' },
       {
         type: 'choices',
         prompt: 'Each gets you there before your 11:00 with Northwind.',
@@ -480,15 +482,65 @@ const SAMPLES: Record<string, () => Panel> = {
     actions: [act('later', 'Later', { icon: 'later' })],
   }),
 
-  // The assistant reaching out with more than a title holds: the shell puts
-  // its first sentence in the head and the rest under it, where it scrolls.
+  // A recording that carried on an earlier note, taken for a rejoin: it says
+  // so, and can be made a note of its own.
+  continuing: () => ({
+    id: 'recording:mock:continuing',
+    owner: 'recording',
+    kind: 'meeting',
+    tone: 'listening',
+    kicker: 'Taking notes',
+    title: 'Design review',
+    body: 'Added to the notes taken earlier in this meeting',
+    meter: true,
+    busy: false,
+    blocks: [
+      { type: 'clock', sinceMs: minutesAgo(1.2) },
+      {
+        type: 'input',
+        id: 'note',
+        placeholder: 'Add a note',
+        submit: 'Add',
+        multiline: false,
+        busy: false,
+        tucked: true,
+        modes: [
+          { id: 'note', label: 'Note', placeholder: 'Add a note', submit: 'Add' },
+          { id: 'ask', label: 'Ask', placeholder: 'Ask about the meeting so far', submit: 'Ask' },
+        ],
+      },
+    ],
+    actions: [
+      act('stop', 'Stop', { primary: true, icon: 'stop' }),
+      act('separate', 'Separate note'),
+    ],
+  }),
+
+  // What a stop by hand leaves behind for two minutes: Resume carries the
+  // same note on.
+  stopped: () => ({
+    id: 'stopped:mock',
+    owner: 'recording',
+    kind: 'meeting',
+    tone: 'neutral',
+    kicker: 'Notes stopped',
+    title: 'Product sync with Josh and Priya',
+    body: 'Stopped by mistake? Resume carries on the same note.',
+    meter: false,
+    busy: false,
+    actions: [act('resume', 'Resume', { primary: true, icon: 'mic' })],
+    expires: after(120_000),
+  }),
+
+  // The assistant reaching out: titled by what it is, with the message whole
+  // under the title, where it scrolls.
   reach: () => ({
     id: 'ask:mock:reach',
     owner: 'ask',
     kind: 'assistant',
     tone: 'attention',
     kicker: `${NAME} asks`,
-    title: 'Morning! Two things before your 10:00.',
+    title: 'A question for you',
     meter: false,
     busy: false,
     blocks: [
@@ -496,7 +548,7 @@ const SAMPLES: Record<string, () => Panel> = {
         type: 'text',
         folded: false,
         text:
-          'Your 2pm with Josh now overlaps the gym block you keep on Tuesdays, and the ' +
+          'Morning! Two things before your 10:00. Your 2pm with Josh now overlaps the gym block you keep on Tuesdays, and the ' +
           'dentist moved to 4, so the afternoon is tight. I can move the gym to 6, or skip ' +
           'it today and add a walk after lunch instead.\n\nAlso, Priya asked for the Q3 ' +
           'numbers by Friday; the draft is in your Files. Want me to move the gym to 6?',
