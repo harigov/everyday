@@ -1247,6 +1247,17 @@ impl ConfirmGate {
             CREATE_TASK | UPDATE_TASK => "a task with a reminder",
             ACCEPT_PROPOSAL => "a proposal, accepted on your behalf",
             REMEMBER_PRONUNCIATION => "how every voice says a word, from now on",
+            "restore_deleted" => "something you deleted, put back",
+            "set_priority" | "add_pause" => "what matters to you, read into every conversation",
+            "set_growth_focus" | "set_week_theme" => {
+                "what you are working on, read into every conversation"
+            }
+            "create_goal" | "update_goal" | "set_purpose" => {
+                "a goal or an area, read into every conversation as your priority"
+            }
+            "create_tracker" | "update_tracker" | "set_target" => {
+                "a tracker and its target, read into every conversation"
+            }
             _ => "something to keep",
         };
         let mut out = vec![head.to_string()];
@@ -1261,6 +1272,22 @@ impl ConfirmGate {
                     });
                 if let Some(text) = text {
                     out.push(reveal_hidden(&text));
+                }
+            }
+            "restore_deleted" => {
+                // What would come back, whole: a skill or a routine deleted on
+                // purpose is exactly what a stranger would ask to revive.
+                let entry = arguments
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| id.parse::<jatayu_core::TrashId>().ok())
+                    .and_then(|id| self.vault.trash_entry(id).ok());
+                if let Some(entry) = entry {
+                    let s = &entry.summary;
+                    out.push(format!("{}: {}", s.kind.label(), reveal_hidden(s.title.trim())));
+                    out.push(reveal_hidden(
+                        &serde_json::to_string_pretty(&entry.payload).unwrap_or_default(),
+                    ));
                 }
             }
             ACCEPT_PROPOSAL => {

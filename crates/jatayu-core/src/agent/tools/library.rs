@@ -186,7 +186,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Library,
             schema(vec![("item_id", text("Id from list_items."))], &["item_id"]),
             "Delete something from a shelf, and its whole history with it; both go to \
-             Recently deleted, where the person can put them back for 30 days. \
+             Recently deleted, where the person can put them back. \
              To record giving up on something, use update_item with status abandoned.",
             run_delete_item,
             Some(describe_delete_item)
@@ -271,7 +271,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Library,
             schema(vec![("log_id", text("Id from list_logs."))], &["log_id"]),
             "Delete one line from an item's history, leaving the item itself alone. It \
-             goes to Recently deleted, where the person can put it back for 30 days.",
+             goes to Recently deleted, where the person can put it back.",
             run_delete_log,
             Some(describe_delete_log)
         )

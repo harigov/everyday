@@ -134,7 +134,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Tasks,
             schema(vec![("block_id", text("Id from list_time_blocks."))], &["block_id"]),
             "Delete a block of time. It goes to Recently deleted, where the person can put \
-             it back for 30 days.",
+             it back.",
             run_delete_block,
             Some(describe_delete_time_block),
             Some(build_delete_time_block)

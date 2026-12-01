@@ -181,12 +181,6 @@ pub fn paint_in(
     Ok(png)
 }
 
-/// Start `cmd`, waiting out "text file busy".
-///
-/// Linux will not run a file that is open for writing anywhere, and a file
-/// this process wrote a moment ago -- the engine, just unpacked -- can still
-/// be open in a child another thread forked meanwhile, until that child's own
-/// exec closes it. A few milliseconds, so a few short waits.
 /// Whether a variable of the server's environment reaches `sd-cli`: the
 /// locale, search path and home, the driver families a GPU backend reads, and
 /// the loader's path. Nothing that begins `JATAYU_`.
@@ -228,6 +222,12 @@ fn env_allowed(name: &str) -> bool {
     EXACT.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
+/// Start `cmd`, waiting out "text file busy".
+///
+/// Linux will not run a file that is open for writing anywhere, and a file
+/// this process wrote a moment ago -- the engine, just unpacked -- can still
+/// be open in a child another thread forked meanwhile, until that child's own
+/// exec closes it. A few milliseconds, so a few short waits.
 fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
     let mut busy = 0;
     loop {

@@ -457,6 +457,12 @@ impl jatayu_mcp::Host for VaultHost {
                 message: format!("list_tools answered with something unexpected: {e}"),
             })?;
 
+            let mut refused_for_any_call = Vec::new();
+            for t in &tools {
+                if judge(&service, &named_ctx, &t.name, &json!({})).await?.refused {
+                    refused_for_any_call.push(t.name.clone());
+                }
+            }
             Ok(tools
                 .into_iter()
                 // Absent, not refused -- see the module doc. Filtered here
@@ -487,6 +493,10 @@ impl jatayu_mcp::Host for VaultHost {
                 // be able to write. The rest that keep only for some
                 // arguments are refused at the call.
                 .filter(|t| !jatayu_core::agent::tools::always_keeps(&t.name))
+                // And one every call of which would be refused all the same --
+                // `remember`, which keeps whenever somebody is there to have
+                // said it, and over MCP somebody always is.
+                .filter(|t| !refused_for_any_call.contains(&t.name))
                 // Nor one whose answer draws on a domain this token does
                 // not name -- a tracker that counts a Health metric, a
                 // routine's report -- see `Tool::draws_from`.
@@ -602,11 +612,12 @@ impl jatayu_mcp::Host for VaultHost {
             // does is let a *permitted* send reach that check at all,
             // rather than being refused two layers too early by a generic
             // "nobody confirmed this" rule meant for a caller that could be
-            // asked. Only for a tool that is outward by its nature: a call
-            // that is outward only by its arguments (an event with guests)
-            // has no such per-account switch, nobody can confirm it here,
-            // and `run_tool` refuses it for that.
-            let outward = static_effect == Some(Effect::Outward);
+            // asked. The call's own effect, not the tool's: a calendar call
+            // that reaches guests (`create_event` with attendees, a delete
+            // that cancels on them) is outward too, and is gated the same way
+            // -- by the account's `mcp_access.send`, which the calendar tools
+            // check for an MCP caller before anything is sent.
+            let outward = effect == Some(Effect::Outward);
             let args = json!({
                 "name": name,
                 "arguments": arguments,
@@ -675,18 +686,21 @@ fn named_if_needed(ctx: &Ctx, tool: &str) -> Result<(), (&'static str, Scope)> {
 }
 
 /// The domains this token may not have read through another domain's tool:
-/// every private domain it does not name -- an MCP token is minted as `All`
-/// unless its owner narrows it, and most were minted before those domains
-/// existed. The list `jatayu_service::domains::meta` builds for the tools
+/// every domain it does not hold, and every private domain it does not name
+/// -- an MCP token is minted as `All` unless its owner narrows it, and most
+/// were minted before those domains existed. The list `jatayu_service::domains::meta` builds for the tools
 /// themselves, built the same way here so what is offered and what is
 /// answered agree.
 fn withheld_for(ctx: &Ctx) -> Vec<Domain> {
-    PRIVATE_DOMAINS
+    Domain::ALL
         .iter()
         .copied()
         .filter(|domain| {
             let scope = jatayu_service::domains::meta::scope_of(*domain);
-            !ctx.holds(scope) || !ctx.names(scope)
+            // A private domain must be named; any other, merely held -- a
+            // token for the Files app holds Files and not Mail, and a mail
+            // attachment among the files is Mail's.
+            !ctx.holds(scope) || (PRIVATE_DOMAINS.contains(domain) && !ctx.names(scope))
         })
         .collect()
 }

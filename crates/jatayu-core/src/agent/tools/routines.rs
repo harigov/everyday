@@ -128,7 +128,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Routines,
             schema(vec![("routine_id", text("Id of the routine to delete."))], &["routine_id"]),
             "Delete a routine. It goes to Recently deleted, where the person can put it \
-             back for 30 days; its run log and the transcripts of those runs go for good. \
+             back; its run log and the transcripts of those runs go for good. \
              Anything it made \u{2014} notes, tasks \u{2014} is left alone.",
             run_delete_routine,
             Some(describe_delete_routine),

@@ -201,7 +201,7 @@
     title="Delete this conversation?"
     detail={'“' +
       (pendingDelete.title || 'Untitled') +
-      '” and everything said in it will be removed. Anything it made — notes, tasks — is left alone. It goes to Recently deleted first, where it can be put back.'}
+      '” and everything said in it will be removed. Anything it made — notes, tasks — is left alone. A conversation of your own goes to Recently deleted, where it can be put back; the record of a routine run or a job does not.'}
     confirmLabel="Delete conversation"
     onconfirm={remove}
     oncancel={() => (pendingDelete = null)}

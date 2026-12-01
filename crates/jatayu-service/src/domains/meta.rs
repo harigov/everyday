@@ -122,26 +122,32 @@ fn resolve_caller(ctx: &Ctx, claimed: Option<WireCaller>) -> CommandResult<Optio
 /// The domains whose records this caller may not see even through a tool of
 /// another domain -- what `ToolContext::withheld` is given.
 ///
-/// The [private domains](tools::PRIVATE_DOMAINS) -- records so private that
-/// holding a scope for some other domain is not leave to see them: Money,
-/// Screen time, Files and Health today. One is withheld when the connection does not hold its scope at
-/// all, and -- for an MCP client, where a token is minted as `All` unless its
-/// owner narrows it and most were minted before those domains existed -- when
-/// it holds it only through `All` rather than naming it, the rule
-/// `jatayu_server::mcp` keeps for those domains' own tools. The assistant's
-/// own writing and the trackers that count them can quote any of the four, so
-/// the tools that hand those over consult this list.
+/// The domains a connection may not have read through another domain's tool:
+/// every domain whose scope it does not hold, and -- for an MCP client, where a
+/// token is minted as `All` unless its owner narrows it and most were minted
+/// before those domains existed -- every [private domain](tools::PRIVATE_DOMAINS)
+/// (Money, Screen time, Files, Health) it holds only through `All` rather than
+/// naming it, the rule `jatayu_server::mcp` keeps for those domains' own
+/// tools. A file of another domain's origin, the assistant's own writing and
+/// the trackers that count a metric can each carry another domain's records,
+/// so the tools that hand those over consult this list
+/// (`ToolContext::withheld`, `Tool::draws_from`).
 ///
 /// Empty for the vault's owner: the window, the CLI and a paired copy of this
 /// application hold `All` and are not MCP.
 pub(crate) fn withheld_domains(ctx: &Ctx, caller: Option<&ToolCaller>) -> Vec<tools::Domain> {
     let mcp = matches!(caller, Some(ToolCaller::Mcp { .. }));
-    tools::PRIVATE_DOMAINS
+    tools::Domain::ALL
         .iter()
         .copied()
         .filter(|domain| {
             let scope = scope_of(*domain);
-            !ctx.holds(scope) || (mcp && !ctx.names(scope))
+            // Any domain the caller does not hold, and a private one an MCP
+            // token does not name: a client paired for the Files app holds
+            // Files and not Mail, so a mail attachment among the files, or a
+            // memory written from a mail, is not its to read.
+            !ctx.holds(scope)
+                || (mcp && tools::PRIVATE_DOMAINS.contains(domain) && !ctx.names(scope))
         })
         .collect()
 }

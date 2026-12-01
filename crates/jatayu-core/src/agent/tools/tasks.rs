@@ -178,10 +178,11 @@ pub(super) static TOOLS: &[Tool] = &[
             Destructive,
             Tasks,
             schema(vec![("project_id", text("Id of the project to delete."))], &["project_id"]),
-            "Delete a project; it goes to Recently deleted, where the person can put it \
-             back for 30 days. Its tasks are NOT deleted \u{2014} they fall back \
-             to the inbox. Prefer update_project with status archived unless deletion \
-             was actually asked for.",
+            "Delete a project, and with it its tasks, their subtasks and its time blocks; \
+             all of it goes to Recently deleted, where the person can put it back. To keep \
+             the tasks, move them out of the project first (update_task with clear_project). \
+             Prefer update_project with status archived unless deletion was actually asked \
+             for.",
             run_delete_project,
             Some(describe_delete_project)
         )
@@ -370,7 +371,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Tasks,
             schema(vec![("task_id", text("Id of the task to delete."))], &["task_id"]),
             "Delete a task and its subtasks. They go to Recently deleted, where the person \
-             can put them back for 30 days. To finish \
+             can put them back. To finish \
              a task use update_task with status done; to drop one you decided against, \
              status cancelled. Delete only what was never real.",
             run_delete_task,

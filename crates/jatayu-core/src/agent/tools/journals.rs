@@ -263,7 +263,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Journals,
             schema(vec![("entry_id", text("Id of the entry to delete."))], &["entry_id"]),
             "Delete a journal entry. It goes to Recently deleted, where the person can \
-             put it back for 30 days. Only do this when explicitly asked to delete that \
+             put it back. Only do this when explicitly asked to delete that \
              specific entry.",
             run_delete_entry,
             Some(describe_delete_entry)

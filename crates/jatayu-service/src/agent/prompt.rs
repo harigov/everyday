@@ -456,11 +456,16 @@ pub(super) fn build(
     // built, which it is again when a kit is loaded: so it is made once. What
     // time it is where they are goes with the turn's message instead -- see
     // `run_turn`'s `note`.
+    // A caller kept from domains a job is not (a client paired with only
+    // `agent`) is told no memories and no profile: memories are written from
+    // every domain -- a medicine, a balance -- and its catalogue already
+    // leaves out the tools that read them (`Tool::draws_from`).
+    let narrowed = meta.withheld.iter().any(|d| !withheld_for(meta.job).contains(d));
     let mut preamble = meta
         .kept_text("prompt", || {
-            let memories = vault.memories()?;
+            let memories = if narrowed { Vec::new() } else { vault.memories()? };
             let skills = if can_read_skills { vault.skills()? } else { Vec::new() };
-            let profile = vault.profile()?;
+            let profile = if narrowed { Default::default() } else { vault.profile()? };
             Ok(Some(jatayu_core::agent::system_prompt(
                 settings,
                 &profile,

@@ -134,7 +134,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Notes,
             schema(vec![("note_id", text("Id of the note to delete."))], &["note_id"]),
             "Delete a note. It goes to Recently deleted, where the person can put it back \
-             for 30 days. Only do this when explicitly asked to delete that specific note.",
+            . Only do this when explicitly asked to delete that specific note.",
             run_delete_note,
             Some(describe_delete_note),
             Some(build_delete_note)

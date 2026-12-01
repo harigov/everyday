@@ -147,7 +147,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Agent,
             schema(vec![("skill_id", text("Id of the skill to delete."))], &["skill_id"]),
             "Delete a skill. It goes to Recently deleted, where the person can put it back \
-             for 30 days. Only do this when explicitly asked to remove that specific process.",
+            . Only do this when explicitly asked to remove that specific process.",
             run_delete_skill,
             Some(describe_delete_skill),
             Some(build_delete_skill)

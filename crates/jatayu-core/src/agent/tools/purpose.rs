@@ -111,7 +111,7 @@ pub(super) static TOOLS: &[Tool] = &[
             Purpose,
             schema(vec![("goal_id", text("From list_goals."))], &["goal_id"]),
             "Delete a goal; it goes to Recently deleted, where the person can put it back \
-             for 30 days. Whatever was filed under it is kept but stops \
+            . Whatever was filed under it is kept but stops \
              being counted towards it. To record giving up on something, use \
              update_goal with status dropped.",
             run_delete_goal,
