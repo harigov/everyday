@@ -3,8 +3,11 @@
 // the development guard in `source.ts`, so none of this is in a release build.
 //
 // `?cards=meeting,mail,talk` picks which cards are up and in what order --
-// any of meeting, countdown, invite, mail, recording, notes, ask, question,
-// talk, thinking, speaking, confirm, typing, failed, done and busy -- and
+// any of meeting, countdown, invite, mail, recording, listening (a recording
+// with nothing written yet), notes, ask, question, reach (the assistant
+// reaching out with a message too long for a title), long (a title cut
+// short), talk, thinking,
+// speaking, confirm, typing, failed, done and busy -- and
 // `?theme=` is read by `main.ts`. With no `?cards=`, a meeting, a message, a
 // conversation and notes: three drawn and "+1 more".
 //
@@ -244,7 +247,7 @@ const SAMPLES: Record<string, () => Panel> = {
       act('tentative', 'Maybe'),
       act('declined', 'Decline', { icon: 'x' }),
     ],
-    expires: after(45_000),
+    expires: after(20_000),
   }),
 
   // New mail, with a box to reply in and suggested replies.
@@ -293,22 +296,22 @@ const SAMPLES: Record<string, () => Panel> = {
       act('read', 'Mark read', { icon: 'read' }),
       act('open', 'Open', { icon: 'open' }),
     ],
-    expires: after(45_000),
+    expires: after(20_000),
   }),
 
-  // A meeting being recorded: the clock, the level, your notes, questions.
+  // A meeting being recorded: the clock, the level, your notes, questions --
+  // and the box tucked away until Note or Ask is pressed.
   recording: () => ({
     id: 'recording:mock',
     owner: 'recording',
     kind: 'meeting',
     tone: 'listening',
-    kicker: 'Recording',
+    kicker: 'Taking notes',
     title: 'Product sync with Josh and Priya',
     meter: true,
     busy: false,
     blocks: [
-      { type: 'activity', mode: 'recording' },
-      { type: 'clock', sinceMs: minutesAgo(12.4), label: 'Recording for' },
+      { type: 'clock', sinceMs: minutesAgo(12.4) },
       {
         type: 'list',
         heading: 'Your notes',
@@ -335,6 +338,37 @@ const SAMPLES: Record<string, () => Panel> = {
         submit: 'Add',
         multiline: false,
         busy: false,
+        tucked: true,
+        modes: [
+          { id: 'note', label: 'Note', placeholder: 'Add a note', submit: 'Add' },
+          { id: 'ask', label: 'Ask', placeholder: 'Ask about the meeting so far', submit: 'Ask' },
+        ],
+      },
+    ],
+    actions: [act('stop', 'Stop and write notes', { primary: true, icon: 'stop' })],
+  }),
+
+  // The same, just begun: nothing written or asked yet, so nothing but the
+  // head and the foot.
+  listening: () => ({
+    id: 'recording:mock:new',
+    owner: 'recording',
+    kind: 'meeting',
+    tone: 'listening',
+    kicker: 'Taking notes',
+    title: 'Design review',
+    meter: true,
+    busy: false,
+    blocks: [
+      { type: 'clock', sinceMs: minutesAgo(0.6) },
+      {
+        type: 'input',
+        id: 'note',
+        placeholder: 'Add a note',
+        submit: 'Add',
+        multiline: false,
+        busy: false,
+        tucked: true,
         modes: [
           { id: 'note', label: 'Note', placeholder: 'Add a note', submit: 'Add' },
           { id: 'ask', label: 'Ask', placeholder: 'Ask about the meeting so far', submit: 'Ask' },
@@ -444,6 +478,59 @@ const SAMPLES: Record<string, () => Panel> = {
       },
     ],
     actions: [act('later', 'Later', { icon: 'later' })],
+  }),
+
+  // The assistant reaching out with more than a title holds: the shell puts
+  // its first sentence in the head and the rest under it, where it scrolls.
+  reach: () => ({
+    id: 'ask:mock:reach',
+    owner: 'ask',
+    kind: 'assistant',
+    tone: 'attention',
+    kicker: `${NAME} asks`,
+    title: 'Morning! Two things before your 10:00.',
+    meter: false,
+    busy: false,
+    blocks: [
+      {
+        type: 'text',
+        folded: false,
+        text:
+          'Your 2pm with Josh now overlaps the gym block you keep on Tuesdays, and the ' +
+          'dentist moved to 4, so the afternoon is tight. I can move the gym to 6, or skip ' +
+          'it today and add a walk after lunch instead.\n\nAlso, Priya asked for the Q3 ' +
+          'numbers by Friday; the draft is in your Files. Want me to move the gym to 6?',
+      },
+      {
+        type: 'input',
+        id: 'answer',
+        placeholder: 'Type an answer…',
+        submit: 'Answer',
+        multiline: false,
+        busy: false,
+      },
+    ],
+    actions: [act('skip', 'Skip', { icon: 'x' })],
+  }),
+
+  // A title and a line under it too long for the head: both cut short, with
+  // "Show all" to read them whole.
+  long: () => ({
+    id: 'notice:mock:long',
+    owner: 'meeting',
+    kind: 'notice',
+    tone: 'neutral',
+    kicker: 'Notice',
+    title:
+      'The quarterly planning review with the whole product group has moved to the large room ' +
+      'on the fourth floor, and starts half an hour later than it said',
+    body:
+      'Bring the draft roadmap and the hiring plan. Josh will run the first half on the ' +
+      'numbers; Priya takes the second on what ships next quarter, and wants a decision on ' +
+      'the offsite before the end. The call link is the same as before, for anyone not in ' +
+      'the office that day.',
+    meter: false,
+    busy: false,
   }),
 
   // A conversation from the talk key, hearing the person.
@@ -1002,13 +1089,28 @@ export function mockSource(search: string): PanelSource {
     }
     const clock = card.blocks?.find((b) => b.type === 'clock')
     const minute = clock?.type === 'clock' ? Math.floor((Date.now() - clock.sinceMs) / 60_000) : 0
-    patch(card.id, (c) =>
-      mapBlocks(c, (block) =>
+    const item = { text, detail: `At ${minute} min` }
+    patch(card.id, (c) => {
+      const blocks = c.blocks ?? []
+      // The first note of a recording starts the list, over the box.
+      if (!blocks.some((b) => b.type === 'list' && b.heading === 'Your notes')) {
+        const at = blocks.findIndex((b) => b.type === 'input')
+        const list: PanelBlock = {
+          type: 'list',
+          heading: 'Your notes',
+          folded: false,
+          items: [item],
+        }
+        const next = [...blocks]
+        next.splice(at < 0 ? next.length : at, 0, list)
+        return { ...c, blocks: next }
+      }
+      return mapBlocks(c, (block) =>
         block.type === 'list' && block.heading === 'Your notes'
-          ? { ...block, items: [...block.items, { text, detail: `At ${minute} min` }].slice(-3) }
+          ? { ...block, items: [...block.items, item].slice(-3) }
           : block,
-      ),
-    )
+      )
+    })
   }
 
   /** Words typed to the assistant: heard, thought about, answered. */

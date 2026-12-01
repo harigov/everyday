@@ -543,3 +543,50 @@ adversarial read) changed these, on top of what is described above:
   question whose asker had already gone.
 * The stack scrolls when it is taller than the window (80 % of the work
   area).
+
+## Stuck, cut off, tall, slow and unclosable (Nov 30 2026)
+
+Hari reported the panel stuck (Stop and write notes would not press, nothing
+on the panel answered), the assistant's messages cut off with no way to read
+the rest, a recording card six rows tall, mail cards whose time sometimes did
+not go down and was slow when it did, and no way to put a card away.
+
+* **Drag after a move, on Linux.** A press on a card's head asked for a window
+  drag at once. Under X11 and XWayland the drag is asked for through the
+  desktop (`_NET_WM_MOVERESIZE`) after the IPC round trip, by when a plain
+  click's button is already up -- and the desktop then sits in a move that
+  takes every click on the panel until it ends. The page now asks only once
+  the pointer has moved `DRAG_SLOP` (4 px) with the button down; the second
+  press of a double click still puts the panel back in its corner.
+  macOS and Windows keep the drag on the press: there the shell watches the
+  button.
+* **Holds that never let go.** A drag takes the pointer from the webview
+  without a word, and WebKitGTK does not always hear it leave; a card it was
+  over stayed held, its time stopped for good -- the "stuck" timer. Now a
+  drag, a leave, a blur and an empty stack all forget the pointer, the page's
+  own events at the place it was given up at hold nothing (`pointerMoved`),
+  and even a followed pointer's hold lapses after `HOVER_IDLE_MS` (10 s)
+  without a move. A card closed on the page lets go of its hold first.
+* **Stop that had nothing to stop.** With no capture to stop (or another
+  recording's), the recording card waited, busy, for good. It now goes; a
+  capture still starting gets its stop button back.
+* **Close.** Every card has a close button in its head, sending `DISMISS`
+  (`"dismiss"`). The page hides the card at once and shows it again only if
+  the shell still has it up after `LOCK_MS`. Owners: a question goes
+  unanswered (a no), a meeting offer is "Not now", new mail is taken down
+  without handing its notification on, action items are left as proposals,
+  the talk key's conversation ends, voice typing cancels, and a recording's
+  card is put away while the recording goes on (the tray still stops it).
+* **Nothing cut off.** A question or a reach-out too long for a title is split
+  (`askcard::split_title`): its first sentence in the head, the rest in a
+  text block that scrolls. A title or a line under it still cut short by the
+  head ends in "Show all". The talk card shows up to 1,500 characters of the
+  newest reply (it was 420), scrolling and keeping to the newest words.
+* **Compact recording card.** The clock is drawn in the head beside the
+  meter (`splitBlocks().head`), the "Recording" activity row is gone unless
+  only the microphone is recorded, and the box is `tucked`: "Note" and "Ask"
+  sit along the foot beside the stop button and open the box, with the
+  keyboard in it, when pressed; it folds away again once empty and let go.
+  Three rows instead of six until something is written.
+* **Mail time.** A new mail card stays 20 s by default (it was 45 s), and
+  10 s can be chosen; a `panel.json` saved before keeps what it says.

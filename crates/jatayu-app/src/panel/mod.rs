@@ -76,6 +76,14 @@
 //! filled in, so the page can draw it draining; what owners put up, and what
 //! is compared to see whether anything changed, is the owner's own copy.
 //!
+//! # Closing one
+//!
+//! Every card has a close button in its head, so a card the person wants
+//! nothing to do with can always be put away: it sends [`DISMISS`], and the
+//! card's owner answers it as that card's "no thanks" and takes the card
+//! down. The page hides the card at once, and shows it again only if the
+//! owner has kept it up a few seconds later.
+//!
 //! # Calling it
 //!
 //! [`show`], [`update`], [`dismiss`], [`dismiss_owner`], [`level`], [`hold`]
@@ -135,6 +143,15 @@ pub const THEME_EVENT: &str = "jatayu://panel/theme";
 /// The most cards drawn at once. Older ones beyond it wait, still in the
 /// stack, until one above them goes.
 pub const MAX_SHOWN: usize = 3;
+
+/// What the close button every card wears in its head sends ([`on_action`]):
+/// the person wants the card gone without doing anything else with it. Each
+/// owner says what that means for its card, and takes it down -- a question
+/// left unanswered (a no), a meeting offer let go ("Not now"), new mail
+/// closed without handing its notification on, the action items left as
+/// proposals, the talk key's conversation ended, voice typing cancelled, and
+/// a recording's card put away while the recording goes on.
+pub const DISMISS: &str = "dismiss";
 
 // ---- the contract with the page ------------------------------------------------
 //
@@ -591,6 +608,13 @@ pub struct Input {
     /// it; a submit sends the picked mode's id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modes: Vec<InputMode>,
+    /// Kept out of the way until wanted: drawn as a button for each mode
+    /// (or one for the box) along the card's foot, and opened, with the
+    /// keyboard in it, by a press on one. It stays open while it has words,
+    /// the keyboard, an error or is busy, and folds away again after. For a
+    /// card that is mostly looked at -- a recording -- rather than typed in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tucked: bool,
     /// What was sent is being dealt with: the box waits.
     #[serde(default)]
     pub busy: bool,
@@ -1715,6 +1739,7 @@ mod tests {
                     submit: "Ask".into(),
                 },
             ],
+            tucked: true,
             busy: false,
             error: None,
         });
@@ -1723,6 +1748,7 @@ mod tests {
         assert_eq!(json["multiline"], true);
         assert_eq!(json["modes"][1]["id"], "ask");
         assert_eq!(json["suggestions"][0]["label"], "Sounds good");
+        assert_eq!(json["tucked"], true);
         assert!(json.get("error").is_none());
         assert_eq!(serde_json::from_value::<Block>(json).unwrap(), block);
 
@@ -1732,7 +1758,9 @@ mod tests {
         .unwrap();
         let Block::Input(input) = bare else { panic!("not an input") };
         assert!(input.modes.is_empty() && input.suggestions.is_empty());
-        assert!(!input.multiline && !input.busy && input.error.is_none());
+        assert!(!input.multiline && !input.busy && !input.tucked && input.error.is_none());
+        let json = serde_json::to_value(Block::Input(input)).unwrap();
+        assert!(json.get("tucked").is_none(), "a box that is not tucked says nothing of it");
     }
 
     #[test]

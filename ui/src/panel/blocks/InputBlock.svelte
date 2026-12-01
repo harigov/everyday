@@ -6,7 +6,8 @@
   // several), Escape gives the keyboard back. Ready-made texts sit above it as
   // chips that fill it, to send as they are or change first; where the box can
   // be used more than one way -- a note, or a question -- the ways are a small
-  // segmented control over it. A chip puts the caret in the box, so it is
+  // segmented control over it, or, for a box tucked away until wanted, the
+  // card's own buttons along its foot (`PanelCard.svelte`). A chip puts the caret in the box, so it is
   // marked `data-keyboard`: the stack asks for the keyboard from the press on
   // it, as from a press in the box (`wantsKeyboard` in `PanelStack.svelte`).
   //
@@ -112,8 +113,8 @@
   }
 </script>
 
-<div class="input" class:busy={block.busy}>
-  {#if modes.length > 1}
+<div class="input" class:busy={block.busy} data-input={block.id}>
+  {#if modes.length > 1 && !block.tucked}
     <div class="modes" role="radiogroup" aria-label="What the box is for">
       {#each modes as option (option.id)}
         <button

@@ -125,7 +125,7 @@
     {:else if runs.length === 0}
       <p class="quiet">Nothing was recorded on this day.</p>
     {:else}
-      <section class="card" aria-label="The day by device">
+      <section class="card page-card" aria-label="The day by device">
         {#each devices as d (d.device)}
           <div class="device">
             <div class="device-head">
@@ -168,7 +168,7 @@
         </ul>
       </section>
 
-      <section class="card" aria-labelledby="tl-runs">
+      <section class="card page-card" aria-labelledby="tl-runs">
         <h2 class="eyebrow" id="tl-runs">What was in front of you</h2>
         <ol class="runs">
           {#each joined as r (r.id)}
@@ -210,10 +210,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
 
   .quiet {

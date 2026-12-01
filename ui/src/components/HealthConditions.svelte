@@ -143,7 +143,7 @@
       <HealthTemplatePicker onclose={() => (adding = null)} ondone={() => (adding = null)} />
     {:else if adding === 'blank'}
       <form
-        class="blank card"
+        class="blank card page-card"
         onsubmit={(e) => {
           e.preventDefault()
           void saveBlank()
@@ -323,10 +323,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-3);
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .grid {
     display: grid;

@@ -1,8 +1,8 @@
 <script lang="ts">
-  // A few counts beside the search field: the next event, what is due, what
-  // is unread. The strip has the room -- the field is capped at 600 px and
-  // the window is often wider -- and these are the things somebody opens
-  // three apps to find out.
+  // A few counts at the right end of the top bar, beside the window's own
+  // buttons: the next event, what is due, what is unread. The strip has the
+  // room -- the field is capped at 600 px and the window is often wider --
+  // and these are the things somebody opens three apps to find out.
   //
   // Which show is the person's: up to four, picked from a menu on a
   // right-click here or on the empty stretch of the column around it (the
@@ -122,6 +122,7 @@
 {#if !phone.on}
   <div
     class="slot"
+    data-glance
     data-tauri-drag-region
     bind:clientWidth={room}
     role="group"

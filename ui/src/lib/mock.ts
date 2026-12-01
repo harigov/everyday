@@ -9681,7 +9681,7 @@ let panelSettings: PanelSettings = {
   mail: 'panel',
   notes: 'panel',
   asks: 'panel',
-  mailSeconds: 45,
+  mailSeconds: 20,
   notesSeconds: 120,
   recordingCard: true,
 }

@@ -322,7 +322,7 @@
       {/if}
 
       {#if due.length > 0}
-        <section class="card" aria-labelledby="ht-doses">
+        <section class="card page-card" aria-labelledby="ht-doses">
           <div class="card-head">
             <h2 class="eyebrow" id="ht-doses">Medications</h2>
             <button class="card-link" onclick={() => health.setView('medications')}
@@ -362,7 +362,7 @@
       {#if hasActivity || night}
         <div class="pair">
           {#if hasActivity && act}
-            <section class="card" aria-labelledby="ht-move">
+            <section class="card page-card" aria-labelledby="ht-move">
               <div class="card-head">
                 <h2 class="eyebrow" id="ht-move">Activity</h2>
                 <button class="card-link" onclick={() => health.setView('activity')}
@@ -403,7 +403,7 @@
           {/if}
 
           {#if night}
-            <section class="card" aria-labelledby="ht-sleep">
+            <section class="card page-card" aria-labelledby="ht-sleep">
               <div class="card-head">
                 <h2 class="eyebrow" id="ht-sleep">Last night</h2>
                 <button class="card-link" onclick={() => health.setView('sleep')}
@@ -446,7 +446,7 @@
       {/if}
 
       {#if vitals.length > 0}
-        <section class="card" aria-labelledby="ht-vitals">
+        <section class="card page-card" aria-labelledby="ht-vitals">
           <div class="card-head">
             <h2 class="eyebrow" id="ht-vitals">Latest readings</h2>
             <button class="card-link" onclick={() => health.setView('vitals')}>All readings</button>
@@ -462,7 +462,7 @@
       {#if showFood || glucose}
         <div class="pair">
           {#if showFood}
-            <section class="card" aria-labelledby="ht-food">
+            <section class="card page-card" aria-labelledby="ht-food">
               <div class="card-head">
                 <h2 class="eyebrow" id="ht-food">Eaten today</h2>
                 <button class="card-link" onclick={() => health.setView('nutrition')}
@@ -491,7 +491,7 @@
           {/if}
 
           {#if glucose}
-            <section class="card" aria-labelledby="ht-glucose">
+            <section class="card page-card" aria-labelledby="ht-glucose">
               <h2 class="eyebrow" id="ht-glucose">Glucose today</h2>
               <div class="tiles">
                 <StatTile
@@ -512,7 +512,7 @@
       {/if}
 
       {#if alerts.length > 0}
-        <section class="card" aria-labelledby="ht-alerts">
+        <section class="card page-card" aria-labelledby="ht-alerts">
           <h2 class="eyebrow" id="ht-alerts">Medicine timing</h2>
           <ul class="notes">
             {#each alerts as a, i (i)}
@@ -527,7 +527,7 @@
       {/if}
 
       {#if labs.length > 0}
-        <section class="card" aria-labelledby="ht-labs">
+        <section class="card page-card" aria-labelledby="ht-labs">
           <div class="card-head">
             <h2 class="eyebrow" id="ht-labs">Tests coming due</h2>
             <button class="card-link" onclick={() => health.setView('records')}>Records</button>
@@ -549,7 +549,7 @@
       {/if}
 
       {#if workouts.length > 0}
-        <section class="card" aria-labelledby="ht-workouts">
+        <section class="card page-card" aria-labelledby="ht-workouts">
           <div class="card-head">
             <h2 class="eyebrow" id="ht-workouts">Workouts</h2>
             <button class="card-link" onclick={() => health.setView('activity')}
@@ -605,10 +605,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .card-head {
     display: flex;

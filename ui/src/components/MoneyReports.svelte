@@ -164,7 +164,7 @@
 <div class="reports scroll">
   <div class="page">
     <!-- Cash flow -->
-    <section class="card" aria-labelledby="rep-flow">
+    <section class="card page-card" aria-labelledby="rep-flow">
       <div class="card-head">
         <h2 class="eyebrow" id="rep-flow">Cash flow</h2>
         <div class="legend" aria-hidden="true">
@@ -243,7 +243,7 @@
     </section>
 
     <!-- Spending by category -->
-    <section class="card" aria-labelledby="rep-cats">
+    <section class="card page-card" aria-labelledby="rep-cats">
       <div class="card-head">
         <h2 class="eyebrow" id="rep-cats">Spending in {monthLabel(month)}</h2>
         {#if money.summary}
@@ -262,7 +262,7 @@
     </section>
 
     <!-- Net worth -->
-    <section class="card" aria-labelledby="rep-worth">
+    <section class="card page-card" aria-labelledby="rep-worth">
       <div class="card-head">
         <h2 class="eyebrow" id="rep-worth">Net worth</h2>
         {#if worthLast}
@@ -368,10 +368,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .card-head {
     display: flex;

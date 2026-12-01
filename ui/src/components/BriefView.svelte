@@ -904,11 +904,14 @@
     margin-top: var(--sp-8);
   }
 
+  /* In the reading column, as the words under it are (`.text`): only the
+     block margins are its own, or it would sit at the page's left edge while
+     the column is centred on a wide window. */
   .part-title {
     display: flex;
     align-items: center;
     gap: var(--sp-3);
-    margin: 0;
+    margin-block: 0;
     color: var(--fg);
     font-size: var(--text-md);
     font-weight: 650;

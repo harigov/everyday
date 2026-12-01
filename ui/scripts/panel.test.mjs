@@ -49,6 +49,41 @@ check('one card', m.visible(five.slice(0, 1)).shown.length, 1)
 check('no cards', m.visible([]), { shown: [], more: 0 })
 check('the limit is the shell’s', m.MAX_SHOWN, 3)
 check('a different limit', m.visible(five, 2).more, 3)
+check(
+  'a card closed here is not drawn, and the next comes up in its place',
+  m.visible(five, 3, new Set(['b'])).shown.map((c) => c.id),
+  ['a', 'c', 'd'],
+)
+check('nor counted among those waiting', m.visible(five, 3, new Set(['b'])).more, 1)
+check(
+  'closed lately: still hidden while the shell takes it down',
+  [...m.stillClosed({ a: 1000, b: 4000 }, 5500)],
+  ['b'],
+)
+check('a close the shell did nothing about runs out', [...m.stillClosed({ a: 1000 }, 5000)], [])
+check(
+  'a recording’s card is hidden, not stopped',
+  m.closeLabel({ owner: 'recording' }).includes('goes on'),
+  true,
+)
+check(
+  'a question in words closed is not answered',
+  m.closeLabel({ owner: 'ask', actions: [action('skip')] }),
+  'Close without answering',
+)
+ok(
+  'a yes-or-no closed is a no, and says so',
+  m
+    .closeLabel({ owner: 'ask', actions: [action('allow'), action('deny')] })
+    .includes('Don’t allow'),
+)
+check(
+  'a meeting offer closed is Not now',
+  m.closeLabel({ owner: 'meeting', actions: [action('notNow')] }),
+  'Not now',
+)
+check('a meeting card with no Not now just closes', m.closeLabel({ owner: 'meeting' }), 'Close')
+check('mail just closes', m.closeLabel({ owner: 'mail' }), 'Close')
 check('the quiet line', m.moreLabel(2), '+2 more')
 
 // ── the count, and words said twice ──────────────────────────────────────
@@ -155,7 +190,12 @@ const split = m.splitBlocks(recording)
 check(
   'what is happening now goes at the top',
   split.top.map((k) => k.key),
-  ['activity:0', 'clock:0'],
+  ['activity:0'],
+)
+check(
+  'and for how long in the head, beside the title',
+  split.head.map((k) => k.key),
+  ['clock:0'],
 )
 check(
   'the rest scrolls, in the order given',
@@ -199,6 +239,16 @@ ok('one card and its blocks fit the window', 32 + 246 + laptop <= 736 * m.MOST_O
 const twoUp = m.blocksBudget(1040, 2, 246)
 ok('two of them fit a taller screen’s window', 2 * (246 + twoUp) + 32 + 10 <= 1040 * m.MOST_OF_AREA)
 
+// A head drawn taller than its allowance takes it from the blocks.
+check('nothing measured yet: the budget as it was', m.fitBudget(300, card('x'), 0), 300)
+check('a head within its allowance', m.fitBudget(300, card('x'), m.headAllowance(card('x'))), 300)
+check(
+  'a head opened by Show all, 80 px over',
+  m.fitBudget(300, card('x', { body: 'b' }), m.headAllowance(card('x', { body: 'b' })) + 80),
+  220,
+)
+check('never less than enough to read by', m.fitBudget(150, card('x'), 900), m.LEAST_BLOCKS)
+
 // What a card is without the blocks that scroll.
 const bare = m.cardChrome(card('x'))
 check('a card with nothing but its head', bare, 26 + 28 + 40)
@@ -240,6 +290,33 @@ check(
   'a recording: what is happening now, the box, an answer to pick and the button',
   m.cardChrome(card('recording:1', { blocks: recording, actions: [action('stop')] })),
   bare + (12 + 36) + 12 + (12 + 40) + (12 + 36) + (12 + 32),
+)
+const tuckedBox = {
+  type: 'input',
+  id: 'note',
+  placeholder: '',
+  submit: 'Add',
+  multiline: false,
+  busy: false,
+  tucked: true,
+  modes: twoModes,
+}
+const recordingNow = (box) =>
+  card('recording:1', { blocks: [{ type: 'clock', sinceMs: 0 }, box], actions: [action('stop')] })
+check(
+  'a recording with its box tucked away: the head and the foot, the clock beside the title',
+  m.cardChrome(recordingNow(tuckedBox), () => false),
+  bare + (12 + 32),
+)
+check(
+  'and opened: the box, its ways to use it along the foot rather than over it',
+  m.cardChrome(recordingNow(tuckedBox), () => true),
+  bare + (12 + 40) + (12 + 32),
+)
+check(
+  'a tucked box counts as open unless said otherwise',
+  m.cardChrome(recordingNow(tuckedBox)),
+  m.cardChrome(recordingNow(tuckedBox), () => true),
 )
 const three = ['a', 'b', 'c'].map((id) => action(id))
 check(
@@ -634,6 +711,35 @@ check(
   [m.inputKey('mail:1', 'reply')],
 )
 
+// A box tucked away until wanted.
+const shut = { opened: false, draft: '', waiting: false }
+ok('a box that is not tucked is always drawn', m.boxOpen({ busy: false }, shut))
+ok('a tucked one is not, untouched', !m.boxOpen({ tucked: true, busy: false }, shut))
+ok(
+  'opened by one of its buttons',
+  m.boxOpen({ tucked: true, busy: false }, { ...shut, opened: true }),
+)
+ok(
+  'held open by words in it',
+  m.boxOpen({ tucked: true, busy: false }, { ...shut, draft: 'Budget' }),
+)
+ok('but not by spaces', !m.boxOpen({ tucked: true, busy: false }, { ...shut, draft: '  ' }))
+ok(
+  'by a submit not yet answered',
+  m.boxOpen({ tucked: true, busy: false }, { ...shut, waiting: true }),
+)
+ok('while the shell is busy with it', m.boxOpen({ tucked: true, busy: true }, shut))
+ok('and while it has an error to show', m.boxOpen({ tucked: true, busy: false, error: 'No' }, shut))
+check('its buttons are its modes, each with its mark', m.tuckButtons(tuckedBox), [
+  { mode: 'note', label: 'Note', glyph: 'pencil' },
+  { mode: 'ask', label: 'Ask', glyph: 'sparkle' },
+])
+check(
+  'or one, named for what it sends, where it has none',
+  m.tuckButtons({ id: 'reply', submit: 'Reply' }),
+  [{ mode: 'reply', label: 'Reply', glyph: 'reply' }],
+)
+
 // ── which cards are held ─────────────────────────────────────────────────
 
 check('the pointer goes on a card', m.holdChanges([], ['a', null], ['a', 'b']), {
@@ -699,6 +805,37 @@ ok(
   'until then, a hold by the pointer lapses after a few seconds',
   m.HOVER_LAPSE_MS >= 1000 && m.HOVER_LAPSE_MS < m.LOCK_MS * 2,
 )
+check('not followed: the short lapse', m.hoverLapse(false), m.HOVER_LAPSE_MS)
+check('followed: a longer one, but never none', m.hoverLapse(true), m.HOVER_IDLE_MS)
+ok(
+  'long enough to read a card by, short of a mail card’s whole time',
+  m.HOVER_IDLE_MS > m.HOVER_LAPSE_MS && m.HOVER_IDLE_MS <= 15_000,
+)
+// Fresh news of the pointer renews its hold; the webview's own does not.
+ok('a press is fresh', m.freshPointer(sign('pointerdown'), { x: 10, y: 20 }, 'a', 'a'))
+ok('a move somewhere new is fresh', m.freshPointer(sign('pointermove'), { x: 9, y: 20 }, 'a', 'a'))
+ok(
+  'the webview’s own event where the pointer last was is not',
+  !m.freshPointer(sign('pointerover'), { x: 10, y: 20 }, 'a', 'a'),
+)
+ok(
+  'unless it finds the pointer over another card',
+  m.freshPointer(sign('pointerover'), { x: 10, y: 20 }, 'b', 'a'),
+)
+ok('a press shows the pointer itself', m.pointerMoved(sign('pointerdown'), { x: 10, y: 20 }))
+ok(
+  'and so does anything somewhere new',
+  m.pointerMoved(sign('pointerover', 11, 20), { x: 10, y: 20 }),
+)
+ok(
+  'but not the webview’s own event where the pointer was given up',
+  !m.pointerMoved(sign('pointerover'), { x: 10, y: 20 }),
+)
+ok('with nowhere known, anything does', m.pointerMoved(sign('pointerover'), null))
+// A press on a card's head drags the window only once the pointer moves.
+ok('still: a click, not a drag', !m.dragStarts({ x: 10, y: 10 }, { x: 10, y: 10 }))
+ok('a pixel or two: still a click', !m.dragStarts({ x: 10, y: 10 }, { x: 12, y: 11 }))
+ok('a few pixels: a drag', m.dragStarts({ x: 10, y: 10 }, { x: 10 + m.DRAG_SLOP, y: 10 }))
 
 // ── what is kept by card ─────────────────────────────────────────────────
 

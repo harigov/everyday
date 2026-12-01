@@ -337,7 +337,7 @@
       />
     </div>
 
-    <section class="card" aria-labelledby="hs-nights">
+    <section class="card page-card" aria-labelledby="hs-nights">
       <h2 class="eyebrow" id="hs-nights">Nights</h2>
       {#if withData.length === 0}
         <p class="quiet">No sleep is recorded in this window.</p>
@@ -451,7 +451,7 @@
     </section>
 
     {#if selected}
-      <section class="card" aria-labelledby="hs-night">
+      <section class="card page-card" aria-labelledby="hs-night">
         <div class="night-head">
           <h2 class="eyebrow" id="hs-night">{heading}</h2>
         </div>
@@ -533,7 +533,7 @@
       </section>
 
       {#if typeof selected.score === 'number'}
-        <section class="card" aria-labelledby="hs-score">
+        <section class="card page-card" aria-labelledby="hs-score">
           <h2 class="eyebrow" id="hs-score">How the score was worked out</h2>
           <StatTile
             label="Sleep score"
@@ -590,10 +590,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
 
   .quiet {

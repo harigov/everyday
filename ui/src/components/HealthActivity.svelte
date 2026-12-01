@@ -101,7 +101,7 @@
         />
       </div>
 
-      <section class="card" aria-labelledby="ha-move">
+      <section class="card page-card" aria-labelledby="ha-move">
         <h2 class="eyebrow" id="ha-move">Active energy</h2>
         <HealthBars
           points={energy}
@@ -112,7 +112,7 @@
         />
       </section>
 
-      <section class="card" aria-labelledby="ha-exercise">
+      <section class="card page-card" aria-labelledby="ha-exercise">
         <h2 class="eyebrow" id="ha-exercise">Exercise</h2>
         <HealthBars
           points={exercise}
@@ -123,7 +123,7 @@
         />
       </section>
 
-      <section class="card" aria-labelledby="ha-steps">
+      <section class="card page-card" aria-labelledby="ha-steps">
         <h2 class="eyebrow" id="ha-steps">Steps</h2>
         <HealthBars
           points={steps}
@@ -134,7 +134,7 @@
         />
       </section>
 
-      <section class="card" aria-labelledby="ha-workouts">
+      <section class="card page-card" aria-labelledby="ha-workouts">
         <h2 class="eyebrow" id="ha-workouts">Workouts</h2>
         {#if workouts.length === 0}
           <p class="quiet">No workouts in this window.</p>
@@ -193,10 +193,6 @@
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
 
   .quiet {

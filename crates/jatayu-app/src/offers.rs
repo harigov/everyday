@@ -1350,9 +1350,18 @@ fn brief_blocks(brief: &MeetingBrief) -> Vec<crate::panel::Block> {
 /// [`crate::panel::on_action`].
 ///
 /// A button is answered as the notification's would be. A box is a talking
-/// point -- `done:{taskId}` -- and ticking it completes the task.
+/// point -- `done:{taskId}` -- and ticking it completes the task. Closing the
+/// card ([`crate::panel::DISMISS`]) is "Not now".
 pub fn on_panel_action(app: &AppHandle, key: &str, action: &str) {
-    if matches!(action, "take" | "join" | "notNow") {
+    if action == crate::panel::DISMISS {
+        // Closed: the card's own "Not now". Down at once, and its countdown
+        // with it -- one left running would take notes when it reached
+        // nought, whether or not the answer had got there first.
+        if drop_notice(app, key).is_none() {
+            crate::panel::dismiss(app, key);
+        }
+        on_notice_action(app, key, "notNow");
+    } else if matches!(action, "take" | "join" | "notNow") {
         on_notice_action(app, key, action);
     } else if let Some(task) = point_of(action) {
         let (app, key) = (app.clone(), key.to_string());

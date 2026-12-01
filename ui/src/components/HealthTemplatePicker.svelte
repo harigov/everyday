@@ -235,7 +235,7 @@
   })
 </script>
 
-<div class="picker">
+<div class="picker page-card">
   {#if !chosen}
     <div class="head">
       <h2 class="eyebrow">Add a condition from a template</h2>
@@ -457,10 +457,6 @@
     flex-direction: column;
     gap: var(--sp-2);
     min-width: 0;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
   }
   .head {
     display: flex;

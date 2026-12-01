@@ -7,17 +7,22 @@
   //
   // - the head, which is also the grip the panel is moved by: the app's mark
   //   and name, so a card is never a stranger's, the kicker in the colour of
-  //   the card's state, and the fold button; then the symbol of the app the
-  //   card is about, in that app's colour, beside the title -- and a countdown,
-  //   a meter or a spinner where the card has one;
-  // - what is happening now, never scrolled away: the activity and the clock;
+  //   the card's state, the fold button and the close button; then the symbol
+  //   of the app the card is about, in that app's colour, beside the title --
+  //   and a countdown, a meter, a running clock or a spinner where the card
+  //   has one. A title or a line under it too long for the head ends in "Show
+  //   all", which shows the whole of it;
+  // - what is happening now, never scrolled away: the activity;
   // - the blocks, which scroll inside the card when a long brief would push
   //   the buttons off the screen;
-  // - the box to type in and the answers to pick, over the buttons;
-  // - the buttons, the primary one rightmost;
+  // - the box to type in and the answers to pick, over the buttons -- a box
+  //   that is tucked away only once one of its buttons opens it;
+  // - the buttons, the primary one rightmost, and at the left a tucked box's
+  //   buttons ("Note", "Ask") or "More";
   // - along the bottom edge, the time left before the card goes by itself,
   //   draining, and stopped while the card is held: the pointer on it, someone
   //   typing in it, or words in its box not yet sent.
+  import { onMount } from 'svelte'
   import Logo from '../components/Logo.svelte'
   import Symbol from '../components/Symbol.svelte'
   import Glyph from './Glyph.svelte'
@@ -38,11 +43,14 @@
   import TextBlock from './blocks/TextBlock.svelte'
   import {
     actionGlyph,
+    closeLabel,
     drawnBlocks,
     drawnOrder,
     expiryKey,
     expiryView,
+    fitBudget,
     hasFolded,
+    inputMode,
     kindLook,
     silence,
     splitBlocks,
@@ -50,6 +58,7 @@
     sticksToBottom,
     toneColour,
     toneMark,
+    tuckButtons,
   } from './cards'
   import type { Decision, Panel, PanelAction, PanelCheck, PanelInput, Proposal } from './panel'
 
@@ -72,6 +81,8 @@
     onsubmit,
     ontoggle,
     onfold,
+    onclose,
+    onopen,
   }: {
     card: Panel
     /** The meter's bars, once the first reading has come. */
@@ -93,8 +104,16 @@
     checkOf: (check: PanelCheck) => { done: boolean; locked: boolean }
     /** How an action item is drawn: where it stands, and whether it is waiting on the shell. */
     proposalOf: (item: Proposal) => { state: Decision; locked: boolean }
-    /** What is in a box to type in, its mode, and whether sending is off. */
-    inputOf: (input: PanelInput) => { draft: string; picked: string | undefined; locked: boolean }
+    /**
+     * What is in a box to type in, its mode, whether sending is off, and
+     * whether it is drawn (a tucked one only once opened).
+     */
+    inputOf: (input: PanelInput) => {
+      draft: string
+      picked: string | undefined
+      locked: boolean
+      open: boolean
+    }
     onpress: (action: PanelAction) => void
     oncheck: (check: PanelCheck) => void
     ondecide: (item: Proposal, to: 'accepted' | 'rejected') => void
@@ -103,6 +122,10 @@
     onsubmit: (input: PanelInput, text: string) => void
     ontoggle: () => void
     onfold: () => void
+    /** The close button: the card is not wanted. */
+    onclose: () => void
+    /** A tucked box's button: open it in `mode`, with the keyboard in it. */
+    onopen: (input: PanelInput, mode: string) => void
   } = $props()
 
   /** What the meter shows before the first reading. */
@@ -116,6 +139,59 @@
   const actions = $derived(drawnOrder(card.actions))
   const expiry = $derived(expiryView(card.expires))
   const stick = $derived(sticksToBottom(parts.body))
+  /** The boxes tucked away, whose buttons are along the foot, open or not. */
+  const tucked = $derived(
+    parts.pinned.flatMap(({ block }) => (block.type === 'input' && block.tucked ? [block] : [])),
+  )
+
+  // A title or a line under it that the head cuts short ends in "Show all".
+  // Measured, not guessed: whether two lines of a title fit depends on the
+  // font and the words.
+  let titleEl = $state<HTMLElement | null>(null)
+  let bodyEl = $state<HTMLElement | null>(null)
+  let whole = $state(false)
+  let clamped = $state(false)
+
+  /** The head's height as drawn, for the blocks to give up what it takes beyond its allowance. */
+  let headHeight = $state(0)
+  /** The title and body "Show all" was pressed for: other words start cut short again. */
+  let wholeFor = ''
+
+  function measure() {
+    const cut = (el: HTMLElement | null) => el !== null && el.scrollHeight > el.clientHeight + 1
+    clamped = cut(titleEl) || cut(bodyEl)
+  }
+
+  $effect(() => {
+    const words = `${card.title}\u0000${card.body ?? ''}`
+    if (words !== wholeFor) {
+      wholeFor = words
+      whole = false
+    }
+  })
+
+  $effect(() => {
+    void card.title
+    void card.body
+    void folded
+    void whole
+    measure()
+  })
+
+  // Measured again whenever either changes size -- the clock or a meter
+  // beside the title takes more room, and lines that fitted no longer do --
+  // and once the card's own fonts are in.
+  $effect(() => {
+    const els = [titleEl, bodyEl].filter((el): el is HTMLElement => el !== null)
+    if (els.length === 0) return
+    const watch = new ResizeObserver(measure)
+    for (const el of els) watch.observe(el)
+    return () => watch.disconnect()
+  })
+
+  onMount(() => {
+    void document.fonts?.ready.then(measure)
+  })
 
   // The scrolling part keeps to its foot while it ends in a conversation and
   // the person has not scrolled up to read something earlier.
@@ -142,10 +218,10 @@
   data-tone={card.tone}
   style:--kind={look.colour}
   style:--tone={toneColour(card.tone)}
-  style:--blocks-max="{budget}px"
+  style:--blocks-max="{fitBudget(budget, card, headHeight)}px"
   aria-label="{card.kicker}: {card.title}"
 >
-  <header class="head" data-grip>
+  <header class="head" data-grip bind:clientHeight={headHeight}>
     <div class="mast">
       <span class="brand" title="Drag to move the panel · double-click to put it back">
         <Logo size={14} />
@@ -174,16 +250,35 @@
       >
         <Glyph name="chevron" size={14} weight={2} />
       </button>
+      <button
+        type="button"
+        class="close"
+        aria-label={closeLabel(card)}
+        title={closeLabel(card)}
+        onclick={onclose}
+      >
+        <Glyph name="close" size={13} weight={2} />
+      </button>
     </div>
     <div class="lead">
       <span class="symbol" aria-hidden="true"><Symbol name={look.symbol} size={20} /></span>
-      <div class="titles">
-        <h2 class="title">{card.title}</h2>
-        {#if card.body && !folded}<p class="body">{card.body}</p>{/if}
+      <div class="titles" class:whole>
+        <h2 class="title" bind:this={titleEl}>{card.title}</h2>
+        {#if card.body && !folded}<p class="body" bind:this={bodyEl}>{card.body}</p>{/if}
+        {#if (clamped || whole) && !folded}
+          <button type="button" class="all" aria-expanded={whole} onclick={() => (whole = !whole)}>
+            {whole ? 'Show less' : 'Show all'}
+          </button>
+        {/if}
       </div>
       {#if card.meter}
         <LevelMeter levels={levels ?? QUIET} />
       {/if}
+      {#each parts.head as { key, block } (key)}
+        {#if block.type === 'clock'}
+          <ClockBlock {block} />
+        {/if}
+      {/each}
       {#if count}
         <p class="count">
           <span class="num">{count.value}</span>
@@ -199,8 +294,6 @@
         {#each parts.top as { key, block } (key)}
           {#if block.type === 'activity'}
             <ActivityBlock {block} />
-          {:else if block.type === 'clock'}
-            <ClockBlock {block} />
           {/if}
         {/each}
       </div>
@@ -241,9 +334,12 @@
       </div>
     {/if}
 
-    {#if parts.pinned.length > 0}
+    {@const pinned = parts.pinned.filter(
+      ({ block }) => block.type !== 'input' || inputOf(block).open,
+    )}
+    {#if pinned.length > 0}
       <div class="pinned">
-        {#each parts.pinned as { key, block } (key)}
+        {#each pinned as { key, block } (key)}
           {#if block.type === 'choices'}
             <ChoicesBlock {block} {locked} {onpress} />
           {:else if block.type === 'input'}
@@ -262,8 +358,31 @@
       </div>
     {/if}
 
-    {#if foldable || actions.length > 0}
+    {#if foldable || actions.length > 0 || tucked.length > 0}
       <footer class="foot">
+        {#each tucked as input (input.id)}
+          {@const box = inputOf(input)}
+          {@const current = box.open ? (inputMode(input, box.picked).mode ?? input.id) : null}
+          <span class="tucks" role="group" aria-label="Write on the card">
+            {#each tuckButtons(input) as tuck (tuck.mode)}
+              <!-- Puts the caret in the box: `data-keyboard`, so the press
+                   asks for the keyboard (see `wantsKeyboard`), and a press
+                   that keeps it in the box when the box is open already. -->
+              <button
+                type="button"
+                class="tuck"
+                class:on={current === tuck.mode}
+                aria-pressed={current === tuck.mode}
+                data-keyboard
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => onopen(input, tuck.mode)}
+              >
+                <Glyph name={tuck.glyph} size={14} weight={1.9} />
+                <span>{tuck.label}</span>
+              </button>
+            {/each}
+          </span>
+        {/each}
         {#if foldable}
           <button type="button" class="more" aria-expanded={open} onclick={ontoggle}>
             {open ? 'Less' : 'More'}
@@ -432,11 +551,12 @@
     color: var(--tone);
   }
 
-  .fold {
+  .fold,
+  .close {
     flex: none;
     width: 24px;
     height: 24px;
-    margin: -2px -6px -2px 0;
+    margin: -2px 0;
     padding: 0;
     display: grid;
     place-items: center;
@@ -450,9 +570,15 @@
       color var(--fast) var(--ease);
   }
 
-  .fold:hover {
+  .fold:hover,
+  .close:hover {
     background: color-mix(in oklab, var(--fg) 8%, transparent);
     color: var(--fg);
+  }
+
+  /* The last thing in the head, at its corner, as a window's own close is. */
+  .close {
+    margin-right: -6px;
   }
 
   /* Pointing up while there is something to fold away, down when folded. */
@@ -511,6 +637,30 @@
   .folded .title {
     -webkit-line-clamp: 1;
     line-clamp: 1;
+  }
+
+  /* "Show all" pressed: the title and the line under it, whole. */
+  .whole .title,
+  .whole .body {
+    display: block;
+    -webkit-line-clamp: none;
+    line-clamp: none;
+  }
+
+  .all {
+    align-self: flex-start;
+    margin: 1px 0 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: color-mix(in oklab, var(--kind) 70%, var(--fg));
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .all:hover {
+    text-decoration: underline;
   }
 
   .body {
@@ -587,6 +737,43 @@
     align-items: center;
     gap: var(--sp-2);
     min-width: 0;
+  }
+
+  /* A tucked box's buttons: quiet pills at the foot's left, the one whose
+     box is open in its mode pressed in. */
+  .tucks {
+    flex: none;
+    display: inline-flex;
+    gap: 4px;
+  }
+
+  .tuck {
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 11px 0 9px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background var(--fast) var(--ease),
+      color var(--fast) var(--ease);
+  }
+
+  .tuck:hover {
+    background: color-mix(in oklab, var(--fg) 7%, transparent);
+    color: var(--fg);
+  }
+
+  .tuck.on {
+    background: color-mix(in oklab, var(--kind) 14%, transparent);
+    color: color-mix(in oklab, var(--kind) 70%, var(--fg));
   }
 
   .actions {
