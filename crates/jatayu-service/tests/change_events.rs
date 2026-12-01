@@ -1377,6 +1377,7 @@ async fn every_offline_write_announces_what_was_written_down() {
                         about: None,
                         focus: None,
                         check_days: None,
+                        send_check: None,
                     },
                     &settings.growth,
                     today,

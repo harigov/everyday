@@ -644,7 +644,11 @@ fn build_create_task(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Built> {
     // assistant work for later either.
     refuse_handing_over(ctx, None, &t)?;
     let caption = format!("Create task: {}", t.title);
-    Ok(Built { payload: Payload::Create { record: ProposedRecord::Task(t) }, caption, about: None })
+    Ok(Built {
+        payload: Payload::Create { record: ProposedRecord::Task(Box::new(t)) },
+        caption,
+        about: None,
+    })
 }
 
 /// Everything `update_task` does to the loaded record, without saving it --
@@ -898,7 +902,10 @@ fn build_update_task(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Built> {
     let caption = format!("Change task: {}", t.title);
     let about = About { kind: AboutKind::Task, id: t.id.to_string() };
     Ok(Built {
-        payload: Payload::Replace { record: ProposedRecord::Task(t), expected_updated_at },
+        payload: Payload::Replace {
+            record: ProposedRecord::Task(Box::new(t)),
+            expected_updated_at,
+        },
         caption,
         about: Some(about),
     })

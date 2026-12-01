@@ -686,6 +686,10 @@
       "role": {
         "$ref": "#/$defs/Role"
       },
+      "spoken": {
+        "description": "Said aloud rather than typed: a [`Role::User`] message from a voice\nsession, the words a recogniser heard. What keeps a reading of how\nsomebody writes from taking a mishearing for their grammar (see\n`crate::agent::growth::writing`).",
+        "type": "boolean"
+      },
       "toolCallId": {
         "default": null,
         "description": "Which call this message answers. Only ever set on [`Role::Tool`].",
@@ -11796,6 +11800,7 @@
         "description": "A record a proposal carries, whole.",
         "oneOf": [
           {
+            "description": "Boxed: a task carries its whole history of being put off and filed, and\nis the largest record a proposal holds.",
             "properties": {
               "kind": {
                 "const": "task",
@@ -12274,6 +12279,14 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "deferredFrom": {
+            "description": "The due dates it was put off from, oldest first, the last\n[`MAX_DEFERRED_FROM`] kept: the days it was planned for and left. What\nlets \"planned against done\" count a day a task was moved off as a day\nit was planned and not kept, rather than forget it.",
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "type": "array"
           },
           "dueDate": {
             "format": "date",
@@ -16493,6 +16506,14 @@
         "format": "uint32",
         "minimum": 0,
         "type": "integer"
+      },
+      "deferredFrom": {
+        "description": "The due dates it was put off from, oldest first, the last\n[`MAX_DEFERRED_FROM`] kept: the days it was planned for and left. What\nlets \"planned against done\" count a day a task was moved off as a day\nit was planned and not kept, rather than forget it.",
+        "items": {
+          "format": "date",
+          "type": "string"
+        },
+        "type": "array"
       },
       "dueDate": {
         "format": "date",

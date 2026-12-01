@@ -1916,6 +1916,8 @@ export interface Task {
   filed?: FilingMark | null
   /** How many times it has been put off (its due date moved later). Counted by the vault. */
   deferrals?: number
+  /** The due dates it was put off from, YYYY-MM-DD, oldest first; kept by the vault. */
+  deferredFrom?: string[]
 }
 
 /** Where a task came from -- `jatayu_core::task::TaskSource`. `subject` and
@@ -5103,6 +5105,8 @@ export interface AgentMessage {
    *  called, by name -- kept so later turns offer the same tools. Absent
    *  when none; the interface does not read it. */
   kits?: string[]
+  /** Said aloud in a voice session rather than typed. Absent is typed. */
+  spoken?: boolean
   createdAt: string
 }
 
@@ -8950,6 +8954,14 @@ export interface GrowthSources {
   time: boolean
   journal: boolean
   health: boolean
+  /** How they communicate: their own words in mail, meetings and chats, read for patterns nightly. */
+  writing: boolean
+  /** Tasks planned against done, what keeps being put off, time set aside against what happened. */
+  planning: boolean
+  /** Promises made and kept, replies owed, delegated work, who reaches out. */
+  followThrough: boolean
+  /** Meeting load, switching between applications, the longest stretch on one thing. */
+  focus: boolean
 }
 
 /** `AgentSettings.growth`. */
@@ -8967,6 +8979,10 @@ export const GROWTH_SOURCES = [
   'time',
   'journal',
   'health',
+  'writing',
+  'planning',
+  'followThrough',
+  'focus',
   'life',
 ] as const
 /** What a note was drawn from; `life` is what they told the assistant themselves. */
@@ -9017,6 +9033,8 @@ export interface GrowthNote {
   about?: GrowthAbout | null
   /** The focus it serves, by id. */
   focus?: string | null
+  /** A check before sending to offer, as one tap that adds it to Mail writing's checks. */
+  sendCheck?: string | null
   /** When it is looked back on, YYYY-MM-DD; set once they try it. */
   checkOn?: string | null
   /** The day they first said they would try it, YYYY-MM-DD. */
@@ -9064,6 +9082,54 @@ export interface GrowthView {
   review?: GrowthReview | null
   /** Themes turned down enough to be dropped. */
   dropped: string[]
+  /** The latest nightly read of how they write, while writing is a source. */
+  writing?: WritingReview | null
+}
+
+export const WRITING_CHANNELS = ['mail', 'meetings', 'chat'] as const
+/** Where their words were written. */
+export type WritingChannel = (typeof WRITING_CHANNELS)[number]
+
+export const WRITING_KINDS = ['clarity', 'structure', 'grammar', 'tone', 'length', 'other'] as const
+/** What kind of writing pattern it is. */
+export type WritingKind = (typeof WRITING_KINDS)[number]
+
+/** One recurring pattern in how they write. */
+export interface WritingPattern {
+  kind: WritingKind
+  pattern: string
+  /** How many samples showed it, out of `of`. */
+  count: number
+  of: number
+  channels: WritingChannel[]
+  /** Short quotes of their own words. */
+  examples: string[]
+  suggestion: string
+}
+
+/** Something they said they would do. */
+export interface WritingPromise {
+  what: string
+  to?: string | null
+  /** YYYY-MM-DD, when they said by when. */
+  due?: string | null
+  /** YYYY-MM-DD. */
+  madeOn: string
+  channel: WritingChannel
+  thread?: string | null
+  note?: NoteId | null
+}
+
+/** One night's read of how they write: patterns and promises, over seven days. */
+export interface WritingReview {
+  /** YYYY-MM-DD, the owner's day it was made. */
+  day: string
+  at: string
+  from: string
+  to: string
+  samples: { mail: number; meetings: number; chat: number }
+  patterns: WritingPattern[]
+  promises: WritingPromise[]
 }
 
 /** `talk_stats`: the person's part in one meeting, from its transcript. */

@@ -426,7 +426,16 @@ pub struct Task {
     /// `docs/plans/behaviour-change.md`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub deferrals: u32,
+    /// The due dates it was put off from, oldest first, the last
+    /// [`MAX_DEFERRED_FROM`] kept: the days it was planned for and left. What
+    /// lets "planned against done" count a day a task was moved off as a day
+    /// it was planned and not kept, rather than forget it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred_from: Vec<Date>,
 }
+
+/// How many of the dates a task was put off from it keeps.
+pub const MAX_DEFERRED_FROM: usize = 20;
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
@@ -717,6 +726,7 @@ impl Task {
             source: None,
             filed: None,
             deferrals: 0,
+            deferred_from: Vec::new(),
         }
     }
 
@@ -737,6 +747,9 @@ impl Task {
     pub fn keep_server_fields(&mut self, stored: &Task) {
         self.nudged_at = self.nudged_at.max(stored.nudged_at);
         self.deferrals = self.deferrals.max(stored.deferrals);
+        if stored.deferred_from.len() > self.deferred_from.len() {
+            self.deferred_from.clone_from(&stored.deferred_from);
+        }
         if self.filed.is_some() || stored.filed.is_none() {
             return;
         }

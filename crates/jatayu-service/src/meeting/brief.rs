@@ -2001,6 +2001,7 @@ mod tests {
             about: Some(GrowthAbout::Person { email: email.into(), name: None }),
             focus: None,
             check_days: None,
+            send_check: None,
         };
         vault
             .update_assistant_book(|book| {

@@ -115,7 +115,7 @@ async fn accept_proposal_on_a_bad_reference_declines_and_reports_no_second_chang
     let ghost_project = jatayu_core::ProjectId::new();
     let task = jatayu_core::Task::new("Buy the paint").in_project(ghost_project);
     let proposal = Proposal::new(
-        Payload::Create { record: ProposedRecord::Task(task) },
+        Payload::Create { record: ProposedRecord::Task(Box::new(task)) },
         "Create task",
         Timestamp::now(),
         "UTC",
@@ -326,8 +326,12 @@ async fn a_task_due_today_expires_tonight_and_stays_answered_for_the_week() {
 
     let mut task = jatayu_core::Task::new("Call the plumber");
     task.due_date = Some(jiff::civil::date(2026, 1, 1));
-    let proposal =
-        Proposal::new(Payload::Create { record: ProposedRecord::Task(task) }, "x", made_at, "UTC");
+    let proposal = Proposal::new(
+        Payload::Create { record: ProposedRecord::Task(Box::new(task)) },
+        "x",
+        made_at,
+        "UTC",
+    );
     vault.save_proposal(&proposal).unwrap();
 
     clock.set(made_at + jiff::SignedDuration::from_hours(24));

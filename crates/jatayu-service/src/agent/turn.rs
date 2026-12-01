@@ -801,6 +801,9 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         let mut asked =
             VaultMessage::user(conversation, prompt.clone()).with_attachments(pictures.clone());
         asked.files = files.clone();
+        // Words a recogniser heard, not words they typed: kept as such so a
+        // reading of how they write never takes a mishearing for grammar.
+        asked.spoken = spoken;
         asked
     };
     vault.save_message(&asked)?;

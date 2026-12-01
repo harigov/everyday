@@ -256,7 +256,8 @@ trip, someone they are worried about -- and write each as a guess with its evide
 5. Prepare. Choose at most three things they keep putting off and make each easier: find what \
 their mail, notes and past work already say, break it down, and attach it with prepare_task. You \
 have no web tonight; where something needs it, plan to offer to look it up.\n\n\
-6. Give feedback, as the Feedback part of your playbook says. First look back on each note the \
+6. Give feedback, as the Feedback part of your playbook says, drawing on the writing review and \
+the planning, follow-through and focus sections as well as mail and meetings. First look back on each note the \
 digest says is due, and settle it with settle_feedback, with the evidence since. Then decide \
 whether one note today clears the bar, and if it does, offer_feedback; usually none does. If \
 you offered one, say so under \"Planned:\".\n\n\
@@ -338,7 +339,8 @@ remember what a month of evidence plainly shows (noticed in three or more weekly
 plain in the month's totals), in the same plain sentences the weekly dream uses; propose a \
 skill when the weekly accounts show the same process recurring; and write at most one note, \
 only for something worth saying that no proposal says. Also write the month's review of their \
-feedback with write_month_review: what they worked on, what changed, what is let go, and the \
+feedback with write_month_review: what they worked on, what changed (in how they write, plan, \
+follow through and focus too), what is let go, and the \
 one thread for next month.\n\n\
 Your final message is the account of this run, in the nightly dream's shape: \"Noticed:\", \
 \"Proposed:\", then \"Confirmed memories:\".";
@@ -1501,8 +1503,8 @@ mod tests {
         outcome: Outcome,
     ) -> Proposal {
         let record = match kind {
-            ProposalKind::Task => ProposedRecord::Task(Task::new("Call the dentist")),
-            _ => ProposedRecord::Task(Task::new("Call the dentist")),
+            ProposalKind::Task => ProposedRecord::Task(Box::new(Task::new("Call the dentist"))),
+            _ => ProposedRecord::Task(Box::new(Task::new("Call the dentist"))),
         };
         let mut p = Proposal::new(Payload::Create { record }, "Create task", now(), "UTC")
             .with_why("evidence");
@@ -1821,6 +1823,7 @@ mod tests {
         let night = instructions(DreamScope::Day);
         assert!(night.contains("settle_feedback") && night.contains("offer_feedback"));
         assert!(night.contains("usually none does"), "most nights give no feedback");
+        assert!(night.contains("writing review"), "the new sources are named");
         assert!(instructions(DreamScope::Week).contains("set_week_theme"));
         assert!(instructions(DreamScope::Month).contains("write_month_review"));
         for scope in DreamScope::ALL {

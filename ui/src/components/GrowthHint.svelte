@@ -21,6 +21,16 @@
     note.about ? `${note.observation} (${aboutLabel(note.about)})` : note.observation,
   )
 
+  async function addCheck() {
+    error = null
+    try {
+      await growth.addSendCheck(note)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+  const checked = $derived(growth.checks[note.id])
+
   async function answer(response: 'try' | 'notForMe') {
     error = null
     try {
@@ -54,6 +64,21 @@
       >
         Not for me
       </button>
+      {#if note.sendCheck}
+        {#if checked}
+          <span class="added" role="status">
+            {checked === 'added' ? 'Added to your checks before sending' : 'Already in your checks'}
+          </span>
+        {:else}
+          <button
+            class="btn btn-sm"
+            disabled={growth.adding !== null}
+            onclick={() => void addCheck()}
+          >
+            Check this before I send
+          </button>
+        {/if}
+      {/if}
     {/if}
     <button
       class="close"
@@ -92,6 +117,10 @@
   }
   .text {
     min-width: 0;
+  }
+  .added {
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
   .close {
     display: inline-flex;

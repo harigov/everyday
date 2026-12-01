@@ -1216,6 +1216,16 @@ async fn run_dream(
         }
     }
 
+    // How they wrote this week, read once before the digest is built so
+    // that tonight's dream reads tonight's review. It checks for itself
+    // that feedback and its writing source are on and that today's is not
+    // already made, and never fails the dream.
+    if scope == DreamScope::Day
+        && settings.growth.cadence != jatayu_core::agent::growth::Cadence::Off
+    {
+        crate::agent::growth::writing::review(service, vault).await;
+    }
+
     // What the nightly dream reads of their life besides yesterday: their
     // priorities, the picture, their goals, habits and calendar, what is
     // stuck, their rhythm, and how it has reached them -- what it plans with.
@@ -1226,7 +1236,7 @@ async fn run_dream(
         blocking(move || {
             Ok(match scope {
                 DreamScope::Day => crate::agent::proactive::digest::life(&service, &vault),
-                scope => crate::agent::growth::scope_section(&service, &vault, scope),
+                scope => crate::agent::growth::scope_section(&service, &vault, scope, tier),
             })
         })
         .await

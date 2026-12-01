@@ -339,7 +339,7 @@ fn a_dream_reads_mail_only_from_the_accounts_it_is_given() {
 fn what_is_waiting_for_an_answer_is_named_so_a_dream_does_not_propose_it_twice() {
     use jatayu_core::{Payload, Proposal, ProposedRecord};
     let (_dir, vault) = vault_for_test();
-    let record = ProposedRecord::Task(Task::new("Call the dentist"));
+    let record = ProposedRecord::Task(Box::new(Task::new("Call the dentist")));
     let made = ts("2026-09-14T03:00:00Z");
     let proposal =
         Proposal::new(Payload::Create { record }, "Create task: Call the dentist", made, "UTC")
@@ -366,7 +366,7 @@ fn only_so_many_waiting_proposals_are_named_and_the_rest_are_counted() {
     use jatayu_core::{Payload, Proposal, ProposedRecord};
     let (_dir, vault) = vault_for_test();
     for n in 0..(dream::MAX_WAITING_LISTED + 3) {
-        let record = ProposedRecord::Task(Task::new(format!("Task {n}")));
+        let record = ProposedRecord::Task(Box::new(Task::new(format!("Task {n}"))));
         let at = ts("2026-09-14T03:00:00Z") + jiff::SignedDuration::from_secs(n as i64);
         vault
             .save_proposal(&Proposal::new(

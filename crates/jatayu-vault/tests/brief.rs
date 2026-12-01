@@ -913,6 +913,7 @@ fn growth_draft(
         about,
         focus: None,
         check_days: Some(3),
+        send_check: None,
     }
 }
 

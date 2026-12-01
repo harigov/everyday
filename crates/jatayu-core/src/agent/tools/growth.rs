@@ -22,8 +22,21 @@ use crate::id::NoteId;
 
 const VERDICTS: &[&str] = &["helped", "not_helpful", "still_trying"];
 const FOCUS_ACTIONS: &[&str] = &["add", "remove"];
-const SOURCES: &[&str] =
-    &["mail", "meetings", "reading", "people", "habits", "time", "journal", "health", "life"];
+const SOURCES: &[&str] = &[
+    "mail",
+    "meetings",
+    "reading",
+    "people",
+    "habits",
+    "time",
+    "journal",
+    "health",
+    "writing",
+    "planning",
+    "follow_through",
+    "focus",
+    "life",
+];
 
 pub(super) static TOOLS: &[Tool] = &[
     tool!(
@@ -36,7 +49,9 @@ pub(super) static TOOLS: &[Tool] = &[
          (and if not, why), the themes dropped because they were turned down, today's note, \
          the ones being tried and any whose look back is due, the notes of the last days \
          newest first with their evidence, what came of them and how they were answered, \
-         this week's theme and the last monthly review. Read it before you offer a note or \
+         this week's theme and the last monthly review. The writing review, planning, \
+         follow-through and focus figures are not in this record: they are in the Feedback \
+         section of the digest. Read it before you offer a note or \
          settle one: it is how you avoid repeating yourself, and how you see what helped.",
         run_feedback_record
     ),
@@ -46,7 +61,14 @@ pub(super) static TOOLS: &[Tool] = &[
         Agent,
         schema(
             vec![
-                ("source", one_of("What it was drawn from.", SOURCES)),
+                (
+                    "source",
+                    one_of(
+                        "What it was drawn from. writing is the nightly writing review; planning, \
+                         follow_through and focus are those sections of the digest.",
+                        SOURCES
+                    )
+                ),
                 (
                     "theme",
                     text(
@@ -86,13 +108,23 @@ pub(super) static TOOLS: &[Tool] = &[
                     "check_days",
                     number("Days after they try it to look back on it, 2 to 21. Defaults to 7.")
                 ),
+                (
+                    "send_check",
+                    text(
+                        "For a note about how they write: a check before sending that would \
+                         hold them to it, as a statement a message should meet -- 'The ask is \
+                         in the first two lines'. Offered as one tap that adds it to their \
+                         mail's checks before sending. At most 200 characters."
+                    )
+                ),
             ],
             &["source", "theme", "observation", "suggestion"]
         ),
         "Offer one piece of feedback: the evidence first, then one small thing to try. It \
          shows on their Home as 'One thing to try', in the brief, and -- when you say what \
          it is about -- beside a reply to that person, on a brief for a meeting with them, \
-         or on the meeting's own note. At most one a day, and most days none: read \
+         or on the meeting's own note. For a note about how they write, send_check can offer a \
+         check before sending. At most one a day, and most days none: read \
          feedback_record first, say nothing when there is nothing worth their time, and \
          never repeat a theme they have turned down. Observe what they did, never what \
          they are; no grades, no comparisons, no scolding; nothing from the journal or \
@@ -268,7 +300,7 @@ fn note_json(n: &crate::agent::growth::GrowthNote) -> Value {
 
 fn run_offer_feedback(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let source_word = args.str("source")?;
-    let source = GrowthSource::parse(&source_word.to_lowercase()).ok_or_else(|| {
+    let source = GrowthSource::parse(source_word).ok_or_else(|| {
         args.bad(format!("`source` must be one of {}, got {source_word:?}", SOURCES.join(", ")))
     })?;
     let forms = [
@@ -312,6 +344,7 @@ fn run_offer_feedback(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         about,
         focus: args.opt_str("focus").map(|f| f.trim().to_string()),
         check_days,
+        send_check: args.opt_str("send_check").map(|c| c.trim().to_string()),
     };
     let settings = ctx.vault.agent_settings()?.growth;
     let now = ctx.now().timestamp();

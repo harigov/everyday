@@ -29,6 +29,7 @@
 
 pub mod mail;
 pub mod prompts;
+pub mod writing;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, Weekday};
@@ -77,6 +78,8 @@ pub const DROP_WINDOW_DAYS: i32 = 90;
 pub const FEW_A_WEEK: usize = 3;
 /// How far back the interface's "recent" list reaches, in days.
 pub const RECENT_DAYS: i32 = 30;
+/// How old a writing review may be and still be shown as the week's.
+pub const WRITING_FRESH_DAYS: i64 = 2;
 
 // ---- settings ---------------------------------------------------------------
 
@@ -100,8 +103,14 @@ pub enum Cadence {
 /// and health are off until the person turns them on: what they wrote in
 /// confidence, and their body, are theirs to offer. Money is not here at
 /// all: no dream ever reads it.
+///
+/// Read through [`GrowthSourcesWire`]: settings saved before writing,
+/// planning, follow-through and focus existed take each of those from the
+/// switches it reads under -- writing from mail or meetings, follow-through
+/// from mail, focus from time -- so somebody who had turned mail off does not
+/// find their sent mail read for patterns after an upgrade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", from = "GrowthSourcesWire")]
 pub struct GrowthSources {
     /// The replies they send: length, tone, clarity, how quickly, what they
     /// promised.
@@ -121,6 +130,21 @@ pub struct GrowthSources {
     pub journal: bool,
     /// Their health trackers.
     pub health: bool,
+    /// How they communicate: their own words in the mail they send, what
+    /// they said in meetings and what they write to the assistant -- clarity,
+    /// structure, tone, grammar -- read for patterns once a night
+    /// ([`WritingReview`]), never for a single slip.
+    pub writing: bool,
+    /// How they plan and get through what they plan: tasks planned against
+    /// done, what keeps being put off, time set aside against what happened.
+    pub planning: bool,
+    /// What they said they would do and whether it happened: promises in their
+    /// mail and meetings, replies they owe, delegated work gone quiet, who
+    /// starts the conversations that matter.
+    pub follow_through: bool,
+    /// How their attention is spent: a day cut up by meetings, switching
+    /// between applications, the longest stretch they had on one thing.
+    pub focus: bool,
 }
 
 impl Default for GrowthSources {
@@ -134,6 +158,52 @@ impl Default for GrowthSources {
             time: true,
             journal: false,
             health: false,
+            writing: true,
+            planning: true,
+            follow_through: true,
+            focus: true,
+        }
+    }
+}
+
+/// [`GrowthSources`] as stored, every switch optional: what a record from
+/// before a switch existed reads as.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GrowthSourcesWire {
+    mail: Option<bool>,
+    meetings: Option<bool>,
+    reading: Option<bool>,
+    people: Option<bool>,
+    habits: Option<bool>,
+    time: Option<bool>,
+    journal: Option<bool>,
+    health: Option<bool>,
+    writing: Option<bool>,
+    planning: Option<bool>,
+    follow_through: Option<bool>,
+    focus: Option<bool>,
+}
+
+impl From<GrowthSourcesWire> for GrowthSources {
+    fn from(w: GrowthSourcesWire) -> Self {
+        let d = GrowthSources::default();
+        let mail = w.mail.unwrap_or(d.mail);
+        let meetings = w.meetings.unwrap_or(d.meetings);
+        let time = w.time.unwrap_or(d.time);
+        GrowthSources {
+            mail,
+            meetings,
+            reading: w.reading.unwrap_or(d.reading),
+            people: w.people.unwrap_or(d.people),
+            habits: w.habits.unwrap_or(d.habits),
+            time,
+            journal: w.journal.unwrap_or(d.journal),
+            health: w.health.unwrap_or(d.health),
+            writing: w.writing.unwrap_or(mail || meetings),
+            planning: w.planning.unwrap_or(d.planning),
+            follow_through: w.follow_through.unwrap_or(mail),
+            focus: w.focus.unwrap_or(time),
         }
     }
 }
@@ -151,6 +221,10 @@ impl GrowthSources {
             GrowthSource::Time => self.time,
             GrowthSource::Journal => self.journal,
             GrowthSource::Health => self.health,
+            GrowthSource::Writing => self.writing,
+            GrowthSource::Planning => self.planning,
+            GrowthSource::FollowThrough => self.follow_through,
+            GrowthSource::Focus => self.focus,
             GrowthSource::Life => true,
         }
     }
@@ -180,12 +254,20 @@ pub enum GrowthSource {
     Time,
     Journal,
     Health,
+    /// How they communicate.
+    Writing,
+    /// How they plan and execute.
+    Planning,
+    /// Promises, replies owed, delegated work, who reaches out.
+    FollowThrough,
+    /// How their attention is spent.
+    Focus,
     /// What they told the assistant themselves, in a conversation.
     Life,
 }
 
 impl GrowthSource {
-    pub const ALL: [GrowthSource; 9] = [
+    pub const ALL: [GrowthSource; 13] = [
         GrowthSource::Mail,
         GrowthSource::Meetings,
         GrowthSource::Reading,
@@ -194,6 +276,10 @@ impl GrowthSource {
         GrowthSource::Time,
         GrowthSource::Journal,
         GrowthSource::Health,
+        GrowthSource::Writing,
+        GrowthSource::Planning,
+        GrowthSource::FollowThrough,
+        GrowthSource::Focus,
         GrowthSource::Life,
     ];
 
@@ -208,13 +294,20 @@ impl GrowthSource {
             GrowthSource::Time => "time",
             GrowthSource::Journal => "journal",
             GrowthSource::Health => "health",
+            GrowthSource::Writing => "writing",
+            GrowthSource::Planning => "planning",
+            GrowthSource::FollowThrough => "followThrough",
+            GrowthSource::Focus => "focus",
             GrowthSource::Life => "life",
         }
     }
 
-    /// The source written as `word`, if it is one.
+    /// The source written as `word`, if it is one: any case, with or without
+    /// an underscore -- "followThrough", "follow_through", "FOLLOWTHROUGH".
     pub fn parse(word: &str) -> Option<GrowthSource> {
-        Self::ALL.into_iter().find(|s| s.as_str() == word.trim())
+        let bare = |w: &str| w.trim().replace('_', "").to_lowercase();
+        let word = bare(word);
+        Self::ALL.into_iter().find(|s| bare(s.as_str()) == word)
     }
 }
 
@@ -364,6 +457,12 @@ pub struct GrowthNote {
     /// The [`GrowthFocus`] it serves, by id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
+    /// A check before sending that would hold them to it -- "The ask is in
+    /// the first two lines" -- offered as one tap that adds it to Settings ->
+    /// Mail writing's checks ([`crate::mail::MailWriting::send_checks`]). For
+    /// a note about how they write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_check: Option<String>,
     /// When to look back: set once they try it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_on: Option<Date>,
@@ -427,7 +526,15 @@ pub struct Growth {
     pub week: Option<GrowthTheme>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<GrowthReview>,
+    /// The latest read of how they write, made once a night. See
+    /// [`WritingReview`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writing: Option<WritingReview>,
 }
+
+pub use writing::{
+    Promise, WritingChannel, WritingKind, WritingPattern, WritingReview, WritingSamples,
+};
 
 /// A note as the assistant offers it, before it has an id or a status.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -440,6 +547,8 @@ pub struct NoteDraft {
     pub focus: Option<String>,
     /// Days after trying it to look back; `None` is [`DEFAULT_CHECK_DAYS`].
     pub check_days: Option<i32>,
+    /// See [`GrowthNote::send_check`].
+    pub send_check: Option<String>,
 }
 
 /// `theme` as it is compared: lower case, letters and digits only, one space
@@ -487,6 +596,7 @@ impl Growth {
             && self.notes.is_empty()
             && self.week.is_none()
             && self.review.is_none()
+            && self.writing.is_none()
     }
 
     /// Whether a new note may be offered on the owner's day `today`, and if
@@ -558,6 +668,20 @@ impl Growth {
         if let Some(about) = &draft.about {
             about.validate()?;
         }
+        // One line, as Mail writing keeps its checks: a check with a line
+        // break in it would be refused when they tapped to add it.
+        let send_check = draft
+            .send_check
+            .as_deref()
+            .map(|c| c.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|c| !c.is_empty());
+        if let Some(check) = &send_check {
+            check_len(
+                "the check before sending",
+                check,
+                crate::mail::writing::MAX_SEND_CHECK_CHARS,
+            )?;
+        }
         if !settings.sources.allows(draft.source) {
             return Err(Error::Invalid(format!(
                 "they have not let you draw feedback from {}; leave it alone",
@@ -600,6 +724,7 @@ impl Growth {
             suggestion: draft.suggestion.trim().to_string(),
             about,
             focus: draft.focus,
+            send_check,
             check_on: None,
             tried_on: None,
             check_days,
@@ -919,6 +1044,8 @@ pub struct GrowthView {
     pub review: Option<GrowthReview>,
     /// Themes turned down enough to be dropped.
     pub dropped: Vec<String>,
+    /// The latest read of how they write, while they let feedback look at it.
+    pub writing: Option<WritingReview>,
 }
 
 impl GrowthView {
@@ -936,6 +1063,13 @@ impl GrowthView {
             week: growth.week_theme(today, Weekday::Monday).cloned(),
             review: growth.review.clone(),
             dropped: growth.dropped_themes(today),
+            // Only a fresh one: a review is not replaced on a night with too
+            // little writing or a failed call, and an old one is not "the last
+            // seven days".
+            writing: growth.writing.clone().filter(|w| {
+                settings.sources.writing
+                    && (0..=WRITING_FRESH_DAYS).contains(&days_between(w.day, today))
+            }),
         }
     }
 }
@@ -958,6 +1092,7 @@ mod tests {
             about: Some(GrowthAbout::Person { email: "Sam@Example.com".into(), name: None }),
             focus: None,
             check_days: None,
+            send_check: None,
         }
     }
 
@@ -1172,6 +1307,35 @@ mod tests {
         }
         assert_eq!(g.notes.len(), MAX_NOTES_KEPT);
         assert_eq!(g.notes[0].theme, "t5");
+    }
+
+    #[test]
+    fn settings_from_before_the_new_sources_take_them_from_the_old_switches() {
+        let old: GrowthSources = serde_json::from_value(
+            serde_json::json!({ "mail": false, "meetings": false, "time": false }),
+        )
+        .unwrap();
+        assert!(!old.writing && !old.follow_through && !old.focus);
+        assert!(old.planning, "planning reads tasks and the calendar, under no older switch");
+        let kept: GrowthSources =
+            serde_json::from_value(serde_json::json!({ "mail": false, "writing": true })).unwrap();
+        assert!(kept.writing, "a choice made is kept");
+        let fresh: GrowthSources = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(fresh, GrowthSources::default());
+        let back: GrowthSources =
+            serde_json::from_value(serde_json::to_value(GrowthSources::default()).unwrap())
+                .unwrap();
+        assert_eq!(back, GrowthSources::default());
+    }
+
+    #[test]
+    fn a_check_before_sending_is_kept_on_one_line() {
+        let mut g = Growth::default();
+        let d = date(2026, 11, 30);
+        let mut with = draft("ask first");
+        with.send_check = Some("The ask is first\n and has a date ".into());
+        let n = g.offer(with, &GrowthSettings::default(), d, ts(d)).unwrap();
+        assert_eq!(n.send_check.as_deref(), Some("The ask is first and has a date"));
     }
 
     #[test]

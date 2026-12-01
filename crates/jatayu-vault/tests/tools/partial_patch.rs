@@ -196,9 +196,12 @@ fn update_task_touches_only_the_named_field() {
         "due_date",
         serde_json::json!({"task_id": task_id, "due_date": "2026-09-12"}),
         &mut |t| {
-            t.due_date = Some("2026-09-12".parse().unwrap());
             // Moving a deadline later is putting the task off, which the
-            // vault counts on its own.
+            // vault counts on its own, keeping the date it was moved from.
+            if let Some(was) = t.due_date {
+                t.deferred_from.push(was);
+            }
+            t.due_date = Some("2026-09-12".parse().unwrap());
             t.deferrals += 1;
         },
     );

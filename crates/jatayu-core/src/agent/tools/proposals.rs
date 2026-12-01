@@ -504,11 +504,11 @@ mod tests {
         use crate::task::Task;
 
         refuse_if_not_acceptable_from_chat(&Payload::Create {
-            record: crate::proposal::ProposedRecord::Task(Task::new("Book the dentist")),
+            record: crate::proposal::ProposedRecord::Task(Box::new(Task::new("Book the dentist"))),
         })
         .unwrap();
         refuse_if_not_acceptable_from_chat(&Payload::Replace {
-            record: crate::proposal::ProposedRecord::Task(Task::new("Book the dentist")),
+            record: crate::proposal::ProposedRecord::Task(Box::new(Task::new("Book the dentist"))),
             expected_updated_at: jiff::Timestamp::now(),
         })
         .unwrap();

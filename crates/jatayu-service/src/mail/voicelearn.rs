@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use jatayu_core::Vault;
 use jatayu_core::account::Account;
-use jatayu_core::id::MailMessageId;
+use jatayu_core::id::{MailMessageId, ThreadId};
 use jatayu_core::llm::{ModelAccess, ModelTier};
 use jatayu_core::mail::learning::MAX_NOTES_CHARS;
 use jatayu_core::mail::{
@@ -289,6 +289,9 @@ fn readable_accounts(vault: &Vault) -> CommandResult<(Vec<Account>, ModelAccess)
 pub(crate) struct Case {
     /// The message they answered, for the replies offered for it.
     pub answered: MailMessageId,
+    /// The thread they replied in, so what a reply promised can point back
+    /// to it.
+    pub thread: ThreadId,
     /// Who sent it, as a mail reader shows a sender.
     pub from: String,
     pub subject: String,
@@ -367,6 +370,7 @@ pub(crate) fn case_from(
         .unwrap_or_default();
     Some(Case {
         answered: theirs.id,
+        thread: reply.thread_id,
         from: crate::mail::address::display_address(&theirs.from),
         subject: theirs.subject.trim().to_string(),
         their_words: their_own.split_whitespace().count() as u32,
@@ -825,6 +829,7 @@ mod tests {
     fn case(n: usize, offered: &[&str]) -> Case {
         Case {
             answered: MailMessageId::new(),
+            thread: ThreadId::new(),
             from: format!("Sender {n} <s{n}@example.com>"),
             subject: format!("Subject {n}"),
             theirs: format!("Their message {n}"),

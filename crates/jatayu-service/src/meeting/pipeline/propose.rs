@@ -209,7 +209,7 @@ async fn save(
     let caption = task.title.clone();
     let why = clip(&format!("From {meeting}"), jatayu_core::proposal::MAX_WHY_CHARS);
     let proposal = Proposal::new(
-        Payload::Create { record: ProposedRecord::Task(task) },
+        Payload::Create { record: ProposedRecord::Task(Box::new(task)) },
         caption,
         jiff::Timestamp::now(),
         tz,

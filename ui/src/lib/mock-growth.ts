@@ -12,6 +12,7 @@ import type {
   GrowthSettings,
   GrowthView,
   TalkStats,
+  WritingReview,
 } from './types'
 
 export const MOCK_GROWTH_COMMANDS: ReadonlySet<string> = new Set([
@@ -49,6 +50,10 @@ const DEFAULT_SETTINGS: GrowthSettings = {
     time: true,
     journal: false,
     health: false,
+    writing: true,
+    planning: true,
+    followThrough: true,
+    focus: true,
   },
 }
 
@@ -83,6 +88,7 @@ let notes: GrowthNote[] = [
     suggestion: 'Try three lines in your next reply to Sam: the answer, the ask, the date.',
     about: { type: 'person', email: 'sam@example.com', name: 'Sam Lee' },
     focus: 'f-1',
+    sendCheck: 'The answer is in the first two lines',
     checkOn: dayIso(-1),
     checkDays: 7,
     status: 'trying',
@@ -119,6 +125,51 @@ let notes: GrowthNote[] = [
     settledAt: at(-7, 4),
   },
 ]
+
+// A night's read of how they write: two patterns and the promises found.
+const WRITING: WritingReview = {
+  day: dayIso(0),
+  at: at(0, 4),
+  from: dayIso(-7),
+  to: dayIso(-1),
+  samples: { mail: 23, meetings: 4, chat: 11 },
+  patterns: [
+    {
+      kind: 'structure',
+      pattern: 'The ask comes in the last paragraph, after the background.',
+      count: 9,
+      of: 23,
+      channels: ['mail'],
+      examples: ['…so given all that, could you sign off by Thursday?'],
+      suggestion: 'Lead with the ask, then give the background.',
+    },
+    {
+      kind: 'tone',
+      pattern: 'Requests open with an apology.',
+      count: 5,
+      of: 23,
+      channels: ['mail', 'chat'],
+      examples: ['Sorry to bother you again, but'],
+      suggestion: 'Drop the apology and make the request plainly.',
+    },
+  ],
+  promises: [
+    {
+      what: 'send Sam the revised deck',
+      to: 'Sam Lee',
+      due: dayIso(1),
+      madeOn: dayIso(-3),
+      channel: 'mail',
+    },
+    {
+      what: 'share the hiring scorecard with Priya',
+      to: 'Priya Raman',
+      madeOn: dayIso(-2),
+      channel: 'meetings',
+      note: 'n-meeting-done',
+    },
+  ],
+}
 
 let settingsOf: () => { on: boolean; settings: GrowthSettings } = () => ({
   on: true,
@@ -159,6 +210,7 @@ function view(): GrowthView {
       at: at(-1, 5),
     },
     dropped: [],
+    writing: settings.sources.writing ? WRITING : null,
   }
 }
 
