@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    Args, Built, Tool, ToolContext, delete_built, describe_by_id, done, empty_schema, flag,
-    limit_arg, list, load_by_id, run_delete, schema, text,
+    Args, Built, Hears, Keeps, Recoverable, Tool, ToolContext, delete_built, describe_by_id, done,
+    empty_schema, flag, limit_arg, list, load_by_id, run_delete, schema, text,
 };
 use crate::error::{Error, Result};
 use crate::id::{NoteId, TemplateId};
@@ -16,79 +16,92 @@ use crate::template::{Context, Template};
 use crate::timestamped::Timestamped;
 
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "list_notes",
-        Read,
-        Notes,
-        schema(
-            vec![
-                ("tags", list("Keep only notes carrying every one of these tags.")),
-                ("pinned", flag("Keep only pinned notes.")),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "Notes matching a filter, most recently changed first. Returns summaries \u{2014} \
-         id, title, tags, the first line \u{2014} not the text. Call get_note for the body, \
-         or search to find one by what it says rather than by tag.",
-        run_list_notes
-    ),
-    tool!(
-        "get_note",
-        Read,
-        Notes,
-        schema(vec![("note_id", text("Id from list_notes or search."))], &["note_id"]),
-        "One note in full, its body rendered as Markdown.",
-        run_get_note
-    ),
-    tool!(
-        "list_templates",
-        Read,
-        Notes,
-        empty_schema(),
-        "The templates they keep: shapes a journal entry, a note or a meeting's notes \
-         start from, each with where it is offered and its text. In the text, {{date}}, \
-         {{weekday}}, {{week}} and the like are filled in for the day it is used, and the \
-         line under each heading is a prompt the writer answers. To start writing from \
-         one, pass its name to create_entry or create_note as `template`.",
-        run_list_templates
-    ),
-    tool!(
-        "create_note",
-        Write,
-        Notes,
-        schema(
-            vec![
-                ("title", text("What to call it. Worth setting: notes are found by name.")),
-                (
-                    "body",
-                    text(
-                        "The text. Markdown: paragraphs, headings, lists, tables. Required \
-                         unless a template is given, after whose text it goes."
-                    )
-                ),
-                (
-                    "template",
-                    text(
-                        "Start it from this template, by name or id from list_templates, \
-                         filled in for today."
-                    )
-                ),
-                ("tags", list("Tags to attach.")),
-                ("pinned", flag("Keep it at the top of the list.")),
-            ],
-            &[]
-        ),
-        "Write a note. This is where anything longer than a couple of paragraphs \
-         belongs \u{2014} a report, a plan, a summary, a list of what you found. Prefer it \
-         to a journal entry for writing of your own: an entry is somebody's record of \
-         a day they lived, and filling their journal with your reports spoils it.",
-        run_create_note,
-        None,
-        Some(build_create_note)
-    ),
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "list_notes",
+            Read,
+            Notes,
+            schema(
+                vec![
+                    ("tags", list("Keep only notes carrying every one of these tags.")),
+                    ("pinned", flag("Keep only pinned notes.")),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "Notes matching a filter, most recently changed first. Returns summaries \u{2014} \
+             id, title, tags, the first line \u{2014} not the text. Call get_note for the body, \
+             or search to find one by what it says rather than by tag.",
+            run_list_notes
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "get_note",
+            Read,
+            Notes,
+            schema(vec![("note_id", text("Id from list_notes or search."))], &["note_id"]),
+            "One note in full, its body rendered as Markdown.",
+            run_get_note
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_templates",
+            Read,
+            Notes,
+            empty_schema(),
+            "The templates they keep: shapes a journal entry, a note or a meeting's notes \
+             start from, each with where it is offered and its text. In the text, {{date}}, \
+             {{weekday}}, {{week}} and the like are filled in for the day it is used, and the \
+             line under each heading is a prompt the writer answers. To start writing from \
+             one, pass its name to create_entry or create_note as `template`.",
+            run_list_templates
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "create_note",
+            Write,
+            Notes,
+            schema(
+                vec![
+                    ("title", text("What to call it. Worth setting: notes are found by name.")),
+                    (
+                        "body",
+                        text(
+                            "The text. Markdown: paragraphs, headings, lists, tables. Required \
+                             unless a template is given, after whose text it goes."
+                        )
+                    ),
+                    (
+                        "template",
+                        text(
+                            "Start it from this template, by name or id from list_templates, \
+                             filled in for today."
+                        )
+                    ),
+                    ("tags", list("Tags to attach.")),
+                    ("pinned", flag("Keep it at the top of the list.")),
+                ],
+                &[]
+            ),
+            "Write a note. This is where anything longer than a couple of paragraphs \
+             belongs \u{2014} a report, a plan, a summary, a list of what you found. Prefer it \
+             to a journal entry for writing of your own: an entry is somebody's record of \
+             a day they lived, and filling their journal with your reports spoils it.",
+            run_create_note,
+            None,
+            Some(build_create_note)
+        )
+    },
     Tool {
         destructive_when: Some(replaces_note_text),
+        keeps: Some(Keeps::No),
         ..tool!(
             "update_note",
             Write,
@@ -112,17 +125,21 @@ pub(super) static TOOLS: &[Tool] = &[
             Some(build_update_note)
         )
     },
-    tool!(
-        "delete_note",
-        Destructive,
-        Notes,
-        schema(vec![("note_id", text("Id of the note to delete."))], &["note_id"]),
-        "Permanently delete a note. There is no undo. Only do this when explicitly \
-         asked to delete that specific note.",
-        run_delete_note,
-        Some(describe_delete_note),
-        Some(build_delete_note)
-    ),
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_note",
+            Destructive,
+            Notes,
+            schema(vec![("note_id", text("Id of the note to delete."))], &["note_id"]),
+            "Delete a note. It goes to Recently deleted, where the person can put it back \
+             for 30 days. Only do this when explicitly asked to delete that specific note.",
+            run_delete_note,
+            Some(describe_delete_note),
+            Some(build_delete_note)
+        )
+    },
 ];
 
 fn describe_delete_note(ctx: &ToolContext<'_>, args: &Args<'_>) -> Option<String> {

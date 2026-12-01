@@ -188,13 +188,17 @@ impl ParsedMessage {
             .map(|part| part.contents().to_vec());
 
         Self {
-            message_id: message.message_id().map(str::to_string),
+            message_id: message
+                .message_id()
+                .map(str::to_string)
+                .filter(|id| is_safe_message_id(id)),
             in_reply_to: message
                 .in_reply_to()
                 .as_text_list()
                 .and_then(|list| list.first())
                 .map(|s| normalize_message_id(s))
-                .or_else(|| message.in_reply_to().as_text().map(normalize_message_id)),
+                .or_else(|| message.in_reply_to().as_text().map(normalize_message_id))
+                .filter(|id| is_safe_message_id(id)),
             references: header_id_list(message.references()),
             date: message
                 .date()
@@ -245,13 +249,26 @@ fn genuine_text_body(message: &RawMessage<'_>) -> Option<String> {
 }
 
 fn header_id_list(value: &mail_parser::HeaderValue<'_>) -> Vec<String> {
-    if let Some(list) = value.as_text_list() {
+    let ids: Vec<String> = if let Some(list) = value.as_text_list() {
         list.iter().map(|s| normalize_message_id(s)).collect()
     } else if let Some(text) = value.as_text() {
         vec![normalize_message_id(text)]
     } else {
         Vec::new()
-    }
+    };
+    ids.into_iter().filter(|id| is_safe_message_id(id)).collect()
+}
+
+/// Whether `id` is fit to be copied into a header of our own: something,
+/// with no whitespace and no control character in it. A stranger's
+/// `Message-ID` that carries a bare CR or LF (mail-parser can hand one back
+/// from an obsolete folded or quoted form) would, copied into the
+/// `In-Reply-To` or `References` of a reply, end that header and begin a
+/// header of the stranger's choosing -- a `Bcc:`, say. Such an id is not
+/// kept at all, here at parse and again where a reply is built, so no path
+/// from a message to a header skips the check.
+pub fn is_safe_message_id(id: &str) -> bool {
+    !id.is_empty() && !id.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 /// Strips the `<...>` a `Message-ID`, `In-Reply-To` or `References` value
@@ -393,6 +410,17 @@ Hello.\r\n";
             header.contains("<mailto:leave@example.com>")
                 && header.contains("<https://example.com/u/abc>")
         );
+    }
+
+    #[test]
+    fn an_id_with_a_control_character_or_space_is_not_kept() {
+        assert!(is_safe_message_id("abc@example.com"));
+        assert!(!is_safe_message_id("abc@example.com\rBcc: x@evil.test"));
+        assert!(!is_safe_message_id("a b@example.com"));
+        assert!(!is_safe_message_id(""));
+        let raw = "From: a@example.com\r\nMessage-ID: <ok@example.com>\r\nReferences: <one@example.com> <bad\rid@example.com>\r\n\r\nHi\r\n";
+        let parsed = parse(raw.as_bytes()).unwrap();
+        assert!(parsed.references.iter().all(|r| is_safe_message_id(r)), "{:?}", parsed.references);
     }
 
     #[test]

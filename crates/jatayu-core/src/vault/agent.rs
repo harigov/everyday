@@ -263,8 +263,19 @@ impl Vault {
         Ok(())
     }
 
+    /// Delete a conversation and its messages. Kept in Recently deleted
+    /// first, unless it is the transcript of a routine run or a background
+    /// job: those are housekeeping that cleans itself up with the run or job,
+    /// not something somebody wrote.
     pub fn delete_conversation(&self, id: ConversationId) -> Result<()> {
         self.writable()?;
+        self.keep_deleted_conversation(id)?;
+        self.remove_conversation(id)
+    }
+
+    /// The delete itself, with no copy kept: what a routine's deletion does to
+    /// its runs' transcripts, which are not the person's to get back.
+    pub(super) fn remove_conversation(&self, id: ConversationId) -> Result<()> {
         // The messages that held files, named before they go: afterwards
         // there is nothing left to say which they were. Skipped on a
         // backend with no catalog, where it would be a read of the whole
@@ -281,6 +292,35 @@ impl Vault {
             self.drop_file_refs(RefOwner::new(RefKind::Message, message));
         }
         self.wrote(RecordKind::Conversation, id);
+        Ok(())
+    }
+
+    /// Keep a conversation and its messages in Recently deleted, ahead of the
+    /// delete. A thread that is not there keeps nothing, and one that is a
+    /// run's or a job's transcript is not kept.
+    fn keep_deleted_conversation(&self, id: ConversationId) -> Result<()> {
+        use crate::trash::{Trashed, agent::TrashedConversation};
+        let Ok(conversation) = self.conversation(id) else { return Ok(()) };
+        if conversation.run_id.is_some() || conversation.job_id.is_some() {
+            return Ok(());
+        }
+        let messages = self.messages(id)?;
+        let title = if conversation.title.trim().is_empty() {
+            super::trash::untitled(crate::trash::TrashKind::Conversation)
+        } else {
+            conversation.title.clone()
+        };
+        let detail = match messages.len() {
+            0 => None,
+            1 => Some("with 1 message".to_string()),
+            n => Some(format!("with {n} messages")),
+        };
+        self.keep_deleted(
+            id.to_string(),
+            title,
+            detail,
+            Trashed::Conversation(TrashedConversation { conversation, messages }),
+        )?;
         Ok(())
     }
 
@@ -499,8 +539,25 @@ impl Vault {
         Ok(memory)
     }
 
+    /// Delete a memory, keeping it in Recently deleted first. The assistant's
+    /// own housekeeping (trimming a group to its ceiling) does not come through
+    /// here and keeps nothing.
     pub fn delete_memory(&self, id: MemoryId) -> Result<()> {
         self.writable()?;
+        if let Some(memory) = self.memories()?.into_iter().find(|m| m.id == id) {
+            let title = Conversation::title_from(&memory.text);
+            let title = if title.is_empty() {
+                super::trash::untitled(crate::trash::TrashKind::Memory)
+            } else {
+                title
+            };
+            self.keep_deleted(
+                id.to_string(),
+                title,
+                None,
+                crate::trash::Trashed::Memory(crate::trash::agent::TrashedMemory { memory }),
+            )?;
+        }
         self.with_agent(|a| a.delete_memory(id))?;
         self.wrote(RecordKind::Memory, id);
         Ok(())
@@ -520,8 +577,22 @@ impl Vault {
         Ok(())
     }
 
+    /// Delete a skill, keeping it in Recently deleted first.
     pub fn delete_skill(&self, id: SkillId) -> Result<()> {
         self.writable()?;
+        if let Some(skill) = self.skills()?.into_iter().find(|s| s.id == id) {
+            let title = if skill.name.trim().is_empty() {
+                super::trash::untitled(crate::trash::TrashKind::Skill)
+            } else {
+                skill.name.clone()
+            };
+            self.keep_deleted(
+                id.to_string(),
+                title,
+                None,
+                crate::trash::Trashed::Skill(crate::trash::agent::TrashedSkill { skill }),
+            )?;
+        }
         self.with_agent(|a| a.delete_skill(id))?;
         self.wrote(RecordKind::Skill, id);
         Ok(())

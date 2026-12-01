@@ -24,13 +24,21 @@ pub struct TrashRef {
     pub id: TrashId,
 }
 
-async fn list_trash(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<Vec<TrashSummary>> {
+async fn list_trash(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    _args: Nothing,
+) -> CommandResult<Vec<TrashSummary>> {
     svc.on_vault(move |vault| vault.trashed()).await
 }
 
 /// Put one entry back. An event goes through its calendar's server first --
 /// see [`crate::accountcal::restore`]; everything else is the vault's alone.
-async fn restore_trash(svc: Arc<Service>, _ctx: Ctx, args: TrashRef) -> CommandResult<TrashSummary> {
+async fn restore_trash(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: TrashRef,
+) -> CommandResult<TrashSummary> {
     let id = args.id;
     let kind = svc.on_vault(move |vault| vault.trash_entry(id).map(|e| e.summary.kind)).await?;
     let restored = if kind == TrashKind::Event {

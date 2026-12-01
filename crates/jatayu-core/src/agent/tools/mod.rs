@@ -157,6 +157,7 @@ mod skills;
 mod tasks;
 mod time;
 mod trackers;
+mod trash;
 
 pub use journals::{READ_OWN_JOURNAL, WRITE_OWN_JOURNAL};
 pub use kits::{
@@ -834,6 +835,10 @@ pub const NOT_OVER_MCP: &[&str] = &[
     // The person's answer to the assistant's own work.
     "accept_proposal",
     "decline_proposal",
+    // Recently deleted holds entries of every domain, so only the person's own
+    // whole copy of the app lists or revives them.
+    "list_deleted",
+    "restore_deleted",
 ];
 
 /// Whether `name` is one of [`NOT_OVER_MCP`].
@@ -1699,6 +1704,7 @@ fn all() -> &'static [Tool] {
             health::TOOLS,
             proactive::TOOLS,
             growth::TOOLS,
+            trash::TOOLS,
         ]
         .concat()
     })

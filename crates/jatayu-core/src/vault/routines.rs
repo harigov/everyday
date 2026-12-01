@@ -112,16 +112,43 @@ impl Vault {
         if routine.kind.is_owned() {
             return Err(owned_refusal(&routine.kind));
         }
+        // The routine alone is kept in Recently deleted: its runs and their
+        // transcripts are housekeeping, and are not brought back with it.
+        let title = if routine.name.trim().is_empty() {
+            super::trash::untitled(crate::trash::TrashKind::Routine)
+        } else {
+            routine.name.clone()
+        };
+        self.keep_deleted(
+            id.to_string(),
+            title,
+            None,
+            crate::trash::Trashed::Routine(crate::trash::agent::TrashedRoutine {
+                routine: routine.clone(),
+            }),
+        )?;
         let runs = self.with_routines(|r| r.list_runs(&RunQuery::for_routine(id)))?;
         for run in &runs {
             if let Some(conversation) = run.conversation_id {
                 // Best effort: a transcript already gone is not a reason to
                 // refuse to delete the routine.
-                let _ = self.delete_conversation(conversation);
+                let _ = self.remove_conversation(conversation);
             }
         }
         self.with_routines(|r| r.delete_routine(id))?;
         self.wrote(RecordKind::Routine, id);
+        Ok(())
+    }
+
+    /// Write a routine back from Recently deleted, under its own id. Checked
+    /// as any save is, except that the area a `BeforeEvent` trigger names is
+    /// not looked for: it may have been deleted since, and a routine that
+    /// cannot come back for that reason would be stuck there until the sweep.
+    pub(crate) fn restore_routine(&self, routine: &Routine) -> Result<()> {
+        self.writable()?;
+        routine.validate()?;
+        self.with_routines(|r| r.put_routine(routine))?;
+        self.wrote(RecordKind::Routine, routine.id);
         Ok(())
     }
 

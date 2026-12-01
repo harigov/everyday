@@ -1119,7 +1119,9 @@
 {#if pendingForget}
   <ConfirmDialog
     title="Forget this?"
-    detail={'“' + pendingForget.text + '” will be removed. This cannot be undone.'}
+    detail={'“' +
+      pendingForget.text +
+      '” will be removed. It goes to Recently deleted first, where it can be put back.'}
     confirmLabel="Forget"
     onconfirm={forget}
     oncancel={() => (pendingForget = null)}

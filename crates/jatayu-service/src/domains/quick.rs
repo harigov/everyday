@@ -600,6 +600,7 @@ async fn quick_entry_readings(
     ctx: Ctx,
     args: EntryRef,
 ) -> CommandResult<Vec<Reading>> {
+    ctx.require(crate::ctx::Scope::Journals)?;
     let vault = svc.require()?;
     let (trackers, reserved) = recordable_trackers(&vault).await?;
     let id = args.entry_id;
@@ -616,6 +617,7 @@ async fn quick_entry_readings(
 
 /// J2 — a title for a day.
 async fn quick_entry_title(svc: Arc<Service>, ctx: Ctx, args: EntryRef) -> CommandResult<String> {
+    ctx.require(crate::ctx::Scope::Journals)?;
     let id = args.entry_id;
     let answer: quick::TextAnswer = ask(&svc, &ctx, "journal.title", move |vault, qctx| {
         let entry = vault.entry(id)?;
@@ -627,6 +629,7 @@ async fn quick_entry_title(svc: Arc<Service>, ctx: Ctx, args: EntryRef) -> Comma
 
 /// J3 — tags and a purpose for a day.
 async fn quick_entry_labels(svc: Arc<Service>, ctx: Ctx, args: EntryRef) -> CommandResult<Labels> {
+    ctx.require(crate::ctx::Scope::Journals)?;
     let vault = svc.require()?;
     let (areas, goals) = {
         let vault = vault.clone();
@@ -652,6 +655,7 @@ pub struct NoteRef {
 
 /// N1 — a title for a note.
 async fn quick_note_title(svc: Arc<Service>, ctx: Ctx, args: NoteRef) -> CommandResult<String> {
+    ctx.require(crate::ctx::Scope::Notes)?;
     let id = args.note_id;
     let answer: quick::TextAnswer = ask(&svc, &ctx, "notes.title", move |vault, qctx| {
         let note = vault.note(id)?;
@@ -667,6 +671,7 @@ async fn quick_note_tasks(
     ctx: Ctx,
     args: NoteRef,
 ) -> CommandResult<Vec<quick::TaskDraft>> {
+    ctx.require(crate::ctx::Scope::Notes)?;
     let id = args.note_id;
     let mut answer: quick::TasksAnswer = ask(&svc, &ctx, "notes.tasks", move |vault, qctx| {
         let note = vault.note(id)?;
@@ -680,6 +685,7 @@ async fn quick_note_tasks(
 
 /// N3 — tags and a purpose for a note.
 async fn quick_note_labels(svc: Arc<Service>, ctx: Ctx, args: NoteRef) -> CommandResult<Labels> {
+    ctx.require(crate::ctx::Scope::Notes)?;
     let vault = svc.require()?;
     let (areas, goals) = {
         let vault = vault.clone();

@@ -1358,22 +1358,36 @@ impl Brief {
     }
 
     /// The first message of an act turn.
+    ///
+    /// What the person asked for and the watch's rule are theirs, above the
+    /// fence. The two looks are the watched service's own writing, and what
+    /// they have been told is what a model wrote after reading them, so all
+    /// of it sits inside the fence for somebody else's words -- cleaned of
+    /// any copy of the fence itself -- and the turn starts as one that has
+    /// heard a stranger: a save it makes on that say-so is put to the person,
+    /// as it would be after a mail.
     fn act_prompt(&self, verdict: Verdict) -> String {
         let before = self.before.as_deref().unwrap_or(FIRST_LOOK);
         let mut out = format!(
             "A watch of yours has something to tell the person, and they asked you to do \
              something about it as well.\n\nWhat is watched: {}\nWhen they asked to be told: \
-             {}\nThe time now: {}\n\nWhat they asked you to do:\n{}\n\nWhat the last look \
-             saw:\n\"\"\"\n{}\n\"\"\"\n\nWhat this look sees:\n\"\"\"\n{}\n\"\"\"\n\nWhat they have \
-             been told already:\n{}\n\n",
+             {}\nThe time now: {}\n\nWhat they asked you to do:\n{}\n\n",
             self.what,
             self.rule(),
             self.clock.now,
             self.act,
-            clip_chars(before, MODEL_OBSERVATION_CHARS),
-            clip_chars(&self.now, MODEL_OBSERVATION_CHARS),
-            self.told_lines(),
         );
+        out.push_str(&crate::agent::fenced_as_untrusted(
+            "what the watched service returned, and what was told of it",
+            &format!(
+                "What the last look saw:\n{}\n\nWhat this look sees:\n{}\n\nWhat they have \
+                 been told already:\n{}",
+                clip_chars(before, MODEL_OBSERVATION_CHARS),
+                clip_chars(&self.now, MODEL_OBSERVATION_CHARS),
+                self.told_lines(),
+            ),
+        ));
+        out.push_str("\n\n");
         if verdict == Verdict::TellAndStop {
             out.push_str(
                 "What they asked about is over, so this is the last message this watch sends: \
@@ -2452,6 +2466,15 @@ mod tests {
         ] {
             assert!(act.contains(needle), "{needle}: {act}");
         }
+        // What the service returned is fenced as somebody else's writing, so
+        // the turn starts as having heard a stranger; what the person asked
+        // for stays above the fence.
+        let (own, fenced) = act
+            .split_once(jatayu_core::prompt::UNTRUSTED_OPEN)
+            .expect("the looks are fenced as somebody else's writing");
+        assert!(own.contains("read the failing step's log and say why"));
+        assert!(!own.contains("status: failed, step lint"), "{own}");
+        assert!(fenced.contains("status: failed, step lint"), "{fenced}");
         assert!(!act.contains("is over"));
         assert!(acting.act_prompt(Verdict::TellAndStop).contains("is over"));
         assert!(ACT_CONTEXT.contains("do not ask one"));

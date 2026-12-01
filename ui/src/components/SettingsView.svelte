@@ -274,6 +274,15 @@
       group: 'platform',
       about: 'Your records, taken out of or brought into the vault.',
     },
+    // Beside Data: what was deleted from any app, for a while, before it
+    // goes for good. See `RecentlyDeleted`.
+    {
+      id: 'trash',
+      label: 'Recently deleted',
+      icon: 'trash',
+      group: 'platform',
+      about: 'What you deleted lately, from every app, and can still put back.',
+    },
     {
       id: 'vault',
       label: 'Vault',

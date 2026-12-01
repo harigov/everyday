@@ -33,6 +33,12 @@ pub(super) struct TurnMeta {
     /// by [`build`], which offers a job none of the tools in
     /// [`tools::Domain::Jobs`] but `report_progress`, and only to a project.
     pub(super) job: bool,
+    /// The domains this turn may not reach: [`WITHHELD_FROM_JOBS`] for a job,
+    /// and whatever the caller that started it may not see
+    /// ([`Turn::caller_withheld`]). Handed to every [`ToolContext`] this turn
+    /// builds, and read by [`build`] to leave out the tools that would hand
+    /// the answer over anyway.
+    pub(super) withheld: Vec<tools::Domain>,
     /// Set when this turn is a *project's* own: a job of the kind
     /// [`jatayu_core::JobKind::Project`], read from the record in
     /// [`run_turn`]. Read by [`build`], which offers it `report_progress`
@@ -401,6 +407,7 @@ pub(super) fn build(
         tools::available_for(&vault, Some(&caller), Some(&assistant_provider))
             .into_iter()
             .filter(|tool| jobs.offers(tool))
+            .filter(|tool| tools::offered_despite(tool, &meta.withheld))
             .filter(|tool| files_offered(tool, may_look_at_files))
             .filter(|tool| !meta.read_only || tool.effect == tools::Effect::Read)
             .collect();

@@ -1006,6 +1006,27 @@ class FeedState {
     return outcomes
   }
 
+  /**
+   * Send the unsubscribe email of one newsletter whose way out waited for a
+   * press of its own (`needsConfirmation`): that sender's source, alone.
+   * `null` when it is not in the Feed any more, or the ask failed (said).
+   */
+  async sendUnsubscribe(o: UnsubscribeOutcome): Promise<UnsubscribeOutcome | null> {
+    const source = this.sources.find(
+      (s) => s.source.kind.type === 'mail' && s.source.kind.sender === o.email,
+    )
+    if (!source) return null
+    let outcomes: UnsubscribeOutcome[]
+    try {
+      outcomes = await this.#track(api.unsubscribeNewsSources([source.source.id]))
+    } catch (e) {
+      await handle(e, () => this.#reloadAll())
+      return null
+    }
+    await this.#reloadAll()
+    return outcomes.find((r) => r.email === o.email) ?? outcomes[0] ?? null
+  }
+
   /** Put away what `unsubscribeSources` left for the person to do. */
   dismissUnsubscribeResults(): void {
     this.unsubscribeResults = null

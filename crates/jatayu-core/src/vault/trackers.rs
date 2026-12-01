@@ -16,6 +16,8 @@ use crate::store::purpose::{GoalQuery, PurposeWindow};
 use crate::store::trackers::{ReadingQuery, TrackerDay, TrackerStore};
 use crate::timestamped::Timestamped;
 use crate::tracker::{Reading, Target, TargetProgress, Tracker, TrackerSource};
+use crate::trash::Trashed;
+use crate::trash::tasks::{TrashedReading, TrashedTracker};
 use jiff::civil::Date;
 use std::collections::BTreeMap;
 
@@ -45,6 +47,7 @@ impl Vault {
         self.writable()?;
         let mut tracker = tracker.clone();
         tracker.normalize();
+        tracker.check()?;
         if tracker.name.is_empty() {
             return Err(Error::Invalid("a tracker needs a name".into()));
         }
@@ -68,8 +71,30 @@ impl Vault {
     /// `shown_trackers` is skipped when the strip is built, and rewriting
     /// six journals to tidy one list is a great deal of writing to avoid an
     /// `if let`.
+    ///
+    /// Kept in Recently deleted first, readings and all, so "added by
+    /// mistake" and "deleted the wrong one" are both undoable.
     pub fn delete_tracker(&self, id: TrackerId) -> Result<u64> {
         self.writable()?;
+        match self.with_trackers(|t| t.get_tracker(id)) {
+            Ok(tracker) => {
+                let query = ReadingQuery { tracker_ids: vec![id], ..Default::default() };
+                let readings = self.with_trackers(|t| t.list_readings(&query))?;
+                let detail = match readings.len() {
+                    0 => None,
+                    1 => Some("with 1 reading".to_string()),
+                    n => Some(format!("with {n} readings")),
+                };
+                self.keep_deleted(
+                    id.to_string(),
+                    tracker.name.clone(),
+                    detail,
+                    Trashed::Tracker(TrashedTracker { tracker, readings }),
+                )?;
+            }
+            Err(Error::NotFound { .. }) => {}
+            Err(e) => return Err(e),
+        }
         let count = self.with_trackers(|t| t.delete_tracker(id))?;
         self.wrote(RecordKind::Tracker, id);
         Ok(count)
@@ -403,10 +428,58 @@ impl Vault {
         Ok(())
     }
 
+    /// Kept in Recently deleted first.
     pub fn delete_reading(&self, id: ReadingId) -> Result<()> {
         self.writable()?;
+        match self.with_trackers(|t| t.get_reading(id)) {
+            Ok(reading) => {
+                let name = self
+                    .with_trackers(|t| t.get_tracker(reading.tracker_id))
+                    .map(|t| t.name)
+                    .unwrap_or_else(|_| "Reading".to_string());
+                self.keep_deleted(
+                    id.to_string(),
+                    format!("{name}, {}", reading.local_date),
+                    None,
+                    Trashed::Reading(TrashedReading { reading }),
+                )?;
+            }
+            Err(Error::NotFound { .. }) => {}
+            Err(e) => return Err(e),
+        }
         self.with_trackers(|t| t.delete_reading(id))?;
         self.wrote(RecordKind::Reading, id);
+        Ok(())
+    }
+
+    /// Write a trashed tracker and its readings back exactly as they were.
+    /// Not [`Vault::save_tracker`] and [`Vault::save_reading`]: those stamp a
+    /// fresh `updated_at`, and a record put back should read as it did.
+    pub(crate) fn put_back_tracker(&self, tracker: &Tracker, readings: &[Reading]) -> Result<()> {
+        self.writable()?;
+        self.with_trackers(|t| {
+            t.put_tracker(tracker)?;
+            readings.iter().try_for_each(|r| t.put_reading(r))
+        })?;
+        self.wrote(RecordKind::Tracker, tracker.id);
+        for r in readings {
+            self.wrote(RecordKind::Reading, r.id);
+        }
+        Ok(())
+    }
+
+    /// Write a trashed reading back as it was, if its tracker is still there
+    /// to name -- a reading under a tracker that is gone is a row nothing can
+    /// name, which is what [`Vault::save_reading`] refuses too.
+    pub(crate) fn put_back_reading(&self, reading: &Reading) -> Result<()> {
+        self.writable()?;
+        if self.tracker(reading.tracker_id).is_err() {
+            return Err(Error::Invalid(
+                "this reading's tracker is gone; put the tracker back first".into(),
+            ));
+        }
+        self.with_trackers(|t| t.put_reading(reading))?;
+        self.wrote(RecordKind::Reading, reading.id);
         Ok(())
     }
 

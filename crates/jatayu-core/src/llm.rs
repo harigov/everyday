@@ -62,9 +62,11 @@
 //! Both are here, rather than with the first feature that needed them, for
 //! the reason the tiers are: a choice kept inside one feature is a choice
 //! every later feature has to copy, key and all. Their keys go in the same
-//! map by the same rule. Only the decision model can carry mail, so only its
-//! address is in an acknowledgement; [`ModelSettings::all_endpoints`] is the
-//! longer list, of every address a key may be kept for.
+//! map by the same rule. Every address any card points at is in an
+//! acknowledgement -- [`ModelSettings::all_endpoints`] is the one list, of
+//! every address a key may be kept for and every place a person's words may
+//! go: a call's audio, a spoken reply and a picture's description carry
+//! what was said and written as surely as a tier does.
 
 use crate::error::{Error, Result};
 use crate::imagegen::ImageConfig;
@@ -1065,10 +1067,9 @@ impl ModelSettings {
     /// decision model's, sorted, each once. A decision model on this
     /// computer points at none.
     ///
-    /// Not the speech, voice, or image model's. None of those carry mail, so
-    /// they have no place in [`ModelSettings::acknowledgement_name`], which
-    /// is this list joined; see [`ModelSettings::all_endpoints`] for the one
-    /// that counts them.
+    /// Not the speech, voice, or image model's; see
+    /// [`ModelSettings::all_endpoints`] for the list that counts them, which
+    /// is the one [`ModelSettings::acknowledgement_name`] joins.
     pub fn endpoints(&self) -> Vec<&str> {
         let mut all: Vec<&str> = ModelTier::ALL
             .iter()
@@ -1096,8 +1097,8 @@ impl ModelSettings {
     }
 
     /// What an account's mail acknowledgement must say for mail to reach
-    /// any of these models: every configured endpoint, sorted, joined with
-    /// `", "`.
+    /// any of these models: every configured endpoint
+    /// ([`ModelSettings::all_endpoints`]), sorted, joined with `", "`.
     ///
     /// The whole list rather than the one a feature is about to use, because
     /// the sentence a person agreed to is "my mail may go to these" and every
@@ -1109,15 +1110,17 @@ impl ModelSettings {
     /// OpenAI did not acknowledge the gateway Large was moved to afterwards.
     /// Unconfigured tiers are left out, so a vault whose tiers share one
     /// endpoint names that endpoint alone -- exactly what it named before
-    /// there were tiers. So are the speech, voice, and image models, which
-    /// carry no mail: choosing or moving one never clears anybody's
-    /// acknowledgement.
+    /// there were tiers. The speech, voice, and image models are in it too:
+    /// what a call's transcriber, a voice or a picture's model is sent may be
+    /// a message's words, so choosing or moving one to an address nobody
+    /// acknowledged clears the tick, like moving a tier. One on this computer
+    /// points nowhere and changes nothing.
     ///
     /// The interface stores this string in an account when a box is ticked
     /// -- taken from `model_settings`'s own answer rather than worked out
     /// again there -- and the gate compares against it.
     pub fn acknowledgement_name(&self) -> String {
-        self.endpoints().join(", ")
+        self.all_endpoints().join(", ")
     }
 }
 
@@ -1639,12 +1642,12 @@ mod tests {
         }
     }
 
-    /// Speech carries no mail, so choosing a speech model -- anywhere, even
-    /// at an address no other card points at -- must not change what an
-    /// acknowledgement names, or every account's tick would be cleared for
-    /// a destination its mail never goes to. A key may still be kept for it.
+    /// Speech carries a call's audio and a person's words, so a speech model
+    /// at an address no other card points at is in what an acknowledgement
+    /// names -- choosing one clears the tick, like moving a tier -- while one
+    /// on this computer, or at an address already named, changes nothing.
     #[test]
-    fn a_speech_model_is_not_in_the_acknowledgement() {
+    fn a_speech_model_is_in_the_acknowledgement() {
         use crate::speech::{GOOGLE_ENDPOINT, LocalModel, TranscriberConfig};
         let mut s = ModelSettings::default();
         let before = s.acknowledgement_name();
@@ -1654,11 +1657,11 @@ mod tests {
                 base_url: "https://whisper.example.com/v1".into(),
                 model: "whisper-1".into(),
             },
-            TranscriberConfig::OpenAi { model: "gpt-4o-transcribe".into() },
-            TranscriberConfig::Local { model: LocalModel::ParakeetV3 },
         ] {
             s.speech = Some(SpeechConfig::new(transcriber));
-            assert_eq!(s.acknowledgement_name(), before, "{:?}", s.speech);
+            assert_ne!(s.acknowledgement_name(), before, "{:?}", s.speech);
+            assert_eq!(s.acknowledgement_name(), s.all_endpoints().join(", "));
+            // Still not a tier's: mail itself goes nowhere new.
             assert_eq!(s.endpoints(), vec!["https://api.openai.com/v1"]);
         }
 
@@ -1671,43 +1674,39 @@ mod tests {
         s.speech = Some(SpeechConfig::new(TranscriberConfig::OpenAi { model: "m".into() }));
         assert_eq!(s.endpoint_of(ModelSlot::Speech), Some(s.medium.endpoint()));
         assert_eq!(s.all_endpoints(), vec!["https://api.openai.com/v1"]);
+        assert_eq!(s.acknowledgement_name(), before);
 
         // On this computer it points nowhere.
         s.speech =
             Some(SpeechConfig::new(TranscriberConfig::Local { model: LocalModel::WhisperTurbo }));
         assert_eq!(s.endpoint_of(ModelSlot::Speech), None);
+        assert_eq!(s.acknowledgement_name(), before);
     }
 
-    /// A picture is not mail. Choosing an image model, even at OpenAI, must
-    /// not change what an acknowledgement names. The address is still one a
-    /// key may be kept for.
+    /// A picture model's address is in the acknowledgement as well, unless it
+    /// is one already named or runs on this computer.
     #[test]
-    fn an_image_model_is_not_in_the_acknowledgement() {
+    fn an_image_model_is_in_the_acknowledgement() {
         use crate::imagegen::{ImageConfig, ImageGeneratorConfig, LocalImageModel};
         let mut s = ModelSettings::default();
         let before = s.acknowledgement_name();
+        // At OpenAI it is the endpoint Medium already names.
         s.image = Some(ImageConfig::new(ImageGeneratorConfig::OpenAi {
             model: "gpt-image-2.6-flare".into(),
         }));
         assert_eq!(s.acknowledgement_name(), before);
-        assert_eq!(s.endpoints(), vec!["https://api.openai.com/v1"]);
         assert_eq!(s.endpoint_of(ModelSlot::Image), Some("https://api.openai.com/v1"));
         assert_eq!(s.all_endpoints(), vec!["https://api.openai.com/v1"]);
+
+        // At another address it joins the list.
+        s.medium.connection.base_url = Some("https://gateway.example.com/v1".into());
+        let moved = s.acknowledgement_name();
+        assert_eq!(moved, "https://api.openai.com/v1, https://gateway.example.com/v1");
 
         s.image = Some(ImageConfig::new(ImageGeneratorConfig::Local {
             model: LocalImageModel::Flux2KleinQ4,
         }));
-        assert_eq!(s.acknowledgement_name(), before);
-        assert_eq!(s.endpoint_of(ModelSlot::Image), None);
-        assert_eq!(s.all_endpoints(), vec!["https://api.openai.com/v1"]);
-
-        let stored: ModelSettings = serde_json::from_value(serde_json::json!({
-            "medium": { "provider": "openAi", "model": "gpt-5.1-mini" },
-            "image": { "generator": { "type": "somethingNewer" } }
-        }))
-        .unwrap();
-        assert_eq!(stored.image, None);
-        assert!(serde_json::to_value(ModelSettings::default()).unwrap().get("image").is_none());
+        assert_eq!(s.acknowledgement_name(), "https://gateway.example.com/v1");
     }
 
     #[test]

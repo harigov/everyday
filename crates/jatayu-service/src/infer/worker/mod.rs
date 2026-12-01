@@ -12,6 +12,9 @@
 //! request at a time per thread. It is never given a key, a vault or a
 //! password: audio, prompt text and model names are all that reach it.
 //!
+//! A worker of [`Kind::Parse`] runs no engine at all: it reads documents
+//! ([`parse`]) under a memory limit, and the same entry point answers it.
+//!
 //! # Surviving and not surviving
 //!
 //! Each request runs on a thread of its own under `catch_unwind`: a Rust
@@ -35,6 +38,7 @@
 mod decide;
 mod dispatch;
 mod fake;
+mod parse;
 mod speech;
 mod synth;
 mod vad;
@@ -194,6 +198,25 @@ mod unix {
         }
     }
 
+    /// The most address space the parse worker may have: four times the
+    /// largest document it will be sent, so that a parser which runs away with
+    /// memory (a PDF that claims a billion pages, a zip that inflates a
+    /// thousandfold) fails here, in a process that only reads, rather than
+    /// taking the machine's memory from the server beside it. Where the
+    /// system does not take the limit the worker runs without one.
+    const PARSE_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
+
+    fn limit_memory() {
+        let limit = libc::rlimit {
+            rlim_cur: PARSE_MEMORY as libc::rlim_t,
+            rlim_max: PARSE_MEMORY as libc::rlim_t,
+        };
+        // SAFETY: a plain system call with a value that lives through it.
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_AS, &limit);
+        }
+    }
+
     fn run(stream: UnixStream) -> Result<(), String> {
         let mut reader = stream.try_clone().map_err(|e| format!("engine worker: {e}"))?;
         let mut greeting = &stream;
@@ -224,8 +247,14 @@ mod unix {
         if hello.host_multi_user {
             jatayu_core::host::set_host_mode(jatayu_core::host::HostMode::MultiUser);
         }
-        crate::local::files::set_models_dir_override(hello.models_dir.clone());
-        dispatch::apply_threads(hello.threads);
+        if hello.kind == Kind::Parse {
+            // Reads documents and runs no engine: no models, no threads to
+            // budget -- and a limit on what a hostile file can make it take.
+            limit_memory();
+        } else {
+            crate::local::files::set_models_dir_override(hello.models_dir.clone());
+            dispatch::apply_threads(hello.threads);
+        }
 
         let ok = HelloOk {
             pid: std::process::id(),

@@ -750,7 +750,7 @@ async fn send_ntfy(
     server: &str,
     public_url: Option<&str>,
 ) -> Result<(), String> {
-    let client = jatayu_service::http::client().map_err(|e| e.message)?;
+    let client = jatayu_service::http::host_client().map_err(|e| e.message)?;
     let url = format!("{}/{}", ntfy.base_url.trim().trim_end_matches('/'), topic);
     let mut request = client
         .post(url)

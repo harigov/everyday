@@ -237,18 +237,15 @@ const SERVERS_ARE_LOCAL: &str = "the servers an account signs in to can be chang
     to whatever address was typed. Change it there";
 
 /// Whether this caller may move an existing account's credential to another
-/// server: the owner at a computer of their own. The vault's own window may;
-/// a paired desktop may once it has shown the vault password again
-/// ([`Ctx::require_trusted`], else `proof_needed`); a phone, a browser
-/// session, the socket and the assistant may not.
+/// server: the owner at a computer of their own ([`Ctx::require_owner_for_destination`]).
 fn may_retarget(ctx: &Ctx, now: jiff::Timestamp) -> CommandResult<()> {
-    if ctx.is_local() {
-        Ok(())
-    } else if ctx.is_present() {
-        ctx.require_trusted(now)
-    } else {
-        Err(CommandError::new(codes::FORBIDDEN, SERVERS_ARE_LOCAL))
-    }
+    ctx.require_owner_for_destination(now).map_err(|e| {
+        if e.code == codes::FORBIDDEN {
+            CommandError::new(codes::FORBIDDEN, SERVERS_ARE_LOCAL)
+        } else {
+            e
+        }
+    })
 }
 
 /// The address a sign-in is begun at and exchanged with, for an OAuth

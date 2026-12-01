@@ -648,6 +648,7 @@
   {#if feed.unsubscribeResults}
     <UnsubscribeResults
       outcomes={feed.unsubscribeResults}
+      send={(o) => feed.sendUnsubscribe(o)}
       onclose={() => feed.dismissUnsubscribeResults()}
     />
   {/if}

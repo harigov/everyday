@@ -100,6 +100,14 @@ impl AgentHook for ConfirmGate {
             }
             // What would go on the clipboard, all of it, as for typing.
             "copy" => arguments.get("text").and_then(Value::as_str).unwrap_or_default().to_string(),
+            // An application or a file opened on their computer: named, as
+            // an address would be.
+            "fetch"
+                if name == crate::desk::tools::OPEN
+                    && fetched_address(&name, &arguments).is_none() =>
+            {
+                self.open_subject(&arguments)
+            }
             "fetch" => fetch_subject(&name, &arguments),
             // The addresses themselves, whole, for the same reason.
             "routine" => {
@@ -956,22 +964,29 @@ impl ConfirmGate {
         {
             return self.open_question(address);
         }
+        if name == crate::desk::tools::OPEN && self.opens_app_or_file(arguments) {
+            // No address to check, but an application launched or a file
+            // opened in whatever the computer opens it with is something a
+            // stranger's words could ask for -- a program's name, or a
+            // downloaded file that does harm when opened. Asked once a
+            // stranger has been heard, as the question about an address is,
+            // and named in the same kind of card.
+            return self.strangers_heard().then_some("fetch");
+        }
         let own = || {
             let kind = must_confirm(self.effect_of(name, arguments), self.enabled)?;
-            (!self.approved_by_voice(name, arguments, kind)
-                && !self.approved_by_chat(name, arguments, kind))
-            .then_some(kind)
+            (!self.approved_by_words(name, arguments, kind)).then_some(kind)
         };
         if name == READ_WEB_PAGE {
             self.fetch_question(fetched.unwrap_or_default())
         } else if self.keeps_what_strangers_may_have_written(name, arguments) {
             // Asked before the routine question below, which it includes: a
             // routine saved after a stranger's words asks about its whole
-            // text, addresses and all. A reminder or a task for the assistant
-            // the person asked for out loud is theirs, and so is anything
-            // they asked to have saved -- in the chat or at the desk.
-            (!self.approved_by_voice(name, arguments, "keep") && !self.save_already_asked(name))
-                .then_some("keep")
+            // text, addresses and all. Never waived by what the person said:
+            // a model that has read a hostile mail can quote the person's
+            // own request back in a save of its own, so only the card is the
+            // yes.
+            Some("keep")
         } else if let Some(unvouched) = self.unvouched_routine_addresses(name, arguments) {
             // Asked whatever `confirm_web` says: that switch is about this
             // conversation, and these addresses are for runs nobody watches.
@@ -1059,52 +1074,48 @@ impl ConfirmGate {
             || self.mail_read_this_turn.load(Ordering::Acquire)
     }
 
-    /// Whether the person's own spoken request is the go-ahead for a call the
-    /// gate would otherwise stop as `kind`, to a task, an event, something on
-    /// a shelf or a note ([`crate::voice::confirm::CHANGED_BY_VOICE`]): a
-    /// delete, a change to the calendar that its guests are told of, or a
-    /// reminder or a task for the assistant saved after a stranger's words.
+    /// Whether what the person said this turn is already the yes for a call
+    /// the gate would otherwise stop as `kind`, by voice at this computer or
+    /// typed in a chat. The one rule for both, and for every kind of call.
     ///
-    /// Somebody who says "cancel my three o'clock" has said yes to it; a card
-    /// to click after saying it undoes the point of saying it. Held back once
-    /// a stranger's words have come into the conversation -- a mail, a page,
-    /// an invitation's description, any of which can say "delete everything"
-    /// -- unless what the person said this turn asked for a change of that
-    /// kind (see `voice::confirm::request_asks_for`), and, for the calendar,
-    /// the call tells its guests nothing but a new time or a cancellation: an
-    /// invitation to somebody new, or a description, title or place sent to
-    /// the guests, could carry what the stranger asked for out. The rest is
-    /// asked about as before, aloud when it can be (see `voice::confirm`).
-    pub(super) fn approved_by_voice(&self, name: &str, arguments: &Value, kind: &str) -> bool {
-        use crate::voice::confirm::{CHANGED_BY_VOICE, request_asks_for};
-        let Some(request) = &self.spoken_request else { return false };
-        // Nothing shows that whoever said the name is the person.
-        if self.woken || !CHANGED_BY_VOICE.contains(&name) {
+    /// **Nothing is approved by words once a stranger's words are in the
+    /// turn.** A mail, a page or an invitation can say "delete everything",
+    /// and a model that read it can put the person's own request next to the
+    /// call it was talked into; the request is then no evidence of anything.
+    /// So the questions below are asked, with the card or aloud, whatever was
+    /// said. Before then:
+    ///
+    /// - **Spoken** (`spoken_request`, not [`woken`](Self::woken): nothing
+    ///   shows that whoever said the name is the person), a call in
+    ///   [`CHANGED_BY_VOICE`]: a delete, or a change to the calendar that its
+    ///   guests are told of, is somebody saying "cancel my three o'clock" --
+    ///   and a card to click after saying it undoes the point of saying it.
+    /// - **Typed in a chat** (`chat_request`): a delete only when the message
+    ///   asks for it, or agrees to what the assistant's last reply proposed
+    ///   (that agreement covers a call of the kind the reply named, in this
+    ///   turn, and no later one), **and** the delete is one the person can
+    ///   put back ([`tools::recoverable`], which is exactly what goes to
+    ///   Recently deleted); and an event's update only when it moves the
+    ///   event ([`only_moves`]) -- a cancellation tells the guests, and
+    ///   cannot be taken back. Sending mail and rewriting money are never
+    ///   covered: those still wait.
+    ///
+    /// A `keep` is never approved by words: that question only exists once a
+    /// stranger has been heard.
+    pub(super) fn approved_by_words(&self, name: &str, arguments: &Value, kind: &str) -> bool {
+        use crate::voice::confirm::{
+            CHANGED_BY_VOICE, agrees, proposal_asks_for, request_asks_for,
+        };
+        if self.strangers_heard() {
             return false;
         }
-        match kind {
-            "destructive" => !self.strangers_heard() || request_asks_for(kind, request),
-            "outward" => {
-                !self.strangers_heard()
-                    || (request_asks_for(kind, request) && only_moves_or_cancels(name, arguments))
-            }
-            // Only ever asked once a stranger has spoken.
-            "keep" => request_asks_for(kind, request),
-            _ => false,
+        if self.spoken_request.is_some()
+            && !self.woken
+            && CHANGED_BY_VOICE.contains(&name)
+            && matches!(kind, "destructive" | "outward")
+        {
+            return true;
         }
-    }
-
-    /// Whether a message typed in a chat is already the yes for this call.
-    ///
-    /// The message has to ask for this kind of change, or be a plain
-    /// agreement to what the assistant just proposed. That agreement covers
-    /// every call this turn of the kind the reply named, and nothing of
-    /// another kind, and it does not carry into a later turn. Sending mail
-    /// and rewriting money are never covered: those still wait. A delete is
-    /// covered only for a record they can put back, and an event's guests
-    /// are told only of a move or a cancellation.
-    pub(super) fn approved_by_chat(&self, name: &str, arguments: &Value, kind: &str) -> bool {
-        use crate::voice::confirm::{agrees, proposal_asks_for, request_asks_for};
         let Some(request) = &self.chat_request else { return false };
         let asks = |kind: &str| {
             request_asks_for(kind, request)
@@ -1115,32 +1126,12 @@ impl ConfirmGate {
                         .is_some_and(|proposed| proposal_asks_for(kind, proposed)))
         };
         match kind {
-            "destructive" => asks("destructive") && chat_may_approve_destructive(name),
-            "outward" => asks("outward") && only_moves_or_cancels(name, arguments),
+            "destructive" => {
+                asks("destructive") && tools::recoverable(&self.tool_context(), name, arguments)
+            }
+            "outward" => asks("outward") && only_moves(name, arguments),
             _ => false,
         }
-    }
-
-    /// Whether they already asked to save what `name` saves, so the keep
-    /// question would be asking again. A plain yes in the chat agrees to
-    /// the save the assistant just proposed, and to nothing else.
-    pub(super) fn save_already_asked(&self, name: &str) -> bool {
-        use crate::voice::confirm::{WhoAsked, agrees, save_was_asked};
-        if let Some(request) = &self.keep_request
-            && save_was_asked(name, request, WhoAsked::Person)
-        {
-            return true;
-        }
-        if let Some(request) = &self.chat_request
-            && agrees(request)
-            && self
-                .earlier_reply
-                .as_deref()
-                .is_some_and(|proposed| save_was_asked(name, proposed, WhoAsked::Assistant))
-        {
-            return true;
-        }
-        false
     }
 
     /// Whether this call saves something that outlives the turn *and is read
@@ -1195,39 +1186,45 @@ impl ConfirmGate {
         if self.note_budget.is_some() {
             return false;
         }
-        let said = |key: &str| {
-            arguments.get(key).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty())
+        // The core's tools say so themselves (`Tool::keeps`): the catalogue
+        // is where a new one is made to answer, and a test fails for one that
+        // does not. What this file and `own_tools` declare is answered here.
+        tools::keeps(&self.tool_context(), name, arguments) || own_tool_keeps(name)
+    }
+
+    /// The context the core's predicates (`keeps`, `recoverable`) read, built
+    /// from the vault alone like [`Self::effect_of`]'s.
+    pub(super) fn tool_context(&self) -> ToolContext<'_> {
+        ToolContext::new(&self.vault, self.today, &self.tz)
+            .with_unattended(self.unattended)
+            .with_withheld(&self.withheld)
+    }
+
+    /// What an application or a file named in an `open` call is, as the card
+    /// asking about it says: the file's name, else what it was called.
+    pub(super) fn open_subject(&self, arguments: &Value) -> String {
+        let text = |key: &str| {
+            arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty())
         };
-        let to_assistant = || assigned_to_assistant(arguments);
-        match name {
-            REMEMBER => !self.unattended,
-            CONFIRM_MEMORY
-            | UPDATE_PROFILE
-            | CREATE_SKILL
-            | UPDATE_SKILL
-            | CREATE_ROUTINE
-            | ACCEPT_PROPOSAL
-            | REMEMBER_PRONUNCIATION => true,
-            // Anything but switching it on or off, which keeps what it says.
-            UPDATE_ROUTINE => arguments
-                .as_object()
-                .is_some_and(|a| a.keys().any(|k| k != "routine_id" && k != "enabled")),
-            CREATE_TASK => to_assistant() || said("remind_time"),
-            UPDATE_TASK => {
-                let theirs_already = arguments
-                    .get("task_id")
-                    .and_then(Value::as_str)
-                    .and_then(|id| id.parse::<jatayu_core::TaskId>().ok())
-                    .and_then(|id| self.vault.task(id).ok())
-                    .is_some_and(|task| task.assignee == jatayu_core::Assignee::Assistant);
-                to_assistant()
-                    || said("remind_time")
-                    // Not its status: closing its own task is how a job reports
-                    // that it is done, and says nothing a stranger wrote.
-                    || (theirs_already && (said("title") || said("notes")))
-            }
-            _ => false,
+        if let Some(app) = text("app") {
+            return format!("the application {app}");
         }
+        let file = text("file_id")
+            .and_then(|id| id.parse::<jatayu_core::FileId>().ok())
+            .and_then(|id| self.vault.file(id).ok())
+            .map(|f| f.name);
+        match file {
+            Some(name) => format!("the file {}", reveal_hidden(&name)),
+            None => "a file from Files".to_string(),
+        }
+    }
+
+    /// Whether an `open` call names an application or a file rather than an
+    /// address or one of Jatayu's own apps.
+    fn opens_app_or_file(&self, arguments: &Value) -> bool {
+        ["app", "file_id"].iter().any(|key| {
+            arguments.get(*key).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty())
+        })
     }
 
     /// What a `"keep"` question shows: first a line saying what is to be
@@ -1338,7 +1335,7 @@ impl ConfirmGate {
     pub(super) fn effect_of(&self, name: &str, arguments: &Value) -> Option<Effect> {
         let ctx = ToolContext::new(&self.vault, self.today, &self.tz)
             .with_unattended(self.unattended)
-            .with_withheld(withheld_for(self.job));
+            .with_withheld(&self.withheld);
         tools::effect_for(&ctx, name, arguments)
     }
 
@@ -1357,7 +1354,7 @@ impl ConfirmGate {
         // core's own tests.
         let ctx = ToolContext::new(&self.vault, self.today, &self.tz)
             .with_unattended(self.unattended)
-            .with_withheld(withheld_for(self.job));
+            .with_withheld(&self.withheld);
         tools::describe(&ctx, name, arguments).unwrap_or_default()
     }
 
@@ -1381,7 +1378,7 @@ impl ConfirmGate {
         let ctx = ToolContext::new(&self.vault, self.today, &self.tz)
             .with_conversation(self.conversation)
             .with_unattended(self.unattended)
-            .with_withheld(withheld_for(self.job))
+            .with_withheld(&self.withheld)
             .with_caller(ToolCaller::Assistant { conversation: self.conversation })
             .with_assistant_provider(self.assistant_provider.clone());
         tools::propose_call(&ctx, name, arguments, source)

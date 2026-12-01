@@ -586,7 +586,19 @@ async fn unsubscribe_news_sources(
     let mut outcomes = unsubscribe::unsubscribe_all(&svc, &vault, targets).await;
     outcomes.append(&mut unoffered);
 
-    let gone: Vec<NewsSourceId> = sources.iter().map(|s| s.id).collect();
+    // A newsletter whose only way out is an email in the person's name was
+    // not left by this press (`needs_confirmation`): it stays in the Feed
+    // until the press of its own that sends that email.
+    let waiting: Vec<&str> =
+        outcomes.iter().filter(|o| o.needs_confirmation).map(|o| o.email.as_str()).collect();
+    let gone: Vec<NewsSourceId> = sources
+        .iter()
+        .filter(|s| {
+            !matches!(&s.kind, SourceKind::Mail { sender, .. }
+                if waiting.iter().any(|w| w.eq_ignore_ascii_case(sender)))
+        })
+        .map(|s| s.id)
+        .collect();
     remove_sources(&svc, &vault, gone, refused).await?;
     // Mail says "you asked on ..." from the message each sender was asked
     // from, which this command's own change says nothing about. Raised for

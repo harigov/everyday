@@ -295,7 +295,22 @@ static PLAIN: Shared = Shared::new(plain);
 /// What every connection to a model on this machine sends on.
 static DIRECT: Shared = Shared::new(direct);
 
+/// The client for a model elsewhere. On a server holding several people it
+/// is held to the same rule as [`crate::http::client`]: public addresses
+/// only, no proxy, redirects the same. A model on the server's own loopback
+/// is [`DIRECT`] either way -- see [`crate::http::model_client`].
 fn plain() -> reqwest::Client {
+    if jatayu_core::host::is_multi_user() {
+        return pooled()
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(crate::http::PublicOnly))
+            .redirect(crate::http::public_redirect_policy(
+                5,
+                crate::http::RedirectSchemes::HttpOrHttps,
+            ))
+            .build()
+            .unwrap_or_default();
+    }
     pooled().build().unwrap_or_default()
 }
 

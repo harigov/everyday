@@ -12,6 +12,8 @@
   import Symbol from './Symbol.svelte'
   import { views } from '../lib/views.svelte'
   import JournalSettings from './JournalSettings.svelte'
+  import RecentlyDeleted from './RecentlyDeleted.svelte'
+  import { KINDS_BY_APP } from '../lib/trash.svelte'
   import PaneResizer from './PaneResizer.svelte'
   import type { Journal } from '../lib/types'
 
@@ -46,6 +48,8 @@
   // The apps themselves are `AppBar`, outside this: they are not one app's
   // navigation, and everything below is.
   let creating = $state(false)
+  /** Recently deleted entries and journals, over the app. */
+  let showDeleted = $state(false)
   let draft = $state('')
 
   async function create() {
@@ -281,6 +285,11 @@
         </div>
         {@render journalRow(j)}
       {/each}
+
+      <button class="side-row quiet" onclick={() => (showDeleted = true)}>
+        <span class="side-icon"><Icon name="trash" size={14} /></span>
+        <span class="side-text">Recently deleted</span>
+      </button>
     </nav>
   {/if}
   <PaneResizer
@@ -293,11 +302,19 @@
   />
 </aside>
 
+{#if showDeleted}
+  <RecentlyDeleted sheet kinds={KINDS_BY_APP.journal} onclose={() => (showDeleted = false)} />
+{/if}
+
 {#if settingsJournal}
   <JournalSettings journal={settingsJournal} onclose={() => (settingsFor = null)} />
 {/if}
 
 <style>
+  .side-row.quiet .side-text {
+    color: var(--fg-muted);
+  }
+
   .sidebar {
     /* As tall as the row by a stated height, not stretched: see
        `.shell-stage` in app.css. */

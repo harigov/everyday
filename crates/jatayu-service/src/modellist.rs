@@ -120,7 +120,7 @@ pub async fn list_models(
             {
                 return Ok(Vec::new());
             }
-            let mut r = http::client()?.get(format!("{endpoint}/models"));
+            let mut r = http::model_client(endpoint)?.get(format!("{endpoint}/models"));
             if let Some(key) = &key {
                 r = r.bearer_auth(key);
             }

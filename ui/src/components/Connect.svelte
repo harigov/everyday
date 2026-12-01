@@ -74,6 +74,9 @@
     code = ''
     unverified = null
     if (server.via !== 'tailnet') {
+      // Only your own tailnet machines (same Tailscale user, untagged, not
+      // shared in) are vouched for; another person's, a tagged server or a
+      // shared-in device is treated like the local network.
       // Anybody on the same Wi-Fi can announce a "My Vault" with a certificate
       // of their own, and pinning the fingerprint the probe saw would send the
       // one-time code (or a person's password) to them. Only a link copied
@@ -243,7 +246,9 @@
             <span class="host"
               ><span class="addr">{server.host}</span> · {server.via === 'tailnet'
                 ? 'on your tailnet'
-                : 'on this network'}</span
+                : server.via === 'tailnet-other'
+                  ? "on someone else's tailnet device"
+                  : 'on this network'}</span
             >
             {#if server.multiUser || server.locked}
               <span class="badges">

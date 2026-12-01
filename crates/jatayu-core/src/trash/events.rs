@@ -11,5 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrashedEvent {
+    /// The occurrence as the vault held it. Only ever one occurrence, or a
+    /// one-off: a whole recurring series is not kept, because its rule is not
+    /// in the stored copy and a guess would put back something else.
     pub event: crate::calendar::Event,
 }

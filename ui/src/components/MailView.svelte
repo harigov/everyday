@@ -870,7 +870,18 @@
   }
 
   /** The senders of several conversations at once, then what came of it. */
+  /** The conversations the last press over several senders asked from, so a
+   *  sender whose email waited can be sent theirs from the results. */
+  let unsubscribeAskedFrom: ThreadId[] = []
+
+  /** One sender's unsubscribe email, pressed for on its own. */
+  async function sendUnsubscribe(o: UnsubscribeOutcome): Promise<UnsubscribeOutcome | null> {
+    const [result] = await mail.unsubscribeThreads(unsubscribeAskedFrom, { senders: [o.email] })
+    return result ?? null
+  }
+
   async function unsubscribeMany(ids: ThreadId[], archive: boolean) {
+    unsubscribeAskedFrom = ids
     unsubscribeAsk = null
     const pending = notify.info('Unsubscribing…', { key: 'mail-unsubscribe', timeout: null })
     const outcomes = await mail.unsubscribeThreads(ids, { archive })
@@ -2075,7 +2086,11 @@
 {/if}
 
 {#if unsubscribeLeft}
-  <UnsubscribeResults outcomes={unsubscribeLeft} onclose={() => (unsubscribeLeft = null)} />
+  <UnsubscribeResults
+    outcomes={unsubscribeLeft}
+    send={sendUnsubscribe}
+    onclose={() => (unsubscribeLeft = null)}
+  />
 {/if}
 
 {#if cleaning}

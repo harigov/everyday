@@ -182,7 +182,15 @@ pub fn prompt(task: &Task, zone: &jiff::tz::TimeZone, now: jiff::Timestamp) -> S
     let mut out =
         format!("This is a task of yours, and it is time to do it:\n\n{}\n\n", task.title.trim());
     if !task.notes.trim().is_empty() {
-        out.push_str(&format!("Its notes:\n\n{}\n\n", task.notes.trim()));
+        // Written by the assistant or a person, from whatever they read --
+        // a mail, a page -- so fenced as somebody else's writing, which also
+        // starts the turn as one that has heard a stranger: what it then
+        // saves for later is put to the person first, not run on the
+        // notes' say-so.
+        out.push_str(&format!(
+            "{}\n\n",
+            crate::agent::fenced_as_untrusted("the task's notes", task.notes.trim())
+        ));
     }
     if let Some(day) = task.due_date {
         let when = match task.due_time {
@@ -325,6 +333,7 @@ fn notification(job: &Job) -> Notification {
 mod tests {
     use super::*;
     use jatayu_core::TaskId;
+    use jatayu_core::prompt::UNTRUSTED_OPEN;
 
     fn job_for(title: &str) -> Job {
         Job::new(JobKind::Task { task_id: TaskId::new(), title: title.into() }, None)
@@ -359,6 +368,9 @@ mod tests {
         let said = prompt(&task, &jiff::tz::TimeZone::UTC, now);
         assert!(said.contains("Look into shuttles from MCO"));
         assert!(said.contains("Three of us, one car seat."));
+        let (own, notes) = said.split_once(UNTRUSTED_OPEN).expect("the notes are fenced");
+        assert!(!own.contains("Three of us"), "the notes are outside what is trusted");
+        assert!(notes.contains("Three of us, one car seat."));
         assert!(said.contains("due Wednesday 28 October at 17:00"));
         assert!(said.contains(&task.id.to_string()));
         assert!(said.contains("set it to blocked"));

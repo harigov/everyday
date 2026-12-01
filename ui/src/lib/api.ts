@@ -1706,7 +1706,7 @@ export const api = {
   /** Pending proposals nobody has looked at. Half the number on the app bar. */
   unseenProposals: () => call('unseenProposals', {}),
   /** Recently deleted, newest first. See `jatayu_core::trash`. */
-  trash: () => call('listTrash', {}),
+  listTrash: () => call('listTrash', {}),
   /** Put one entry back, under the id it had. */
   restoreTrash: (id: TrashId) => call('restoreTrash', { id }),
   /** Delete one entry for good. */

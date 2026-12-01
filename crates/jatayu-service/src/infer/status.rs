@@ -103,7 +103,7 @@ impl Status {
 
 /// The latest [`Status`] of each worker, and the whole of them.
 pub struct Mirror {
-    parts: Mutex<[Arc<Status>; 3]>,
+    parts: Mutex<[Arc<Status>; 4]>,
     merged: RwLock<Arc<Status>>,
 }
 
@@ -120,6 +120,7 @@ impl Mirror {
                 Arc::new(Status::default()),
                 Arc::new(Status::default()),
                 Arc::new(Status::default()),
+                Arc::new(Status::default()),
             ]),
             merged: RwLock::new(Arc::new(Status::default())),
         }
@@ -130,6 +131,7 @@ impl Mirror {
             Kind::Llama => 0,
             Kind::Onnx => 1,
             Kind::Voice => 2,
+            Kind::Parse => 3,
         }
     }
 

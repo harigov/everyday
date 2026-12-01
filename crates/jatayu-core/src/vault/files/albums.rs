@@ -75,10 +75,46 @@ impl Vault {
         Ok(stored)
     }
 
+    /// Delete an album. Which files it held is kept in Recently deleted
+    /// first; the files themselves are never touched.
     pub fn delete_album(&self, id: AlbumId) -> Result<()> {
         self.writable()?;
+        self.keep_deleted_album(id)?;
         self.with_files(|s| s.delete_album(id))?;
         self.wrote(RecordKind::Album, id);
+        Ok(())
+    }
+
+    /// Keep an album and its members in Recently deleted, ahead of the delete.
+    /// An album that is not there keeps nothing.
+    fn keep_deleted_album(&self, id: AlbumId) -> Result<()> {
+        use crate::trash::{Trashed, library::TrashedAlbum};
+        let kept = self.with_files(|s| match s.get_album(id) {
+            Ok(album) => Ok(Some((album, s.album_files(id)?))),
+            Err(Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e),
+        });
+        let (album, files) = match kept {
+            Ok(Some(found)) => found,
+            Ok(None) | Err(Error::Unsupported(_)) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let title = if album.name.trim().is_empty() {
+            super::super::trash::untitled(crate::trash::TrashKind::Album)
+        } else {
+            album.name.clone()
+        };
+        let detail = match files.len() {
+            0 => None,
+            1 => Some("with 1 file".to_string()),
+            n => Some(format!("with {n} files")),
+        };
+        self.keep_deleted(
+            id.to_string(),
+            title,
+            detail,
+            Trashed::Album(TrashedAlbum { album, files }),
+        )?;
         Ok(())
     }
 

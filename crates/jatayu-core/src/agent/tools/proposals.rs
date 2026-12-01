@@ -58,7 +58,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Args, Tool, ToolContext, done, limit_arg, one_of, schema, text};
+use super::{Args, Hears, Keeps, Tool, ToolContext, done, limit_arg, one_of, schema, text};
 use crate::error::{Error, Result};
 use crate::id::ProposalId;
 use crate::proposal::{
@@ -67,86 +67,103 @@ use crate::proposal::{
 use crate::store::proposals::ProposalQuery;
 
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "list_proposals",
-        Read,
-        Agent,
-        schema(
-            vec![
-                (
-                    "kind",
-                    one_of(
-                        "Only proposals that would create or change this kind of record.",
-                        &kind_names(),
-                    )
-                ),
-                (
-                    "status",
-                    one_of(
-                        "Which to include: pending (the default) is still waiting for an \
-                         answer, answered is accepted, declined or expired, and all is every \
-                         proposal there is.",
-                        &["pending", "answered", "all"],
-                    )
-                ),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "Work a dream prepared and left for them to answer: a task, a block of time, a \
-         memory, a routine, a note, or a mail draft it wrote but did not save or send. \
-         Pending by default \u{2014} reach for this on \"what are you waiting on me for\" or \
-         \"what have you been up to\". Each row is a caption and why, not the finished \
-         record; call get_proposal before telling them what one would actually contain.",
-        run_list_proposals
-    ),
-    tool!(
-        "get_proposal",
-        Read,
-        Agent,
-        schema(vec![("proposal_id", text("Id from list_proposals."))], &["proposal_id"]),
-        "One proposal in full: why it was made, when it expires, and the whole record it \
-         would save or change \u{2014} so you can say what a proposed note, task or routine \
-         would actually contain before anyone accepts it. For a deletion or a mail send, what \
-         it would act on rather than a record of its own.",
-        run_get_proposal
-    ),
-    tool!(
-        "accept_proposal",
-        Write,
-        Agent,
-        schema(vec![("proposal_id", text("Id from list_proposals."))], &["proposal_id"]),
-        "Say yes to a proposal on the person's behalf, the way tapping its card would \u{2014} \
-         use this when they tell you in chat to go ahead with something a dream prepared. Only \
-         a proposal that would create or change a record can be accepted here: a task, a \
-         block of time, a memory, a routine or a note. One that would delete something or \
-         send mail is refused here \u{2014} those are answered from their own card, never \
-         from a sentence in chat. There is no way to accept with changes: if it is close but \
-         not right, decline it and make what they actually want with the ordinary tools \
-         instead. Refused during a scheduled run.",
-        run_accept_proposal
-    ),
-    tool!(
-        "decline_proposal",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("proposal_id", text("Id from list_proposals.")),
-                (
-                    "reason",
-                    one_of(
-                        "Why, only if they said so \u{2014} omit rather than guess.",
-                        &["not_now", "wrong_time", "never_this", "other"],
-                    )
-                ),
-                ("note", text("One line, only with reason \"other\": what they actually said.")),
-            ],
-            &["proposal_id"]
-        ),
-        "Say no to a pending proposal. Nothing is created, changed, sent or deleted.",
-        run_decline_proposal
-    ),
+    Tool {
+        hears: Some(Hears::Saved),
+        draws_from: super::memory::EVERY_DOMAIN,
+        ..tool!(
+            "list_proposals",
+            Read,
+            Agent,
+            schema(
+                vec![
+                    (
+                        "kind",
+                        one_of(
+                            "Only proposals that would create or change this kind of record.",
+                            &kind_names(),
+                        )
+                    ),
+                    (
+                        "status",
+                        one_of(
+                            "Which to include: pending (the default) is still waiting for an \
+                             answer, answered is accepted, declined or expired, and all is every \
+                             proposal there is.",
+                            &["pending", "answered", "all"],
+                        )
+                    ),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "Work a dream prepared and left for them to answer: a task, a block of time, a \
+             memory, a routine, a note, or a mail draft it wrote but did not save or send. \
+             Pending by default \u{2014} reach for this on \"what are you waiting on me for\" or \
+             \"what have you been up to\". Each row is a caption and why, not the finished \
+             record; call get_proposal before telling them what one would actually contain.",
+            run_list_proposals
+        )
+    },
+    Tool {
+        hears: Some(Hears::Saved),
+        draws_from: super::memory::EVERY_DOMAIN,
+        ..tool!(
+            "get_proposal",
+            Read,
+            Agent,
+            schema(vec![("proposal_id", text("Id from list_proposals."))], &["proposal_id"]),
+            "One proposal in full: why it was made, when it expires, and the whole record it \
+             would save or change \u{2014} so you can say what a proposed note, task or routine \
+             would actually contain before anyone accepts it. For a deletion or a mail send, what \
+             it would act on rather than a record of its own.",
+            run_get_proposal
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "accept_proposal",
+            Write,
+            Agent,
+            schema(vec![("proposal_id", text("Id from list_proposals."))], &["proposal_id"]),
+            "Say yes to a proposal on the person's behalf, the way tapping its card would \u{2014} \
+             use this when they tell you in chat to go ahead with something a dream prepared. Only \
+             a proposal that would create or change a record can be accepted here: a task, a \
+             block of time, a memory, a routine or a note. One that would delete something or \
+             send mail is refused here \u{2014} those are answered from their own card, never \
+             from a sentence in chat. There is no way to accept with changes: if it is close but \
+             not right, decline it and make what they actually want with the ordinary tools \
+             instead. Refused during a scheduled run.",
+            run_accept_proposal
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "decline_proposal",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("proposal_id", text("Id from list_proposals.")),
+                    (
+                        "reason",
+                        one_of(
+                            "Why, only if they said so \u{2014} omit rather than guess.",
+                            &["not_now", "wrong_time", "never_this", "other"],
+                        )
+                    ),
+                    (
+                        "note",
+                        text("One line, only with reason \"other\": what they actually said.")
+                    ),
+                ],
+                &["proposal_id"]
+            ),
+            "Say no to a pending proposal. Nothing is created, changed, sent or deleted.",
+            run_decline_proposal
+        )
+    },
 ];
 
 /// Every stored spelling of [`ProposalKind`], for the `kind` filter's schema

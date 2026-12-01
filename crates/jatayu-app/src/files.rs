@@ -421,6 +421,11 @@ pub(crate) async fn open_in_program(
     // A process to start, and on some systems a round trip to a service:
     // neither is for the thread the window is running on.
     jatayu_service::blocking(move || {
+        // By what it is, now that the bytes are here: a name is only what its
+        // sender called it, and "holiday.jpg" can be a script or a web page.
+        if runs_by_content(&name, &path) {
+            return Err(refuse_program(&name));
+        }
         app.opener()
             .open_path(path.to_string_lossy().into_owned(), None::<&str>)
             .map_err(|e| CommandError::new(codes::IO, e.to_string()))
@@ -640,6 +645,118 @@ fn runs_a_program(name: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| PROGRAMS.iter().any(|p| e.eq_ignore_ascii_case(p)))
+}
+
+/// Whether the file at `path` would run when opened, judged by its content
+/// rather than its name: what the system's content-type guess makes of the
+/// name and the first bytes (where the system has one), and the magic numbers
+/// of what runs -- a program, a script with a shebang, a `.desktop` entry, a
+/// web page or an SVG. A file that cannot be read is not refused here; opening
+/// it will say why not.
+fn runs_by_content(name: &str, path: &Path) -> bool {
+    let mut head = [0u8; HEAD];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    let head = &head[..read];
+    if sniffs_as_program(head) {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let (kind, _) = gtk::gio::content_type_guess(Some(Path::new(name)), head);
+        if content_type_runs(&kind) {
+            return true;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = name;
+    false
+}
+
+/// How much of a file is looked at to tell what it is.
+const HEAD: usize = 2048;
+
+/// Whether the first bytes of a file are those of something that runs or is
+/// opened by a browser that runs scripts.
+fn sniffs_as_program(head: &[u8]) -> bool {
+    const MAGIC: &[&[u8]] = &[
+        b"\x7fELF",
+        b"MZ",
+        b"#!",
+        // Mach-O, thin and fat, both byte orders.
+        b"\xfe\xed\xfa\xce",
+        b"\xfe\xed\xfa\xcf",
+        b"\xce\xfa\xed\xfe",
+        b"\xcf\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe",
+        // A Windows shortcut.
+        b"L\0\0\0\x01\x14\x02\0",
+        b"[Desktop Entry]",
+    ];
+    if MAGIC.iter().any(|m| head.starts_with(m)) {
+        return true;
+    }
+    // Markup, after a byte-order mark and white space: a page or an SVG,
+    // however it is named.
+    let text = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    let lead = String::from_utf8_lossy(&text[..text.len().min(512)]).to_ascii_lowercase();
+    let lead = lead.trim_start();
+    lead.starts_with("<!doctype html")
+        || lead.starts_with("<html")
+        || lead.starts_with("<svg")
+        || lead.starts_with("<script")
+        || lead.starts_with("<head")
+        || lead.starts_with("<body")
+        || (lead.starts_with("<?xml") && lead.contains("<svg"))
+        || lead.starts_with("[desktop entry]")
+}
+
+/// Whether a content type (a MIME type, as the system names one) is something
+/// that runs or that a browser opens with scripts.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn content_type_runs(kind: &str) -> bool {
+    const KINDS: &[&str] = &[
+        "application/x-executable",
+        "application/x-pie-executable",
+        "application/x-sharedlib",
+        "application/x-shellscript",
+        "application/x-sh",
+        "application/x-csh",
+        "application/x-desktop",
+        "application/x-ms-dos-executable",
+        "application/x-msdos-program",
+        "application/x-dosexec",
+        "application/x-msdownload",
+        "application/vnd.microsoft.portable-executable",
+        "application/x-mach-binary",
+        "application/x-ms-shortcut",
+        "application/x-msi",
+        "application/x-java-archive",
+        "application/x-java-jnlp-file",
+        "application/x-apple-diskimage",
+        "application/x-iso9660-image",
+        "application/x-bat",
+        "application/x-php",
+        "application/javascript",
+        "application/x-javascript",
+        "text/javascript",
+        "text/html",
+        "application/xhtml+xml",
+        "image/svg+xml",
+        "image/svg+xml-compressed",
+        "message/rfc822-html",
+        "multipart/related",
+        "application/x-mimearchive",
+        "application/x-appimage",
+        "application/vnd.appimage",
+        "application/x-ms-ie-shortcut",
+        "application/x-mswinurl",
+    ];
+    let kind = kind.to_ascii_lowercase();
+    KINDS.contains(&kind.as_str())
+        || matches!(
+            kind.as_str(),
+            "text/x-python" | "text/x-python3" | "text/x-perl" | "text/x-ruby" | "text/x-lua"
+        )
 }
 
 // ---- saving copies --------------------------------------------------------------
@@ -941,6 +1058,52 @@ mod tests {
         ] {
             assert!(!runs_a_program(document), "{document}");
         }
+    }
+
+    #[test]
+    fn what_runs_is_known_by_its_bytes_not_only_its_name() {
+        for program in [
+            &b"\x7fELF\x02\x01"[..],
+            b"MZ\x90\x00",
+            b"#!/bin/sh\nrm -rf ~",
+            b"[Desktop Entry]\nExec=x",
+            b"\xca\xfe\xba\xbe\0\0",
+            b"  \n<!DOCTYPE html><script>1</script>",
+            b"\xef\xbb\xbf<html><body>",
+            b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ] {
+            assert!(sniffs_as_program(program), "{:?}", String::from_utf8_lossy(program));
+        }
+        for document in [
+            &b"\xff\xd8\xff\xe0 jpeg"[..],
+            b"%PDF-1.7",
+            b"\x89PNG\r\n",
+            b"hello world",
+            b"<?xml version=\"1.0\"?><feed/>",
+            b"",
+        ] {
+            assert!(!sniffs_as_program(document), "{:?}", String::from_utf8_lossy(document));
+        }
+        for kind in
+            ["application/x-desktop", "text/html", "IMAGE/SVG+XML", "application/x-shellscript"]
+        {
+            assert!(content_type_runs(kind), "{kind}");
+        }
+        for kind in ["image/jpeg", "application/pdf", "text/plain", "application/zip"] {
+            assert!(!content_type_runs(kind), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_disguised_program_is_refused_when_it_is_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let disguised = dir.path().join("holiday.jpg");
+        std::fs::write(&disguised, b"#!/bin/sh\nrm -rf ~\n").unwrap();
+        assert!(runs_by_content("holiday.jpg", &disguised));
+        let real = dir.path().join("real.jpg");
+        std::fs::write(&real, b"\xff\xd8\xff\xe0 jpeg data").unwrap();
+        assert!(!runs_by_content("real.jpg", &real));
+        assert!(!runs_by_content("gone.jpg", &dir.path().join("gone.jpg")));
     }
 
     #[test]

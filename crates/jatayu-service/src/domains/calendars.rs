@@ -266,7 +266,7 @@ async fn update_event(svc: Arc<Service>, _ctx: Ctx, args: UpdateEvent) -> Comman
 async fn delete_event(svc: Arc<Service>, _ctx: Ctx, args: DeleteEvent) -> CommandResult<()> {
     let vault = svc.require()?;
     let event = stored_event(&vault, args.id).await?;
-    accountcal::delete_event(&svc, &vault, &event, args.scope).await
+    accountcal::restore::delete_event_keeping(&svc, &vault, &event, args.scope).await
 }
 
 async fn stored_event(vault: &Arc<Vault>, id: EventId) -> CommandResult<Event> {
@@ -364,7 +364,7 @@ impl jatayu_core::agent::tools::CalendarWriter for ToolCalendarWriter {
     fn delete(&self, id: EventId, scope: EventScope) -> jatayu_core::error::Result<()> {
         let (vault, event) = self.event(id)?;
         self.runtime
-            .block_on(accountcal::delete_event(&self.svc, &vault, &event, scope))
+            .block_on(accountcal::restore::delete_event_keeping(&self.svc, &vault, &event, scope))
             .map_err(to_core_error)?;
         self.changed(Some(id));
         Ok(())

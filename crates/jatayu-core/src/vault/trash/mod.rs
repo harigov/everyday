@@ -210,7 +210,8 @@ impl Vault {
 
     /// Delete everything in Recently deleted for good. Returns how many.
     pub fn empty_trash(&self) -> Result<u64> {
-        let ids: Vec<TrashId> = self.read(|u| u.store.list_trashed())?.into_iter().map(|s| s.id).collect();
+        let ids: Vec<TrashId> =
+            self.read(|u| u.store.list_trashed())?.into_iter().map(|s| s.id).collect();
         for id in &ids {
             self.delete_trashed(*id)?;
         }

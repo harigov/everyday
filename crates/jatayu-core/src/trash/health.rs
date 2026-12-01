@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct TrashedMedication {
     pub medication: crate::health::Medication,
+    /// Every dose the delete took with it, the hidden ones a source brought
+    /// included, so they still match by key when the phone sends the week again.
+    #[serde(default)]
+    pub doses: Vec<crate::health::Dose>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,6 +34,13 @@ pub struct TrashedAllergy {
 #[serde(rename_all = "camelCase")]
 pub struct TrashedCondition {
     pub condition: crate::health::Condition,
+    /// The medications that named it, which lost the reference; putting it
+    /// back names it again. Only the ids: whatever else was edited since stays.
+    #[serde(default)]
+    pub medications: Vec<crate::id::MedicationId>,
+    /// The documents that named it, likewise.
+    #[serde(default)]
+    pub documents: Vec<crate::id::HealthDocumentId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +71,15 @@ pub struct TrashedWorkout {
 #[serde(rename_all = "camelCase")]
 pub struct TrashedMoneyCategory {
     pub category: crate::money::MoneyCategory,
+    /// The transactions that lost this category, with how each had been
+    /// sorted into it. Putting the category back points the ones still
+    /// uncategorised at it again; one the person has sorted elsewhere since
+    /// is left where it is.
+    #[serde(default)]
+    pub transactions: Vec<(crate::id::TxnId, crate::money::CategorizedBy)>,
+    /// The rules that set it and now set nothing, likewise.
+    #[serde(default)]
+    pub rules: Vec<crate::id::MoneyRuleId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

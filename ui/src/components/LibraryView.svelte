@@ -666,7 +666,7 @@
 {#if pendingDelete}
   <ConfirmDialog
     title={'Delete “' + pendingDelete.title + '”?'}
-    detail="Everything recorded about it goes too — your rating, your notes and its history. This cannot be undone."
+    detail="Everything recorded about it goes too — your rating, your notes and its history. It goes to Recently deleted first, where it can be put back."
     confirmLabel="Delete"
     onconfirm={() => {
       const doomed = pendingDelete

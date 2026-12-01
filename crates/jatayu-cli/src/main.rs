@@ -39,6 +39,11 @@ fn main() -> std::process::ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(INFER_WORKER_ARG)) {
         return jatayu_service::infer::worker::main();
     }
+    // Documents are read in a worker of their own (this program again, as
+    // `__infer`) so that a file that breaks a parser breaks that and not the
+    // process holding the vault's key. Starts nothing until a document is read.
+    #[cfg(unix)]
+    jatayu_service::infer::enable_parse();
     // A setting under an earlier name's prefix (`KARMAYOGA_`, `EVERYDAY_`)
     // is read by nothing; say so rather than let it stop working in silence.
     for (old, new) in jatayu_core::legacy::old_environment() {

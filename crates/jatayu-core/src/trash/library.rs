@@ -12,12 +12,21 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct TrashedShelf {
     pub shelf: crate::library::Kind,
+    /// Everything that was on the shelf; deleting a shelf deletes it all.
+    #[serde(default)]
+    pub items: Vec<crate::library::Item>,
+    /// Every log row those items had.
+    #[serde(default)]
+    pub logs: Vec<crate::library::LogEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrashedItem {
     pub item: crate::library::Item,
+    /// The item's whole log, which goes with it.
+    #[serde(default)]
+    pub logs: Vec<crate::library::LogEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,4 +39,8 @@ pub struct TrashedLog {
 #[serde(rename_all = "camelCase")]
 pub struct TrashedAlbum {
     pub album: crate::files::Album,
+    /// Which files were in it, in order. Only the membership is kept: the
+    /// files themselves are untouched by deleting an album.
+    #[serde(default)]
+    pub files: Vec<crate::id::FileId>,
 }

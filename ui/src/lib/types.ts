@@ -2921,6 +2921,12 @@ export interface UnsubscribeOutcome {
   name: string
   via?: UnsubscribeVia | null
   done: boolean
+  /**
+   * The sender is left by an email from your address, and in a press over
+   * several senders none was sent: it waits for a press of its own. `done`
+   * is false. Absent unless true.
+   */
+  needsConfirmation?: boolean
   url?: string | null
   error?: string | null
 }
@@ -9314,7 +9320,13 @@ export interface FoundServer {
   name: string
   /** `host:port`. */
   host: string
-  via: 'lan' | 'tailnet'
+  /**
+   * How it was found. `tailnet` is a machine logged in to the tailnet as the
+   * same person, untagged and not shared in, and may be paired by code.
+   * `tailnet-other` (another person's, tagged or shared in) and `lan` need
+   * the pairing link, which carries the certificate's fingerprint.
+   */
+  via: 'lan' | 'tailnet' | 'tailnet-other'
   fingerprint: string
   multiUser: boolean
   locked: boolean

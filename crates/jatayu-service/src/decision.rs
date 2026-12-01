@@ -93,7 +93,8 @@ pub async fn choose(
         meter.admit(false).map_err(crate::error::quota_reached)?;
     }
     let body = request_body(access, content, instructions, options);
-    let mut request = crate::http::client()?.post(endpoint).timeout(DECISION_TIMEOUT).json(&body);
+    let mut request =
+        crate::http::model_client(&endpoint)?.post(endpoint).timeout(DECISION_TIMEOUT).json(&body);
     if let Some(key) = &access.key {
         // Gemini's API takes its key in a header of its own, not as a bearer.
         request = if access.config.api == DecisionApi::Google {

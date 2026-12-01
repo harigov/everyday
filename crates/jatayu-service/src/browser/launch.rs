@@ -160,21 +160,40 @@ pub fn switches(profile: &Path, proxy: std::net::SocketAddr, headless_shell: boo
          InterestFeedContentSuggestions,DialMediaRouteProvider,BackForwardCache"
             .into(),
     ];
-    // Chrome will not start as root with its sandbox on, which is what a
-    // server in a container usually is. The proxy and the throwaway profile
-    // still hold; the sandbox is the one layer lost.
-    #[cfg(unix)]
-    if is_root() {
-        out.push("--no-sandbox".into());
-    }
+    // Never `--no-sandbox`: the sandbox is what keeps a page's exploit of the
+    // renderer from being the server's own. Chrome will not start as root
+    // with it on, so [`launch_here`] refuses to start at all as root.
     out.push("about:blank".into());
     out
 }
 
+/// Whether this process is root, where Chrome's sandbox cannot run.
 #[cfg(unix)]
 fn is_root() -> bool {
     // SAFETY: `geteuid` has no preconditions and cannot fail.
     unsafe { libc::geteuid() == 0 }
+}
+
+/// Whether a variable of the server's environment reaches the browser.
+///
+/// The same short list the inference workers get (`infer::spawn`'s), plus
+/// the display and fonts a browser reads. Nothing that begins `JATAYU_`.
+#[cfg(unix)]
+fn env_allowed(name: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "HOME",
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "LD_LIBRARY_PATH",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "RUST_LOG",
+    ];
+    const PREFIXES: &[&str] = &["XDG_", "VK_", "MESA_", "FONTCONFIG_"];
+    EXACT.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 /// A browser that has been started: the process, its profile directory, and
@@ -247,6 +266,13 @@ fn launch_here(
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
+    // A browser run as root cannot keep its sandbox, and one without it hands
+    // a page's exploit the whole server. Better no browser than that one.
+    if is_root() {
+        return Err("the assistant's browser will not start as root, because Chrome \
+                    cannot run its sandbox there; run the server as a normal user"
+            .into());
+    }
     let root = profile_root(executable, scratch);
     sweep(&root);
     let profile = root.join(format!(
@@ -285,6 +311,11 @@ fn launch_here(
     let headless_shell =
         executable.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains("headless"));
     let mut command = Command::new(executable);
+    // Nothing of the server's environment but what a browser needs to run:
+    // `JATAYU_*` and every key and token a deployment hands the server must
+    // not be readable by a page that gets into the renderer.
+    command.env_clear();
+    command.envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(env_allowed)));
     command
         .args(switches(&profile, proxy, headless_shell))
         .stdin(Stdio::null())
@@ -451,6 +482,21 @@ mod tests {
         assert!(!karma_yoga.exists());
         assert!(!every_day.exists());
         assert!(running.exists(), "its process is still running");
+    }
+
+    /// Nothing the deployment configured for the server reaches a page's
+    /// browser, and no session ever turns the sandbox off.
+    #[cfg(unix)]
+    #[test]
+    fn the_browser_gets_no_secrets_and_keeps_its_sandbox() {
+        assert!(env_allowed("PATH") && env_allowed("XDG_RUNTIME_DIR"));
+        for name in
+            ["JATAYU_MASTER_KEY", "JATAYU_BROWSER", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY"]
+        {
+            assert!(!env_allowed(name), "{name}");
+        }
+        let proxy: std::net::SocketAddr = "127.0.0.1:41000".parse().unwrap();
+        assert!(!switches(Path::new("/tmp/p"), proxy, false).iter().any(|s| s == "--no-sandbox"));
     }
 
     #[test]

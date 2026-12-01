@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    Args, Built, Tool, ToolContext, delete_built, describe_by_id, done, empty_schema, flag,
-    limit_arg, list, load_by_id, number, one_of, run_delete, schema, text,
+    Args, Built, Hears, Keeps, Recoverable, Tool, ToolContext, delete_built, describe_by_id, done,
+    empty_schema, flag, limit_arg, list, load_by_id, number, one_of, run_delete, schema, text,
 };
 use crate::brief::{BriefKind, BriefSection};
 use crate::error::{Error, Result};
@@ -14,181 +14,215 @@ use crate::routine::{Routine, RoutineRun, Trigger, Weekday};
 use crate::store::routines::RunQuery;
 use crate::timestamped::Timestamped;
 
+/// Whether an `update_routine` changes what a routine says or does, rather
+/// than only switching it on or off: any key but `routine_id` and `enabled`.
+/// What a routine says is run later with all the assistant's tools, so
+/// writing it is keeping.
+fn update_routine_keeps(_ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
+    args.value.as_object().is_some_and(|a| a.keys().any(|k| k != "routine_id" && k != "enabled"))
+}
+
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "list_routines",
-        Read,
-        Routines,
-        empty_schema(),
-        "Your own standing work: what runs without being asked, when, and when \
-         each last ran.",
-        run_list_routines
-    ),
-    tool!(
-        "create_routine",
-        Write,
-        Routines,
-        schema(
-            vec![
-                ("name", text("What to call it. Short: it goes in a list.")),
-                (
-                    "instructions",
-                    text(
-                        "What to do when it runs, addressed to yourself, in their words \
-                         where you have them. This is the whole prompt you will be given: \
-                         nothing else about the conversation you are having now survives, \
-                         so say what to look at and what to produce."
-                    )
-                ),
-                ("at", text("Time of day, 24-hour, as HH:MM. For example 07:00.")),
-                (
-                    "days",
-                    list(
-                        "Days it runs: mon, tue, wed, thu, fri, sat, sun. Omit for every \
-                         day."
-                    )
-                ),
-                (
-                    "grace_minutes",
-                    number(
-                        "How long after its time it will still run before the run is \
-                         recorded as missed. Default 60."
-                    )
-                ),
-                ("send_to_chat", flag(SEND_TO_CHAT)),
-                ("ask_in_chat", flag(ASK_IN_CHAT)),
-                ("call_me", flag(CALL_ME)),
-                ("email_me", flag(EMAIL_ME)),
-                ("email_account", text(EMAIL_ACCOUNT)),
-                ("model", one_of(MODEL, &MODELS)),
-                ("max_steps", number(MAX_STEPS)),
-            ],
-            &["name", "instructions", "at"]
-        ),
-        "Set up standing work: something you will do on a schedule, without being asked. \
-         Use this when they say they want something to happen regularly \u{2014} \"every \
-         Sunday evening, plan my week\". Say what you have set up and when it will first \
-         run; they can see it and change it in the Assistant app.",
-        run_create_routine,
-        None,
-        Some(build_create_routine)
-    ),
-    tool!(
-        "update_routine",
-        Write,
-        Routines,
-        schema(
-            vec![
-                ("routine_id", text("Id from list_routines.")),
-                ("name", text("Replaces the name. Omit to leave it alone.")),
-                ("instructions", text("Replaces the instructions. Omit to leave them alone.")),
-                ("at", text("New time of day as HH:MM.")),
-                ("days", list("Replaces the days entirely.")),
-                ("grace_minutes", number("New grace, in minutes.")),
-                ("enabled", flag("Switch it on or off without deleting it.")),
-                ("send_to_chat", flag(SEND_TO_CHAT)),
-                ("ask_in_chat", flag(ASK_IN_CHAT)),
-                ("call_me", flag(CALL_ME)),
-                ("email_me", flag(EMAIL_ME)),
-                ("email_account", text(EMAIL_ACCOUNT)),
-                ("model", one_of(MODEL, &MODELS)),
-                ("max_steps", number(MAX_STEPS)),
-            ],
-            &["routine_id"]
-        ),
-        "Change a routine. Every field is optional and omitted fields are left alone. To \
-         stop one without losing it, set enabled to false.",
-        run_update_routine,
-        None,
-        Some(build_update_routine)
-    ),
-    tool!(
-        "delete_routine",
-        Destructive,
-        Routines,
-        schema(vec![("routine_id", text("Id of the routine to delete."))], &["routine_id"]),
-        "Permanently delete a routine, its run log and the transcripts of those runs. \
-         Anything it made \u{2014} notes, tasks \u{2014} is left alone. There is no undo.",
-        run_delete_routine,
-        Some(describe_delete_routine),
-        Some(build_delete_routine)
-    ),
-    tool!(
-        "run_routine",
-        Write,
-        Routines,
-        schema(vec![("routine_id", text("Id from list_routines."))], &["routine_id"]),
-        "Ask for a routine to run now, as well as on its schedule. It is queued rather \
-         than run this instant \u{2014} runs happen one at a time \u{2014} so it will start \
-         within a minute. Say that rather than describing what it found, which you will \
-         not know yet.",
-        run_run_routine
-    ),
-    tool!(
-        "list_runs",
-        Read,
-        Routines,
-        schema(
-            vec![
-                ("routine_id", text("Only this routine's runs. Omit for all of them.")),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "What your routines have done lately, newest first: when, whether it worked, and \
-         what you said at the end of it. Use this to answer \"what did you do this \
-         morning\".",
-        run_list_runs
-    ),
-    tool!(
-        "set_brief",
-        Write,
-        Routines,
-        schema(
-            vec![
-                (
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_routines",
+            Read,
+            Routines,
+            empty_schema(),
+            "Your own standing work: what runs without being asked, when, and when \
+             each last ran.",
+            run_list_routines
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "create_routine",
+            Write,
+            Routines,
+            schema(
+                vec![
+                    ("name", text("What to call it. Short: it goes in a list.")),
+                    (
+                        "instructions",
+                        text(
+                            "What to do when it runs, addressed to yourself, in their words \
+                             where you have them. This is the whole prompt you will be given: \
+                             nothing else about the conversation you are having now survives, \
+                             so say what to look at and what to produce."
+                        )
+                    ),
+                    ("at", text("Time of day, 24-hour, as HH:MM. For example 07:00.")),
+                    (
+                        "days",
+                        list(
+                            "Days it runs: mon, tue, wed, thu, fri, sat, sun. Omit for every \
+                             day."
+                        )
+                    ),
+                    (
+                        "grace_minutes",
+                        number(
+                            "How long after its time it will still run before the run is \
+                             recorded as missed. Default 60."
+                        )
+                    ),
+                    ("send_to_chat", flag(SEND_TO_CHAT)),
+                    ("ask_in_chat", flag(ASK_IN_CHAT)),
+                    ("call_me", flag(CALL_ME)),
+                    ("email_me", flag(EMAIL_ME)),
+                    ("email_account", text(EMAIL_ACCOUNT)),
+                    ("model", one_of(MODEL, &MODELS)),
+                    ("max_steps", number(MAX_STEPS)),
+                ],
+                &["name", "instructions", "at"]
+            ),
+            "Set up standing work: something you will do on a schedule, without being asked. \
+             Use this when they say they want something to happen regularly \u{2014} \"every \
+             Sunday evening, plan my week\". Say what you have set up and when it will first \
+             run; they can see it and change it in the Assistant app.",
+            run_create_routine,
+            None,
+            Some(build_create_routine)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::When(update_routine_keeps)),
+        ..tool!(
+            "update_routine",
+            Write,
+            Routines,
+            schema(
+                vec![
+                    ("routine_id", text("Id from list_routines.")),
+                    ("name", text("Replaces the name. Omit to leave it alone.")),
+                    ("instructions", text("Replaces the instructions. Omit to leave them alone.")),
+                    ("at", text("New time of day as HH:MM.")),
+                    ("days", list("Replaces the days entirely.")),
+                    ("grace_minutes", number("New grace, in minutes.")),
+                    ("enabled", flag("Switch it on or off without deleting it.")),
+                    ("send_to_chat", flag(SEND_TO_CHAT)),
+                    ("ask_in_chat", flag(ASK_IN_CHAT)),
+                    ("call_me", flag(CALL_ME)),
+                    ("email_me", flag(EMAIL_ME)),
+                    ("email_account", text(EMAIL_ACCOUNT)),
+                    ("model", one_of(MODEL, &MODELS)),
+                    ("max_steps", number(MAX_STEPS)),
+                ],
+                &["routine_id"]
+            ),
+            "Change a routine. Every field is optional and omitted fields are left alone. To \
+             stop one without losing it, set enabled to false.",
+            run_update_routine,
+            None,
+            Some(build_update_routine)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_routine",
+            Destructive,
+            Routines,
+            schema(vec![("routine_id", text("Id of the routine to delete."))], &["routine_id"]),
+            "Delete a routine. It goes to Recently deleted, where the person can put it \
+             back for 30 days; its run log and the transcripts of those runs go for good. \
+             Anything it made \u{2014} notes, tasks \u{2014} is left alone.",
+            run_delete_routine,
+            Some(describe_delete_routine),
+            Some(build_delete_routine)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "run_routine",
+            Write,
+            Routines,
+            schema(vec![("routine_id", text("Id from list_routines."))], &["routine_id"]),
+            "Ask for a routine to run now, as well as on its schedule. It is queued rather \
+             than run this instant \u{2014} runs happen one at a time \u{2014} so it will start \
+             within a minute. Say that rather than describing what it found, which you will \
+             not know yet.",
+            run_run_routine
+        )
+    },
+    Tool {
+        hears: Some(Hears::Saved),
+        ..tool!(
+            "list_runs",
+            Read,
+            Routines,
+            schema(
+                vec![
+                    ("routine_id", text("Only this routine's runs. Omit for all of them.")),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "What your routines have done lately, newest first: when, whether it worked, and \
+             what you said at the end of it. Use this to answer \"what did you do this \
+             morning\".",
+            run_list_runs
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "set_brief",
+            Write,
+            Routines,
+            schema(
+                vec![
+                    (
+                        "kind",
+                        one_of(
+                            "Which brief: morning (the day ahead), evening (the day's close and \
+                             tomorrow), weekly (Sunday mornings: today and the week ahead) or \
+                             podcast (a daily script to listen to, made from what arrived in their \
+                             Feed, spoken into audio and put first in Up Next).",
+                            &["morning", "evening", "weekly", "podcast"]
+                        )
+                    ),
+                    ("on", flag("True to switch it on, false to switch it off.")),
+                ],
+                &["kind", "on"]
+            ),
+            "Switch one of the person's daily briefs on or off. A brief is set up by the app, \
+             not written as a routine: use this rather than create_routine when they ask for a \
+             morning, evening or weekly brief, or a daily podcast. Its time, where it is sent and \
+             its routine id come back; change the time or delivery with update_routine, and what \
+             it covers (for the podcast: which feeds and how long) in Settings \u{2192} Briefs.",
+            run_set_brief
+        )
+    },
+    Tool {
+        hears: Some(Hears::Saved),
+        ..tool!(
+            "get_brief",
+            Read,
+            Routines,
+            schema(
+                vec![(
                     "kind",
                     one_of(
-                        "Which brief: morning (the day ahead), evening (the day's close and \
-                         tomorrow), weekly (Sunday mornings: today and the week ahead) or \
-                         podcast (a daily script to listen to, made from what arrived in their \
-                         Feed, spoken into audio and put first in Up Next).",
+                        "Which brief: the morning one, the evening one, the weekly one \
+                         (Sundays: today and the week ahead) or the daily podcast. Omit for the \
+                         newest of any.",
                         &["morning", "evening", "weekly", "podcast"]
                     )
-                ),
-                ("on", flag("True to switch it on, false to switch it off.")),
-            ],
-            &["kind", "on"]
-        ),
-        "Switch one of the person's daily briefs on or off. A brief is set up by the app, \
-         not written as a routine: use this rather than create_routine when they ask for a \
-         morning, evening or weekly brief, or a daily podcast. Its time, where it is sent and \
-         its routine id come back; change the time or delivery with update_routine, and what \
-         it covers (for the podcast: which feeds and how long) in Settings \u{2192} Briefs.",
-        run_set_brief
-    ),
-    tool!(
-        "get_brief",
-        Read,
-        Routines,
-        schema(
-            vec![(
-                "kind",
-                one_of(
-                    "Which brief: the morning one, the evening one, the weekly one \
-                     (Sundays: today and the week ahead) or the daily podcast. Omit for the \
-                     newest of any.",
-                    &["morning", "evening", "weekly", "podcast"]
-                )
-            )],
-            &[]
-        ),
-        "The person's latest daily brief, as written: the headline and each section, with \
-         the day it was made. Use it to answer \"what's on my brief\" or a question about \
-         something in it. If it is from an earlier day, say so. To have it read out in a \
-         spoken conversation, use read_brief instead.",
-        run_get_brief
-    ),
+                )],
+                &[]
+            ),
+            "The person's latest daily brief, as written: the headline and each section, with \
+             the day it was made. Use it to answer \"what's on my brief\" or a question about \
+             something in it. If it is from an earlier day, say so. To have it read out in a \
+             spoken conversation, use read_brief instead.",
+            run_get_brief
+        )
+    },
 ];
 
 const SEND_TO_CHAT: &str = "Also send the result to them in their chat (Matrix, through the bot \

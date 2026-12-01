@@ -16,6 +16,8 @@ use crate::purpose::{
 };
 use crate::record::RecordKind;
 use crate::store::purpose::{GoalQuery, PurposeStore, PurposeWindow};
+use crate::trash::Trashed;
+use crate::trash::tasks::{TrashedArea, TrashedGoal};
 
 impl Vault {
     /// Does this vault's backend store areas and goals?
@@ -41,6 +43,7 @@ impl Vault {
 
     pub fn save_area(&self, area: &Area) -> Result<()> {
         self.writable()?;
+        area.check()?;
         if area.name.trim().is_empty() {
             return Err(Error::Invalid("an area needs a name".into()));
         }
@@ -50,8 +53,27 @@ impl Vault {
     }
 
     /// Delete an area, which the backend refuses while goals point at it.
+    ///
+    /// Kept in Recently deleted first -- before the backend's refusal, so a
+    /// refused delete leaves a copy of an area that is still there, which
+    /// putting back overwrites with the same thing.
     pub fn delete_area(&self, id: AreaId) -> Result<()> {
         self.writable()?;
+        match self.with_purpose(|p| p.get_area(id)) {
+            Ok(area) => {
+                // Not kept when it is about to be refused: nothing is deleted.
+                if self.count_goals(id)?.0 == 0 {
+                    self.keep_deleted(
+                        id.to_string(),
+                        area.name.clone(),
+                        None,
+                        Trashed::Area(TrashedArea { area }),
+                    )?;
+                }
+            }
+            Err(Error::NotFound { .. }) => {}
+            Err(e) => return Err(e),
+        }
         self.with_purpose(|p| p.delete_area(id))?;
         self.wrote(RecordKind::Area, id);
         Ok(())
@@ -99,6 +121,7 @@ impl Vault {
 
     pub fn save_goal(&self, goal: &Goal) -> Result<()> {
         self.writable()?;
+        goal.check()?;
         if goal.title.trim().is_empty() {
             return Err(Error::Invalid("a goal needs a title".into()));
         }
@@ -124,8 +147,22 @@ impl Vault {
         Ok(())
     }
 
+    /// Kept in Recently deleted first. Records that pointed at the goal are
+    /// left pointing at it, so putting it back reconnects them.
     pub fn delete_goal(&self, id: GoalId) -> Result<()> {
         self.writable()?;
+        match self.with_purpose(|p| p.get_goal(id)) {
+            Ok(goal) => {
+                self.keep_deleted(
+                    id.to_string(),
+                    goal.title.clone(),
+                    None,
+                    Trashed::Goal(TrashedGoal { goal }),
+                )?;
+            }
+            Err(Error::NotFound { .. }) => {}
+            Err(e) => return Err(e),
+        }
         self.with_purpose(|p| p.delete_goal(id))?;
         self.wrote(RecordKind::Goal, id);
         Ok(())

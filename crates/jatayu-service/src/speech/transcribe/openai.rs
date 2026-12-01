@@ -136,7 +136,10 @@ impl OpenAiTranscriber {
     }
 
     async fn post(&self, form: Form) -> CommandResult<reqwest::Response> {
-        let mut request = http::client()?.post(self.url()).timeout(REQUEST_TIMEOUT).multipart(form);
+        let mut request = http::model_client(&self.base_url)?
+            .post(self.url())
+            .timeout(REQUEST_TIMEOUT)
+            .multipart(form);
         if let Some(key) = &self.key {
             request = request.bearer_auth(key);
         }

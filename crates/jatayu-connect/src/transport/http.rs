@@ -68,6 +68,23 @@ impl Http {
         bearer: Option<String>,
         connect_timeout: Duration,
     ) -> Result<Self, ConnectError> {
+        Self::with_client(None, url, headers, bearer, connect_timeout)
+    }
+
+    /// Like [`Http::new`], over `client` when the caller hands one.
+    ///
+    /// The service hands one on a server holding several people, built with a
+    /// resolver that answers only with public addresses and no proxy, so
+    /// that a connection's address cannot be a way into the server's own
+    /// network. It must not follow redirects, for the reason below; this
+    /// does not check that, since the caller built it for this.
+    pub fn with_client(
+        client: Option<reqwest::Client>,
+        url: String,
+        headers: Vec<(String, String)>,
+        bearer: Option<String>,
+        connect_timeout: Duration,
+    ) -> Result<Self, ConnectError> {
         let parsed = url::Url::parse(&url).map_err(|_| {
             ConnectError::Transport("the server's address is not a valid URL".into())
         })?;
@@ -76,16 +93,19 @@ impl Http {
                 "the server's address must start with http:// or https://".into(),
             ));
         }
-        // No total timeout: a reply may be a stream that stays open. The
-        // client bounds each request itself. Redirects are not followed: a
-        // POST that is sent somewhere else would take the custom headers
-        // with it, and the address a person typed is the one they trust.
-        let client = reqwest::Client::builder()
-            .connect_timeout(connect_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("jatayu-connect/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|_| ConnectError::Transport("could not set up the HTTP client".into()))?;
+        let client = match client {
+            Some(client) => client,
+            // No total timeout: a reply may be a stream that stays open. The
+            // client bounds each request itself. Redirects are not followed: a
+            // POST that is sent somewhere else would take the custom headers
+            // with it, and the address a person typed is the one they trust.
+            None => reqwest::Client::builder()
+                .connect_timeout(connect_timeout)
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("jatayu-connect/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|_| ConnectError::Transport("could not set up the HTTP client".into()))?,
+        };
         Ok(Self {
             client,
             url,

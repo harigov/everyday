@@ -42,6 +42,8 @@ use crate::money::{
 use crate::record::RecordKind;
 use crate::store::JournalStore;
 use crate::store::money::MoneyStore;
+use crate::trash::Trashed;
+use crate::trash::health::{TrashedMoneyCategory, TrashedMoneyRule};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -919,8 +921,44 @@ impl Vault {
     /// transactions pointing at one that does not. A rule left doing nothing
     /// is kept, for the person to point somewhere else or delete; editing it
     /// asks them to.
+    ///
+    /// Kept in Recently deleted first, with which transactions and rules it
+    /// is taken from, so putting it back points them at it again.
     pub fn delete_money_category(&self, id: MoneyCategoryId) -> Result<()> {
         self.writable()?;
+        if let Some(category) = match self.with_money(|m| m.get_category(id)) {
+            Ok(c) => Some(c),
+            Err(Error::NotFound { .. }) => None,
+            Err(e) => return Err(e),
+        } {
+            let (transactions, rules) = self.with_money(|m| {
+                let transactions: Vec<(TxnId, CategorizedBy)> = m
+                    .txns(&[], None, None)?
+                    .into_iter()
+                    .filter(|t| t.category == Some(id))
+                    .map(|t| (t.id, t.categorized_by))
+                    .collect();
+                let rules: Vec<MoneyRuleId> = m
+                    .list_rules()?
+                    .into_iter()
+                    .filter(|r| r.category == Some(id))
+                    .map(|r| r.id)
+                    .collect();
+                Ok((transactions, rules))
+            })?;
+            let detail = match (transactions.len(), rules.len()) {
+                (0, 0) => None,
+                (t, 0) => Some(format!("{t} transactions were in it")),
+                (0, r) => Some(format!("{r} rules set it")),
+                (t, r) => Some(format!("{t} transactions were in it and {r} rules set it")),
+            };
+            self.keep_deleted(
+                id.to_string(),
+                category.name.clone(),
+                detail,
+                Trashed::MoneyCategory(TrashedMoneyCategory { category, transactions, rules }),
+            )?;
+        }
         let (txns, rule_ids) = self.write_in(&self.gates.money, |u| {
             let money = u.money()?;
             let now = Timestamp::now();
@@ -954,6 +992,65 @@ impl Vault {
         for rule in &rule_ids {
             self.wrote(RecordKind::MoneyRule, rule);
         }
+        Ok(())
+    }
+
+    /// Put a deleted category back, and point at it again the transactions
+    /// that lost it and the rules that set it -- each only if it is still
+    /// there and still without a category, so what the person has sorted
+    /// since is left alone.
+    pub(in crate::vault) fn restore_money_category(
+        &self,
+        kept: TrashedMoneyCategory,
+    ) -> Result<()> {
+        self.writable()?;
+        let id = kept.category.id;
+        let (txns, rules) = self.write_in(&self.gates.money, |u| {
+            let money = u.money()?;
+            money.put_category(&kept.category)?;
+            let now = Timestamp::now();
+            let ids: Vec<TxnId> = kept.transactions.iter().map(|(t, _)| *t).collect();
+            let by: HashMap<TxnId, CategorizedBy> = kept.transactions.iter().copied().collect();
+            let mut txns: Vec<Txn> =
+                money.get_txns(&ids)?.into_iter().filter(|t| t.category.is_none()).collect();
+            for txn in &mut txns {
+                txn.category = Some(id);
+                txn.categorized_by = by.get(&txn.id).copied().unwrap_or_default();
+                txn.updated_at = now;
+            }
+            if !txns.is_empty() {
+                put_txns_checked(money, &txns)?;
+            }
+            let mut rules = Vec::new();
+            for rule_id in &kept.rules {
+                match money.get_rule(*rule_id) {
+                    Ok(mut rule) if rule.category.is_none() => {
+                        rule.category = Some(id);
+                        rule.updated_at = now;
+                        money.put_rule(&rule)?;
+                        rules.push(rule.id);
+                    }
+                    Ok(_) | Err(Error::NotFound { .. }) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok((txns.into_iter().map(|t| t.id).collect::<Vec<_>>(), rules))
+        })?;
+        self.wrote(RecordKind::MoneyCategory, id);
+        for txn in &txns {
+            self.wrote(RecordKind::Txn, txn);
+        }
+        for rule in &rules {
+            self.wrote(RecordKind::MoneyRule, rule);
+        }
+        Ok(())
+    }
+
+    /// Put a deleted rule back, as it was.
+    pub(in crate::vault) fn restore_money_rule(&self, kept: TrashedMoneyRule) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.money, |u| u.money()?.put_rule(&kept.rule))?;
+        self.wrote(RecordKind::MoneyRule, kept.rule.id);
         Ok(())
     }
 
@@ -991,6 +1088,18 @@ impl Vault {
 
     pub fn delete_money_rule(&self, id: MoneyRuleId) -> Result<()> {
         self.writable()?;
+        if let Some(rule) = match self.with_money(|m| m.get_rule(id)) {
+            Ok(r) => Some(r),
+            Err(Error::NotFound { .. }) => None,
+            Err(e) => return Err(e),
+        } {
+            self.keep_deleted(
+                id.to_string(),
+                rule.text.clone(),
+                None,
+                Trashed::MoneyRule(TrashedMoneyRule { rule }),
+            )?;
+        }
         self.write_in(&self.gates.money, |u| u.money()?.delete_rule(id))?;
         self.wrote(RecordKind::MoneyRule, id);
         Ok(())

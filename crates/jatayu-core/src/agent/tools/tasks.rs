@@ -4,8 +4,9 @@
 use serde_json::{Value, json};
 
 use super::{
-    Args, Built, Tool, ToolContext, day, delete_built, describe_by_id, done, flag, limit_arg, list,
-    load_by_id, number, one_of, resolve_purpose, run_delete, schema, text,
+    Args, Built, Hears, Keeps, Recoverable, Tool, ToolContext, day, delete_built, describe_by_id,
+    done, flag, limit_arg, list, load_by_id, number, one_of, resolve_purpose, run_delete, schema,
+    text,
 };
 use crate::completable::Completable;
 use crate::error::{Error, Result};
@@ -39,300 +40,405 @@ const NOT_FOR_MCP: &str = "an MCP client may not give the assistant work for lat
      one of its tasks will do: that is set up in the app by the person. Make it a task of \
      theirs, and say what is left for them to hand over.";
 
+/// Whether the call hands the task to the assistant, spelled however the
+/// model spelled it: the assistant does an assigned task on its own, with all
+/// its tools, when the task's reminder comes round.
+fn assigned_to_assistant(args: &Args<'_>) -> bool {
+    args.opt_str("assignee")
+        .map(|raw| Value::String(raw.trim().to_lowercase()))
+        .and_then(|spelled| serde_json::from_value::<Assignee>(spelled).ok())
+        == Some(Assignee::Assistant)
+}
+
+/// Whether the call gives a task a reminder.
+fn sets_a_reminder(args: &Args<'_>) -> bool {
+    args.opt_str("remind_time").is_some_and(|t| !t.trim().is_empty())
+}
+
+/// A new task keeps what a stranger may have written when it is the
+/// assistant's to do, or comes with a reminder: either steers what runs
+/// later, with the task's words as the instructions. Mirrors the arms the
+/// chat gate used to hold itself.
+fn create_task_keeps(_ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
+    assigned_to_assistant(args) || sets_a_reminder(args)
+}
+
+/// A changed task keeps in the same two cases, and also when its title or
+/// notes are rewritten on a task that is already the assistant's. Not a
+/// change of status: closing its own task is how a job reports that it is
+/// done, and says nothing a stranger wrote.
+fn update_task_keeps(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
+    if assigned_to_assistant(args) || sets_a_reminder(args) {
+        return true;
+    }
+    let said = |key: &str| args.opt_str(key).is_some_and(|t| !t.trim().is_empty());
+    if !said("title") && !said("notes") {
+        return false;
+    }
+    args.opt_str("task_id")
+        .and_then(|id| id.parse::<TaskId>().ok())
+        .and_then(|id| ctx.vault.task(id).ok())
+        .is_some_and(|task| task.assignee == Assignee::Assistant)
+}
+
+/// Where a task's words came from, when it was not the person: `"mail"` for
+/// one made from an email (its notes begin with what
+/// `jatayu-service`'s deadline sweep writes), `"assistant"` for one whose
+/// notes carry steps the assistant prepared (`prepare_task`). `None` for a
+/// task the person wrote. A task says so in every object a tool returns, so
+/// that reading it back is heard as what it is -- see [`super::Hears`].
+pub(super) fn task_origin(task: &Task) -> Option<&'static str> {
+    let notes = task.notes.trim_start();
+    if notes.starts_with("From an email from ") {
+        Some("mail")
+    } else if task.notes.contains(&format!("Prepared by {} on ", crate::agent::ASSISTANT_NAME)) {
+        Some("assistant")
+    } else {
+        None
+    }
+}
+
+/// `task_origin` as the `"origin"` field of a task object, if it has one.
+pub(super) fn mark_origin(object: &mut Value, task: &Task) {
+    if let (Some(origin), Some(map)) = (task_origin(task), object.as_object_mut()) {
+        map.insert("origin".into(), json!(origin));
+    }
+}
+
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "list_projects",
-        Read,
-        Tasks,
-        schema(
-            vec![
-                ("status", one_of("Restrict to one status.", PROJECT_STATUSES)),
-                ("include_archived", flag("Include archived projects. Off by default.")),
-            ],
-            &[]
-        ),
-        "Every project, with its id, name, status, deadline and how many tasks it \
-         holds open.",
-        run_list_projects
-    ),
-    tool!(
-        "create_project",
-        Write,
-        Tasks,
-        schema(
-            vec![
-                ("name", text("What to call it.")),
-                ("notes", text("A description.")),
-                ("status", one_of("Defaults to active.", PROJECT_STATUSES)),
-                ("priority", one_of("Defaults to none.", PRIORITIES)),
-                ("due_date", day("Deadline for the whole project.")),
-                ("start_date", day("Earliest sensible start.")),
-                ("tags", list("Tags to attach.")),
-            ],
-            &["name"]
-        ),
-        "Create a project \u{2014} a named body of work that tasks belong to.",
-        run_create_project
-    ),
-    tool!(
-        "update_project",
-        Write,
-        Tasks,
-        schema(
-            vec![
-                ("project_id", text("Id of the project to change.")),
-                ("name", text("Rename it.")),
-                ("notes", text("Replace the description.")),
-                ("status", one_of("Move it to this status.", PROJECT_STATUSES)),
-                ("priority", one_of("Change its priority.", PRIORITIES)),
-                ("due_date", day("Set the deadline.")),
-                ("start_date", day("Set the start date.")),
-                ("tags", list("Replaces the tags entirely.")),
-            ],
-            &["project_id"]
-        ),
-        "Change a project. Omitted fields are left alone. Marking a project done \
-         does not touch its tasks.",
-        run_update_project
-    ),
-    tool!(
-        "delete_project",
-        Destructive,
-        Tasks,
-        schema(vec![("project_id", text("Id of the project to delete."))], &["project_id"]),
-        "Permanently delete a project. Its tasks are NOT deleted \u{2014} they fall back \
-         to the inbox. Prefer update_project with status archived unless deletion \
-         was actually asked for.",
-        run_delete_project,
-        Some(describe_delete_project)
-    ),
-    tool!(
-        "list_tasks",
-        Read,
-        Tasks,
-        schema(
-            vec![
-                ("project_id", text("Only tasks in this project.")),
-                ("inbox_only", flag("Only tasks in no project.")),
-                ("parent_id", text("Only the subtasks of this task.")),
-                ("top_level_only", flag("Exclude subtasks.")),
-                ("statuses", list("Keep only these statuses. Defaults to every status.")),
-                ("open_only", flag("Shorthand for the statuses that are not done or cancelled.")),
-                ("tags", list("Keep only tasks carrying every one of these tags.")),
-                ("priority_at_least", one_of("Keep only tasks at or above this.", PRIORITIES)),
-                ("due_from", day("Earliest deadline, inclusive.")),
-                ("due_to", day("Latest deadline, inclusive. Use today's date for 'due now'.")),
-                ("text", text("Case-insensitive substring of the title, notes or tags.")),
-                (
-                    "assignee",
-                    one_of(
-                        "Only their tasks (owner) or only yours (assistant). Defaults to both.",
-                        ASSIGNEES
-                    )
-                ),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "Tasks matching a filter. The main way to find a task before changing it. \
-         For 'what is due today', pass due_to as today's date with open_only true.",
-        run_list_tasks
-    ),
-    tool!(
-        "get_task",
-        Read,
-        Tasks,
-        schema(vec![("task_id", text("Id from list_tasks."))], &["task_id"]),
-        "One task in full, including its notes and its subtasks.",
-        run_get_task
-    ),
-    tool!(
-        "create_task",
-        Write,
-        Tasks,
-        schema(
-            vec![
-                ("title", text("What to do. A verb phrase reads best.")),
-                ("project_id", text("Which project it belongs to. Omit for the inbox.")),
-                ("parent_id", text("Make it a subtask of this task.")),
-                ("notes", text("Detail that does not fit in the title.")),
-                ("status", one_of("Defaults to todo.", STATUSES)),
-                ("priority", one_of("Defaults to none.", PRIORITIES)),
-                ("due_date", day("Deadline.")),
-                (
-                    "due_time",
-                    text(
-                        "Time of day the deadline bites, HH:MM in 24-hour time. Meaningless \
-                         without due_date, and refused without one."
-                    )
-                ),
-                ("start_date", day("Earliest sensible start.")),
-                ("estimate_minutes", number("Expected effort in minutes.")),
-                ("tags", list("Tags to attach.")),
-                ("goal_id", text("File it under this goal, from list_goals.")),
-                ("area_id", text("Or under this area directly, from list_areas.")),
-                (
-                    "remind_time",
-                    text(
-                        "When to remind them, HH:MM in 24-hour time, on remind_date. For \
-                         the assistant's own task, when to start on it."
-                    )
-                ),
-                ("remind_date", day("The day of the reminder. Defaults to today.")),
-                ("assignee", one_of(ASSIGNEE_HELP, ASSIGNEES)),
-                ("time_sensitive", flag(TIME_SENSITIVE_HELP)),
-            ],
-            &["title"]
-        ),
-        "Create a task. This is the tool for 'add a task', 'remind me to', \
-         'I need to'. Create several by calling it several times. For 'remind me at \
-         five', give remind_time: they are sent a reminder then. For something you are to \
-         do yourself later \u{2014} 'look into shuttles tonight', 'check back on Friday' \
-         \u{2014} set assignee assistant, put what to do in the title and notes, and give \
-         remind_time for when to start; leave it out to start as soon as this turn ends. \
-         It then runs on its own as a background job, with your tools, and what you reply \
-         then is sent to them. A deadline the world set and nobody can move -- taxes, a \
-         renewal, a payment -- is time_sensitive: it is reminded of more and more often as \
-         the day comes, and cannot be rescheduled.",
-        run_create_task,
-        None,
-        Some(build_create_task)
-    ),
-    tool!(
-        "update_task",
-        Write,
-        Tasks,
-        schema(
-            vec![
-                ("task_id", text("Id of the task to change.")),
-                ("title", text("Rename it.")),
-                ("notes", text("Replace the notes.")),
-                ("status", one_of("Move it. Use done to complete a task.", STATUSES)),
-                ("priority", one_of("Change its priority.", PRIORITIES)),
-                ("project_id", text("Move it to this project.")),
-                ("clear_project", flag("Move it back to the inbox.")),
-                ("due_date", day("Set the deadline.")),
-                ("clear_due_date", flag("Remove the deadline.")),
-                (
-                    "due_time",
-                    text(
-                        "Time of day the deadline bites, HH:MM in 24-hour time. Allowed only \
-                         once the task has a due_date, whether it already had one or this \
-                         same call is setting one."
-                    )
-                ),
-                ("clear_due_time", flag("Remove the time of day, keeping the due_date.")),
-                ("start_date", day("Set the start date.")),
-                ("estimate_minutes", number("Expected effort in minutes.")),
-                ("tags", list("Replaces the tags entirely.")),
-                ("goal_id", text("File it under this goal, from list_goals.")),
-                ("area_id", text("Or under this area directly, from list_areas.")),
-                ("clear_purpose", flag("Unfile it from whatever goal or area it carries.")),
-                (
-                    "remind_time",
-                    text(
-                        "Set the reminder to this time, HH:MM in 24-hour time, on \
-                         remind_date. A time later than the last reminder sends it again."
-                    )
-                ),
-                ("remind_date", day("The day of the reminder. Defaults to today.")),
-                ("clear_reminder", flag("Remove the reminder.")),
-                ("assignee", one_of(ASSIGNEE_HELP, ASSIGNEES)),
-                (
-                    "time_sensitive",
-                    flag(
-                        "Mark the task time-sensitive (true; it needs a due_date) or take that \
-                         off (false), which is also what lets its deadline be changed.",
-                    )
-                ),
-                (
-                    "deadline_changed",
-                    flag(
-                        "Pass true only when the person said the deadline itself has moved -- \
-                         the tax office extended it, the renewal date changed. Needed to change \
-                         or clear the due_date or due_time of a time-sensitive task.",
-                    )
-                ),
-            ],
-            &["task_id"]
-        ),
-        "Change a task. Omitted fields are left alone. This is how a task is \
-         completed \u{2014} status done \u{2014} rescheduled, reprioritised or moved, \
-         and how a reminder is snoozed: give remind_time for when to send it again. A \
-         time_sensitive task cannot be rescheduled: its due date and time are fixed unless \
-         the person says the deadline itself changed (deadline_changed). Never \
-         delete a task to mark it finished.",
-        run_update_task,
-        None,
-        Some(build_update_task)
-    ),
-    tool!(
-        "delete_task",
-        Destructive,
-        Tasks,
-        schema(vec![("task_id", text("Id of the task to delete."))], &["task_id"]),
-        "Permanently delete a task and its subtasks. There is no undo. To finish \
-         a task use update_task with status done; to drop one you decided against, \
-         status cancelled. Delete only what was never real.",
-        run_delete_task,
-        Some(describe_delete_task),
-        Some(build_delete_task)
-    ),
-    tool!(
-        "add_talking_point",
-        Write,
-        Tasks,
-        schema(
-            vec![
-                (
-                    "person",
-                    text(
-                        "Who it is to be raised with: a name (\"Josh\") or an email address. \
-                         It is kept as it was said."
-                    )
-                ),
-                (
-                    "point",
-                    text(
-                        "What to raise, as a short phrase: \"Talk about the Q3 budget\". It \
-                         is the task's title and is shown as it is written."
-                    )
-                ),
-                ("notes", text("Detail that does not fit in the point.")),
-            ],
-            &["person", "point"]
-        ),
-        "Note something to bring up with somebody the next time they meet: 'let me talk \
-         about the budget with Josh when I meet him next', 'I need to ask Priya about the \
-         launch'. It is a task with that person on it, listed on the brief before their next \
-         meeting with them and ticked off there, which completes it. It is not a reminder at \
-         a time: for 'remind me at five' use create_task with remind_time. If more than one \
-         contact has that name the answer says so: ask which one, and give their email \
-         address.",
-        run_add_talking_point
-    ),
-    tool!(
-        "list_talking_points",
-        Read,
-        Tasks,
-        schema(
-            vec![
-                (
-                    "person",
-                    text(
-                        "Only points for this person: a name or an email address. Omit for \
-                         everybody."
-                    )
-                ),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "What they have noted to raise with people -- the open tasks with somebody to \
-         raise them with -- each with who. Ticking one off is update_task with status \
-         done. For what is coming up at a meeting, the meeting's brief lists them.",
-        run_list_talking_points
-    ),
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_projects",
+            Read,
+            Tasks,
+            schema(
+                vec![
+                    ("status", one_of("Restrict to one status.", PROJECT_STATUSES)),
+                    ("include_archived", flag("Include archived projects. Off by default.")),
+                ],
+                &[]
+            ),
+            "Every project, with its id, name, status, deadline and how many tasks it \
+             holds open.",
+            run_list_projects
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "create_project",
+            Write,
+            Tasks,
+            schema(
+                vec![
+                    ("name", text("What to call it.")),
+                    ("notes", text("A description.")),
+                    ("status", one_of("Defaults to active.", PROJECT_STATUSES)),
+                    ("priority", one_of("Defaults to none.", PRIORITIES)),
+                    ("due_date", day("Deadline for the whole project.")),
+                    ("start_date", day("Earliest sensible start.")),
+                    ("tags", list("Tags to attach.")),
+                ],
+                &["name"]
+            ),
+            "Create a project \u{2014} a named body of work that tasks belong to.",
+            run_create_project
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "update_project",
+            Write,
+            Tasks,
+            schema(
+                vec![
+                    ("project_id", text("Id of the project to change.")),
+                    ("name", text("Rename it.")),
+                    ("notes", text("Replace the description.")),
+                    ("status", one_of("Move it to this status.", PROJECT_STATUSES)),
+                    ("priority", one_of("Change its priority.", PRIORITIES)),
+                    ("due_date", day("Set the deadline.")),
+                    ("start_date", day("Set the start date.")),
+                    ("tags", list("Replaces the tags entirely.")),
+                ],
+                &["project_id"]
+            ),
+            "Change a project. Omitted fields are left alone. Marking a project done \
+             does not touch its tasks.",
+            run_update_project
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_project",
+            Destructive,
+            Tasks,
+            schema(vec![("project_id", text("Id of the project to delete."))], &["project_id"]),
+            "Delete a project; it goes to Recently deleted, where the person can put it \
+             back for 30 days. Its tasks are NOT deleted \u{2014} they fall back \
+             to the inbox. Prefer update_project with status archived unless deletion \
+             was actually asked for.",
+            run_delete_project,
+            Some(describe_delete_project)
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "list_tasks",
+            Read,
+            Tasks,
+            schema(
+                vec![
+                    ("project_id", text("Only tasks in this project.")),
+                    ("inbox_only", flag("Only tasks in no project.")),
+                    ("parent_id", text("Only the subtasks of this task.")),
+                    ("top_level_only", flag("Exclude subtasks.")),
+                    ("statuses", list("Keep only these statuses. Defaults to every status.")),
+                    (
+                        "open_only",
+                        flag("Shorthand for the statuses that are not done or cancelled.")
+                    ),
+                    ("tags", list("Keep only tasks carrying every one of these tags.")),
+                    ("priority_at_least", one_of("Keep only tasks at or above this.", PRIORITIES)),
+                    ("due_from", day("Earliest deadline, inclusive.")),
+                    ("due_to", day("Latest deadline, inclusive. Use today's date for 'due now'.")),
+                    ("text", text("Case-insensitive substring of the title, notes or tags.")),
+                    (
+                        "assignee",
+                        one_of(
+                            "Only their tasks (owner) or only yours (assistant). Defaults to both.",
+                            ASSIGNEES
+                        )
+                    ),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "Tasks matching a filter. The main way to find a task before changing it. \
+             For 'what is due today', pass due_to as today's date with open_only true.",
+            run_list_tasks
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "get_task",
+            Read,
+            Tasks,
+            schema(vec![("task_id", text("Id from list_tasks."))], &["task_id"]),
+            "One task in full, including its notes and its subtasks.",
+            run_get_task
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::When(create_task_keeps)),
+        ..tool!(
+            "create_task",
+            Write,
+            Tasks,
+            schema(
+                vec![
+                    ("title", text("What to do. A verb phrase reads best.")),
+                    ("project_id", text("Which project it belongs to. Omit for the inbox.")),
+                    ("parent_id", text("Make it a subtask of this task.")),
+                    ("notes", text("Detail that does not fit in the title.")),
+                    ("status", one_of("Defaults to todo.", STATUSES)),
+                    ("priority", one_of("Defaults to none.", PRIORITIES)),
+                    ("due_date", day("Deadline.")),
+                    (
+                        "due_time",
+                        text(
+                            "Time of day the deadline bites, HH:MM in 24-hour time. Meaningless \
+                             without due_date, and refused without one."
+                        )
+                    ),
+                    ("start_date", day("Earliest sensible start.")),
+                    ("estimate_minutes", number("Expected effort in minutes.")),
+                    ("tags", list("Tags to attach.")),
+                    ("goal_id", text("File it under this goal, from list_goals.")),
+                    ("area_id", text("Or under this area directly, from list_areas.")),
+                    (
+                        "remind_time",
+                        text(
+                            "When to remind them, HH:MM in 24-hour time, on remind_date. For \
+                             the assistant's own task, when to start on it."
+                        )
+                    ),
+                    ("remind_date", day("The day of the reminder. Defaults to today.")),
+                    ("assignee", one_of(ASSIGNEE_HELP, ASSIGNEES)),
+                    ("time_sensitive", flag(TIME_SENSITIVE_HELP)),
+                ],
+                &["title"]
+            ),
+            "Create a task. This is the tool for 'add a task', 'remind me to', \
+             'I need to'. Create several by calling it several times. For 'remind me at \
+             five', give remind_time: they are sent a reminder then. For something you are to \
+             do yourself later \u{2014} 'look into shuttles tonight', 'check back on Friday' \
+             \u{2014} set assignee assistant, put what to do in the title and notes, and give \
+             remind_time for when to start; leave it out to start as soon as this turn ends. \
+             It then runs on its own as a background job, with your tools, and what you reply \
+             then is sent to them. A deadline the world set and nobody can move -- taxes, a \
+             renewal, a payment -- is time_sensitive: it is reminded of more and more often as \
+             the day comes, and cannot be rescheduled.",
+            run_create_task,
+            None,
+            Some(build_create_task)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::When(update_task_keeps)),
+        ..tool!(
+            "update_task",
+            Write,
+            Tasks,
+            schema(
+                vec![
+                    ("task_id", text("Id of the task to change.")),
+                    ("title", text("Rename it.")),
+                    ("notes", text("Replace the notes.")),
+                    ("status", one_of("Move it. Use done to complete a task.", STATUSES)),
+                    ("priority", one_of("Change its priority.", PRIORITIES)),
+                    ("project_id", text("Move it to this project.")),
+                    ("clear_project", flag("Move it back to the inbox.")),
+                    ("due_date", day("Set the deadline.")),
+                    ("clear_due_date", flag("Remove the deadline.")),
+                    (
+                        "due_time",
+                        text(
+                            "Time of day the deadline bites, HH:MM in 24-hour time. Allowed only \
+                             once the task has a due_date, whether it already had one or this \
+                             same call is setting one."
+                        )
+                    ),
+                    ("clear_due_time", flag("Remove the time of day, keeping the due_date.")),
+                    ("start_date", day("Set the start date.")),
+                    ("estimate_minutes", number("Expected effort in minutes.")),
+                    ("tags", list("Replaces the tags entirely.")),
+                    ("goal_id", text("File it under this goal, from list_goals.")),
+                    ("area_id", text("Or under this area directly, from list_areas.")),
+                    ("clear_purpose", flag("Unfile it from whatever goal or area it carries.")),
+                    (
+                        "remind_time",
+                        text(
+                            "Set the reminder to this time, HH:MM in 24-hour time, on \
+                             remind_date. A time later than the last reminder sends it again."
+                        )
+                    ),
+                    ("remind_date", day("The day of the reminder. Defaults to today.")),
+                    ("clear_reminder", flag("Remove the reminder.")),
+                    ("assignee", one_of(ASSIGNEE_HELP, ASSIGNEES)),
+                    (
+                        "time_sensitive",
+                        flag(
+                            "Mark the task time-sensitive (true; it needs a due_date) or take that \
+                             off (false), which is also what lets its deadline be changed.",
+                        )
+                    ),
+                    (
+                        "deadline_changed",
+                        flag(
+                            "Pass true only when the person said the deadline itself has moved -- \
+                             the tax office extended it, the renewal date changed. Needed to change \
+                             or clear the due_date or due_time of a time-sensitive task.",
+                        )
+                    ),
+                ],
+                &["task_id"]
+            ),
+            "Change a task. Omitted fields are left alone. This is how a task is \
+             completed \u{2014} status done \u{2014} rescheduled, reprioritised or moved, \
+             and how a reminder is snoozed: give remind_time for when to send it again. A \
+             time_sensitive task cannot be rescheduled: its due date and time are fixed unless \
+             the person says the deadline itself changed (deadline_changed). Never \
+             delete a task to mark it finished.",
+            run_update_task,
+            None,
+            Some(build_update_task)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_task",
+            Destructive,
+            Tasks,
+            schema(vec![("task_id", text("Id of the task to delete."))], &["task_id"]),
+            "Delete a task and its subtasks. They go to Recently deleted, where the person \
+             can put them back for 30 days. To finish \
+             a task use update_task with status done; to drop one you decided against, \
+             status cancelled. Delete only what was never real.",
+            run_delete_task,
+            Some(describe_delete_task),
+            Some(build_delete_task)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "add_talking_point",
+            Write,
+            Tasks,
+            schema(
+                vec![
+                    (
+                        "person",
+                        text(
+                            "Who it is to be raised with: a name (\"Josh\") or an email address. \
+                             It is kept as it was said."
+                        )
+                    ),
+                    (
+                        "point",
+                        text(
+                            "What to raise, as a short phrase: \"Talk about the Q3 budget\". It \
+                             is the task's title and is shown as it is written."
+                        )
+                    ),
+                    ("notes", text("Detail that does not fit in the point.")),
+                ],
+                &["person", "point"]
+            ),
+            "Note something to bring up with somebody the next time they meet: 'let me talk \
+             about the budget with Josh when I meet him next', 'I need to ask Priya about the \
+             launch'. It is a task with that person on it, listed on the brief before their next \
+             meeting with them and ticked off there, which completes it. It is not a reminder at \
+             a time: for 'remind me at five' use create_task with remind_time. If more than one \
+             contact has that name the answer says so: ask which one, and give their email \
+             address.",
+            run_add_talking_point
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "list_talking_points",
+            Read,
+            Tasks,
+            schema(
+                vec![
+                    (
+                        "person",
+                        text(
+                            "Only points for this person: a name or an email address. Omit for \
+                             everybody."
+                        )
+                    ),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "What they have noted to raise with people -- the open tasks with somebody to \
+             raise them with -- each with who. Ticking one off is update_task with status \
+             done. For what is coming up at a meeting, the meeting's brief lists them.",
+            run_list_talking_points
+        )
+    },
 ];
 
 fn describe_delete_project(ctx: &ToolContext<'_>, args: &Args<'_>) -> Option<String> {
@@ -405,6 +511,7 @@ fn task_json(ctx: &ToolContext<'_>, t: &Task) -> Value {
     if !t.notes.trim().is_empty() {
         m.insert("notes".into(), json!(t.notes));
     }
+    mark_origin(&mut v, t);
     v
 }
 
@@ -1062,8 +1169,64 @@ fn run_list_talking_points(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Val
             if !t.notes.trim().is_empty() {
                 v.as_object_mut().unwrap().insert("notes".into(), json!(t.notes));
             }
+            mark_origin(&mut v, t);
             v
         })
         .collect();
     Ok(json!({ "count": points.len(), "points": points }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::Date;
+
+    fn vault() -> (tempfile::TempDir, crate::vault::Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = crate::vault::Vault::create(
+            dir.path(),
+            crate::vault::VaultConfig {
+                name: "Test".into(),
+                backend: "memory".into(),
+                password: None,
+                ..Default::default()
+            },
+            crate::testing::registry(),
+        )
+        .unwrap();
+        (dir, vault)
+    }
+
+    #[test]
+    fn a_task_made_from_a_mail_or_prepared_by_the_assistant_says_so() {
+        let mut task = Task::new("Renew the permit");
+        assert_eq!(task_origin(&task), None);
+        task.notes = "From an email from the city about \u{201c}Renewal\u{201d}.".into();
+        assert_eq!(task_origin(&task), Some("mail"));
+        let mut prepared = Task::new("File the form");
+        prepared.notes = format!(
+            "Mine.\n\nPrepared by {} on 2026-12-01:\n\n1. Find the form",
+            crate::agent::ASSISTANT_NAME
+        );
+        assert_eq!(task_origin(&prepared), Some("assistant"));
+        let mut object = json!({ "id": "t" });
+        mark_origin(&mut object, &prepared);
+        assert_eq!(object["origin"], "assistant");
+    }
+
+    #[test]
+    fn a_task_keeps_when_it_is_the_assistants_or_has_a_reminder() {
+        let (_dir, vault) = vault();
+        let ctx = ToolContext::new(&vault, Date::constant(2026, 12, 1), "UTC");
+        let call = |tool: &'static str, value: Value| {
+            let args = Args::new(tool, &value);
+            (create_task_keeps(&ctx, &args), update_task_keeps(&ctx, &args))
+        };
+        assert_eq!(call("create_task", json!({ "title": "Buy milk" })), (false, false));
+        assert_eq!(call("create_task", json!({ "assignee": " Assistant " })), (true, true));
+        assert_eq!(call("create_task", json!({ "remind_time": "09:00" })), (true, true));
+        assert_eq!(call("create_task", json!({ "remind_time": "  " })), (false, false));
+        // Closing a task says nothing a stranger wrote.
+        assert_eq!(call("update_task", json!({ "status": "done" })), (false, false));
+    }
 }

@@ -30,4 +30,8 @@ pub struct TrashedRoutine {
 #[serde(rename_all = "camelCase")]
 pub struct TrashedConversation {
     pub conversation: crate::agent::Conversation,
+    /// The whole thread, oldest first: deleting a conversation deletes its
+    /// messages with it.
+    #[serde(default)]
+    pub messages: Vec<crate::agent::Message>,
 }

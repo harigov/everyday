@@ -141,6 +141,7 @@ pub(crate) fn describe_exit(code: Option<i32>, signal: Option<i32>) -> String {
 pub(crate) fn hard_limit(req: &Req, limits: &Limits) -> Duration {
     match req {
         Req::DecideChoose { .. } => limits.decide_hard,
+        Req::Parse { .. } | Req::ParseResource { .. } => limits.parse_hard,
         _ => limits.long_hard,
     }
 }
@@ -726,6 +727,10 @@ impl Lane {
         if let State::Ready(conn) = old {
             conn.kill("restarted by the administrator");
         }
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
     }
 
     pub fn health(&self) -> LaneHealth {

@@ -1370,6 +1370,12 @@ async fn get_blob(
     // a connector sent for a clinical document as well as pictures. It is
     // the token most likely to leak.
     refuse_write_only(&ctx)?;
+    // A blob is addressed by its hash and carries no word of whose it is: a
+    // sealed file of any part, a clinical document, an attachment. A scoped
+    // device that learned an address would read it whatever it holds, so only
+    // a whole client (which includes the media token a browser's pictures
+    // are fetched with) may ask.
+    ctx.require(Scope::All)?;
     let id = BlobId::parse(&id).map_err(|_| CommandError::new("invalid", "not a blob address"))?;
 
     // A smaller copy is answered whole, whatever range was asked for: it is
@@ -1779,15 +1785,21 @@ async fn get_file(
     let id = FileId::parse(&id).map_err(|_| CommandError::new("invalid", "not a file address"))?;
 
     let vault = rt.service.require_unlocked()?;
-    // One of Health's -- a clinical document's page, a meal's photograph --
-    // is Health's to show as much as Files': a device holding only `Files`
-    // reads the folder, not somebody's lab reports.
+    // One made by another part -- a clinical document's page or a meal's
+    // photograph (Health), a mail attachment (Mail), a picture from a journal
+    // entry (Journals) -- is that part's to show as much as Files': a device
+    // holding only `Files` reads the folder, not somebody's lab reports.
     let origin = {
         let vault = vault.clone();
         jatayu_service::blocking(move || Ok(vault.file(id)?.origin)).await?
     };
-    if origin == jatayu_core::files::FileOrigin::Health {
-        ctx.require(Scope::Health)?;
+    if !jatayu_service::domains::files::sees_origin(&ctx, origin) {
+        return Err(CommandError::new(
+            jatayu_service::error::codes::FORBIDDEN,
+            "that file belongs to another part of Jatayu, which this connection is not \
+             allowed to reach",
+        )
+        .into());
     }
     let range = header_str(&headers, "range");
     let version = q.v;

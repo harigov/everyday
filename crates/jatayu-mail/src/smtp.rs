@@ -138,6 +138,11 @@ pub async fn connect(
     security: Security,
     credential: &Credential,
 ) -> Result<SmtpTransport> {
+    // lettre resolves the name itself, so the check happens just before it
+    // does; the lookup is not shared with it. See `reach_public_only`.
+    if jatayu_core::host::is_multi_user() {
+        crate::imap::reach_public_only(host, port).await?;
+    }
     let tls = TlsParameters::new(host.to_string()).map_err(classify)?;
     let (credentials, mechanisms) = lettre_credentials(credential);
 

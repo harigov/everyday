@@ -42,8 +42,9 @@ impl SqlStore {
     }
 
     pub(crate) fn read_trash_list(&self) -> Result<Vec<TrashSummary>> {
-        let rows =
-            self.read().query("SELECT id, summary FROM trash ORDER BY deleted_us DESC, id DESC", &[])?;
+        let rows = self
+            .read()
+            .query("SELECT id, summary FROM trash ORDER BY deleted_us DESC, id DESC", &[])?;
         rows.into_iter()
             .map(|row| {
                 let id: TrashId =

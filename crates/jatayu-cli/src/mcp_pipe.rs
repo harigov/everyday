@@ -14,6 +14,9 @@ use jatayu_core::{Error, Result};
 use jatayu_mcp::Outcome;
 use std::io::{BufRead, Write};
 
+/// Where an auto-issued token is written for its owner to read.
+const TOKEN_FILE: &str = "mcp-token";
+
 /// Start the MCP endpoint beside a headless server.
 ///
 /// The address is resolved here rather than in the caller because there are
@@ -42,8 +45,16 @@ pub(crate) async fn serve_mcp(
         let token =
             jatayu_server::mcp::issue_token(&registry, dir, vec![jatayu_service::ctx::Scope::All])
                 .map_err(command_error)?;
-        println!("MCP token:    {token}");
-        println!("              Kept in {}; this is the only time it is printed.", dir.display());
+        // Never printed: a terminal is scrolled back, logged by a service
+        // manager and pasted into tickets, and the token reaches everything
+        // `All` does. It goes to a file only its owner can read, and the
+        // path is what is shown.
+        let file = dir.join(TOKEN_FILE);
+        jatayu_core::fsutil::write_atomic_private(&file, token.as_bytes(), "mcp-token")?;
+        println!(
+            "MCP token:    in {} (readable only by you); also kept in mcp.json.",
+            file.display()
+        );
         // Taken into the config we are about to serve with, rather than by
         // re-reading the file `issue_token` just wrote. That file holds the
         // *persisted* address, and re-reading it here threw away whatever

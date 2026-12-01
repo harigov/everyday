@@ -15,8 +15,12 @@
 //!   which stays on the open internet and follows no redirect
 //!   ([`post_one_click`]).
 //! - **An email**: a draft from the address the list writes to, queued
-//!   through the outbox like any other send, with no undo delay -- nobody
-//!   wants forty "Undo" cards for one press.
+//!   through the outbox like any other send, behind the usual undo window,
+//!   with Jatayu's own body and only the link's subject when it is one short
+//!   line. A press over many senders sends none of these itself: a sender
+//!   that can only be left by email is handed back for its own
+//!   confirmation ([`UnsubscribeOutcome::needs_confirmation`]), since an
+//!   email is the one way out that speaks in the person's name.
 //! - **A page**: handed back to the interface to open in the browser -- this
 //!   module never fetches it.
 //!
@@ -43,7 +47,9 @@ use jatayu_core::Vault;
 use jatayu_core::account::Account;
 use jatayu_core::id::{AccountId, MailMessageId, ThreadId};
 use jatayu_core::mail::unsubscribe::{Mailto, Method};
-use jatayu_core::mail::{Address, Draft, ListUnsubscribe, Message, Origin, UnsubscribeVia};
+use jatayu_core::mail::{
+    Address, Draft, ListUnsubscribe, Message, Origin, UnsubscribeVia, undo_send_delay,
+};
 use jatayu_core::markup::escape_html;
 use jatayu_core::packstore::PackStore;
 use jiff::Timestamp;
@@ -91,6 +97,12 @@ pub struct UnsubscribeOutcome {
     /// Whether the sender has been asked: a POST they accepted, or an email
     /// queued to them. Never true for a page.
     pub done: bool,
+    /// Set when the sender could be left by email but, in a press over
+    /// several senders, no email was sent: it goes out in the person's name,
+    /// so it waits for a press of its own for this sender, which sends it.
+    /// `done` is false; `via` is `mail`. Absent unless true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_confirmation: bool,
     /// A page for the person to finish on, in the browser: the sender's only
     /// way out, or the fallback when a one-click POST was refused and no
     /// email address was offered.
@@ -486,6 +498,7 @@ pub(crate) fn nothing_offered(account: AccountId, email: &str, name: &str) -> Un
         name: name.to_string(),
         via: None,
         done: false,
+        needs_confirmation: false,
         url: None,
         error: Some("their mail names no way to unsubscribe".to_string()),
     }
@@ -497,6 +510,13 @@ pub(crate) fn nothing_offered(account: AccountId, email: &str, name: &str) -> Un
 /// sender's outcome says how theirs went.
 ///
 /// A few at a time ([`AT_ONCE`]), answered in the order `targets` came in.
+///
+/// An email is the one way out that speaks in the person's name, and a
+/// press over many senders (Quick Cleanup, the Feed) would send one to every
+/// address a stranger's header named. So when there is more than one target,
+/// a sender whose way out is an email is not emailed: its outcome says
+/// [`UnsubscribeOutcome::needs_confirmation`] and a press for that sender
+/// alone sends it.
 pub(crate) async fn unsubscribe_all(
     svc: &Arc<Service>,
     vault: &Arc<Vault>,
@@ -506,9 +526,10 @@ pub(crate) async fn unsubscribe_all(
     // each one-click sender's error, and the email and the page are still
     // tried for them.
     let client = crate::http::unsubscribe_client().map_err(|e| e.message);
+    let bulk = targets.len() > 1;
     let asks: Vec<_> = targets
         .into_iter()
-        .map(|target| ask(svc.clone(), vault.clone(), client.clone(), target))
+        .map(|target| ask(svc.clone(), vault.clone(), client.clone(), target, bulk))
         .collect();
     futures::stream::iter(asks).buffered(AT_ONCE).collect().await
 }
@@ -519,6 +540,7 @@ async fn ask(
     vault: Arc<Vault>,
     client: Result<&'static reqwest::Client, String>,
     target: Target,
+    bulk: bool,
 ) -> UnsubscribeOutcome {
     let methods = target.header.methods();
     if methods.is_empty() {
@@ -530,6 +552,7 @@ async fn ask(
         name: target.name.clone(),
         via: None,
         done: false,
+        needs_confirmation: false,
         url: None,
         error: None,
     };
@@ -541,6 +564,10 @@ async fn ask(
                 Ok(client) => post_one_click(client, &url, false).await,
                 Err(e) => Err(format!("one click could not be tried: {e}")),
             },
+            Method::Mail(_) if bulk => {
+                outcome.needs_confirmation = true;
+                continue;
+            }
             Method::Mail(mailto) => ask_by_mail(&svc, &vault, &target, mailto).await,
             Method::Web { url } => {
                 outcome.url = Some(url);
@@ -582,7 +609,10 @@ async fn stamp(svc: &Service, vault: &Arc<Vault>, target: &Target) -> CommandRes
 }
 
 /// Queue the email `mailto` describes, from the address `target`'s message
-/// was sent to, to go now rather than after the undo window.
+/// was sent to, behind the usual undo window like any other send. It says
+/// "unsubscribe" and nothing else of the link's but a short one-line subject
+/// ([`jatayu_core::mail::unsubscribe::parse_mailto`] drops any other): the
+/// body is a stranger's free text, sent in this person's name.
 async fn ask_by_mail(
     svc: &Service,
     vault: &Arc<Vault>,
@@ -599,6 +629,7 @@ async fn ask_by_mail(
     let recipients: Vec<String> =
         target.message.to.iter().chain(&target.message.cc).map(|a| a.email.clone()).collect();
     let now = svc.now();
+    let not_before = now + undo_send_delay(None);
     blocking(move || {
         let identity = identity_for(&vault.account(account)?, &recipients);
         let mut draft = Draft::new(account, identity, origin.clone());
@@ -607,12 +638,12 @@ async fn ask_by_mail(
         // in a stranger's link is taken.
         draft.to = vec![Address::bare(mailto.to)];
         draft.subject = mailto.subject;
-        draft.body_html = body_html(&mailto.body);
+        draft.body_html = body_html("Unsubscribe");
         // So a send that fails for good takes back the "asked" stamped on
         // the message below: see `Draft::unsubscribes`.
         draft.unsubscribes = Some(message);
         vault.save_draft(&draft)?;
-        vault.queue_draft_send(draft.id, now, origin)?;
+        vault.queue_draft_send(draft.id, not_before, origin)?;
         Ok(())
     })
     .await

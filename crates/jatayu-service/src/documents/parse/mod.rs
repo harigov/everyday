@@ -3,6 +3,18 @@
 //! size cap ([`parse`]), so a file that trips a library's panic costs its
 //! own parse and nothing else.
 //!
+//! # In a process of their own
+//!
+//! A panic is not the only way a file can hurt a parser: it can ask for more
+//! memory than there is, send a loop round for ever, or overflow the stack,
+//! and none of that unwinds. So where this program starts a parse worker
+//! ([`crate::infer::enable_parse`]: the command line and the desktop app, on
+//! Unix) [`parse`] and [`read_resource`] hand the bytes to it and take the
+//! document back, and a file that kills the reader kills a process that
+//! holds nothing. Everywhere else -- tests, other platforms -- they read in
+//! this process. The worker itself calls [`parse_within`] and
+//! [`read_resource_here`].
+//!
 //! - [`pdf`]: `pdf-extract` for each page's text and `lopdf` for the outline
 //!   and the information dictionary. A PDF's blocks carry its own page
 //!   numbers and no HTML: pdf.js draws the pages.
@@ -33,7 +45,25 @@ use jatayu_core::documents::{DocFormat, DocText};
 pub const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
 
 const TOO_LARGE: &str = "This document is too large to be read.";
-const UNREADABLE: &str = "This document could not be read.";
+pub(crate) const UNREADABLE: &str = "This document could not be read.";
+
+/// What a document is said to be when the reader that was parsing it stopped
+/// -- ran out of memory, took too long, or died -- which is recorded against
+/// the file like any other that cannot be read.
+pub(crate) const READER_STOPPED: &str = "This document made the reader stop (it is too large \
+     or too tangled, or damaged), so it is left unread.";
+
+/// What is said when the reader could not be got to look at the file at all
+/// just now (a worker being started again). It is not recorded against the
+/// file, which is tried again later: see [`is_temporary`].
+pub(crate) const READER_BUSY: &str = "The reader of documents is not ready just now; \
+     this document will be tried again shortly.";
+
+/// Whether `reason` -- a failure's words, perhaps with a file's name in front
+/// -- says the file was not tried, as opposed to tried and unreadable.
+pub(crate) fn is_temporary(reason: &str) -> bool {
+    reason.contains(READER_BUSY)
+}
 
 /// Why a document could not be read, in words for the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,14 +84,26 @@ pub struct Resource {
     pub bytes: Vec<u8>,
 }
 
-/// Read `bytes` as `format`.
+/// Read `bytes` as `format`: in the parse worker where there is one, else
+/// here.
 pub fn parse(format: DocFormat, bytes: &[u8]) -> Result<DocText, ParseError> {
-    parse_within(format, bytes, MAX_DOCUMENT_BYTES)
+    // Refused before it is copied anywhere.
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(ParseError(TOO_LARGE.into()));
+    }
+    match crate::infer::parse::read(format, bytes) {
+        Some(answer) => answer,
+        None => parse_within(format, bytes, MAX_DOCUMENT_BYTES),
+    }
 }
 
-/// [`parse`] under a size cap of the caller's choosing, so the cap itself can
-/// be tried without a file the size of the real one.
-fn parse_within(format: DocFormat, bytes: &[u8], limit: u64) -> Result<DocText, ParseError> {
+/// [`parse`] in this process, under a size cap of the caller's choosing, so
+/// the cap itself can be tried without a file the size of the real one.
+pub(crate) fn parse_within(
+    format: DocFormat,
+    bytes: &[u8],
+    limit: u64,
+) -> Result<DocText, ParseError> {
     if bytes.len() as u64 > limit {
         return Err(ParseError(TOO_LARGE.into()));
     }
@@ -78,6 +120,17 @@ fn parse_within(format: DocFormat, bytes: &[u8], limit: u64) -> Result<DocText, 
 /// library item's cover: an EPUB's, by its path from the archive's root.
 /// `None` for any other format, and for a path that is not there.
 pub fn read_resource(format: DocFormat, bytes: &[u8], path: &str) -> Option<Resource> {
+    if format != DocFormat::Epub || bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return None;
+    }
+    match crate::infer::parse::read_resource(format, bytes, path) {
+        Some(answer) => answer,
+        None => read_resource_here(format, bytes, path),
+    }
+}
+
+/// [`read_resource`] in this process.
+pub(crate) fn read_resource_here(format: DocFormat, bytes: &[u8], path: &str) -> Option<Resource> {
     if format != DocFormat::Epub || bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return None;
     }
@@ -221,6 +274,15 @@ mod tests {
         }
         assert!(parse(DocFormat::Pdf, b"%PDF-1.4\n1 0 obj << /Type /Catalog").is_err());
         assert!(parse(DocFormat::Epub, b"PK\x03\x04 not really a zip").is_err());
+    }
+
+    #[test]
+    fn a_reader_that_could_not_be_reached_is_not_a_file_that_could_not_be_read() {
+        let named = format!("book.pdf could not be read: {READER_BUSY}");
+        assert!(is_temporary(&named));
+        assert!(!is_temporary(&format!("book.pdf could not be read: {READER_STOPPED}")));
+        assert!(!is_temporary(&format!("book.pdf could not be read: {UNREADABLE}")));
+        assert!(!is_temporary(&format!("book.pdf could not be read: {TOO_LARGE}")));
     }
 
     #[test]

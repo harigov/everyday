@@ -477,6 +477,28 @@ impl Ctx {
         }
     }
 
+    /// For a change to where data or a stored secret goes -- a model's
+    /// address, a backup's destination, a connection's host, the server an
+    /// account signs in to. Whoever can change the address can read what is
+    /// sent there, so only the owner at a computer of their own: this
+    /// process's windows pass; a present paired desktop passes once it has
+    /// shown the vault password again ([`Ctx::require_trusted`], else
+    /// `proof_needed`); a phone, a browser session, the socket and the
+    /// assistant are refused.
+    pub fn require_owner_for_destination(&self, now: jiff::Timestamp) -> CommandResult<()> {
+        if self.is_local() {
+            Ok(())
+        } else if self.is_present() {
+            self.require_trusted(now)
+        } else {
+            Err(CommandError::new(
+                codes::FORBIDDEN,
+                "where data is sent can be changed only from a computer of your own: from \
+                 anywhere else it could be pointed at whatever address was typed. Change it there",
+            ))
+        }
+    }
+
     /// What a change this call makes is stamped with: the caller's origin,
     /// and for a paired device that named the window it called from,
     /// `"{device}#{window}"` -- so the device's other windows hear the change

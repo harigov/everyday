@@ -213,11 +213,6 @@ const RESCHEDULING: &[&str] = &[
     "remove",
 ];
 
-/// Words that ask for something to be added or set to happen: a task, a
-/// reminder.
-const ADDING: &[&str] =
-    &["add", "adding", "remind", "assign", "create", "make", "put", "set", "schedule", "jot"];
-
 /// Words that begin a question about something rather than a request to do
 /// it: "what did I cancel?", "did you delete it?". "Can you", "could you" and
 /// the like are requests, and are not here.
@@ -233,8 +228,8 @@ const NEGATION_REACH: usize = 4;
 /// Whether `request` -- what the person said this turn -- asks for a change of
 /// the `kind` the gate would otherwise stop: something removed, for a
 /// `destructive` call; an event moved or cancelled, for an `outward` one (its
-/// guests are told); something added, for a `keep` (a task for the
-/// assistant, or a reminder, which later runs read as the person's wishes).
+/// guests are told). Not a `keep`: a save made after a stranger's words is
+/// always put to the person, whatever they said.
 ///
 /// It is not what approves a call in a turn nobody else's words have reached;
 /// it only decides, once they have, whether a delete or an invitation the
@@ -265,7 +260,6 @@ fn words_for(kind: &str) -> Option<&'static [&'static str]> {
     match kind {
         "destructive" => Some(REMOVING),
         "outward" => Some(RESCHEDULING),
-        "keep" => Some(ADDING),
         _ => None,
     }
 }
@@ -276,31 +270,6 @@ fn words_for(kind: &str) -> Option<&'static [&'static str]> {
 pub enum WhoAsked {
     Person,
     Assistant,
-}
-
-/// Whether `text` asks, in so many words, to save what `tool` saves.
-///
-/// Finer than [`request_asks_for`] of kind `keep`, which is any adding: "remind
-/// me" is a task, not a memory, and "add a skill" is not a reminder. A task
-/// matches task and reminder words only, so "create a routine" does not
-/// approve one. [`WhoAsked::Assistant`] may open as a question. A person's
-/// own message that only asks about the thing ("what skills do I have?")
-/// does not ask to save one.
-pub fn save_was_asked(tool: &str, text: &str, who: WhoAsked) -> bool {
-    let wanted: &[&str] = match tool {
-        "remember" | "confirm_memory" => &["remember", "memorise", "memorize", "memory"],
-        // Not [`ADDING`]: "add", "create" and "make" also name a skill, a
-        // routine or a note, and those must not skip the keep question for
-        // a task.
-        "create_task" | "update_task" => &["task", "tasks", "remind", "reminder", "reminders"],
-        "create_skill" | "update_skill" => &["skill"],
-        "create_routine" | "update_routine" => &["routine"],
-        "update_profile" => &["profile"],
-        "accept_proposal" => &["proposal"],
-        "remember_pronunciation" => &["pronounce", "pronounced", "pronunciation"],
-        _ => return false,
-    };
-    text_asks(text, wanted, who)
 }
 
 /// Whether `text` uses a word for removing something or moving an event,
@@ -667,25 +636,6 @@ mod tests {
             "a proposal may be a question"
         );
         assert!(!proposal_asks_for("destructive", "I would not delete it."));
-        assert!(save_was_asked("remember", "remember that I take the train", WhoAsked::Person));
-        assert!(!save_was_asked("remember", "remind me to take the train", WhoAsked::Person));
-        assert!(save_was_asked("remember", "Should I remember that?", WhoAsked::Assistant));
-        assert!(save_was_asked(
-            "create_skill",
-            "add a skill for filing receipts",
-            WhoAsked::Person
-        ));
-        assert!(!save_was_asked("create_skill", "add a task to file receipts", WhoAsked::Person));
-        assert!(save_was_asked("create_task", "remind me to take the train", WhoAsked::Person));
-        assert!(save_was_asked("create_task", "add a task to file receipts", WhoAsked::Person));
-        assert!(save_was_asked("create_task", "a reminder at nine", WhoAsked::Person));
-        assert!(!save_was_asked(
-            "create_task",
-            "add a skill for filing receipts",
-            WhoAsked::Person
-        ));
-        assert!(!save_was_asked("create_task", "create a routine", WhoAsked::Person));
-        assert!(!save_was_asked("create_task", "make a note of it", WhoAsked::Person));
         assert!(mentions_a_change("cancel the team sync"));
         assert!(mentions_a_change("what did I cancel?"));
         assert!(!mentions_a_change("no thanks"));
@@ -719,16 +669,6 @@ mod tests {
             assert!(!request_asks_for("outward", said), "{said}");
         }
         assert!(!request_asks_for("search", "delete it"), "only what the gate stops");
-    }
-
-    #[test]
-    fn a_request_asks_for_a_task_or_a_reminder_in_its_own_words() {
-        for said in ["remind me at nine to ring the vet", "add a task for you to file it"] {
-            assert!(request_asks_for("keep", said), "{said}");
-        }
-        for said in ["what's on my list?", "what tasks do I have?", "read me that mail"] {
-            assert!(!request_asks_for("keep", said), "{said}");
-        }
     }
 
     #[test]

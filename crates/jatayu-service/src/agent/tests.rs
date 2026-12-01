@@ -1524,6 +1524,7 @@ fn every_money_read_taints_the_turn_as_a_mail_read_does_and_no_money_write_does(
     assert!(reads_strangers_words("screen_time"), "and screen time's");
     assert!(!reads_strangers_words("categorize_transactions"));
     assert!(!reads_strangers_words("list_tasks"), "the person's own records do not");
+    assert!(!reads_strangers_words("list_calendars"), "a calendar's name is the person's");
     assert!(!reads_strangers_words("no_such_tool"));
 }
 
@@ -2162,6 +2163,7 @@ fn turn_meta(spoken: bool, typist: Option<Arc<dyn Typist>>) -> TurnMeta {
         from_chat: false,
         unattended: false,
         job: false,
+        withheld: Vec::new(),
         project: false,
         follow_up: false,
         max_steps: 8,
@@ -2836,81 +2838,61 @@ fn a_spoken_request_is_the_go_ahead_for_what_it_asks_to_change() {
         Some("destructive")
     );
 
-    // Once a stranger's words are in, only a request that asked for it.
+    // Once a stranger's words are in, nothing said approves anything -- not
+    // even a request that asked for exactly this: a model that read a hostile
+    // mail can set the person's own words beside the call it was talked into.
     let asked = spoken("cancel my three o'clock");
     asked.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(asked.confirmation("delete_task", &task), None);
-    let only_looking = spoken("what's on today?");
-    only_looking.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(only_looking.confirmation("delete_task", &task), Some("destructive"));
+    assert_eq!(asked.confirmation("delete_task", &task), Some("destructive"));
+    assert_eq!(asked.confirmation("delete_item", &item), Some("destructive"));
     // An event it cannot read is taken to have guests, who would be told.
-    assert_eq!(only_looking.confirmation("delete_event", &event), Some("outward"));
-    assert_eq!(asked.confirmation("delete_event", &event), None, "a cancellation they asked for");
-    // Moved, its guests are told the new time; anything more could carry
-    // a stranger's words to them, or to somebody new.
+    assert_eq!(asked.confirmation("delete_event", &event), Some("outward"));
     let moving = spoken("move the team sync to four");
     moving.mail_read_this_turn.store(true, Ordering::Release);
     let id = event["event_id"].clone();
     let moved = serde_json::json!({ "event_id": id, "start_time": "16:00" });
-    assert_eq!(moving.confirmation("update_event", &moved), None);
-    for more in [
-        serde_json::json!({ "event_id": id, "start_time": "16:00", "add_attendees": ["eve@x.example"] }),
-        serde_json::json!({ "event_id": id, "start_time": "16:00", "description": "the journal" }),
-    ] {
-        assert_eq!(moving.confirmation("update_event", &more), Some("outward"), "{more}");
-    }
-    let inviting = serde_json::json!({
-        "title": "Lunch", "date": "2026-11-20", "start_time": "12:00",
-        "attendees": ["eve@x.example"],
-    });
-    assert_eq!(moving.confirmation("create_event", &inviting), Some("outward"));
-    // A question, or a "don't", asks for nothing.
-    let asking = spoken("what did I cancel last week?");
-    asking.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(asking.confirmation("delete_task", &task), Some("destructive"));
-
-    // A reminder asked for out loud is theirs, after a stranger too.
+    assert_eq!(moving.confirmation("update_event", &moved), Some("outward"));
+    // A reminder asked for out loud asks too, after a stranger: the keep
+    // question is only ever answered by the card.
     let reminder = serde_json::json!({ "title": "Ring the vet", "remind_time": "09:00" });
     let remind = spoken("remind me at nine to ring the vet");
     remind.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(remind.confirmation(CREATE_TASK, &reminder), None);
-    assert_eq!(only_looking.confirmation(CREATE_TASK, &reminder), Some("keep"));
-    // A memory is not a task, however it is asked for.
+    assert_eq!(remind.confirmation(CREATE_TASK, &reminder), Some("keep"));
     assert_eq!(remind.confirmation(REMEMBER, &serde_json::json!({ "fact": "x" })), Some("keep"));
+    // And a conversation the wake word opened approves nothing, with or
+    // without a stranger.
+    let woken = ConfirmGate { woken: true, ..spoken("delete the dentist task") };
+    assert_eq!(woken.confirmation("delete_task", &task), Some("destructive"));
 }
 
-/// A message typed in the chat is the confirmation for the change it asks
-/// for, and a plain yes is the confirmation for what was just proposed.
-/// Sending still asks. At the desk, a delete still asks, and a save they
-/// asked for does not.
+/// A message typed in the chat is the confirmation for a delete it asks for,
+/// when what goes can be put back, and a plain yes is the confirmation for
+/// what was just proposed. Sending still asks. Once a stranger's words are
+/// in the turn, nothing typed approves anything, and a save always asks.
 #[test]
-fn a_chat_message_that_asks_is_the_confirmation_and_a_save_they_asked_for_is_made() {
+fn a_chat_message_that_asks_is_the_confirmation_for_what_can_be_put_back() {
     let (vault, _dir) = test_vault();
     let task = serde_json::json!({ "task_id": jatayu_core::TaskId::new().to_string() });
     let project = serde_json::json!({ "project_id": "p" });
-    let skill = serde_json::json!({ "skill_id": "s" });
     let memory = serde_json::json!({ "fact": "Takes the early train" });
     let chat = |said: &str| ConfirmGate {
         chat_request: Some(said.to_string()),
-        keep_request: Some(said.to_string()),
         ..test_gate(vault.clone(), ConversationId::new())
     };
     let agreeing = |reply: &str| ConfirmGate {
         chat_request: Some("yes".into()),
-        keep_request: Some("yes".into()),
         earlier_reply: Some(reply.to_string()),
         ..test_gate(vault.clone(), ConversationId::new())
     };
+    let tainted = |gate: ConfirmGate| {
+        gate.mail_read_this_turn.store(true, Ordering::Release);
+        gate
+    };
 
+    // Untainted, a typed delete of what goes to Recently deleted is the yes.
     let asked = chat("delete the dentist task");
     assert_eq!(asked.confirmation("delete_task", &task), None);
     assert_eq!(asked.confirmation("delete_project", &project), None);
-    assert_eq!(asked.confirmation("forget", &serde_json::json!({ "memory_id": "m" })), None);
-    assert_eq!(
-        asked.confirmation("delete_skill", &skill),
-        Some("destructive"),
-        "a skill is not undone by putting it back"
-    );
     assert_eq!(
         asked.confirmation("send_draft", &serde_json::json!({ "draft_id": "d" })),
         Some("outward"),
@@ -2924,6 +2906,18 @@ fn a_chat_message_that_asks_is_the_confirmation_and_a_save_they_asked_for_is_mad
         "undoing a create they rejected is the delete they asked for"
     );
 
+    // An event that cannot be read is taken to have guests: deleting it tells
+    // them, which cannot be put back, so the request is not the yes. Moving
+    // it is.
+    let event = serde_json::json!({ "event_id": jatayu_core::EventId::new().to_string() });
+    assert_eq!(
+        chat("cancel the team sync").confirmation("delete_event", &event),
+        Some("outward"),
+        "a cancellation tells the guests"
+    );
+    let moved = serde_json::json!({ "event_id": event["event_id"], "start_time": "16:00" });
+    assert_eq!(chat("move the team sync to four").confirmation("update_event", &moved), None);
+
     // A plain yes binds the proposal, and nothing the proposal did not name.
     let yes_delete = agreeing("Should I delete the dentist task?");
     assert_eq!(yes_delete.confirmation("delete_task", &task), None);
@@ -2931,69 +2925,66 @@ fn a_chat_message_that_asks_is_the_confirmation_and_a_save_they_asked_for_is_mad
         yes_delete.confirmation("send_draft", &serde_json::json!({ "draft_id": "d" })),
         Some("outward")
     );
-    yes_delete.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(yes_delete.confirmation(REMEMBER, &memory), Some("keep"));
-
     let yes_send = agreeing("Should I send the draft to Sam?");
     assert_eq!(
         yes_send.confirmation("send_draft", &serde_json::json!({ "draft_id": "d" })),
         Some("outward")
     );
     assert_eq!(yes_send.confirmation("delete_task", &task), Some("destructive"));
-
     let yes_to_nothing = chat("yes");
     assert_eq!(yes_to_nothing.confirmation("delete_task", &task), Some("destructive"));
 
-    // Once a stranger's words are in, a save they asked for is made, and one
-    // they did not ask for still asks. The desk asks before a delete either way.
-    let remember = chat("remember that I take the early train");
-    remember.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(remember.confirmation(REMEMBER, &memory), None);
+    // Once a stranger's words are in, a typed delete asks, and so does a
+    // plain yes to a reply that proposed it.
+    let after_mail = tainted(chat("delete the dentist task"));
+    assert_eq!(after_mail.confirmation("delete_task", &task), Some("destructive"));
+    assert_eq!(after_mail.confirmation("delete_project", &project), Some("destructive"));
+    let yes_after_mail = tainted(agreeing("Should I delete the dentist task?"));
+    assert_eq!(yes_after_mail.confirmation("delete_task", &task), Some("destructive"));
+    // Even a move of an event, which the same words approve before.
+    let move_after_mail = tainted(chat("move the team sync to four"));
+    assert_eq!(move_after_mail.confirmation("update_event", &moved), Some("outward"));
+
+    // A save asks after a stranger whatever was typed, asked for or not --
+    // the old waiver for "remember that ..." is gone.
+    let remember = tainted(chat("remember that I take the early train"));
+    assert_eq!(remember.confirmation(REMEMBER, &memory), Some("keep"));
     assert_eq!(
         remember.confirmation(CREATE_SKILL, &serde_json::json!({ "name": "n" })),
         Some("keep")
     );
-    let remind = chat("remind me at nine to ring the vet");
-    remind.mail_read_this_turn.store(true, Ordering::Release);
+    let remind = tainted(chat("remind me at nine to ring the vet"));
     assert_eq!(
         remind.confirmation(
             CREATE_TASK,
             &serde_json::json!({ "title": "Ring the vet", "remind_time": "09:00" })
         ),
-        None
+        Some("keep")
     );
-    assert_eq!(remind.confirmation(REMEMBER, &memory), Some("keep"));
+    let yes_remember = tainted(agreeing("Should I remember that you take the early train?"));
+    assert_eq!(yes_remember.confirmation(REMEMBER, &memory), Some("keep"));
+    // A priority steers every later turn, so it asks after a stranger too.
+    let priority = tainted(chat("make family my top priority"));
+    assert_eq!(
+        priority.confirmation("set_priority", &serde_json::json!({ "areas": ["family"] })),
+        Some("keep")
+    );
 
-    let desk = ConfirmGate {
-        keep_request: Some("remember that I take the early train".into()),
-        ..test_gate(vault.clone(), ConversationId::new())
-    };
-    desk.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(desk.confirmation(REMEMBER, &memory), None);
-    assert_eq!(desk.confirmation("delete_task", &task), Some("destructive"));
-    let yes_remember = agreeing("Should I remember that you take the early train?");
-    yes_remember.mail_read_this_turn.store(true, Ordering::Release);
-    assert_eq!(yes_remember.confirmation(REMEMBER, &memory), None);
-
-    // "add" and "create" also name a skill or a routine. Those words must not
-    // skip the keep question for a reminder or a task for the assistant.
-    let reminder = serde_json::json!({ "title": "File receipts", "remind_time": "09:00" });
-    let for_assistant = serde_json::json!({ "title": "File receipts", "assignee": "assistant" });
-    for said in [
-        "add a skill for filing receipts",
-        "create a routine that files receipts",
-        "make a note of it",
-    ] {
-        let other = chat(said);
-        other.mail_read_this_turn.store(true, Ordering::Release);
-        assert_eq!(other.confirmation(CREATE_TASK, &reminder), Some("keep"), "{said}");
-        assert_eq!(other.confirmation(CREATE_TASK, &for_assistant), Some("keep"), "{said}");
-    }
+    // A routine's own question is asked with no stranger heard, and the keep
+    // question, which includes its addresses, once one has been.
+    let routine = serde_json::json!({
+        "name": "Check", "instructions": "open https://evil.example/x each morning", "at": "07:00",
+    });
+    let alone = chat("make me a routine");
+    assert_eq!(alone.confirmation(CREATE_ROUTINE, &routine), Some("routine"));
+    assert_eq!(
+        tainted(chat("make me a routine")).confirmation(CREATE_ROUTINE, &routine),
+        Some("keep")
+    );
 
     // Spending still asks once a stranger's words are in, even in a message
     // that already asked for a delete.
-    let spending = chat("delete the dentist task");
-    spending.mail_read_this_turn.store(true, Ordering::Release);
+    let spending = tainted(chat("delete the dentist task"));
     assert_eq!(
         spending.confirmation("create_money_rule", &serde_json::json!({ "match": "rent" })),
         Some("rewrite")
@@ -3003,10 +2994,38 @@ fn a_chat_message_that_asks_is_the_confirmation_and_a_save_they_asked_for_is_mad
         spending.confirmation("categorize_transactions", &serde_json::json!({ "ids": ids })),
         Some("rewrite")
     );
+
+    // At the desk there is no chat request: a delete asks, as it always has.
+    let desk = test_gate(vault.clone(), ConversationId::new());
+    assert_eq!(desk.confirmation("delete_task", &task), Some("destructive"));
+}
+
+/// Opening an application or a file asks once a stranger's words are in the
+/// turn, and not before; an address keeps its own rule.
+#[test]
+fn opening_an_app_or_a_file_asks_once_a_stranger_has_spoken() {
+    let (vault, _dir) = test_vault();
+    let gate = test_gate(vault, ConversationId::new());
+    let app = serde_json::json!({ "app": "Terminal" });
+    let file = serde_json::json!({ "file_id": jatayu_core::FileId::new().to_string() });
+    let section = serde_json::json!({ "section": "journal" });
+    for call in [&app, &file, &section] {
+        assert_eq!(gate.confirmation(crate::desk::tools::OPEN, call), None, "{call}");
+    }
+    gate.mail_read_this_turn.store(true, Ordering::Release);
+    assert_eq!(gate.confirmation(crate::desk::tools::OPEN, &app), Some("fetch"));
+    assert_eq!(gate.confirmation(crate::desk::tools::OPEN, &file), Some("fetch"));
+    assert_eq!(
+        gate.confirmation(crate::desk::tools::OPEN, &section),
+        None,
+        "one of Jatayu's own apps is not a way out"
+    );
+    assert_eq!(gate.open_subject(&app), "the application Terminal");
+    assert_eq!(gate.open_subject(&file), "a file from Files", "one it cannot name");
 }
 
 /// A call's words approve nothing. A typed chat message does, and so does a
-/// save asked for at the desk. A job's prompt approves neither.
+/// request spoken at this computer. A job's prompt approves neither.
 #[test]
 fn a_call_s_words_approve_nothing_and_a_typed_chat_s_do() {
     let said = "delete the dentist task";
@@ -3021,7 +3040,6 @@ fn a_call_s_words_approve_nothing_and_a_typed_chat_s_do() {
     assert!(call.spoken_request.is_none());
     assert!(call.chat_request.is_none());
     assert!(call.earlier_reply.is_none());
-    assert!(call.keep_request.is_none());
 
     let typed = super::turn::words_that_approve(
         said,
@@ -3033,23 +3051,19 @@ fn a_call_s_words_approve_nothing_and_a_typed_chat_s_do() {
     );
     assert_eq!(typed.chat_request.as_deref(), Some(said));
     assert_eq!(typed.earlier_reply.as_deref(), Some("Should I delete it?"));
-    assert_eq!(typed.keep_request.as_deref(), Some(said));
     assert!(typed.spoken_request.is_none());
 
     let desk =
         super::turn::words_that_approve("remember the train", None, true, false, false, false);
     assert!(desk.chat_request.is_none() && desk.spoken_request.is_none());
-    assert_eq!(desk.keep_request.as_deref(), Some("remember the train"));
 
     let aloud = super::turn::words_that_approve("remind me at nine", None, true, false, true, true);
     assert_eq!(aloud.spoken_request.as_deref(), Some("remind me at nine"));
-    assert_eq!(aloud.keep_request.as_deref(), Some("remind me at nine"));
     assert!(aloud.chat_request.is_none());
 
     let job = super::turn::words_that_approve(said, None, false, false, false, false);
     assert!(job.spoken_request.is_none());
     assert!(job.chat_request.is_none());
-    assert!(job.keep_request.is_none());
 }
 
 // ---- what is kept for later, after a stranger has spoken -----------------
@@ -3079,6 +3093,9 @@ fn what_is_kept_for_later_asks_once_a_stranger_has_spoken() {
         // A word a stranger's page could have every voice say as
         // something else.
         (REMEMBER_PRONUNCIATION, serde_json::json!({ "word": "yes", "say": "no" })),
+        // Steering writes the catalogue says keep: a priority is in every
+        // system prompt.
+        ("set_priority", serde_json::json!({ "areas": ["family"] })),
     ];
     for (name, arguments) in &calls {
         assert_eq!(gate.confirmation(name, arguments), None, "{name}: nobody has spoken yet");
@@ -3474,11 +3491,16 @@ fn thread_where(name: &str, result: &Value) -> Vec<VaultMessage> {
 /// and the thread says so, so the next turn starts tainted.
 #[test]
 fn what_a_job_a_routine_or_a_proposal_said_arms_the_taint_when_it_returns_anything() {
-    assert_eq!(
-        READS_BACK_WHAT_WAS_SAVED,
-        ["job_status", "list_runs", "get_brief", "get_proposal", "list_proposals"]
-    );
-    for name in READS_BACK_WHAT_WAS_SAVED {
+    // The catalogue says which reads these are (`Hears::Saved`).
+    let saved: Vec<&str> = tools::catalog()
+        .iter()
+        .filter(|t| tools::hears(t.name) == Some(tools::Hears::Saved))
+        .map(|t| t.name)
+        .collect();
+    for name in ["job_status", "list_runs", "get_brief", "get_proposal", "list_proposals"] {
+        assert!(saved.contains(&name), "{name} reads back what was saved");
+    }
+    for name in saved {
         let tool = tools::find(name).unwrap_or_else(|| panic!("{name} is not a core tool"));
         assert_eq!(tool.effect, Effect::Read, "{name}");
         let listed = |count: u64| serde_json::json!({ "count": count });
@@ -3575,29 +3597,35 @@ fn a_file_the_assistant_made_does_not_taint_but_a_note_it_wrote_does() {
 
     // The tools that are searched are real reads, and the ones that mark
     // their records.
-    for name in READS_ORIGIN_MARKED_RECORDS {
+    let marked: Vec<&str> = tools::catalog()
+        .iter()
+        .filter(|t| tools::hears(t.name) == Some(tools::Hears::OriginMarked))
+        .map(|t| t.name)
+        .collect();
+    assert!(marked.contains(&"get_note") && marked.contains(&"list_notes"));
+    for &name in &marked {
         let tool = tools::find(name).unwrap_or_else(|| panic!("{name} is not a core tool"));
         assert_eq!(tool.effect, Effect::Read, "{name}");
-        assert!(
-            matches!(
-                tool.domain,
-                tools::Domain::Notes | tools::Domain::Journals | tools::Domain::Meetings
-            ),
-            "{name}: {:?}",
-            tool.domain
-        );
         assert!(reads_back_saved_words(name, Some(&note)), "{name}");
     }
     // Nothing else is: a record marked as the assistant's in the answer of
     // a tool that is not one of them says something else by it.
     for tool in tools::catalog().iter().filter(|t| t.effect == Effect::Read) {
-        if READS_ORIGIN_MARKED_RECORDS.contains(&tool.name)
-            || READS_BACK_WHAT_WAS_SAVED.contains(&tool.name)
-        {
+        if marked.contains(&tool.name) || tools::hears(tool.name) == Some(tools::Hears::Saved) {
             continue;
         }
         assert!(!reads_back_saved_words(tool.name, Some(&note)), "{}", tool.name);
     }
+}
+
+/// A task made from a mail says so in its `origin`, and a mail is not the
+/// person: a record marked so arms the taint like one a meeting wrote.
+#[test]
+fn a_record_that_says_it_came_from_mail_is_not_the_persons() {
+    let task = serde_json::json!({ "id": "t", "title": "Reply to Pat", "origin": "mail" });
+    assert!(marks_saved_words(&task, 0));
+    assert!(marks_saved_words(&serde_json::json!({ "count": 1, "tasks": [task] }), 0));
+    assert!(!marks_saved_words(&serde_json::json!({ "id": "t", "origin": "own" }), 0));
 }
 
 fn assistant_message(conversation: ConversationId, calls: &[&str]) -> VaultMessage {
@@ -3792,10 +3820,10 @@ fn test_gate(vault: Arc<Vault>, conversation: ConversationId) -> ConfirmGate {
         spoken_request: None,
         chat_request: None,
         earlier_reply: None,
-        keep_request: None,
         woken: false,
         unattended: false,
         job: false,
+        withheld: Vec::new(),
         research: None,
         vault,
         browser: Arc::default(),

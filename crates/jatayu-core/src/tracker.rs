@@ -52,6 +52,7 @@
 //! all-day band, and an hour-of-day query filters the unknowns out rather
 //! than averaging them in.
 
+use crate::error::{Error, Result};
 use crate::id::{EntryId, JournalId, KindId, ReadingId, TrackerId};
 use crate::store::trackers::TrackerDay;
 use crate::timestamped::Timestamped;
@@ -140,6 +141,11 @@ pub enum Aggregate {
 /// Top of a [`Scale`](TrackerKind::Scale) when the tracker does not say.
 /// Zero to ten is the scale every clinician already asks in.
 pub const DEFAULT_SCALE_MAX: f64 = 10.0;
+
+/// The longest a tracker's name may be, in characters: every system prompt
+/// lists the trackers by name, so a name is a label and not a place for
+/// instructions.
+pub const MAX_TRACKER_NAME_CHARS: usize = 80;
 
 /// The calendar span a [`Target`] is counted over.
 ///
@@ -882,6 +888,21 @@ impl Tracker {
         self
     }
 
+    /// Whether this tracker may be saved: its name is short enough to be read
+    /// into every prompt, which lists the trackers by name. Called by the
+    /// tools that make or change one, and by
+    /// [`crate::vault::Vault::save_tracker`].
+    pub fn check(&self) -> Result<()> {
+        let chars = self.name.trim().chars().count();
+        if chars > MAX_TRACKER_NAME_CHARS {
+            return Err(Error::Invalid(format!(
+                "a tracker's name is at most {MAX_TRACKER_NAME_CHARS} characters; this one is \
+                 {chars}."
+            )));
+        }
+        Ok(())
+    }
+
     /// Trim the strings and pull the numbers back into their ranges.
     ///
     /// Called on every save rather than trusted from the interface, because
@@ -1138,6 +1159,18 @@ pub fn format_number(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tracker_name_is_a_label_not_a_paragraph() {
+        let ok = Tracker::new("x".repeat(MAX_TRACKER_NAME_CHARS), TrackerKind::Check);
+        assert!(ok.check().is_ok());
+        let long = Tracker::new("x".repeat(MAX_TRACKER_NAME_CHARS + 1), TrackerKind::Check);
+        assert!(long.check().is_err());
+        // Spaces round it do not count against it: `normalize` trims them.
+        let padded =
+            Tracker::new(format!("  {}  ", "x".repeat(MAX_TRACKER_NAME_CHARS)), TrackerKind::Check);
+        assert!(padded.check().is_ok());
+    }
 
     #[test]
     fn the_tiny_version_keeps_a_target_the_full_one_would_miss() {

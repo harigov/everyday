@@ -379,7 +379,7 @@ fn ensure_draft_now(vault: &Vault, id: RecordingId) -> CommandResult<Vec<Change>
                 })?;
                 return Ok(changes);
             }
-            vault.delete_note(own.id)?;
+            vault.discard_note(own.id)?;
             changes.push(change(Kind::Note, Op::Deleted, own.id));
             adopt(vault, &recording, &earlier, note, &mut changes)?;
         }
@@ -636,7 +636,7 @@ pub(crate) fn release_note(vault: &Vault, recording: &Recording) -> CommandResul
     }
     let Ok(note) = vault.note(note_id) else { return Ok(Vec::new()) };
     if untouched(&note, recording.note_written_at) {
-        vault.delete_note(note_id)?;
+        vault.discard_note(note_id)?;
         return Ok(vec![change(Kind::Note, Op::Deleted, note_id)]);
     }
     let markdown = note.body.to_markdown();

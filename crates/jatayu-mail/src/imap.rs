@@ -932,6 +932,49 @@ async fn connect_with(
         })?
 }
 
+/// Whether `ip` is on this computer or a private network: loopback,
+/// unspecified, private, link-local, shared (CGNAT, which holds a tailnet's
+/// `100.64.0.0/10`) and unique-local addresses, and an IPv4 address carried
+/// inside an IPv6 one. The address-side half of the check the service makes
+/// on what a person typed; see [`reach_public_only`].
+fn is_inward(ip: std::net::IpAddr) -> bool {
+    let ip = match ip {
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => std::net::IpAddr::V4(v4),
+            None => std::net::IpAddr::V6(v6),
+        },
+        v4 => v4,
+    };
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        // Same list the app uses for "a name that says it is home".
+        || jatayu_core::chat::is_private_network_host(&ip.to_string())
+}
+
+/// Resolve `host`, and on a server holding several people refuse it if any
+/// answer is on the server's own network; hand back the addresses to connect
+/// to, which are the ones that were checked.
+///
+/// The service refuses a typed host that *says* it is private, but a public
+/// name can resolve inward, and a person's mail server is reached from the
+/// server's own network. Done here, in the connector, so that the address
+/// that was checked is the address connected to (no second lookup for a
+/// rebinding answer to change). A personal installation connects as it
+/// always did.
+pub(crate) async fn reach_public_only(host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>> {
+    let found: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host((host, port)).await.map_err(classify_io)?.collect();
+    if jatayu_core::host::is_multi_user() && found.iter().any(|a| is_inward(a.ip())) {
+        return Err(MailError::Protocol(
+            "this server is shared, so it cannot connect to an address on its own network; \
+             use a server on the internet"
+                .into(),
+        ));
+    }
+    Ok(found)
+}
+
 async fn open(
     host: &str,
     port: u16,
@@ -939,7 +982,12 @@ async fn open(
     credential: Credential,
     verifier: Verifier,
 ) -> Result<ImapSession> {
-    let tcp = TcpStream::connect((host, port)).await.map_err(classify_io)?;
+    let tcp = if jatayu_core::host::is_multi_user() {
+        let addrs = reach_public_only(host, port).await?;
+        TcpStream::connect(&addrs[..]).await.map_err(classify_io)?
+    } else {
+        TcpStream::connect((host, port)).await.map_err(classify_io)?
+    };
     notice_when_dead(&tcp);
 
     let mut session = match security {

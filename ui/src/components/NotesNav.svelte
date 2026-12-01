@@ -27,6 +27,7 @@
   import { sidebar } from '../lib/sidebar.svelte'
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
+  import { KINDS_BY_APP } from '../lib/trash.svelte'
   import { purposeItems } from '../lib/menus'
   import { keysLabel } from '../lib/keys'
   import { userAgentMac } from '../lib/platform'
@@ -52,6 +53,7 @@
   import { proposals, recordAs } from '../lib/proposals.svelte'
   import type { NoteHit, NoteId, NoteOrigin, NoteSummary, TemplateId } from '../lib/types'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import RecentlyDeleted from './RecentlyDeleted.svelte'
   import EmptyState from './EmptyState.svelte'
   import Loading from './Loading.svelte'
   import Icon from './Icon.svelte'
@@ -297,6 +299,9 @@
     ])
   }
 
+  /** Recently deleted notes, templates and writing help, over the list. */
+  let showDeleted = $state(false)
+
   function navMenu(): MenuItem[] {
     return tidyMenu([
       { label: 'New note', icon: 'plus', hint: newKeys, run: () => void start() },
@@ -312,6 +317,8 @@
         checked: notes.sort === s.value,
         run: () => void notes.setSort(s.value),
       })),
+      SEP,
+      { label: 'Recently deleted', icon: 'trash', run: () => (showDeleted = true) },
     ])
   }
 
@@ -731,11 +738,15 @@
     title="Delete this note?"
     detail={'“' +
       pendingDelete.title +
-      '” and anything attached to it will be removed. This cannot be undone.'}
+      '” and anything attached to it will go to Recently deleted first, where they can be put back.'}
     confirmLabel="Delete note"
     onconfirm={remove}
     oncancel={() => (pendingDelete = null)}
   />
+{/if}
+
+{#if showDeleted}
+  <RecentlyDeleted sheet kinds={KINDS_BY_APP.notes} onclose={() => (showDeleted = false)} />
 {/if}
 
 {#if recordSheet}

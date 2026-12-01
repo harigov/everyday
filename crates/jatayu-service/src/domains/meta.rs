@@ -134,7 +134,7 @@ fn resolve_caller(ctx: &Ctx, claimed: Option<WireCaller>) -> CommandResult<Optio
 ///
 /// Empty for the vault's owner: the window, the CLI and a paired copy of this
 /// application hold `All` and are not MCP.
-fn withheld_domains(ctx: &Ctx, caller: Option<&ToolCaller>) -> Vec<tools::Domain> {
+pub(crate) fn withheld_domains(ctx: &Ctx, caller: Option<&ToolCaller>) -> Vec<tools::Domain> {
     let mcp = matches!(caller, Some(ToolCaller::Mcp { .. }));
     tools::PRIVATE_DOMAINS
         .iter()

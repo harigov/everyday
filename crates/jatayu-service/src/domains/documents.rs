@@ -13,14 +13,14 @@ use jatayu_core::documents::{
     DocChapterView, DocFormat, DocHit, DocIndexStatus, DocOutline, DocSearch, DocSearchPage,
     READER_BLOCK_KEY, READER_PAGE_KEY,
 };
-use jatayu_core::files::{FileEntry, FileOrigin, FileUpdate, PropValue};
+use jatayu_core::files::{FileEntry, FileUpdate, PropValue};
 use jatayu_core::id::FileId;
 use jatayu_core::library::{Item, ItemStatus, Progress};
 use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::command;
-use crate::ctx::{Ctx, Scope};
+use crate::ctx::Ctx;
 use crate::documents::DocumentsState;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::events::{Change, Kind, Op};
@@ -76,23 +76,18 @@ const DEFAULT_IN_DOCUMENT_LIMIT: usize = 30;
 /// The most either answers at once.
 const MAX_LIMIT: usize = 100;
 
-/// Whether `ctx` may see Health's files, as `domains::files` decides it: a
-/// clinical document's pages answer to Health's scope as well as Files'.
-fn sees_health(ctx: &Ctx) -> bool {
-    ctx.holds(Scope::Health)
-}
-
-/// Refuse a file of Health's to a connection that may not see them, in the
-/// words `domains::files` uses. A file that is not there is left for the
-/// command's own read to report.
-fn refuse_health(ctx: &Ctx, vault: &Vault, id: FileId) -> CommandResult<()> {
-    if sees_health(ctx) {
-        return Ok(());
-    }
-    if vault.file(id).is_ok_and(|f| f.origin == FileOrigin::Health) {
+/// Refuse a file whose origin's domain `ctx` does not hold -- a clinical
+/// document to a connection without Health, a mail attachment to one without
+/// Mail -- in the words `domains::files` uses, by the one table
+/// ([`super::files::sees_origin`]) every door reads. A file that is not there
+/// is left for the command's own read to report.
+fn refuse_unseen(ctx: &Ctx, vault: &Vault, id: FileId) -> CommandResult<()> {
+    if let Ok(file) = vault.file(id)
+        && !super::files::sees_origin(ctx, file.origin)
+    {
         return Err(CommandError::new(
             codes::FORBIDDEN,
-            "that file is one of Health's, which this connection is not allowed to reach",
+            "that file belongs to a part of the vault this connection is not allowed to reach",
         ));
     }
     Ok(())
@@ -100,7 +95,7 @@ fn refuse_health(ctx: &Ctx, vault: &Vault, id: FileId) -> CommandResult<()> {
 
 /// The catalogued file `id`, for a caller who may see it.
 fn file_for(ctx: &Ctx, vault: &Vault, id: FileId) -> CommandResult<FileEntry> {
-    refuse_health(ctx, vault, id)?;
+    refuse_unseen(ctx, vault, id)?;
     Ok(vault.file(id)?)
 }
 
@@ -144,12 +139,13 @@ async fn search_document(
     .await
 }
 
-/// Health's files are never indexed (`FilesSettings::indexes`), so the index
-/// holds none to leave out for a caller without Health's scope; the check the
-/// other commands make is not needed here.
+/// Health's files are never indexed (`FilesSettings::indexes`); a hit in a
+/// file of another origin whose domain the caller does not hold (a mail
+/// attachment, for a connection allowed Files and not Mail) is left out after
+/// the index answers, as a hit in a file that is gone already is.
 async fn search_documents(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: SearchDocuments,
 ) -> CommandResult<DocSearchPage> {
     let vault = svc.require()?;
@@ -160,7 +156,11 @@ async fn search_documents(
             limit: args.limit.unwrap_or(DEFAULT_SEARCH_LIMIT).clamp(1, MAX_LIMIT),
             offset: args.offset.unwrap_or(0),
         };
-        Ok(svc.documents()?.search(&vault, &query)?)
+        let mut page = svc.documents()?.search(&vault, &query)?;
+        page.hits.retain(|hit| {
+            vault.file(hit.file).is_ok_and(|f| super::files::sees_origin(&ctx, f.origin))
+        });
+        Ok(page)
     })
     .await
 }
@@ -174,7 +174,7 @@ async fn save_reader_position(
     let now = svc.now();
     let state = svc.documents()?;
     let moved = blocking(move || {
-        refuse_health(&ctx, &vault, args.id)?;
+        refuse_unseen(&ctx, &vault, args.id)?;
         Ok(save_place(&vault, &state, args.id, args.page, args.block, now)?)
     })
     .await?;
@@ -355,6 +355,8 @@ pub static COMMANDS: &[crate::command::Command] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ctx::Scope;
+    use jatayu_core::files::FileOrigin;
     use crate::ctx::Caller;
     use jatayu_core::VaultConfig;
     use jatayu_core::files::ImportOptions;

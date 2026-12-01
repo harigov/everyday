@@ -498,8 +498,26 @@
    * (`ASK_AT_ONCE`), each sender by their newest conversations
    * (`LOOK_IN`).
    */
+  /** The senders the last press was on, so one whose email waited can be
+   *  sent theirs from the results, by their own newest conversations. */
+  let pressedFor: readonly InboxSender[] = []
+
+  /** One sender's unsubscribe email, pressed for on its own. */
+  async function sendUnsubscribe(o: UnsubscribeOutcome): Promise<UnsubscribeOutcome | null> {
+    const sender = pressedFor.find((s) => s.email === o.email)
+    if (!sender) return null
+    try {
+      const [result] = await mailApi.unsubscribe(sender.threads.slice(0, LOOK_IN), [o.email])
+      return result ?? null
+    } catch (e) {
+      await handle(e)
+      return null
+    }
+  }
+
   async function unsubscribeFrom(list: readonly InboxSender[], archive: boolean) {
     if (busy) return
+    pressedFor = list
     const ids = threadsOf(list)
     if (ids.length === 0) return
     busy = true
@@ -1034,6 +1052,7 @@
 {#if leftOver}
   <UnsubscribeResults
     outcomes={leftOver}
+    send={sendUnsubscribe}
     onclose={() => {
       leftOver = null
       dialog?.focus()

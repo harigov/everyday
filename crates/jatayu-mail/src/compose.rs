@@ -42,7 +42,7 @@ use mail_builder::headers::address::Address as MbAddress;
 use mail_builder::headers::content_type::ContentType;
 use rand::RngCore;
 
-use crate::mime::ParsedMessage;
+use crate::mime::{ParsedMessage, is_safe_message_id};
 use crate::text::html_to_text;
 
 /// Everything that can go wrong turning an [`Outgoing`] into bytes.
@@ -230,6 +230,7 @@ pub fn build(outgoing: &Outgoing) -> Result<Built> {
     let message_id = outgoing
         .message_id
         .clone()
+        .filter(|id| is_safe_message_id(id))
         .unwrap_or_else(|| generate_message_id(&outgoing.message_id_domain));
     let html = inline_css(&line_spaced(&outgoing.html))?;
     let text = outgoing.text.clone().unwrap_or_else(|| html_to_text(&html));
@@ -251,11 +252,15 @@ pub fn build(outgoing: &Outgoing) -> Result<Built> {
     if !outgoing.reply_to.is_empty() {
         builder = builder.reply_to(mb_address_list(&outgoing.reply_to));
     }
-    if let Some(in_reply_to) = &outgoing.in_reply_to {
+    // Dropped, not refused, when unsafe: a send must not fail because a
+    // stranger's id was odd, only lose its threading header.
+    if let Some(in_reply_to) = outgoing.in_reply_to.as_ref().filter(|id| is_safe_message_id(id)) {
         builder = builder.in_reply_to(in_reply_to.clone());
     }
-    if !outgoing.references.is_empty() {
-        builder = builder.references(outgoing.references.clone());
+    let references: Vec<String> =
+        outgoing.references.iter().filter(|id| is_safe_message_id(id)).cloned().collect();
+    if !references.is_empty() {
+        builder = builder.references(references);
     }
 
     for attachment in &outgoing.attachments {
@@ -462,17 +467,22 @@ pub fn editor_lines(html: &str) -> String {
 /// (a malformed or very old message) cannot be threaded by id at all, and
 /// [`crate::threading`] is what falls back to subject and timing for those.
 pub fn reply_headers(parent: &ParsedMessage) -> (Option<String>, Vec<String>) {
-    let in_reply_to = parent.message_id.clone();
+    // A parent's ids are a stranger's text. `parse` already refuses an id
+    // with whitespace or a control character, but a `ParsedMessage` can
+    // come from anywhere, so they are checked again on the way into a
+    // header of ours.
+    let in_reply_to = parent.message_id.clone().filter(|id| is_safe_message_id(id));
 
-    let mut references = if !parent.references.is_empty() {
+    let mut references: Vec<String> = if !parent.references.is_empty() {
         parent.references.clone()
     } else if let Some(irt) = &parent.in_reply_to {
         vec![irt.clone()]
     } else {
         Vec::new()
     };
+    references.retain(|id| is_safe_message_id(id));
 
-    if let Some(id) = &parent.message_id
+    if let Some(id) = &in_reply_to
         && !references.contains(id)
     {
         references.push(id.clone());
@@ -1423,6 +1433,30 @@ mod tests {
             references,
             vec!["root@example.com".to_string(), "child@example.com".to_string()]
         );
+    }
+
+    #[test]
+    fn reply_headers_drop_an_id_with_a_control_character_or_space() {
+        let mut parent = parent_with_id(
+            "evil@example.com\rBcc: x@evil.test",
+            vec!["ok@example.com".to_string(), "a b@example.com".to_string()],
+        );
+        let (in_reply_to, references) = reply_headers(&parent);
+        assert_eq!(in_reply_to, None);
+        assert_eq!(references, vec!["ok@example.com".to_string()]);
+        parent.message_id = Some("fine@example.com".to_string());
+        let (in_reply_to, _) = reply_headers(&parent);
+        assert_eq!(in_reply_to.as_deref(), Some("fine@example.com"));
+    }
+
+    #[test]
+    fn a_built_reply_never_carries_an_unsafe_id_into_a_header() {
+        let mut outgoing = simple_outgoing();
+        outgoing.in_reply_to = Some("x@example.com\rBcc: x@evil.test".to_string());
+        outgoing.references = vec!["y@example.com\nBcc: z@evil.test".to_string()];
+        let built = build(&outgoing).unwrap();
+        let raw = String::from_utf8_lossy(&built.raw).to_string();
+        assert!(!raw.contains("evil.test"), "{raw}");
     }
 
     #[test]

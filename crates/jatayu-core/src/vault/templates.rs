@@ -80,6 +80,7 @@ impl Vault {
     pub fn delete_template(&self, id: TemplateId) -> Result<()> {
         self.writable()?;
         self.migrate_meeting_templates()?;
+        self.keep_template(id)?;
         self.with_templates(|n| n.delete_template(id))?;
         self.wrote(RecordKind::Template, id);
         Ok(())

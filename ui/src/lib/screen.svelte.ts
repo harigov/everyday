@@ -82,6 +82,7 @@ const SETTINGS_PAGES: Record<SettingsTab, string> = {
     'the Connections tab, the services (Slack, Linear, GitHub, …) the assistant can use and what each tool may do',
   backup: 'the Backup tab, where sealed copies of the vault go and how the last one went',
   data: 'the Data tab, import and export',
+  trash: 'the Recently deleted tab, what they deleted lately and can still put back',
   vault: 'the Vault tab',
   server:
     "the Server tab, for whoever runs a shared server: the people on it, their devices, the shared models and each person's use of them",

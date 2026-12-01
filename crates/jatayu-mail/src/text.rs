@@ -44,6 +44,16 @@ const MODEL_TEXT_MAX_CHARS: usize = 4_000;
 /// content removed first. See the module docs for why removal happens
 /// before conversion rather than after.
 pub fn html_to_text(html: &str) -> String {
+    // html2text (and the HTML parser under it) walk the tree recursively,
+    // and a stack overflow is not a panic `catch_unwind` can catch: it
+    // aborts the whole app, again on every launch since a sync resumes at
+    // the same message. A hundred thousand nested `<b>` is a few hundred
+    // kilobytes of mail, so the depth is measured first, with a linear scan
+    // that builds nothing, and a message nested past any real layout is
+    // read as its words alone.
+    if nesting_too_deep(html) {
+        return strip_tags(html);
+    }
     // A wide wrap width, not "no wrapping" (html2text has no such mode):
     // the quoting and signature heuristics below key on line boundaries
     // that correspond to paragraphs and headers, and a word-wrap at 80
@@ -67,6 +77,89 @@ pub fn html_to_text(html: &str) -> String {
             Ok(String::new())
         })
         .unwrap_or_default()
+}
+
+/// How deep markup may nest before it is not read as a tree. Real mail
+/// layouts, tables inside tables inside tables, stay well under a hundred.
+const MAX_NESTING_DEPTH: usize = 1_000;
+
+/// Whether `html` opens more than [`MAX_NESTING_DEPTH`] elements at once, by
+/// one pass over its tags. It over-counts what a parser would close for the
+/// author (an unclosed `<div>` stays open here too, which is also what the
+/// parser does), and skips the elements whose end tag HTML lets be left out,
+/// since a long list of bare `<li>` or `<p>` is not nesting. Comments and
+/// the contents of `<script>`/`<style>` are not looked into: a `<` inside
+/// them only makes the count a little high or low, never a crash.
+fn nesting_too_deep(html: &str) -> bool {
+    const VOID: [&str; 14] = [
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+        "source", "track", "wbr",
+    ];
+    const END_OPTIONAL: [&str; 12] =
+        ["p", "li", "dt", "dd", "tr", "td", "th", "tbody", "thead", "tfoot", "option", "colgroup"];
+    let bytes = html.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while let Some(at) = bytes[i..].iter().position(|&b| b == b'<') {
+        i += at + 1;
+        let closing = bytes.get(i) == Some(&b'/');
+        if closing {
+            i += 1;
+        }
+        let name_len = bytes[i..].iter().take_while(|b| b.is_ascii_alphanumeric()).count();
+        if name_len == 0 {
+            // `<!--`, `<!doctype`, `<?xml`, or a stray `<`.
+            continue;
+        }
+        let name = html[i..i + name_len].to_ascii_lowercase();
+        i += name_len;
+        if VOID.contains(&name.as_str()) || END_OPTIONAL.contains(&name.as_str()) {
+            continue;
+        }
+        if closing {
+            depth = depth.saturating_sub(1);
+        } else {
+            // `<x/>` is self-closing in foreign content; look for the `/>`.
+            let end = bytes[i..].iter().position(|&b| b == b'>').map_or(bytes.len(), |e| i + e);
+            if end > 0 && bytes.get(end - 1) == Some(&b'/') {
+                continue;
+            }
+            depth += 1;
+            if depth > MAX_NESTING_DEPTH {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The words of `html` with every tag cut out, for a message too deeply
+/// nested to parse. Not a renderer: the common character references are
+/// read, block ends are not turned into line breaks, and the contents of
+/// `<script>` and `<style>` are not dropped, so the reply is a worse read
+/// than the tree would give. It is what a message built to exhaust the
+/// stack gets instead of the whole app.
+fn strip_tags(html: &str) -> String {
+    let mut out = String::with_capacity(html.len() / 4);
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&");
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// html2text's own `string_from_read`, taken in its three steps so the
@@ -119,6 +212,10 @@ fn drop_zero_rowspans(root: &html2text::Handle) {
 /// stripping; callers that feed this into a prompt should still go through
 /// [`model_text`] for the parts of the pipeline that matter for that.
 pub fn html_to_markdown(html: &str) -> String {
+    // The same recursion as `html_to_text`'s, so the same guard.
+    if nesting_too_deep(html) {
+        return strip_tags(html);
+    }
     htmd::convert(html).unwrap_or_default()
 }
 
@@ -609,6 +706,23 @@ fn is_zero_area_clip(value: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deeply_nested_markup_is_read_as_its_words_not_parsed() {
+        let html = format!("{}deep words{}", "<b>".repeat(100_000), "</b>".repeat(100_000));
+        assert_eq!(html_to_text(&html), "deep words");
+        assert_eq!(html_to_markdown(&html), "deep words");
+    }
+
+    #[test]
+    fn ordinary_nesting_and_unclosed_paragraphs_are_still_parsed() {
+        let tables =
+            format!("{}cell{}", "<table><tr><td>".repeat(50), "</td></tr></table>".repeat(50));
+        assert!(!nesting_too_deep(&tables));
+        assert!(!nesting_too_deep(&"<p>one".repeat(5_000)));
+        assert!(!nesting_too_deep(&"<li>x".repeat(5_000)));
+        assert!(nesting_too_deep(&"<div>".repeat(1_001)));
+    }
+
     use super::*;
 
     #[test]

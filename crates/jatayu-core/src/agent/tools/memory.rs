@@ -13,122 +13,180 @@
 
 use serde_json::{Value, json};
 
-use super::{Args, Built, Tool, ToolContext, day, done, empty_schema, flag, schema, text};
+use super::{
+    Args, Built, Domain, Hears, Keeps, Recoverable, Tool, ToolContext, day, done, empty_schema,
+    flag, schema, text,
+};
 use crate::agent::{MAX_MEMORY_CHARS, Memory, MemoryOrigin};
 use crate::error::{Error, Result};
 use crate::id::MemoryId;
 use crate::profile::Profile;
 use crate::proposal::{About, AboutKind, Payload, ProposalKind, ProposedRecord};
 
+/// Every domain there is: what a memory, a conversation or a proposal may
+/// have been written from, since each can quote anything the assistant ever
+/// read. A caller withheld any one of them is not offered the tools that
+/// answer with them -- see [`Tool::draws_from`].
+pub(super) const EVERY_DOMAIN: &[Domain] = &[
+    Domain::Agent,
+    Domain::Journals,
+    Domain::Notes,
+    Domain::Tasks,
+    Domain::Calendars,
+    Domain::Library,
+    Domain::Trackers,
+    Domain::Purpose,
+    Domain::Routines,
+    Domain::Jobs,
+    Domain::Mail,
+    Domain::Meetings,
+    Domain::News,
+    Domain::Money,
+    Domain::ScreenTime,
+    Domain::Files,
+    Domain::Health,
+];
+
+/// Whether `remember` keeps what a stranger may have written: any time but
+/// in a run nobody is watching, which is told never to remember at all. What
+/// a person asks to have remembered is theirs, and the chat gate waives the
+/// question for it; everything else asks once a stranger's words are in the
+/// turn.
+fn remember_keeps(ctx: &ToolContext<'_>, _args: &Args<'_>) -> bool {
+    !ctx.unattended
+}
+
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "remember",
-        Write,
-        Agent,
-        schema(
-            vec![
-                (
-                    "fact",
-                    text("One sentence, in the third person: 'Plans the week on Sunday evening.'")
-                ),
-                (
-                    "learned",
-                    flag(
-                        "True when you worked this out from a choice they made -- an option \
-                         they picked over others -- rather than were told it in so many words. \
-                         It is kept as something you noticed, for them to confirm."
-                    )
-                ),
-            ],
-            &["fact"]
-        ),
-        "Keep one fact about this person across conversations \u{2014} a preference, a \
-         habit, what a word of theirs means. Use it for things that will still be \
-         true next month, not for what is happening today. Do not record anything \
-         they told you in confidence about themselves unless they asked you to \
-         remember it. Remember what you were told; and when they pick one of options \
-         you offered, what the pick plainly says about their taste, with learned. \
-         Anything else you notice for yourself belongs to the overnight dream.",
-        run_remember,
-        None,
-        Some(build_remember)
-    ),
-    tool!(
-        "list_memories",
-        Read,
-        Agent,
-        empty_schema(),
-        "Everything you have been asked to remember, with ids. You are already \
-         given these in your instructions; call this only when asked to change \
-         or review them.",
-        run_list_memories
-    ),
-    tool!(
-        "confirm_memory",
-        Write,
-        Agent,
-        schema(vec![("memory_id", text("From list_memories."))], &["memory_id"]),
-        "Turn an inferred memory into a standing fact, the way `remember` would have \
-         if the person had said it outright \u{2014} use this when they agree in chat \
-         that something you noticed on your own is actually right. Only works on a \
-         memory whose origin is inferred; one that was already told, confirmed or \
-         rejected is refused.",
-        run_confirm_memory
-    ),
-    tool!(
-        "forget",
-        Destructive,
-        Agent,
-        schema(vec![("memory_id", text("Id from list_memories."))], &["memory_id"]),
-        "Drop one remembered fact.",
-        run_forget,
-        Some(describe_forget),
-        Some(build_forget)
-    ),
+    Tool {
+        keeps: Some(Keeps::When(remember_keeps)),
+        ..tool!(
+            "remember",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    (
+                        "fact",
+                        text(
+                            "One sentence, in the third person: 'Plans the week on Sunday evening.'"
+                        )
+                    ),
+                    (
+                        "learned",
+                        flag(
+                            "True when you worked this out from a choice they made -- an option \
+                             they picked over others -- rather than were told it in so many words. \
+                             It is kept as something you noticed, for them to confirm."
+                        )
+                    ),
+                ],
+                &["fact"]
+            ),
+            "Keep one fact about this person across conversations \u{2014} a preference, a \
+             habit, what a word of theirs means. Use it for things that will still be \
+             true next month, not for what is happening today. Do not record anything \
+             they told you in confidence about themselves unless they asked you to \
+             remember it. Remember what you were told; and when they pick one of options \
+             you offered, what the pick plainly says about their taste, with learned. \
+             Anything else you notice for yourself belongs to the overnight dream.",
+            run_remember,
+            None,
+            Some(build_remember)
+        )
+    },
+    Tool {
+        hears: Some(Hears::Saved),
+        draws_from: super::memory::EVERY_DOMAIN,
+        ..tool!(
+            "list_memories",
+            Read,
+            Agent,
+            empty_schema(),
+            "Everything you have been asked to remember, with ids. You are already \
+             given these in your instructions; call this only when asked to change \
+             or review them.",
+            run_list_memories
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "confirm_memory",
+            Write,
+            Agent,
+            schema(vec![("memory_id", text("From list_memories."))], &["memory_id"]),
+            "Turn an inferred memory into a standing fact, the way `remember` would have \
+             if the person had said it outright \u{2014} use this when they agree in chat \
+             that something you noticed on your own is actually right. Only works on a \
+             memory whose origin is inferred; one that was already told, confirmed or \
+             rejected is refused.",
+            run_confirm_memory
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "forget",
+            Destructive,
+            Agent,
+            schema(vec![("memory_id", text("Id from list_memories."))], &["memory_id"]),
+            "Drop one remembered fact.",
+            run_forget,
+            Some(describe_forget),
+            Some(build_forget)
+        )
+    },
     // `Domain::Agent`, not a domain of its own, even though the profile is
     // not a memory: `Store::agent` (what `supports_agent` checks) and
     // `Store::put_profile` are overridden together, in the same backend's
     // impl block, and both default to "unsupported" everywhere else -- so
     // gating this tool on `Domain::Agent` offers it exactly where the vault
     // can actually keep what it is given, and nowhere it cannot.
-    tool!(
-        "update_profile",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("first_name", text("Given name.")),
-                ("last_name", text("Family name.")),
-                ("born", day("Date of birth. Cannot be in the future.")),
-                ("gender", text("One word, in their own words \u{2014} there is no fixed list.")),
-                (
-                    "location",
-                    text(
-                        "Roughly where they live now, e.g. a city. This is what get_weather \
-                         reads."
-                    )
-                ),
-                (
-                    "about",
-                    text(
-                        "A paragraph in their own words about their work, family and what \
-                         they care about. Replaces whatever is there now."
-                    )
-                ),
-            ],
-            &[]
-        ),
-        "Change one of the handful of facts about the person that do not shift from \
-         day to day \u{2014} their name, birthday, roughly where they live, or the \
-         paragraph in their own words about their life \u{2014} as opposed to \
-         `remember`, which is for a preference, a habit or anything else that could \
-         still change again. \"I've moved to Denver\" is this: location is what \
-         get_weather reads. Give only the fields that changed; anything left out \
-         keeps its current value. The usual limits still apply \u{2014} a birthday \
-         cannot be in the future, and the about section is a paragraph or two, not \
-         a document.",
-        run_update_profile
-    ),
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "update_profile",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("first_name", text("Given name.")),
+                    ("last_name", text("Family name.")),
+                    ("born", day("Date of birth. Cannot be in the future.")),
+                    (
+                        "gender",
+                        text("One word, in their own words \u{2014} there is no fixed list.")
+                    ),
+                    (
+                        "location",
+                        text(
+                            "Roughly where they live now, e.g. a city. This is what get_weather \
+                             reads."
+                        )
+                    ),
+                    (
+                        "about",
+                        text(
+                            "A paragraph in their own words about their work, family and what \
+                             they care about. Replaces whatever is there now."
+                        )
+                    ),
+                ],
+                &[]
+            ),
+            "Change one of the handful of facts about the person that do not shift from \
+             day to day \u{2014} their name, birthday, roughly where they live, or the \
+             paragraph in their own words about their life \u{2014} as opposed to \
+             `remember`, which is for a preference, a habit or anything else that could \
+             still change again. \"I've moved to Denver\" is this: location is what \
+             get_weather reads. Give only the fields that changed; anything left out \
+             keeps its current value. The usual limits still apply \u{2014} a birthday \
+             cannot be in the future, and the about section is a paragraph or two, not \
+             a document.",
+            run_update_profile
+        )
+    },
 ];
 
 fn describe_forget(ctx: &ToolContext<'_>, args: &Args<'_>) -> Option<String> {

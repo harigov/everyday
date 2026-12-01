@@ -939,6 +939,18 @@ async fn every_offline_write_announces_what_was_written_down() {
     run(&svc, &h, "apply_money_rules", json!({})).await;
     run(&svc, &h, "delete_money_rule", json!({ "id": rule.id })).await;
     run(&svc, &h, "delete_money_category", json!({ "id": coffee.id })).await;
+
+    // ---- recently deleted -------------------------------------------------
+    //
+    // The rule just deleted is kept in Recently deleted; putting it back
+    // writes it again under its own id.
+    let trash = call(&svc, &h, "list_trash", json!({})).await;
+    let kept = trash
+        .as_array()
+        .and_then(|entries| entries.iter().find(|e| e["kind"] == "moneyRule"))
+        .map(|e| e["id"].clone())
+        .expect("the deleted money rule is in Recently deleted");
+    run(&svc, &h, "restore_trash", json!({ "id": kept })).await;
     run(&svc, &h, "delete_bank_account", json!({ "id": wallet_id })).await;
 
     // ---- screen time ------------------------------------------------------

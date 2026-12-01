@@ -172,7 +172,8 @@
     "healthSample",
     "settings",
     "assistantBook",
-    "backgroundTask"
+    "backgroundTask",
+    "trash"
   ],
   "ops": [
     "created",

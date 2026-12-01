@@ -191,7 +191,6 @@ pub mod packs;
 mod pool;
 mod profile;
 mod proposals;
-mod trash;
 mod purpose;
 mod record;
 mod routines;
@@ -200,6 +199,7 @@ mod secrets;
 mod setup_progress;
 mod tasks;
 mod trackers;
+mod trash;
 mod writing;
 
 use conn::{Connection, Sql, SqlExt, Value};

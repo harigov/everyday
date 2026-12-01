@@ -123,7 +123,10 @@ impl OpenAiSynthesiser {
         if let Some(instructions) = &self.instructions {
             body["instructions"] = serde_json::Value::String(instructions.clone());
         }
-        let mut request = http::client()?.post(self.url()).timeout(REQUEST_TIMEOUT).json(&body);
+        let mut request = http::model_client(&self.base_url)?
+            .post(self.url())
+            .timeout(REQUEST_TIMEOUT)
+            .json(&body);
         if let Some(key) = &self.key {
             request = request.bearer_auth(key);
         }

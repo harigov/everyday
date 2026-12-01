@@ -145,7 +145,19 @@ async fn save_model_settings(
     args: SaveModels,
 ) -> CommandResult<ModelSettingsView> {
     let vault = svc.require()?;
+    let owner = ctx.require_owner_for_destination(svc.now());
     let saved = blocking(move || {
+        // Where every model's requests -- and mail and key with them -- go is
+        // the owner's to choose: a paired phone or a browser session that
+        // could move an endpoint could have the next request, with its key,
+        // sent to an address of its own.
+        let before = vault.model_settings()?;
+        let (mut was, mut will) = (before.all_endpoints(), args.settings.all_endpoints());
+        was.sort_unstable();
+        will.sort_unstable();
+        if was != will {
+            owner?;
+        }
         // A change of endpoint *visibly* clears mail access, not merely
         // disables it: `Vault::save_model_settings` clears every account's
         // acknowledgement in the same save, so the ticked checkbox in
@@ -174,9 +186,13 @@ async fn save_model_settings(
 /// key goes is decided by the saved settings rather than by the caller.
 async fn set_model_key(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: SetModelKey,
 ) -> CommandResult<ModelSettingsView> {
+    // A key is sent to the endpoint its tier points at, so storing or
+    // forgetting one is as much a change of where a secret goes as moving
+    // the endpoint is.
+    ctx.require_owner_for_destination(svc.now())?;
     svc.on_vault(move |vault| {
         vault.set_model_key(args.tier, &args.key)?;
         model_settings_view(vault)
@@ -188,9 +204,10 @@ async fn set_model_key(
 /// that endpoint shares.
 async fn clear_model_key(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: TierRef,
 ) -> CommandResult<ModelSettingsView> {
+    ctx.require_owner_for_destination(svc.now())?;
     svc.on_vault(move |vault| {
         vault.clear_model_key(args.tier)?;
         model_settings_view(vault)

@@ -179,8 +179,14 @@ impl OAuthHttp {
             LazyLock::new(|| oauth_client(Reach::PublicOnly));
         static ANYWHERE: LazyLock<reqwest::Client> =
             LazyLock::new(|| oauth_client(Reach::Anywhere));
-        let reach =
-            if names_a_private_place(server_url) { Reach::Anywhere } else { Reach::PublicOnly };
+        // On a server holding several people the network is everybody's: a
+        // private address typed for a connection is never a place its OAuth
+        // exchange may go, whatever the address says.
+        let reach = if names_a_private_place(server_url) && !jatayu_core::host::is_multi_user() {
+            Reach::Anywhere
+        } else {
+            Reach::PublicOnly
+        };
         let client = match reach {
             Reach::PublicOnly => PUBLIC.clone(),
             Reach::Anywhere => ANYWHERE.clone(),
@@ -225,6 +231,25 @@ fn oauth_client(reach: Reach) -> reqwest::Client {
         Reach::Anywhere => builder.redirect(reqwest::redirect::Policy::limited(OAUTH_REDIRECTS)),
     };
     builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// The client an HTTP connection's own requests go out on, when the server
+/// holds several people: public addresses only (the resolver), no proxy, and
+/// no redirects (the transport's own rule, since a POST sent elsewhere would
+/// take its headers along). `None` on a personal installation, where the
+/// transport builds its own and a person's home network is theirs to reach.
+fn mcp_http_client() -> Option<reqwest::Client> {
+    static PUBLIC: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .no_proxy()
+            .dns_resolver(Arc::new(crate::http::PublicOnly))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("jatayu-connect/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap_or_default()
+    });
+    jatayu_core::host::is_multi_user().then(|| PUBLIC.clone())
 }
 
 /// How many redirects one OAuth request may follow.
@@ -589,7 +614,7 @@ impl Hub {
                 ..ClientOptions::default()
             };
             let generation = self.generation.load(Ordering::SeqCst);
-            match Client::connect(endpoint, options).await {
+            match Client::connect_with(endpoint, options, mcp_http_client()).await {
                 Ok(client) => {
                     let client = Arc::new(client);
                     let mut live = self.live.lock().unwrap();

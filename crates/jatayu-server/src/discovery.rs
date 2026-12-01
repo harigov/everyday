@@ -9,8 +9,10 @@
 //! for the tailnet's online peers and probes each on [`crate::DEFAULT_PORT`]
 //! with the unauthenticated `GET /v1/hello`. Discovery only lists: it never
 //! connects. A LAN announcement is anybody's claim, so the interface still
-//! asks for the pairing link from that computer; a tailnet peer's address is
-//! vouched for by Tailscale, so it may be paired with by code. See
+//! asks for the pairing link from that computer; so it does for a tailnet
+//! peer that is not this person's own (another user's, tagged, or shared
+//! in). Only a peer logged in as the same Tailscale user, untagged, is
+//! vouched for as the person's own, so it may be paired with by code. See
 //! `docs/plans/onboarding.md`.
 //!
 //! # Platforms
@@ -47,8 +49,29 @@ const FALLBACK_NAME: &str = "Jatayu";
 pub enum FoundVia {
     /// Announced on this network.
     Lan,
-    /// One of the tailnet's peers answered.
+    /// One of this person's own machines on the tailnet answered: same
+    /// Tailscale user, no ACL tag, not shared in. Tailscale vouches for the
+    /// address *and* for whose it is.
     Tailnet,
+    /// Another machine on the tailnet answered -- a family member's, a
+    /// tagged server, a device shared in from another tailnet. Tailscale
+    /// vouches that it is reachable, not that it is the person's, so it is
+    /// treated as a LAN announcement is: pair only from the pairing link,
+    /// which carries the fingerprint.
+    #[serde(rename = "tailnet-other")]
+    TailnetOther,
+}
+
+impl FoundVia {
+    /// Which entry wins when one server is found twice: the more trusted
+    /// way of finding it.
+    fn trust_rank(self) -> u8 {
+        match self {
+            FoundVia::Tailnet => 0,
+            FoundVia::TailnetOther => 1,
+            FoundVia::Lan => 2,
+        }
+    }
 }
 
 /// A server that answered.
@@ -243,13 +266,13 @@ fn is_own(ip: IpAddr) -> bool {
 }
 
 /// One entry per server: the same host twice, or the same certificate reached
-/// over the LAN and the tailnet, is one server. The tailnet entry wins: its
-/// address is vouched for by Tailscale's own keys, which is what lets the
-/// interface pair with it by code, where a LAN announcement is anybody's
-/// claim. The rest are sorted by name for a stable list.
+/// over the LAN and the tailnet, is one server. The most trusted entry wins
+/// ([`FoundVia::trust_rank`]): an own tailnet machine's address is vouched
+/// for by Tailscale's own keys, which is what lets the interface pair with it
+/// by code, where a LAN announcement is anybody's claim. The rest are sorted by name for a stable list.
 fn merge(found: Vec<FoundServer>) -> Vec<FoundServer> {
     let mut found = found;
-    found.sort_by_key(|s| s.via == FoundVia::Lan);
+    found.sort_by_key(|s| s.via.trust_rank());
     let mut hosts = HashSet::new();
     let mut prints = HashSet::new();
     let mut out: Vec<FoundServer> = Vec::new();
@@ -386,7 +409,9 @@ fn browse(wait: Duration) -> Vec<(Vec<IpAddr>, u16)> {
 }
 
 /// Probe the tailnet's online peers on Jatayu's port. Empty without
-/// tailscaled, or when it is not running.
+/// tailscaled, or when it is not running. A peer is marked as this person's
+/// own only when Tailscale says so (see [`crate::web::tailscale::Peer::owned_by`]);
+/// when this machine's own identity cannot be read, none is.
 async fn find_tailnet() -> Vec<FoundServer> {
     let Ok(api) = crate::web::tailscale::LocalApi::connect() else {
         return Vec::new();
@@ -394,13 +419,20 @@ async fn find_tailnet() -> Vec<FoundServer> {
     let Ok(peers) = api.peers().await else {
         return Vec::new();
     };
-    let hosts: Vec<Vec<String>> = peers
-        .iter()
-        .filter_map(|p| p.tailscale_ips.iter().find(|ip| ip.is_ipv4()))
-        .filter(|ip| !is_own(**ip))
-        .map(|ip| vec![host_port(*ip, crate::DEFAULT_PORT)])
-        .collect();
-    ask_all(hosts, FoundVia::Tailnet).await
+    let me = api.status().await.ok().and_then(|s| s.me);
+    let mut found = Vec::new();
+    for owned in [true, false] {
+        let hosts: Vec<Vec<String>> = peers
+            .iter()
+            .filter(|p| me.as_ref().is_some_and(|me| p.owned_by(me)) == owned)
+            .filter_map(|p| p.tailscale_ips.iter().find(|ip| ip.is_ipv4()))
+            .filter(|ip| !is_own(**ip))
+            .map(|ip| vec![host_port(*ip, crate::DEFAULT_PORT)])
+            .collect();
+        let via = if owned { FoundVia::Tailnet } else { FoundVia::TailnetOther };
+        found.extend(ask_all(hosts, via).await);
+    }
+    found
 }
 
 #[cfg(test)]
@@ -477,6 +509,19 @@ mod tests {
         // Seen on both, the tailnet's entry is the one kept: its address is
         // vouched for, so the interface may pair with it by code.
         assert_eq!(merged[1].via, FoundVia::Tailnet);
+    }
+
+    #[test]
+    fn another_persons_tailnet_machine_never_outranks_the_owned_one() {
+        let merged = merge(vec![
+            server("Nas", "192.168.1.5:7397", FoundVia::Lan, "aa"),
+            server("Nas", "100.64.0.5:7397", FoundVia::TailnetOther, "aa"),
+            server("Mine", "100.64.0.6:7397", FoundVia::Tailnet, "bb"),
+            server("Mine", "100.64.0.7:7397", FoundVia::TailnetOther, "bb"),
+        ]);
+        let via: Vec<FoundVia> = merged.iter().map(|s| s.via).collect();
+        assert_eq!(via, [FoundVia::Tailnet, FoundVia::TailnetOther]);
+        assert_eq!(serde_json::to_string(&FoundVia::TailnetOther).unwrap(), "\"tailnet-other\"");
     }
 
     #[test]

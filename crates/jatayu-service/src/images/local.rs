@@ -89,10 +89,21 @@ pub fn paint_in(
         .arg(width.to_string())
         .arg("-H")
         .arg(height.to_string());
-    // On the command line, as the pinned engine reads it. (Its process list
-    // entry is readable by other local accounts; a server for a household
-    // has none, and root can read the prompt in memory anyway.)
+    // On the command line: the pinned engine (master-1043) is not known to
+    // read a prompt from a file, and a flag guessed at would fail every
+    // picture. So the prompt is visible in the process list to other local
+    // accounts, which a household server does not have; the environment,
+    // which holds the server's keys, is not passed (below).
     cmd.arg("-p").arg(prompt);
+    // Only what a picture model needs to run and find its GPU. `JATAYU_*`
+    // and the keys a deployment hands the server are not the engine's.
+    // (Windows keeps its own: a process there needs `SystemRoot` and more to
+    // load a DLL at all.)
+    #[cfg(unix)]
+    {
+        cmd.env_clear();
+        cmd.envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(env_allowed)));
+    }
     cmd.arg("-o").arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -173,6 +184,18 @@ pub fn paint_in(
 /// this process wrote a moment ago -- the engine, just unpacked -- can still
 /// be open in a child another thread forked meanwhile, until that child's own
 /// exec closes it. A few milliseconds, so a few short waits.
+/// Whether a variable of the server's environment reaches `sd-cli`: the
+/// locale, search path and home, the driver families a GPU backend reads, and
+/// the loader's path. Nothing that begins `JATAYU_`.
+#[cfg(unix)]
+fn env_allowed(name: &str) -> bool {
+    const EXACT: &[&str] =
+        &["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "LD_LIBRARY_PATH"];
+    const PREFIXES: &[&str] =
+        &["XDG_", "VK_", "MESA_", "GGML_", "CUDA_", "HIP_", "HSA_", "ROCM_", "NVIDIA_"];
+    EXACT.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
 fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
     let mut busy = 0;
     loop {

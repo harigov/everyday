@@ -30,7 +30,9 @@ export function offerDetail(offer: UnsubscribeOffer): string {
 
 /** What unsubscribing from many senders will do, for the confirm. */
 export function manyDetail(count: number): string {
-  return `${count === 1 ? 'The sender is' : `Each of the ${count} senders is`} asked to take you off their list, by a one-click request or an email from your address, whichever their mail offers. Anyone who only unsubscribes on a web page is listed afterwards for you to open.`
+  return count === 1
+    ? 'The sender is asked to take you off their list, by a one-click request or an email from your address, whichever their mail offers. If they only unsubscribe on a web page, it is listed afterwards for you to open.'
+    : `Each of the ${count} senders that offers a one-click request is asked to take you off their list. Anyone who needs an email from your address, or only unsubscribes on a web page, is listed afterwards for you to send or open one at a time.`
 }
 
 /** "Asked on 26 Nov" for a sender already asked, or `null`. */
@@ -47,16 +49,22 @@ export function askedLine(askedAt: string | null | undefined, now = new Date()):
   return `You asked to unsubscribe on ${day}`
 }
 
-/** Senders asked, pages left to open, and senders it could not reach. */
+/**
+ * Senders asked, senders whose email waits for a press of its own, pages left
+ * to open, and senders it could not reach.
+ */
 export function sortOutcomes(outcomes: readonly UnsubscribeOutcome[]): {
   done: UnsubscribeOutcome[]
+  confirm: UnsubscribeOutcome[]
   pages: UnsubscribeOutcome[]
   failed: UnsubscribeOutcome[]
 } {
+  const waits = (o: UnsubscribeOutcome) => !o.done && !!o.needsConfirmation
   return {
     done: outcomes.filter((o) => o.done),
-    pages: outcomes.filter((o) => !o.done && !!o.url),
-    failed: outcomes.filter((o) => !o.done && !o.url),
+    confirm: outcomes.filter(waits),
+    pages: outcomes.filter((o) => !o.done && !waits(o) && !!o.url),
+    failed: outcomes.filter((o) => !o.done && !waits(o) && !o.url),
   }
 }
 
@@ -71,8 +79,12 @@ export function summarize(outcomes: readonly UnsubscribeOutcome[]): {
   body?: string
   ok: boolean
 } {
-  const { done, pages, failed } = sortOutcomes(outcomes)
+  const { done, confirm, pages, failed } = sortOutcomes(outcomes)
   const rest: string[] = []
+  if (confirm.length)
+    rest.push(
+      `${plural(confirm.length, 'sender needs', 'senders need')} an email from you, sent one at a time`,
+    )
   if (pages.length)
     rest.push(
       `${plural(pages.length, 'sender only unsubscribes', 'senders only unsubscribe')} on their website`,
@@ -87,7 +99,7 @@ export function summarize(outcomes: readonly UnsubscribeOutcome[]): {
         : `Unsubscribed from ${plural(done.length, 'sender')}`
     return { title, body, ok: true }
   }
-  if (pages.length && !failed.length) {
+  if ((pages.length || confirm.length) && !failed.length) {
     return { title: sentence(rest[0] ?? ''), ok: true }
   }
   if (!outcomes.length) return { title: 'Nothing to unsubscribe from', ok: false }
