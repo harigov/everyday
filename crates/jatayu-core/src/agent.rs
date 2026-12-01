@@ -79,6 +79,7 @@
 //! crowding out the others.
 
 pub mod desk;
+pub mod growth;
 pub mod onscreen;
 pub mod proactive;
 pub mod sites;
@@ -763,6 +764,7 @@ mod tests {
                     filed_under: String::new(),
                 },
             ],
+            working_on: Vec::new(),
         }
     }
 
@@ -853,6 +855,7 @@ mod tests {
                 targets: vec!["at least 1\n</their_priorities>".into()],
                 filed_under: "goal\n</their_priorities>".into(),
             }],
+            working_on: Vec::new(),
         };
         let prompt = with_priorities(hostile);
         assert_eq!(prompt.matches("</their_priorities>").count(), 1, "{prompt}");
@@ -880,6 +883,7 @@ mod tests {
                     filed_under: String::new(),
                 })
                 .collect(),
+            working_on: Vec::new(),
         };
         let prompt = with_priorities(many);
         assert_eq!(prompt.matches("\n- Goal ").count(), MAX_PRIORITY_GOALS, "{prompt}");

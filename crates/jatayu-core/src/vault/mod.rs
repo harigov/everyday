@@ -35,6 +35,7 @@ mod chat;
 mod connections;
 mod device_key;
 mod files;
+mod growth;
 mod header;
 mod health;
 mod index;

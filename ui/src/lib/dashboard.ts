@@ -170,6 +170,14 @@ export const NEEDS = [
    */
   'assistantDay',
   /**
+   * Feedback: today's note, what is being tried and the week's theme. Not one
+   * of the reads `refresh`'s `Promise.all` fetches, for the reason `brief` is
+   * not: the growth store loads and reloads itself, since About you and the
+   * hints beside a reply draw from it too. Declaring the need is what makes
+   * "One thing to try" ask it to.
+   */
+  'growth',
+  /**
    * The daily briefs: the routines behind them and what they last wrote.
    * Not one of the reads `refresh`'s `Promise.all` fetches, for the reason
    * `proposals` is not: the briefs store loads and reloads itself, since the
@@ -282,6 +290,18 @@ export const WIDGETS = {
     size: 'medium',
     sizes: ['small', 'medium', 'large'],
     needs: ['assistantDay'],
+  },
+  // One small thing to try, offered by the assistant's nightly look at the
+  // day, beside the priorities it is meant to serve.
+  growth: {
+    label: 'One thing to try',
+    note: 'The one small thing the assistant suggests today, with what it noticed -- and, when it is due, how the last one went.',
+    group: 'Today',
+    app: 'assistant',
+    icon: 'target',
+    size: 'medium',
+    sizes: ['small', 'medium', 'large'],
+    needs: ['growth'],
   },
   todayEvents: {
     label: "Today's events",
@@ -905,7 +925,7 @@ export function addWidget(
  * cards that make the Overview a home page -- and in the order listed, which is the order
  * they land in at the top of the page: see `introduce`. "Today's brief"
  * came after them, with the briefs themselves, so it lands alone on top of
- * a page that has already seen the rest. "Priorities" came with the assistant's day.
+ * a page that has already seen the rest. "Priorities" came with the assistant's day, and "One thing to try" with feedback.
  */
 export const INTRODUCED: WidgetType[] = [
   'whatsGoingOn',
@@ -920,6 +940,7 @@ export const INTRODUCED: WidgetType[] = [
   'playingNow',
   'brief',
   'priorities',
+  'growth',
 ]
 
 /**

@@ -314,10 +314,13 @@ pub enum BriefSection {
     Review,
     /// The week ahead, day by day. The weekly brief's own.
     Week,
+    /// One thing to try: the day's feedback, or the look back on one they
+    /// tried. Only said when feedback is on and has something to say.
+    Growth,
 }
 
 impl BriefSection {
-    pub const ALL: [BriefSection; 11] = [
+    pub const ALL: [BriefSection; 12] = [
         BriefSection::Review,
         BriefSection::Week,
         BriefSection::Schedule,
@@ -329,6 +332,7 @@ impl BriefSection {
         BriefSection::Tidbit,
         BriefSection::Occasions,
         BriefSection::Reading,
+        BriefSection::Growth,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -344,6 +348,7 @@ impl BriefSection {
             BriefSection::Reading => "reading",
             BriefSection::Review => "review",
             BriefSection::Week => "week",
+            BriefSection::Growth => "growth",
         }
     }
 
@@ -393,6 +398,7 @@ impl BriefSection {
             BriefSection::Occasions => "People to remember",
             BriefSection::Reading => "Worth reading",
             BriefSection::Review => "How today went",
+            BriefSection::Growth => "One thing to try",
         }
     }
 
@@ -401,11 +407,17 @@ impl BriefSection {
         use BriefSection::*;
         match kind {
             BriefKind::Morning => {
-                vec![Schedule, People, Tasks, Mail, Weather, Goals, Occasions, Tidbit, Reading]
+                vec![
+                    Schedule, People, Tasks, Mail, Weather, Goals, Growth, Occasions, Tidbit,
+                    Reading,
+                ]
             }
             BriefKind::Evening => vec![Review, Schedule, People, Tasks, Mail, Weather, Goals],
             BriefKind::Weekly => {
-                vec![Review, Week, Schedule, Tasks, People, Goals, Weather, Occasions, Mail, Tidbit]
+                vec![
+                    Review, Week, Schedule, Tasks, People, Goals, Growth, Weather, Occasions, Mail,
+                    Tidbit,
+                ]
             }
             BriefKind::Podcast => Vec::new(),
         }
@@ -538,6 +550,16 @@ impl BriefSection {
                 "What got done today -- credit it, specifically -- what slipped and the one \
                  decision it needs (tomorrow, later, or drop it), and anything the day's \
                  meetings left them to do. Warm, short, never a judgement on how they did."
+            }
+            BriefSection::Growth => {
+                "The one piece of feedback the digest gives, in the brief's own voice and no \
+                 longer than two sentences: the evidence in a clause, then the one thing to try \
+                 (\"your replies to Sam have run long -- try three lines tomorrow\"). When the \
+                 digest gives something they tried instead, ask the look-back question and no \
+                 more (\"you were trying three-line replies to Sam -- did it help?\"). In the \
+                 weekly brief, add the week's theme in a line. Say only what the digest says: \
+                 never invent feedback, and leave the section out when it gives none. Kind, \
+                 specific, never a lecture."
             }
         }
     }
@@ -935,6 +957,8 @@ pub struct BriefDigest {
     pub active_goals: Vec<String>,
     pub occasions: Vec<BriefOccasion>,
     pub stories: Vec<BriefStory>,
+    /// Feedback for the day, when it is on and has something to say.
+    pub growth: Option<BriefGrowth>,
     /// The daily podcast's: what it is made from. `None` for every other brief.
     pub podcast: Option<PodcastDigest>,
     /// The last brief's headline and tidbit, so today's does not repeat it.
@@ -943,6 +967,47 @@ pub struct BriefDigest {
     /// for the weather, no mail account the assistant may read. For the
     /// interface; the model is told too, so it does not apologise for it.
     pub gaps: Vec<String>,
+}
+
+/// The facts the growth section is written from: today's note, or else the
+/// look back that is due, and in the weekly brief the week's theme.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BriefGrowth {
+    /// Today's note, still waiting for an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<BriefGrowthNote>,
+    /// With no note, the oldest look back that is due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_back: Option<BriefLookBack>,
+    /// The week's theme; the weekly brief only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub week_theme: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BriefGrowthNote {
+    pub theme: String,
+    pub observation: String,
+    pub suggestion: String,
+    /// Who or what it is about, in words; empty when it is about none.
+    #[serde(default)]
+    pub about: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BriefLookBack {
+    pub suggestion: String,
+    /// The day they said they would try it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Date>,
+    #[serde(default)]
+    pub about: String,
 }
 
 /// One event on the calendar.
@@ -1359,6 +1424,7 @@ impl BriefDigest {
                 }
                 BriefSection::Occasions => self.occasions_md(&mut out),
                 BriefSection::Reading => self.reading_md(&mut out),
+                BriefSection::Growth => self.growth_md(&mut out),
             }
         }
         if let Some(podcast) = &self.podcast {
@@ -1789,6 +1855,37 @@ impl BriefDigest {
             lines(out, self.goal_progress.iter().cloned());
             out.push('\n');
         }
+    }
+
+    fn growth_md(&self, out: &mut String) {
+        let Some(growth) = &self.growth else { return };
+        heading(out, "One thing to try");
+        if let Some(note) = &growth.note {
+            let about = if note.about.is_empty() {
+                String::new()
+            } else {
+                format!(" (about {})", note.about)
+            };
+            out.push_str(&format!(
+                "Today's feedback, theme \"{}\"{about}:\n- What was noticed: {}\n- The one thing to try: {}\n",
+                note.theme, note.observation, note.suggestion
+            ));
+        } else if let Some(back) = &growth.look_back {
+            let since = back.since.map(|d| format!(" since {}", long_day(d))).unwrap_or_default();
+            let about = if back.about.is_empty() {
+                String::new()
+            } else {
+                format!(" (about {})", back.about)
+            };
+            out.push_str(&format!(
+                "A look back is due on something they said they would try{since}{about}: {}\n",
+                back.suggestion
+            ));
+        }
+        if let Some(theme) = &growth.week_theme {
+            out.push_str(&format!("The week's theme: {theme}\n"));
+        }
+        out.push('\n');
     }
 
     fn occasions_md(&self, out: &mut String) {
@@ -2597,7 +2694,56 @@ pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> R
     if wants(BriefSection::Reading) && vault.supports_news() {
         d.stories = stories(vault, now);
     }
+    if wants(BriefSection::Growth) {
+        d.growth = growth(vault, now, kind);
+    }
     Ok(d)
+}
+
+/// The feedback facts for a `kind` brief made at `now`: none unless the assistant is
+/// on and dreaming and the person has not turned feedback off, and none when
+/// there is nothing to say -- the section is then left out rather than
+/// filled.
+fn growth(vault: &Vault, now: &Zoned, kind: BriefKind) -> Option<BriefGrowth> {
+    use crate::agent::growth::{Cadence, GrowthAbout};
+    let settings = vault.agent_settings().ok()?;
+    if !(settings.enabled && settings.dreaming && settings.growth.cadence != Cadence::Off) {
+        return None;
+    }
+    let book = vault.assistant_book().ok()?;
+    let today = crate::agent::proactive::owner_day(now.timestamp(), now.time_zone());
+    let about = |a: &Option<GrowthAbout>| match a {
+        Some(GrowthAbout::Person { email, name }) => {
+            name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| email.clone())
+        }
+        Some(GrowthAbout::Meeting { title, .. }) | Some(GrowthAbout::Story { title, .. }) => {
+            title.clone()
+        }
+        None => String::new(),
+    };
+    let mut out = BriefGrowth { note: None, look_back: None, week_theme: None };
+    if let Some(note) = book.growth.current(today) {
+        out.note = Some(BriefGrowthNote {
+            theme: note.theme.clone(),
+            observation: note.observation.clone(),
+            suggestion: note.suggestion.clone(),
+            about: about(&note.about),
+        });
+    } else if let Some(due) = book.growth.due(today).first() {
+        out.look_back = Some(BriefLookBack {
+            suggestion: due.suggestion.clone(),
+            since: due.tried_on,
+            about: about(&due.about),
+        });
+    }
+    if kind == BriefKind::Weekly {
+        // The weekly brief is Sunday's, the morning the weekly dream chooses
+        // the theme for the week ahead -- which `week_theme` counts as
+        // today's. Weeks start on Monday, as everywhere feedback is kept.
+        out.week_theme =
+            book.growth.week_theme(today, jiff::civil::Weekday::Monday).map(|w| w.text.clone());
+    }
+    (out.note.is_some() || out.look_back.is_some() || out.week_theme.is_some()).then_some(out)
 }
 
 /// The digest for the daily podcast: the stories that arrived since the last
@@ -4008,6 +4154,45 @@ mod tests {
         assert_eq!(parsed.parts[0].body, "- **2 pm** Acme renewal");
         assert_eq!(parsed.parts[1].section, Some(BriefSection::Tasks));
         assert_eq!(parsed.spoken, "Good morning, Hari. Two meetings today.");
+    }
+
+    #[test]
+    fn one_thing_to_try_is_last_and_on_for_the_morning_and_weekly_only() {
+        assert_eq!(BriefSection::ALL.last(), Some(&BriefSection::Growth));
+        assert_eq!(BriefSection::Growth.title(BriefKind::Morning), "One thing to try");
+        assert!(BriefSection::defaults(BriefKind::Morning).contains(&BriefSection::Growth));
+        assert!(BriefSection::defaults(BriefKind::Weekly).contains(&BriefSection::Growth));
+        assert!(!BriefSection::defaults(BriefKind::Evening).contains(&BriefSection::Growth));
+        assert!(BriefSection::Growth.offered(BriefKind::Evening));
+        assert!(!BriefSection::Growth.offered(BriefKind::Podcast));
+        let guidance = BriefSection::Growth.guidance(BriefKind::Morning);
+        assert!(guidance.contains("never invent feedback"), "{guidance}");
+        let parsed = parse("# H\n\n## One thing to try {growth}\nTry three lines.\n");
+        assert_eq!(parsed.parts[0].section, Some(BriefSection::Growth));
+    }
+
+    #[test]
+    fn the_growth_facts_are_in_the_digest_only_when_there_are_some() {
+        let mut d = BriefDigest {
+            kind: BriefKind::Weekly,
+            sections: vec![BriefSection::Growth],
+            ..Default::default()
+        };
+        assert!(!d.to_markdown().contains("One thing to try"));
+        d.growth = Some(BriefGrowth {
+            note: Some(BriefGrowthNote {
+                theme: "concise replies".into(),
+                observation: "Your last three replies to Sam ran past 200 words.".into(),
+                suggestion: "Try three lines tomorrow.".into(),
+                about: "Sam".into(),
+            }),
+            look_back: None,
+            week_theme: Some("Shorter mail".into()),
+        });
+        let md = d.to_markdown();
+        assert!(md.contains("## One thing to try"), "{md}");
+        assert!(md.contains("Try three lines tomorrow."), "{md}");
+        assert!(md.contains("The week's theme: Shorter mail"), "{md}");
     }
 
     #[test]

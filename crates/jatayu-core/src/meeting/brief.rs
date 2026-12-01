@@ -111,6 +111,12 @@ pub struct MeetingBrief {
     /// there was one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tz: String,
+    /// The one thing the person is trying that matters walking into this
+    /// meeting -- feedback the assistant gave them about somebody coming
+    /// (see [`crate::agent::growth`]): its suggestion, in a line. Private to
+    /// them; never read aloud to anybody else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_you: Option<String>,
 }
 
 /// Somebody at the meeting.
@@ -1636,6 +1642,7 @@ impl Facts {
             gaps,
             prepared_at,
             tz: self.tz.clone(),
+            for_you: None,
         }
     }
 

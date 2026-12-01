@@ -28,6 +28,7 @@ pub mod merge;
 pub mod people;
 pub mod prompt;
 pub mod steps;
+pub mod talk;
 pub mod template;
 pub mod vocab;
 pub mod words;

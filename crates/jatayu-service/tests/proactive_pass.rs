@@ -515,6 +515,64 @@ async fn the_nightly_dream_plans_on_the_large_model_thinking_hard_even_after_an_
 }
 
 #[tokio::test]
+async fn the_nightly_dream_gives_feedback_for_real_and_reads_how_to() {
+    let _serial = SERIAL.lock().await;
+    let model = fake_model(
+        &[(
+            "offer_feedback",
+            r#"{"source":"mail","theme":"concise replies","observation":"Your last five replies to Sam ran three times longer than his.","suggestion":"Try three lines in your next reply to him.","about_email":"Sam@Example.com","about_name":"Sam"}"#,
+        )],
+        "Noticed:\n- nothing\nPlanned:\n- one thing to try about replies to Sam",
+    )
+    .await;
+    let (svc, _dir) = env(&model.endpoint, 3).await;
+    dreaming_on(&svc);
+    let vault = svc.get().unwrap();
+    call(&svc, "save_growth_focus", json!({ "focus": ["Be more concise in mail"] })).await;
+
+    run_dream_by_hand(&svc, DreamScope::Day).await;
+
+    let asked = dream_requests(&model);
+    let first = &asked[0];
+    let user = message_of(first, "user");
+    let (before, after) = user.split_at(user.find(jatayu_core::dream::DIGEST_MARKER).unwrap());
+    assert!(before.contains(jatayu_core::agent::growth::prompts::MENTOR), "how to give it");
+    assert!(after.contains("## Feedback"), "what it gives it from: {after}");
+    assert!(after.contains("Be more concise in mail"), "what they are working on");
+    let names = tool_names(first);
+    for tool in ["offer_feedback", "settle_feedback", "feedback_record"] {
+        assert!(names.contains(&tool.to_string()), "{tool} is offered: {names:?}");
+    }
+
+    // Written for real, not as a proposal, and kept for them to answer.
+    let view = call(&svc, "growth", json!({})).await;
+    let current = &view["current"];
+    assert_eq!(current["theme"], "concise replies", "{view}");
+    assert_eq!(current["about"]["email"], "sam@example.com");
+    assert_eq!(current["status"], "offered");
+    assert!(vault.proposals(&Default::default()).unwrap().is_empty(), "not a proposal");
+}
+
+#[tokio::test]
+async fn a_nightly_dream_with_feedback_off_is_not_told_how_and_may_not_write_any() {
+    let _serial = SERIAL.lock().await;
+    let model = fake_model(&[], "Planned:\n- nothing").await;
+    let (svc, _dir) = env(&model.endpoint, 3).await;
+    dreaming_on(&svc);
+    let vault = svc.get().unwrap();
+    let mut settings = vault.agent_settings().unwrap();
+    settings.growth.cadence = jatayu_core::agent::growth::Cadence::Off;
+    vault.save_agent_settings(&settings).unwrap();
+
+    run_dream_by_hand(&svc, DreamScope::Day).await;
+
+    let first = &dream_requests(&model)[0];
+    let user = message_of(first, "user");
+    assert!(!user.contains(jatayu_core::agent::growth::prompts::MENTOR));
+    assert!(user.contains("Switched off: offer none and settle none."), "{user}");
+}
+
+#[tokio::test]
 async fn a_nightly_dream_by_the_clock_is_not_a_daytime_run_either() {
     let _serial = SERIAL.lock().await;
     let model = fake_model(&[], "Planned:\n- nothing").await;

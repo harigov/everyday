@@ -99,6 +99,13 @@
 <div class="brief">
   {#if brief.summary}<p class="summary">{brief.summary}</p>{/if}
 
+  {#if brief.forYou}
+    <p class="for-you" title="Feedback, only for you">
+      <span class="eyebrow">For you</span>
+      <span>{brief.forYou}</span>
+    </p>
+  {/if}
+
   {#if brief.open.length > 0}
     <section>
       <span class="eyebrow">Open</span>
@@ -190,6 +197,16 @@
     flex-direction: column;
     gap: var(--sp-2);
     min-width: 0;
+  }
+
+  .for-you {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+    line-height: var(--leading-normal);
+    user-select: text;
   }
 
   .summary {

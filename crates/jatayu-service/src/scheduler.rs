@@ -1199,14 +1199,38 @@ async fn run_dream(
     // other dreams' own words, and a dream that never runs never runs the
     // loop that reads its own outcomes.
 
+    // Feedback nobody answered in time is marked ignored before the dream
+    // reads the book, so what it sees is settled. Best-effort: the dream
+    // does not wait on a vault that was briefly unwritable.
+    if scope == DreamScope::Day {
+        let vault = vault.clone();
+        let tz = settings.zone();
+        let at = service.now();
+        let lapsed = blocking(move || {
+            let today = jatayu_core::agent::proactive::owner_day(at, &tz);
+            Ok(vault.lapse_growth(today, at)?)
+        })
+        .await;
+        if let Err(error) = lapsed {
+            tracing::warn!(%error, "could not lapse unanswered feedback");
+        }
+    }
+
     // What the nightly dream reads of their life besides yesterday: their
     // priorities, the picture, their goals, habits and calendar, what is
     // stuck, their rhythm, and how it has reached them -- what it plans with.
-    let life = if scope == DreamScope::Day {
+    // The week and the month read what feedback did over their window
+    // instead: the same slot, a different section.
+    let life = {
         let (service, vault) = (service.clone(), vault.clone());
-        blocking(move || Ok(crate::agent::proactive::digest::life(&service, &vault))).await.ok()
-    } else {
-        None
+        blocking(move || {
+            Ok(match scope {
+                DreamScope::Day => crate::agent::proactive::digest::life(&service, &vault),
+                scope => crate::agent::growth::scope_section(&service, &vault, scope),
+            })
+        })
+        .await
+        .ok()
     };
 
     let saved = match queued {
@@ -1228,7 +1252,11 @@ async fn run_dream(
     let run_id = run.id;
     let as_of = digest.as_of;
 
-    let prompt = dream_prompt(scope, &routine.instructions, &digest, life.as_deref());
+    // Feedback switched off: the dream is not told how to give it, and may
+    // not write any -- the code would refuse a note, but a dream that never
+    // reads the part spends nothing trying.
+    let feedback = settings.growth.cadence != jatayu_core::agent::growth::Cadence::Off;
+    let prompt = dream_prompt(scope, &routine.instructions, &digest, life.as_deref(), feedback);
 
     // Two writes run for real in every dream: the one note it may leave, and
     // its own journal, which is nobody's record but its own -- what it
@@ -1236,20 +1264,38 @@ async fn run_dream(
     // proposal for somebody to accept. The nightly one plans as well, and
     // writes its plan for real: the picture, when to look in first, and the
     // work it made ready on a task.
-    let (direct, pass) = if scope == DreamScope::Day {
-        (
+    // Feedback is the same: a note offered or settled is the assistant's
+    // own record, kept for the person to answer, not a change to anything of
+    // theirs. The week sets its theme and the month writes its review for
+    // real for the same reason.
+    let (direct, pass) = match scope {
+        DreamScope::Day => (
             vec![
                 "create_note",
                 jatayu_core::agent::tools::WRITE_OWN_JOURNAL,
                 "write_picture",
                 "set_next_wake",
                 "prepare_task",
+                "offer_feedback",
+                "settle_feedback",
             ],
             Some(Pass::Nightly),
-        )
-    } else {
-        (vec!["create_note", jatayu_core::agent::tools::WRITE_OWN_JOURNAL], None)
+        ),
+        DreamScope::Week => (
+            vec![
+                "create_note",
+                jatayu_core::agent::tools::WRITE_OWN_JOURNAL,
+                "set_week_theme",
+                "settle_feedback",
+            ],
+            None,
+        ),
+        DreamScope::Month => (
+            vec!["create_note", jatayu_core::agent::tools::WRITE_OWN_JOURNAL, "write_month_review"],
+            None,
+        ),
     };
+    let direct = if feedback { direct } else { without_feedback(direct) };
     let drafting = Drafting {
         source: Some(ProposalSource::Run { run_id }),
         direct,
@@ -1283,6 +1329,7 @@ fn dream_prompt(
     extra: &str,
     digest: &dream::Digest,
     life: Option<&str>,
+    feedback: bool,
 ) -> String {
     let mut prompt = dream::instructions(scope).to_string();
     // The nightly dream plans their day, so it reads how the assistant works
@@ -1290,6 +1337,24 @@ fn dream_prompt(
     if scope == DreamScope::Day {
         prompt.push_str("\n\n");
         prompt.push_str(jatayu_core::agent::proactive::prompts::PLAYBOOK);
+        if feedback {
+            prompt.push_str("\n\n");
+            prompt.push_str(jatayu_core::agent::growth::prompts::MENTOR);
+        }
+    }
+    // The week chooses a theme and the month reviews the feedback, so each
+    // reads how it is done -- while there is feedback to give.
+    match scope {
+        _ if !feedback => {}
+        DreamScope::Day => {}
+        DreamScope::Week => {
+            prompt.push_str("\n\n");
+            prompt.push_str(jatayu_core::agent::growth::prompts::WEEK);
+        }
+        DreamScope::Month => {
+            prompt.push_str("\n\n");
+            prompt.push_str(jatayu_core::agent::growth::prompts::MONTH);
+        }
     }
     let extra = extra.trim();
     if !extra.is_empty() {
@@ -1301,7 +1366,11 @@ fn dream_prompt(
     prompt.push_str("\n\n");
     let mut body = digest.to_markdown();
     if let Some(life) = life.map(str::trim).filter(|l| !l.is_empty()) {
-        body.push_str("\n\n# Their life now\n\n");
+        let heading = match scope {
+            DreamScope::Day => "Their life now",
+            DreamScope::Week | DreamScope::Month => "Feedback",
+        };
+        body.push_str(&format!("\n\n# {heading}\n\n"));
         body.push_str(life);
     }
     prompt.push_str(&crate::agent::fenced_as_untrusted(
@@ -1310,6 +1379,16 @@ fn dream_prompt(
         &body,
     ));
     prompt
+}
+
+/// The tools that write feedback, which a dream may name in
+/// `Drafting::direct` only while feedback is on.
+const FEEDBACK_WRITERS: [&str; 4] =
+    ["offer_feedback", "settle_feedback", "set_week_theme", "write_month_review"];
+
+/// `direct` without the feedback writers: feedback is switched off.
+fn without_feedback(direct: Vec<&'static str>) -> Vec<&'static str> {
+    direct.into_iter().filter(|name| !FEEDBACK_WRITERS.contains(name)).collect()
 }
 
 /// What woke the assistant, when `run` is a daytime run of the nightly dream:
@@ -1406,9 +1485,16 @@ async fn run_daytime(
             "remember",
             "set_next_wake",
             "prepare_task",
+            "offer_feedback",
+            "settle_feedback",
         ],
         max_proposals: Some(5),
         pass: Some(Pass::Daytime),
+    };
+    let drafting = if settings.growth.cadence == jatayu_core::agent::growth::Cadence::Off {
+        Drafting { direct: without_feedback(drafting.direct), ..drafting }
+    } else {
+        drafting
     };
     resume(service, vault, routine, run, prompt, Mode::Dream(drafting)).await;
 }
@@ -2547,6 +2633,7 @@ mod tests {
             "  Leave my weekends alone.  ",
             &digest_with(&hostile),
             None,
+            true,
         );
 
         // The marker the interface finds the digest by is there exactly once,
@@ -2569,9 +2656,24 @@ mod tests {
 
     #[test]
     fn a_dream_with_no_paragraph_of_the_persons_goes_straight_to_the_digest() {
-        let prompt = dream_prompt(DreamScope::Week, "   ", &digest_with("x"), None);
+        let prompt = dream_prompt(DreamScope::Week, "   ", &digest_with("x"), None, true);
         assert!(prompt.contains("\n\n--- digest ---\n\n"));
         assert!(crate::agent::own_words(&prompt).ends_with("--- digest ---\n\n"));
+    }
+
+    #[test]
+    fn a_dream_reads_how_to_give_feedback_only_while_feedback_is_on() {
+        use jatayu_core::agent::growth::prompts::{MENTOR, MONTH, WEEK};
+        let digest = digest_with("x");
+        let on = |scope, part: &str| dream_prompt(scope, "", &digest, None, true).contains(part);
+        let off = |scope, part: &str| dream_prompt(scope, "", &digest, None, false).contains(part);
+        assert!(on(DreamScope::Day, MENTOR) && !off(DreamScope::Day, MENTOR));
+        assert!(on(DreamScope::Week, WEEK) && !off(DreamScope::Week, WEEK));
+        assert!(on(DreamScope::Month, MONTH) && !off(DreamScope::Month, MONTH));
+        assert!(off(DreamScope::Day, jatayu_core::agent::proactive::prompts::PLAYBOOK));
+
+        let kept = without_feedback(vec!["create_note", "offer_feedback", "set_week_theme"]);
+        assert_eq!(kept, vec!["create_note"]);
     }
 
     // ---- a run with nothing to report -------------------------------------

@@ -170,6 +170,7 @@ mod kits;
 
 mod confirm;
 mod gate;
+pub mod growth;
 mod notes;
 mod own_tools;
 pub mod proactive;

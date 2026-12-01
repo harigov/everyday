@@ -122,7 +122,9 @@ fn gather(vault: &Vault, woke: &Woke, situation: &Situation, now: Timestamp) -> 
         })
         .unwrap_or_default();
     let owed = owed_note(woke, situation, now, &tz);
+    let feedback = feedback_note(vault, today);
     prompt(&Brief {
+        feedback: feedback.as_deref(),
         settings: &settings,
         priorities: &priorities,
         picture: picture.as_deref(),
@@ -137,6 +139,8 @@ fn gather(vault: &Vault, woke: &Woke, situation: &Situation, now: Timestamp) -> 
 
 /// Everything the look reads, gathered.
 struct Brief<'a> {
+    /// Today's waiting feedback, when feedback is on and there is one.
+    feedback: Option<&'a str>,
     settings: &'a jatayu_core::AgentSettings,
     priorities: &'a CurrentPriorities,
     picture: Option<&'a str>,
@@ -208,10 +212,37 @@ fn prompt(b: &Brief<'_>) -> String {
         out.push_str(&format!("- {who}: {}\n", cut(text.trim(), MESSAGE_CHARS)));
     }
     out.push_str(&format!("\n## What woke you\n{}\n", b.woke.describe()));
+    if let Some(feedback) = b.feedback {
+        out.push_str(&format!("\n## Feedback waiting\n{feedback}\n"));
+    }
     if let Some(owed) = b.owed {
         out.push_str(&format!("\n## Owed\n{owed}\n"));
     }
     out
+}
+
+/// The feedback waiting to be seen today, as a few lines the look can time a
+/// contact about when the plan says so: its theme, the thing to try and what
+/// it is about. `None` when feedback is off or nothing waits.
+fn feedback_note(vault: &Vault, today: jiff::civil::Date) -> Option<String> {
+    use jatayu_core::agent::growth::GrowthAbout;
+    let view = vault.growth_view(today).ok().filter(|v| v.on)?;
+    let note = view.current?;
+    let mut out = format!(
+        "- Theme: {}\n- To try: {}",
+        note.theme,
+        cut(note.suggestion.trim(), MESSAGE_CHARS)
+    );
+    match &note.about {
+        Some(GrowthAbout::Person { email, name }) => {
+            out.push_str(&format!("\n- About: {}", name.as_deref().unwrap_or(email)));
+        }
+        Some(GrowthAbout::Meeting { title, .. }) | Some(GrowthAbout::Story { title, .. }) => {
+            out.push_str(&format!("\n- About: {title}"));
+        }
+        None => {}
+    }
+    Some(out)
 }
 
 /// Cut `text` to at most `max` characters, with an ellipsis when it was cut.

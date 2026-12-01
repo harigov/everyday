@@ -11,6 +11,8 @@
 -->
 <script lang="ts">
   import { api } from '../lib/api'
+  import { growth } from '../lib/growth.svelte'
+  import { talkLine } from '../lib/growth-format'
   import { plural } from '../lib/format'
   import {
     formatOffset,
@@ -23,6 +25,7 @@
   import { templates as templateStore } from '../lib/templates.svelte'
   import type { EventRef, NoteId, RecordingId, Segment, Speaker, Transcript } from '../lib/types'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import GrowthHint from './GrowthHint.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
 
@@ -58,6 +61,27 @@
   $effect(() => {
     void load(noteId)
   })
+
+  // The person's own part in this call, and any feedback about it: private to
+  // them, so it is drawn small and says so. Read once per note, and only when
+  // there is a transcript to read it from (the panel does not exist without
+  // one), which also means the vault is open.
+  let talk = $state<string | null>(null)
+  let talkFor: NoteId | null = null
+  $effect(() => {
+    const id = noteId
+    if (!transcript || talkFor === id) return
+    talkFor = id
+    talk = null
+    if (growth.supported) void growth.load()
+    api
+      .talkStats(id)
+      .then((stats) => {
+        if (id === noteId) talk = stats ? talkLine(stats) : null
+      })
+      .catch(() => {})
+  })
+  const feedback = $derived(growth.forMeeting(noteId))
 
   // The transcript is written, rewritten and renamed by the pipeline while
   // this panel may be open on its note: a draft note has none at first. A
@@ -281,6 +305,13 @@
   <Loading label="Loading the transcript…" />
 {:else if transcript}
   <section class="panel">
+    {#if talk || feedback}
+      <div class="for-you" title="Feedback, only for you">
+        <span class="eyebrow">For you</span>
+        {#if talk}<span class="talk">{talk}</span>{/if}
+        {#if feedback}<GrowthHint note={feedback} labelled={false} />{/if}
+      </div>
+    {/if}
     <button class="head" onclick={() => (expanded = !expanded)} aria-expanded={expanded}>
       <Icon name="chevron" size={14} weight={1.6} />
       <span class="title">Transcript</span>
@@ -422,6 +453,14 @@
 {/if}
 
 <style>
+  .for-you {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
   .panel {
     margin-top: var(--sp-6);
     border-top: 1px solid var(--border);

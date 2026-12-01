@@ -506,14 +506,26 @@ check('no report at all still draws the rows', byArea(null, areas, goals).length
     false,
   )
   check('...and the card is what asks', [...needsOf(addWidget([], 'priorities'))], ['assistantDay'])
-  check('it is introduced once, last', INTRODUCED[INTRODUCED.length - 1], 'priorities')
+  check('it is introduced once', INTRODUCED.filter((t) => t === 'priorities').length, 1)
   check(
-    'an older page that has seen everything else is shown it alone, on top',
+    'an older page that has seen everything before it gets it and what came after, on top',
+    introduce([], INTRODUCED.slice(0, INTRODUCED.indexOf('priorities'))).widgets.map((w) => w.type),
+    INTRODUCED.slice(INTRODUCED.indexOf('priorities')),
+  )
+  // "One thing to try" came after it, with feedback.
+  check('one thing to try is introduced once, last', INTRODUCED[INTRODUCED.length - 1], 'growth')
+  check(
+    'a page that has seen everything else is shown it alone, on top',
     introduce(
       [],
-      INTRODUCED.filter((t) => t !== 'priorities'),
+      INTRODUCED.filter((t) => t !== 'growth'),
     ).widgets.map((w) => w.type),
-    ['priorities'],
+    ['growth'],
+  )
+  check(
+    '...and the card is what asks for feedback',
+    [...needsOf(addWidget([], 'growth'))],
+    ['growth'],
   )
   check('an assistantBook change moves only that card', staleAfter('assistantBook'), [
     'assistantDay',

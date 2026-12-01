@@ -30,6 +30,7 @@
   import { app } from '../lib/state.svelte'
   import AreasPanel from './AreasPanel.svelte'
   import WhatMatters from './WhatMatters.svelte'
+  import GrowthSettings from './GrowthSettings.svelte'
   import SubTabs from './SubTabs.svelte'
   import type { Profile } from '../lib/types'
 
@@ -187,6 +188,9 @@
     <!-- Priorities and pauses write as they are said, each with its own
          control, so this tab has no Save either; see WhatMatters. -->
     <WhatMatters />
+    <!-- Feedback sits under it: what you are working on is the same kind of
+         thing, and it writes as it is changed too. -->
+    <GrowthSettings />
   {:else}
     <!-- A tab of its own, with no Save: an area writes as it is edited, and
          a Save button beside a list that has already saved itself would be

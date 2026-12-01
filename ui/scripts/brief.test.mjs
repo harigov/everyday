@@ -40,6 +40,18 @@ check('a heading reads as the core writes it', sectionTitle('schedule', 'evening
 check('and in the morning', sectionTitle('schedule', 'morning'), 'Your day')
 check('the morning defaults start with the day', DEFAULT_SECTIONS.morning[0], 'schedule')
 check('the evening defaults start with the review', DEFAULT_SECTIONS.evening[0], 'review')
+check('one thing to try is its own heading', sectionTitle('growth', 'morning'), 'One thing to try')
+check(
+  'on in the morning and the weekly brief',
+  [
+    DEFAULT_SECTIONS.morning.includes('growth'),
+    DEFAULT_SECTIONS.weekly.includes('growth'),
+    DEFAULT_SECTIONS.evening.includes('growth'),
+  ],
+  [true, true, false],
+)
+check('offered in the evening too', sectionsFor('evening').includes('growth'), true)
+check('but not in the podcast', sectionsFor('podcast').includes('growth'), false)
 
 check(
   'moving a section up swaps it with the one before',

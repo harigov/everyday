@@ -202,11 +202,12 @@ async fn save_agent_settings(
     let vault = svc.require()?;
     let settings = blocking(move || {
         // The safe websites are `trust_site`'s and `untrust_site`'s to change,
-        // the quick asks `set_quick_ask`'s and the pronunciations
-        // `set_pronunciation`'s: a pane opened before any changed -- "always
-        // allow" answered in a chat, a switch flicked in another window, a
-        // word the assistant was told how to say -- would otherwise put back
-        // what it had by saving.
+        // the quick asks `set_quick_ask`'s, the pronunciations
+        // `set_pronunciation`'s and feedback's settings `save_growth_settings`':
+        // a pane opened before any changed -- "always allow" answered in a
+        // chat, a switch flicked in another window, a word the assistant was
+        // told how to say, feedback switched off in About you -- would
+        // otherwise put back what it had by saving.
         let mut dreaming_before = false;
         vault.update_agent_settings(|stored| {
             dreaming_before = stored.dreaming;
@@ -214,9 +215,10 @@ async fn save_agent_settings(
                 std::mem::take(&mut stored.safe_sites),
                 std::mem::take(&mut stored.quick_asks),
                 std::mem::take(&mut stored.pronunciations),
+                stored.growth,
             );
             *stored = args.settings.clone();
-            (stored.safe_sites, stored.quick_asks, stored.pronunciations) = kept;
+            (stored.safe_sites, stored.quick_asks, stored.pronunciations, stored.growth) = kept;
             Ok(())
         })?;
 

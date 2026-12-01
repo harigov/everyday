@@ -1313,6 +1313,30 @@ fn picture_prompt(vault: &Vault) -> Option<jatayu_core::agent::PicturePrompt> {
 /// to a provider's cache. `list_goals` with `include_activity` is one call
 /// away.
 pub(super) fn priorities_for(vault: &Vault, job: bool) -> jatayu_core::agent::Priorities {
+    let mut priorities = priorities_of_goals(vault, job);
+    priorities.working_on = working_on(vault);
+    priorities
+}
+
+/// What they said they are working on, in their words, while feedback is on:
+/// it is what the assistant weighs a day against beside their goals. Empty
+/// when feedback is off, so a person who turned it off is not shown to be
+/// followed.
+fn working_on(vault: &Vault) -> Vec<String> {
+    let settings = vault.agent_settings().unwrap_or_default();
+    let today =
+        jatayu_core::agent::proactive::owner_day(settings.now().timestamp(), &settings.zone());
+    match vault.growth_view(today) {
+        Ok(view)
+            if view.on && view.settings.cadence != jatayu_core::agent::growth::Cadence::Off =>
+        {
+            view.focus.into_iter().map(|focus| focus.text).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn priorities_of_goals(vault: &Vault, job: bool) -> jatayu_core::agent::Priorities {
     use jatayu_core::agent::{Priorities, PriorityGoal, Standard};
     use jatayu_core::purpose::{GoalStatus, Purpose};
     use jatayu_core::store::purpose::GoalQuery;
@@ -1383,6 +1407,7 @@ pub(super) fn priorities_for(vault: &Vault, job: bool) -> jatayu_core::agent::Pr
             })
             .collect(),
         standards,
+        working_on: Vec::new(),
     }
 }
 

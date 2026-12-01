@@ -165,6 +165,11 @@ pub struct AssistantBook {
     pub last_seen: LastSeen,
     /// What today has used of the daily limits.
     pub spent: Spent,
+    /// Feedback: what they are working on, each note offered and what came
+    /// of it, the week's theme and the month's review. See
+    /// [`crate::agent::growth`].
+    #[serde(skip_serializing_if = "crate::agent::growth::Growth::is_empty")]
+    pub growth: crate::agent::growth::Growth,
 }
 
 /// What the owner said matters, for three horizons.

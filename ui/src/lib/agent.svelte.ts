@@ -35,6 +35,7 @@ import { app, handle, isLocked, quietly } from './state.svelte'
 import type {
   AgentEvent,
   AgentSettings,
+  GrowthSettings,
   Attachment,
   ConversationId,
   ConversationSummary,
@@ -518,6 +519,16 @@ class AgentState {
 
   async saveSettings(settings: AgentSettings) {
     this.settings = await api.saveAgentSettings(settings)
+  }
+
+  /**
+   * How often feedback may come and where it may look. Not `saveSettings`:
+   * like the safe websites, the backend keeps what is stored for feedback
+   * when the rest is saved whole, so another window's older copy never puts
+   * a choice back.
+   */
+  async saveGrowth(growth: GrowthSettings) {
+    this.settings = await api.saveGrowthSettings(growth)
   }
 
   /**

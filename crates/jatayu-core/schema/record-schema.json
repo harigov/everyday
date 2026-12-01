@@ -10357,6 +10357,11 @@
             "const": "week",
             "description": "The week ahead, day by day. The weekly brief's own.",
             "type": "string"
+          },
+          {
+            "const": "growth",
+            "description": "One thing to try: the day's feedback, or the look back on one they\ntried. Only said when feedback is on and has something to say.",
+            "type": "string"
           }
         ]
       },
@@ -13480,6 +13485,11 @@
             "const": "week",
             "description": "The week ahead, day by day. The weekly brief's own.",
             "type": "string"
+          },
+          {
+            "const": "growth",
+            "description": "One thing to try: the day's feedback, or the look back on one they\ntried. Only said when feedback is on and has something to say.",
+            "type": "string"
           }
         ]
       },
@@ -14217,6 +14227,18 @@
             },
             "type": "array"
           },
+          "growth": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BriefGrowth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Feedback for the day, when it is on and has something to say."
+          },
           "karmaToday": {
             "default": null,
             "description": "Today's Karma so far, for the evening's review.",
@@ -14528,6 +14550,65 @@
         ],
         "type": "object"
       },
+      "BriefGrowth": {
+        "description": "The facts the growth section is written from: today's note, or else the\nlook back that is due, and in the weekly brief the week's theme.",
+        "properties": {
+          "lookBack": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BriefLookBack"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With no note, the oldest look back that is due."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BriefGrowthNote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Today's note, still waiting for an answer."
+          },
+          "weekTheme": {
+            "description": "The week's theme; the weekly brief only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BriefGrowthNote": {
+        "properties": {
+          "about": {
+            "default": "",
+            "description": "Who or what it is about, in words; empty when it is about none.",
+            "type": "string"
+          },
+          "observation": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": "string"
+          },
+          "theme": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme",
+          "observation",
+          "suggestion"
+        ],
+        "type": "object"
+      },
       "BriefKind": {
         "description": "Which brief: before the day, at the end of it, for the week -- or the daily\npodcast, which is not about the day at all.",
         "oneOf": [
@@ -14552,6 +14633,29 @@
             "type": "string"
           }
         ]
+      },
+      "BriefLookBack": {
+        "properties": {
+          "about": {
+            "default": "",
+            "type": "string"
+          },
+          "since": {
+            "description": "The day they said they would try it.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "suggestion"
+        ],
+        "type": "object"
       },
       "BriefNoteRef": {
         "description": "A meeting note, named and quoted.",
@@ -14768,6 +14872,11 @@
           {
             "const": "week",
             "description": "The week ahead, day by day. The weekly brief's own.",
+            "type": "string"
+          },
+          {
+            "const": "growth",
+            "description": "One thing to try: the day's feedback, or the look back on one they\ntried. Only said when feedback is on and has something to say.",
             "type": "string"
           }
         ]

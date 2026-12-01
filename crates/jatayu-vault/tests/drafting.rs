@@ -245,6 +245,13 @@ const REFUSED_WHILE_DRAFTING: &[&str] = &[
     "set_next_wake",
     "add_pause",
     "prepare_task",
+    // Feedback is written for real by the dreams that give it, named in
+    // `Drafting::direct`; a drafting caller that has not is refused them.
+    "offer_feedback",
+    "settle_feedback",
+    "set_growth_focus",
+    "set_week_theme",
+    "write_month_review",
     // The library, and how much of a tracker's target was hit, are not one
     // of the five kinds `docs/plans/dreaming.md` lets a dream propose.
     "create_item",

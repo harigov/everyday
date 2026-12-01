@@ -1357,6 +1357,44 @@ async fn every_offline_write_announces_what_was_written_down() {
     // the person's own writes into the assistant's book, and a pass asked for
     // by hand only queues a run, as `run_routine` does.
     run(&svc, &h, "set_priority", json!({ "horizon": "week", "text": "Ship the beta" })).await;
+    // Feedback is offered by the dream, not by a command, so a note is put
+    // in the book directly; the person's answer to it and what they say they
+    // are working on are their own writes into the same book.
+    let growth_note_id = {
+        use jatayu_core::agent::growth::{GrowthSource, NoteDraft};
+        let vault = svc.get().unwrap();
+        let settings = vault.agent_settings().unwrap();
+        let today = jatayu_core::agent::proactive::owner_day(svc.now(), &settings.zone());
+        let at = svc.now();
+        let (_, note) = vault
+            .update_assistant_book(|book| {
+                book.growth.offer(
+                    NoteDraft {
+                        source: GrowthSource::Life,
+                        theme: "short replies".into(),
+                        observation: "Your last five replies ran long.".into(),
+                        suggestion: "Try three lines in the next one.".into(),
+                        about: None,
+                        focus: None,
+                        check_days: None,
+                    },
+                    &settings.growth,
+                    today,
+                    at,
+                )
+            })
+            .unwrap();
+        note.id
+    };
+    run(&svc, &h, "respond_growth_note", json!({ "id": growth_note_id, "response": "try" })).await;
+    run(&svc, &h, "save_growth_focus", json!({ "focus": ["Shorter replies"] })).await;
+    run(
+        &svc,
+        &h,
+        "save_growth_settings",
+        json!({ "settings": { "cadence": "fewAWeek", "sources": { "mail": false } } }),
+    )
+    .await;
     run(
         &svc,
         &h,

@@ -118,6 +118,7 @@ macro_rules! tool {
 
 mod calendar;
 mod conversations;
+mod growth;
 mod proactive;
 // `pub(crate)` for one reader outside the catalogue: `agent::onscreen`, which
 // describes the document open in the reader under the same gate these tools
@@ -708,6 +709,14 @@ pub const NOT_OVER_MCP: &[&str] = &[
     "set_priority",
     "set_next_wake",
     "add_pause",
+    // Its feedback to them -- a note, a look back, what they are working on,
+    // the week's theme and the month's review. Reading what it has offered
+    // (`feedback_record`) is a read, like `outreach_record`.
+    "offer_feedback",
+    "settle_feedback",
+    "set_growth_focus",
+    "set_week_theme",
+    "write_month_review",
     // The person's answer to the assistant's own work.
     "accept_proposal",
     "decline_proposal",
@@ -1575,6 +1584,7 @@ fn all() -> &'static [Tool] {
             documents::TOOLS,
             health::TOOLS,
             proactive::TOOLS,
+            growth::TOOLS,
         ]
         .concat()
     })
