@@ -763,6 +763,12 @@ pub struct Message {
     /// longer a kit is ignored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kits: Vec<String>,
+    /// Said aloud rather than typed: a [`Role::User`] message from a voice
+    /// session, the words a recogniser heard. What keeps a reading of how
+    /// somebody writes from taking a mishearing for their grammar (see
+    /// `crate::agent::growth::writing`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoken: bool,
     pub created_at: Timestamp,
 }
 
@@ -804,6 +810,7 @@ impl Message {
             attachments: Vec::new(),
             files: Vec::new(),
             kits: Vec::new(),
+            spoken: false,
             created_at: Timestamp::now(),
         }
     }

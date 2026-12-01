@@ -497,11 +497,21 @@ impl Vault {
 /// dropped is not being put off, and neither is one whose date moved earlier
 /// or was never set.
 fn count_deferral(task: &mut Task, stored: &Task) {
+    // The dates it was put off from are the vault's, like the count: a copy
+    // that carries fewer was made before the last of them.
+    if task.deferred_from.len() < stored.deferred_from.len() {
+        task.deferred_from.clone_from(&stored.deferred_from);
+    }
     let finishing = matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled);
     if let (Some(was), Some(now)) = (stored.due_date, task.due_date)
         && now > was
         && !finishing
     {
         task.deferrals = task.deferrals.max(stored.deferrals.saturating_add(1));
+        let mut from = stored.deferred_from.clone();
+        from.push(was);
+        let over = from.len().saturating_sub(crate::task::MAX_DEFERRED_FROM);
+        from.drain(..over);
+        task.deferred_from = from;
     }
 }

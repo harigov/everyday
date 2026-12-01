@@ -20,6 +20,9 @@
     GrowthResponse,
     GrowthSettings,
     GrowthSources,
+    WritingChannel,
+    WritingKind,
+    WritingPromise,
   } from '../lib/types'
   import Loading from './Loading.svelte'
 
@@ -108,6 +111,26 @@
     },
     { key: 'time', label: 'Time', note: 'Where your screen time went.' },
     {
+      key: 'writing',
+      label: 'How you write',
+      note: 'Your own words in the mail you send, what you say in meetings and what you write to the assistant, read for patterns once a night. Mail and meetings are read only while those are on.',
+    },
+    {
+      key: 'planning',
+      label: 'How you plan',
+      note: 'Tasks planned against done, what keeps being put off, time you set aside.',
+    },
+    {
+      key: 'followThrough',
+      label: 'What you said you’d do',
+      note: 'Promises in your mail and meetings, replies you owe, delegated work. Mail and meetings are read only while those are on.',
+    },
+    {
+      key: 'focus',
+      label: 'Your attention',
+      note: 'Meetings, switching between apps, your longest stretch on one thing.',
+    },
+    {
       key: 'journal',
       label: 'Journal',
       note: 'Off until you turn it on. On, the assistant may read your entries for patterns you could see yourself, never to repeat what you confided.',
@@ -189,6 +212,31 @@
       answerError = e instanceof Error ? e.message : String(e)
     }
   }
+
+  let checkError = $state<string | null>(null)
+  async function addCheck(n: GrowthNote) {
+    checkError = null
+    try {
+      await growth.addSendCheck(n)
+    } catch (e) {
+      checkError = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  const CHANNELS: Record<WritingChannel, string> = {
+    mail: 'mail',
+    meetings: 'meeting',
+    chat: 'chat',
+  }
+  const KINDS: Record<WritingKind, string> = {
+    clarity: 'Clarity',
+    structure: 'Structure',
+    grammar: 'Grammar',
+    tone: 'Tone',
+    length: 'Length',
+    other: 'Other',
+  }
+  const promiseDue = (p: WritingPromise) => (p.due ? `by ${friendlyDate(p.due)}` : 'no date')
 
   function aboutLine(n: GrowthNote): string | null {
     const a = n.about
@@ -308,6 +356,12 @@
             </label>
           {/each}
         </div>
+        <p class="hint">
+          Grammar at the moment you send is your checks before sending, in
+          <button class="link" onclick={() => panels.openSettings('writing')}>
+            Settings → Mail writing
+          </button>.
+        </p>
         <p class="hint">Money is never read.</p>
       </div>
       {#if settingsError}<p class="error" role="alert">{settingsError}</p>{/if}
@@ -367,10 +421,79 @@
                 {/each}
               </div>
             {/if}
+            {#if n.sendCheck}
+              <div class="check">
+                {#if growth.checks[n.id]}
+                  <span class="meta" role="status">
+                    {growth.checks[n.id] === 'added'
+                      ? 'Added to your checks before sending'
+                      : 'Already in your checks'}
+                  </span>
+                {:else}
+                  <button
+                    class="btn btn-sm"
+                    disabled={growth.adding !== null}
+                    onclick={() => void addCheck(n)}
+                  >
+                    Check this before I send
+                  </button>
+                {/if}
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>
       {#if answerError}<p class="error" role="alert">{answerError}</p>{/if}
+      {#if checkError}<p class="error" role="alert">{checkError}</p>{/if}
+    {/if}
+
+    {#if view.writing}
+      {@const w = view.writing}
+      <div class="review">
+        <h4 class="sub">Your writing, last seven days</h4>
+        <p class="hint">
+          Read {longDate(w.day)} over {w.samples.mail + w.samples.meetings + w.samples.chat} pieces ({w
+            .samples.mail}
+          {w.samples.mail === 1 ? 'email' : 'emails'}, {w.samples.meetings}
+          {w.samples.meetings === 1 ? 'meeting' : 'meetings'}, {w.samples.chat}
+          {w.samples.chat === 1 ? 'chat' : 'chats'}). Only you see this.
+        </p>
+        {#if w.patterns.length === 0}
+          <p class="hint">No pattern came up more than once.</p>
+        {:else}
+          <ul class="notes">
+            {#each w.patterns as p, i (i)}
+              <li class="note">
+                <div class="head">
+                  <b>{KINDS[p.kind]}</b>
+                  <span class="status">{p.count} of {p.of}</span>
+                </div>
+                <p class="obs">{p.pattern}</p>
+                {#if p.examples[0]}<p class="meta">“{p.examples[0]}”</p>{/if}
+                <p class="sug">To try: {p.suggestion}</p>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+
+      {#if w.promises.length > 0}
+        <div class="review">
+          <h4 class="sub">Promises you made</h4>
+          <ul class="notes">
+            {#each w.promises as p, i (i)}
+              <li class="note">
+                <p class="sug">{p.what}</p>
+                <p class="meta">
+                  {p.to ? `To ${p.to}` : 'To no one in particular'} · {promiseDue(p)} · in {CHANNELS[
+                    p.channel
+                  ]}, made {longDate(p.madeOn)}
+                </p>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
     {/if}
   </section>
 {/if}
@@ -475,6 +598,14 @@
   .outcome {
     font-size: var(--text-sm);
     font-style: italic;
+  }
+  .check {
+    margin-top: var(--sp-1);
+  }
+  .review {
+    display: grid;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
   }
   .answers {
     display: flex;

@@ -249,7 +249,9 @@ pub struct ProposedLog {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "lowercase")]
 pub enum ProposedRecord {
-    Task(Task),
+    /// Boxed: a task carries its whole history of being put off and filed, and
+    /// is the largest record a proposal holds.
+    Task(Box<Task>),
     Block(TimeBlock),
     Memory(Memory),
     Routine(Routine),
@@ -808,7 +810,7 @@ mod tests {
         let mut t = Task::new("Book the dentist");
         t.due_date = Some(date(2026, 9, 18));
         let p = Proposal::new(
-            Payload::Create { record: ProposedRecord::Task(t) },
+            Payload::Create { record: ProposedRecord::Task(Box::new(t)) },
             "Create task",
             now(),
             "UTC",
@@ -823,7 +825,7 @@ mod tests {
     #[test]
     fn an_undated_task_proposal_lasts_a_week() {
         let p = Proposal::new(
-            Payload::Create { record: ProposedRecord::Task(Task::new("Call Ravi")) },
+            Payload::Create { record: ProposedRecord::Task(Box::new(Task::new("Call Ravi"))) },
             "Create task",
             now(),
             "UTC",
@@ -876,7 +878,7 @@ mod tests {
         task.due_date = Some(date(2027, 3, 1));
         let start: Timestamp = "2027-03-01T09:00:00Z".parse().unwrap();
         let block = TimeBlock::new(BlockSubject::Adhoc, start, 60, "UTC");
-        for record in [ProposedRecord::Task(task), ProposedRecord::Block(block)] {
+        for record in [ProposedRecord::Task(Box::new(task)), ProposedRecord::Block(block)] {
             assert_eq!(expiry_for(&Payload::Create { record }, now(), "UTC"), week);
         }
     }
@@ -885,7 +887,7 @@ mod tests {
     fn keeping_in_touch_says_nothing_to_the_stop_list() {
         let task = |about: Option<AboutKind>| {
             Proposal::new(
-                Payload::Create { record: ProposedRecord::Task(Task::new("x")) },
+                Payload::Create { record: ProposedRecord::Task(Box::new(Task::new("x"))) },
                 "x",
                 now(),
                 "UTC",
@@ -912,7 +914,7 @@ mod tests {
     #[test]
     fn validate_refuses_an_empty_caption_and_a_mismatched_kind() {
         let mut p = Proposal::new(
-            Payload::Create { record: ProposedRecord::Task(Task::new("x")) },
+            Payload::Create { record: ProposedRecord::Task(Box::new(Task::new("x"))) },
             "  ",
             now(),
             "UTC",
@@ -927,7 +929,7 @@ mod tests {
     fn a_proposal_round_trips_and_reads_without_its_optional_fields() {
         let p = Proposal::new(
             Payload::Replace {
-                record: ProposedRecord::Task(Task::new("x")),
+                record: ProposedRecord::Task(Box::new(Task::new("x"))),
                 expected_updated_at: now(),
             },
             "Update task",

@@ -45,6 +45,7 @@ fn offer(svc: &Arc<Service>) -> String {
                     about: None,
                     focus: None,
                     check_days: None,
+                    send_check: None,
                 },
                 &settings.growth,
                 today,

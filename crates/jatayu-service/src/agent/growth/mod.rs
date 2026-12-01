@@ -14,11 +14,15 @@
 //! - [`mail`], [`meetings`], [`reading`], [`people`], [`time`] -- one source
 //!   each.
 
+pub mod focus;
+pub mod follow_through;
 pub mod mail;
 pub mod meetings;
 pub mod people;
+pub mod planning;
 pub mod reading;
 pub mod time;
+pub mod writing;
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -37,7 +41,7 @@ use jiff::tz::TimeZone;
 use crate::service::Service;
 
 /// How much of the section each part may take, in characters, so that the
-/// whole stays near six thousand: the person's own standing, then one cap per
+/// whole stays near nine thousand: the person's own standing, then one cap per
 /// source. Cut at a line, never in the middle of one.
 const OWN_CHARS: usize = 1_800;
 const MAIL_CHARS: usize = 1_700;
@@ -45,6 +49,10 @@ const MEETINGS_CHARS: usize = 1_100;
 const READING_CHARS: usize = 700;
 const PEOPLE_CHARS: usize = 500;
 const TIME_CHARS: usize = 450;
+const WRITING_CHARS: usize = 900;
+const PLANNING_CHARS: usize = 700;
+const FOLLOW_CHARS: usize = 900;
+const FOCUS_CHARS: usize = 450;
 /// Notes listed from the last thirty days, and from a month.
 const RECENT_SHOWN: usize = 10;
 const MONTH_SHOWN: usize = 20;
@@ -66,8 +74,9 @@ fn is_on(settings: &AgentSettings) -> bool {
 /// when; the last thirty days' notes and what came of them; and then the
 /// material from every allowed source. `tier` is the model the run is on,
 /// which decides the mail it may read. `nightly` is false for a daytime run,
-/// which leaves the mail out: reading a month of Sent mail is a night's work,
-/// and a moment in the day is not when a note about replies is decided.
+/// which leaves out the mail and follow-through (which reads it): reading a
+/// month of Sent mail is a night's work, and a moment in the day is not when
+/// a note about replies is decided.
 /// Blocking: it reads the vault. Empty when feedback is off.
 pub fn section(service: &Arc<Service>, vault: &Vault, tier: ModelTier, nightly: bool) -> String {
     let settings = vault.agent_settings().unwrap_or_default();
@@ -106,6 +115,19 @@ pub fn section(service: &Arc<Service>, vault: &Vault, tier: ModelTier, nightly: 
     if sources.allows(GrowthSource::Time) {
         part("Time", time::material(vault, &now), TIME_CHARS);
     }
+    if sources.allows(GrowthSource::Writing) {
+        part("Writing", writing::material(vault, tier, today), WRITING_CHARS);
+    }
+    if sources.allows(GrowthSource::Planning) {
+        part("Planning", planning::material(vault, &now), PLANNING_CHARS);
+    }
+    // Follow-through reads mail too, so it waits for the night like mail.
+    if sources.allows(GrowthSource::FollowThrough) && nightly {
+        part("Follow-through", follow_through::material(vault, tier, &now), FOLLOW_CHARS);
+    }
+    if sources.allows(GrowthSource::Focus) {
+        part("Focus", focus::material(vault, &now), FOCUS_CHARS);
+    }
     if sources.allows(GrowthSource::Journal) {
         part(
             "Journal",
@@ -133,15 +155,50 @@ pub fn section(service: &Arc<Service>, vault: &Vault, tier: ModelTier, nightly: 
 /// are working on, the window's notes with their answers and outcomes, the
 /// themes dropped, and the week's theme or the last review as it stands.
 /// Empty for [`DreamScope::Day`] and when feedback is off. Blocking.
-pub fn scope_section(service: &Arc<Service>, vault: &Vault, scope: DreamScope) -> String {
+///
+/// After the notes come the figures as they stand -- the latest writing
+/// review, planning and focus, from the sources they allow -- so that a theme
+/// drawn from how they write or spend their attention, and a month's review
+/// of what changed, rest on something the dream was shown. `tier` is the
+/// run's model, which decides whether the review's quotes from mail are
+/// shown. Follow-through, which reads mail, is the nightly dream's alone.
+pub fn scope_section(
+    service: &Arc<Service>,
+    vault: &Vault,
+    scope: DreamScope,
+    tier: ModelTier,
+) -> String {
     let settings = vault.agent_settings().unwrap_or_default();
     if !is_on(&settings) || scope == DreamScope::Day {
         return String::new();
     }
     let tz = settings.zone();
-    let today = jatayu_core::agent::proactive::owner_day(service.now(), &tz);
+    let now = service.now().to_zoned(tz.clone());
+    let today = jatayu_core::agent::proactive::owner_day(now.timestamp(), &tz);
     let growth = vault.assistant_book().unwrap_or_default().growth;
-    scope_lines(&growth, scope, today, &tz)
+    let mut out = scope_lines(&growth, scope, today, &tz);
+    let sources = settings.growth.sources;
+    let mut figures = String::new();
+    let mut part = |heading: &str, text: String, most: usize| {
+        let text = cut_lines(&text, most);
+        if !text.is_empty() {
+            let _ = write!(figures, "\n\n### {heading}\n\n{text}");
+        }
+    };
+    if sources.allows(GrowthSource::Writing) {
+        part("Writing", writing::material(vault, tier, today), WRITING_CHARS);
+    }
+    if sources.allows(GrowthSource::Planning) {
+        part("Planning", planning::material(vault, &now), PLANNING_CHARS);
+    }
+    if sources.allows(GrowthSource::Focus) {
+        part("Focus", focus::material(vault, &now), FOCUS_CHARS);
+    }
+    if !figures.is_empty() {
+        out.push_str("\n\n## The figures as they stand (the last week or two)");
+        out.push_str(&figures);
+    }
+    out
 }
 
 // ---- the pure parts ---------------------------------------------------------
@@ -439,6 +496,7 @@ mod tests {
             }),
             focus: None,
             check_days: None,
+            send_check: None,
         }
     }
 

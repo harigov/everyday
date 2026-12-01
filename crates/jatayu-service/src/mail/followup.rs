@@ -617,7 +617,7 @@ fn small_choice(
 /// Whether a decision model on this computer can answer *now* is
 /// [`Judge::not_ready`]'s question, not this: the reader of what was decided
 /// ([`follow_ups`]) needs only to know whose consent applies.
-fn pick_judge(vault: &Vault) -> Result<Judge, String> {
+pub(crate) fn pick_judge(vault: &Vault) -> Result<Judge, String> {
     match vault.decision_access() {
         Ok(decision) => Ok(Judge::Decision(decision)),
         // The month's share of the server's models is used up: a wait, and

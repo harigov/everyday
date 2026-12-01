@@ -110,7 +110,9 @@ fn an_mcp_client_cannot_answer_a_proposal_for_the_person() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());
     let proposal = Proposal::new(
-        Payload::Create { record: ProposedRecord::Task(Task::new("Refill the prescription")) },
+        Payload::Create {
+            record: ProposedRecord::Task(Box::new(Task::new("Refill the prescription"))),
+        },
         "Create task: Refill the prescription",
         Timestamp::now(),
         "UTC",
@@ -264,7 +266,9 @@ fn what_a_proposal_would_do_is_left_out_for_a_caller_kept_from_a_domain() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());
     let proposal = Proposal::new(
-        Payload::Create { record: ProposedRecord::Task(Task::new("Refill the metformin")) },
+        Payload::Create {
+            record: ProposedRecord::Task(Box::new(Task::new("Refill the metformin"))),
+        },
         "Create task: Refill the metformin",
         Timestamp::now(),
         "UTC",

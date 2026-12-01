@@ -836,11 +836,15 @@ impl Vault {
         tz: &str,
     ) -> Result<bool> {
         let task_id = task.id;
-        let proposal =
-            Proposal::new(Payload::Create { record: ProposedRecord::Task(task) }, caption, now, tz)
-                .with_why(why)
-                .with_about(Some(about))
-                .made_by(ProposalSource::KeepInTouch);
+        let proposal = Proposal::new(
+            Payload::Create { record: ProposedRecord::Task(Box::new(task)) },
+            caption,
+            now,
+            tz,
+        )
+        .with_why(why)
+        .with_about(Some(about))
+        .made_by(ProposalSource::KeepInTouch);
         match self.save_proposal(&proposal) {
             Ok(()) => {}
             Err(Error::Invalid(reason)) => {

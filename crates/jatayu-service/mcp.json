@@ -3710,8 +3710,12 @@
             "description": "The evidence, plainly: what you saw, with the numbers or the examples. At most 500 characters.",
             "type": "string"
           },
+          "send_check": {
+            "description": "For a note about how they write: a check before sending that would hold them to it, as a statement a message should meet -- 'The ask is in the first two lines'. Offered as one tap that adds it to their mail's checks before sending. At most 200 characters.",
+            "type": "string"
+          },
           "source": {
-            "description": "What it was drawn from.",
+            "description": "What it was drawn from. writing is the nightly writing review; planning, follow_through and focus are those sections of the digest.",
             "enum": [
               "mail",
               "meetings",
@@ -3721,6 +3725,10 @@
               "time",
               "journal",
               "health",
+              "writing",
+              "planning",
+              "follow_through",
+              "focus",
               "life"
             ],
             "type": "string"

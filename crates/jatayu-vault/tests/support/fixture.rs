@@ -430,7 +430,7 @@ pub fn build(vault: &Vault, base: u128, ts_base: i64) -> Vec<u8> {
     proposed_task.updated_at = proposed_task.created_at;
     let proposal_now = clock.next();
     let mut proposal = Proposal::new(
-        Payload::Create { record: ProposedRecord::Task(proposed_task) },
+        Payload::Create { record: ProposedRecord::Task(Box::new(proposed_task)) },
         format!("Fixture proposal {tag}"),
         proposal_now,
         "UTC",

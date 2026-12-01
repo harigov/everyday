@@ -896,6 +896,14 @@
       tryError = e instanceof Error ? e.message : String(e)
     }
   }
+  async function tryAddCheck(n: GrowthNote) {
+    tryError = null
+    try {
+      await growth.addSendCheck(n)
+    } catch (e) {
+      tryError = e instanceof Error ? e.message : String(e)
+    }
+  }
   function aboutOf(n: GrowthNote): string | null {
     const a = n.about
     if (!a) return null
@@ -1102,6 +1110,23 @@
         >
           Not for me
         </button>
+        {#if tryNote.sendCheck}
+          {#if growth.checks[tryNote.id]}
+            <span class="try-added" role="status">
+              {growth.checks[tryNote.id] === 'added'
+                ? 'Added to your checks before sending'
+                : 'Already in your checks'}
+            </span>
+          {:else}
+            <button
+              class="btn btn-sm"
+              disabled={growth.adding !== null}
+              onclick={() => void tryAddCheck(tryNote)}
+            >
+              Check this before I send
+            </button>
+          {/if}
+        {/if}
       </div>
     </div>
   {:else if tryDue}
@@ -2307,6 +2332,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--sp-2);
+  }
+  .try-added {
+    align-self: center;
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
   .priority-old {
     color: var(--fg-subtle);

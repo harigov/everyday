@@ -16,6 +16,9 @@ import { latest } from './store/latest'
 import { guardedRefresh } from './store/refresh'
 import type { GrowthNote, GrowthResponse, GrowthView } from './types'
 
+/** `MAX_SEND_CHECKS` in `crates/jatayu-core/src/mail/writing.rs`. */
+const MAX_SEND_CHECKS = 12
+
 class GrowthState {
   view = $state<GrowthView | null>(null)
   loading = $state(false)
@@ -25,6 +28,14 @@ class GrowthState {
   loaded = $state(false)
   /** The note an answer is on its way for, so its buttons can wait. */
   answering = $state<string | null>(null)
+  /**
+   * Notes whose check before sending was put into Mail writing this session,
+   * and whether it was new or already there, so every button for the note
+   * (Home, a hint, About you) says the same thing afterwards.
+   */
+  checks = $state<Record<string, 'added' | 'already'>>({})
+  /** The note a check is being added for, so its button can wait. */
+  adding = $state<string | null>(null)
 
   #generation = latest()
   #starting: Promise<void> | null = null
@@ -45,6 +56,8 @@ class GrowthState {
     this.loading = false
     this.error = null
     this.answering = null
+    this.checks = {}
+    this.adding = null
     this.#starting = null
   }
 
@@ -90,6 +103,37 @@ class GrowthState {
       this.loaded = true
     } finally {
       this.answering = null
+    }
+  }
+
+  /**
+   * Add the note's check before sending to Mail writing's list, switched on,
+   * unless one with the same words is already there. Throws when the note has
+   * none, the list is full, or the save is refused.
+   */
+  async addSendCheck(note: GrowthNote): Promise<'added' | 'already'> {
+    const text = note.sendCheck?.trim()
+    if (!text) throw new Error('this note has no check to add')
+    if (this.adding) throw new Error('another check is being added')
+    this.adding = note.id
+    try {
+      const writing = await api.mailWriting()
+      const checks = writing.sendChecks ?? []
+      const same = text.toLowerCase()
+      let result: 'added' | 'already' = 'already'
+      if (!checks.some((c) => c.text.trim().toLowerCase() === same)) {
+        if (checks.length >= MAX_SEND_CHECKS) {
+          throw new Error(
+            `you already have ${MAX_SEND_CHECKS} checks before sending, the most there can be; remove one in Settings → Mail writing first`,
+          )
+        }
+        await api.saveMailWriting({ ...writing, sendChecks: [...checks, { text, on: true }] })
+        result = 'added'
+      }
+      this.checks = { ...this.checks, [note.id]: result }
+      return result
+    } finally {
+      this.adding = null
     }
   }
 

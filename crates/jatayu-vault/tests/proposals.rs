@@ -33,7 +33,7 @@ fn accepting_a_create_saves_the_task_and_closes_accepted() {
 
     let task = Task::new("Buy the paint").in_project(project.id);
     let task_id = task.id;
-    let proposal = create(ProposedRecord::Task(task), "Create task");
+    let proposal = create(ProposedRecord::Task(Box::new(task)), "Create task");
     vault.save_proposal(&proposal).unwrap();
 
     let closed = vault.accept_proposal(proposal.id, None, false, now()).unwrap();
@@ -57,7 +57,7 @@ fn a_task_whose_project_has_gone_is_declined_with_a_reason() {
     let ghost_project = Project::new("Never saved").id;
     let task = Task::new("Buy the paint").in_project(ghost_project);
     let task_id = task.id;
-    let proposal = create(ProposedRecord::Task(task), "Create task");
+    let proposal = create(ProposedRecord::Task(Box::new(task)), "Create task");
     vault.save_proposal(&proposal).unwrap();
 
     let err = vault.accept_proposal(proposal.id, None, false, now()).unwrap_err();
@@ -94,7 +94,7 @@ fn a_stale_replace_is_declined_and_the_newer_write_survives() {
             record: ProposedRecord::Task({
                 let mut t = edited.clone();
                 t.updated_at = original_updated_at;
-                t
+                Box::new(t)
             }),
             expected_updated_at: original_updated_at,
         },
@@ -134,7 +134,7 @@ fn a_fresh_replace_is_saved() {
     edited.title = "Draft the final proposal".into();
     let replace = Proposal::new(
         Payload::Replace {
-            record: ProposedRecord::Task(edited),
+            record: ProposedRecord::Task(Box::new(edited)),
             expected_updated_at: task.updated_at,
         },
         "Update task",
@@ -518,10 +518,10 @@ fn an_edit_naming_a_different_record_is_refused_without_touching_the_proposal() 
     let vault = vault(dir.path());
 
     let task = Task::new("Original");
-    let proposal = create(ProposedRecord::Task(task), "Create task");
+    let proposal = create(ProposedRecord::Task(Box::new(task)), "Create task");
     vault.save_proposal(&proposal).unwrap();
 
-    let mismatched = ProposedRecord::Task(Task::new("A completely different task"));
+    let mismatched = ProposedRecord::Task(Box::new(Task::new("A completely different task")));
     let err = vault.accept_proposal(proposal.id, Some(mismatched), false, now()).unwrap_err();
     assert_eq!(err.code(), "invalid");
     assert!(

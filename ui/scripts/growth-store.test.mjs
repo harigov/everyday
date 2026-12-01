@@ -116,6 +116,57 @@ await assert.rejects(
 )
 assert.equal(growth.view.focus.length, 2, 'a refused save changes nothing')
 
+// The writing review rides the view only while writing is a source.
+assert.ok(growth.view.writing, 'the review is carried while writing is on')
+assert.equal(growth.view.writing.patterns.length, 2)
+const sources = growth.view.settings.sources
+await api.saveGrowthSettings({ ...growth.view.settings, sources: { ...sources, writing: false } })
+await growth.refresh()
+assert.equal(growth.view.settings.sources.writing, false)
+assert.equal(growth.view.writing ?? null, null, 'no review once writing is off')
+await api.saveGrowthSettings({ ...growth.view.settings, sources: { ...sources, writing: true } })
+await growth.refresh()
+assert.ok(growth.view.writing, 'and it is back when switched on')
+
+// addSendCheck: appended once, then already there; a note with none is refused.
+const withCheck = growth.view.recent.find((n) => n.id === 'g-2')
+assert.ok(withCheck?.sendCheck)
+const checksBefore = ((await api.mailWriting()).sendChecks ?? []).length
+assert.equal(await growth.addSendCheck(withCheck), 'added')
+const afterAdd = (await api.mailWriting()).sendChecks
+assert.equal(afterAdd.length, checksBefore + 1)
+assert.deepEqual(afterAdd.at(-1), { text: withCheck.sendCheck, on: true })
+assert.equal(growth.checks['g-2'], 'added', 'the store remembers it for the buttons')
+assert.equal(
+  await growth.addSendCheck({ ...withCheck, sendCheck: `  ${withCheck.sendCheck.toUpperCase()} ` }),
+  'already',
+  'the same words, trimmed and any case, are not added again',
+)
+assert.equal((await api.mailWriting()).sendChecks.length, checksBefore + 1)
+await assert.rejects(
+  growth.addSendCheck({ ...withCheck, sendCheck: null }),
+  /no check to add/,
+  'a note without a check is refused',
+)
+assert.equal(growth.adding, null, 'the button is free again')
+
+// At the limit of twelve a new check is refused and nothing is saved.
+const full = await api.mailWriting()
+const filler = Array.from({ length: 12 - full.sendChecks.length }, (_, i) => ({
+  text: `Filler check ${i}`,
+  on: true,
+}))
+await api.saveMailWriting({ ...full, sendChecks: [...full.sendChecks, ...filler] })
+await assert.rejects(
+  growth.addSendCheck({ ...withCheck, id: 'g-x', sendCheck: 'A thirteenth check' }),
+  /12 checks/,
+  'a full list refuses another',
+)
+assert.equal((await api.mailWriting()).sendChecks.length, 12)
+assert.equal(growth.checks['g-x'], undefined)
+// One already there still answers, even when the list is full.
+assert.equal(await growth.addSendCheck(withCheck), 'already')
+
 // a change event reads the view again, now that it has been read
 const before = growth.view
 apply([])
@@ -126,6 +177,7 @@ growth.reset()
 assert.equal(growth.view, null)
 assert.equal(growth.loaded, false)
 assert.equal(growth.answering, null)
+assert.deepEqual(growth.checks, {}, 'what was added is forgotten on lock')
 apply([])
 await new Promise((r) => setTimeout(r, 20))
 assert.equal(growth.view, null, 'a locked store stays empty')

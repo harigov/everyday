@@ -53,6 +53,7 @@
 
 pub mod defaults;
 pub mod domain;
+pub mod focus;
 pub mod merge;
 pub mod report;
 

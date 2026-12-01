@@ -161,6 +161,7 @@ mod tests {
             received: at(sent_at - took),
             their_words: 5,
             your_words: 1,
+            thread: jatayu_core::id::ThreadId::new(),
         }
     }
 

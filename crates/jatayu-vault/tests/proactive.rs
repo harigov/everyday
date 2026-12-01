@@ -150,6 +150,12 @@ fn a_deadline_pushed_later_counts_as_a_deferral() {
     task.due_date = Some(date(2026, 12, 20));
     vault.save_tasks(std::slice::from_ref(&task)).unwrap();
     assert_eq!(vault.task(task.id).unwrap().deferrals, 2);
+    // The days it was put off from are kept, though the copy saved never
+    // carried them.
+    assert_eq!(
+        vault.task(task.id).unwrap().deferred_from,
+        vec![date(2026, 12, 1), date(2026, 12, 2)]
+    );
 
     // Being finished with a later date is not putting it off.
     task.due_date = Some(date(2027, 1, 1));

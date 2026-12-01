@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use super::Nothing;
 use crate::command;
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Scope};
 use crate::error::CommandResult;
 use crate::service::{Service, blocking};
 
@@ -52,26 +52,52 @@ fn today(svc: &Service, vault: &jatayu_core::Vault) -> CommandResult<jiff::civil
     Ok(jatayu_core::agent::proactive::owner_day(svc.now(), &tz))
 }
 
+/// `view` as `ctx` may see it. The view is scoped `Agent`, but the writing
+/// review in it quotes the person's sent mail and what they said in meetings,
+/// and lists promises made in both: a caller that may not reach mail (or
+/// meetings) is given the patterns without those quotes and without those
+/// promises, as `talk_stats` is scoped `Meetings` for the same reason.
+fn for_caller(mut view: GrowthView, ctx: &Ctx) -> GrowthView {
+    use jatayu_core::agent::growth::WritingChannel;
+    let (mail, meetings) = (ctx.holds(Scope::Mail), ctx.holds(Scope::Meetings));
+    let may = |c: &WritingChannel| match c {
+        WritingChannel::Mail => mail,
+        WritingChannel::Meetings => meetings,
+        WritingChannel::Chat => true,
+    };
+    if let Some(review) = view.writing.as_mut() {
+        for p in &mut review.patterns {
+            if !p.channels.iter().all(may) {
+                p.examples.clear();
+            }
+        }
+        review.promises.retain(|p| may(&p.channel));
+    }
+    view
+}
+
 /// Feedback as the interface draws it.
-async fn growth(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<GrowthView> {
+async fn growth(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<GrowthView> {
     let vault = svc.require()?;
     let service = svc.clone();
-    blocking(move || Ok(vault.growth_view(today(&service, &vault)?)?)).await
+    let view = blocking(move || Ok(vault.growth_view(today(&service, &vault)?)?)).await?;
+    Ok(for_caller(view, &ctx))
 }
 
 /// The person's answer to a note, from its buttons.
 async fn respond_growth_note(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: RespondGrowthNote,
 ) -> CommandResult<GrowthView> {
     let vault = svc.require()?;
     let service = svc.clone();
-    blocking(move || {
+    let view = blocking(move || {
         let day = today(&service, &vault)?;
         Ok(vault.respond_growth(&args.id, args.response, day, service.now())?)
     })
-    .await
+    .await?;
+    Ok(for_caller(view, &ctx))
 }
 
 /// Replace what the person is working on.

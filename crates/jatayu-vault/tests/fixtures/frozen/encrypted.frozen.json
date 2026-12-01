@@ -83,14 +83,18 @@
         "growth": {
           "cadence": "daily",
           "sources": {
+            "focus": true,
+            "followThrough": true,
             "habits": true,
             "health": false,
             "journal": false,
             "mail": true,
             "meetings": true,
             "people": true,
+            "planning": true,
             "reading": true,
-            "time": true
+            "time": true,
+            "writing": true
           }
         },
         "instructions": "Be a fixture.",

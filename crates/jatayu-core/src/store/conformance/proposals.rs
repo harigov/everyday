@@ -90,7 +90,7 @@ fn proposal_round_trips_every_payload_and_outcome(store: &dyn JournalStore) {
     let p = proposal_store(store);
 
     let payloads: Vec<(Payload, &str)> = vec![
-        (Payload::Create { record: ProposedRecord::Task(any_task()) }, "Create task"),
+        (Payload::Create { record: ProposedRecord::Task(Box::new(any_task())) }, "Create task"),
         (
             Payload::Replace {
                 record: ProposedRecord::Block(any_block()),
@@ -176,8 +176,11 @@ fn missing_proposal_is_not_found(store: &dyn JournalStore) {
 fn proposals_are_queried_by_kind_state_and_window(store: &dyn JournalStore) {
     let p = proposal_store(store);
 
-    let dated =
-        seeded(store, Payload::Create { record: ProposedRecord::Task(any_task()) }, "Create task");
+    let dated = seeded(
+        store,
+        Payload::Create { record: ProposedRecord::Task(Box::new(any_task())) },
+        "Create task",
+    );
     let undated = seeded(
         store,
         Payload::Create { record: ProposedRecord::Memory(Memory::new("noticed something")) },

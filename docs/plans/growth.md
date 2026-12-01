@@ -108,6 +108,99 @@ wrong one shows why it was wrong.
   card, `components/GrowthHint.svelte` (mail and meetings), the meeting
   note's *For you* line, `MeetingBriefView`'s `forYou`.
 
+## Phase 2: communication, planning, follow-through and focus
+
+> Asked for on 1 December 2026, after the first build: feedback on how Hari
+> communicates (grammar, clarity, the way they write), on planning and
+> executing, and on proactiveness -- and any other category worth it. Focus
+> was added as the fourth: the app sees meetings and screen time well enough
+> to say something true about a day cut to pieces.
+
+Four new sources, each its own switch, on by default:
+
+| Source | What code gathers | Example note |
+|---|---|---|
+| **Writing** | A nightly *writing review*: their own words from the last seven days -- what they typed in sent mail (readable accounts only), what they said in meetings (the microphone's lines), what they wrote to the assistant -- read once by the Medium model for the patterns that recur (clarity, structure, grammar, tone, length; each with a count out of the samples and a short example) and the promises they made. Kept in `Growth.writing`. | "Nine of twenty-three replies put the ask in the last paragraph. Lead with it." |
+| **Planning** | Tasks planned for a day against done that day over fourteen days, what keeps being put off (`Task.deferrals`), time set aside on the calendar against what came of it, calendar hours by area beside the stated priorities. | "You've planned about nine tasks a day and finished about four. Plan five tomorrow." |
+| **Follow-through** | The review's promises and whether each was followed up (a later message of theirs in the thread), next steps the meeting notes gave them still open, replies owed more than three days, delegated projects with no check-in, who starts the threads with the people they write to most. | "Two things you promised in Tuesday's sync are still open -- want me to draft both?" |
+| **Focus** | Yesterday and the week's working days: meeting hours, the free stretches the meetings left and the longest, application switches per active hour, the longest stretch on one application. | "Your longest free stretch was 40 minutes on three days. Protect two hours on Thursday?" |
+
+Rules:
+
+- **Patterns, never slips.** The review keeps a pattern only when it happened
+  at least twice, with its count out of the samples; the dream is told one
+  instance is not a pattern. Grammar at the moment of sending is mail's
+  existing *checks before sending* (Settings -> Mail writing); a writing note
+  may carry a `send_check` -- "The ask is in the first two lines" -- offered as
+  one tap that adds it there.
+- **One Medium call a night** for the review, at most once an owner's day,
+  before the nightly dream reads its digest; nothing when writing is off,
+  feedback is off or there is too little writing to read.
+- **The review is About you's too**: "Your writing, last seven days" (patterns)
+  and "Promises you made", private to them.
+
+### Phase 2 delivered (1 December 2026)
+
+Built by six agents on the contract below; settled in integration and
+review:
+
+- **The older switches still govern what is read.** Settings saved before
+  the four sources existed take them from the switches they read under
+  (writing from mail or meetings, follow-through from mail, focus from time),
+  and writing and follow-through read mail only while Mail is on and meetings
+  only while Meetings is on.
+- **The review runs for follow-through too.** Promises come only from the
+  writing review, so it runs when either Writing or Follow-through is on;
+  with Writing off it is asked for promises alone and keeps no patterns. It
+  reads the threads they start as well as their replies.
+- **Spoken is not written.** A message said in a voice session is stored
+  with `Message.spoken`, and the review skips it: a recogniser's mishearing
+  is not a grammar slip.
+- **What a model may read decides what it is shown.** Each promise keeps its
+  mail account and the review the accounts it read; a run on a model that
+  may not read one of them gets the patterns without their mail quotes and
+  none of that account's promises. The `growth` view strips mail and
+  meeting quotes and promises for a caller without those scopes.
+- **Promises are judged only on evidence.** "Overdue" only for a mail
+  promise whose thread could be read and shows no later word from them;
+  anything that could not be checked is "no sign yet". A promise due within
+  a week stays listed past the three days after it was made.
+- **Replies owed follow follow-ups' own rules** (`mail::followup::pick_judge`,
+  the switch, the window), never the raw thread mark.
+- **Planning counts what was put off.** `Task.deferred_from` keeps the due
+  dates a task was moved off, so a day it left counts as planned and not
+  kept; blocks count whichever kind they settled to, a planned copy of a
+  recorded hour dropped. The put-off list itself stays in the digest's Stuck.
+- **Focus counts the main device only** (the most active that day), so a
+  phone used alongside the laptop invents no switches.
+- **Weekly and monthly dreams see the figures** (the writing review,
+  planning and focus as they stand) and are told never to put a number on a
+  change they were not shown. Follow-through, which reads mail, is the
+  nightly dream's alone; daytime runs leave it out like mail.
+- **One-line checks.** A note's `send_check` is collapsed to one line, as
+  Mail writing keeps its checks.
+- `ProposedRecord::Task` is boxed: a task with its put-off history became
+  the largest record a proposal carries.
+
+### Phase 2 ownership
+
+Contract laid first (committed as WIP): the four `GrowthSource`s and
+`GrowthSources` fields, `GrowthNote.send_check` and the offer tool's
+`send_check` argument, `WritingReview` and its parts with `sanitize`, stubs
+for the writing prompt, schema, user message and parse, the service stubs
+(`writing::{review, material}`, `planning`, `follow_through`, `focus`) wired
+into the Feedback section, an empty `screentime::focus` module, the TS types
+and the mock's sample review.
+
+| agent | owns |
+|---|---|
+| W writing | `core/agent/growth/writing.rs` (prompt, schema, user message, parse; not the records' shape), `service/agent/growth/writing.rs`, `service/mail/voicelearn.rs` (a thread id on `Case` only), the call in `service/scheduler.rs` (`run_dream`, nightly only), new `service/tests/growth_writing.rs` |
+| PL planning | `service/agent/growth/planning.rs` |
+| FT follow-through | `service/agent/growth/follow_through.rs` |
+| FO focus | `core/screentime/focus.rs`, `service/agent/growth/focus.rs` |
+| P prompts | `core/agent/growth/prompts.rs`, `core/dream.rs` (texts and their tests), `core/agent/tools/growth.rs` (descriptions only) |
+| U interface | `components/GrowthSettings.svelte`, `components/GrowthHint.svelte`, `components/OverviewWidget.svelte` (the growth card only), `lib/growth.svelte.ts`, `lib/mock-growth.ts`, `scripts/growth-store.test.mjs` |
+
 ## Delivered (1 December 2026)
 
 Built as designed, by eight agents on the contract below; what was settled
