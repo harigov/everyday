@@ -28,6 +28,13 @@
 //!   before there was a panel to ask on.
 //! - **A press answers once.** The card goes at once and nothing waits on it
 //!   any more; a press on a box left empty answers nothing.
+//! - **Except in a conversation** ([`DeskAsk::conversation`]): the assistant
+//!   reaching out at the desk replies to an answer, and the reply is the next
+//!   card. Until it comes the answered card stays up, the answer under the
+//!   message and the reply on its way ([`replying_card`]), so the panel does
+//!   not go away and come back a few seconds later. The next card of the
+//!   conversation takes its place, a withdrawal takes it down, and it goes by
+//!   itself after [`REPLY_WAIT_MS`] if neither comes.
 //! - **A card that goes without an answer is a no**, never a yes: withdrawn
 //!   because the chat answered, its asker gone, the vault locked
 //!   ([`on_locked`]). A question in words that goes so has no answer.
@@ -47,11 +54,18 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 use crate::panel::settings::{self, Route};
-use crate::panel::{self, Action, Block, Input, Kind, Owner, Panel, Tone};
+use crate::panel::{
+    self, Action, Block, Expiry, Input, Kind, Mode, Owner, Panel, Speaker, Tone, Turn,
+};
 use crate::state::AppState;
 
 /// Who a window's question is from, on its card.
 const WINDOW_FROM: &str = "Assistant";
+
+/// The longest an answered card in a conversation waits up for the reply
+/// before it goes by itself: past any turn's usual length, and only ever
+/// reached when the reply is lost -- the service withdraws it otherwise.
+const REPLY_WAIT_MS: u64 = 3 * 60 * 1000;
 
 /// Hand the local service the panel to ask the person at this computer on.
 /// Once, as the app starts, beside `desk::install`: a window on another
@@ -110,12 +124,31 @@ impl DeskAsker for PanelAsker {
         let app = self.app.clone();
         Box::pin(async move {
             if !puts_questions(&app) {
+                // Not put: nor is a card the conversation kept up for this
+                // left waiting beside nothing.
+                let held = ask.conversation.as_deref().and_then(|c| talks().ended(c));
+                if let Some(held) = held {
+                    panel::dismiss(&app, &held);
+                }
                 return None;
             }
             let id = ask_id(&ask.id);
             let card = ask_card(&id, &ask.from, &ask.question, &ask.choices);
             let (answer, answered) = oneshot::channel();
-            let _up = Up::put(&app, card, Waiter::Ask { answer, choices: ask.choices });
+            let talk = ask.conversation.map(|conversation| Talk {
+                conversation,
+                card: id.clone(),
+                from: ask.from.clone(),
+                question: ask.question.clone(),
+                choices: ask.choices.clone(),
+                holds: !ask.ends,
+            });
+            let held = talk.as_ref().and_then(|talk| talks().asked(&talk.conversation, &id));
+            let _up = Up::put(&app, card, Waiter::Ask { answer, choices: ask.choices, talk });
+            // The answered card the conversation kept up for this reply.
+            if let Some(held) = held {
+                panel::dismiss(&app, &held);
+            }
             Some(answered.await.unwrap_or(None))
         })
     }
@@ -162,8 +195,9 @@ fn window_id(call_id: &str) -> String {
 enum Waiter {
     /// A yes or no for the service.
     Confirm { answer: oneshot::Sender<ConfirmAnswer>, offer: Offer },
-    /// An answer in words for the service, from `choices` or typed.
-    Ask { answer: oneshot::Sender<Option<String>>, choices: Vec<String> },
+    /// An answer in words for the service, from `choices` or typed -- in a
+    /// conversation, when `talk` says which.
+    Ask { answer: oneshot::Sender<Option<String>>, choices: Vec<String>, talk: Option<Talk> },
     /// A yes or no for a turn in a window, given through `confirm_tool_call`.
     Window { call_id: String, offer: Offer },
 }
@@ -177,11 +211,86 @@ struct Offer {
     later: bool,
 }
 
+/// A question in words that carries a conversation on: what its card needs
+/// to be drawn again, answered, while the reply is on its way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Talk {
+    conversation: String,
+    card: String,
+    from: String,
+    question: String,
+    choices: Vec<String>,
+    /// Kept up once answered, for the reply: every question of the
+    /// conversation but its last ([`DeskAsk::ends`]).
+    holds: bool,
+}
+
 /// Every card waiting for an answer, by card id.
 static WAITING: LazyLock<Mutex<HashMap<String, Waiter>>> = LazyLock::new(Mutex::default);
 
 fn waiting() -> MutexGuard<'static, HashMap<String, Waiter>> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Each conversation's card on the panel now, and whether it has been
+/// answered and waits for the reply. See [`Talks`].
+static TALKS: LazyLock<Mutex<Talks>> = LazyLock::new(Mutex::default);
+
+fn talks() -> MutexGuard<'static, Talks> {
+    TALKS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The cards of the conversations on the panel, by conversation. Pure
+/// bookkeeping: what each step answers is which card to take down or keep, and
+/// the caller calls the panel after letting go -- never with this locked.
+#[derive(Debug, Default)]
+struct Talks(HashMap<String, TalkCard>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TalkCard {
+    card: String,
+    /// Answered: up only for the reply.
+    replying: bool,
+}
+
+impl Talks {
+    /// The card `card` asks the next question in `conversation`. The answered
+    /// card it takes the place of, if one waits up for it, to take down.
+    fn asked(&mut self, conversation: &str, card: &str) -> Option<String> {
+        let was = self
+            .0
+            .insert(conversation.to_string(), TalkCard { card: card.to_string(), replying: false });
+        was.filter(|was| was.replying && was.card != card).map(|was| was.card)
+    }
+
+    /// `card`, of `conversation`, has been answered: whether it stays up for
+    /// the reply. Not when a later question has taken the conversation's place
+    /// already.
+    fn answered(&mut self, conversation: &str, card: &str) -> bool {
+        match self.0.get_mut(conversation) {
+            Some(now) if now.card == card => {
+                now.replying = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `card` has gone, however it went: no conversation holds it any more.
+    fn gone(&mut self, card: &str) {
+        self.0.retain(|_, now| now.card != card);
+    }
+
+    /// `conversation` is over here: the answered card it kept up, if one
+    /// waits for a reply, to take down.
+    fn ended(&mut self, conversation: &str) -> Option<String> {
+        self.0.remove(conversation).filter(|now| now.replying).map(|now| now.card)
+    }
+
+    /// Whether `card` is still the one `conversation` keeps up for a reply.
+    fn replying(&self, conversation: &str, card: &str) -> bool {
+        self.0.get(conversation).is_some_and(|now| now.replying && now.card == card)
+    }
 }
 
 /// A question's card, up for as long as this is: taken down when it drops,
@@ -202,16 +311,26 @@ impl Up {
 }
 
 impl Drop for Up {
+    /// Only while it still waits for its answer: the service has stopped
+    /// asking. One answered was taken down, or kept up for the reply, by the
+    /// press that answered it ([`on_panel_action`]).
     fn drop(&mut self) {
-        take_down(&self.app, &self.id);
+        let gone = waiting().remove(&self.id);
+        if gone.is_some() {
+            drop(gone);
+            talks().gone(&self.id);
+            panel::dismiss(&self.app, &self.id);
+        }
     }
 }
 
 /// Take the card `id` down, and with it whatever waits on it: a question for
-/// the service resolves unanswered.
+/// the service resolves unanswered, and an answered one kept up for its reply
+/// goes.
 fn take_down(app: &AppHandle, id: &str) {
     let gone = waiting().remove(id);
     drop(gone);
+    talks().gone(id);
     panel::dismiss(app, id);
 }
 
@@ -220,6 +339,7 @@ fn take_down(app: &AppHandle, id: &str) {
 pub fn on_locked(app: &AppHandle) {
     let gone: Vec<(String, Waiter)> = waiting().drain().collect();
     drop(gone);
+    talks().0.clear();
     panel::dismiss_owner(app, Owner::Ask);
 }
 
@@ -230,8 +350,10 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
     let window = {
         let mut waiting = waiting();
         let Some(waiter) = waiting.remove(id) else {
-            // Nothing waits on it any more: the question went another way.
+            // Nothing waits on it any more: the question went another way, or
+            // it was answered and kept up for a reply that has not come.
             drop(waiting);
+            talks().gone(id);
             panel::dismiss(app, id);
             return;
         };
@@ -241,10 +363,25 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
                 waiting.insert(id.to_string(), waiter);
                 return;
             }
-            Settled::Answered => None,
+            Settled::Answered { replying: Some((talk, answer)) } => {
+                drop(waiting);
+                // Up until the reply takes its place -- unless it already has.
+                let keep = talks().answered(&talk.conversation, &talk.card);
+                if keep {
+                    panel::show(app, replying_card(&talk, &answer));
+                }
+                // Taken down while it was being put back up -- withdrawn, or
+                // the reply already come -- it goes again.
+                if !talks().replying(&talk.conversation, &talk.card) {
+                    panel::dismiss(app, id);
+                }
+                return;
+            }
+            Settled::Answered { replying: None } => None,
             Settled::Window { call_id, answer } => answer.map(|answer| (call_id, answer)),
         }
     };
+    talks().gone(id);
     panel::dismiss(app, id);
     if let Some((call_id, answer)) = window {
         answer_window(app, call_id, answer);
@@ -256,8 +393,9 @@ enum Settled {
     /// Nothing: it answers nothing (an empty box, a button the card did not
     /// offer). Still waiting.
     Kept(Waiter),
-    /// The service has its answer.
-    Answered,
+    /// The service has its answer. `replying`: a conversation's question and
+    /// the words it was answered with, its card to stay up for the reply.
+    Answered { replying: Option<(Talk, String)> },
     /// A window's question, to answer through `confirm_tool_call` -- or only
     /// to take down, the window still asking, when `answer` is `None`.
     Window { call_id: String, answer: Option<ConfirmAnswer> },
@@ -269,16 +407,19 @@ fn settle(waiter: Waiter, action: &str, text: Option<&str>) -> Settled {
         Waiter::Confirm { answer, offer } => match decide(offer, action) {
             Some(given) => {
                 let _ = answer.send(given);
-                Settled::Answered
+                Settled::Answered { replying: None }
             }
             None => Settled::Kept(Waiter::Confirm { answer, offer }),
         },
-        Waiter::Ask { answer, choices } => match pick(&choices, action, text) {
+        Waiter::Ask { answer, choices, talk } => match pick(&choices, action, text) {
             Some(given) => {
+                // Only words carry a conversation on: a skip is the end of it,
+                // and so is the answer to its last question.
+                let replying = talk.filter(|talk| talk.holds).zip(given.clone());
                 let _ = answer.send(given);
-                Settled::Answered
+                Settled::Answered { replying }
             }
-            None => Settled::Kept(Waiter::Ask { answer, choices }),
+            None => Settled::Kept(Waiter::Ask { answer, choices, talk }),
         },
         // A window's card put away is not the window's answer: the window
         // still has the question on it.
@@ -461,6 +602,50 @@ pub(crate) fn ask_card(id: &str, from: &str, question: &str, choices: &[String])
         error: None,
     }));
     card.actions = vec![Action::new("skip", "Skip").icon("x")];
+    card
+}
+
+/// A conversation's card once answered: the message as it was asked, the
+/// answer under it, and the reply on its way -- up until the next card in the
+/// conversation takes its place. Nothing to press but the close every card
+/// has; it goes by itself after [`REPLY_WAIT_MS`] if the reply never comes.
+fn replying_card(talk: &Talk, answer: &str) -> Panel {
+    let mut card = Panel::new(
+        &talk.card,
+        Owner::Ask,
+        Kind::Assistant,
+        kicker(&talk.from),
+        ask_title(&talk.question, &talk.choices),
+    );
+    card.tone = Tone::Working;
+    let message = talk.question.trim();
+    if !message.is_empty() {
+        card.blocks.push(Block::Text { heading: None, text: message.to_string(), folded: false });
+    }
+    card.blocks.push(Block::Conversation {
+        turns: vec![Turn {
+            who: Speaker::You,
+            name: None,
+            text: answer.to_string(),
+            pending: false,
+        }],
+    });
+    let from = talk.from.trim();
+    card.blocks.push(Block::Activity {
+        mode: Mode::Thinking,
+        label: Some(if from.is_empty() {
+            "Replying\u{2026}".to_string()
+        } else {
+            format!("{from} is replying\u{2026}")
+        }),
+        tool: None,
+    });
+    card.expires = Some(Expiry {
+        after_ms: REPLY_WAIT_MS,
+        action: "expire".into(),
+        remaining_ms: 0,
+        held: false,
+    });
     card
 }
 
@@ -768,16 +953,121 @@ mod tests {
             panic!("later was not offered, so it answers nothing");
         };
         assert!(answered.try_recv().is_err());
-        assert!(matches!(settle(waiter, "deny", None), Settled::Answered));
+        assert!(matches!(settle(waiter, "deny", None), Settled::Answered { replying: None }));
         assert_eq!(answered.try_recv().ok(), Some(ConfirmAnswer::Decline));
 
         let (answer, mut answered) = oneshot::channel();
-        let waiter = Waiter::Ask { answer, choices: vec!["Friday".into()] };
+        let waiter = Waiter::Ask { answer, choices: vec!["Friday".into()], talk: None };
         let Settled::Kept(waiter) = settle(waiter, "answer", Some("")) else {
             panic!("an empty box answers nothing");
         };
-        assert!(matches!(settle(waiter, "choice:0", None), Settled::Answered));
+        assert!(matches!(settle(waiter, "choice:0", None), Settled::Answered { replying: None }));
         assert_eq!(answered.try_recv().ok(), Some(Some("Friday".to_string())));
+    }
+
+    fn talk() -> Talk {
+        Talk {
+            conversation: "thread-1".into(),
+            card: "ask:c1".into(),
+            from: "Jatayu".into(),
+            question: "How did the run go?".into(),
+            choices: Vec::new(),
+            holds: true,
+        }
+    }
+
+    #[test]
+    fn an_answer_in_a_conversation_keeps_its_card_for_the_reply_and_a_skip_does_not() {
+        let (answer, mut answered) = oneshot::channel();
+        let waiter = Waiter::Ask { answer, choices: Vec::new(), talk: Some(talk()) };
+        match settle(waiter, "answer", Some("  Slow, but done  ")) {
+            Settled::Answered { replying: Some((kept, said)) } => {
+                assert_eq!(kept, talk());
+                assert_eq!(said, "Slow, but done");
+            }
+            _ => panic!("answered, and up for the reply"),
+        }
+        assert_eq!(answered.try_recv().ok(), Some(Some("Slow, but done".to_string())));
+
+        let (answer, mut answered) = oneshot::channel();
+        let waiter = Waiter::Ask { answer, choices: Vec::new(), talk: Some(talk()) };
+        assert!(matches!(settle(waiter, "skip", None), Settled::Answered { replying: None }));
+        assert_eq!(answered.try_recv().ok(), Some(None));
+
+        // The conversation's last question: answered, and gone.
+        let (answer, mut answered) = oneshot::channel();
+        let last = Talk { holds: false, ..talk() };
+        let waiter = Waiter::Ask { answer, choices: Vec::new(), talk: Some(last) };
+        let settled = settle(waiter, "answer", Some("Thanks"));
+        assert!(matches!(settled, Settled::Answered { replying: None }));
+        assert_eq!(answered.try_recv().ok(), Some(Some("Thanks".to_string())));
+    }
+
+    #[test]
+    fn a_conversations_next_card_takes_the_answered_ones_place() {
+        let mut talks = Talks::default();
+        assert_eq!(talks.asked("thread-1", "ask:c1"), None, "the first card replaces nothing");
+        assert!(talks.answered("thread-1", "ask:c1"), "answered: up for the reply");
+        assert_eq!(
+            talks.asked("thread-1", "ask:c2"),
+            Some("ask:c1".to_string()),
+            "the reply's card takes the answered one down"
+        );
+        // Not answered yet: the next card of another conversation leaves it.
+        assert_eq!(talks.asked("thread-2", "ask:d1"), None);
+        assert!(!talks.answered("thread-1", "ask:c1"), "an earlier card is not held again");
+
+        // The reply's card came before the answer was seen: nothing held.
+        let mut talks = Talks::default();
+        talks.asked("thread-1", "ask:c1");
+        talks.asked("thread-1", "ask:c2");
+        assert!(!talks.answered("thread-1", "ask:c1"));
+
+        // Taken down -- withdrawn, closed, run out: nothing left to replace.
+        let mut talks = Talks::default();
+        talks.asked("thread-1", "ask:c1");
+        talks.answered("thread-1", "ask:c1");
+        assert!(talks.replying("thread-1", "ask:c1"));
+        talks.gone("ask:c1");
+        assert!(!talks.replying("thread-1", "ask:c1"), "so it is not put back up");
+        assert_eq!(talks.asked("thread-1", "ask:c2"), None);
+
+        // The next question not put: the answered card goes, once.
+        let mut talks = Talks::default();
+        talks.asked("thread-1", "ask:c1");
+        talks.answered("thread-1", "ask:c1");
+        assert_eq!(talks.ended("thread-1"), Some("ask:c1".to_string()));
+        assert_eq!(talks.ended("thread-1"), None);
+        talks.asked("thread-1", "ask:c2");
+        assert_eq!(talks.ended("thread-1"), None, "not answered: its own guard takes it down");
+    }
+
+    #[test]
+    fn an_answered_card_shows_the_answer_and_that_the_reply_is_coming() {
+        let card = replying_card(&talk(), "Slow, but done");
+        assert_eq!(card.id, "ask:c1", "the same card, drawn again");
+        assert_eq!(card.owner, Owner::Ask);
+        assert_eq!(card.kicker, "Jatayu asks");
+        assert_eq!(card.title, "A question for you", "titled as it was asked");
+        assert_eq!(card.tone, Tone::Working, "the assistant's turn, not the person's");
+        assert!(card.actions.is_empty(), "nothing to press but the close");
+        match &card.blocks[..] {
+            [
+                Block::Text { text, .. },
+                Block::Conversation { turns },
+                Block::Activity { mode: Mode::Thinking, label: Some(label), .. },
+            ] => {
+                assert_eq!(text, "How did the run go?");
+                assert_eq!(turns.len(), 1);
+                assert_eq!(turns[0].who, Speaker::You);
+                assert_eq!(turns[0].text, "Slow, but done");
+                assert_eq!(label, "Jatayu is replying\u{2026}");
+            }
+            other => panic!("not the message, the answer and the reply coming: {other:?}"),
+        }
+        let expires = card.expires.expect("goes by itself if the reply is lost");
+        assert_eq!(expires.after_ms, REPLY_WAIT_MS);
+        assert_eq!(expires.action, "expire");
     }
 
     #[test]

@@ -432,10 +432,10 @@ fn owed_block(vault: &Vault, mail: &Mail, now: Timestamp) -> String {
     out
 }
 
-/// Mail sorting has filed as a newsletter or a notification: not waiting on
-/// anybody, as the Inbox's own follow-ups leave it out.
+/// Mail sorting has filed as a newsletter, a promotion or a notification: not
+/// waiting on anybody, as the Inbox's own follow-ups leave it out.
 fn filed_as_bulk(thread: &Thread) -> bool {
-    matches!(thread.category, Some(Category::Newsletter | Category::Notification))
+    thread.category.is_some_and(Category::is_bulk)
 }
 
 // ---- next steps from meetings -----------------------------------------------

@@ -848,13 +848,26 @@ fn percent_decode(s: &str) -> String {
 /// persist the id it minted *before* asking [`build`] to use it -- see
 /// [`Outgoing::message_id`]'s own docs for why that order matters.
 pub(crate) fn generate_message_id(domain: &str) -> String {
+    format!("{}@{domain}", random_hex())
+}
+
+/// A fresh `Message-ID` for one upload of `draft` to Drafts: as
+/// [`generate_message_id`], with the draft named before the `@`
+/// ([`jatayu_core::mail::draft_copy_mark`]) so every copy of it can be told
+/// for what it is -- this draft's, not somebody else's.
+pub(crate) fn generate_draft_copy_id(domain: &str, draft: jatayu_core::id::DraftId) -> String {
+    format!("{}{}@{domain}", random_hex(), jatayu_core::mail::draft_copy_mark(draft))
+}
+
+/// Sixteen random bytes, hex-encoded.
+fn random_hex() -> String {
     let mut bytes = [0u8; 16];
     rand::rng().fill_bytes(&mut bytes);
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         hex.push_str(&format!("{byte:02x}"));
     }
-    format!("{hex}@{domain}")
+    hex
 }
 
 /// Refuse an address that could not be written into a header, or an

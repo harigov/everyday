@@ -25,6 +25,7 @@ const {
   earliestSnoozeDate,
   CATEGORY_TABS,
   stepCategoryTab,
+  isBulkCategory,
   isCurrentInviteResponse,
   inviteIsCancelled,
   applyInviteResponse,
@@ -298,7 +299,7 @@ assert.equal(
 
 assert.deepEqual(
   CATEGORY_TABS.map((t) => t.key),
-  ['priority', 'important', 'other', 'newsletter', 'notification'],
+  ['priority', 'important', 'other', 'newsletter', 'promotion', 'notification'],
   'Priority leads, ahead of Important -- mirrors Category::ALL in jatayu_core::mail',
 )
 
@@ -310,6 +311,16 @@ assert.equal(
 )
 assert.equal(stepCategoryTab(null, -1), 'notification', 'stepping back from All wraps to the last')
 assert.equal(stepCategoryTab('important', -1), 'priority')
+assert.equal(stepCategoryTab('newsletter', 1), 'promotion', 'Promotions sits after Newsletters')
+
+// ── Mail sent to many: newsletters, promotions and notifications ────────
+
+for (const category of ['newsletter', 'promotion', 'notification']) {
+  assert.ok(isBulkCategory(category), `${category} is mail sent to many`)
+}
+for (const category of ['priority', 'important', 'other', null, undefined]) {
+  assert.ok(!isBulkCategory(category), `${category} is not`)
+}
 assert.equal(stepCategoryTab('other', -1), 'important')
 
 // ── (i) Invitations: response state ─────────────────────────────────────

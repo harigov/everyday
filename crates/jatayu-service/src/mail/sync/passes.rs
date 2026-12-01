@@ -1417,6 +1417,7 @@ fn categorize_new_message(
         list_unsubscribe: resolved.list_unsubscribe.as_deref(),
         precedence: resolved.precedence.as_deref(),
         auto_submitted: resolved.auto_submitted.as_deref(),
+        subject: Some(&resolved.message.subject),
         gmail_labels: &resolved.message.labels,
         ever_written_to: contacts.is_some_and(|c| c.has_sent_to(&resolved.message.from.email)),
     };
@@ -1442,6 +1443,7 @@ fn standing_on_arrival(
         list_unsubscribe: resolved.list_unsubscribe.as_deref(),
         precedence: resolved.precedence.as_deref(),
         auto_submitted: resolved.auto_submitted.as_deref(),
+        subject: Some(&msg.subject),
         gmail_labels: &msg.labels,
         ever_written_to: false,
     };

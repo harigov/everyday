@@ -224,7 +224,7 @@ assert.deepEqual(
 )
 assert.deepEqual(
   mailNotifyForChoice('categories', { type: 'all' }).tabs,
-  ['priority', 'important', 'other', 'newsletter', 'notification'],
+  ['priority', 'important', 'other', 'newsletter', 'promotion', 'notification'],
   'and from everything, for somebody asking for everything',
 )
 for (const quiet of ['off', 'replies']) {

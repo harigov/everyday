@@ -59,14 +59,15 @@ export function columnUnit(days: number): 'day' | 'week' {
 /**
  * What each category is called and coloured, in `Category::ALL`'s order.
  *
- * Colours are the first four of the journal palette, in order, so they are
- * the same four every time and never re-dealt by rank; "not sorted yet" is
- * the neutral, because it is the absence of an answer rather than a fifth.
+ * Colours are the first five of the journal palette, in order, so they are
+ * the same five every time and never re-dealt by rank; "not sorted yet" is
+ * the neutral, because it is the absence of an answer rather than a sixth.
  */
 export const MAIL_KINDS: { key: MailCategory | null; label: string; color: string }[] = [
   { key: 'important', label: 'Important', color: '#c2410c' },
   { key: 'other', label: 'Other', color: '#0f766e' },
   { key: 'newsletter', label: 'Newsletters', color: '#4338ca' },
+  { key: 'promotion', label: 'Promotions', color: '#b45309' },
   { key: 'notification', label: 'Notifications', color: '#a21caf' },
   { key: null, label: 'Not sorted yet', color: 'var(--fg-faint)' },
 ]
@@ -74,6 +75,7 @@ export const MAIL_KINDS: { key: MailCategory | null; label: string; color: strin
 /** The tag a sender's row wears, if their mail is mostly a machine's. */
 export function machineTag(category: MailCategory | null): string | null {
   if (category === 'newsletter') return 'Newsletter'
+  if (category === 'promotion') return 'Promotion'
   if (category === 'notification') return 'Notification'
   return null
 }

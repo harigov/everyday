@@ -254,16 +254,26 @@ pub enum Category {
     Priority,
     Important,
     Other,
+    // What somebody subscribed to read: newsletters, digests, blog posts,
+    // writing from a publication or a person. Read in the Feed. (Plain
+    // comments, not docs: a documented variant turns the record schema's
+    // plain enum into a `oneOf`.)
     Newsletter,
+    // Marketing: a shop's or a brand's sales, offers, discounts and launches,
+    // sent to a list as a newsletter is but written to sell. Its own tab, and
+    // never in the Feed -- the two used to be one, and every shop that had
+    // once taken an address read there as a publication.
+    Promotion,
     Notification,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [
+    pub const ALL: [Category; 6] = [
         Category::Priority,
         Category::Important,
         Category::Other,
         Category::Newsletter,
+        Category::Promotion,
         Category::Notification,
     ];
 
@@ -273,8 +283,16 @@ impl Category {
             Category::Important => "important",
             Category::Other => "other",
             Category::Newsletter => "newsletter",
+            Category::Promotion => "promotion",
             Category::Notification => "notification",
         }
+    }
+
+    /// Mail sent to many, by a list or a machine, rather than written to you:
+    /// a newsletter, a promotion or a notification. What follow-ups, deadlines
+    /// and replies leave alone.
+    pub fn is_bulk(self) -> bool {
+        matches!(self, Category::Newsletter | Category::Promotion | Category::Notification)
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -870,6 +888,40 @@ impl DraftServerCopy {
     }
 }
 
+/// What every copy of a draft this app uploads carries in its `Message-ID`
+/// before the `@`: random hex unique to the upload, then this, then the
+/// draft's id -- `3f…9a.draft-0190…@example.com` ([`draft_copy_mark`]).
+///
+/// So a copy names its draft by itself. A thread used to know a copy as its
+/// draft's only while it was that draft's last upload
+/// ([`Draft::server_copy`], [`DraftServerCopy::is`]): one that synced before
+/// the draft heard where its upload had landed, or that outlived the upload
+/// that replaced it -- left filed under a Gmail label when the copy was
+/// forgotten from Drafts and All Mail -- showed in its thread as somebody
+/// else's draft, under the reply still being written, there after one sync
+/// and gone after the next, with every autosave.
+const DRAFT_COPY_MARK: &str = ".draft-";
+
+/// The part of an uploaded copy's `Message-ID` that names `draft`: what goes
+/// after the upload's own random hex and before the `@`. See
+/// [`DRAFT_COPY_MARK`].
+pub fn draft_copy_mark(draft: DraftId) -> String {
+    format!("{DRAFT_COPY_MARK}{}", draft.as_uuid().simple())
+}
+
+/// The draft a copy is an upload of, read from its `Message-ID` -- with or
+/// without its angle brackets -- when this app uploaded it ([`draft_copy_mark`]).
+/// `None` for every other message.
+pub fn draft_of_copy(message_id_header: &str) -> Option<DraftId> {
+    let bare = message_id_header.trim().trim_start_matches('<').trim_end_matches('>');
+    let (local, _) = bare.rsplit_once('@')?;
+    let (upload, id) = local.rsplit_once(DRAFT_COPY_MARK)?;
+    if upload.is_empty() || id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    uuid::Uuid::try_parse(id).ok().map(DraftId)
+}
+
 /// A `text/calendar` part to attach when this draft is sent — today, always
 /// an iTIP `REPLY` built by `jatayu_mail::invite::build_reply` for
 /// `respond_to_invite`, kept on the draft rather than passed alongside it so
@@ -1335,6 +1387,28 @@ impl RemoteImageSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uploaded_copy_names_its_draft_and_nothing_else_does() {
+        let draft = DraftId::new();
+        let id = format!("3f2a9c{}@example.com", draft_copy_mark(draft));
+        assert_eq!(draft_of_copy(&id), Some(draft));
+        assert_eq!(draft_of_copy(&format!("<{id}>")), Some(draft), "with its brackets");
+        assert_eq!(draft_of_copy(&format!("  <{id}>  ")), Some(draft));
+        // Mail that is not one of this app's uploads names no draft.
+        for other in [
+            "3f2a9c@example.com",
+            "uid:42",
+            "",
+            "draft-0190@example.com",
+            &format!("{}@example.com", draft_copy_mark(draft)),
+            &format!("3f{}", draft_copy_mark(draft)),
+            "3f.draft-not-a-uuid@example.com",
+            "3f.draft-0190abcd@example.com",
+        ] {
+            assert_eq!(draft_of_copy(other), None, "{other:?}");
+        }
+    }
 
     #[test]
     fn message_flags_round_trip_through_their_bit_packing() {

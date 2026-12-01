@@ -1088,8 +1088,15 @@ export const CATEGORY_TABS: { key: MailCategory; label: string }[] = [
   { key: 'important', label: 'Important' },
   { key: 'other', label: 'Other' },
   { key: 'newsletter', label: 'Newsletters' },
+  { key: 'promotion', label: 'Promotions' },
   { key: 'notification', label: 'Notifications' },
 ]
+
+/** Mail sent to many rather than written to you: a newsletter, a promotion
+ *  or a notification -- `Category::is_bulk`'s own three. */
+export function isBulkCategory(category: MailCategory | null | undefined): boolean {
+  return category === 'newsletter' || category === 'promotion' || category === 'notification'
+}
 
 /** `Tab`/`Shift+Tab`'s own arithmetic: the tab `step` positions from
  *  `current`, wrapping -- `null` for "All" (no category filter) wraps in

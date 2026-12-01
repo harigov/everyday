@@ -646,6 +646,56 @@ async fn a_newsletter_sorted_late_is_still_found() {
     assert_eq!(mail_ids(&w.stories(&w.found_named("The Weekly"))), [Some(late.id)]);
 }
 
+/// What Hari saw: shops' marketing found as newsletters. Once Mail files a
+/// found newsletter's latest issues under Promotions -- sorted again now that
+/// promotions are a category of their own -- it leaves the Feed, without being
+/// turned down. One somebody followed stays, and so does a found one with an
+/// issue still filed as a newsletter.
+#[tokio::test]
+async fn a_found_newsletter_mail_now_files_under_promotions_leaves_the_feed() {
+    let w = world();
+    let sale = w.seed(Mail { from: DIGEST, name: "Shop", ..Mail::news(30, "30% off") });
+    let launch = w.seed(Mail { from: DIGEST, name: "Shop", ..Mail::news(20, "New arrivals") });
+    let mixed = w.seed(Mail { name: "The Weekly", ..Mail::news(10, "Issue 1") });
+    w.seed(Mail { name: "The Weekly", ..Mail::news(5, "Issue 2") });
+    let all = w.follow_all();
+    let mut state = FetchState::new(all.id);
+    assert_eq!(w.turn(&all, &mut state).await, 4);
+    assert_eq!(w.found().len(), 2);
+
+    for id in [sale.id, launch.id, mixed.id] {
+        w.vault.set_mail_message_category(id, Category::Promotion).unwrap();
+    }
+    w.turn(&all, &mut state).await;
+    let titles: Vec<String> = w.found().into_iter().map(|s| s.title).collect();
+    assert_eq!(titles, ["The Weekly"], "the shop is gone, the newsletter with an issue stays");
+    assert!(w.turned_down().is_empty(), "not turned down: a real newsletter is found again");
+}
+
+/// A found newsletter the person made their own -- a story saved, or a
+/// setting changed -- is theirs to take out: deleting it would take what they
+/// kept with it.
+#[tokio::test]
+async fn a_found_newsletter_somebody_kept_stays_when_its_mail_is_promotions() {
+    let w = world();
+    let saved = w.seed(Mail { from: DIGEST, name: "Shop", ..Mail::news(30, "30% off") });
+    let muted = w.seed(Mail { name: "Store", ..Mail::news(20, "New arrivals") });
+    let all = w.follow_all();
+    let mut state = FetchState::new(all.id);
+    assert_eq!(w.turn(&all, &mut state).await, 2);
+    let story = w.stories(&w.found_named("Shop"))[0].id;
+    w.vault.set_stories_saved(&[story], true).unwrap();
+    let mut store = w.found_named("Store");
+    store.mute = vec!["arrivals".into()];
+    w.vault.save_news_source(&store).unwrap();
+
+    for id in [saved.id, muted.id] {
+        w.vault.set_mail_message_category(id, Category::Promotion).unwrap();
+    }
+    w.turn(&all, &mut state).await;
+    assert_eq!(w.found().len(), 2, "both kept");
+}
+
 fn kind(sender: &str, name: &str) -> SourceKind {
     SourceKind::Mail { sender: sender.into(), name: name.into() }
 }

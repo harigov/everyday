@@ -63,6 +63,7 @@ export async function mockNeedsReply(id: ThreadId): Promise<NeedsReply> {
   const addressed = [...newest.to, ...newest.cc].some((a) => isOwnAddress(a.email))
   if (
     filed === 'newsletter' ||
+    filed === 'promotion' ||
     filed === 'notification' ||
     /no-?reply|notifications?@|alerts?@/i.test(newest.from.email) ||
     !addressed

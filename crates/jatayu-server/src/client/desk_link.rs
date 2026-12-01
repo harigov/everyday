@@ -548,6 +548,8 @@ mod tests {
             from: "Routine".into(),
             question: "Which?".into(),
             choices: vec![],
+            conversation: None,
+            ends: false,
         };
         assert_eq!(asker.ask(ask).await, Some(Some("blue".to_string())));
 

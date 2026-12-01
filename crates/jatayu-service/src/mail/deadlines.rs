@@ -456,7 +456,10 @@ fn set_aside(thread: &Thread, last: &Message, own: &HashSet<String>, known: bool
     }
     // The message's own category, which sorting and a person's correction
     // write; the thread's mirrors the newest message, which may be a draft.
-    if matches!(last.category.or(thread.category), Some(Category::Newsletter)) {
+    // A newsletter's dates are its readers', and a promotion's "ends
+    // tonight" is a sale's: neither is a deadline of the person's.
+    if matches!(last.category.or(thread.category), Some(Category::Newsletter | Category::Promotion))
+    {
         return true;
     }
     !known && !looks_like_notification_sender(&last.from.email)

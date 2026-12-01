@@ -240,6 +240,22 @@ pub(crate) async fn sort_tick(
     }
 }
 
+/// When Promotions became a category of their own, apart from Newsletters
+/// (Dec 1 2026). Mail a decision model sorted before then was offered no
+/// Promotions, and a shop's sale went to Newsletters -- and from there into
+/// the Feed -- for want of anywhere else.
+const PROMOTIONS_SINCE: Timestamp = Timestamp::constant(1_796_145_300, 0);
+
+/// Filed under Newsletters by a decision model before Promotions were a
+/// choice ([`PROMOTIONS_SINCE`]): worth asking about once more, for a list
+/// that has them now. Asking marks the thread asked now, so once is all it
+/// is -- whatever stops a tick part way, a restart included, the rest are
+/// still found by this, and nothing has to remember that it was done.
+fn sorted_before_promotions(t: &Thread) -> bool {
+    t.category == Some(Category::Newsletter)
+        && t.ai_sorted.is_some_and(|mark| mark.at < PROMOTIONS_SINCE)
+}
+
 /// How many threads one account is asked about in one tick: [`PER_ACCOUNT`]
 /// at a provider; on this computer, as many as fit in [`LOCAL_SHARE`] at the
 /// pace the model has been going, so a slow machine or a large model takes
@@ -303,9 +319,12 @@ async fn sort_account(
         .is_none_or(|at| now.duration_since(at) >= FULL_LOOK_EVERY);
     let pages = if full { RECENT_PAGES } else { TOP_PAGES };
     let share = share(decision);
-    // A thread the new-mail lane is asking about is left to it.
+    // A thread the new-mail lane is asking about is left to it. One sorted as
+    // a newsletter before the list had Promotions is asked about again.
+    let promotions = sorting.categories.iter().any(|c| c.treat_as == Category::Promotion);
     let recent = scan(vault, inbox, None, window_start, pages, share, |t| {
-        !sorted_now(t) && !service.mail_sorting_now(t.id)
+        (!sorted_now(t) || (promotions && sorted_before_promotions(t)))
+            && !service.mail_sorting_now(t.id)
     })
     .await?;
     // A full look that had to stop early, at its share, is not done: the
@@ -863,9 +882,13 @@ mod tests {
         assert_eq!(filed_under(Category::Priority, Some(PRIORITY_CONFIDENCE)), Category::Priority);
         assert_eq!(filed_under(Category::Priority, Some(0.45)), Category::Important);
         assert_eq!(filed_under(Category::Priority, None), Category::Priority);
-        for tab in
-            [Category::Important, Category::Newsletter, Category::Notification, Category::Other]
-        {
+        for tab in [
+            Category::Important,
+            Category::Newsletter,
+            Category::Promotion,
+            Category::Notification,
+            Category::Other,
+        ] {
             assert_eq!(filed_under(tab, Some(0.1)), tab, "only Priority is guarded");
         }
     }

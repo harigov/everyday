@@ -143,7 +143,14 @@ export function mailNotifyOf(account: { mailNotify?: MailNotify }): MailNotify {
 }
 
 /** Every tab there is to tick, for an account that was asking for all of it. */
-const ALL_TABS: MailCategory[] = ['priority', 'important', 'other', 'newsletter', 'notification']
+const ALL_TABS: MailCategory[] = [
+  'priority',
+  'important',
+  'other',
+  'newsletter',
+  'promotion',
+  'notification',
+]
 
 /** The rule for a choice from the select. Choosing categories starts from what
  *  was picked last, if there was a pick this visit, and otherwise from what was

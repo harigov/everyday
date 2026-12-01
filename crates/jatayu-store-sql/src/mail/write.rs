@@ -1647,6 +1647,7 @@ pub(super) fn recategorize(
                     .map(String::as_str),
                 precedence: None,
                 auto_submitted: None,
+                subject: Some(&message.subject),
                 gmail_labels: &message.labels,
                 ever_written_to: contacts.has_sent_to(&message.from.email),
             };

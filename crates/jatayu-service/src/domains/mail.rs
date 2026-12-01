@@ -35,7 +35,7 @@ use jatayu_core::id::{AccountId, DraftId, MailMessageId, MailboxId, OpId, Thread
 use jatayu_core::mail::{
     AttendeeResponse, Body, Category, Draft, DraftAttachment, DraftCalendarPart, DraftServerCopy,
     DraftState, InviteMethod, Mailbox, MailboxRole, Message, Op, OpKind, OpState, OpTarget, Origin,
-    Thread, UNDO_SEND_MAX_SECONDS, undo_send_delay,
+    Thread, UNDO_SEND_MAX_SECONDS, draft_of_copy, undo_send_delay,
 };
 use jatayu_core::store::mail::{
     CategoryCount, ThreadFilter, ThreadPage, UnreadBadge, UnreadTarget,
@@ -2274,7 +2274,12 @@ fn filed_in<'a>(
 /// drafts, as the cards [`ThreadDraft`] describes.
 ///
 /// A copy belongs to the draft whose last upload it is
-/// ([`Draft::server_copy`], found by [`DraftServerCopy::is`]). A draft being
+/// ([`Draft::server_copy`], found by [`DraftServerCopy::is`]), or whose upload
+/// its `Message-ID` says it is ([`draft_of_copy`]): one synced before the
+/// draft heard where it landed, or left behind by the upload that replaced it,
+/// is that draft's too -- one of its older copies, never a card of its own,
+/// which used to come and go under a reply while it was being written. A
+/// draft being
 /// written gets a card when it answers a message here or has a copy here; one
 /// sent, queued or thrown away does not, and neither do its copies, which are
 /// on their way off the server. A copy left only in Trash or Spam is a draft
@@ -2299,20 +2304,33 @@ fn thread_drafts(
         if !filed.is_empty() && filed.iter().all(|(m, _)| m.role.empties()) {
             continue;
         }
-        let owner = own.iter().find(|d| {
+        let last_upload = own.iter().find(|d| {
             d.server_copy.as_ref().is_some_and(|c| {
                 c.is(&message, filed.iter().map(|(m, uid)| (m.remote_name.as_str(), *uid)))
             })
         });
+        let owner = match last_upload {
+            Some(d) => Some((d, true)),
+            None => draft_of_copy(&message.message_id_header)
+                .and_then(|id| own.iter().find(|d| d.id == id))
+                .map(|d| (d, false)),
+        };
         let detail = MessageDetail { attachments: attachments_for(vault, &message), message };
         match owner {
-            Some(d) if !matches!(d.state, DraftState::Editing) => {}
-            Some(d) => {
-                let own_copy = Some(detail.message.id);
+            // The last upload of a draft sent, queued or thrown away: on its
+            // way off the server.
+            Some((d, true)) if !matches!(d.state, DraftState::Editing) => {}
+            // An older one, which the upload after it could not take off the
+            // server: still there, and only a card of its own deletes it.
+            Some((d, false)) if !matches!(d.state, DraftState::Editing) => unclaimed.push(detail),
+            Some((d, last)) => {
+                let own_copy = last.then_some(detail.message.id);
                 match cards.iter_mut().find(|c| c.draft.as_ref().is_some_and(|x| x.id == d.id)) {
                     Some(card) => {
                         card.copies.push(detail);
-                        card.own_copy = own_copy;
+                        if own_copy.is_some() {
+                            card.own_copy = own_copy;
+                        }
                     }
                     None => cards.push(ThreadDraft {
                         draft: Some(d.clone()),
@@ -2323,6 +2341,14 @@ fn thread_drafts(
             }
             None => unclaimed.push(detail),
         }
+    }
+    // A draft whose last upload is not stored here -- not synced yet, or one
+    // the server named no uid for -- has its newest copy as its own: that is
+    // the one it last uploaded, as far as anything here knows, and the rest
+    // are what "older copies" offers to remove. Never the copy being edited.
+    for card in cards.iter_mut().filter(|c| c.draft.is_some() && c.own_copy.is_none()) {
+        card.own_copy =
+            card.copies.iter().max_by_key(|c| (c.message.date, c.message.id)).map(|c| c.message.id);
     }
     // A reply moved to another account to be sent from there is still this
     // thread's to show. Only drafts still open: the sent and discarded ones

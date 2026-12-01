@@ -2750,7 +2750,8 @@ export interface Mailbox {
 
 /** A closed, small set -- see `crate::mail::Category` for why a user-named
  * category (phase 7) cannot be one of these without leaking its name. */
-export type MailCategory = 'priority' | 'important' | 'other' | 'newsletter' | 'notification'
+export type MailCategory =
+  'priority' | 'important' | 'other' | 'newsletter' | 'promotion' | 'notification'
 
 /** One reply `suggest_replies` offers under an open thread -- `label` for
  *  the chip, the body in both forms. */

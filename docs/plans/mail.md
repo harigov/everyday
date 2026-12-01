@@ -1057,3 +1057,30 @@ can change, not a wall.
 - **MCP's mail access:** on, per account, for read, draft, edit, remove and
   archive; send off. Settled in conversation.
 - **The app's name on the bar:** Mail.
+
+## A reply's own draft in its thread (Dec 2026)
+
+Hari: while writing a reply, a draft card showed up in the conversation
+above it, and went, and came back. A copy of a draft was the draft's only
+while it was its last upload (`Draft::server_copy`); any other copy was
+somebody else's draft, a card of its own, which the reply being written does
+not hide. Two ways that happened on every autosave:
+
+- **The copy an upload replaced, still filed under a label.** On Gmail a
+  reply's draft is also filed under any label Gmail gives the message --
+  Important, for a conversation it rates. `outbox::forget_copy` forgot the
+  replaced copy from Drafts and All Mail only, so it stayed in the thread
+  until the next sync reaped the label: there after an upload, gone after a
+  pass. Now every filing of it but Trash and Spam goes, when it was found by
+  its own `Message-ID` (by uid it may be another message, and only Drafts and
+  All Mail are touched).
+- **Any copy not known as the last upload** -- synced before the draft heard
+  where its upload landed, or one an upload could not take off the server.
+  Every upload's `Message-ID` now names its draft
+  (`{hex}.draft-{draft id}@domain`, `mail::draft_copy_mark`,
+  `compose::generate_draft_copy_id`), and `get_thread` gives any copy that
+  names an open draft to that draft's card (`mail::draft_of_copy`), as one
+  of its older copies. An older copy of a draft sent or thrown away is still
+  a card of its own, the only way to delete it. A draft whose last upload is
+  not stored here has its newest copy as its own, so "older copies · Remove"
+  never offers the one it last uploaded.

@@ -16,6 +16,7 @@
     followUpPill,
     followUpScope,
     followUpStall,
+    isBulkCategory,
     isSnoozedMailbox,
     isUnifiedMailbox,
     mailboxDisplayName,
@@ -159,6 +160,7 @@
     important: 'user',
     other: 'more',
     newsletter: 'newspaper',
+    promotion: 'tag',
     notification: 'bell',
   }
 
@@ -414,11 +416,16 @@
   }
 
   /** Where mail filed as a newsletter by mistake usually belongs: the tabs a
-   *  "Not a newsletter" offers, in the strip's own order. Priority is left
-   *  to its own "Always priority from…", and Newsletters is where it is. */
-  const NOT_NEWSLETTER_TABS = CATEGORY_TABS.filter(
-    (tab) => tab.key === 'important' || tab.key === 'other' || tab.key === 'notification',
-  )
+   *  "Not a newsletter" offers, Promotions first -- a shop's marketing is
+   *  what is most often taken for one -- then the rest in the strip's own
+   *  order. Priority is left to its own "Always priority from…", and
+   *  Newsletters is where it is. */
+  const NOT_NEWSLETTER_TABS = [
+    ...CATEGORY_TABS.filter((tab) => tab.key === 'promotion'),
+    ...CATEGORY_TABS.filter(
+      (tab) => tab.key === 'important' || tab.key === 'other' || tab.key === 'notification',
+    ),
+  ]
 
   /** "Not a newsletter"'s choices, each `prefix` + the tab's name. */
   function notNewsletterItems(ids: ThreadId[], prefix = ''): MenuItem[] {
@@ -656,9 +663,7 @@
   )
   /** Is any picked thread the kind of mail one unsubscribes from? Then the
    *  bulk bar offers it as a button, not only under More. */
-  const pickedBulkMail = $derived(
-    pickedThreads.some((t) => t.category === 'newsletter' || t.category === 'notification'),
-  )
+  const pickedBulkMail = $derived(pickedThreads.some((t) => isBulkCategory(t.category)))
 
   /** A row's own menu -- the bulk one when it is one of several picked. */
   function menuFor(t: Thread): MenuItem[] {
@@ -1335,7 +1340,7 @@
       {#if showTabs && !mail.searchQuery.trim()}
         <!-- The shared filter bar (app.css's "Filter bars"), as Todo's and the
            library's are: the open category named, the rest an icon and its
-           count -- six labelled tabs and their counts are wider than the
+           count -- seven labelled tabs and their counts are wider than the
            list column, and wrapped onto two rows they read as a paragraph
            rather than a control. Every chip is still named, in its title
            and to assistive technology, and its count turns the accent when

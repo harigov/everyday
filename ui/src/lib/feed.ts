@@ -393,6 +393,7 @@ const MAIL_TABS: Record<MailCategory, string> = {
   important: 'Important',
   other: 'Other',
   newsletter: 'Newsletters',
+  promotion: 'Promotions',
   notification: 'Notifications',
 }
 
@@ -506,12 +507,14 @@ export interface NotNewsletterChoice {
 
 /**
  * The answers to "not newsletters?". Their emails move out of Mail's
- * Newsletters to Other or Important, or stay where they are: the Feed lets
- * them go either way, and only the person knows which tab they belong in.
+ * Newsletters to Promotions -- a shop's marketing, what is most often taken
+ * for a newsletter -- Other or Important, or stay where they are: the Feed
+ * lets them go either way, and only the person knows which tab they belong in.
  */
 export function notNewsletterChoices(count: number): NotNewsletterChoice[] {
   const their = count === 1 ? 'its' : 'their'
   return [
+    { label: `Move ${their} emails to ${MAIL_TABS.promotion}`, category: 'promotion' },
     { label: `Move ${their} emails to ${MAIL_TABS.other}`, category: 'other' },
     { label: `Move ${their} emails to ${MAIL_TABS.important}`, category: 'important' },
     { label: `Leave ${their} emails where they are`, category: null },

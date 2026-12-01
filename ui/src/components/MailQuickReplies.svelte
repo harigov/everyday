@@ -16,6 +16,7 @@
   import { accounts } from '../lib/accounts.svelte'
   import * as mailApi from '../lib/mail-api'
   import { mail } from '../lib/mail.svelte'
+  import { isBulkCategory } from '../lib/mail'
   import { mailwrite } from '../lib/mailwrite.svelte'
   import {
     SUGGESTION_LASTS_MS,
@@ -52,7 +53,7 @@
 
   /** Mail sent to many: no "Write with AI…" when it waits on no reply, as
    *  there never was under a newsletter. */
-  const bulk = $derived(message.category === 'newsletter' || message.category === 'notification')
+  const bulk = $derived(isBulkCategory(message.category))
 
   let suggestions = $state<ReplySuggestion[] | null>(null)
   let loading = $state(false)

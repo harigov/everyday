@@ -1562,10 +1562,10 @@ fn sorted_now(t: &Thread) -> bool {
     t.ai_sorted.is_some_and(|m| m.message_count == t.message_count)
 }
 
-/// Whether sorting or the rules have filed `t` as a newsletter or a
-/// notification, as its newest message is.
+/// Whether sorting or the rules have filed `t` as a newsletter, a promotion
+/// or a notification, as its newest message is.
 fn filed_as_mass_mail(t: &Thread) -> bool {
-    matches!(t.category, Some(Category::Newsletter | Category::Notification))
+    t.category.is_some_and(Category::is_bulk)
 }
 
 /// Whether `t` is waiting either way.
@@ -1745,13 +1745,14 @@ fn plan(
 }
 
 /// Whether somebody else's newest message `last` is plainly not one waiting
-/// on a reply, by the rules alone: filed under Newsletters or Notifications,
-/// from an address that reads as a machine's, or not addressed to you by name.
+/// on a reply, by the rules alone: filed under Newsletters, Promotions or
+/// Notifications, from an address that reads as a machine's, or not addressed
+/// to you by name.
 fn plainly_unanswerable(thread: &Thread, last: &Message, own: &HashSet<String>) -> bool {
     // The message's own category, which sorting and a person's correction
     // write; the thread's mirrors the newest message, which may be a draft.
     let filed = last.category.or(thread.category);
-    matches!(filed, Some(Category::Newsletter | Category::Notification))
+    filed.is_some_and(Category::is_bulk)
         || looks_like_notification_sender(&last.from.email)
         || addressed(last, own).is_none()
 }
@@ -2556,6 +2557,7 @@ mod tests {
         assert!(!filed_as_mass_mail(&t));
         for (category, mass) in [
             (Category::Newsletter, true),
+            (Category::Promotion, true),
             (Category::Notification, true),
             (Category::Important, false),
             (Category::Priority, false),

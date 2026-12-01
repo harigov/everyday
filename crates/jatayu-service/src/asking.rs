@@ -83,6 +83,21 @@ pub struct DeskAsk {
     pub question: String,
     /// Answers to pick from; empty for a free answer.
     pub choices: Vec<String>,
+    /// The conversation an answer carries on, when the reply to it comes back
+    /// to the desk as the next question in the same conversation: the desk
+    /// keeps the card up once it is answered -- the answer under the message,
+    /// and the reply on its way -- until that next question takes its place
+    /// or [`DeskAsker::withdraw`] names this one. Without it the panel went
+    /// away the moment somebody answered and came back seconds later with the
+    /// reply. `None` for a question whose answer is the end of it, which goes
+    /// as soon as it is answered; and so for a desktop too old to know this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// The conversation's last question: no reply to its answer comes back to
+    /// the desk, so its card goes once answered -- and it still takes the
+    /// place of the answered card the conversation kept up for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ends: bool,
 }
 
 /// The desktop's way to put a question to the person at it.
@@ -156,30 +171,40 @@ impl DeskAsker for FanOutAsker {
     /// An answer in words wins at once. A desk where the question was put and
     /// dismissed (`Some(None)`) does not end it while another may still be
     /// answered; it is what the whole comes to only when nobody answers.
+    ///
+    /// Answered in a conversation ([`DeskAsk::conversation`]), the desk that
+    /// answered keeps its card for the reply: only the others are withdrawn.
     fn ask(&self, ask: DeskAsk) -> BoxFuture<'static, Option<Option<String>>> {
         let askers = self.askers.clone();
         Box::pin(async move {
-            use futures::StreamExt;
+            use futures::{FutureExt, StreamExt};
             let id = ask.id.clone();
-            let mut pending: futures::stream::FuturesUnordered<_> =
-                askers.iter().map(|a| a.ask(ask.clone())).collect();
+            let carries_on = ask.conversation.is_some();
+            let mut pending: futures::stream::FuturesUnordered<_> = askers
+                .iter()
+                .enumerate()
+                .map(|(n, a)| a.ask(ask.clone()).map(move |answer| (n, answer)))
+                .collect();
             let mut dismissed = false;
             let mut won = None;
-            while let Some(answer) = pending.next().await {
+            while let Some((n, answer)) = pending.next().await {
                 match answer {
                     Some(Some(text)) => {
-                        won = Some(text);
+                        won = Some((n, text));
                         break;
                     }
                     Some(None) => dismissed = true,
                     None => {}
                 }
             }
-            if won.is_some() {
-                for asker in &askers {
-                    asker.withdraw(&id);
+            if let Some((winner, _)) = &won {
+                for (n, asker) in askers.iter().enumerate() {
+                    if !(carries_on && n == *winner) {
+                        asker.withdraw(&id);
+                    }
                 }
             }
+            let won = won.map(|(_, text)| text);
             match won {
                 Some(text) => Some(Some(text)),
                 None if dismissed => Some(None),
@@ -381,6 +406,8 @@ impl Asker for DeskOrChat {
                 from: self.from.clone(),
                 question: question.clone(),
                 choices: choices.clone(),
+                conversation: None,
+                ends: false,
             })
         };
         let chat = self.chat.as_ref().map(|chat| chat.ask(question, choices));
@@ -945,6 +972,8 @@ mod tests {
             from: "Routine".into(),
             question: "which?".into(),
             choices: vec![],
+            conversation: None,
+            ends: false,
         }
     }
 
@@ -985,6 +1014,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fan_out_ask_withdraws_everywhere_once_answered() {
+        let quiet = Scripted::new(None, None);
+        let says = Scripted::new(None, Some(Some(Some("tea".into()))));
+        let fan = fan(vec![quiet.clone(), says.clone()]);
+        assert_eq!(fan.ask(word()).await, Some(Some("tea".to_string())));
+        assert_eq!(quiet.withdrawn.lock().unwrap().as_slice(), ["a1"]);
+        assert_eq!(says.withdrawn.lock().unwrap().as_slice(), ["a1"]);
+    }
+
+    #[tokio::test]
+    async fn fan_out_ask_in_a_conversation_leaves_the_answering_desk_its_card() {
+        let quiet = Scripted::new(None, None);
+        let says = Scripted::new(None, Some(Some(Some("tea".into()))));
+        let fan = fan(vec![quiet.clone(), says.clone()]);
+        let ask = DeskAsk { conversation: Some("thread-1".into()), ..word() };
+        assert_eq!(fan.ask(ask).await, Some(Some("tea".to_string())));
+        assert_eq!(quiet.withdrawn.lock().unwrap().as_slice(), ["a1"], "the other desk's goes");
+        assert!(
+            says.withdrawn.lock().unwrap().is_empty(),
+            "the desk that answered keeps its card for the reply"
+        );
+    }
+
+    #[tokio::test]
     async fn fan_out_ask_dismissed_everywhere_is_dismissed() {
         let a = Scripted::new(None, Some(Some(None)));
         let b = Scripted::new(None, Some(None));
@@ -1012,7 +1065,18 @@ mod tests {
         assert!(json.contains("canPark"));
         assert_eq!(serde_json::from_str::<DeskQuestion>(&json).unwrap(), q);
         let a = word();
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(!json.contains("conversation"), "left off when there is none: {json}");
+        let back: DeskAsk = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, a);
+        let a = DeskAsk { conversation: Some("thread-1".into()), ends: true, ..word() };
         let back: DeskAsk = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
         assert_eq!(back, a);
+        // What a computer from before conversations sends still reads.
+        let old: DeskAsk = serde_json::from_str(
+            r#"{"id":"a1","from":"Routine","question":"which?","choices":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.conversation, None);
     }
 }

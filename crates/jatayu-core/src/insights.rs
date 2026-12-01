@@ -170,7 +170,7 @@ pub struct MailActivity {
     pub unread: u32,
     /// One row per day of the window, oldest first, the empty ones included.
     pub days: Vec<MailDay>,
-    /// What `received` was, by category: each of the five, then the
+    /// What `received` was, by category: each of the six, then the
     /// uncategorised, in that order, empty ones included.
     pub categories: Vec<CategoryCount>,
     /// Whoever sent the most, people and machines alike, most first.
@@ -234,7 +234,7 @@ struct Tally {
     sent: u32,
     last: Option<Timestamp>,
     /// Received mail per category, indexed by [`category_slot`].
-    kinds: [u32; 6],
+    kinds: [u32; 7],
 }
 
 impl Tally {
@@ -261,18 +261,18 @@ impl Tally {
         CATEGORY_SLOTS[best]
     }
 
-    /// A newsletter or a notification you never wrote back to.
+    /// A newsletter, a promotion or a notification you never wrote back to.
     fn automated(&self) -> bool {
-        self.sent == 0
-            && matches!(self.category(), Some(Category::Newsletter | Category::Notification))
+        self.sent == 0 && self.category().is_some_and(Category::is_bulk)
     }
 }
 
-const CATEGORY_SLOTS: [Option<Category>; 6] = [
+const CATEGORY_SLOTS: [Option<Category>; 7] = [
     Some(Category::Priority),
     Some(Category::Important),
     Some(Category::Other),
     Some(Category::Newsletter),
+    Some(Category::Promotion),
     Some(Category::Notification),
     None,
 ];
@@ -288,7 +288,7 @@ pub fn mail_activity(messages: &[Message], me: &Me, window: &Window) -> MailActi
     let mut out = MailActivity::default();
     let mut days: BTreeMap<Date, (u32, u32)> =
         window.days().into_iter().map(|d| (d, (0, 0))).collect();
-    let mut kinds = [0u32; 6];
+    let mut kinds = [0u32; 7];
     let mut people: HashMap<String, Tally> = HashMap::new();
 
     for message in messages {
@@ -788,6 +788,7 @@ mod tests {
                 (Some(Category::Important), 1),
                 (Some(Category::Other), 0),
                 (Some(Category::Newsletter), 5),
+                (Some(Category::Promotion), 0),
                 (Some(Category::Notification), 0),
                 (None, 0),
             ],

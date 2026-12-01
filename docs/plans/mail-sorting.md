@@ -425,3 +425,64 @@ was not allowed in the session that built this.
 - Using the model's confidence for sorting: every category answer is applied
   (follow-ups use it for strangers only).
 - Images (OpenAI's API takes them, Jev does not yet).
+
+## Promotions apart from Newsletters (Dec 2026)
+
+Hari: "We are conflating newsletters and promotions. A number of marketing
+email senders are misclassified as newsletters." They were one: the starting
+Newsletters category said "marketing and promotions" belonged there, the
+rules called any list mail and Gmail's `CATEGORY_PROMOTIONS` a newsletter,
+and the Feed took everything filed under Newsletters as something to read,
+so every shop that had an address became a found newsletter.
+
+- **A sixth tab.** `Category::Promotion` (`"promotion"`), after Newsletters
+  in `Category::ALL`. An older build reads the clear column's new value as
+  no category. `Category::is_bulk` (newsletter, promotion, notification) is
+  what follow-ups, reply suggestions, the growth pass and the Overview's
+  machine senders read; deadlines set promotions aside as they set
+  newsletters aside ("ends tonight" is a sale's). The Feed still takes
+  Newsletters only.
+- **Rules** (`categorize::looks_promotional`, rule 3): list mail (a
+  `List-Id` or `List-Unsubscribe`) from a shop's address (`deals@`,
+  `offers@`, `shop@` -- a whole word of the local part) or with a sale's
+  words in its subject ("20% off", "flash sale", "last chance", "$20 off");
+  a machine's mail with no list header only from a shop's address, since
+  receipts and alerts can sound like sales; never from a platform writers
+  publish on (Substack, beehiiv, Buttondown, Ghost, Medium). Phrases matched
+  as words (`has_words`), so "the sale of a newspaper", "a $44bn offer",
+  "100% official" and Bogotá stay newsletters; and a subject about an order,
+  a delivery, a payment or an account ("Your Prime Day order has shipped",
+  from Shopify's `store+…@`) is never a promotion unless it says money is
+  off outright ("15% off your next order"). Ahead of
+  the automated rule: a sale sent with `Precedence: bulk` is a promotion,
+  not a notification. `CategorizeInput::subject` is new; a stored message
+  keeps its subject, so the backfill has it.
+- **Decision model.** The starting list gains Promotions after Newsletters,
+  and Newsletters says what it is not. `upgrade_untouched_defaults` replaces
+  both earlier untouched lists, and gives an edited list whose Newsletters
+  still has the old description, word for word, the new description and
+  Promotions after it (never a second category called Promotions; one
+  deleted later is not put back, since the description is no longer the old
+  one). Newsletters is only reworded when there is a Promotions to point
+  at: none goes into a full list (40).
+- **Once, for what is already sorted.** Recent mail's look also picks a
+  thread filed under Newsletters whose `ai_sorted` mark is older than
+  `sort::PROMOTIONS_SINCE` (when this shipped), while the list has a
+  Promotions category. Asking marks it now, so it is asked once, and
+  nothing has to remember it was done: a restart, a local model still
+  loading, or a list never saved (read as today's default) all just find
+  the rest later. A re-sort the person started is left alone. (A first
+  version saved the upgraded list and started an `OlderSort`; /code-review
+  found every way that could be lost or repeat.)
+- **The Feed.** The Newsletters turn takes out a found newsletter whose
+  latest three issues are all filed under Promotions now
+  (`newsletters::retire_promotions`), without turning it down, so a real
+  newsletter from the sender is found again -- but never one the person made
+  their own (renamed, filed, muted, paused, kept out of the inbox, an
+  automation, a saved story or one in Up Next: `kept_by_the_person`), since
+  deleting a source takes its stories with it. "Not a newsletter" offers
+  Promotions first, in Mail and in the Feed.
+- **Small model.** The categoriser's labels gain `promotion`.
+
+Not done: no rules backfill is started (re-running the rules from storage
+loses `List-Id`, and older mail would move from Newsletters to Other).
