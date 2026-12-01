@@ -21,6 +21,7 @@
     formatAddresses,
     isCurrentInviteResponse,
     inviteIsCancelled,
+    isBulkCategory,
     messageDateLabel,
     peopleLine,
     remoteImagesAllowed,
@@ -304,7 +305,7 @@
   function senderName(message: MailMessageDetail, own: ReadonlySet<string>): string {
     if (own.has(message.from.email.toLowerCase())) return 'Me'
     // An automated sender goes by the whole of what it is called.
-    const automated = message.category === 'newsletter' || message.category === 'notification'
+    const automated = isBulkCategory(message.category)
     return (automated && message.from.name.trim()) || firstName(message.from)
   }
 
@@ -314,7 +315,7 @@
    *  standing allow-list. Real mode reads the header instead; see
    *  `loadOne`. */
   function mockImagesHidden(message: MailMessageDetail): boolean {
-    if (message.category !== 'newsletter') return false
+    if (message.category !== 'newsletter' && message.category !== 'promotion') return false
     if (oneOff.has(message.id)) return false
     if (allowances && remoteImagesAllowed(allowances, message.from.email)) return false
     return true

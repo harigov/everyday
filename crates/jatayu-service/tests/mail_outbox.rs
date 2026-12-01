@@ -1918,6 +1918,155 @@ async fn a_drafts_copy_filed_at_another_uid_is_still_its_own() {
     assert!(cards(&detail).is_empty(), "the copy it replaced has left the thread: {detail}");
 }
 
+/// A draft's copy as sync stores one: `header` its `Message-ID`, filed at
+/// each of `filings` -- Drafts, All Mail and a label, as Gmail files a reply
+/// it rates important.
+fn copy_named(
+    svc: &Arc<Service>,
+    account: AccountId,
+    thread_id: ThreadId,
+    header: &str,
+    filings: &[(MailboxId, u32)],
+) -> MailMessageId {
+    let vault = svc.get().unwrap();
+    let (first, uid) = filings[0];
+    let id = draft_copy(svc, account, thread_id, first, uid, false, None);
+    let mut message = vault.mail_message(id).unwrap();
+    message.message_id_header = header.to_string();
+    let filed = filings.iter().map(|&(mailbox, uid)| IngestMessage {
+        message: message.clone(),
+        mailbox,
+        uid,
+    });
+    vault.ingest_mail(account, filed.collect()).unwrap();
+    id
+}
+
+/// What Hari saw: a reply being written showed in its own thread as a draft
+/// card, there one moment and gone the next. Every upload of a draft names
+/// it in its `Message-ID`, so any copy of it -- an older upload still stored,
+/// one synced before the draft heard where it landed -- is that draft's: in
+/// its card, never a card of its own, which the reply being written hides.
+#[tokio::test]
+async fn every_copy_of_the_draft_being_written_is_its_own_not_a_card_of_its_own() {
+    let (svc, _dir) = service();
+    let account = seed_account(&svc);
+    let inbox = seed_mailbox(&svc, account, "INBOX", MailboxRole::Inbox);
+    let drafts = seed_mailbox(&svc, account, "Drafts", MailboxRole::Drafts);
+    let thread = ThreadId::new();
+    let parent = seed_in_thread(&svc, account, thread, inbox, 1);
+    let vault = svc.get().unwrap();
+    let mut reply = Draft::new(account, "me@example.com", Origin::Person);
+    reply.in_reply_to = Some(parent);
+    reply.to = vec![Address::bare("sender@example.com")];
+    vault.save_draft(&reply).unwrap();
+    let mark = jatayu_core::mail::draft_copy_mark(reply.id);
+    let cards = |detail: &Value| detail["drafts"].as_array().unwrap().clone();
+
+    // Synced before the draft heard where its upload landed.
+    let first =
+        copy_named(&svc, account, thread, &format!("<aa{mark}@example.com>"), &[(drafts, 1)]);
+    let detail = call(&svc, "get_thread", json!({ "id": thread.to_string() })).await;
+    let shown = cards(&detail);
+    assert_eq!(shown.len(), 1, "the draft's own card and nothing else: {detail}");
+    assert_eq!(shown[0]["draft"]["id"], json!(reply.id.to_string()));
+    assert_eq!(shown[0]["copies"][0]["id"], json!(first.to_string()));
+    assert_eq!(
+        shown[0]["ownCopy"],
+        json!(first.to_string()),
+        "its newest copy is its own until it hears where its upload landed"
+    );
+
+    // The next upload is its last; the first is still stored.
+    let second =
+        copy_named(&svc, account, thread, &format!("<bb{mark}@example.com>"), &[(drafts, 2)]);
+    vault
+        .with_draft(reply.id, |d| {
+            let message_id = Some(format!("bb{mark}@example.com"));
+            d.server_copy = Some(DraftServerCopy { mailbox: "Drafts".into(), uid: 2, message_id });
+            true
+        })
+        .unwrap();
+    let detail = call(&svc, "get_thread", json!({ "id": thread.to_string() })).await;
+    let shown = cards(&detail);
+    assert_eq!(shown.len(), 1, "{detail}");
+    assert_eq!(shown[0]["copies"].as_array().unwrap().len(), 2, "both of its copies: {detail}");
+    assert_eq!(shown[0]["ownCopy"], json!(second.to_string()));
+
+    // Somebody else's draft in the same thread is still a card of its own.
+    draft_copy(&svc, account, thread, drafts, 3, false, None);
+    let detail = call(&svc, "get_thread", json!({ "id": thread.to_string() })).await;
+    let shown = cards(&detail);
+    assert_eq!(shown.len(), 2, "{detail}");
+    assert_eq!(shown.iter().filter(|c| c["draft"].is_null()).count(), 1);
+
+    // Sent: its last copy is on its way off the server, and an older one
+    // left behind is a card that can delete it.
+    vault
+        .with_draft(reply.id, |d| {
+            d.state = DraftState::Sent;
+            true
+        })
+        .unwrap();
+    let detail = call(&svc, "get_thread", json!({ "id": thread.to_string() })).await;
+    let left: Vec<Value> = cards(&detail)
+        .iter()
+        .flat_map(|c| c["copies"].as_array().unwrap().clone())
+        .map(|m| m["id"].clone())
+        .collect();
+    assert!(left.contains(&json!(first.to_string())), "{detail}");
+    assert!(!left.contains(&json!(second.to_string())), "{detail}");
+}
+
+/// Gmail files a reply's draft under a label too -- Important, for a
+/// conversation it rates. The copy an autosave replaced used to be forgotten
+/// from Drafts and All Mail only, and stayed in its thread under the label as
+/// somebody else's draft until the next sync: a card under the reply being
+/// written, after every upload. Now every filing of it goes at once.
+#[tokio::test]
+async fn a_replaced_copy_filed_under_a_label_leaves_the_thread_at_once() {
+    let (svc, _dir) = service();
+    let account = seed_account(&svc);
+    let inbox = seed_mailbox(&svc, account, "INBOX", MailboxRole::Inbox);
+    let drafts = seed_mailbox(&svc, account, "Drafts", MailboxRole::Drafts);
+    let all = seed_mailbox(&svc, account, "[Gmail]/All Mail", MailboxRole::All);
+    let important = seed_mailbox(&svc, account, "[Gmail]/Important", MailboxRole::Other);
+    let thread = ThreadId::new();
+    seed_in_thread(&svc, account, thread, inbox, 1);
+    let vault = svc.get().unwrap();
+    let mut reply = Draft::new(account, "me@example.com", Origin::Person);
+    reply.to = vec![Address::bare("sender@example.com")];
+    vault.save_draft(&reply).unwrap();
+    // An upload from before copies named their draft: only its last-upload
+    // record says whose it is.
+    let header = "old-upload@example.com";
+    let copy = copy_named(
+        &svc,
+        account,
+        thread,
+        // Bare, as sync stores a `Message-ID` and an upload records it.
+        header,
+        &[(drafts, 90_001), (all, 90_001), (important, 4_242)],
+    );
+    vault
+        .with_draft(reply.id, |d| {
+            let message_id = Some(header.to_string());
+            d.server_copy = Some(DraftServerCopy { mailbox: "Drafts".into(), uid: 7, message_id });
+            true
+        })
+        .unwrap();
+
+    let append = Op::new(account, OpKind::AppendDraft, OpTarget::Draft(reply.id), Origin::Person);
+    vault.enqueue_op(&append).unwrap();
+    let mut session = FakeSession::default();
+    let report = drain_outbox(&svc, account, &mut session, &FakeSender::default()).await.unwrap();
+    assert_eq!(report.done, 1, "{report:?}");
+
+    assert!(vault.mail_message_locations(copy).unwrap().is_empty(), "no filing of it is left");
+    let detail = call(&svc, "get_thread", json!({ "id": thread.to_string() })).await;
+    assert!(detail["drafts"].as_array().unwrap().is_empty(), "nothing left to show: {detail}");
+}
+
 /// Carrying on with another device's draft takes its whole text, from the
 /// plain text when it has no HTML, and refuses one whose body has not
 /// synced. Only old autosaves flagged `\Deleted` are taken off the server

@@ -590,3 +590,30 @@ not go down and was slow when it did, and no way to put a card away.
   Three rows instead of six until something is written.
 * **Mail time.** A new mail card stays 20 s by default (it was 45 s), and
   10 s can be chosen; a `panel.json` saved before keeps what it says.
+
+### A conversation stays up between the answer and the reply (Dec 2026)
+
+Hari: when the assistant reaches out on the panel and he answers, the panel
+went away at once and came back a few seconds later with the reply. Each
+round of `proactive::contact::desk_conversation` was its own card: the press
+took it down, the turn ran, and the reply was a new card.
+
+- `DeskAsk::conversation` (serde default, left off when `None`, so a desktop
+  from before reads it as before): every round names the day's thread, and
+  the last says `ends`, so its card is not kept once answered but still
+  takes the place of the one before it. Answered with words, such a card stays up (`askcard::replying_card`):
+  the message, the answer as the person's turn, "Jatayu is replying…", the
+  `Working` tone and no buttons but the close. The next card of the
+  conversation dismisses it after it is up (`Talks::asked`), a withdrawal
+  takes it down, and it expires after `REPLY_WAIT_MS` (3 minutes) if the
+  reply is lost. A skip still ends it.
+- The service withdraws the kept card when no reply is coming (the turn
+  gave none, or recording the reply failed).
+- `FanOutAsker::ask` withdraws only the other desks' cards when a
+  conversation's question is answered, not the one that answered.
+- `Up` takes a card down on drop only while it still waits for an answer.
+- A question not put (questions sent to notifications, the vault locked)
+  takes down the card its conversation kept up (`Talks::ended`); a kept card
+  taken down while it was being redrawn goes again (`Talks::replying`).
+- The page lets go of the keyboard when the card being typed in loses its
+  box but stays (`hasBox` in `PanelStack.svelte`).

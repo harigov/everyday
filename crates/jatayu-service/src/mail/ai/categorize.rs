@@ -75,8 +75,10 @@ Give each thread one label:
 - important: a real person writing to you about your own affairs -- a reply, a \
 question or request meant for you, an introduction you would want, a new client or \
 colleague, your school, doctor, landlord or family. Somebody new can belong here.
-- newsletter: mail sent to many people: newsletters, digests, marketing, \
-promotions, announcements.
+- newsletter: writing sent to many people who chose to read it: newsletters, \
+digests, blog posts, announcements from a publication or an organisation.
+- promotion: marketing from a shop, a brand or a service: sales, offers, \
+discounts, coupons, deals, product launches, invitations to buy or come back.
 - notification: automated mail about your own accounts, orders and bookings: \
 receipts, invoices, shipping, reservations, alerts, sign-in codes, account and \
 security notices.
@@ -109,7 +111,7 @@ fn categorize_schema() -> Value {
                         "index": { "type": "integer", "description": "The thread's number, from 1." },
                         "category": {
                             "type": "string",
-                            "enum": ["important", "other", "newsletter", "notification"]
+                            "enum": ["important", "other", "newsletter", "promotion", "notification"]
                         }
                     },
                     "required": ["index", "category"],
@@ -1150,7 +1152,9 @@ mod tests {
 
     #[test]
     fn the_categoriser_defines_its_labels_and_says_what_the_pile_is() {
-        for label in ["- important:", "- newsletter:", "- notification:", "- other:"] {
+        for label in
+            ["- important:", "- newsletter:", "- promotion:", "- notification:", "- other:"]
+        {
             assert!(CATEGORIZE_SYSTEM.contains(label), "{label} is defined");
         }
         assert!(CATEGORIZE_SYSTEM.contains("choose other"), "the tie goes to other");
@@ -1159,7 +1163,10 @@ mod tests {
         // The one schema the labels are answered in.
         let labels =
             &categorize_schema()["properties"]["labels"]["items"]["properties"]["category"]["enum"];
-        assert_eq!(labels, &json!(["important", "other", "newsletter", "notification"]));
+        assert_eq!(
+            labels,
+            &json!(["important", "other", "newsletter", "promotion", "notification"])
+        );
     }
 
     #[test]
@@ -1189,6 +1196,7 @@ mod tests {
             { "index": 1, "category": "important" },
             { "index": 3, "category": "newsletter" },
             { "index": 3, "category": "other" },       // said twice: the first stands
+            { "index": 4, "category": "promotion" },
             { "index": 9, "category": "important" },   // no such thread
             { "index": 0, "category": "important" },   // numbering starts at 1
             { "index": 2, "category": "spam" },        // not a label
@@ -1196,8 +1204,8 @@ mod tests {
         ]});
         assert_eq!(
             parse_categorize_answer(&answer, 4),
-            vec![(0, Category::Important), (2, Category::Newsletter)],
-            "thread 2 and thread 4 were left out: no label, so they stay where they were"
+            vec![(0, Category::Important), (2, Category::Newsletter), (3, Category::Promotion)],
+            "thread 2 was left out: no label, so it stays where it was"
         );
         assert!(parse_categorize_answer(&json!({}), 4).is_empty());
         assert!(parse_categorize_answer(&json!({ "labels": "all of them" }), 4).is_empty());

@@ -144,6 +144,7 @@
           "important",
           "other",
           "newsletter",
+          "promotion",
           "notification"
         ],
         "type": "string"
@@ -7140,6 +7141,7 @@
           "important",
           "other",
           "newsletter",
+          "promotion",
           "notification"
         ],
         "type": "string"
@@ -16780,6 +16782,7 @@
           "important",
           "other",
           "newsletter",
+          "promotion",
           "notification"
         ],
         "type": "string"

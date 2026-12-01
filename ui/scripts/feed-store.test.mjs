@@ -805,10 +805,11 @@ assert.equal((await api.story('st-2')).saved, false)
   assert.equal(notNewslettersDetail(1), NOT_NEWSLETTER_DETAIL)
   assert.deepEqual(
     notNewsletterChoices(2).map((c) => c.category),
-    ['other', 'important', null],
-    'out of Newsletters to Other or Important, or left where they are',
+    ['promotion', 'other', 'important', null],
+    'out of Newsletters to Promotions, Other or Important, or left where they are',
   )
-  assert.equal(notNewsletterChoices(1)[0].label, 'Move its emails to Other')
+  assert.equal(notNewsletterChoices(1)[0].label, 'Move its emails to Promotions')
+  assert.equal(notNewsletterChoices(1)[1].label, 'Move its emails to Other')
 }
 
 // ── locking ──────────────────────────────────────────────────────────

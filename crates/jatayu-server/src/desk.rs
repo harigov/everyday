@@ -815,6 +815,8 @@ mod tests {
                     from: "Routine".into(),
                     question: "Which one?".into(),
                     choices: vec!["A".into(), "B".into()],
+                    conversation: Some("thread-1".into()),
+                    ends: true,
                 },
             },
             DeskServer::Withdraw { id: "q".into() },
@@ -976,6 +978,8 @@ mod tests {
             from: "Routine".into(),
             question: "Which?".into(),
             choices: vec![],
+            conversation: None,
+            ends: false,
         }));
         // All three reached the desktop before it went.
         for _ in 0..3 {

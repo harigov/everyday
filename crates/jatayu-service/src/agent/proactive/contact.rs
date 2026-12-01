@@ -443,12 +443,19 @@ async fn desk_conversation(
 ) {
     let mut card = first;
     for round in 0..DESK_ROUNDS {
+        let last = round + 1 == DESK_ROUNDS;
         let asked = asker
             .ask(DeskAsk {
                 id: card.id.clone(),
                 from: name.clone(),
                 question: card.text.clone(),
                 choices: card.choices.clone(),
+                // The panel stays up between the answer and the reply, which
+                // comes back as the next card in the same conversation. Not
+                // after the last answer, whose reply is left in the thread --
+                // but the last card still takes the place of the one before.
+                conversation: Some(thread.to_string()),
+                ends: last,
             })
             .await;
         let answer = match asked {
@@ -473,12 +480,14 @@ async fn desk_conversation(
             .unwrap_or_else(|e| e.into_inner())
             .answered
             .push(card.id.clone());
-        if round + 1 == DESK_ROUNDS {
+        if last {
             // The last turn still runs; its reply stays in the thread.
             let _ = answer_turn(&service, &vault, thread, answer, &name).await;
             return;
         }
         let Some(reply) = answer_turn(&service, &vault, thread, answer, &name).await else {
+            // No reply is coming: the card kept up for one goes.
+            asker.withdraw(&card.id);
             return;
         };
         // The reply is already in the thread (the turn wrote it); the card
@@ -510,6 +519,7 @@ async fn desk_conversation(
             .await
         };
         if recorded.is_err() {
+            asker.withdraw(&card.id);
             return;
         }
         service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));

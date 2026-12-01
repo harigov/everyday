@@ -853,7 +853,14 @@ export function mockMailActivity(from: string, to: string): MailActivity {
     }
   }
 
-  const order: (MailCategory | null)[] = ['important', 'other', 'newsletter', 'notification', null]
+  const order: (MailCategory | null)[] = [
+    'important',
+    'other',
+    'newsletter',
+    'promotion',
+    'notification',
+    null,
+  ]
   const mostly = (k: Map<MailCategory | null, number>) =>
     order.reduce((best, c) => ((k.get(c) ?? 0) > (k.get(best) ?? 0) ? c : best), order[0]!)
   const senders: MailSender[] = [...people]
@@ -871,7 +878,8 @@ export function mockMailActivity(from: string, to: string): MailActivity {
     .slice(0, 30)
   const correspondents: MailCorrespondent[] = [...people]
     .filter(
-      ([, p]) => p.sent > 0 || !['newsletter', 'notification'].includes(mostly(p.kinds) ?? ''),
+      ([, p]) =>
+        p.sent > 0 || !['newsletter', 'promotion', 'notification'].includes(mostly(p.kinds) ?? ''),
     )
     .map(([email, p]) => ({
       email,
@@ -1519,6 +1527,8 @@ function mockSortedCategoryFor(category: MailCategory, i: number): string {
       return i % 4 === 2 ? 'needs-you' : 'people'
     case 'newsletter':
       return 'newsletters'
+    case 'promotion':
+      return 'promotions'
     case 'notification':
       return i % 3 === 0 ? 'receipts' : 'notifications'
     default:
@@ -1551,8 +1561,14 @@ export function mockDefaultSorting(): MailSorting {
       c(
         'newsletters',
         'Newsletters',
-        'Mail you subscribed to or were added to a list for: newsletters, digests, blog posts, announcements, marketing and promotions.',
+        "Writing you subscribed to read: newsletters, digests, blog posts, columns, and updates from publications, writers, communities and organisations you follow. Not: a shop's or a brand's sales, offers and product announcements, which are Promotions.",
         'newsletter',
+      ),
+      c(
+        'promotions',
+        'Promotions',
+        'Marketing from shops, brands and services: sales, offers, discounts, coupons and deals, product launches and new arrivals, loyalty and reward programmes, and invitations to buy, book, upgrade or come back.',
+        'promotion',
       ),
       c(
         'receipts',

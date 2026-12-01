@@ -31,15 +31,20 @@
 //!    pass) that are not this module's.
 //! 2. Gmail's own label, when the server already did this classification
 //!    itself: `\Important` wins outright, `CATEGORY_PROMOTIONS` reads as a
-//!    newsletter, `CATEGORY_UPDATES` reads as a notification.
-//! 3. Automated-mail signals — `Auto-Submitted` naming anything but `no`,
+//!    promotion, `CATEGORY_UPDATES` reads as a notification.
+//! 3. Marketing: mail sent to a list or by a machine (rules 4 and 5's own
+//!    signals) that reads as selling -- a sender address like `deals@` or
+//!    `offers@`, or a subject like "20% off" or "Last chance" -- unless it
+//!    comes from a platform writers publish on. See [`looks_promotional`].
+//! 4. Automated-mail signals — `Auto-Submitted` naming anything but `no`,
 //!    `Precedence: bulk` and its siblings, or a sender address that looks
 //!    like a no-reply or a known service's notifications address.
-//! 4. A mailing-list header (`List-Id` or `List-Unsubscribe`) present at
-//!    all — a newsletter, even one with no `Precedence` line.
-//! 5. A sender this vault's owner has written to before — a real
+//! 5. A mailing-list header (`List-Id` or `List-Unsubscribe`) present at
+//!    all — a newsletter, even one with no `Precedence` line. Newsletters
+//!    and promotions both carry one; only rule 3 tells them apart.
+//! 6. A sender this vault's owner has written to before — a real
 //!    correspondent is `Important` until something says otherwise.
-//! 6. [`Category::Other`], which is also what a model-assisted second pass
+//! 7. [`Category::Other`], which is also what a model-assisted second pass
 //!    is offered: see the plan's own words, "for threads the rules can only
 //!    call Other or low-confidence."
 //!
@@ -77,6 +82,10 @@ pub struct CategorizeInput<'a> {
     pub list_unsubscribe: Option<&'a str>,
     pub precedence: Option<&'a str>,
     pub auto_submitted: Option<&'a str>,
+    /// The message's subject, which rule 3 reads for the words a sale is
+    /// sold with. A stored [`crate::mail::Message`] keeps it, so the
+    /// backfill has it too.
+    pub subject: Option<&'a str>,
     pub gmail_labels: &'a [String],
     /// Has this vault's owner ever sent a message naming `from` in `To` or
     /// `Cc`? Read from [`ContactBook`] by the caller, not by this function —
@@ -96,6 +105,9 @@ pub fn categorize(input: &CategorizeInput<'_>, corrections: &CategoryRules) -> C
     if let Some(category) = gmail_label_category(input.gmail_labels) {
         return category;
     }
+    if looks_promotional(input) {
+        return Category::Promotion;
+    }
     if looks_automated(input) {
         return Category::Notification;
     }
@@ -113,7 +125,7 @@ fn gmail_label_category(labels: &[String]) -> Option<Category> {
     if has("\\Important") {
         Some(Category::Important)
     } else if has("CATEGORY_PROMOTIONS") {
-        Some(Category::Newsletter)
+        Some(Category::Promotion)
     } else if has("CATEGORY_UPDATES") {
         Some(Category::Notification)
     } else {
@@ -140,6 +152,212 @@ fn looks_automated(input: &CategorizeInput<'_>) -> bool {
         return true;
     }
     looks_like_notification_sender(input.from)
+}
+
+/// Is this marketing -- sent to many, and written to sell? Rule 3.
+///
+/// Mail sent to a list (a `List-Id` or `List-Unsubscribe`) whose sender's
+/// address is one a shop sells from (`deals@`, `offers@`, `promo@`, `shop@` --
+/// a whole word of the local part, so `dealsmith@` is not), or whose subject
+/// uses the words a sale is sold with ("20% off", "Flash sale", "Last
+/// chance", "Free shipping"). A machine's mail with no list header -- rule
+/// 4's automated signals alone -- is a receipt, an alert or a code far more
+/// often than a sale, so only a shop's own address makes it one; and mail
+/// with neither is somebody writing, so a friend's "20% off at my bakery"
+/// stays theirs. Never mail from a platform writers publish on (Substack,
+/// beehiiv, Buttondown, Ghost, Medium): a writer's "50% off a year's
+/// subscription" is still their newsletter.
+///
+/// Small and named, as [`looks_like_notification_sender`] is, and wrong in the
+/// same cheap direction: a promotion it misses is filed under Newsletters as
+/// before, until the person or a model moves it. Phrases rather than single
+/// words, so a digest headlining "the sale of Twitter" stays a newsletter.
+pub fn looks_promotional(input: &CategorizeInput<'_>) -> bool {
+    if from_a_publishing_platform(input.from) {
+        return false;
+    }
+    let subject = input.subject.unwrap_or("").to_lowercase();
+    // A receipt, a delivery or a sign-in sounds like a sale often enough --
+    // "Your Prime Day order has shipped", from `store@` -- to be left to the
+    // rules after this one, unless it says outright that money is off.
+    if about_an_order_or_account(&subject) && !money_off(&subject) {
+        return false;
+    }
+    if input.list_id.is_some() || input.list_unsubscribe.is_some() {
+        return sells_from(input.from) || sells_with(&subject);
+    }
+    looks_automated(input) && sells_from(input.from)
+}
+
+/// A local part one of whose words is a shop's: `deals@`, `email.offers@`,
+/// `store-news@`.
+fn sells_from(email: &str) -> bool {
+    const SHOP_WORDS: &[&str] = &[
+        "deal",
+        "deals",
+        "offer",
+        "offers",
+        "promo",
+        "promos",
+        "promotion",
+        "promotions",
+        "marketing",
+        "sale",
+        "sales",
+        "shop",
+        "store",
+        "specials",
+        "coupon",
+        "coupons",
+        "rewards",
+        "savings",
+        "discount",
+        "discounts",
+    ];
+    let email = email.trim().to_ascii_lowercase();
+    let Some((local, _)) = email.split_once('@') else { return false };
+    local.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| SHOP_WORDS.contains(&word))
+}
+
+/// A subject, lower-cased, with the words a sale is sold with -- each as
+/// words, so "100% official", an offer for a company and Bogotá are not.
+fn sells_with(subject: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "% off",
+        "percent off",
+        "flash sale",
+        "sale ends",
+        "sale starts",
+        "sale is on",
+        "sale is live",
+        "on sale now",
+        "biggest sale",
+        "annual sale",
+        "summer sale",
+        "winter sale",
+        "holiday sale",
+        "black friday",
+        "cyber monday",
+        "prime day",
+        "free shipping",
+        "free delivery",
+        "promo code",
+        "discount code",
+        "coupon",
+        "save up to",
+        "limited time",
+        "limited-time",
+        "last chance",
+        "final hours",
+        "ends tonight",
+        "ends today",
+        "ends soon",
+        "ends midnight",
+        "shop now",
+        "new arrivals",
+        "buy one get one",
+        "bogo",
+        "clearance sale",
+        "deal of the day",
+        "deals of the",
+        "doorbuster",
+        "exclusive offer",
+        "special offer",
+        "off everything",
+        "free gift",
+    ];
+    PHRASES.iter().any(|p| has_words(subject, p)) || money_off(subject)
+}
+
+/// "20% off", "$20 off", "£10 off", "off your next order": money off,
+/// said outright.
+fn money_off(subject: &str) -> bool {
+    if ["% off", "percent off", "off your next", "off your first"]
+        .iter()
+        .any(|p| has_words(subject, p))
+    {
+        return true;
+    }
+    subject.match_indices(" off").any(|(at, word)| {
+        let after = subject[at + word.len()..].chars().next();
+        let before = subject[..at].trim_end();
+        let amount = before.rsplit(char::is_whitespace).next().unwrap_or("");
+        after.is_none_or(|c| !c.is_alphanumeric())
+            && amount
+                .strip_prefix(['$', '£', '€', '₹'])
+                .is_some_and(|figure| figure.starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+/// A subject, lower-cased, about an order, a delivery, a payment or an
+/// account: what a receipt or a notice is titled, however much it sounds
+/// like a sale.
+fn about_an_order_or_account(subject: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "order",
+        "receipt",
+        "invoice",
+        "shipped",
+        "shipment",
+        "delivered",
+        "delivery update",
+        "out for delivery",
+        "tracking",
+        "confirmation",
+        "confirmed",
+        "payment",
+        "refund",
+        "reservation",
+        "booking",
+        "password",
+        "verify",
+        "verification",
+        "sign-in",
+        "sign in",
+        "security",
+        "statement",
+    ];
+    WORDS.iter().any(|w| has_words(subject, w))
+}
+
+/// Whether `phrase` is in `text` as words: what is before it and after it, if
+/// the phrase begins or ends with a letter or a digit, is not one -- but for a
+/// plural's `s` after it.
+fn has_words(text: &str, phrase: &str) -> bool {
+    let starts_word = phrase.starts_with(char::is_alphanumeric);
+    let ends_word = phrase.ends_with(char::is_alphanumeric);
+    text.match_indices(phrase).any(|(at, found)| {
+        let before = text[..at].chars().next_back();
+        let rest = &text[at + found.len()..];
+        let mut after = rest.chars();
+        let next = match after.next() {
+            Some('s') if ends_word => after.next(),
+            other => other,
+        };
+        (!starts_word || before.is_none_or(|c| !c.is_alphanumeric()))
+            && (!ends_word || next.is_none_or(|c| !c.is_alphanumeric()))
+    })
+}
+
+/// A platform writers publish newsletters on: what comes from it is
+/// somebody's writing, whatever its subject says.
+fn from_a_publishing_platform(email: &str) -> bool {
+    const PLATFORMS: &[&str] = &[
+        "substack.com",
+        "beehiiv.com",
+        "buttondown.email",
+        "buttondown.com",
+        "ghost.io",
+        "medium.com",
+        "convertkit-mail.com",
+        "convertkit-mail2.com",
+        "kit-mail3.com",
+        "tinyletter.com",
+        "mailbrew.com",
+    ];
+    let email = email.trim().to_ascii_lowercase();
+    let Some((_, domain)) = email.split_once('@') else { return false };
+    PLATFORMS.iter().any(|d| domain == *d || domain.ends_with(&format!(".{d}")))
 }
 
 /// A local part that reads as "do not reply to this", or a domain this
@@ -284,6 +502,7 @@ fn bare(from: &str) -> CategorizeInput<'_> {
         list_unsubscribe: None,
         precedence: None,
         auto_submitted: None,
+        subject: None,
         gmail_labels: &[],
         ever_written_to: false,
     }
@@ -371,12 +590,173 @@ mod tests {
                 Category::Important,
             ),
             (
-                "Gmail's CATEGORY_PROMOTIONS reads as a newsletter",
+                "Gmail's CATEGORY_PROMOTIONS reads as a promotion",
                 CategorizeInput {
                     gmail_labels: &["CATEGORY_PROMOTIONS".to_string()],
-                    ..bare("deals@example.com")
+                    ..bare("hello@example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "a list's mail from a shop's address is a promotion",
+                CategorizeInput {
+                    list_unsubscribe: Some("<https://shop.example.com/unsub>"),
+                    subject: Some("Our new autumn collection"),
+                    ..bare("deals@shop.example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "a list's mail sold with a sale's words is a promotion",
+                CategorizeInput {
+                    list_unsubscribe: Some("<https://brand.example.com/unsub>"),
+                    subject: Some("Ends tonight: 30% off everything"),
+                    ..bare("hello@brand.example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "money off is a promotion",
+                CategorizeInput {
+                    list_id: Some("<news.brand.example.com>"),
+                    subject: Some("Take $20 off your next order"),
+                    ..bare("team@brand.example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "a sale sent with Precedence: bulk is a promotion, not a notification",
+                CategorizeInput {
+                    precedence: Some("bulk"),
+                    list_unsubscribe: Some("<mailto:unsub@brand.example.com>"),
+                    subject: Some("Flash sale starts now"),
+                    ..bare("news@brand.example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "a digest that headlines a sale is still a newsletter",
+                CategorizeInput {
+                    list_id: Some("<daily.news.example.com>"),
+                    subject: Some("The sale of a newspaper, and what comes next"),
+                    ..bare("daily@news.example.com")
                 },
                 Category::Newsletter,
+            ),
+            (
+                "a writer's offer on a publishing platform is still their newsletter",
+                CategorizeInput {
+                    list_unsubscribe: Some("<https://writer.substack.com/unsub>"),
+                    subject: Some("Last chance: 50% off a year of the newsletter"),
+                    ..bare("writer@substack.com")
+                },
+                Category::Newsletter,
+            ),
+            (
+                "an offer for a company is not money off",
+                CategorizeInput {
+                    list_id: Some("<daily.news.example.com>"),
+                    subject: Some("The $44bn offer for Twitter, and what it means"),
+                    ..bare("daily@news.example.com")
+                },
+                Category::Newsletter,
+            ),
+            (
+                "100% official, and a bureau in Bogotá, are not a sale",
+                CategorizeInput {
+                    list_id: Some("<daily.news.example.com>"),
+                    subject: Some("It's 100% official: our Bogotá bureau opens"),
+                    ..bare("daily@news.example.com")
+                },
+                Category::Newsletter,
+            ),
+            (
+                "a receipt that sounds like a sale is not a promotion",
+                CategorizeInput {
+                    list_unsubscribe: Some("<https://shop.example.com/unsub>"),
+                    subject: Some("Your Prime Day order has shipped"),
+                    ..bare("store+123@t.shopifyemail.com")
+                },
+                Category::Newsletter,
+            ),
+            (
+                "but money off the next order, said outright, is",
+                CategorizeInput {
+                    list_unsubscribe: Some("<https://shop.example.com/unsub>"),
+                    subject: Some("Thanks! Here's 15% off your next order"),
+                    ..bare("hello@shop.example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "coupons, plural, are still coupons",
+                CategorizeInput {
+                    list_unsubscribe: Some("<https://shop.example.com/unsub>"),
+                    subject: Some("Your weekly coupons are here"),
+                    ..bare("hello@shop.example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "money off in pounds",
+                CategorizeInput {
+                    list_unsubscribe: Some("<https://brand.example.co.uk/unsub>"),
+                    subject: Some("Here's £15 off, just for you"),
+                    ..bare("hello@brand.example.co.uk")
+                },
+                Category::Promotion,
+            ),
+            (
+                "a newsletter's words that only look like a sale's",
+                CategorizeInput {
+                    list_id: Some("<weekly.dev.example.com>"),
+                    subject: Some("How to use code review, and a workshop the team ran"),
+                    ..bare("weekly@dev.example.com")
+                },
+                Category::Newsletter,
+            ),
+            (
+                "a shop's word inside another word is not a shop",
+                CategorizeInput {
+                    list_id: Some("<weekly.example.com>"),
+                    subject: Some("Issue 112"),
+                    ..bare("dealsmith@example.com")
+                },
+                Category::Newsletter,
+            ),
+            (
+                "a friend selling something, with no list at all, is a friend",
+                CategorizeInput {
+                    subject: Some("20% off at my bakery this weekend!"),
+                    ever_written_to: true,
+                    ..bare("dana@example.com")
+                },
+                Category::Important,
+            ),
+            (
+                "a machine's notice that sounds like a sale, with no list, is a notification",
+                CategorizeInput {
+                    subject: Some("Last chance to confirm your sign-in"),
+                    ..bare("alerts-noreply@bank.example.com")
+                },
+                Category::Notification,
+            ),
+            (
+                "a shop's own address is a promotion even with no list header",
+                CategorizeInput {
+                    precedence: Some("bulk"),
+                    subject: Some("Picked for you"),
+                    ..bare("offers@shop.example.com")
+                },
+                Category::Promotion,
+            ),
+            (
+                "a receipt from a no-reply address is still a notification",
+                CategorizeInput {
+                    subject: Some("Your order has shipped"),
+                    ..bare("noreply@shop.example.com")
+                },
+                Category::Notification,
             ),
             (
                 "Gmail's CATEGORY_UPDATES reads as a notification",

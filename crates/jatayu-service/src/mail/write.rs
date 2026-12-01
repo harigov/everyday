@@ -444,7 +444,7 @@ fn reply_eligible<'a>(
     thread: &Thread,
     messages: &'a [Message],
 ) -> Option<&'a Message> {
-    if matches!(thread.category, Some(Category::Newsletter) | Some(Category::Notification)) {
+    if thread.category.is_some_and(Category::is_bulk) {
         return None;
     }
     let newest = messages.last()?;
@@ -1179,6 +1179,14 @@ mod tests {
         let account = account();
         let t = thread(account.id, Some(Category::Newsletter));
         let messages = [message("sender@example.com", "Digest", "this week's picks")];
+        assert!(reply_eligible(&account, &t, &messages).is_none());
+    }
+
+    #[test]
+    fn a_promotion_thread_is_not_eligible() {
+        let account = account();
+        let t = thread(account.id, Some(Category::Promotion));
+        let messages = [message("deals@example.com", "30% off", "this weekend only")];
         assert!(reply_eligible(&account, &t, &messages).is_none());
     }
 

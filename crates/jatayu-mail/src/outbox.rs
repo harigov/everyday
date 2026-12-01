@@ -748,10 +748,10 @@ async fn outgoing<S: MailSession, T: Sender, L: Lookups>(
             method: part.method.clone(),
             ics: part.ics.clone(),
         }),
-        // Never set here: [`send`] is the one caller that ever needs a
-        // stable id, and it sets this field itself on the [`Outgoing`] this
-        // returns before handing it to [`compose::build`]. `append_draft`
-        // takes what this leaves -- `None`, a fresh id every autosave.
+        // Never set here: [`send`] sets the stable id a send needs itself,
+        // and `append_draft` a fresh one every autosave that names the draft
+        // ([`compose::generate_draft_copy_id`]), each on the [`Outgoing`]
+        // this returns before handing it to [`compose::build`].
         message_id: None,
     })
 }
@@ -1082,7 +1082,12 @@ async fn append_draft<S: MailSession, T: Sender, L: Lookups>(
         return Err(MailError::Unsupported("a Drafts mailbox"));
     };
 
-    let built = build(&draft, ctx).await?;
+    // A fresh `Message-ID` every upload, which names the draft it is a copy
+    // of: whichever copy of it a thread meets, however it got there, is this
+    // draft's and not a stranger's (`jatayu_core::mail::draft_of_copy`).
+    let mut out = outgoing(&draft, ctx).await?;
+    out.message_id = Some(compose::generate_draft_copy_id(&out.message_id_domain, draft.id));
+    let built = compose::build(&out).map_err(|e| MailError::Protocol(e.to_string()))?;
     let uid = match ctx.session.append(&drafts_mailbox, &built.raw, Flags::DRAFT).await? {
         Some(uid) => Some(uid),
         // Best-effort: not finding it costs one extra copy, as it always did.
@@ -1108,14 +1113,6 @@ async fn append_draft<S: MailSession, T: Sender, L: Lookups>(
         None => true,
     };
     Ok(Executed::Appended { uid, message_id: Some(built.message_id), replaced })
-}
-
-async fn build<S: MailSession, T: Sender, L: Lookups>(
-    draft: &Draft,
-    ctx: &ExecContext<'_, S, T, L>,
-) -> Result<Built> {
-    let out = outgoing(draft, ctx).await?;
-    compose::build(&out).map_err(|e| MailError::Protocol(e.to_string()))
 }
 
 #[cfg(test)]
@@ -2340,6 +2337,35 @@ Original body.\r\n"
         let (append, delete) = (at("append to Drafts").unwrap(), at("delete 41").unwrap());
         assert!(append < delete, "the fresh copy goes up first: {:?}", session.calls);
         assert!(at("expunge on Some(\"Drafts\")").is_some(), "{:?}", session.calls);
+    }
+
+    /// Every upload has a `Message-ID` of its own that names the draft, so a
+    /// thread can tell any copy of it -- not only the last -- for this draft's.
+    #[tokio::test]
+    async fn every_upload_of_a_draft_names_it_in_a_message_id_of_its_own() {
+        let account = AccountId::new();
+        let draft = simple_draft(account);
+        let id = draft.id;
+        let lookups = FakeLookups::new(false)
+            .with_draft(draft)
+            .with_special_use(MailboxRole::Drafts, "Drafts");
+        let mut session = FakeSession::default();
+        let sender = FakeSender::default();
+        let mut ctx = ExecContext { session: &mut session, sender: &sender, lookups: &lookups };
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let outcome = execute(&op(account, OpKind::AppendDraft, OpTarget::Draft(id)), &mut ctx)
+                .await
+                .unwrap();
+            let Executed::Appended { message_id: Some(message_id), .. } = outcome else {
+                panic!("not appended: {outcome:?}");
+            };
+            assert_eq!(jatayu_core::mail::draft_of_copy(&message_id), Some(id), "{message_id}");
+            ids.push(message_id);
+        }
+        assert_ne!(ids[0], ids[1], "each upload is a message of its own");
+        let raw = String::from_utf8_lossy(&session.appended[0].1).to_string();
+        assert!(raw.contains(&format!("<{}>", ids[0])), "the header carries it: {raw}");
     }
 
     /// The old copy refusing to go leaves the fresh one in place and says so,

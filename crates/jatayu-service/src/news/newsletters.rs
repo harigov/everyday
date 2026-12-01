@@ -154,6 +154,7 @@ pub async fn refresh(
     let now = svc.now();
     if matches!(source.kind, SourceKind::Newsletters) {
         rehome(svc, vault, source.id).await?;
+        retire_promotions(svc, vault).await;
     }
     let from = match state.watermark {
         Some(mark) if reads_filed(source) => {
@@ -221,6 +222,108 @@ pub async fn refresh(
         format!("stored the new issues but could not move them out of the inbox: {}", e.message)
     })?;
     Ok(inserted.len() as u32)
+}
+
+/// How many of a found newsletter's latest issues [`retire_promotions`] looks
+/// at.
+const RETIRE_LOOK: usize = 3;
+
+/// Take out of the Feed the newsletters it found for itself that Mail now
+/// files under Promotions: every one of its latest issues ([`RETIRE_LOOK`]) is
+/// a promotion. Newsletters and promotions were one category, so every shop
+/// that had an address became a newsletter here; sorted apart, those are not
+/// newsletters, and nothing else would take them away. Only one this turn
+/// found and nobody has made their own ([`kept_by_the_person`]) -- deleting
+/// a source takes its stories with it -- and not turned down either, so a
+/// real newsletter the same sender starts is found again. Best-effort: what
+/// could not be read or removed now is looked at again next turn.
+async fn retire_promotions(svc: &Arc<Service>, vault: &Arc<Vault>) {
+    let retired = {
+        let vault = vault.clone();
+        blocking(move || {
+            let mut gone = Vec::new();
+            let mut queued: Option<HashSet<NewsSourceId>> = None;
+            for source in vault.news_sources()? {
+                if !source.found || !matches!(source.kind, SourceKind::Mail { .. }) {
+                    continue;
+                }
+                let latest = stories_mail(&vault, source.id, RETIRE_LOOK)?;
+                if latest.is_empty()
+                    || !latest.iter().all(|m| m.category == Some(Category::Promotion))
+                {
+                    continue;
+                }
+                // Read only once a source is a candidate: most turns have none.
+                let queued = match &mut queued {
+                    Some(queued) => queued,
+                    None => queued.insert(queued_sources(&vault)?),
+                };
+                if kept_by_the_person(&vault, &source, queued)? {
+                    continue;
+                }
+                vault.delete_news_source(source.id)?;
+                gone.push(source.id);
+            }
+            Ok(gone)
+        })
+        .await
+    };
+    match retired {
+        Ok(gone) if !gone.is_empty() => {
+            for id in gone {
+                svc.news_recovered(id);
+            }
+            svc.events().changed(Change::new(Kind::NewsSource, events::Op::Deleted));
+        }
+        Ok(_) => {}
+        Err(e) => tracing::debug!(error = %e.message, "could not look for promotions in the Feed"),
+    }
+}
+
+/// Whether the person has made a found newsletter their own: changed anything
+/// one starts without -- its name, folder, mute words, how long it keeps
+/// issues, what it does with them -- or kept one of its issues, saved or in
+/// Up Next.
+fn kept_by_the_person(
+    vault: &Vault,
+    source: &NewsSource,
+    queued: &HashSet<NewsSourceId>,
+) -> jatayu_core::Result<bool> {
+    let SourceKind::Mail { sender, name } = &source.kind else { return Ok(true) };
+    let found_as = if name.is_empty() { sender } else { name };
+    let changed = source.title != *found_as
+        || !source.folder.is_empty()
+        || source.paused
+        || source.retention.is_some()
+        || source.keep_out_of_inbox
+        || source.trash_mail
+        || !source.mute.is_empty()
+        || !source.automation.is_default()
+        || source.full_text
+        || !source.images;
+    if changed || queued.contains(&source.id) {
+        return Ok(true);
+    }
+    let saved =
+        StoryQuery { sources: vec![source.id], saved_only: true, limit: 1, ..Default::default() };
+    Ok(!vault.stories(&saved)?.stories.is_empty())
+}
+
+/// The sources with a story in Up Next.
+fn queued_sources(vault: &Vault) -> jatayu_core::Result<HashSet<NewsSourceId>> {
+    let mut sources = HashSet::new();
+    for entry in vault.queue()? {
+        if let jatayu_core::news::ContentRef::Story(id) = entry.what {
+            match vault.story(id) {
+                Ok(story) => {
+                    sources.insert(story.source_id);
+                }
+                Err(jatayu_core::Error::NotFound { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(sources)
 }
 
 /// Does this source read the messages Mail files under Newsletters, which a

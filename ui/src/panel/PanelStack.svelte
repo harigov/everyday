@@ -182,8 +182,10 @@
     closing = keepCards(closing, next)
     settleSent(next)
     if (hovered !== null && !next.some((card) => card.id === hovered)) hovered = null
-    // A box taken away with the keyboard in it says nothing as it goes.
-    if (typing !== null && !next.some((card) => card.id === typing)) {
+    // A box taken away with the keyboard in it says nothing as it goes --
+    // with its card, or from a card that stays: a question answered in a
+    // conversation stays up, without its box, until the reply comes.
+    if (typing !== null && !next.some((card) => card.id === typing && hasBox(card))) {
       typing = null
       wantKeyboard(false)
     }
@@ -444,6 +446,11 @@
     if (want === keyboard || !source) return
     keyboard = want
     source.focus(want).catch(console.error)
+  }
+
+  /** Whether `card` has a box to type in. */
+  function hasBox(card: Panel): boolean {
+    return card.blocks?.some((block) => block.type === 'input') ?? false
   }
 
   /** A box to type in: the panel's text fields. */

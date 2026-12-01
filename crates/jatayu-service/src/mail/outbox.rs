@@ -1056,10 +1056,17 @@ fn draft_changed(svc: &Arc<Service>, id: DraftId) {
 
 /// Take one of a draft's own server copies out of the vault, by its
 /// `Message-ID`, or the mailbox name and uid the draft remembered it under:
-/// every filing of it where a draft lives ([`draft_place`]), since on Gmail
-/// the one message is in Drafts and All Mail both. Left in All Mail alone, it
-/// no longer matched its draft's copy and came back as a draft card of its
-/// own until a sync pass reaped it.
+/// every filing of it but Trash and Spam, since on Gmail the one message is
+/// in Drafts and All Mail both, and under any label Gmail gave it -- Important,
+/// most often, for a reply in a conversation it rates. Left in All Mail, or
+/// under a label, it no longer matched its draft's copy and came back as a
+/// draft card of its own until a sync pass reaped it: under the reply being
+/// written, one card per autosave, there after an upload and gone after the
+/// next pass. The copy is off the server -- deleted, or on Gmail moved to
+/// Trash and purged there -- so no filing of it but Trash's can still be
+/// true, and one left in Trash is no thread's to show. Only where a draft
+/// lives ([`draft_place`]) for a copy found by uid, which may be another
+/// message.
 ///
 /// Not by uid, which finds nothing on Gmail -- or the wrong message: sync
 /// files a draft under the Drafts label at All Mail's uid, not the Drafts uid
@@ -1084,7 +1091,8 @@ fn forget_copy(
     // sync stores every message under -- one lookup -- and by uid only when
     // it has none. A copy never synced is not found, and has nothing here to
     // forget.
-    let found = match copy.real_message_id() {
+    let by_id = copy.real_message_id();
+    let found = match by_id {
         Some(id) => match vault.mail_message_by_header(account, id)? {
             Some(id) => Some(vault.mail_message(id)?),
             None => None,
@@ -1097,7 +1105,11 @@ fn forget_copy(
     let mut removed = Vec::new();
     for (mailbox, uid) in vault.mail_message_locations(message.id)? {
         let role = mailboxes.iter().find(|m| m.id == mailbox).map(|m| m.role);
-        if mailbox == drafts.id || role.is_some_and(draft_place) {
+        let stale = match by_id {
+            Some(_) => !role.is_some_and(MailboxRole::empties),
+            None => mailbox == drafts.id || role.is_some_and(draft_place),
+        };
+        if stale {
             match vault.remove_mail_uids(mailbox, &[uid]) {
                 Ok(dead) => removed.extend(dead),
                 Err(e) => tracing::warn!(error = %e, "could not forget a filing of a draft's copy"),
