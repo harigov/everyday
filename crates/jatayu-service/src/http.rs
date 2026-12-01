@@ -155,11 +155,33 @@ pub fn client() -> CommandResult<&'static reqwest::Client> {
 /// [`client`], except that an endpoint on this computer itself (`localhost`,
 /// `127.0.0.1`: Ollama, a speech or image engine run next to the server) is
 /// reached over [`host_client`] on a server holding several people, since
-/// the engines an administrator runs are there and nothing else a person
-/// could type for one is. An address elsewhere on the server's network, a
-/// LAN or a tailnet, stays out of reach.
+/// the engines an administrator runs are there. That exemption is a
+/// trade-off, not a proof: nothing here can tell an engine the administrator
+/// started from another loopback service a person typed a port for, so
+/// narrowing it to administrator-configured engines is left to the settings
+/// that may write an endpoint (owner-only). An address elsewhere on the
+/// server's network, a LAN or a tailnet, stays out of reach -- including one
+/// written as a number, which the resolver filter in [`client`] never sees
+/// and which is refused here before any request is built.
 pub fn model_client(endpoint: &str) -> CommandResult<&'static reqwest::Client> {
-    if jatayu_core::llm::is_loopback(endpoint) { host_client() } else { client() }
+    if jatayu_core::llm::is_loopback(endpoint) {
+        return host_client();
+    }
+    if jatayu_core::host::is_multi_user() {
+        let with_scheme;
+        let text = if endpoint.contains("://") {
+            endpoint
+        } else {
+            with_scheme = format!("http://{endpoint}");
+            &with_scheme
+        };
+        if let Some(host) =
+            reqwest::Url::parse(text).ok().and_then(|u| u.host_str().map(String::from))
+        {
+            refuse_private_host(&host)?;
+        }
+    }
+    client()
 }
 
 /// The shared client with no address filter: the one that reaches the

@@ -45,13 +45,21 @@ impl SqlStore {
         let rows = self
             .read()
             .query("SELECT id, summary FROM trash ORDER BY deleted_us DESC, id DESC", &[])?;
-        rows.into_iter()
-            .map(|row| {
-                let id: TrashId =
-                    row.text(0)?.parse().map_err(|e| Error::Invalid(format!("{e}")))?;
-                self.unseal(&trash_summary_aad(id), &row.bytes(1)?)
-            })
-            .collect()
+        // One entry that no longer opens -- a summary sealed under a key since
+        // replaced, a row damaged on disk -- is left out rather than failing
+        // the whole list, so Recently deleted still shows what does open and
+        // the sweep (which reads ids apart from summaries) still lets it go.
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Ok(id) = row.text(0)?.parse::<TrashId>() else { continue };
+            match self.unseal::<TrashSummary>(&trash_summary_aad(id), &row.bytes(1)?) {
+                Ok(summary) => list.push(summary),
+                Err(e) => {
+                    tracing::warn!(%id, error = %e, "trash: an entry's summary does not open")
+                }
+            }
+        }
+        Ok(list)
     }
 
     pub(crate) fn forget_trashed(&self, id: TrashId) -> Result<()> {

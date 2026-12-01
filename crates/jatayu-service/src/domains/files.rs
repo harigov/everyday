@@ -489,16 +489,26 @@ async fn list_files(svc: Arc<Service>, ctx: Ctx, args: ListFiles) -> CommandResu
 }
 
 /// One page of what a mirror syncs: id, mirror path, size, hash, kind. Health's
-/// files are left out by the vault itself, for any caller whatever it holds,
-/// so this does not consult [`sees_origin`]. `includeSealed` in the page says
-/// whether sealed files are among the rows (only on a server holding several
-/// people's vaults).
+/// files are left out by the vault itself, for any caller whatever it holds;
+/// those of every other origin the caller may not see ([`sees_origin`]) are
+/// dropped here, after the page is cut so that `next` still follows the last
+/// row the vault gave and paging advances over a page that loses rows. A
+/// row left in would hand its name and hash to a caller the by-id commands
+/// refuse. `includeSealed` in the page says whether sealed files are among
+/// the rows (only on a server holding several people's vaults).
 async fn list_file_index(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ListFileIndex,
 ) -> CommandResult<jatayu_core::files::MirrorPage> {
-    svc.on_vault(move |vault| vault.mirror_index(args.after, args.limit.unwrap_or(5000))).await
+    svc.on_vault(move |vault| {
+        let mut page = vault.mirror_index(args.after, args.limit.unwrap_or(5000))?;
+        if !hidden_origins(&ctx).is_empty() {
+            page.rows.retain(|row| vault.file(row.id).is_ok_and(|f| sees_origin(&ctx, f.origin)));
+        }
+        Ok(page)
+    })
+    .await
 }
 
 /// Replace a file's bytes with a finished upload, compare-and-swap on the hash.

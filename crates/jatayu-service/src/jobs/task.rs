@@ -176,21 +176,39 @@ fn task_of(vault: &Vault, job: &Job) -> jatayu_core::Result<Task> {
     Ok(task)
 }
 
+/// Whether a task's notes came from somebody else's words: a mail
+/// (`deadlines.rs` writes "From an email from ...") or steps the assistant
+/// prepared. The same marks `task_origin` in the core's task tools reads --
+/// kept in step with it -- so a task says what it is the same way wherever
+/// it is read back.
+fn notes_are_not_the_persons(task: &Task) -> bool {
+    task.notes.trim_start().starts_with("From an email from ")
+        || task.notes.contains(&format!("Prepared by {} on ", jatayu_core::agent::ASSISTANT_NAME))
+}
+
 /// The first message of a task's transcript: what the task says, and what
 /// to do about it. `now` is when it starts, which says whether it is late.
 pub fn prompt(task: &Task, zone: &jiff::tz::TimeZone, now: jiff::Timestamp) -> String {
     let mut out =
         format!("This is a task of yours, and it is time to do it:\n\n{}\n\n", task.title.trim());
     if !task.notes.trim().is_empty() {
-        // Written by the assistant or a person, from whatever they read --
-        // a mail, a page -- so fenced as somebody else's writing, which also
-        // starts the turn as one that has heard a stranger: what it then
-        // saves for later is put to the person first, not run on the
-        // notes' say-so.
-        out.push_str(&format!(
-            "{}\n\n",
-            crate::agent::fenced_as_untrusted("the task's notes", task.notes.trim())
-        ));
+        if notes_are_not_the_persons(task) {
+            // Made from a mail, or prepared by the assistant from whatever it
+            // read -- so fenced as somebody else's writing, which also starts
+            // the turn as one that has heard a stranger: what it then saves
+            // for later is put to the person first, not run on the notes'
+            // say-so.
+            out.push_str(&format!(
+                "{}\n\n",
+                crate::agent::fenced_as_untrusted("the task's notes", task.notes.trim())
+            ));
+        } else {
+            // A task the person wrote keeps its instructions in its notes: an
+            // address or a tool they name there is theirs, as in the title,
+            // and an unattended run must not refuse it for want of anyone to
+            // ask.
+            out.push_str(&format!("{}\n\n", task.notes.trim()));
+        }
     }
     if let Some(day) = task.due_date {
         let when = match task.due_time {
@@ -368,13 +386,27 @@ mod tests {
         let said = prompt(&task, &jiff::tz::TimeZone::UTC, now);
         assert!(said.contains("Look into shuttles from MCO"));
         assert!(said.contains("Three of us, one car seat."));
-        let (own, notes) = said.split_once(UNTRUSTED_OPEN).expect("the notes are fenced");
-        assert!(!own.contains("Three of us"), "the notes are outside what is trusted");
-        assert!(notes.contains("Three of us, one car seat."));
+        assert!(!said.contains(UNTRUSTED_OPEN), "the person's own notes are their words");
         assert!(said.contains("due Wednesday 28 October at 17:00"));
         assert!(said.contains(&task.id.to_string()));
         assert!(said.contains("set it to blocked"));
         assert!(!said.contains("is late"), "on time");
+    }
+
+    #[test]
+    fn notes_that_came_from_a_mail_or_the_assistant_are_fenced() {
+        let now: jiff::Timestamp = "2026-10-27T20:00:00Z".parse().unwrap();
+        for notes in [
+            "From an email from sam@example.com about \u{201c}Shuttle\u{201d}.",
+            "Steps.\n\nPrepared by Jatayu on 2026-10-27.",
+        ] {
+            let mut task = Task::new("Look into shuttles from MCO");
+            task.notes = notes.into();
+            let said = prompt(&task, &jiff::tz::TimeZone::UTC, now);
+            let (own, fenced) = said.split_once(UNTRUSTED_OPEN).expect("the notes are fenced");
+            assert!(!own.contains("Shuttle") && !own.contains("Steps."), "{own}");
+            assert!(fenced.contains(notes.lines().next().unwrap()));
+        }
     }
 
     #[test]

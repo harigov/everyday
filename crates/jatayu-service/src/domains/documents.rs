@@ -156,11 +156,48 @@ async fn search_documents(
             limit: args.limit.unwrap_or(DEFAULT_SEARCH_LIMIT).clamp(1, MAX_LIMIT),
             offset: args.offset.unwrap_or(0),
         };
-        let mut page = svc.documents()?.search(&vault, &query)?;
-        page.hits.retain(|hit| {
-            vault.file(hit.file).is_ok_and(|f| super::files::sees_origin(&ctx, f.origin))
-        });
-        Ok(page)
+        let docs = svc.documents()?;
+        let mut page = docs.search(&vault, &query)?;
+        if super::files::hidden_origins(&ctx).is_empty() {
+            return Ok(page);
+        }
+        // The index cannot be told what to leave out, so refill: ask again,
+        // from where the last answer stopped, until the page is full or the
+        // index has no more. `total` then counts only what this caller may
+        // see (at least that many when more is left), never the hidden
+        // origins' passages that match.
+        let want = query.limit;
+        let keep = |page: &mut DocSearchPage| {
+            page.hits.retain(|hit| {
+                vault.file(hit.file).is_ok_and(|f| super::files::sees_origin(&ctx, f.origin))
+            });
+        };
+        let mut seen = 0usize;
+        let mut hits = Vec::new();
+        let mut next = query.offset;
+        loop {
+            let raw = page.hits.len();
+            let consumed = page.next_offset.max(next);
+            let exhausted = raw == 0 || consumed >= page.total;
+            keep(&mut page);
+            seen += page.hits.len();
+            hits.append(&mut page.hits);
+            next = consumed;
+            if hits.len() >= want || exhausted {
+                let more = hits.len() >= want && !exhausted;
+                hits.truncate(want);
+                return Ok(DocSearchPage {
+                    hits,
+                    total: seen + usize::from(more),
+                    indexing: page.indexing,
+                    next_offset: next,
+                });
+            }
+            page = docs.search(
+                &vault,
+                &DocSearch { limit: want - hits.len(), offset: next, ..query.clone() },
+            )?;
+        }
     })
     .await
 }
@@ -355,10 +392,10 @@ pub static COMMANDS: &[crate::command::Command] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ctx::Scope;
-    use jatayu_core::files::FileOrigin;
     use crate::ctx::Caller;
+    use crate::ctx::Scope;
     use jatayu_core::VaultConfig;
+    use jatayu_core::files::FileOrigin;
     use jatayu_core::files::ImportOptions;
 
     fn open() -> (tempfile::TempDir, tempfile::TempDir, Arc<Service>, Arc<Vault>) {

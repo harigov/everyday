@@ -933,6 +933,15 @@ impl Service {
         self.lock_gate.lock().await
     }
 
+    /// [`Service::lock_gate`] for a caller on a thread of its own (the app's
+    /// start-up and keychain auto-unlock run in `spawn_blocking`), so the
+    /// unlock and the start of the supervised tasks that follows it cannot be
+    /// split by a lock or the idle auto-lock. Never call it from async code:
+    /// it blocks the thread, and tokio refuses that on a runtime thread.
+    pub fn lock_gate_blocking(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock_gate.blocking_lock()
+    }
+
     /// Say the vault has unlocked, and act on it.
     ///
     /// The other half of [`Service::locked`]: every task that was running

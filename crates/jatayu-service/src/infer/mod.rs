@@ -297,8 +297,9 @@ pub fn pool() -> Option<&'static Pool> {
     POOL.get()
 }
 
-/// How many worker processes this process has started. A test hook: personal
-/// mode must start none.
+/// How many engine worker processes this process has started (the parse
+/// worker, which personal installations run too, is not one). A test hook:
+/// personal mode must start none.
 pub fn workers_started() -> usize {
     STARTED.load(Ordering::Relaxed)
 }
@@ -306,7 +307,10 @@ pub fn workers_started() -> usize {
 static STARTED: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn note_started() {
+pub(crate) fn note_started(kind: Kind) {
+    if kind == Kind::Parse {
+        return;
+    }
     STARTED.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -419,6 +423,16 @@ mod tests {
         assert_eq!(enable(config), Err(InferError::NotMultiUser));
         assert!(pool().is_none());
         assert_eq!(workers_started(), 0, "nothing was started, or even looked for");
+    }
+
+    /// The parse lane is not an engine: it runs on personal installations
+    /// too, so starting its worker is not counted against the rule that
+    /// engines never start there (other tests in the process start one).
+    #[test]
+    fn the_parse_lane_is_not_counted_among_the_engines() {
+        let before = workers_started();
+        note_started(Kind::Parse);
+        assert_eq!(workers_started(), before);
     }
 
     #[test]

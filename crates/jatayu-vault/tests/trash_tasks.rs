@@ -3,6 +3,7 @@
 //! record reads as it did before, and the entry is gone from the list.
 
 mod support;
+use jatayu_core::Completable;
 use jatayu_core::Vault;
 use jatayu_core::purpose::{Area, Goal, Purpose};
 use jatayu_core::recurrence::{Frequency, Recurrence};
@@ -188,4 +189,55 @@ fn a_tracker_comes_back_with_its_readings_and_a_reading_on_its_own() {
     assert_eq!(v.tracker(tracker.id).unwrap(), tracker_before);
     assert_eq!(v.readings(&query).unwrap(), readings_before);
     assert!(v.trashed().unwrap().is_empty());
+}
+
+#[test]
+fn a_subtask_is_not_put_back_under_a_parent_that_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let parent = Task::new("Plan the trip");
+    v.save_task(&parent).unwrap();
+    let sub = Task::new("Book flights").under(parent.id);
+    v.save_task(&sub).unwrap();
+
+    v.delete_task(sub.id).unwrap();
+    let sub_entry = the_only_entry(&v, TrashKind::Task);
+    v.delete_task(parent.id).unwrap();
+    // The parent's entry holds only the subtasks that still existed.
+    assert!(v.restore_trashed(sub_entry).is_err(), "no orphan under a missing parent");
+    assert!(v.tasks(&TaskQuery::default()).unwrap().is_empty());
+
+    let parent_entry =
+        v.trashed().unwrap().into_iter().find(|s| s.record_id == parent.id.to_string()).unwrap().id;
+    v.restore_trashed(parent_entry).unwrap();
+    v.restore_trashed(sub_entry).unwrap();
+    assert_eq!(v.task(sub.id).unwrap().parent_id, Some(parent.id));
+}
+
+#[test]
+fn a_long_title_already_stored_can_still_be_saved_and_put_back() {
+    use jatayu_core::trash::{Trashed, tasks::TrashedGoal};
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let area = Area::new("Health");
+    v.save_area(&area).unwrap();
+    // A title written before the cap, which `save_goal` would now refuse as new.
+    let mut goal = Goal::new(area.id, "x".repeat(150));
+    assert!(v.save_goal(&goal).is_err());
+    v.keep_deleted(
+        goal.id.to_string(),
+        "long".into(),
+        None,
+        Trashed::Goal(TrashedGoal { goal: goal.clone() }),
+    )
+    .unwrap();
+    v.restore_trashed(the_only_entry(&v, TrashKind::Goal)).unwrap();
+    assert_eq!(v.goal(goal.id).unwrap().title.len(), 150, "put back as it was");
+
+    // Changing something else about it is not held to the cap...
+    goal.set_status(jatayu_core::purpose::GoalStatus::Done);
+    v.save_goal(&goal).unwrap();
+    // ...but changing the title is.
+    goal.title = "y".repeat(151);
+    assert!(v.save_goal(&goal).is_err());
 }

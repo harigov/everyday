@@ -16,8 +16,10 @@
 //! - **Open** only `http` and `https` addresses, with no control characters,
 //!   and files by id (they are the files catalog's, which is the files folder;
 //!   see `crate::files` for what is refused even from there).
-//! - **Type** and **read the selection** only while a talk session started on
-//!   this desktop is live: typing is the person's own keyboard.
+//! - **Type** and **read the selection** are not decided here: whether a
+//!   talk session started on this desktop is live is known to the desk link
+//!   (`NO_TYPIST` in `jatayu_server::client::desk_link`) and the talk session,
+//!   which refuse them before a call reaches this policy.
 //! - **Copy** is allowed: it only puts words on the clipboard, and the portal
 //!   asks on Wayland.
 
@@ -29,8 +31,6 @@ pub struct DeskPolicy<'a> {
     /// The ids of the applications this desktop lists as installed
     /// (`Desk::apps`). Empty where it lists none, which allows no launch.
     pub apps: &'a [String],
-    /// Whether a talk session this desktop started is live now.
-    pub typing_live: bool,
 }
 
 impl DeskPolicy<'_> {
@@ -52,16 +52,11 @@ impl DeskPolicy<'_> {
                     Err("That application isn't installed.")
                 }
             }
-            DeskCall::TypeText { .. } | DeskCall::SelectedText => {
-                if self.typing_live {
-                    Ok(())
-                } else {
-                    Err("Nothing on your computer can type just now.")
-                }
-            }
             // By id into the files catalog; what a file may be opened as is
             // `crate::files`'s to refuse.
-            DeskCall::OpenFile { .. }
+            DeskCall::TypeText { .. }
+            | DeskCall::SelectedText
+            | DeskCall::OpenFile { .. }
             | DeskCall::ShowSection { .. }
             | DeskCall::Apps
             | DeskCall::Media { .. }
@@ -109,7 +104,7 @@ mod tests {
     #[test]
     fn only_listed_applications_are_launched() {
         let apps = vec!["org.gnome.Nautilus.desktop".to_string(), "firefox.desktop".to_string()];
-        let policy = DeskPolicy { apps: &apps, typing_live: false };
+        let policy = DeskPolicy { apps: &apps };
         assert!(policy.allows(&call_launch("org.gnome.Nautilus.desktop")).is_ok());
         assert!(policy.allows(&call_launch("firefox")).is_ok());
         for refused in [
@@ -124,24 +119,13 @@ mod tests {
         ] {
             assert!(policy.allows(&call_launch(refused)).is_err(), "{refused:?}");
         }
-        let none = DeskPolicy { apps: &[], typing_live: false };
+        let none = DeskPolicy { apps: &[] };
         assert!(none.allows(&call_launch("firefox")).is_err());
     }
 
     #[test]
-    fn typing_needs_a_live_talk_session() {
-        let text = DeskCall::TypeText { text: "hi".into() };
-        let quiet = DeskPolicy { apps: &[], typing_live: false };
-        assert!(quiet.allows(&text).is_err());
-        assert!(quiet.allows(&DeskCall::SelectedText).is_err());
-        let talking = DeskPolicy { apps: &[], typing_live: true };
-        assert!(talking.allows(&text).is_ok());
-        assert!(talking.allows(&DeskCall::SelectedText).is_ok());
-    }
-
-    #[test]
     fn links_are_web_addresses_and_the_rest_is_allowed() {
-        let policy = DeskPolicy { apps: &[], typing_live: false };
+        let policy = DeskPolicy { apps: &[] };
         let open = |url: &str| DeskCall::OpenUrl { url: url.to_string() };
         assert!(policy.allows(&open("https://example.com/a?b=c")).is_ok());
         assert!(policy.allows(&open("HTTP://example.com")).is_ok());

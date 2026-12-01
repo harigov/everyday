@@ -99,7 +99,23 @@ impl Vault {
         let Some(entry) = present(self.entry(id))? else { return Ok(None) };
         let title = entry.display_title();
         let detail = Some(entry.local_date.to_string());
-        self.keep_deleted(id.to_string(), title, detail, Trashed::Entry(TrashedEntry { entry }))
+        let readings = self.read(|u| match u.store.trackers() {
+            Some(t) => Ok(t
+                .list_readings(&crate::store::trackers::ReadingQuery {
+                    entry_id: Some(id),
+                    ..Default::default()
+                })?
+                .into_iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>()),
+            None => Ok(Vec::new()),
+        })?;
+        self.keep_deleted(
+            id.to_string(),
+            title,
+            detail,
+            Trashed::Entry(TrashedEntry { entry, readings }),
+        )
     }
 
     /// Keep a journal with every entry in it and the readings its delete will
@@ -150,7 +166,18 @@ impl TrashPayload for TrashedNote {
             vault.save_transcript(transcript)?;
         }
         for recording in &self.recordings {
-            vault.save_recording(recording)?;
+            // The snapshot is the recording as it stood at the delete. One
+            // that has since been linked to another note (a rejoined meeting
+            // writes a fresh one) keeps that link; writing the old copy over
+            // it would point the recording back here and orphan the new note.
+            let moved_on = match vault.recording(recording.id) {
+                Ok(now) => now.note_id.is_some_and(|n| n != self.note.id),
+                Err(Error::NotFound { .. }) => false,
+                Err(e) => return Err(e),
+            };
+            if !moved_on {
+                vault.save_recording(recording)?;
+            }
         }
         Ok(())
     }
@@ -175,7 +202,35 @@ impl TrashPayload for TrashedWritingAssist {
 
 impl TrashPayload for TrashedEntry {
     fn restore(self, vault: &Vault) -> Result<()> {
-        vault.overwrite_entry(&self.entry)
+        // An entry under a journal that is gone would be in no list; say
+        // which step is missing, as a goal does for its area.
+        if vault.journal(self.entry.journal_id).is_err() {
+            return Err(Error::Invalid(
+                "this entry's journal has been deleted; put the journal back first".into(),
+            ));
+        }
+        vault.overwrite_entry(&self.entry)?;
+        // File the detached readings under it again -- those still there and
+        // not filed under something else since.
+        let id = self.entry.id;
+        for reading_id in &self.readings {
+            let filed = vault.write(|u| {
+                let Some(t) = u.store.trackers() else { return Ok(false) };
+                match t.get_reading(*reading_id) {
+                    Ok(mut r) if r.entry_id.is_none() => {
+                        r.entry_id = Some(id);
+                        t.put_reading(&r)?;
+                        Ok(true)
+                    }
+                    Ok(_) | Err(Error::NotFound { .. }) => Ok(false),
+                    Err(e) => Err(e),
+                }
+            })?;
+            if filed {
+                vault.wrote(RecordKind::Reading, reading_id);
+            }
+        }
+        Ok(())
     }
 
     fn release(&self, vault: &Vault) -> Result<()> {

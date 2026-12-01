@@ -594,3 +594,44 @@ fn an_invitation_on_screen_counts_as_a_strangers_words() {
     assert!(text.contains("Quarterly review"), "{text}");
     assert!(!text.chars().any(jatayu_core::hidden::is_hidden), "{text:?}");
 }
+
+/// Recently deleted keeps one occurrence, never a whole series, and never an
+/// event whose guests were told: the tool may only promise what the service
+/// keeps, because the chat gate lets a recoverable delete through on the
+/// person's typed request alone.
+#[test]
+fn only_a_delete_the_service_keeps_is_promised_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let calendar = a_google_calendar(&vault, "Work");
+    let one_off = a_synced_event(&vault, &calendar, &[]);
+    let mut repeating = one_off.clone();
+    repeating.id = EventId::new();
+    repeating.uid = "weekly".into();
+    repeating.series = Some("weekly-master".into());
+    let mut guested = one_off.clone();
+    guested.id = EventId::new();
+    guested.uid = "guested".into();
+    guested.guests = vec![Attendee::new("sam@example.com")];
+    vault
+        .sync_account_calendar(
+            calendar.id,
+            &[one_off.clone(), repeating.clone(), guested.clone()],
+            &[],
+            Default::default(),
+        )
+        .unwrap();
+
+    let ctx = ctx(&vault);
+    let promised = |event: &Event, scope: &str| {
+        tools::recoverable(
+            &ctx,
+            "delete_event",
+            &json!({ "event_id": event.id.to_string(), "scope": scope }),
+        )
+    };
+    assert!(promised(&one_off, "occurrence"));
+    assert!(promised(&repeating, "occurrence"));
+    assert!(!promised(&repeating, "series"), "a whole series is never kept");
+    assert!(!promised(&guested, "occurrence"), "a cancellation cannot be unsent");
+}

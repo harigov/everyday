@@ -26,13 +26,13 @@
 //! being started again, says [`READER_BUSY`], which is *not* recorded
 //! (`documents::task` tries the file again at the next pass).
 
-use crate::documents::parse::{ParseError, READER_BUSY, READER_STOPPED, Resource, UNREADABLE};
+use crate::documents::parse::{ParseError, READER_BUSY, READER_STOPPED, UNREADABLE};
 use jatayu_core::documents::{DocFormat, DocText};
 
 #[cfg(unix)]
 pub use unix::enable_parse;
 #[cfg(unix)]
-pub(crate) use unix::{read, read_resource};
+pub(crate) use unix::read;
 
 #[cfg(not(unix))]
 pub fn enable_parse() -> bool {
@@ -40,14 +40,6 @@ pub fn enable_parse() -> bool {
 }
 #[cfg(not(unix))]
 pub(crate) fn read(_format: DocFormat, _bytes: &[u8]) -> Option<Result<DocText, ParseError>> {
-    None
-}
-#[cfg(not(unix))]
-pub(crate) fn read_resource(
-    _format: DocFormat,
-    _bytes: &[u8],
-    _path: &str,
-) -> Option<Option<Resource>> {
     None
 }
 
@@ -74,6 +66,7 @@ mod unix {
     use crate::infer::wire::Req;
     use crate::infer::{Config, Kind, Limits, Pool};
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
     use std::time::Duration;
 
@@ -115,47 +108,62 @@ mod unix {
 
     /// Read `bytes` as `format` in the worker; `None` when documents are not
     /// read in one here ([`enable_parse`] was not called).
+    ///
+    /// Also `None` once the worker has turned out to be impossible to start
+    /// (the program's file is gone, or may not be run): documents are then
+    /// read here for the rest of the session, as they were before there was a
+    /// worker, rather than every one of them being "not ready" until a
+    /// restart. A worker that died of a file, or a machine-wide fault, is not
+    /// that: those are answered, never read around.
     pub(crate) fn read(format: DocFormat, bytes: &[u8]) -> Option<Result<DocText, ParseError>> {
-        Some(read_with(POOL.get()?, format, bytes))
+        if CANNOT_START.load(Ordering::Relaxed) {
+            return None;
+        }
+        let pool = POOL.get()?;
+        let answer = read_inner(pool, format, bytes);
+        if answer.is_none() && !CANNOT_START.swap(true, Ordering::Relaxed) {
+            tracing::warn!("the document reader could not be started: documents are read here");
+        }
+        answer
     }
 
+    /// Set once a worker could not be started: see [`read`].
+    static CANNOT_START: AtomicBool = AtomicBool::new(false);
+
     /// [`read`], from a pool of the caller's.
+    #[cfg(test)]
     pub(crate) fn read_with(
         pool: &Pool,
         format: DocFormat,
         bytes: &[u8],
     ) -> Result<DocText, ParseError> {
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        let reply = pool.call(Kind::Parse, &Req::Parse { format }, bytes).map_err(failure)?;
-        serde_json::from_slice::<DocText>(&reply.payload)
-            .map_err(|_| ParseError(UNREADABLE.to_string()))
+        read_inner(pool, format, bytes).unwrap_or_else(|| Err(ParseError(READER_BUSY.to_string())))
     }
 
-    /// The file at `path` inside `bytes`, read in the worker. The outer
-    /// `None` is as for [`read`]; the inner, no such file or nothing that
-    /// could be read (a worker that stopped on it counts as that).
-    pub(crate) fn read_resource(
-        format: DocFormat,
-        bytes: &[u8],
-        path: &str,
-    ) -> Option<Option<Resource>> {
-        Some(resource_with(POOL.get()?, format, bytes, path))
-    }
-
-    pub(crate) fn resource_with(
+    /// [`read_with`], but `None` when the worker could not be started.
+    fn read_inner(
         pool: &Pool,
         format: DocFormat,
         bytes: &[u8],
-        path: &str,
-    ) -> Option<Resource> {
+    ) -> Option<Result<DocText, ParseError>> {
         let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        let req = Req::ParseResource { format, path: path.to_string() };
-        let reply = pool.call(Kind::Parse, &req, bytes).ok()?;
-        if reply.header["found"].as_bool() != Some(true) {
-            return None;
-        }
-        let mime = reply.header["mime"].as_str()?.to_string();
-        Some(Resource { mime, bytes: reply.payload })
+        let reply = match pool.call(Kind::Parse, &Req::Parse { format }, bytes) {
+            Ok(reply) => reply,
+            Err(e) if could_not_start(&e) => return None,
+            Err(e) => return Some(Err(failure(e))),
+        };
+        Some(
+            serde_json::from_slice::<DocText>(&reply.payload)
+                .map_err(|_| ParseError(UNREADABLE.to_string())),
+        )
+    }
+
+    /// Whether `error` is the lane saying it could not start a worker at all,
+    /// as against a pause after crashes or a worker being started again
+    /// (which pass, and are `READER_BUSY` for now).
+    fn could_not_start(error: &crate::error::CommandError) -> bool {
+        error.code == crate::error::codes::UNREACHABLE
+            && error.message.starts_with("could not start the parse engine")
     }
 
     #[cfg(test)]

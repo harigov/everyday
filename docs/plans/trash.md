@@ -86,7 +86,9 @@ app". An unattended run (a routine, a job) may not restore at all.
   `empty_trash`) are `Scope::All`: only a whole copy of the app reaches them,
   never an MCP client. Letting go for good is `Destructive` and is not a tool.
 - `list_deleted` (Read, `Hears::Saved`, Agent domain, `draws_from` every domain)
-  and `restore_deleted` (Write, `Keeps::No`) are in `NOT_OVER_MCP`. A caller
+  is not in `NOT_OVER_MCP`, which holds writes only; a token withheld any domain
+  is not offered it. `restore_deleted` (Write, `Keeps::When`, below) is in
+  `NOT_OVER_MCP`. A caller
   withheld a domain is not offered the list, and `restore_deleted` answers "not
   found" for an entry of a withheld domain (`TrashKind::domain`).
 - `list_deleted` is `Hears::Saved`: a title or detail was once somebody's words
@@ -100,8 +102,9 @@ app". An unattended run (a routine, a job) may not restore at all.
   shaped by something a stranger said earlier; it is not marked as untrusted when
   restored. The dream's output is held to the same standing as anything else it
   keeps.
-- `restore_deleted` is `Keeps::No` although restoring a memory, skill or routine
-  brings back something later turns read as instructions. They were the
-  person's or the assistant's own before the delete, and the delete went through
-  its own approval; restoring does not widen what the assistant may do. If that
-  proves wrong, make it `Keeps::When` on the entry's kind.
+- `restore_deleted` is `Keeps::When` the entry brings back something that steers
+  or acts: a memory, skill, routine, goal, area or tracker, or a task (or any
+  task in a project) given to the assistant or with a reminder. After a
+  stranger's words such a restore is put to the person, as making one new would
+  be. Anything else (a note, an entry, a plain task) is put back without asking:
+  it was the person's own and the delete went through its own approval.

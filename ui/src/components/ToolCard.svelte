@@ -69,7 +69,11 @@
 
   /** The question, and the button that says yes to it, per kind. */
   const ASKS = {
-    destructive: { ask: 'This cannot be undone.', yes: 'Delete', icon: 'trash' },
+    destructive: {
+      ask: 'Whatever can be restored goes to Recently deleted; the rest cannot be undone.',
+      yes: 'Delete',
+      icon: 'trash',
+    },
     outward: { ask: 'This will reach somebody outside the vault.', yes: 'Send', icon: 'mail' },
     search: {
       ask: 'This would send words from mail just read to a search engine.',
@@ -122,7 +126,23 @@
       icon: 'copy',
     },
   } as const satisfies Record<string, { ask: string; yes: string; icon: IconName }>
-  const asking = $derived(ASKS[card.confirmKind ?? 'destructive'])
+  /**
+   * A page question that is about a program or a file on this computer, not an
+   * address: the gate names it "the application X" or "the file X".
+   */
+  const opensOnComputer = $derived(
+    card.confirmKind === 'fetch' &&
+      /^(the application |the file |a file from Files$)/.test(card.subject.trim()),
+  )
+  const asking = $derived(
+    opensOnComputer
+      ? {
+          ask: 'It put this request together itself rather than you asking for it.',
+          yes: 'Open',
+          icon: 'globe' as const,
+        }
+      : ASKS[card.confirmKind ?? 'destructive'],
+  )
   /**
    * The question as asked. A page question that can be answered "Always
    * allow" says what that does, once, here -- on the button it would be a

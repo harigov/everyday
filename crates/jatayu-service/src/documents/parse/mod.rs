@@ -123,13 +123,17 @@ pub fn read_resource(format: DocFormat, bytes: &[u8], path: &str) -> Option<Reso
     if format != DocFormat::Epub || bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return None;
     }
-    match crate::infer::parse::read_resource(format, bytes, path) {
-        Some(answer) => answer,
-        None => read_resource_here(format, bytes, path),
-    }
+    read_resource_here(format, bytes, path)
 }
 
-/// [`read_resource`] in this process.
+/// [`read_resource`] without the size check.
+///
+/// Always in this process, never in the parse worker: the book has been read
+/// by the worker already (a chapter is only asked for after its text), so
+/// what is left is one member out of an archive that is known to open,
+/// capped at `MAX_RESOURCE_BYTES`. Sending the whole book to a worker for
+/// each of a chapter's pictures cost many times the book in copies and held
+/// every other document behind it.
 pub(crate) fn read_resource_here(format: DocFormat, bytes: &[u8], path: &str) -> Option<Resource> {
     if format != DocFormat::Epub || bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return None;

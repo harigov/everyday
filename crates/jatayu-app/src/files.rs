@@ -680,8 +680,9 @@ const HEAD: usize = 2048;
 fn sniffs_as_program(head: &[u8]) -> bool {
     const MAGIC: &[&[u8]] = &[
         b"\x7fELF",
-        b"MZ",
-        b"#!",
+        // A shebang names an interpreter by path; `#!important` is a note.
+        b"#!/",
+        b"#! /",
         // Mach-O, thin and fat, both byte orders.
         b"\xfe\xed\xfa\xce",
         b"\xfe\xed\xfa\xcf",
@@ -692,7 +693,7 @@ fn sniffs_as_program(head: &[u8]) -> bool {
         b"L\0\0\0\x01\x14\x02\0",
         b"[Desktop Entry]",
     ];
-    if MAGIC.iter().any(|m| head.starts_with(m)) {
+    if MAGIC.iter().any(|m| head.starts_with(m)) || is_windows_program(head) {
         return true;
     }
     // Markup, after a byte-order mark and white space: a page or an SVG,
@@ -708,6 +709,21 @@ fn sniffs_as_program(head: &[u8]) -> bool {
         || lead.starts_with("<body")
         || (lead.starts_with("<?xml") && lead.contains("<svg"))
         || lead.starts_with("[desktop entry]")
+}
+
+/// Whether `head` is a Windows program: "MZ" alone starts plenty of ordinary
+/// text, so the header the DOS stub points to (`e_lfanew`, at 0x3c) must say
+/// "PE\0\0". A header that points past what was read is taken as a program,
+/// since a text file is not 64 bytes of stub with a pointer in it.
+fn is_windows_program(head: &[u8]) -> bool {
+    if !head.starts_with(b"MZ") || head.len() < 0x40 {
+        return false;
+    }
+    let at = u32::from_le_bytes([head[0x3c], head[0x3d], head[0x3e], head[0x3f]]) as usize;
+    match head.get(at..at.saturating_add(4)) {
+        Some(sig) => sig == b"PE\0\0",
+        None => at >= head.len() && head[..0x40].contains(&0),
+    }
 }
 
 /// Whether a content type (a MIME type, as the system names one) is something
@@ -1060,11 +1076,20 @@ mod tests {
         }
     }
 
+    /// The start of a Windows program: "MZ", a stub, and `e_lfanew` -> "PE".
+    fn pe_header() -> Vec<u8> {
+        let mut head = vec![0u8; 0x48];
+        head[..2].copy_from_slice(b"MZ");
+        head[0x3c] = 0x44;
+        head[0x44..0x48].copy_from_slice(b"PE\0\0");
+        head
+    }
+
     #[test]
     fn what_runs_is_known_by_its_bytes_not_only_its_name() {
         for program in [
             &b"\x7fELF\x02\x01"[..],
-            b"MZ\x90\x00",
+            &pe_header()[..],
             b"#!/bin/sh\nrm -rf ~",
             b"[Desktop Entry]\nExec=x",
             b"\xca\xfe\xba\xbe\0\0",
@@ -1079,6 +1104,8 @@ mod tests {
             b"%PDF-1.7",
             b"\x89PNG\r\n",
             b"hello world",
+            b"MZ-invoice-2026,total,10\n",
+            b"#!important: call back",
             b"<?xml version=\"1.0\"?><feed/>",
             b"",
         ] {

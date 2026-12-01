@@ -43,6 +43,10 @@ pub struct TrashedWritingAssist {
 #[serde(rename_all = "camelCase")]
 pub struct TrashedEntry {
     pub entry: crate::model::Entry,
+    /// The readings filed under the entry, which its delete only detaches:
+    /// putting the entry back files them under it again.
+    #[serde(default)]
+    pub readings: Vec<crate::id::ReadingId>,
 }
 
 /// A journal, every entry inside it, and the readings its delete only

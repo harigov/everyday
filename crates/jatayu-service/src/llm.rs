@@ -459,6 +459,19 @@ where
     F: Fn(reqwest::Client, Request<B>) -> Fut,
     Fut: Future<Output = http_client::Result<R>>,
 {
+    // The resolver filter never sees an address written as a number, so on a
+    // shared server the first hop is checked here: a model endpoint of
+    // `http://10.0.0.5/` or `http://169.254.169.254/` is refused before
+    // anything is sent. (A model on this machine is `DIRECT`, never this.)
+    if std::ptr::eq(shared, &PLAIN)
+        && jatayu_core::host::is_multi_user()
+        && req.uri().host().is_some_and(crate::http::names_private_host)
+    {
+        return Err(http_client::Error::Instance(Box::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "this server is shared, so it cannot connect to an address on its own network",
+        ))));
+    }
     let (client, generation) = shared.get();
     match send(client, req.clone()).await {
         Err(error) if broke_before_answering(&error) => {

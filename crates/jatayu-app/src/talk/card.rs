@@ -128,7 +128,9 @@ impl Confirm {
             });
         }
         let line = match self.kind.as_str() {
-            "destructive" => "This can't be undone.",
+            "destructive" => {
+                "Whatever can be restored goes to Recently deleted; the rest can't be undone."
+            }
             "outward" => "This goes to someone besides you.",
             "search" => "This sends the search to a search engine.",
             "fetch" => "This opens the page.",

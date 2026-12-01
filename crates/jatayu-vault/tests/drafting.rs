@@ -245,6 +245,9 @@ const REFUSED_WHILE_DRAFTING: &[&str] = &[
     "set_next_wake",
     "add_pause",
     "prepare_task",
+    // Putting back what was deleted is the person's call on a live turn; a
+    // dream proposes records, it does not revive them.
+    "restore_deleted",
     // Feedback is written for real by the dreams that give it, named in
     // `Drafting::direct`; a drafting caller that has not is refused them.
     "offer_feedback",

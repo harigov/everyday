@@ -864,11 +864,20 @@ fn apply_update(
 /// emailing anybody twice. One whose guests were sent a cancellation cannot
 /// be unsent, so it always asks. Read from the stored copy, as
 /// [`has_guests`] is; an event that is not found is not promised back.
+///
+/// Mirrors what the service keeps (`accountcal::restore::is_kept`): on a
+/// synced calendar a whole series is never kept -- the stored copy has no rule
+/// to make it again from -- so a `scope=series` delete of a repeating event is
+/// not promised back, and neither is one with guests of either kind.
 fn can_be_put_back(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
     let Ok(id) = event_id(args) else { return false };
     let Ok(event) = ctx.vault.event(id) else { return false };
-    event.attendees.is_empty()
-        || ctx.vault.calendar(event.calendar_id).is_ok_and(|c| c.origin.account_id().is_none())
+    let Ok(scope) = scope_from(args) else { return false };
+    if ctx.vault.calendar(event.calendar_id).is_ok_and(|c| c.origin.account_id().is_none()) {
+        return true;
+    }
+    let whole_series = scope == EventScope::Series && event.series.is_some();
+    !whole_series && event.guests.is_empty() && event.attendees.is_empty()
 }
 
 /// The card an `update_event` that reaches guests is confirmed on. Names

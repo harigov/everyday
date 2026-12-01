@@ -347,7 +347,7 @@ fn run_update_goal(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         goal.set_status(status);
     }
     goal.touch();
-    goal.check()?;
+    // The title cap is `save_goal`'s, applied only when the title changed.
     ctx.vault.save_goal(&goal)?;
     done("updated", "goal", &goal.title, goal.id.to_string())
 }

@@ -691,7 +691,11 @@ impl Lane {
                         return Err(stale());
                     }
                     if resent {
-                        return Err(stopped_on_this());
+                        // It went before it began this one, twice: the
+                        // machine's or the worker's trouble, not this
+                        // request's, so it is not blamed on it (a document
+                        // would be recorded as unreadable for good).
+                        return Err(restarting());
                     }
                     resent = true;
                 }

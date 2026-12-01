@@ -43,7 +43,14 @@ impl Vault {
 
     pub fn save_area(&self, area: &Area) -> Result<()> {
         self.writable()?;
-        area.check()?;
+        // The cap is on new or changed words: a name already stored over it
+        // (written before the cap, synced, imported) must still be savable
+        // when something else about the area changes.
+        let changed =
+            self.with_purpose(|p| p.get_area(area.id)).map_or(true, |s| s.name != area.name);
+        if changed {
+            area.check()?;
+        }
         if area.name.trim().is_empty() {
             return Err(Error::Invalid("an area needs a name".into()));
         }
@@ -119,9 +126,34 @@ impl Vault {
         self.with_purpose(|p| p.get_goal(id))
     }
 
+    /// Write a goal back exactly as it was, for Recently deleted: no cap on a
+    /// title that was already stored over it. The area must still exist.
+    pub(crate) fn put_back_goal(&self, goal: &Goal) -> Result<()> {
+        self.writable()?;
+        self.with_purpose(|p| {
+            p.get_area(goal.area_id)?;
+            p.put_goal(goal)
+        })?;
+        self.wrote(RecordKind::Goal, goal.id);
+        Ok(())
+    }
+
+    /// Write an area back exactly as it was, for Recently deleted.
+    pub(crate) fn put_back_area(&self, area: &Area) -> Result<()> {
+        self.writable()?;
+        self.with_purpose(|p| p.put_area(area))?;
+        self.wrote(RecordKind::Area, area.id);
+        Ok(())
+    }
+
     pub fn save_goal(&self, goal: &Goal) -> Result<()> {
         self.writable()?;
-        goal.check()?;
+        // As for an area's name: only a new or changed title is held to the cap.
+        let changed =
+            self.with_purpose(|p| p.get_goal(goal.id)).map_or(true, |s| s.title != goal.title);
+        if changed {
+            goal.check()?;
+        }
         if goal.title.trim().is_empty() {
             return Err(Error::Invalid("a goal needs a title".into()));
         }

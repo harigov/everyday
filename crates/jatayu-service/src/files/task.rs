@@ -557,7 +557,7 @@ fn sweep(svc: &Arc<Service>, vault: &Arc<Vault>) {
             tracing::info!(entries = purged, "trash: let go of what had been deleted too long");
             svc.events().changed(Change::new(Kind::Trash, Op::Deleted));
         }
-        Err(e) => tracing::debug!(error = %e, "trash: could not let go of old entries"),
+        Err(e) => tracing::warn!(error = %e, "trash: could not let go of old entries"),
     }
     // Decrypted copies of sealed files, and the staging of sealed uploads, are
     // not in the folder (they are under the user's cache directory, so a sync

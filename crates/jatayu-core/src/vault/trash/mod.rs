@@ -198,24 +198,51 @@ impl Vault {
     }
 
     /// Delete an entry for good, letting go of what it held.
+    ///
+    /// An entry that can no longer be read (a payload that stopped
+    /// deserialising, a damaged row) is forgotten all the same, with nothing
+    /// to release: it could never be put back, and keeping a sealed copy of
+    /// what the person asked to delete for good is worse than leaving a file
+    /// reference for the clean-up to find.
     pub fn delete_trashed(&self, id: TrashId) -> Result<()> {
         self.writable()?;
         match self.trash_entry(id) {
             Ok(entry) => entry.payload.release(self)?,
             Err(Error::NotFound { .. }) => return Ok(()),
-            Err(e) => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %e, %id, "forgetting a deleted entry that cannot be read");
+            }
         }
         self.write(|u| u.store.delete_trashed(id))
+    }
+
+    /// Delete each of `ids` for good, going on past one that fails so a single
+    /// bad entry cannot hold up the rest. Returns how many went. Only when
+    /// every one failed is an error returned (the first), so the caller sees a
+    /// store that is wholly unwritable; single failures are logged.
+    fn delete_each(&self, ids: &[TrashId]) -> Result<u64> {
+        let mut gone = 0;
+        let mut first_error = None;
+        for id in ids {
+            match self.delete_trashed(*id) {
+                Ok(()) => gone += 1,
+                Err(e) => {
+                    tracing::warn!(error = %e, %id, "could not delete a deleted entry for good");
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        match first_error {
+            Some(e) if gone == 0 => Err(e),
+            _ => Ok(gone),
+        }
     }
 
     /// Delete everything in Recently deleted for good. Returns how many.
     pub fn empty_trash(&self) -> Result<u64> {
         let ids: Vec<TrashId> =
             self.read(|u| u.store.list_trashed())?.into_iter().map(|s| s.id).collect();
-        for id in &ids {
-            self.delete_trashed(*id)?;
-        }
-        Ok(ids.len() as u64)
+        self.delete_each(&ids)
     }
 
     /// The hourly sweep: delete for good whatever has been in Recently deleted
@@ -230,10 +257,7 @@ impl Vault {
             return Ok(0);
         };
         let ids = self.read(|u| u.store.trashed_before(cutoff))?;
-        for id in &ids {
-            self.delete_trashed(*id)?;
-        }
-        Ok(ids.len() as u64)
+        self.delete_each(&ids)
     }
 
     /// Whether this vault's backend keeps Recently deleted at all.

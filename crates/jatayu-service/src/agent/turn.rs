@@ -342,10 +342,10 @@ pub struct Turn {
     ///
     /// [`Routine::effort`]: jatayu_core::Routine::effort
     pub effort: Option<jatayu_core::llm::ReasoningEffort>,
-    /// Domains the caller that started this turn may not see, beyond what a
-    /// job is always withheld: a client paired with only `agent` asking the
-    /// assistant to read the journal must be told no, as the command table
-    /// would tell it. Empty for the window, a whole copy of the app, and every
+    /// Private domains (Money, Screen time, Files, Health -- not the journal
+    /// or mail) the caller that started this turn may not see, beyond what a
+    /// job is always withheld: a client paired with only `agent` asking about
+    /// health must be told no, as the command table would tell it. Empty for the window, a whole copy of the app, and every
     /// turn the vault starts itself. Set by `Service::send_message` from the
     /// caller's scopes; read wherever a turn builds its [`ToolContext`] and
     /// its catalogue.

@@ -108,7 +108,7 @@ impl Desk for AppDesk {
         let app = self.app.clone();
         async move {
             let url = url.trim().to_string();
-            policy::DeskPolicy { apps: &[], typing_live: false }
+            policy::DeskPolicy { apps: &[] }
                 .allows(&DeskCall::OpenUrl { url: url.clone() })
                 .map_err(str::to_string)?;
             // A process to start, and on Linux a call to the desktop over
@@ -170,7 +170,7 @@ impl Desk for AppDesk {
         let app = self.app.clone();
         async move {
             let ids: Vec<String> = listed.await?.into_iter().map(|a| a.id).collect();
-            policy::DeskPolicy { apps: &ids, typing_live: false }
+            policy::DeskPolicy { apps: &ids }
                 .allows(&DeskCall::Launch { id: id.clone() })
                 .map_err(str::to_string)?;
             #[cfg(target_os = "linux")]

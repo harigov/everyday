@@ -938,14 +938,51 @@ async fn connect_with(
 /// inside an IPv6 one. The address-side half of the check the service makes
 /// on what a person typed; see [`reach_public_only`].
 fn is_inward(ip: std::net::IpAddr) -> bool {
-    let ip = match ip {
-        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => std::net::IpAddr::V4(v4),
-            None => std::net::IpAddr::V6(v6),
-        },
-        v4 => v4,
+    // An IPv4 address written inside an IPv6 one -- `::ffff:a.b.c.d`, the
+    // old `::a.b.c.d`, NAT64's `64:ff9b::/96` and 6to4's `2002::/16` -- is
+    // judged as the IPv4 address it names.
+    if let std::net::IpAddr::V6(v6) = ip {
+        let s = v6.segments();
+        let low = |a: u16, b: u16| {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+                (a >> 8) as u8,
+                (a & 0xff) as u8,
+                (b >> 8) as u8,
+                (b & 0xff) as u8,
+            ))
+        };
+        if s[..5] == [0; 5] && s[5] == 0xffff {
+            return is_inward(low(s[6], s[7]));
+        }
+        if s[..6] == [0; 6] && s[6..] != [0, 0] && s[6..] != [0, 1] {
+            return is_inward(low(s[6], s[7]));
+        }
+        if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0; 4] {
+            return is_inward(low(s[6], s[7]));
+        }
+        if s[0] == 0x2002 {
+            return is_inward(low(s[1], s[2]));
+        }
+    }
+    // The same ranges as `jatayu_service::http::is_forbidden_address` (this
+    // crate cannot depend on the service): 0.0.0.0/8, 192.0.0.0/24,
+    // 198.18.0.0/15 and 224.0.0.0/3 beyond what the standard predicates and
+    // the app's "says it is home" list cover.
+    let reserved = match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 0
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (18..=19).contains(&o[1]))
+                || o[0] >= 224
+        }
+        std::net::IpAddr::V6(v6) => {
+            let s0 = v6.segments()[0];
+            s0 & 0xff00 == 0xff00 || (s0 == 0x0064 && v6.segments()[1] == 0xff9b)
+        }
     };
-    ip.is_loopback()
+    reserved
+        || ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
         // Same list the app uses for "a name that says it is home".

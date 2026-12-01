@@ -6,16 +6,18 @@
 //! delete the assistant makes can then always be undone from here, and what a
 //! stranger's words talk it into is never past recall.
 //!
-//! Both are [`NOT_OVER_MCP`](super::NOT_OVER_MCP): the list holds entries of
-//! every domain, and an outside client has no business reading or reviving
-//! them through a token scoped to one.
+//! `restore_deleted` is [`NOT_OVER_MCP`](super::NOT_OVER_MCP): it revives
+//! entries of every domain, which an outside client has no business doing
+//! through a token scoped to one. `list_deleted` is a read, so a token is
+//! instead not offered it once withheld any domain (see its `draws_from`).
 
 use serde_json::{Value, json};
 
 use super::{Args, Domain, Hears, Keeps, Tool, ToolContext, empty_schema, schema, text};
 use crate::error::{Error, Result};
 use crate::id::TrashId;
-use crate::trash::{TrashKind, TrashSummary};
+use crate::task::Task;
+use crate::trash::{TrashKind, TrashSummary, Trashed};
 
 /// Every domain: a deleted thing's title and detail can come from any of them
 /// (a note's title, a memory's first words), so a caller withheld one is not
@@ -80,22 +82,30 @@ pub(super) static TOOLS: &[Tool] = &[
 
 /// Whether putting this entry back brings back words later turns read as the
 /// person's wishes or the assistant's instructions -- a memory, a skill, a
-/// routine, a goal, an area, a tracker's name and target. Such a restore is a
+/// routine, a goal, an area, a tracker's name and target, and a task given to
+/// the assistant or with a reminder set (alone or anywhere in a project). Such a restore is a
 /// [keep](Keeps): after a stranger's words it is put to the person with what
 /// would come back, as making one new would be, so a mail cannot have the
 /// assistant revive a memory the person deleted on purpose.
 fn restores_what_steers(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
     let Ok(id) = args.id::<TrashId>("id", "deleted item") else { return false };
     ctx.vault.trash_entry(id).is_ok_and(|e| {
-        matches!(
-            e.summary.kind,
-            TrashKind::Memory
-                | TrashKind::Skill
-                | TrashKind::Routine
-                | TrashKind::Goal
-                | TrashKind::Area
-                | TrashKind::Tracker
-        )
+        // A task the assistant is to do, or that will remind, acts on its own
+        // when put back: its reminder comes round and the assistant starts on it.
+        let acts = |t: &Task| !t.assignee.is_owner() || t.remind_at.is_some();
+        match &e.payload {
+            Trashed::Task(t) => acts(&t.task) || t.subtasks.iter().any(acts),
+            Trashed::Project(p) => p.tasks.iter().any(acts),
+            _ => matches!(
+                e.summary.kind,
+                TrashKind::Memory
+                    | TrashKind::Skill
+                    | TrashKind::Routine
+                    | TrashKind::Goal
+                    | TrashKind::Area
+                    | TrashKind::Tracker
+            ),
+        }
     })
 }
 
@@ -162,9 +172,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_tools_stay_out_of_mcp() {
+    fn only_the_write_stays_out_of_mcp() {
         for tool in TOOLS {
-            assert!(super::super::is_not_over_mcp(tool.name), "{} must be NOT_OVER_MCP", tool.name);
+            assert_eq!(
+                super::super::is_not_over_mcp(tool.name),
+                tool.effect == super::super::Effect::Write,
+                "{}: NOT_OVER_MCP holds writes only",
+                tool.name
+            );
         }
     }
 

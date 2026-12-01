@@ -47,7 +47,14 @@ impl Vault {
         self.writable()?;
         let mut tracker = tracker.clone();
         tracker.normalize();
-        tracker.check()?;
+        // Only a new or changed name is held to the cap; one already stored
+        // over it must not block saving anything else about the tracker.
+        let changed = self
+            .with_trackers(|t| t.get_tracker(tracker.id))
+            .map_or(true, |s| s.name.trim() != tracker.name);
+        if changed {
+            tracker.check()?;
+        }
         if tracker.name.is_empty() {
             return Err(Error::Invalid("a tracker needs a name".into()));
         }

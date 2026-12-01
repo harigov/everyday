@@ -174,3 +174,48 @@ fn a_deleted_journal_comes_back_with_its_entries_and_readings() {
     assert_eq!(vault.entry(entry.id).unwrap(), before_entry);
     assert_eq!(vault.reading(reading.id).unwrap(), before_reading);
 }
+
+#[test]
+fn an_entry_is_not_put_back_into_a_journal_that_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let journal = Journal::new("Diary");
+    vault.save_journal(&journal).unwrap();
+    let entry = Entry::new(journal.id, "UTC");
+    vault.save_entry(&entry, None).unwrap();
+
+    vault.delete_entry(entry.id).unwrap();
+    let kept = only_trashed(&vault, TrashKind::Entry);
+    vault.delete_journal(journal.id).unwrap();
+    assert!(vault.restore_trashed(kept.id).is_err(), "it would be in no list");
+    assert!(vault.entry(entry.id).is_err());
+
+    let journal_entry =
+        vault.trashed().unwrap().into_iter().find(|s| s.kind == TrashKind::Journal).unwrap();
+    vault.restore_trashed(journal_entry.id).unwrap();
+    vault.restore_trashed(kept.id).unwrap();
+    assert!(vault.entry(entry.id).is_ok());
+}
+
+#[test]
+fn a_restored_note_does_not_pull_back_a_recording_linked_to_another_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let note = Note::new("Weekly sync");
+    vault.save_note(&note, None).unwrap();
+    let mut recording = Recording::new("Weekly sync", None, TemplateId::new());
+    recording.note_id = Some(note.id);
+    vault.save_recording(&recording).unwrap();
+
+    vault.delete_note(note.id).unwrap();
+    // The meeting is written up again, as a fresh note.
+    let fresh = Note::new("Weekly sync, again");
+    vault.save_note(&fresh, None).unwrap();
+    let mut relinked = vault.recording(recording.id).unwrap();
+    relinked.note_id = Some(fresh.id);
+    vault.save_recording(&relinked).unwrap();
+
+    vault.restore_trashed(only_trashed(&vault, TrashKind::Note).id).unwrap();
+    assert!(vault.note(note.id).is_ok());
+    assert_eq!(vault.recording(recording.id).unwrap().note_id, Some(fresh.id));
+}

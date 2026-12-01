@@ -200,7 +200,7 @@ pub(super) static TOOLS: &[Tool] = &[
         )
     },
     Tool {
-        hears: Some(Hears::Own),
+        hears: Some(Hears::Strangers),
         ..tool!(
             "spending_summary",
             Read,
@@ -228,7 +228,7 @@ pub(super) static TOOLS: &[Tool] = &[
         )
     },
     Tool {
-        hears: Some(Hears::Own),
+        hears: Some(Hears::Strangers),
         ..tool!(
             "list_money_categories",
             Read,

@@ -1012,10 +1012,15 @@ class FeedState {
    * `null` when it is not in the Feed any more, or the ask failed (said).
    */
   async sendUnsubscribe(o: UnsubscribeOutcome): Promise<UnsubscribeOutcome | null> {
+    // The server matches senders without regard to case; so does this.
+    const email = o.email.toLowerCase()
     const source = this.sources.find(
-      (s) => s.source.kind.type === 'mail' && s.source.kind.sender === o.email,
+      (s) => s.source.kind.type === 'mail' && s.source.kind.sender.toLowerCase() === email,
     )
-    if (!source) return null
+    if (!source) {
+      notify.warn('That newsletter is not in the Feed any more', { key: 'feed-unsubscribed' })
+      return null
+    }
     let outcomes: UnsubscribeOutcome[]
     try {
       outcomes = await this.#track(api.unsubscribeNewsSources([source.source.id]))
@@ -1024,7 +1029,7 @@ class FeedState {
       return null
     }
     await this.#reloadAll()
-    return outcomes.find((r) => r.email === o.email) ?? outcomes[0] ?? null
+    return outcomes.find((r) => r.email.toLowerCase() === email) ?? outcomes[0] ?? null
   }
 
   /** Put away what `unsubscribeSources` left for the person to do. */

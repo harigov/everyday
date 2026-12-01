@@ -95,12 +95,15 @@ pub fn paint_in(
     // accounts, which a household server does not have; the environment,
     // which holds the server's keys, is not passed (below).
     cmd.arg("-p").arg(prompt);
-    // Only what a picture model needs to run and find its GPU. `JATAYU_*`
-    // and the keys a deployment hands the server are not the engine's.
-    // (Windows keeps its own: a process there needs `SystemRoot` and more to
-    // load a DLL at all.)
+    // On a server holding several people: only what a picture model needs to
+    // run and find its GPU. `JATAYU_*` and the keys a deployment hands the
+    // server are not the engine's. A personal installation passes its
+    // environment on as it always did -- a person choosing a GPU with
+    // `DRI_PRIME` or the PRIME offload variables expects the engine to see
+    // them, and the keys in it are their own. (Windows keeps its own: a
+    // process there needs `SystemRoot` and more to load a DLL at all.)
     #[cfg(unix)]
-    {
+    if jatayu_core::host::is_multi_user() {
         cmd.env_clear();
         cmd.envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(env_allowed)));
     }
@@ -189,10 +192,39 @@ pub fn paint_in(
 /// the loader's path. Nothing that begins `JATAYU_`.
 #[cfg(unix)]
 fn env_allowed(name: &str) -> bool {
-    const EXACT: &[&str] =
-        &["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "LD_LIBRARY_PATH"];
-    const PREFIXES: &[&str] =
-        &["XDG_", "VK_", "MESA_", "GGML_", "CUDA_", "HIP_", "HSA_", "ROCM_", "NVIDIA_"];
+    const EXACT: &[&str] = &[
+        "HOME",
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "LD_LIBRARY_PATH",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+    ];
+    const PREFIXES: &[&str] = &[
+        "XDG_",
+        "VK_",
+        "MESA_",
+        "GGML_",
+        "CUDA_",
+        "HIP_",
+        "HSA_",
+        "ROCM_",
+        "ROCR_",
+        "NVIDIA_",
+        "DRI_",
+        "RADV_",
+        "AMD_VULKAN_",
+        "__NV_",
+        "__GLX_",
+        "__VK_",
+        "ONEAPI_",
+        "SYCL_",
+        "OCL_ICD_",
+        "LIBGL_",
+    ];
     EXACT.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
 }
 

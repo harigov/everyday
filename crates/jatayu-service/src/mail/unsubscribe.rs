@@ -516,7 +516,9 @@ pub(crate) fn nothing_offered(account: AccountId, email: &str, name: &str) -> Un
 /// address a stranger's header named. So when there is more than one target,
 /// a sender whose way out is an email is not emailed: its outcome says
 /// [`UnsubscribeOutcome::needs_confirmation`] and a press for that sender
-/// alone sends it.
+/// alone sends it. "More than one" counts distinct sender addresses, not
+/// targets: one sender reaching two accounts is one press, asked once from
+/// each account, or its own press could never send.
 pub(crate) async fn unsubscribe_all(
     svc: &Arc<Service>,
     vault: &Arc<Vault>,
@@ -526,7 +528,7 @@ pub(crate) async fn unsubscribe_all(
     // each one-click sender's error, and the email and the page are still
     // tried for them.
     let client = crate::http::unsubscribe_client().map_err(|e| e.message);
-    let bulk = targets.len() > 1;
+    let bulk = targets.iter().map(|t| t.email.to_lowercase()).collect::<HashSet<_>>().len() > 1;
     let asks: Vec<_> = targets
         .into_iter()
         .map(|target| ask(svc.clone(), vault.clone(), client.clone(), target, bulk))

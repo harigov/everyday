@@ -836,8 +836,8 @@ pub const NOT_OVER_MCP: &[&str] = &[
     "accept_proposal",
     "decline_proposal",
     // Recently deleted holds entries of every domain, so only the person's own
-    // whole copy of the app lists or revives them.
-    "list_deleted",
+    // whole copy of the app revives them. (`list_deleted` is a read, and a
+    // token withheld any domain is not offered it -- see its `draws_from`.)
     "restore_deleted",
 ];
 

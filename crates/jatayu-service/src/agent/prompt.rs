@@ -467,7 +467,7 @@ pub(super) fn build(
                 &memories,
                 &skills,
                 settings.now().date(),
-                &prompt_context(&vault, meta.job, may_look_at_files),
+                &prompt_context_withholding(&vault, &meta.withheld, may_look_at_files),
             )))
         })?
         .unwrap_or_default();
@@ -1245,12 +1245,25 @@ impl std::fmt::Display for Guidance {
 /// A background job is not told of the four it is kept from
 /// ([`WITHHELD_FROM_JOBS`]), and Files only when the person let the assistant
 /// look through them.
+#[cfg(test)]
 pub(super) fn prompt_context(
     vault: &Vault,
     job: bool,
     may_look_at_files: bool,
 ) -> jatayu_core::agent::PromptContext {
-    let kept_from = withheld_for(job);
+    prompt_context_withholding(vault, withheld_for(job), may_look_at_files)
+}
+
+/// [`prompt_context`] for a turn's whole withheld list ([`TurnMeta::withheld`]):
+/// a job's four and whatever the caller's scopes keep from it, so the prompt
+/// never names an app the caller was handed no tools for -- a model told
+/// health records exist, with no way to read them, invents an answer
+/// instead of saying it may not see them.
+pub(super) fn prompt_context_withholding(
+    vault: &Vault,
+    kept_from: &[tools::Domain],
+    may_look_at_files: bool,
+) -> jatayu_core::agent::PromptContext {
     let allowed = |domain: tools::Domain| !kept_from.contains(&domain);
     let mut apps = vec!["a journal"];
     let mut add = |has: bool, app: &'static str| {
@@ -1272,7 +1285,7 @@ pub(super) fn prompt_context(
     add(vault.supports_news(), "the Feed");
     jatayu_core::agent::PromptContext {
         apps: apps.into_iter().map(String::from).collect(),
-        priorities: priorities_for(vault, job),
+        priorities: priorities_withholding(vault, kept_from),
         picture: picture_prompt(vault),
     }
 }
@@ -1319,8 +1332,18 @@ fn picture_prompt(vault: &Vault) -> Option<jatayu_core::agent::PicturePrompt> {
 /// Progress stays out: it changes daily and would make each day's prompt new
 /// to a provider's cache. `list_goals` with `include_activity` is one call
 /// away.
+#[cfg(test)]
 pub(super) fn priorities_for(vault: &Vault, job: bool) -> jatayu_core::agent::Priorities {
-    let mut priorities = priorities_of_goals(vault, job);
+    priorities_withholding(vault, withheld_for(job))
+}
+
+/// [`priorities_for`] for a turn's whole withheld list: a standard that reads
+/// health or screen time is left out when either is withheld.
+pub(super) fn priorities_withholding(
+    vault: &Vault,
+    kept_from: &[tools::Domain],
+) -> jatayu_core::agent::Priorities {
+    let mut priorities = priorities_of_goals(vault, kept_from);
     priorities.working_on = working_on(vault);
     priorities
 }
@@ -1343,7 +1366,10 @@ fn working_on(vault: &Vault) -> Vec<String> {
     }
 }
 
-fn priorities_of_goals(vault: &Vault, job: bool) -> jatayu_core::agent::Priorities {
+fn priorities_of_goals(
+    vault: &Vault,
+    kept_from: &[tools::Domain],
+) -> jatayu_core::agent::Priorities {
     use jatayu_core::agent::{Priorities, PriorityGoal, Standard};
     use jatayu_core::purpose::{GoalStatus, Purpose};
     use jatayu_core::store::purpose::GoalQuery;
@@ -1379,7 +1405,9 @@ fn priorities_of_goals(vault: &Vault, job: bool) -> jatayu_core::agent::Prioriti
             .into_iter()
             .filter(|tracker| !tracker.archived && !tracker.targets.is_empty())
             .filter(|tracker| {
-                !(job && (tracker.source.reads_health() || tracker.source.reads_screen_time()))
+                !((tracker.source.reads_health() && kept_from.contains(&tools::Domain::Health))
+                    || (tracker.source.reads_screen_time()
+                        && kept_from.contains(&tools::Domain::ScreenTime)))
             })
             .filter_map(|tracker| {
                 let filed_under = match tracker.purpose? {
