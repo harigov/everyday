@@ -101,7 +101,7 @@ ruma-identifiers-validation = { path = "vendor/ruma-identifiers-validation" }
 # yourself, optimised, and built for the time it takes. No cross-crate LTO,
 # and cargo's default sixteen codegen units, so each crate's code is
 # generated in parallel and the last link does not re-optimise the whole
-# program. Shipping it is `dist`'s job, below.
+# program. `dist`, below, ships what it makes.
 # The voice on this computer is a neural network run in pure Rust (`ptts` on
 # `xn` and its matrix kernels), so an unoptimised build of it speaks about
 # fifteen times slower than real time: a debug app, and the real-model voice
@@ -165,12 +165,12 @@ opt-level = 3
 strip = true
 
 # What a release ships: `make dist`, and `.github/workflows/release.yml`.
-# Thin LTO over every crate and one codegen unit each -- what `release`
-# itself used to be, for a binary a little smaller and faster, at several
-# times the build. Under it, `jatayu-service` alone took four minutes on
-# one core, and the app crate (whose cdylib is an LTO link of its own) and
-# the final LTO link two to three more each, on every rebuild.
+# Built as `release` is, in a directory of its own, so that packing installers
+# does not touch the app being run in place: the bundler writes into the
+# binary what kind of package it is for. It had thin LTO and one codegen unit
+# a crate, for a binary about a tenth smaller. Under those `jatayu-service`
+# was one 10-minute unit of work on one core, in 6 GB of memory, with
+# everything after it waiting; and the macOS runner, with 7 GB, was two hours
+# on one architecture.
 [profile.dist]
 inherits = "release"
-lto = "thin"
-codegen-units = 1

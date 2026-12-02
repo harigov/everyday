@@ -4,18 +4,18 @@
 #
 #   scripts/appimage-tools.sh <cache-dir> [arch]
 #
-# `cargo tauri build --bundles appimage` downloads five things before it
-# assembles an AppImage -- AppRun, linuxdeploy, linuxdeploy's GTK and
-# GStreamer plugins, and its AppImage plugin -- with no checksum, three of
-# them from URLs whose content changes under the same name (a `master` branch
-# and a `continuous` release). The first two are executed on the runner and
-# the whole set ends up inside what people install. The bundler only
-# downloads a file that is not already in its tools directory
+# `cargo tauri build --bundles appimage` downloads three things before it
+# assembles an AppImage -- AppRun, linuxdeploy and its AppImage plugin -- with
+# no checksum, the last from a URL whose content changes under the same name
+# (a `continuous` release). The last two are executed on the runner and
+# AppRun ends up inside what people install. (linuxdeploy's GTK and GStreamer
+# plugins come inside the bundler since 2.10.) The bundler only downloads a
+# file that is not already in its tools directory
 # (`if !path.exists()` in crates/tauri-bundler/src/bundle/linux/appimage/
 # linuxdeploy.rs), so filling that directory first, from this table, means a
 # changed upstream file fails here, loudly, instead of shipping.
 #
-# A sixth is not the bundler's: the appimagetool inside the AppImage plugin
+# A fourth is not the bundler's: the appimagetool inside the AppImage plugin
 # downloads the runtime that starts the finished AppImage, from type2-runtime's
 # `continuous` release, unless LDAI_RUNTIME_FILE names a file. The table has
 # it too, from a versioned release; set LDAI_RUNTIME_FILE to the copy here.
@@ -28,26 +28,19 @@
 # one pinned; another architecture fails below rather than being left to the
 # bundler's unchecked download.
 #
-# The table is for @tauri-apps/cli 2.11.4 (tauri-bundler 2.9.4), the version
+# The table is for @tauri-apps/cli 2.12.6 (tauri-bundler 2.10.6), the version
 # pinned in ui/package.json. Moving that means reading linuxdeploy.rs's
 # `prepare_tools` again: a file or URL it gained is downloaded unchecked, and
 # one it lost would be fetched here for nothing.
 #
 # How the digests were made, so they can be made again: each URL was fetched
-# on 2026-11-20 and hashed (GitHub's own `digest` for the release assets
-# agrees where it publishes one), except linuxdeploy-plugin-appimage and the
-# runtime, on 2026-12-01. Three are mutable where the bundler reads them, so
-# each is read here from somewhere that is not:
-#   - linuxdeploy-plugin-gtk.sh and linuxdeploy-plugin-gstreamer.sh are read
-#     at the commit `master` pointed at then, not at `master`, so the URL
-#     stays good; the bundler reads `master`, and a different file there is
-#     what this script keeps out.
-#   - linuxdeploy-plugin-appimage is the newest versioned release, not the
-#     `continuous` one the bundler reads: upstream's CI rebuilds that on the
-#     1st of every month, whether or not its source changed, and a digest
-#     pinned to it stopped the release build each time. The bundler would
-#     fall back to linuxdeploy's built-in copy without it, so dropping it is
-#     not an option -- an unpinned fallback is what this replaces.
+# and hashed -- AppRun on 2026-11-20, linuxdeploy on 2026-12-02, the rest on
+# 2026-12-01 -- and GitHub's own `digest` for the release assets agrees where
+# it publishes one. linuxdeploy-plugin-appimage is the newest versioned
+# release, not the `continuous` one the bundler reads: upstream's CI rebuilds
+# that on the 1st of every month, whether or not its source changed, and a
+# digest pinned to it stopped the release build each time. Without a file here
+# the bundler would download that one unchecked.
 #
 # The bundler also rewrites three bytes of the linuxdeploy AppImage in place
 # (a `dd` over its magic, so desktop integration tools ignore it). A tools
@@ -65,9 +58,7 @@ tools() {
     x86_64)
       cat <<'EOF'
 AppRun-x86_64 f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f 31552 https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
-linuxdeploy-x86_64.AppImage e762bea85c8eb0d4b3508d46e5c1f037f717d0f9303ae3b4aafc8b04991fa1ef 13264064 https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage
-linuxdeploy-plugin-gtk.sh 7804c9eef13e59bf2783aad9882ef9db8f3f3f9e8d631874b1d348d550a3693f 14622 https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/dda522bce37387f1b853d9095713bfaa924c8423/linuxdeploy-plugin-gtk.sh
-linuxdeploy-plugin-gstreamer.sh c107b49d84edbffc6ab226ed1007e0626a4f7aa2c3a36b7782bef62351d49e94 4857 https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/2a2e67491c32995a3f279ad0ecbe77abd512b42a/linuxdeploy-plugin-gstreamer.sh
+linuxdeploy-07333c6-x86_64.AppImage 36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62 19810808 https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage
 linuxdeploy-plugin-appimage.AppImage 992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3 15889136 https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage
 runtime-x86_64 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d 944632 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
 EOF

@@ -91,17 +91,17 @@ jobs:
             exit 1
           fi
 
-          # macOS builds one universal binary rather than two per-arch ones:
-          # the runner is arm64 and Rust cross-compiles the x86_64 half for
-          # free, which is cheaper than a second job and gives users one DMG.
+          # macOS is built for Apple silicon only, which is what the runner
+          # is. A universal binary would be two whole builds one after the
+          # other on its three cores.
           # Linux is built on Ubuntu 24.04, named rather than `latest`: the
           # oldest release the bundles can be built on, since cpal's PipeWire
           # backend and the `libspa` crate do not compile against 22.04's
           # PipeWire (0.3.48). What it builds needs glibc 2.38, which the
           # packages say in tauri.conf.json.
-          linux='{"name":"linux","os":"ubuntu-24.04","bundles":"deb,rpm,appimage","rust_target":"","bundle_dir":"target/dist/bundle"}'
-          macos='{"name":"macos","os":"macos-latest","bundles":"dmg","rust_target":"universal-apple-darwin","bundle_dir":"target/universal-apple-darwin/dist/bundle"}'
-          windows='{"name":"windows","os":"windows-latest","bundles":"msi,nsis","rust_target":"","bundle_dir":"target/dist/bundle"}'
+          linux='{"name":"linux","os":"ubuntu-24.04","bundles":"deb,rpm,appimage"}'
+          macos='{"name":"macos","os":"macos-latest","bundles":"dmg"}'
+          windows='{"name":"windows","os":"windows-latest","bundles":"msi,nsis"}'
 
           case "$PLATFORMS" in
             all)     include="[$linux,$macos,$windows]" ;;
@@ -126,12 +126,11 @@ jobs:
     name: Build ${{ matrix.name }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    # The `dist` profile, with LTO and codegen-units=1, is slow on these
-    # runners, and a universal macOS binary is two whole builds one after the
-    # other on three cores: with the limit at 90 minutes, the first of them
-    # was still linking when it was cancelled. 300 leaves room for both and
-    # still stops a hung build short of GitHub's 6-hour ceiling.
-    timeout-minutes: 300
+    # With LTO and one codegen unit a crate this was 45 minutes of compiling
+    # on Linux and Windows and close to two hours on macOS; the `dist` profile
+    # has neither now. 180 leaves room for a slow runner and stops a hung
+    # build well short of GitHub's 6-hour ceiling.
+    timeout-minutes: 180
     strategy:
       # One platform failing should not throw away the two that worked.
       fail-fast: false
@@ -150,19 +149,10 @@ jobs:
           cache-dependency-path: ui/package-lock.json
 
       - name: Rust toolchain
-        env:
-          RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           set -euo pipefail
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
-          # universal-apple-darwin is not a rustup target; it is the two real
-          # Apple targets that `tauri build` then lipos together.
-          if [ "$RUST_TARGET" = universal-apple-darwin ]; then
-            rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          elif [ -n "$RUST_TARGET" ]; then
-            rustup target add "$RUST_TARGET"
-          fi
           rustc --version
 
       # Only the downloaded crate sources are cached, not `target/`. A release
@@ -179,15 +169,14 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
 
       # Same set as scripts/setup-linux.sh, plus the three tools linuxdeploy
-      # shells out to when it assembles the AppImage and the `xdg-open`
-      # (xdg-utils) the bundler copies into it -- less the Vulkan headers and
-      # `glslc`, which the step after this fetches. `libvulkan1` is the loader
-      # the app links, which linuxdeploy has to find to bundle the AppImage.
-      # libpipewire/libspa are for `capture.rs`'s loopback track, built with
-      # the `pipewire` cpal feature on this target only; libclang is for
-      # `bindgen`, which `libspa-sys`/`pipewire-sys` run at build time against
-      # those headers -- see check.yml's identical step for why it is asked
-      # for by name rather than assumed present.
+      # shells out to when it assembles the AppImage -- less the Vulkan
+      # headers and `glslc`, which the step after this fetches. `libvulkan1`
+      # is the loader the app links, which linuxdeploy has to find to bundle
+      # the AppImage. libpipewire/libspa are for `capture.rs`'s loopback
+      # track, built with the `pipewire` cpal feature on this target only;
+      # libclang is for `bindgen`, which `libspa-sys`/`pipewire-sys` run at
+      # build time against those headers -- see check.yml's identical step
+      # for why it is asked for by name rather than assumed present.
       - name: Linux build dependencies
         if: matrix.name == 'linux'
         run: |
@@ -205,7 +194,7 @@ jobs:
             libspa-0.2-dev \
             libclang-dev \
             libvulkan1 \
-            build-essential curl wget file patchelf desktop-file-utils xdg-utils
+            build-essential curl wget file patchelf desktop-file-utils
 
       # llama.cpp's Vulkan backend (see crates/jatayu-service/Cargo.toml)
       # needs the Vulkan headers, SPIRV-Headers and `glslc` to build. LunarG's
@@ -223,20 +212,19 @@ jobs:
       # `sherpa-onnx-sys`'s build script would download its native library
       # itself, unchecked, and that library is linked into the installers.
       # Fetch it here instead, against the SHA-256 the script pins, and point
-      # the build at the result. macOS builds both halves of the universal
-      # binary, so it needs both archives.
+      # the build at the result.
       - name: Fetch and check the sherpa-onnx native library
         env:
           PLATFORM: ${{ matrix.name }}
         run: |
           set -euo pipefail
           case "$PLATFORM" in
-            linux)   archives=('sherpa-onnx-v{version}-linux-x64-static-lib.tar.bz2') ;;
-            macos)   archives=('sherpa-onnx-v{version}-osx-arm64-static-lib.tar.bz2' 'sherpa-onnx-v{version}-osx-x64-static-lib.tar.bz2') ;;
-            windows) archives=('sherpa-onnx-v{version}-win-x64-static-MT-Release-lib.tar.bz2') ;;
+            linux)   archive='sherpa-onnx-v{version}-linux-x64-static-lib.tar.bz2' ;;
+            macos)   archive='sherpa-onnx-v{version}-osx-arm64-static-lib.tar.bz2' ;;
+            windows) archive='sherpa-onnx-v{version}-win-x64-static-MT-Release-lib.tar.bz2' ;;
           esac
           dir="$RUNNER_TEMP/sherpa-onnx-archives"
-          scripts/sherpa-archives.sh "$dir" "${archives[@]}"
+          scripts/sherpa-archives.sh "$dir" "$archive"
           echo "SHERPA_ONNX_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"
 
       # The sherpa-onnx library above is built against the static C runtime
@@ -246,8 +234,10 @@ jobs:
       # `cc`, Opus and aws-lc go by. llama.cpp's build script does not -- it
       # asks for `MD` unless LLAMA_STATIC_CRT is 1 -- and CMake's own default
       # would still win over the flag that sets, so its variable is set too
-      # (the build script hands `CMAKE_*` on). Tauri links the universal CRT
-      # dynamically either way, which is part of Windows.
+      # (the build script hands `CMAKE_*` on). STATIC_VCRUNTIME is
+      # tauri-build's: it takes the universal CRT, which is part of Windows,
+      # from its DLL. The CLI set it until 2.12; tauri-build 2.6 still goes
+      # by it.
       - name: Build against the static C runtime
         if: matrix.name == 'windows'
         run: |
@@ -256,31 +246,40 @@ jobs:
             echo "RUSTFLAGS=-C target-feature=+crt-static"
             echo "LLAMA_STATIC_CRT=1"
             echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+            echo "STATIC_VCRUNTIME=true"
           } >> "$GITHUB_ENV"
+
+      # The macOS runner has three cores and 7 GB of memory, so a job for each
+      # core rather than .cargo/config.toml's four.
+      - name: Build within the macOS runner's memory
+        if: matrix.name == 'macos'
+        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
 
       # The prebuilt CLI from npm; `cargo install tauri-cli` would compile it
       # from source on every runner for the same result. It is a devDependency
       # of ui/, pinned to an exact version in package.json, and `npm ci` above
       # installed it from package-lock.json, which records the integrity hash
       # of the CLI and of each platform binary behind it -- the build never
-      # fetches a CLI by name from the registry. Keep it on the same minor as
-      # the `tauri` crate in Cargo.lock, or the build refuses to start.
-      # Run through `npm exec` rather than a global install, because the
-      # global npm bin directory is not reliably on PATH inside Git Bash on
-      # the Windows runner. `--prefix` finds ui/'s copy from the directory the
-      # build runs in, and `--no` makes a missing one an error rather than an
-      # install. This step fails loudly here, rather than 20 minutes into a
-      # build, if the CLI did not install.
+      # fetches a CLI by name from the registry. The build refuses to start
+      # when `@tauri-apps/api` and the `tauri` crate are on different minors;
+      # the CLI need not match them. Moving it means reading
+      # scripts/appimage-tools.sh's table again. Run through `npm exec` rather
+      # than a global install, because the global npm bin directory is not
+      # reliably on PATH inside Git Bash on the Windows runner. `--prefix`
+      # finds ui/'s copy from the directory the build runs in, and `--no`
+      # makes a missing one an error rather than an install. This step fails
+      # loudly here, rather than 20 minutes into a build, if the CLI did not
+      # install.
       - name: Check Tauri CLI
         run: npm --prefix ui exec --no -- tauri --version
 
-      # The AppImage bundler would download AppRun, linuxdeploy and three
-      # plugin scripts itself, with no checksum, several from URLs whose
-      # content changes in place (`master`, `continuous`), and run them. It
-      # skips whatever is already in its cache directory, so fill that with
-      # files checked against the SHA-256s pinned in the script. The plugin
-      # that makes the AppImage would fetch one more, the runtime that starts
-      # it, unless told of a file.
+      # The AppImage bundler would download AppRun, linuxdeploy and the plugin
+      # that makes the AppImage itself, with no checksum, the last from a URL
+      # whose content changes in place (`continuous`), and run them. It skips
+      # whatever is already in its cache directory, so fill that with files
+      # checked against the SHA-256s pinned in the script. The plugin would
+      # fetch one more, the runtime that starts the AppImage, unless told of
+      # a file.
       - name: Fetch and check the AppImage tools
         if: matrix.name == 'linux'
         run: |
@@ -293,7 +292,6 @@ jobs:
         working-directory: crates/jatayu-app
         env:
           BUNDLES: ${{ matrix.bundles }}
-          RUST_TARGET: ${{ matrix.rust_target }}
           # linuxdeploy cannot strip a binary the dist profile already
           # stripped, and the runners have no FUSE for it to mount its own
           # AppImage with. Both are no-ops off Linux.
@@ -301,42 +299,32 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
-          args=(build --bundles "$BUNDLES")
-          if [ -n "$RUST_TARGET" ]; then
-            args+=(--target "$RUST_TARGET")
-          fi
-          # The `dist` profile, not `release`: `release` is tuned for build
-          # time on a developer's machine, `dist` for what is shipped -- see
-          # the root Cargo.toml. The CLI reads it to find the binary under
-          # target/dist. Two words, not `--profile=dist`: only that spelling
-          # stops the CLI adding a `--release` of its own, which cargo
-          # refuses alongside a `--profile`.
-          # `--locked` so the build fails, rather than quietly resolving
-          # something else, if Cargo.lock does not match the manifests.
-          args+=(-- --profile dist --locked)
-          # Run from crates/jatayu-app, where tauri.conf.json is, so the
-          # CLI comes from ui/'s install by `--prefix` rather than by path.
-          npm --prefix ../../ui exec --no -- tauri "${args[@]}"
+          # The `dist` profile: see the root Cargo.toml. The CLI reads it to
+          # find the binary under target/dist. `--locked` so the build fails, rather than quietly
+          # resolving something else, if Cargo.lock does not match the
+          # manifests. Run from crates/jatayu-app, where tauri.conf.json is,
+          # so the CLI comes from ui/'s install by `--prefix` rather than by
+          # path.
+          npm --prefix ../../ui exec --no -- tauri build --bundles "$BUNDLES" \
+            -- --profile dist --locked
 
       # Nothing is signed or notarised: there are no Apple or Authenticode
       # certificates in this repository, and adding them means paid developer
       # accounts and secrets. macOS shows Gatekeeper's "unidentified developer"
       # warning and Windows shows SmartScreen's. That is expected.
       - name: Collect bundles
-        env:
-          BUNDLE_DIR: ${{ matrix.bundle_dir }}
         run: |
           set -euo pipefail
           mkdir -p dist
           # `! -name 'rw.*'` drops the read-write scratch image the dmg
           # bundler builds the real one from and leaves behind on failure.
-          find "$BUNDLE_DIR" -type f ! -name 'rw.*' \
+          find target/dist/bundle -type f ! -name 'rw.*' \
             \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \
             -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) \
             -exec cp {} dist/ \;
 
           if [ -z "$(ls -A dist)" ]; then
-            echo "::error::$BUNDLE_DIR produced no installers" >&2
+            echo "::error::target/dist/bundle has no installers" >&2
             exit 1
           fi
           ls -lh dist
@@ -421,8 +409,8 @@ jobs:
           These installers are unsigned. macOS will report an unidentified
           developer and Windows SmartScreen will warn on first run.
 
-          On Linux they need glibc 2.38 or later: Ubuntu 24.04, Debian 13 or
-          Fedora 39, or anything newer.
+          The macOS one is for Apple silicon. The Linux ones need glibc 2.38 or
+          later: Ubuntu 24.04, Debian 13 or Fedora 39, or anything newer.
 
           Verify a download against `SHA256SUMS.txt` before installing it.
           EOF
