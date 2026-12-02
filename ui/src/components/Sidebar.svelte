@@ -286,7 +286,9 @@
         {@render journalRow(j)}
       {/each}
 
-      <button class="side-row quiet" onclick={() => (showDeleted = true)}>
+      <!-- Apart from the journals above: what was deleted is no journal's,
+           the assistant's least of all. -->
+      <button class="side-row quiet apart" onclick={() => (showDeleted = true)}>
         <span class="side-icon"><Icon name="trash" size={14} /></span>
         <span class="side-text">Recently deleted</span>
       </button>
@@ -442,5 +444,8 @@
 
   .star {
     color: var(--star);
+  }
+  .apart {
+    margin-top: var(--sp-3);
   }
 </style>

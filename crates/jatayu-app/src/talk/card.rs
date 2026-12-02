@@ -1937,7 +1937,10 @@ mod tests {
         let card = build(&state);
         assert_eq!(ids(&card), ["allow", "deny", "later"]);
         assert_eq!(card.actions[2].icon.as_deref(), Some("later"));
-        assert_eq!(card.body.as_deref(), Some("This can't be undone."));
+        assert_eq!(
+            card.body.as_deref(),
+            Some("Whatever can be restored goes to Recently deleted; the rest can't be undone.")
+        );
         assert!(state.confirm().is_some_and(|c| c.can_park));
 
         state.hear(&asked("c2", "fetch", "https://example.org/a", Some("example.org"), false));

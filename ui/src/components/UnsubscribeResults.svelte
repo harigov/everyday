@@ -45,7 +45,8 @@
     try {
       const result = await send(o)
       if (result?.done) sent = new Set([...sent, at])
-      else if (result) unsent = new Map([...unsent, [at, sentence(result.error) || "It wasn't sent."]])
+      else if (result)
+        unsent = new Map([...unsent, [at, sentence(result.error) || "It wasn't sent."]])
     } finally {
       const rest = new Set(sending)
       rest.delete(at)

@@ -192,11 +192,18 @@
     min-width: 0;
   }
 
-  /* In a dialog: a comfortable width, and the list scrolls inside it rather
-     than the sheet growing past the window. */
+  /* In a dialog: the sheet's own width (`.sheet` in app.css), and the list
+     scrolls inside it rather than the sheet growing past the window. A row's
+     buttons go under what it names there, where both do not fit beside. */
   .panel.in-sheet {
-    width: min(640px, calc(100vw - var(--sp-8)));
-    max-height: 80vh;
+    width: 100%;
+    max-height: 70vh;
+  }
+  .in-sheet .row {
+    flex-wrap: wrap;
+  }
+  .in-sheet .acts {
+    margin-left: auto;
   }
   .in-sheet .rows {
     overflow-y: auto;

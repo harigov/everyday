@@ -679,17 +679,17 @@ mod tests {
     fn a_caller_without_a_scope_is_kept_from_its_domain_even_when_not_mcp() {
         use tools::Domain;
         // A paired phone narrowed to Tasks, say: no claim to be MCP, and still
-        // not somebody who may read Health through the assistant's writing.
+        // not somebody who may read Health -- or the journal, or mail --
+        // through the assistant's writing or a file of that origin.
         let tasks_only = Ctx { caller: Caller::Local, scopes: vec![Scope::Tasks], ..Ctx::local() };
-        assert_eq!(
-            withheld_domains(&tasks_only, None),
-            vec![Domain::Money, Domain::ScreenTime, Domain::Files, Domain::Health]
-        );
+        let all_but = |kept: &[Domain]| -> Vec<Domain> {
+            Domain::ALL.iter().copied().filter(|d| !kept.contains(d)).collect()
+        };
+        assert_eq!(withheld_domains(&tasks_only, None), all_but(&[Domain::Tasks]));
         let with_health = Ctx { scopes: vec![Scope::Tasks, Scope::Health], ..tasks_only };
-        assert_eq!(
-            withheld_domains(&with_health, None),
-            vec![Domain::Money, Domain::ScreenTime, Domain::Files]
-        );
+        assert_eq!(withheld_domains(&with_health, None), all_but(&[Domain::Tasks, Domain::Health]));
+        // The vault's owner, through `All`, is kept from nothing.
+        assert!(withheld_domains(&Ctx::local(), None).is_empty());
     }
 
     #[test]
