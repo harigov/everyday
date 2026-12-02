@@ -66,12 +66,12 @@
     "license": "MIT",
     "linux": {
       "deb": {
-        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1", "libvulkan1"],
+        "depends": ["libc6 (>= 2.38)", "libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1", "libvulkan1"],
         "conflicts": ["karma-yoga", "every-day"],
         "replaces": ["karma-yoga", "every-day"]
       },
       "rpm": {
-        "depends": ["vulkan-loader"]
+        "depends": ["libc.so.6(GLIBC_2.38)(64bit)", "vulkan-loader"]
       }
     },
     "macOS": {

@@ -8,9 +8,10 @@
 # `crates/jatayu-service/Cargo.toml`), which needs the Vulkan headers,
 # SPIRV-Headers and the `glslc` shader compiler at build time. A
 # distribution that packages them needs none of this: `scripts/setup-linux.sh`
-# installs them. Ubuntu 22.04, which releases are built on, has no `glslc`,
-# so the release build takes them from here instead -- as does anyone without
-# root to install packages with.
+# installs them. The release build takes them from here anyway, so that the
+# shaders it ships come from one pinned compiler, as does anyone on a
+# distribution with no `glslc` (Ubuntu 22.04) or without root to install
+# packages with.
 #
 # Only what the build reads is unpacked: the headers, `glslc`, the loader to
 # link against and SPIRV-Headers' CMake package. The app itself links the

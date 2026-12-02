@@ -341,9 +341,9 @@ llama.cpp does not read -- the one to swap in once it does.
   Settings names the card it ran on.
   - **Build.** The Vulkan headers, SPIRV-Headers and `glslc` come from the
     distribution (`scripts/setup-linux.sh`) or from LunarG's SDK
-    (`scripts/vulkan-sdk.sh`, pinned by SHA-256). The release, built on
-    Ubuntu 22.04, which packages no `glslc`, uses the SDK. `make build`
-    stops early, saying what to install, when neither is there.
+    (`scripts/vulkan-sdk.sh`, pinned by SHA-256). The release uses the SDK,
+    so its shaders come from one pinned compiler. `make build` stops early,
+    saying what to install, when neither is there.
   - **Cost.** The app links `libvulkan.so.1` (a dependency of the .deb and
     .rpm) and carries about 45 MB more of compiled shaders.
   - **Measured.** d3-nano on an RTX 3070 against the same machine's

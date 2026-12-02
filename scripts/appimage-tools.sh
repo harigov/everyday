@@ -15,6 +15,11 @@
 # linuxdeploy.rs), so filling that directory first, from this table, means a
 # changed upstream file fails here, loudly, instead of shipping.
 #
+# A sixth is not the bundler's: the appimagetool inside the AppImage plugin
+# downloads the runtime that starts the finished AppImage, from type2-runtime's
+# `continuous` release, unless LDAI_RUNTIME_FILE names a file. The table has
+# it too, from a versioned release; set LDAI_RUNTIME_FILE to the copy here.
+#
 # <cache-dir> is where the bundler looks: `$XDG_CACHE_HOME/tauri`, or
 # `~/.cache/tauri` (it asks the `dirs` crate for the cache directory, and
 # `bundle.useLocalToolsDir` is off). <arch> defaults to this machine's; the
@@ -30,18 +35,19 @@
 #
 # How the digests were made, so they can be made again: each URL was fetched
 # on 2026-11-20 and hashed (GitHub's own `digest` for the release assets
-# agrees where it publishes one). Three are mutable upstream, so the pin is
-# the content as of that day, not a promise about the name:
+# agrees where it publishes one), except linuxdeploy-plugin-appimage and the
+# runtime, on 2026-12-01. Three are mutable where the bundler reads them, so
+# each is read here from somewhere that is not:
 #   - linuxdeploy-plugin-gtk.sh and linuxdeploy-plugin-gstreamer.sh are read
 #     at the commit `master` pointed at then, not at `master`, so the URL
 #     stays good; the bundler reads `master`, and a different file there is
 #     what this script keeps out.
-#   - linuxdeploy-plugin-appimage is the `continuous` release, rebuilt
-#     upstream (its asset was last replaced 2026-10-01). When it is, this
-#     fails with a SHA-256 mismatch: look at what changed, then update the
-#     digest and size here. The bundler would fall back to linuxdeploy's
-#     built-in copy without it, so dropping it is not an option -- an
-#     unpinned fallback is what this replaces.
+#   - linuxdeploy-plugin-appimage is the newest versioned release, not the
+#     `continuous` one the bundler reads: upstream's CI rebuilds that on the
+#     1st of every month, whether or not its source changed, and a digest
+#     pinned to it stopped the release build each time. The bundler would
+#     fall back to linuxdeploy's built-in copy without it, so dropping it is
+#     not an option -- an unpinned fallback is what this replaces.
 #
 # The bundler also rewrites three bytes of the linuxdeploy AppImage in place
 # (a `dd` over its magic, so desktop integration tools ignore it). A tools
@@ -62,7 +68,8 @@ AppRun-x86_64 f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f 3
 linuxdeploy-x86_64.AppImage e762bea85c8eb0d4b3508d46e5c1f037f717d0f9303ae3b4aafc8b04991fa1ef 13264064 https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage
 linuxdeploy-plugin-gtk.sh 7804c9eef13e59bf2783aad9882ef9db8f3f3f9e8d631874b1d348d550a3693f 14622 https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/dda522bce37387f1b853d9095713bfaa924c8423/linuxdeploy-plugin-gtk.sh
 linuxdeploy-plugin-gstreamer.sh c107b49d84edbffc6ab226ed1007e0626a4f7aa2c3a36b7782bef62351d49e94 4857 https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/2a2e67491c32995a3f279ad0ecbe77abd512b42a/linuxdeploy-plugin-gstreamer.sh
-linuxdeploy-plugin-appimage.AppImage 49d6a17160675a6bd1781699aae6bdf7692d98552e02a3671d2183d10547842e 16488952 https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+linuxdeploy-plugin-appimage.AppImage 992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3 15889136 https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage
+runtime-x86_64 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d 944632 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
 EOF
       ;;
     *)
@@ -72,9 +79,10 @@ EOF
   esac
 }
 
+# Read from stdin, as sherpa-archives.sh's does and for its reason.
 sha256() {
-  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
-  else shasum -a 256 "$1" | cut -d' ' -f1
+  if command -v sha256sum >/dev/null; then sha256sum <"$1" | cut -d' ' -f1
+  else shasum -a 256 <"$1" | cut -d' ' -f1
   fi
 }
 

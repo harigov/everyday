@@ -2,7 +2,7 @@
 # the bundles to a GitHub Release.
 #
 # Cost: this repository is public, and every runner used below is a *standard*
-# GitHub-hosted runner (ubuntu-22.04, macos-latest, windows-latest). Standard
+# GitHub-hosted runner (ubuntu-24.04, macos-latest, windows-latest). Standard
 # runners, and the artifact/log storage they produce, are free and unmetered
 # on public repositories. The things that do cost money are larger runners
 # (the `-4-core`/`-xlarge`/`-large` labels, and anything under an org's runner
@@ -94,7 +94,12 @@ jobs:
           # macOS builds one universal binary rather than two per-arch ones:
           # the runner is arm64 and Rust cross-compiles the x86_64 half for
           # free, which is cheaper than a second job and gives users one DMG.
-          linux='{"name":"linux","os":"ubuntu-22.04","bundles":"deb,rpm,appimage","rust_target":"","bundle_dir":"target/dist/bundle"}'
+          # Linux is built on Ubuntu 24.04, named rather than `latest`: the
+          # oldest release the bundles can be built on, since cpal's PipeWire
+          # backend and the `libspa` crate do not compile against 22.04's
+          # PipeWire (0.3.48). What it builds needs glibc 2.38, which the
+          # packages say in tauri.conf.json.
+          linux='{"name":"linux","os":"ubuntu-24.04","bundles":"deb,rpm,appimage","rust_target":"","bundle_dir":"target/dist/bundle"}'
           macos='{"name":"macos","os":"macos-latest","bundles":"dmg","rust_target":"universal-apple-darwin","bundle_dir":"target/universal-apple-darwin/dist/bundle"}'
           windows='{"name":"windows","os":"windows-latest","bundles":"msi,nsis","rust_target":"","bundle_dir":"target/dist/bundle"}'
 
@@ -121,12 +126,12 @@ jobs:
     name: Build ${{ matrix.name }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    # A cold Tauri release build is 15-25 minutes, but this workspace bundles
-    # SQLite from C source and the `dist` profile uses LTO with
-    # codegen-units=1, which roughly doubles that on a 4-core runner. 90
-    # minutes is generous enough not to trip on a slow runner and short enough
-    # that a hung build stops rather than sitting at GitHub's 6-hour ceiling.
-    timeout-minutes: 90
+    # The `dist` profile, with LTO and codegen-units=1, is slow on these
+    # runners, and a universal macOS binary is two whole builds one after the
+    # other on three cores: with the limit at 90 minutes, the first of them
+    # was still linking when it was cancelled. 300 leaves room for both and
+    # still stops a hung build short of GitHub's 6-hour ceiling.
+    timeout-minutes: 300
     strategy:
       # One platform failing should not throw away the two that worked.
       fail-fast: false
@@ -174,15 +179,15 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
 
       # Same set as scripts/setup-linux.sh, plus the three tools linuxdeploy
-      # shells out to when it assembles the AppImage -- less the Vulkan
-      # headers and `glslc`, which Ubuntu 22.04 does not package; the step
-      # after this fetches them. `libvulkan1` is the loader the app links,
-      # which linuxdeploy has to find to bundle the AppImage. libpipewire/libspa are
-      # for `capture.rs`'s loopback track, built with the `pipewire` cpal
-      # feature on this target only; libclang is for `bindgen`, which
-      # `libspa-sys`/`pipewire-sys` run at build time against those headers --
-      # see check.yml's identical step for why it is asked for by name rather
-      # than assumed present.
+      # shells out to when it assembles the AppImage and the `xdg-open`
+      # (xdg-utils) the bundler copies into it -- less the Vulkan headers and
+      # `glslc`, which the step after this fetches. `libvulkan1` is the loader
+      # the app links, which linuxdeploy has to find to bundle the AppImage.
+      # libpipewire/libspa are for `capture.rs`'s loopback track, built with
+      # the `pipewire` cpal feature on this target only; libclang is for
+      # `bindgen`, which `libspa-sys`/`pipewire-sys` run at build time against
+      # those headers -- see check.yml's identical step for why it is asked
+      # for by name rather than assumed present.
       - name: Linux build dependencies
         if: matrix.name == 'linux'
         run: |
@@ -200,7 +205,7 @@ jobs:
             libspa-0.2-dev \
             libclang-dev \
             libvulkan1 \
-            build-essential curl wget file patchelf desktop-file-utils
+            build-essential curl wget file patchelf desktop-file-utils xdg-utils
 
       # llama.cpp's Vulkan backend (see crates/jatayu-service/Cargo.toml)
       # needs the Vulkan headers, SPIRV-Headers and `glslc` to build. LunarG's
@@ -234,6 +239,25 @@ jobs:
           scripts/sherpa-archives.sh "$dir" "${archives[@]}"
           echo "SHERPA_ONNX_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"
 
+      # The sherpa-onnx library above is built against the static C runtime
+      # (`MT`), and MSVC's linker refuses to put its C++ objects beside ones
+      # built for the DLL runtime (`MD`), the default for everything else
+      # (LNK2038). So all of it is built `MT` here: `crt-static` is what Rust,
+      # `cc`, Opus and aws-lc go by. llama.cpp's build script does not -- it
+      # asks for `MD` unless LLAMA_STATIC_CRT is 1 -- and CMake's own default
+      # would still win over the flag that sets, so its variable is set too
+      # (the build script hands `CMAKE_*` on). Tauri links the universal CRT
+      # dynamically either way, which is part of Windows.
+      - name: Build against the static C runtime
+        if: matrix.name == 'windows'
+        run: |
+          set -euo pipefail
+          {
+            echo "RUSTFLAGS=-C target-feature=+crt-static"
+            echo "LLAMA_STATIC_CRT=1"
+            echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+          } >> "$GITHUB_ENV"
+
       # The prebuilt CLI from npm; `cargo install tauri-cli` would compile it
       # from source on every runner for the same result. It is a devDependency
       # of ui/, pinned to an exact version in package.json, and `npm ci` above
@@ -254,10 +278,16 @@ jobs:
       # plugin scripts itself, with no checksum, several from URLs whose
       # content changes in place (`master`, `continuous`), and run them. It
       # skips whatever is already in its cache directory, so fill that with
-      # files checked against the SHA-256s pinned in the script.
+      # files checked against the SHA-256s pinned in the script. The plugin
+      # that makes the AppImage would fetch one more, the runtime that starts
+      # it, unless told of a file.
       - name: Fetch and check the AppImage tools
         if: matrix.name == 'linux'
-        run: scripts/appimage-tools.sh "${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+        run: |
+          set -euo pipefail
+          dir="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+          scripts/appimage-tools.sh "$dir"
+          echo "LDAI_RUNTIME_FILE=$dir/runtime-x86_64" >> "$GITHUB_ENV"
 
       - name: Build bundles
         working-directory: crates/jatayu-app
@@ -390,6 +420,9 @@ jobs:
           notes=$(cat <<'EOF'
           These installers are unsigned. macOS will report an unidentified
           developer and Windows SmartScreen will warn on first run.
+
+          On Linux they need glibc 2.38 or later: Ubuntu 24.04, Debian 13 or
+          Fedora 39, or anything newer.
 
           Verify a download against `SHA256SUMS.txt` before installing it.
           EOF

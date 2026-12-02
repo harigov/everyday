@@ -642,11 +642,10 @@ const KOKORO_SOURCES: &[Source] = &[Source::Archive {
 /// One release for every system, `master-1043-3be2378`: the newest whose
 /// Linux build was made on Ubuntu 24.04. The builds after it are made on
 /// 26.04 and need its glibc 2.43 -- they do not start on 24.04 -- and this
-/// one needs glibc 2.38, so 24.04 and later. Nothing published for these
-/// models starts on 22.04, which the app's own Linux bundle is built on; on
-/// a system that old the engine says so when it fails to start (see
-/// `images::local`), and `JATAYU_SD_CLI` can name one built there. The
-/// macOS build is likewise for macOS 26 and later.
+/// one needs glibc 2.38, so 24.04 and later, which is where the app's own
+/// Linux bundle starts too. An app built on an older system says so when
+/// the engine fails to start (see `images::local`), and `JATAYU_SD_CLI` can
+/// name one built there. The macOS build is likewise for macOS 26 and later.
 ///
 /// Chosen by processor as well as by system, since a build for another one
 /// does not start at all. The macOS archive is universal -- arm64 and x86_64

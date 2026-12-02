@@ -3521,6 +3521,10 @@ it builds. `make dist` is what `.github/workflows/release.yml` runs: the
 `dist` profile, with LTO and one codegen unit per crate, and every installer
 the platform makes. It takes several times as long.
 
+On Windows, set what the workflow's "Build against the static C runtime" step
+sets before either: sherpa-onnx's library is built against that runtime, and
+the link fails (LNK2038) if the rest is not.
+
 To check a downloaded release: `sha256sum -c SHA256SUMS.txt --ignore-missing`
 confirms the bytes match the list published beside them, and
 `gh attestation verify <file> --repo harigov/everyday` confirms GitHub's

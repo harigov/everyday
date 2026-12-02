@@ -341,8 +341,8 @@ llama-cpp-sys-2 = { version = "0.1.161", optional = true, default-features = fal
 # docs/plans/mail-sorting.md. The build needs the Vulkan headers,
 # SPIRV-Headers and the `glslc` shader compiler, from the distribution
 # (`scripts/setup-linux.sh`) or from a Vulkan SDK named by `VULKAN_SDK`
-# (`scripts/vulkan-sdk.sh`, which is what a release uses: Ubuntu 22.04 has no
-# `glslc`). The app then links the Vulkan loader, `libvulkan.so.1`, which
+# (`scripts/vulkan-sdk.sh`, which is what a release uses, for one pinned
+# compiler). The app then links the Vulkan loader, `libvulkan.so.1`, which
 # its packages depend on. It adds about 45 MB of compiled shaders.
 [target.'cfg(target_os = "linux")'.dependencies]
 llama-cpp-sys-2 = { version = "0.1.161", optional = true, default-features = false, features = ["vulkan", "mtmd"] }

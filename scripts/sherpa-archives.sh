@@ -32,9 +32,12 @@ pinned() {
   esac
 }
 
+# Read from stdin, not by name: given a name with a backslash in it -- which
+# `$RUNNER_TEMP` has on a Windows runner -- sha256sum escapes the name and
+# starts the line with a `\`, so the digest would never match.
 sha256() {
-  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
-  else shasum -a 256 "$1" | cut -d' ' -f1
+  if command -v sha256sum >/dev/null; then sha256sum <"$1" | cut -d' ' -f1
+  else shasum -a 256 <"$1" | cut -d' ' -f1
   fi
 }
 
