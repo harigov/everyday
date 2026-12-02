@@ -42,8 +42,10 @@ jobs:
     # The `-p jatayu-app` steps build llama.cpp from source, for the
     # desktop app's local decision models (`decisions`) -- with its Vulkan
     # backend, whose shaders add minutes to a build `target/`'s cache has
-    # not seen.
-    timeout-minutes: 50
+    # not seen. A cold one was cancelled at 50 minutes, before the app's own
+    # tests had built -- and a cancelled job saves no cache, so the next was
+    # cold too.
+    timeout-minutes: 90
 
     # A throwaway Postgres, so the storage conformance suite runs against
     # *both* SQL dialects rather than only the one that needs no server. The
