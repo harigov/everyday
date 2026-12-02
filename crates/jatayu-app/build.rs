@@ -198,7 +198,37 @@ const APP_COMMANDS: &[&str] = &[
     "health_import_apple",
 ];
 
+/// Hand the linker clang's own runtime on a Mac, for `@available`.
+///
+/// llama.cpp's Metal code asks at run time which macOS it is on, which clang
+/// compiles to a call to `__isPlatformVersionAtLeast`. Rust's std has that
+/// symbol for native code to find, and link-time optimisation drops it, since
+/// nothing in Rust calls it (rust-lang/rust#164915): with LTO on, a release
+/// build failed to link. clang's runtime has it too, and Rust passes
+/// `-nodefaultlibs`, so it is named here. std's copy is weak, so the two
+/// together are fine.
+fn link_clang_runtime() {
+    let found = std::process::Command::new("clang")
+        .arg("--print-search-dirs")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|dirs| {
+            let resources = dirs.lines().find_map(|l| l.strip_prefix("libraries: ="))?;
+            let first = resources.split(':').next()?;
+            let archive = std::path::Path::new(first).join("lib/darwin/libclang_rt.osx.a");
+            archive.is_file().then_some(archive)
+        });
+    match found {
+        Some(archive) => println!("cargo:rustc-link-arg-bins={}", archive.display()),
+        None => println!("cargo:warning=clang's runtime (libclang_rt.osx.a) was not found"),
+    }
+}
+
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        link_clang_runtime();
+    }
     // `tauri_build::build()` does this itself with default attributes: print
     // the error where the build log shows it, then fail, rather than panic with
     // a backtrace that says nothing more.

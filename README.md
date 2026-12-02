@@ -3518,8 +3518,8 @@ make dist     # the installers, built the way a release builds them
 which is tuned for build time rather than the last few percent of speed, and
 packs no installers; `make desktop-entry` (below) points the desktop at what
 it builds. `make dist` is what `.github/workflows/release.yml` runs: the
-`dist` profile, with LTO and one codegen unit per crate, and every installer
-the platform makes. It takes several times as long.
+`dist` profile, which has the same settings and a directory of its own, and
+every installer the platform makes.
 
 On Windows, set what the workflow's "Build against the static C runtime" step
 sets before either: sherpa-onnx's library is built against that runtime, and

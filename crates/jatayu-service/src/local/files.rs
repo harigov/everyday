@@ -649,8 +649,8 @@ const KOKORO_SOURCES: &[Source] = &[Source::Archive {
 ///
 /// Chosen by processor as well as by system, since a build for another one
 /// does not start at all. The macOS archive is universal -- arm64 and x86_64
-/// in one binary, whatever its name says -- so it serves an Intel Mac
-/// running the universal app too.
+/// in one binary, whatever its name says -- so it serves an app built on an
+/// Intel Mac too.
 pub const SD_CLI_ID: &str = "sdCli";
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

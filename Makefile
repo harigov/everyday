@@ -90,8 +90,8 @@ app-deps:
 # under the `release` profile, which is tuned to build quickly, and no
 # installers, which take longer to pack than the app takes to rebuild and
 # which nobody running it in place opens. `dist` is what a release ships --
-# the `dist` profile's LTO and every installer this platform makes, the
-# same command `.github/workflows/release.yml` runs.
+# every installer this platform makes, under the `dist` profile, the same
+# command `.github/workflows/release.yml` runs.
 #
 # Both run more compilers at once than .cargo/config.toml's four. That cap
 # is for the builds that run under a memory ceiling (`run`, `test`); these
