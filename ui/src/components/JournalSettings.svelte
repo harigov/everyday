@@ -438,7 +438,7 @@
 
   function deleteDetail(tracker: Tracker): string {
     return (
-      `Every reading of “${tracker.name}” goes with it, and that cannot be undone. ` +
+      `Every reading of “${tracker.name}” goes with it, to Recently deleted, where it can be put back. ` +
       'To stop recording it but keep the history, archive it instead.'
     )
   }
@@ -1077,7 +1077,8 @@
     <section>
       <h3>Delete</h3>
       <p class="hint">
-        Removes the journal, its entries and everything recorded in it. This cannot be undone.
+        Removes the journal, its entries and everything recorded in it. It goes to Recently deleted
+        first, where it can be put back.
       </p>
       <button class="btn btn-danger" onclick={() => (pendingJournalDelete = true)}>
         Delete this journal
@@ -1099,7 +1100,7 @@
 {#if pendingJournalDelete}
   <ConfirmDialog
     title={'Delete “' + draft.name + '”?'}
-    detail="Its entries and everything tracked in it will be removed. This cannot be undone."
+    detail="Its entries and everything tracked in it will be removed. It goes to Recently deleted first, where it can be put back."
     confirmLabel="Delete journal"
     onconfirm={async () => {
       pendingJournalDelete = false

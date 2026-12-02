@@ -94,8 +94,25 @@ impl Vault {
     /// Exclusive, unlike the saves: the cascade rewrites recordings, which
     /// the meeting pipeline saves under the shared lock, and a deletion is
     /// rare enough not to be worth a gate of its own.
+    ///
+    /// Kept in Recently deleted first (the note, its transcript and those
+    /// recordings as they were), and then its file references are left
+    /// standing: they go when the entry is deleted for good, so the pictures
+    /// are not cleaned up while the note could come back.
     pub fn delete_note(&self, id: NoteId) -> Result<()> {
+        self.remove_note(id, true)
+    }
+
+    /// Delete a note for good, keeping nothing in Recently deleted. For the
+    /// pipeline's own scratch notes -- a draft it made and then replaced --
+    /// which nobody wrote and nobody would look for there.
+    pub fn discard_note(&self, id: NoteId) -> Result<()> {
+        self.remove_note(id, false)
+    }
+
+    fn remove_note(&self, id: NoteId, keep: bool) -> Result<()> {
         self.writable()?;
+        let kept = if keep { self.keep_note(id)? } else { None };
         self.write(|u| {
             let notes = u.notes()?;
             notes.delete_note(id)?;
@@ -103,7 +120,9 @@ impl Vault {
             super::meetings::detach_note_from_meetings(u, id)?;
             Ok(())
         })?;
-        self.drop_file_refs(RefOwner::new(RefKind::Note, id));
+        if kept.is_none() {
+            self.drop_file_refs(RefOwner::new(RefKind::Note, id));
+        }
         self.wrote(RecordKind::Note, id);
         Ok(())
     }

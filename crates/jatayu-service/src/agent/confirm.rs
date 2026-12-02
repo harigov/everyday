@@ -302,21 +302,16 @@ pub(super) struct ConfirmGate {
     /// spoken request at this computer to change tasks, events, the library
     /// or notes is its own go-ahead. `None` for anything typed, and for words
     /// that may not -- see [`Turn::voice_approves`]. See
-    /// [`ConfirmGate::approved_by_voice`].
+    /// [`ConfirmGate::approved_by_words`].
     pub(super) spoken_request: Option<String>,
     /// What they typed in a chat this turn, when that message may be the yes
     /// for a change it asks for. `None` on a call, at the desk, and for any
-    /// turn they did not start. See [`ConfirmGate::approved_by_chat`].
+    /// turn they did not start. See [`ConfirmGate::approved_by_words`].
     pub(super) chat_request: Option<String>,
     /// The assistant's previous reply, as text, when [`Self::chat_request`]
     /// may be a plain agreement. A "yes" binds that reply and nothing later.
     /// Not a parked [`jatayu_core::proposal::Proposal`].
     pub(super) earlier_reply: Option<String>,
-    /// What they said this turn, typed or spoken, when it may approve a
-    /// save they asked for (a memory, a skill, a routine, a reminder). `None`
-    /// when the words are not theirs to trust: a routine, a job, a follow-up,
-    /// an echo, a call. See [`ConfirmGate::save_already_asked`].
-    pub(super) keep_request: Option<String>,
     /// The conversation was opened by the wake word: see [`Turn::woken`].
     pub(super) woken: bool,
     /// Whether there is anybody to ask.
@@ -333,6 +328,10 @@ pub(super) struct ConfirmGate {
     /// person like a routine's run does, but is never offered "later". A
     /// proposal's source is a run or a conversation, and a job is neither.
     pub(super) job: bool,
+    /// Domains this turn may not reach -- what a job is always kept from plus
+    /// what the caller that started it may not see ([`Turn::caller_withheld`]) --
+    /// for the context the gate builds to ask the core's questions.
+    pub(super) withheld: Vec<tools::Domain>,
     /// Set on a research job's turn: what its pages are read *for*. See
     /// [`Self::research_view`].
     pub(super) research: Option<ResearchReading>,
@@ -534,29 +533,13 @@ pub(super) fn rewrites_money(name: &str, arguments: &Value) -> bool {
     }
 }
 
-/// A delete a typed chat message may approve on its own. These are records
-/// the person can put back; a skill, a routine, a journal entry and the like
-/// stay behind the question even when the message said "delete".
-pub(super) fn chat_may_approve_destructive(name: &str) -> bool {
-    matches!(
-        name,
-        "delete_task"
-            | "delete_event"
-            | "delete_time_block"
-            | "delete_item"
-            | "delete_project"
-            | "delete_note"
-            | "forget"
-    )
-}
-
 /// Whether a call that tells an event's guests tells them nothing but a new
-/// time or that it is cancelled: a delete, or an update that invites nobody
-/// and changes no words they are sent. See
-/// [`ConfirmGate::approved_by_voice`].
-pub(super) fn only_moves_or_cancels(name: &str, arguments: &Value) -> bool {
+/// time: an update that invites nobody and changes no words they are sent.
+/// A cancellation is not this -- it tells them, and cannot be taken back --
+/// so a typed chat message may approve a move and never a cancellation. See
+/// [`ConfirmGate::approved_by_words`].
+pub(super) fn only_moves(name: &str, arguments: &Value) -> bool {
     match name {
-        "delete_event" => true,
         "update_event" => {
             let inviting = arguments
                 .get("add_attendees")
@@ -1019,11 +1002,6 @@ pub(super) const UPDATE_SKILL: &str = "update_skill";
 pub(super) const CREATE_TASK: &str = "create_task";
 pub(super) const UPDATE_TASK: &str = "update_task";
 pub(super) const ACCEPT_PROPOSAL: &str = "accept_proposal";
-/// The two reads that replay what an earlier conversation held -- which may
-/// have quoted a stranger's mail or page in full. See
-/// [`reads_strangers_words`].
-pub(super) const SEARCH_CONVERSATIONS: &str = "search_conversations";
-pub(super) const READ_CONVERSATION: &str = "read_conversation";
 /// Whether a call's `assignee` names the assistant, read the way the task
 /// tools read it: trimmed and lower-cased, then taken as the [`Assignee`] it
 /// spells -- so `"Assistant"` and `" assistant "` are the assistant here as

@@ -67,6 +67,7 @@
 //! refuses the vault rather than half-opening it.
 
 use crate::completable::Completable;
+use crate::error::{Error, Result};
 use crate::id::{AreaId, GoalId};
 use crate::timestamped::Timestamped;
 use jiff::{Timestamp, civil::Date};
@@ -103,7 +104,30 @@ pub struct Area {
     pub updated_at: Timestamp,
 }
 
+/// The longest an area's name may be, in characters. Areas and goals are read
+/// into every system prompt, so a name is a line and not a place to put
+/// instructions.
+pub const MAX_AREA_NAME_CHARS: usize = 120;
+
+/// The longest a goal's title may be, in characters -- see
+/// [`MAX_AREA_NAME_CHARS`].
+pub const MAX_GOAL_TITLE_CHARS: usize = 120;
+
 impl Area {
+    /// Whether this area may be saved: it has a name, and the name is short
+    /// enough to be read into every prompt. Called by the tools that make or
+    /// change one, and by [`crate::vault::Vault::save_area`].
+    pub fn check(&self) -> Result<()> {
+        let chars = self.name.trim().chars().count();
+        if chars > MAX_AREA_NAME_CHARS {
+            return Err(Error::Invalid(format!(
+                "an area's name is at most {MAX_AREA_NAME_CHARS} characters; this one is {chars}. \
+                 Put the rest in its notes."
+            )));
+        }
+        Ok(())
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         let now = Timestamp::now();
         Self {
@@ -257,6 +281,20 @@ pub struct Goal {
 }
 
 impl Goal {
+    /// Whether this goal may be saved: its title is short enough to be read
+    /// into every prompt. Called by the tools that make or change one, and by
+    /// [`crate::vault::Vault::save_goal`].
+    pub fn check(&self) -> Result<()> {
+        let chars = self.title.trim().chars().count();
+        if chars > MAX_GOAL_TITLE_CHARS {
+            return Err(Error::Invalid(format!(
+                "a goal's title is at most {MAX_GOAL_TITLE_CHARS} characters; this one is \
+                 {chars}. Put the rest in its notes."
+            )));
+        }
+        Ok(())
+    }
+
     pub fn new(area_id: AreaId, title: impl Into<String>) -> Self {
         let now = Timestamp::now();
         Self {
@@ -523,6 +561,16 @@ impl GoalActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_goal_title_and_an_area_name_are_short_enough_to_read_into_a_prompt() {
+        let area = Area::new("x".repeat(MAX_AREA_NAME_CHARS));
+        assert!(area.check().is_ok());
+        assert!(Area::new("x".repeat(MAX_AREA_NAME_CHARS + 1)).check().is_err());
+        let goal = Goal::new(area.id, "y".repeat(MAX_GOAL_TITLE_CHARS));
+        assert!(goal.check().is_ok());
+        assert!(Goal::new(area.id, "y".repeat(MAX_GOAL_TITLE_CHARS + 1)).check().is_err());
+    }
     use jiff::civil::date;
 
     #[test]

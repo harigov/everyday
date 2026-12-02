@@ -341,6 +341,54 @@ async fn each_account_a_sender_writes_to_is_asked_from_that_account() {
 }
 
 #[tokio::test]
+async fn a_press_over_two_senders_does_not_email_a_mail_only_one() {
+    let (svc, _dir) = service();
+    let me = "me@example.com";
+    let account = seed_account(&svc, me, &[]);
+    let inbox = seed_inbox(&svc, account);
+    let (by_mail, by_page) = (ThreadId::new(), ThreadId::new());
+    let mail_only = header("<mailto:leave@list.example>");
+    let page = header("<https://other.example/u/1>");
+    ingest(&svc, inbox, 1, message(account, by_mail, "news@list.example", me, 3, mail_only));
+    ingest(&svc, inbox, 2, message(account, by_page, "hello@other.example", me, 2, page));
+
+    let outcomes = call(&svc, "unsubscribe", json!({ "threads": [by_mail, by_page] })).await;
+    let outcomes = outcomes_of(&outcomes);
+    let mailed = outcomes.iter().find(|o| o["email"] == "news@list.example").unwrap();
+    assert_eq!(mailed["needsConfirmation"], true, "{outcomes:?}");
+    assert_eq!(mailed["done"], false, "{outcomes:?}");
+    assert!(svc.get().unwrap().drafts(account).unwrap().is_empty(), "nothing queued");
+}
+
+#[tokio::test]
+async fn one_sender_in_two_accounts_is_one_press_and_is_emailed() {
+    let (svc, _dir) = service();
+    let work = seed_account(&svc, "me@work.example", &[]);
+    let home = seed_account(&svc, "me@home.example", &[]);
+    let (work_inbox, home_inbox) = (seed_inbox(&svc, work), seed_inbox(&svc, home));
+    let (at_work, at_home) = (ThreadId::new(), ThreadId::new());
+    let news = "News@list.example";
+    let link = || header("<mailto:leave@list.example>");
+    ingest(&svc, work_inbox, 1, message(work, at_work, news, "me@work.example", 3, link()));
+    ingest(
+        &svc,
+        home_inbox,
+        1,
+        message(home, at_home, "news@list.example", "me@home.example", 2, link()),
+    );
+
+    let outcomes =
+        call(&svc, "unsubscribe", json!({ "threads": [at_work, at_home], "senders": [news] }))
+            .await;
+    let outcomes = outcomes_of(&outcomes);
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    assert!(
+        outcomes.iter().all(|o| o["done"] == true && o["needsConfirmation"] != true),
+        "{outcomes:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_header_kept_only_in_the_message_itself_is_read_from_its_bytes() {
     let (svc, _dir) = service();
     let account = seed_account(&svc, "me@example.com", &[]);

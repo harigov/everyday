@@ -123,6 +123,7 @@ const KINDS = [
   'voiceprint',
   'transcript',
   'assistantBook',
+  'trash',
 ]
 
 for (const kind of KINDS) {

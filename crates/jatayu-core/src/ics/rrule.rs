@@ -64,6 +64,11 @@ pub fn parse_rrule(value: &str) -> Rrule {
             "BYDAY" => {
                 for token in val.split(',') {
                     let token = token.trim();
+                    // `split_at` below panics inside a multi-byte
+                    // character, and a weekday code is ASCII.
+                    if !token.is_ascii() {
+                        continue;
+                    }
                     let split = token.len().saturating_sub(2);
                     let (ord, code) = token.split_at(split);
                     let Some(weekday) = parse_weekday(&code.to_ascii_uppercase()) else {
@@ -122,6 +127,16 @@ pub(crate) fn occurrences(
     let mut emitted = 0u32;
     let mut cursor = seed.date();
     let mut steps = 0usize;
+    // Without a COUNT nothing before the window needs to be walked, since
+    // no earlier occurrence is owed to a later one. A rule seeded years
+    // back would otherwise spend its whole step budget before the window
+    // and show nothing in it.
+    if rule.count.is_none()
+        && from.date() > seed.date()
+        && let Some(ahead) = skip_periods(seed.date(), rule.freq, interval, from.date())
+    {
+        cursor = ahead;
+    }
 
     let matches_by_day = |d: Date| -> bool {
         if rule.by_day.is_empty() {
@@ -248,6 +263,41 @@ pub(crate) fn occurrences(
     out.dedup();
     out
 }
+/// Where the walk may begin: the cursor after whole periods that end well
+/// before `from`, landing where stepping from `seed` by `interval` would
+/// have. One period is kept back so the period holding `from` is walked. `None`
+/// when no whole period can be skipped, or the date arithmetic gives out.
+fn skip_periods(seed: Date, freq: Freq, interval: u32, from: Date) -> Option<Date> {
+    let interval = i64::from(interval.max(1));
+    match freq {
+        Freq::Daily | Freq::Weekly => {
+            let period_days = if freq == Freq::Weekly { interval * 7 } else { interval };
+            let gap = i64::from(from.since(seed).ok()?.get_days());
+            let periods = gap / period_days - 1;
+            if periods <= 0 {
+                return None;
+            }
+            seed.checked_add(try_days(periods.checked_mul(period_days)?)?).ok()
+        }
+        Freq::Monthly | Freq::Yearly => {
+            let first = seed.first_of_month();
+            let gap = (i64::from(from.year()) - i64::from(first.year())) * 12
+                + i64::from(from.month())
+                - i64::from(first.month());
+            let step = if freq == Freq::Yearly { interval * 12 } else { interval };
+            let periods = gap / step - 1;
+            if periods <= 0 {
+                return None;
+            }
+            let months = periods.checked_mul(step)?;
+            let span = jiff::Span::new().try_months(months).ok()?;
+            let landed = first.checked_add(span).ok()?;
+            // A yearly rule steps from the first of the year; the month is
+            // a multiple of twelve away, so it lands on the same month.
+            Some(if freq == Freq::Yearly { landed.first_of_year() } else { landed })
+        }
+    }
+}
 /// Fill in the parts of a rule that RFC 5545 says come from `DTSTART`.
 ///
 /// "`FREQ=MONTHLY`" alone means *this day of every month*, not *every day of
@@ -288,6 +338,53 @@ fn try_days(n: i64) -> Option<jiff::Span> {
 mod tests {
     use super::*;
     use jiff::civil::{Time, date, datetime};
+
+    #[test]
+    fn a_non_ascii_byday_is_skipped_not_split() {
+        let rule = parse_rrule("FREQ=WEEKLY;BYDAY=\u{e9}\u{e9}x,MO");
+        assert_eq!(rule.by_day, vec![(0, Weekday::Monday)]);
+    }
+
+    #[test]
+    fn a_rule_seeded_long_before_the_window_is_not_walked_period_by_period() {
+        // Daily from 1990 would use up the 12,000-step budget by 2022.
+        let got = expand(
+            "FREQ=DAILY",
+            datetime(1990, 1, 1, 9, 0, 0, 0),
+            date(2026, 9, 1),
+            date(2026, 9, 3),
+        );
+        assert_eq!(got, vec![date(2026, 9, 1), date(2026, 9, 2), date(2026, 9, 3)]);
+        // Every 3 days keeps its phase: 1990-01-01 + 3k.
+        let got = expand(
+            "FREQ=DAILY;INTERVAL=3",
+            datetime(1990, 1, 1, 9, 0, 0, 0),
+            date(2026, 9, 1),
+            date(2026, 9, 10),
+        );
+        let want: Vec<Date> = (0..10)
+            .map(|i| date(2026, 9, 1).checked_add(jiff::Span::new().days(i)).unwrap())
+            .filter(|d| (d.since(date(1990, 1, 1)).unwrap().get_days()) % 3 == 0)
+            .collect();
+        assert_eq!(got, want);
+        let got = expand(
+            "FREQ=MONTHLY;INTERVAL=5",
+            datetime(1900, 1, 31, 9, 0, 0, 0),
+            date(2026, 1, 1),
+            date(2027, 12, 31),
+        );
+        // Months since Jan 1900 divisible by 5, on the 31st where there is one.
+        let months_back = |d: Date| (i32::from(d.year()) - 1900) * 12 + i32::from(d.month()) - 1;
+        assert!(!got.is_empty());
+        assert!(got.iter().all(|d| months_back(*d) % 5 == 0 && d.day() == 31));
+        let got = expand(
+            "FREQ=YEARLY",
+            datetime(1000, 3, 4, 9, 0, 0, 0),
+            date(2026, 1, 1),
+            date(2027, 12, 31),
+        );
+        assert_eq!(got, vec![date(2026, 3, 4), date(2027, 3, 4)]);
+    }
 
     // ── recurrence ───────────────────────────────────────────────────────
 

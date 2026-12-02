@@ -577,7 +577,7 @@ async fn unsubscribe_news_sources(
         ctx.require(Scope::Mail)?;
     }
 
-    let Leaving { targets, mut unoffered, refused } = if letters.is_empty() {
+    let Leaving { targets, mut unoffered, refused, routes } = if letters.is_empty() {
         Leaving::default()
     } else {
         let (asker, vault, packs) = (svc.clone(), vault.clone(), svc.packs());
@@ -586,7 +586,25 @@ async fn unsubscribe_news_sources(
     let mut outcomes = unsubscribe::unsubscribe_all(&svc, &vault, targets).await;
     outcomes.append(&mut unoffered);
 
-    let gone: Vec<NewsSourceId> = sources.iter().map(|s| s.id).collect();
+    // A newsletter whose only way out is an email in the person's name was
+    // not left by this press (`needs_confirmation`): it stays in the Feed
+    // until the press of its own that sends that email.
+    // Keyed by account and address as the outcomes are, and reached through
+    // `routes`, so a newsletter merged into another's target waits with it.
+    let waiting: HashSet<(AccountId, String)> = outcomes
+        .iter()
+        .filter(|o| o.needs_confirmation)
+        .map(|o| (o.account, o.email.to_lowercase()))
+        .collect();
+    let stays = |id: NewsSourceId| {
+        routes
+            .iter()
+            .any(|(s, account, email)| *s == id && waiting.contains(&(*account, email.clone())))
+    };
+    let gone: Vec<NewsSourceId> = sources.iter().map(|s| s.id).filter(|id| !stays(*id)).collect();
+    // What stays in the Feed is not turned down either.
+    let refused: Vec<NewsletterRef> =
+        refused.into_iter().filter(|(id, _)| !stays(*id)).map(|(_, r)| r).collect();
     remove_sources(&svc, &vault, gone, refused).await?;
     // Mail says "you asked on ..." from the message each sender was asked
     // from, which this command's own change says nothing about. Raised for
@@ -617,7 +635,12 @@ struct Leaving {
     unoffered: Vec<UnsubscribeOutcome>,
     /// What turning them down puts on the list of non-newsletters
     /// ([`refusals`]).
-    refused: Vec<NewsletterRef>,
+    refused: Vec<(NewsSourceId, NewsletterRef)>,
+    /// Where each newsletter's way out went: its source, the account and the
+    /// lower-cased address of the target that carries it (the first one's,
+    /// when newsletters share a list). Lets a press that waits on a target
+    /// keep every newsletter merged into it.
+    routes: Vec<(NewsSourceId, AccountId, String)>,
 }
 
 /// [`Leaving`] for each newsletter in `letters`.
@@ -646,11 +669,12 @@ fn ways_out(
     };
     let mut targets: Vec<Target> = Vec::new();
     let mut unoffered: Vec<UnsubscribeOutcome> = Vec::new();
-    let mut refused: Vec<NewsletterRef> = Vec::new();
+    let mut refused: Vec<(NewsSourceId, NewsletterRef)> = Vec::new();
+    let mut routes: Vec<(NewsSourceId, AccountId, String)> = Vec::new();
     for source in letters {
         let SourceKind::Mail { sender, .. } = &source.kind else { continue };
         let messages = mail.get(&source.id).map_or(&[][..], Vec::as_slice);
-        refused.extend(refusals(source, messages));
+        refused.extend(refusals(source, messages).into_iter().map(|r| (source.id, r)));
         let label = source.title.trim();
         if messages.is_empty() {
             if let Some(account) = first_account {
@@ -679,15 +703,19 @@ fn ways_out(
                 .iter_mut()
                 .find(|t| t.account == target.account && t.header.links == target.header.links);
             match same {
-                Some(same) => same.name = format!("{}, {label}", same.name),
+                Some(same) => {
+                    same.name = format!("{}, {label}", same.name);
+                    routes.push((source.id, same.account, same.email.to_lowercase()));
+                }
                 None => {
                     target.name = label.to_string();
+                    routes.push((source.id, target.account, target.email.to_lowercase()));
                     targets.push(target);
                 }
             }
         }
     }
-    Ok(Leaving { targets, unoffered, refused })
+    Ok(Leaving { targets, unoffered, refused, routes })
 }
 
 #[derive(Deserialize)]

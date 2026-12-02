@@ -57,7 +57,7 @@
   import { phone } from '../lib/phone.svelte'
   import { pref } from '../lib/prefs'
   import { sidebar } from '../lib/sidebar.svelte'
-  import type { MailCategory, NewsSource, SourceSummary } from '../lib/types'
+  import type { MailCategory, NewsSource, SourceSummary, UnsubscribeOutcome } from '../lib/types'
   import ChoiceDialog from './ChoiceDialog.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import Icon from './Icon.svelte'
@@ -648,6 +648,7 @@
   {#if feed.unsubscribeResults}
     <UnsubscribeResults
       outcomes={feed.unsubscribeResults}
+      send={(o: UnsubscribeOutcome) => feed.sendUnsubscribe(o)}
       onclose={() => feed.dismissUnsubscribeResults()}
     />
   {/if}

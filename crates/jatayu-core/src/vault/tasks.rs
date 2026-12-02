@@ -16,6 +16,8 @@ use crate::store::tasks::{BlockQuery, TaskQuery, TaskStore};
 use crate::task::{
     BlockKind, BlockSeries, Project, SeriesScope, Task, TaskStats, TaskStatus, TimeBlock,
 };
+use crate::trash::Trashed;
+use crate::trash::tasks::{TrashedBlock, TrashedProject, TrashedTask};
 
 /// How far ahead of its first block a repeating block of your own is
 /// written out -- the same two years an account calendar's sync reaches
@@ -25,6 +27,23 @@ pub const BLOCK_SERIES_DAYS: i64 = 730;
 /// The most blocks one series writes, whatever its rule -- a daily repeat
 /// over [`BLOCK_SERIES_DAYS`] fits, with room.
 pub const BLOCK_SERIES_CAP: usize = 750;
+
+/// "with 3 tasks and 2 time blocks", for what a delete took with it; `None`
+/// when it took nothing.
+fn describe_cascade(tasks: usize, blocks: usize) -> Option<String> {
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match (tasks, blocks) {
+        (0, 0) => None,
+        (n, 0) => Some(format!("with {}", plural(n, "task", "tasks"))),
+        (0, b) => Some(format!("with {}", plural(b, "time block", "time blocks"))),
+        (n, b) => Some(format!(
+            "with {} and {}",
+            plural(n, "task", "tasks"),
+            plural(b, "time block", "time blocks")
+        )),
+    }
+}
 
 /// A time-sensitive task is one with a deadline: without a due date there is
 /// nothing for it to be sensitive to. See [`Task::time_sensitive`].
@@ -75,8 +94,23 @@ impl Vault {
     /// Delete a project, its tasks and their time blocks. Only the project
     /// itself is recorded as touched -- the cascade has no ids in hand here
     /// to name individually.
+    ///
+    /// Kept in Recently deleted first, with every task, subtask and block it
+    /// takes. A project that is not there is deleted as before (nothing).
     pub fn delete_project(&self, id: ProjectId) -> Result<()> {
         self.writable()?;
+        if let Some(project) = self.found(self.with_tasks(|t| t.get_project(id)))? {
+            let roots = self.tasks(&TaskQuery::in_project(id))?;
+            let tasks = self.with_descendants(roots)?;
+            let blocks = self.blocks_booked_on(Some(id), &tasks)?;
+            let detail = describe_cascade(tasks.len(), blocks.len());
+            self.keep_deleted(
+                id.to_string(),
+                project.name.clone(),
+                detail,
+                Trashed::Project(TrashedProject { project, tasks, blocks }),
+            )?;
+        }
         self.with_tasks(|t| t.delete_project(id))?;
         self.wrote(RecordKind::Project, id);
         Ok(())
@@ -140,8 +174,25 @@ impl Vault {
     /// Delete a task, its subtasks and their time blocks. Only the task
     /// itself is recorded as touched -- the cascade has no ids in hand here
     /// to name individually.
+    ///
+    /// Kept in Recently deleted first, with the subtasks and blocks it
+    /// takes. A task that is not there is deleted as before (nothing).
     pub fn delete_task(&self, id: TaskId) -> Result<()> {
         self.writable()?;
+        if let Some(task) = self.found(self.with_tasks(|t| t.get_task(id)))? {
+            let mut all = self.with_descendants(vec![task.clone()])?;
+            all.retain(|t| t.id != id);
+            let mut counted = vec![task.clone()];
+            counted.extend(all.iter().cloned());
+            let blocks = self.blocks_booked_on(None, &counted)?;
+            let detail = describe_cascade(all.len(), blocks.len());
+            self.keep_deleted(
+                id.to_string(),
+                task.title.clone(),
+                detail,
+                Trashed::Task(TrashedTask { task, subtasks: all, blocks }),
+            )?;
+        }
         self.with_tasks(|t| t.delete_task(id))?;
         self.wrote(RecordKind::Task, id);
         Ok(())
@@ -278,6 +329,9 @@ impl Vault {
 
     pub fn delete_block(&self, id: BlockId) -> Result<()> {
         self.writable()?;
+        if let Some(block) = self.found(self.with_tasks(|t| t.get_block(id)))? {
+            self.keep_blocks(vec![block])?;
+        }
         self.with_tasks(|t| t.delete_block(id))?;
         self.wrote(RecordKind::Block, id);
         Ok(())
@@ -402,17 +456,116 @@ impl Vault {
                     .unwrap_or(block.local_date),
             },
         };
-        let doomed: Vec<BlockId> = self
+        let members: Vec<TimeBlock> = self
             .series_members(series.id, from, Some(block.local_date))?
             .into_iter()
             .filter(|b| scope == SeriesScope::All || b.start >= block.start || b.id == block.id)
-            .map(|b| b.id)
             .collect();
+        let doomed: Vec<BlockId> = members.iter().map(|b| b.id).collect();
+        self.keep_blocks(members)?;
         self.with_tasks(|t| t.delete_blocks(&doomed))?;
         for id in &doomed {
             self.wrote(RecordKind::Block, *id);
         }
         Ok(doomed)
+    }
+
+    /// Keep `blocks` -- one block, or a series' run -- in Recently deleted as
+    /// one entry, ahead of the delete that removes them.
+    fn keep_blocks(&self, blocks: Vec<TimeBlock>) -> Result<()> {
+        let Some(first) = blocks.first() else { return Ok(()) };
+        let title = if first.title.trim().is_empty() {
+            super::trash::untitled(crate::trash::TrashKind::Block)
+        } else {
+            first.title.clone()
+        };
+        let title = format!("{title}, {}", first.local_date);
+        let detail =
+            (blocks.len() > 1).then(|| format!("and {} more in the series", blocks.len() - 1));
+        self.keep_deleted(
+            first.id.to_string(),
+            title,
+            detail,
+            Trashed::Block(TrashedBlock { blocks }),
+        )?;
+        Ok(())
+    }
+
+    /// `Ok(None)` for a record that is not there, so a delete of nothing
+    /// stays a delete of nothing and has nothing to keep.
+    fn found<T>(&self, read: Result<T>) -> Result<Option<T>> {
+        match read {
+            Ok(v) => Ok(Some(v)),
+            Err(Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `roots` and every subtask beneath them, at any depth -- what a delete
+    /// of them takes, whichever project a subtask was filed into. A task
+    /// that somehow is its own ancestor is visited once.
+    fn with_descendants(&self, roots: Vec<Task>) -> Result<Vec<Task>> {
+        let mut seen: std::collections::HashSet<TaskId> = roots.iter().map(|t| t.id).collect();
+        let mut all = roots;
+        let mut next = 0;
+        while next < all.len() {
+            let parent = all[next].id;
+            next += 1;
+            for child in self.tasks(&TaskQuery::children_of(parent))? {
+                if seen.insert(child.id) {
+                    all.push(child);
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// Every block a delete of these tasks (and of `project`, when it is a
+    /// project's) removes: those booked on any task, and those booked on the
+    /// project itself.
+    fn blocks_booked_on(
+        &self,
+        project: Option<ProjectId>,
+        tasks: &[Task],
+    ) -> Result<Vec<TimeBlock>> {
+        let mut blocks = Vec::new();
+        if let Some(id) = project {
+            blocks.extend(self.blocks(&BlockQuery { project_id: Some(id), ..Default::default() })?);
+        }
+        for task in tasks {
+            blocks.extend(self.blocks(&BlockQuery::for_task(task.id))?);
+        }
+        Ok(blocks)
+    }
+
+    /// Write back, exactly as they were, the records a trashed project, task
+    /// or block held. Not [`Vault::save_task`] and its kin: those would stamp
+    /// a deferral, settle a block's kind by today's clock or keep a server's
+    /// fields, and a record put back should read as it did before it went.
+    pub(crate) fn put_back_tasks(
+        &self,
+        project: Option<&Project>,
+        tasks: &[Task],
+        blocks: &[TimeBlock],
+    ) -> Result<()> {
+        self.writable()?;
+        self.with_tasks(|t| {
+            if let Some(project) = project {
+                t.put_project(project)?;
+            }
+            t.put_tasks(tasks)?;
+            t.put_blocks(blocks)
+        })?;
+        if let Some(project) = project {
+            self.wrote(RecordKind::Project, project.id);
+        }
+        for t in tasks {
+            self.wrote(RecordKind::Task, t.id);
+        }
+        for b in blocks {
+            self.wrote(RecordKind::Block, b.id);
+        }
+        Ok(())
     }
 
     /// Every block of series `series` filed on or after `from`, as far

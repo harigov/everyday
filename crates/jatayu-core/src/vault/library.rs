@@ -66,8 +66,11 @@ impl Vault {
     /// ids in hand here to name individually. The files its items referred to
     /// are forgotten by them, though: the ids are read first, since the
     /// cascade leaves nothing to read them from afterwards.
+    ///
+    /// The shelf, its items and their logs are kept in Recently deleted first.
     pub fn delete_kind(&self, id: KindId) -> Result<()> {
         self.writable()?;
+        self.keep_deleted_shelf(id)?;
         let items = self.with_library(|l| {
             // Housekeeping, not the deletion: a shelf that cannot be listed
             // is still deleted, and the references are for a rebuild to put
@@ -197,11 +200,87 @@ impl Vault {
     /// Delete the item and its whole log, and forget the files it referred to.
     /// Only the item itself is recorded as touched -- the cascade has no ids in
     /// hand here to name individually.
+    ///
+    /// The item and its log are kept in Recently deleted first; the files
+    /// are not touched, and are held by it again once it is put back.
     pub fn delete_item(&self, id: ItemId) -> Result<()> {
         self.writable()?;
+        self.keep_deleted_item(id)?;
         self.with_library(|l| l.delete_item(id))?;
         self.drop_file_refs(RefOwner::new(RefKind::Item, id));
         self.wrote(RecordKind::Item, id);
+        Ok(())
+    }
+
+    /// Keep a shelf, everything on it and every log row those items had in
+    /// Recently deleted, ahead of the delete that removes them. A shelf that
+    /// is not there, or cannot be read, keeps nothing and is deleted as ever.
+    fn keep_deleted_shelf(&self, id: KindId) -> Result<()> {
+        use crate::trash::{Trashed, library::TrashedShelf};
+        let Ok(shelf) = self.kind(id) else { return Ok(()) };
+        let items = self.items(&ItemQuery::on_shelf(id))?;
+        let mut logs = Vec::new();
+        for item in &items {
+            logs.extend(self.logs(&LogQuery::for_item(item.id))?);
+        }
+        let detail = match (items.len(), logs.len()) {
+            (0, _) => None,
+            (n, 0) => Some(format!("with {n} {}", if n == 1 { "item" } else { "items" })),
+            (n, l) => Some(format!(
+                "with {n} {} and {l} log {}",
+                if n == 1 { "item" } else { "items" },
+                if l == 1 { "entry" } else { "entries" }
+            )),
+        };
+        let title = if shelf.name.trim().is_empty() {
+            super::trash::untitled(crate::trash::TrashKind::Shelf)
+        } else {
+            shelf.name.clone()
+        };
+        self.keep_deleted(
+            id.to_string(),
+            title,
+            detail,
+            Trashed::Shelf(TrashedShelf { shelf, items, logs }),
+        )?;
+        Ok(())
+    }
+
+    /// The same for one item and its log.
+    fn keep_deleted_item(&self, id: ItemId) -> Result<()> {
+        use crate::trash::{Trashed, library::TrashedItem};
+        let Ok(item) = self.item(id) else { return Ok(()) };
+        let logs = self.logs(&LogQuery::for_item(id))?;
+        let detail = match logs.len() {
+            0 => None,
+            1 => Some("and 1 log entry".to_string()),
+            n => Some(format!("and {n} log entries")),
+        };
+        let title = if item.title.trim().is_empty() {
+            super::trash::untitled(crate::trash::TrashKind::Item)
+        } else {
+            item.title.clone()
+        };
+        self.keep_deleted(
+            id.to_string(),
+            title,
+            detail,
+            Trashed::Item(TrashedItem { item, logs }),
+        )?;
+        Ok(())
+    }
+
+    /// The same for one log row, named by the item it hangs from and what it
+    /// recorded.
+    fn keep_deleted_log(&self, id: LogId) -> Result<()> {
+        use crate::trash::{Trashed, library::TrashedLog};
+        let Ok(log) = self.log(id) else { return Ok(()) };
+        let item = self.item(log.item_id).map(|i| i.title).unwrap_or_default();
+        let title = match item.trim() {
+            "" => format!("Log entry, {}", log.date),
+            item => format!("{item}: {}, {}", log.event.as_str(), log.date),
+        };
+        self.keep_deleted(id.to_string(), title, None, Trashed::Log(TrashedLog { log }))?;
         Ok(())
     }
 
@@ -267,6 +346,7 @@ impl Vault {
 
     pub fn delete_log(&self, id: LogId) -> Result<()> {
         self.writable()?;
+        self.keep_deleted_log(id)?;
         // A row something other than the person wrote, deleted, is that thing
         // being told it was wrong. See `KeepInTouch::dismissed`.
         if let Ok(log) = self.log(id)

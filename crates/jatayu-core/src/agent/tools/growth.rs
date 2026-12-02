@@ -12,7 +12,7 @@
 use jiff::civil::{Date, Weekday};
 use serde_json::{Value, json};
 
-use super::{Args, Tool, ToolContext, number, one_of, schema, text};
+use super::{Args, Domain, Hears, Keeps, Tool, ToolContext, number, one_of, schema, text};
 use crate::agent::growth::{
     GrowthAbout, GrowthSource, GrowthVerdict, MAX_CHECK_DAYS, MIN_CHECK_DAYS, NoteDraft,
 };
@@ -38,200 +38,244 @@ const SOURCES: &[&str] = &[
     "life",
 ];
 
+/// What the assistant's reads of its own outreach and feedback are written
+/// from: its notes on mail, meetings, journal entries, health and the
+/// calendar, as well as its own words. A caller withheld any of these is not
+/// offered them -- see [`Tool::draws_from`].
+pub(super) const OUTREACH_SOURCES: &[Domain] = &[
+    Domain::Agent,
+    Domain::Mail,
+    Domain::Meetings,
+    Domain::Journals,
+    Domain::Health,
+    Domain::Calendars,
+];
+
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "feedback_record",
-        Read,
-        Agent,
-        schema(vec![("days", number("Days back, 1 to 90. Defaults to 30."))], &[]),
-        "Everything about the feedback you have given: what they are working on, how often \
-         they allow it and which sources you may draw from, whether you may offer one today \
-         (and if not, why), the themes dropped because they were turned down, today's note, \
-         the ones being tried and any whose look back is due, the notes of the last days \
-         newest first with their evidence, what came of them and how they were answered, \
-         this week's theme and the last monthly review. The writing review, planning, \
-         follow-through and focus figures are not in this record: they are in the Feedback \
-         section of the digest. Read it before you offer a note or \
-         settle one: it is how you avoid repeating yourself, and how you see what helped.",
-        run_feedback_record
-    ),
-    tool!(
-        "offer_feedback",
-        Write,
-        Agent,
-        schema(
-            vec![
-                (
-                    "source",
-                    one_of(
-                        "What it was drawn from. writing is the nightly writing review; planning, \
-                         follow_through and focus are those sections of the digest.",
-                        SOURCES
-                    )
-                ),
-                (
-                    "theme",
-                    text(
-                        "The theme in a few words, 'concise replies'. The same theme is the same words each time."
-                    )
-                ),
-                (
-                    "observation",
-                    text(
-                        "The evidence, plainly: what you saw, with the numbers or the \
-                         examples. At most 500 characters."
-                    )
-                ),
-                (
-                    "suggestion",
-                    text(
-                        "One small thing to try, asked rather than told, 'Try three lines in \
-                         your next reply'. At most 300 characters."
-                    )
-                ),
-                ("about_email", text("The person it is about, when it is: their email address.")),
-                ("about_name", text("Their name, with about_email.")),
-                (
-                    "about_meeting",
-                    text("The meeting it is about, when it is: the id of the meeting's note.")
-                ),
-                ("about_story_key", text("The story or episode it is about: its key in the Feed.")),
-                ("about_story_title", text("Its title, with about_story_key.")),
-                (
-                    "focus",
-                    text(
-                        "The id of one of the things they are working on (from \
-                         feedback_record), when this serves it."
-                    )
-                ),
-                (
-                    "check_days",
-                    number("Days after they try it to look back on it, 2 to 21. Defaults to 7.")
-                ),
-                (
-                    "send_check",
-                    text(
-                        "For a note about how they write: a check before sending that would \
-                         hold them to it, as a statement a message should meet -- 'The ask is \
-                         in the first two lines'. Offered as one tap that adds it to their \
-                         mail's checks before sending. At most 200 characters."
-                    )
-                ),
-            ],
-            &["source", "theme", "observation", "suggestion"]
-        ),
-        "Offer one piece of feedback: the evidence first, then one small thing to try. It \
-         shows on their Home as 'One thing to try', in the brief, and -- when you say what \
-         it is about -- beside a reply to that person, on a brief for a meeting with them, \
-         or on the meeting's own note. For a note about how they write, send_check can offer a \
-         check before sending. At most one a day, and most days none: read \
-         feedback_record first, say nothing when there is nothing worth their time, and \
-         never repeat a theme they have turned down. Observe what they did, never what \
-         they are; no grades, no comparisons, no scolding; nothing from the journal or \
-         health unless they have allowed it. Give at most one 'about' (a person, a meeting \
-         or a story). Their own words are never quoted back as leverage.",
-        run_offer_feedback
-    ),
-    tool!(
-        "settle_feedback",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("id", text("The note's id, from feedback_record.")),
-                (
-                    "verdict",
-                    one_of(
-                        "helped: it stuck, the evidence shows it. not_helpful: it did not take \
-                         or did not help. still_trying: too early; look again later.",
-                        VERDICTS
-                    )
-                ),
-                (
-                    "outcome",
-                    text(
-                        "What the evidence since shows, in a sentence or two. At most 400 \
-                         characters."
-                    )
-                ),
-            ],
-            &["id", "verdict", "outcome"]
-        ),
-        "Look back on a note they have been trying, once its look back is due: read what \
-         happened since in their mail, meetings or habits, then say what you found. It is \
-         shown to them as what came of it. A note they settled themselves is left as they \
-         left it. Be honest when it did not help; never claim a result the evidence does \
-         not show.",
-        run_settle_feedback
-    ),
-    tool!(
-        "set_growth_focus",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("action", one_of("add one, or remove one.", FOCUS_ACTIONS)),
-                ("text", text("What they are working on, in their words (for add).")),
-                ("id", text("The id of the one to remove, from feedback_record.")),
-            ],
-            &["action"]
-        ),
-        "Record something the person says they are working on -- 'getting my replies \
-         shorter', 'listening more in meetings' -- in their own words, or remove one they \
-         say they are done with. Use it only when they tell you so in this conversation, \
-         never to write down what you think they should work on. Up to five at a time. \
-         Returns what they are working on now.",
-        run_set_growth_focus
-    ),
-    tool!(
-        "set_week_theme",
-        Write,
-        Agent,
-        schema(
-            vec![
-                (
-                    "text",
-                    text("The one theme for this week, a short phrase. At most 200 characters.")
-                ),
-                (
-                    "why",
-                    text(
-                        "Why this one, from the evidence, in a sentence or two. At most 400 characters."
-                    )
-                ),
-            ],
-            &["text", "why"]
-        ),
-        "Choose the one theme for the week ahead -- the thing worth their attention among \
-         everything you have noticed -- and say why. It replaces any earlier theme and is \
-         shown in their weekly brief and About you. The week begins on Monday.",
-        run_set_week_theme
-    ),
-    tool!(
-        "write_month_review",
-        Write,
-        Agent,
-        schema(
-            vec![
-                (
-                    "markdown",
-                    text(
-                        "The review in Markdown, short: what you offered, what they tried, \
-                         what helped and what changed. At most 3,000 characters."
-                    )
-                ),
-                (
-                    "month",
-                    text("The month it reviews, YYYY-MM. Defaults to the month before this one.")
-                ),
-            ],
-            &["markdown"]
-        ),
-        "Write the review of a month's feedback: what you offered, what they tried, what \
-         helped and what did not, and what changed for them. Plain and kind, with the \
-         evidence; no scores. It is shown in About you and replaces the last review.",
-        run_write_month_review
-    ),
+    Tool {
+        hears: Some(Hears::Saved),
+        draws_from: super::growth::OUTREACH_SOURCES,
+        ..tool!(
+            "feedback_record",
+            Read,
+            Agent,
+            schema(vec![("days", number("Days back, 1 to 90. Defaults to 30."))], &[]),
+            "Everything about the feedback you have given: what they are working on, how often \
+             they allow it and which sources you may draw from, whether you may offer one today \
+             (and if not, why), the themes dropped because they were turned down, today's note, \
+             the ones being tried and any whose look back is due, the notes of the last days \
+             newest first with their evidence, what came of them and how they were answered, \
+             this week's theme and the last monthly review. The writing review, planning, \
+             follow-through and focus figures are not in this record: they are in the Feedback \
+             section of the digest. Read it before you offer a note or \
+             settle one: it is how you avoid repeating yourself, and how you see what helped.",
+            run_feedback_record
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "offer_feedback",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    (
+                        "source",
+                        one_of(
+                            "What it was drawn from. writing is the nightly writing review; planning, \
+                             follow_through and focus are those sections of the digest.",
+                            SOURCES
+                        )
+                    ),
+                    (
+                        "theme",
+                        text(
+                            "The theme in a few words, 'concise replies'. The same theme is the same words each time."
+                        )
+                    ),
+                    (
+                        "observation",
+                        text(
+                            "The evidence, plainly: what you saw, with the numbers or the \
+                             examples. At most 500 characters."
+                        )
+                    ),
+                    (
+                        "suggestion",
+                        text(
+                            "One small thing to try, asked rather than told, 'Try three lines in \
+                             your next reply'. At most 300 characters."
+                        )
+                    ),
+                    (
+                        "about_email",
+                        text("The person it is about, when it is: their email address.")
+                    ),
+                    ("about_name", text("Their name, with about_email.")),
+                    (
+                        "about_meeting",
+                        text("The meeting it is about, when it is: the id of the meeting's note.")
+                    ),
+                    (
+                        "about_story_key",
+                        text("The story or episode it is about: its key in the Feed.")
+                    ),
+                    ("about_story_title", text("Its title, with about_story_key.")),
+                    (
+                        "focus",
+                        text(
+                            "The id of one of the things they are working on (from \
+                             feedback_record), when this serves it."
+                        )
+                    ),
+                    (
+                        "check_days",
+                        number(
+                            "Days after they try it to look back on it, 2 to 21. Defaults to 7."
+                        )
+                    ),
+                    (
+                        "send_check",
+                        text(
+                            "For a note about how they write: a check before sending that would \
+                             hold them to it, as a statement a message should meet -- 'The ask is \
+                             in the first two lines'. Offered as one tap that adds it to their \
+                             mail's checks before sending. At most 200 characters."
+                        )
+                    ),
+                ],
+                &["source", "theme", "observation", "suggestion"]
+            ),
+            "Offer one piece of feedback: the evidence first, then one small thing to try. It \
+             shows on their Home as 'One thing to try', in the brief, and -- when you say what \
+             it is about -- beside a reply to that person, on a brief for a meeting with them, \
+             or on the meeting's own note. For a note about how they write, send_check can offer a \
+             check before sending. At most one a day, and most days none: read \
+             feedback_record first, say nothing when there is nothing worth their time, and \
+             never repeat a theme they have turned down. Observe what they did, never what \
+             they are; no grades, no comparisons, no scolding; nothing from the journal or \
+             health unless they have allowed it. Give at most one 'about' (a person, a meeting \
+             or a story). Their own words are never quoted back as leverage.",
+            run_offer_feedback
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "settle_feedback",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("id", text("The note's id, from feedback_record.")),
+                    (
+                        "verdict",
+                        one_of(
+                            "helped: it stuck, the evidence shows it. not_helpful: it did not take \
+                             or did not help. still_trying: too early; look again later.",
+                            VERDICTS
+                        )
+                    ),
+                    (
+                        "outcome",
+                        text(
+                            "What the evidence since shows, in a sentence or two. At most 400 \
+                             characters."
+                        )
+                    ),
+                ],
+                &["id", "verdict", "outcome"]
+            ),
+            "Look back on a note they have been trying, once its look back is due: read what \
+             happened since in their mail, meetings or habits, then say what you found. It is \
+             shown to them as what came of it. A note they settled themselves is left as they \
+             left it. Be honest when it did not help; never claim a result the evidence does \
+             not show.",
+            run_settle_feedback
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "set_growth_focus",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("action", one_of("add one, or remove one.", FOCUS_ACTIONS)),
+                    ("text", text("What they are working on, in their words (for add).")),
+                    ("id", text("The id of the one to remove, from feedback_record.")),
+                ],
+                &["action"]
+            ),
+            "Record something the person says they are working on -- 'getting my replies \
+             shorter', 'listening more in meetings' -- in their own words, or remove one they \
+             say they are done with. Use it only when they tell you so in this conversation, \
+             never to write down what you think they should work on. Up to five at a time. \
+             Returns what they are working on now.",
+            run_set_growth_focus
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "set_week_theme",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    (
+                        "text",
+                        text(
+                            "The one theme for this week, a short phrase. At most 200 characters."
+                        )
+                    ),
+                    (
+                        "why",
+                        text(
+                            "Why this one, from the evidence, in a sentence or two. At most 400 characters."
+                        )
+                    ),
+                ],
+                &["text", "why"]
+            ),
+            "Choose the one theme for the week ahead -- the thing worth their attention among \
+             everything you have noticed -- and say why. It replaces any earlier theme and is \
+             shown in their weekly brief and About you. The week begins on Monday.",
+            run_set_week_theme
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "write_month_review",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    (
+                        "markdown",
+                        text(
+                            "The review in Markdown, short: what you offered, what they tried, \
+                             what helped and what changed. At most 3,000 characters."
+                        )
+                    ),
+                    (
+                        "month",
+                        text(
+                            "The month it reviews, YYYY-MM. Defaults to the month before this one."
+                        )
+                    ),
+                ],
+                &["markdown"]
+            ),
+            "Write the review of a month's feedback: what you offered, what they tried, what \
+             helped and what did not, and what changed for them. Plain and kind, with the \
+             evidence; no scores. It is shown in About you and replaces the last review.",
+            run_write_month_review
+        )
+    },
 ];
 
 /// The owner's day, which turns over at four in the morning.

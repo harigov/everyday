@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use super::{
-    Args, Tool, ToolContext, Window, day, describe_by_id, done, empty_schema, flag, limit_arg,
-    load_by_id, one_of, run_delete, schema, text,
+    Args, Hears, Keeps, Recoverable, Tool, ToolContext, Window, day, describe_by_id, done,
+    empty_schema, flag, limit_arg, load_by_id, one_of, run_delete, schema, text,
 };
 use crate::completable::Completable;
 use crate::error::Result;
@@ -18,129 +18,155 @@ use crate::timestamped::Timestamped;
 const GOAL_STATUSES: [&str; 4] = ["active", "paused", "done", "dropped"];
 
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "list_areas",
-        Read,
-        Purpose,
-        empty_schema(),
-        "The areas of a life this vault is organised around \u{2014} family, work, \
-         health, yourself \u{2014} with how many goals sit under each.",
-        run_list_areas
-    ),
-    tool!(
-        "list_goals",
-        Read,
-        Purpose,
-        schema(
-            vec![
-                ("area_id", text("From list_areas. Omit for every area.")),
-                ("status", one_of("Only goals in this state.", &GOAL_STATUSES)),
-                ("include_activity", flag("Also say what has been recorded against each.")),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "What somebody has said they want, under which part of their life. With \
-         include_activity, each goal also reports its hours, its open tasks and \
-         when it was last touched \u{2014} which is how to find the ones that have \
-         gone quiet \u{2014} and its targets: how it is measured (by the trackers \
-         filed under it, e.g. 'between 60 and 120 min a week' of time on it, or \
-         'at least 12 a year' books read) and where the current period stands, \
-         with its dates, the value so far, short/within/over, and the pace an even \
-         spread would have reached by today. Weeks run Monday to Sunday. To give a \
-         goal a target, use set_target.",
-        run_list_goals
-    ),
-    tool!(
-        "create_goal",
-        Write,
-        Purpose,
-        schema(
-            vec![
-                ("area_id", text("From list_areas. Required: every goal sits under one.")),
-                ("title", text("What is wanted.")),
-                ("notes", text("What done would look like.")),
-                ("horizon", day("When it would ideally be true by. Soft; nothing is notified.")),
-            ],
-            &["area_id", "title"]
-        ),
-        "Add a goal under an area. To say how it will be measured \u{2014} an hour or \
-         two a week, twelve a year \u{2014} follow with set_target.",
-        run_create_goal
-    ),
-    tool!(
-        "update_goal",
-        Write,
-        Purpose,
-        schema(
-            vec![
-                ("goal_id", text("From list_goals.")),
-                ("title", text("A new title.")),
-                ("notes", text("What done would look like.")),
-                ("status", one_of("Where it has got to.", &GOAL_STATUSES)),
-                ("horizon", day("When it would ideally be true by.")),
-                ("area_id", text("Move it under a different area.")),
-            ],
-            &["goal_id"]
-        ),
-        "Change a goal. Only the fields given are touched. Setting status to done \
-         stamps when it was finished; dropped does not.",
-        run_update_goal
-    ),
-    tool!(
-        "delete_goal",
-        Destructive,
-        Purpose,
-        schema(vec![("goal_id", text("From list_goals."))], &["goal_id"]),
-        "Permanently delete a goal. Whatever was filed under it is kept but stops \
-         being counted towards it. To record giving up on something, use \
-         update_goal with status dropped.",
-        run_delete_goal,
-        Some(describe_delete_goal)
-    ),
-    tool!(
-        "set_purpose",
-        Write,
-        Purpose,
-        schema(
-            vec![
-                (
-                    "kind",
-                    one_of(
-                        "What sort of record to file.",
-                        &["project", "task", "block", "entry", "item", "tracker"]
-                    )
-                ),
-                ("id", text("The record's id, from whichever list tool found it.")),
-                ("goal_id", text("File it under this goal. From list_goals.")),
-                ("area_id", text("Or under this area directly. From list_areas.")),
-                ("clear", flag("Unfile it instead.")),
-            ],
-            &["kind", "id"]
-        ),
-        "Say what a record is for: a goal, or an area of a life directly. Filing a \
-         project is worth more than filing its tasks \u{2014} everything under it \
-         inherits, so one call attributes the lot, and time logged against it then \
-         counts towards the goal's time targets. A tracker filed under a goal is \
-         how that goal is measured. Pass exactly one of goal_id, area_id or clear.",
-        run_set_purpose
-    ),
-    tool!(
-        "time_by_area",
-        Read,
-        Purpose,
-        schema(
-            vec![
-                ("from", day("Start of the window, inclusive. Defaults to 7 days back.")),
-                ("to", day("End of the window, inclusive. Defaults to today.")),
-            ],
-            &[]
-        ),
-        "Where the hours went over a window, grouped by the area of a life they \
-         served, planned beside recorded. Time filed against nothing is reported \
-         as its own row rather than left out.",
-        run_time_by_area
-    ),
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_areas",
+            Read,
+            Purpose,
+            empty_schema(),
+            "The areas of a life this vault is organised around \u{2014} family, work, \
+             health, yourself \u{2014} with how many goals sit under each.",
+            run_list_areas
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_goals",
+            Read,
+            Purpose,
+            schema(
+                vec![
+                    ("area_id", text("From list_areas. Omit for every area.")),
+                    ("status", one_of("Only goals in this state.", &GOAL_STATUSES)),
+                    ("include_activity", flag("Also say what has been recorded against each.")),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "What somebody has said they want, under which part of their life. With \
+             include_activity, each goal also reports its hours, its open tasks and \
+             when it was last touched \u{2014} which is how to find the ones that have \
+             gone quiet \u{2014} and its targets: how it is measured (by the trackers \
+             filed under it, e.g. 'between 60 and 120 min a week' of time on it, or \
+             'at least 12 a year' books read) and where the current period stands, \
+             with its dates, the value so far, short/within/over, and the pace an even \
+             spread would have reached by today. Weeks run Monday to Sunday. To give a \
+             goal a target, use set_target.",
+            run_list_goals
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "create_goal",
+            Write,
+            Purpose,
+            schema(
+                vec![
+                    ("area_id", text("From list_areas. Required: every goal sits under one.")),
+                    ("title", text("What is wanted.")),
+                    ("notes", text("What done would look like.")),
+                    (
+                        "horizon",
+                        day("When it would ideally be true by. Soft; nothing is notified.")
+                    ),
+                ],
+                &["area_id", "title"]
+            ),
+            "Add a goal under an area. To say how it will be measured \u{2014} an hour or \
+             two a week, twelve a year \u{2014} follow with set_target.",
+            run_create_goal
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "update_goal",
+            Write,
+            Purpose,
+            schema(
+                vec![
+                    ("goal_id", text("From list_goals.")),
+                    ("title", text("A new title.")),
+                    ("notes", text("What done would look like.")),
+                    ("status", one_of("Where it has got to.", &GOAL_STATUSES)),
+                    ("horizon", day("When it would ideally be true by.")),
+                    ("area_id", text("Move it under a different area.")),
+                ],
+                &["goal_id"]
+            ),
+            "Change a goal. Only the fields given are touched. Setting status to done \
+             stamps when it was finished; dropped does not.",
+            run_update_goal
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_goal",
+            Destructive,
+            Purpose,
+            schema(vec![("goal_id", text("From list_goals."))], &["goal_id"]),
+            "Delete a goal; it goes to Recently deleted, where the person can put it back \
+            . Whatever was filed under it is kept but stops \
+             being counted towards it. To record giving up on something, use \
+             update_goal with status dropped.",
+            run_delete_goal,
+            Some(describe_delete_goal)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "set_purpose",
+            Write,
+            Purpose,
+            schema(
+                vec![
+                    (
+                        "kind",
+                        one_of(
+                            "What sort of record to file.",
+                            &["project", "task", "block", "entry", "item", "tracker"]
+                        )
+                    ),
+                    ("id", text("The record's id, from whichever list tool found it.")),
+                    ("goal_id", text("File it under this goal. From list_goals.")),
+                    ("area_id", text("Or under this area directly. From list_areas.")),
+                    ("clear", flag("Unfile it instead.")),
+                ],
+                &["kind", "id"]
+            ),
+            "Say what a record is for: a goal, or an area of a life directly. Filing a \
+             project is worth more than filing its tasks \u{2014} everything under it \
+             inherits, so one call attributes the lot, and time logged against it then \
+             counts towards the goal's time targets. A tracker filed under a goal is \
+             how that goal is measured. Pass exactly one of goal_id, area_id or clear.",
+            run_set_purpose
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "time_by_area",
+            Read,
+            Purpose,
+            schema(
+                vec![
+                    ("from", day("Start of the window, inclusive. Defaults to 7 days back.")),
+                    ("to", day("End of the window, inclusive. Defaults to today.")),
+                ],
+                &[]
+            ),
+            "Where the hours went over a window, grouped by the area of a life they \
+             served, planned beside recorded. Time filed against nothing is reported \
+             as its own row rather than left out.",
+            run_time_by_area
+        )
+    },
 ];
 
 fn describe_delete_goal(ctx: &ToolContext<'_>, args: &Args<'_>) -> Option<String> {
@@ -291,6 +317,7 @@ fn run_create_goal(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let mut goal = Goal::new(area_id, title);
     goal.notes = args.opt_str("notes").unwrap_or_default().to_string();
     goal.horizon = args.opt_date("horizon")?;
+    goal.check()?;
     ctx.vault.save_goal(&goal)?;
     done("created", "goal", &goal.title, goal.id.to_string())
 }
@@ -320,6 +347,7 @@ fn run_update_goal(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         goal.set_status(status);
     }
     goal.touch();
+    // The title cap is `save_goal`'s, applied only when the title changed.
     ctx.vault.save_goal(&goal)?;
     done("updated", "goal", &goal.title, goal.id.to_string())
 }

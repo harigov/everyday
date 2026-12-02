@@ -116,7 +116,83 @@ pub fn transport_code(e: &reqwest::Error) -> &'static str {
 /// Built once, on first use. Default features give rustls, HTTP/2 and the
 /// platform's own proxy settings, which is the right set: a work calendar
 /// behind a corporate proxy is the common case rather than the exotic one.
+///
+/// On a server holding several people it is not that client. Every caller
+/// of this function sends to an address somebody other than the
+/// administrator may have named -- an endpoint typed into a model's
+/// settings, a calendar server, a model list -- and the server's network is
+/// everybody's, so it is the same client [`public_client`] is: public
+/// addresses only, no proxy, redirects held to the same rule. (It keeps this
+/// client's own user agent, which [`public_client`] does not send.) The few
+/// callers that really do mean the server's own network, because the
+/// administrator is the one who configured them, ask for [`host_client`].
 pub fn client() -> CommandResult<&'static reqwest::Client> {
+    if jatayu_core::host::is_multi_user() {
+        static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+        return CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .timeout(FETCH_TIMEOUT)
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .no_proxy()
+                    .dns_resolver(Arc::new(PublicOnly))
+                    .redirect(public_redirect_policy(MAX_REDIRECTS, RedirectSchemes::HttpOrHttps))
+                    .user_agent(USER_AGENT)
+                    .build()
+                    .map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(|e| {
+                CommandError::new(codes::NETWORK, format!("could not start the fetcher: {e}"))
+            });
+    }
+    host_client()
+}
+
+/// The client for a model service at `endpoint`: a person's own, or one the
+/// server's administrator set up.
+///
+/// [`client`], except that an endpoint on this computer itself (`localhost`,
+/// `127.0.0.1`: Ollama, a speech or image engine run next to the server) is
+/// reached over [`host_client`] on a server holding several people, since
+/// the engines an administrator runs are there. That exemption is a
+/// trade-off, not a proof: nothing here can tell an engine the administrator
+/// started from another loopback service a person typed a port for, so
+/// narrowing it to administrator-configured engines is left to the settings
+/// that may write an endpoint (owner-only). An address elsewhere on the
+/// server's network, a LAN or a tailnet, stays out of reach -- including one
+/// written as a number, which the resolver filter in [`client`] never sees
+/// and which is refused here before any request is built.
+pub fn model_client(endpoint: &str) -> CommandResult<&'static reqwest::Client> {
+    if jatayu_core::llm::is_loopback(endpoint) {
+        return host_client();
+    }
+    if jatayu_core::host::is_multi_user() {
+        let with_scheme;
+        let text = if endpoint.contains("://") {
+            endpoint
+        } else {
+            with_scheme = format!("http://{endpoint}");
+            &with_scheme
+        };
+        if let Some(host) =
+            reqwest::Url::parse(text).ok().and_then(|u| u.host_str().map(String::from))
+        {
+            refuse_private_host(&host)?;
+        }
+    }
+    client()
+}
+
+/// The shared client with no address filter: the one that reaches the
+/// computer's own network and honours its proxy settings, whatever the
+/// host's mode. [`client`] is this on a personal installation.
+///
+/// For the few requests that go where the *administrator* sent them and no
+/// one else could change: an ntfy server on the tailnet
+/// (`jatayu-server`'s wake notices), or an engine the administrator runs on
+/// loopback. Never for an address a person typed.
+pub fn host_client() -> CommandResult<&'static reqwest::Client> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
@@ -166,16 +242,18 @@ pub fn public_client() -> CommandResult<&'static reqwest::Client> {
         .map_err(|e| CommandError::new(codes::NETWORK, format!("could not start the fetcher: {e}")))
 }
 
-/// The client for an address a *person* typed: a calendar subscription.
+/// The client for an address a *person* typed: a calendar subscription, a
+/// followed feed.
 ///
 /// On a personal installation the machine is the person's own, so their
-/// home network is theirs to reach and this is [`client`]. On a server
-/// holding several people it is everybody's network, and an address one of
-/// them types must not be a way to knock on its loopback, its LAN or its
-/// tailnet and read the answer in an error: it is [`public_client`], whose
-/// resolver and redirect policy stay on the open internet.
+/// home network is theirs to reach. On a server holding several people it
+/// is everybody's network, and an address one of them types must not be a
+/// way to knock on its loopback, its LAN or its tailnet and read the answer
+/// in an error: resolver and redirect policy stay on the open internet.
+/// That is now what [`client`] already does, so this is [`client`]; the name
+/// stays for the call sites where the address is a person's, which say so.
 pub fn person_client() -> CommandResult<&'static reqwest::Client> {
-    if jatayu_core::host::is_multi_user() { public_client() } else { client() }
+    client()
 }
 
 /// Whether `host`, as a person typed it for a mail or calendar server, names
@@ -185,8 +263,65 @@ pub fn person_client() -> CommandResult<&'static reqwest::Client> {
 /// names, `.local`, `.lan`, a tailnet's `.ts.net`). Textual, so a public name
 /// pointing inward is not caught here; see [`refuse_private_host`].
 pub(crate) fn names_private_host(host: &str) -> bool {
-    literal_ip(host.trim()).is_some_and(|ip| is_forbidden_address(ip, false))
+    let host = host.trim();
+    literal_ip(host).is_some_and(|ip| is_forbidden_address(ip, false))
         || jatayu_core::chat::is_private_network_host(host)
+        || match numeric_ipv4(host) {
+            None => false,
+            Some(None) => true,
+            Some(Some(ip)) => is_forbidden_address(ip.into(), false),
+        }
+}
+
+/// What a host made only of digits, dots and hex digits after `0x` means as
+/// an address, the way `inet_aton` and a browser read it: `127.1`,
+/// `0177.0.0.1`, `0x7f.1` and `2130706433` are all loopback, though none is
+/// the canonical four-number form [`literal_ip`] parses.
+///
+/// `None` when the host is not that shape (an ordinary name, or a canonical
+/// address, which [`literal_ip`] handles); `Some(None)` when it is that shape
+/// but means no address -- a part out of range, a stray digit -- which the
+/// caller treats as private rather than guess; `Some(Some(ip))` otherwise.
+fn numeric_ipv4(host: &str) -> Option<Option<std::net::Ipv4Addr>> {
+    let host = host.trim_end_matches('.');
+    let numeric = |part: &str| {
+        let hex = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X"));
+        !part.is_empty()
+            && match hex {
+                Some(rest) => rest.chars().all(|c| c.is_ascii_hexdigit()),
+                None => part.chars().all(|c| c.is_ascii_digit()),
+            }
+    };
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() > 4 || !parts.iter().all(|p| numeric(p)) {
+        return None;
+    }
+    // A canonical dotted quad is `literal_ip`'s to judge.
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return None;
+    }
+    let value = |part: &str| -> Option<u64> {
+        if let Some(rest) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+            u64::from_str_radix(if rest.is_empty() { "0" } else { rest }, 16).ok()
+        } else if part.len() > 1 && part.starts_with('0') {
+            u64::from_str_radix(&part[1..], 8).ok()
+        } else {
+            part.parse().ok()
+        }
+    };
+    let numbers: Option<Vec<u64>> = parts.iter().map(|p| value(p)).collect();
+    let Some(numbers) = numbers else { return Some(None) };
+    let (last, leading) = numbers.split_last()?;
+    // Every part but the last is one byte; the last fills what is left.
+    let room = 8 * (4 - leading.len() as u32);
+    if leading.iter().any(|&n| n > 255) || *last >= (1u64 << room) {
+        return Some(None);
+    }
+    let mut address = *last;
+    for (i, &n) in leading.iter().enumerate() {
+        address |= n << (8 * (3 - i as u32));
+    }
+    Some(Some(std::net::Ipv4Addr::from(address as u32)))
 }
 
 /// On a server holding several people, refuse a mail or calendar server a
@@ -776,5 +911,14 @@ mod tests {
     fn a_personal_install_may_name_its_own_network() {
         assert!(!jatayu_core::host::is_multi_user());
         assert!(refuse_private_host("192.168.1.5").is_ok());
+        // Spellings a resolver reads as an address though no parser of the
+        // canonical form does.
+        for inward in ["127.1", "0177.0.0.1", "0x7f.1", "2130706433", "10.1", "0xc0a80001", "08.1"]
+        {
+            assert!(names_private_host(inward), "{inward}");
+        }
+        for outward in ["8.8.8.8", "134744072", "example.com", "1.example.com"] {
+            assert!(!names_private_host(outward), "{outward}");
+        }
     }
 }

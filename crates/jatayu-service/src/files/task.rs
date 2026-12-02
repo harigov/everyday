@@ -548,6 +548,17 @@ fn sweep(svc: &Arc<Service>, vault: &Arc<Vault>) {
         }
         Err(e) => tracing::debug!(error = %e, "files: could not empty the trash"),
     }
+    // Recently deleted holds the vault's records as well as its files, on the
+    // same retention setting, so the same sweep lets go of what has been
+    // there too long.
+    match vault.purge_trash(svc.now()) {
+        Ok(0) => {}
+        Ok(purged) => {
+            tracing::info!(entries = purged, "trash: let go of what had been deleted too long");
+            svc.events().changed(Change::new(Kind::Trash, Op::Deleted));
+        }
+        Err(e) => tracing::warn!(error = %e, "trash: could not let go of old entries"),
+    }
     // Decrypted copies of sealed files, and the staging of sealed uploads, are
     // not in the folder (they are under the user's cache directory, so a sync
     // tool never sees them), and they are swept whether or not the folder is

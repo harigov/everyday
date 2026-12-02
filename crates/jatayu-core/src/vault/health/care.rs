@@ -43,6 +43,11 @@ use crate::record::RecordKind;
 use crate::store::JournalStore;
 use crate::store::health::HealthStore;
 use crate::tracker::{TRACKER_COLORS, Tracker, TrackerKind};
+use crate::trash::Trashed;
+use crate::trash::health::{
+    TrashedAllergy, TrashedCondition, TrashedDose, TrashedFood, TrashedLab, TrashedMeal,
+    TrashedMedication,
+};
 use crate::vault::Vault;
 use crate::vault::session::{Domain, pick_domain};
 use jiff::civil::{Date, Time};
@@ -343,8 +348,20 @@ impl Vault {
     }
 
     /// Deletes its doses too.
+    ///
+    /// Kept in Recently deleted first, with every dose, hidden ones included.
     pub fn delete_medication(&self, id: MedicationId) -> Result<()> {
         self.writable()?;
+        if let Some(medication) = self.with_health(|h| existing(h.get_medication(id)))? {
+            let doses = self.with_health(|h| h.doses(Timestamp::MIN, Timestamp::MAX, Some(id)))?;
+            let shown = doses.iter().filter(|d| !d.hidden).count();
+            self.keep_deleted(
+                id.to_string(),
+                medication.name.clone(),
+                (shown > 0).then(|| format!("with {shown} doses")),
+                Trashed::Medication(TrashedMedication { medication, doses }),
+            )?;
+        }
         self.write_in(&self.gates.health, |u| health_of(u.store.as_ref())?.delete_medication(id))?;
         self.wrote(RecordKind::Medication, id);
         Ok(())
@@ -419,8 +436,27 @@ impl Vault {
     /// A dose a source brought is hidden rather than deleted, so its key
     /// still matches when the phone sends the week again; one logged here
     /// goes for good.
+    ///
+    /// Only the one logged here is kept in Recently deleted: a hidden one is
+    /// already a row that stays.
     pub fn delete_dose(&self, id: DoseId) -> Result<()> {
         self.writable()?;
+        if let Some(dose) = self.with_health(|h| existing(h.get_dose(id)))?
+            && dose.key.is_empty()
+        {
+            let medication =
+                self.with_health(|h| existing(h.get_medication(dose.medication_id)))?;
+            let title = match medication {
+                Some(m) => format!("Dose of {}", m.name),
+                None => "Dose".to_string(),
+            };
+            self.keep_deleted(
+                id.to_string(),
+                title,
+                Some(dose.at.to_string()),
+                Trashed::Dose(TrashedDose { dose }),
+            )?;
+        }
         self.write_in(&self.gates.health, |u| {
             let health = health_of(u.store.as_ref())?;
             let mut dose = health.get_dose(id)?;
@@ -504,6 +540,14 @@ impl Vault {
 
     pub fn delete_allergy(&self, id: AllergyId) -> Result<()> {
         self.writable()?;
+        if let Some(allergy) = self.with_health(|h| existing(h.get_allergy(id)))? {
+            self.keep_deleted(
+                id.to_string(),
+                allergy.substance.clone(),
+                None,
+                Trashed::Allergy(TrashedAllergy { allergy }),
+            )?;
+        }
         self.write_in(&self.gates.health, |u| health_of(u.store.as_ref())?.delete_allergy(id))?;
         self.wrote(RecordKind::Allergy, id);
         Ok(())
@@ -547,8 +591,42 @@ impl Vault {
     /// trackers go through the tracker API after the write, one at a time,
     /// ones already gone are not an error, and if one fails for another
     /// reason the rest are still tried and the first failure is answered.
+    ///
+    /// Kept in Recently deleted first, with which medications and documents
+    /// named it. Its trackers, when removed, each go to Recently deleted as
+    /// the trackers they are.
     pub fn delete_condition(&self, id: ConditionId, remove_trackers: bool) -> Result<()> {
         self.writable()?;
+        if let Some(condition) = self.with_health(|h| existing(h.get_condition(id)))? {
+            let (medications, documents) = self.with_health(|h| {
+                let medications: Vec<MedicationId> = h
+                    .list_medications()?
+                    .into_iter()
+                    .filter(|m| m.condition_ids.contains(&id))
+                    .map(|m| m.id)
+                    .collect();
+                let documents: Vec<HealthDocumentId> = h
+                    .list_documents()?
+                    .into_iter()
+                    .filter(|d| d.condition_ids.contains(&id))
+                    .map(|d| d.id)
+                    .collect();
+                Ok((medications, documents))
+            })?;
+            let mut parts = Vec::new();
+            if !medications.is_empty() {
+                parts.push(format!("{} medications", medications.len()));
+            }
+            if !documents.is_empty() {
+                parts.push(format!("{} documents", documents.len()));
+            }
+            self.keep_deleted(
+                id.to_string(),
+                condition.name.clone(),
+                (!parts.is_empty()).then(|| format!("linked to {}", parts.join(" and "))),
+                Trashed::Condition(TrashedCondition { condition, medications, documents }),
+            )?;
+        }
         let (medications, documents, trackers) = self.write_in(&self.gates.health, |u| {
             let health = health_of(u.store.as_ref())?;
             let condition = health.get_condition(id)?;
@@ -769,6 +847,14 @@ impl Vault {
 
     pub fn delete_lab(&self, id: LabResultId) -> Result<()> {
         self.writable()?;
+        if let Some(lab) = self.with_health(|h| existing(h.get_lab(id)))? {
+            self.keep_deleted(
+                id.to_string(),
+                lab.name.clone(),
+                Some(lab.collected.to_string()),
+                Trashed::Lab(TrashedLab { lab }),
+            )?;
+        }
         self.write_in(&self.gates.health, |u| health_of(u.store.as_ref())?.delete_lab(id))?;
         self.wrote(RecordKind::LabResult, id);
         Ok(())
@@ -1104,6 +1190,14 @@ impl Vault {
 
     pub fn delete_food(&self, id: FoodId) -> Result<()> {
         self.writable()?;
+        if let Some(food) = self.with_health(|h| existing(h.get_food(id)))? {
+            self.keep_deleted(
+                id.to_string(),
+                food.name.clone(),
+                None,
+                Trashed::Food(TrashedFood { food }),
+            )?;
+        }
         self.write_in(&self.gates.health, |u| health_of(u.store.as_ref())?.delete_food(id))?;
         self.wrote(RecordKind::Food, id);
         Ok(())
@@ -1183,17 +1277,157 @@ impl Vault {
 
     /// Delete it. Its photograph goes to the Files trash unless something
     /// else refers to it (see [`Vault::release_health_files`]).
+    ///
+    /// Kept in Recently deleted first, and then its photograph stays held:
+    /// letting go of it waits for the entry to go for good (see
+    /// [`Vault::release_meal_photo`]), so the picture is still there when the
+    /// meal is put back.
     pub fn delete_meal(&self, id: MealId) -> Result<()> {
         self.writable()?;
+        let mut kept = false;
+        if let Some(meal) = self.with_health(|h| existing(h.get_meal(id)))? {
+            let title = if meal.name.trim().is_empty() {
+                crate::vault::trash::untitled(crate::trash::TrashKind::Meal)
+            } else {
+                meal.name.clone()
+            };
+            kept = self
+                .keep_deleted(
+                    id.to_string(),
+                    title,
+                    Some(meal.at.to_string()),
+                    Trashed::Meal(TrashedMeal { meal }),
+                )?
+                .is_some();
+        }
         let photo = self.write_in(&self.gates.health, |u| {
             let h = health_of(u.store.as_ref())?;
             let photo = existing(h.get_meal(id))?.and_then(|m| m.photo);
             h.delete_meal(id)?;
             Ok(photo)
         })?;
+        if !kept {
+            self.release_meal_photo(id, photo);
+        }
+        self.wrote(RecordKind::Meal, id);
+        Ok(())
+    }
+
+    /// Let go of a deleted meal's photograph: its reference goes, and the
+    /// file with it unless something else holds it. Called straight away for
+    /// a delete that kept nothing, and when its Recently deleted entry goes.
+    pub(in crate::vault) fn release_meal_photo(&self, id: MealId, photo: Option<FileId>) {
         self.drop_file_refs(RefOwner::new(RefKind::Meal, id));
         self.release_health_files(&photo.into_iter().collect::<Vec<_>>());
-        self.wrote(RecordKind::Meal, id);
+    }
+
+    // ---- putting back from Recently deleted -----------------------------
+    //
+    // Straight to the store, under the old ids and with the old timestamps:
+    // a save would stamp the time and re-check what was valid when it was
+    // first written. Each one tells search and the other apps, as a save does.
+
+    pub(in crate::vault) fn restore_medication(&self, kept: TrashedMedication) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.health, |u| {
+            let health = health_of(u.store.as_ref())?;
+            health.put_medication(&kept.medication)?;
+            if !kept.doses.is_empty() {
+                health.put_doses(&kept.doses)?;
+            }
+            Ok(())
+        })?;
+        self.wrote(RecordKind::Medication, kept.medication.id);
+        for dose in kept.doses.iter().filter(|d| !d.hidden) {
+            self.wrote(RecordKind::Dose, dose.id);
+        }
+        Ok(())
+    }
+
+    pub(in crate::vault) fn restore_dose(&self, kept: TrashedDose) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.health, |u| {
+            health_of(u.store.as_ref())?.put_doses(std::slice::from_ref(&kept.dose))
+        })?;
+        self.wrote(RecordKind::Dose, kept.dose.id);
+        Ok(())
+    }
+
+    pub(in crate::vault) fn restore_allergy(&self, kept: TrashedAllergy) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.health, |u| {
+            health_of(u.store.as_ref())?.put_allergy(&kept.allergy)
+        })?;
+        self.wrote(RecordKind::Allergy, kept.allergy.id);
+        Ok(())
+    }
+
+    /// The condition, and its name put back on the medications and documents
+    /// that lost it (each only if it is still there and still lacks it).
+    pub(in crate::vault) fn restore_condition(&self, kept: TrashedCondition) -> Result<()> {
+        self.writable()?;
+        let id = kept.condition.id;
+        let (medications, documents) = self.write_in(&self.gates.health, |u| {
+            let health = health_of(u.store.as_ref())?;
+            health.put_condition(&kept.condition)?;
+            let now = Timestamp::now();
+            let mut medications = Vec::new();
+            for med in &kept.medications {
+                if let Some(mut m) = existing(health.get_medication(*med))?
+                    && !m.condition_ids.contains(&id)
+                {
+                    m.condition_ids.push(id);
+                    m.updated_at = now;
+                    health.put_medication(&m)?;
+                    medications.push(m.id);
+                }
+            }
+            let mut documents = Vec::new();
+            for doc in &kept.documents {
+                if let Some(mut d) = existing(health.get_document(*doc))?
+                    && !d.condition_ids.contains(&id)
+                {
+                    d.condition_ids.push(id);
+                    d.updated_at = now;
+                    health.put_document(&d)?;
+                    documents.push(d.id);
+                }
+            }
+            Ok((medications, documents))
+        })?;
+        self.wrote(RecordKind::Condition, id);
+        for m in &medications {
+            self.wrote(RecordKind::Medication, m);
+        }
+        for d in &documents {
+            self.wrote(RecordKind::HealthDocument, d);
+        }
+        Ok(())
+    }
+
+    pub(in crate::vault) fn restore_lab(&self, kept: TrashedLab) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.health, |u| {
+            health_of(u.store.as_ref())?.put_labs(std::slice::from_ref(&kept.lab))
+        })?;
+        self.wrote(RecordKind::LabResult, kept.lab.id);
+        Ok(())
+    }
+
+    pub(in crate::vault) fn restore_food(&self, kept: TrashedFood) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.health, |u| health_of(u.store.as_ref())?.put_food(&kept.food))?;
+        self.wrote(RecordKind::Food, kept.food.id);
+        Ok(())
+    }
+
+    /// The meal, with its photograph's reference held again (it was never
+    /// let go of, but a sweep that rebuilt the table in between may have).
+    pub(in crate::vault) fn restore_meal(&self, kept: TrashedMeal) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.health, |u| health_of(u.store.as_ref())?.put_meal(&kept.meal))?;
+        self.track_file_refs(RefOwner::new(RefKind::Meal, kept.meal.id), kept.meal.photo);
+        self.wrote(RecordKind::Meal, kept.meal.id);
         Ok(())
     }
 

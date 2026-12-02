@@ -251,7 +251,7 @@
 {#if pendingDelete}
   <ConfirmDialog
     title={'Delete the “' + pendingDelete.name + '” area?'}
-    detail="Nothing that was filed under it is deleted. Time already recorded against it stops being counted under any area. This cannot be undone."
+    detail="Nothing that was filed under it is deleted. Time already recorded against it stops being counted under any area. It goes to Recently deleted first, where it can be put back."
     confirmLabel="Delete area"
     onconfirm={() => {
       const area = pendingDelete

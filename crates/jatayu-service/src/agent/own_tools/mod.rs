@@ -15,3 +15,14 @@ pub(in crate::agent) use desk::*;
 pub(in crate::agent) use proactive::*;
 pub(in crate::agent) use voice::*;
 pub(in crate::agent) use web::*;
+
+/// Whether a tool declared by this harness, rather than the core's catalogue
+/// (whose tools say so themselves: [`tools::keeps`]), saves what later turns
+/// read as the person's own wishes. Today that is how a word is pronounced,
+/// which every later spoken turn applies; the others declared here read, ask
+/// or reach the person and keep nothing of that kind. A new one that does goes
+/// here, beside the question the gate asks about it
+/// ([`ConfirmGate::keeps_what_strangers_may_have_written`]).
+pub(in crate::agent) fn own_tool_keeps(name: &str) -> bool {
+    name == REMEMBER_PRONUNCIATION
+}

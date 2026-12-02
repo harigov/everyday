@@ -60,9 +60,20 @@ impl Transport {
     /// Reach the server named by `endpoint`: build an HTTP client, or spawn
     /// the program. Nothing is sent yet.
     pub fn open(endpoint: Endpoint, options: &ClientOptions) -> Result<Transport, ConnectError> {
+        Self::open_with(endpoint, options, None)
+    }
+
+    /// [`Transport::open`], sending an HTTP endpoint's requests over `client`
+    /// when one is given. A program on standard input and output has no use
+    /// for it.
+    pub fn open_with(
+        endpoint: Endpoint,
+        options: &ClientOptions,
+        client: Option<reqwest::Client>,
+    ) -> Result<Transport, ConnectError> {
         match endpoint {
             Endpoint::Http { url, headers, bearer } => Ok(Transport::Http(Box::new(
-                http::Http::new(url, headers, bearer, options.connect_timeout)?,
+                http::Http::with_client(client, url, headers, bearer, options.connect_timeout)?,
             ))),
             Endpoint::Stdio { command, args, env, cwd } => Ok(Transport::Stdio(Box::new(
                 stdio::Stdio::spawn(&command, &args, &env, cwd.as_deref())?,

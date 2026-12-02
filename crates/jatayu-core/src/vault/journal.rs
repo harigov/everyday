@@ -108,8 +108,13 @@ impl Vault {
     /// below is for the search index, and the readings it detaches are
     /// still there afterwards, just unfiled, so neither is a write a
     /// listener needs telling about on its own.
+    ///
+    /// Kept in Recently deleted first, with its entries and the readings it
+    /// detaches; the entries' file references stay until the entry is deleted
+    /// for good.
     pub fn delete_journal(&self, id: JournalId) -> Result<()> {
         self.writable()?;
+        let kept = self.keep_journal(id)?;
         let removed = self.write(|u| {
             let mut removed = Vec::new();
             for e in u.store.list_entries(&EntryQuery::in_journal(id))? {
@@ -136,8 +141,10 @@ impl Vault {
             Ok(removed)
         })?;
         // Its entries went with it, and so did what they referred to.
-        for entry in removed {
-            self.drop_file_refs(RefOwner::new(RefKind::Entry, entry));
+        if kept.is_none() {
+            for entry in removed {
+                self.drop_file_refs(RefOwner::new(RefKind::Entry, entry));
+            }
         }
         self.wrote(RecordKind::Journal, id);
         Ok(())
@@ -201,14 +208,19 @@ impl Vault {
         Ok(())
     }
 
+    /// Delete an entry, keeping it in Recently deleted first. Its file
+    /// references stay until that entry is deleted for good.
     pub fn delete_entry(&self, id: EntryId) -> Result<()> {
         self.writable()?;
+        let kept = self.keep_entry(id)?;
         self.write_in(&self.gates.text, |u| {
             u.store.delete_entry(id)?;
             u.index.remove_entry(id);
             Ok(())
         })?;
-        self.drop_file_refs(RefOwner::new(RefKind::Entry, id));
+        if kept.is_none() {
+            self.drop_file_refs(RefOwner::new(RefKind::Entry, id));
+        }
         self.wrote(RecordKind::Entry, id);
         Ok(())
     }

@@ -1,6 +1,8 @@
 <script lang="ts">
-  // What is left after unsubscribing from several senders: the ones who only
-  // unsubscribe on a web page, each with a button that opens it in the
+  // What is left after unsubscribing from several senders: the ones whose
+  // way out is an email from the person's address (never sent in a press over
+  // several senders -- each waits for its own Send, through `send`), the ones
+  // who only unsubscribe on a web page, each with a button that opens it in the
   // browser (never fetched here: a page is for the person to finish), and
   // the ones it could not reach, with why. Senders already asked are only
   // counted -- the toast said who.
@@ -18,15 +20,39 @@
   let {
     outcomes,
     onclose,
+    send,
   }: {
     outcomes: readonly UnsubscribeOutcome[]
     onclose: () => void
+    /** Send one sender's unsubscribe email: a press of its own for them.
+     *  Answers how it went, or `null` when the ask itself failed (said
+     *  already). Without it those senders are only listed. */
+    send?: (o: UnsubscribeOutcome) => Promise<UnsubscribeOutcome | null>
   } = $props()
 
   const sorted = $derived(sortOutcomes(outcomes))
   /** Pages opened, and pages the browser would not take (shown to copy). */
   let opened = $state<ReadonlySet<number>>(new Set())
   let refused = $state<ReadonlySet<number>>(new Set())
+  /** Emails sent, being sent, and those whose send came back without it. */
+  let sent = $state<ReadonlySet<number>>(new Set())
+  let sending = $state<ReadonlySet<number>>(new Set())
+  let unsent = $state<ReadonlyMap<number, string>>(new Map())
+
+  async function sendOne(o: UnsubscribeOutcome, at: number) {
+    if (!send || sending.has(at) || sent.has(at)) return
+    sending = new Set([...sending, at])
+    try {
+      const result = await send(o)
+      if (result?.done) sent = new Set([...sent, at])
+      else if (result)
+        unsent = new Map([...unsent, [at, sentence(result.error) || "It wasn't sent."]])
+    } finally {
+      const rest = new Set(sending)
+      rest.delete(at)
+      sending = rest
+    }
+  }
 
   /** The service's reasons are written to follow a colon ("their mail
    *  names no way to unsubscribe"); on a line of their own they start with
@@ -48,9 +74,11 @@
   }
 
   const title = $derived(
-    sorted.pages.length
-      ? `${plural(sorted.pages.length, 'sender unsubscribes', 'senders unsubscribe')} on their website`
-      : `Couldn't unsubscribe from ${plural(sorted.failed.length, 'sender')}`,
+    sorted.confirm.length
+      ? `${plural(sorted.confirm.length, 'sender needs', 'senders need')} an email from you`
+      : sorted.pages.length
+        ? `${plural(sorted.pages.length, 'sender unsubscribes', 'senders unsubscribe')} on their website`
+        : `Couldn't unsubscribe from ${plural(sorted.failed.length, 'sender')}`,
   )
 </script>
 
@@ -60,6 +88,33 @@
     <p class="hint">
       {plural(sorted.done.length, 'sender')} asked to take you off their list.
     </p>
+  {/if}
+
+  {#if sorted.confirm.length}
+    <p class="hint">
+      Each of these is left by an email from your address, so it is sent only when you press Send
+      for that sender.
+    </p>
+    <ul class="results" aria-label="Senders left by an email from you">
+      {#each sorted.confirm as o, i (i)}
+        <li>
+          <span class="who">
+            <b>{o.name || o.email}</b>
+            {#if o.name && o.name !== o.email}<small>{o.email}</small>{/if}
+            {#if unsent.has(i)}<small>{unsent.get(i)}</small>{/if}
+          </span>
+          {#if send}
+            <button
+              class="btn btn-sm"
+              class:btn-outline={!sent.has(i)}
+              disabled={sending.has(i) || sent.has(i)}
+              onclick={() => void sendOne(o, i)}
+              >{sent.has(i) ? 'Sent' : sending.has(i) ? 'Sending…' : 'Send email'}</button
+            >
+          {/if}
+        </li>
+      {/each}
+    </ul>
   {/if}
 
   {#if sorted.pages.length}

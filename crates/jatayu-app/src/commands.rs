@@ -281,6 +281,9 @@ async fn force_remote(
     server.set_chat_runner(Arc::new(jatayu_chat::Runner));
     let started = server.clone();
     blocking(move || {
+        // The same gate as the unlock command takes, so a lock (or the idle
+        // auto-lock) cannot land between the unlock and the tasks starting.
+        let _gate = started.lock_gate_blocking();
         if let Some(key) = key
             && !vault.is_unlocked()
             && vault.unlock_with_key(key.as_str()).is_ok()
@@ -383,6 +386,8 @@ async fn bootstrap_local(
                         // whose own writes it reports.
                         let after = service.clone();
                         let started = tauri::async_runtime::spawn_blocking(move || {
+                            // Held across the start, like the unlock command.
+                            let _gate = after.lock_gate_blocking();
                             if was_locked {
                                 after.unlocked();
                             } else {

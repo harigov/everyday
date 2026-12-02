@@ -767,8 +767,29 @@ impl Vault {
     /// so that the same workout arriving again still matches by key and is not
     /// brought back (the watch never says it was deleted). One typed in here
     /// goes for real.
+    ///
+    /// Only the one that goes for real is kept in Recently deleted; a hidden
+    /// one is already a row that stays.
     pub fn delete_workout(&self, id: WorkoutId) -> Result<()> {
         self.writable()?;
+        if let Ok(held) = self.with_health(|h| h.get_workout(id))
+            && held.source_id.is_none()
+            && held.external_id.is_empty()
+        {
+            let title = if held.name.trim().is_empty() {
+                crate::vault::trash::untitled(crate::trash::TrashKind::Workout)
+            } else {
+                held.name.clone()
+            };
+            self.keep_deleted(
+                id.to_string(),
+                title,
+                Some(held.start.to_string()),
+                crate::trash::Trashed::Workout(crate::trash::health::TrashedWorkout {
+                    workout: held,
+                }),
+            )?;
+        }
         let now = Timestamp::now();
         self.write_in(&self.gates.health, |u| {
             let health = u.health()?;
@@ -782,6 +803,19 @@ impl Vault {
             health.put_workouts(&[Workout { hidden: true, updated_at: now, ..held }])
         })?;
         self.wrote(RecordKind::Workout, id);
+        Ok(())
+    }
+
+    /// Put a deleted workout back, as it was, under its own id.
+    pub(in crate::vault) fn restore_workout(
+        &self,
+        kept: crate::trash::health::TrashedWorkout,
+    ) -> Result<()> {
+        self.writable()?;
+        self.write_in(&self.gates.health, |u| {
+            u.health()?.put_workouts(std::slice::from_ref(&kept.workout))
+        })?;
+        self.wrote(RecordKind::Workout, kept.workout.id);
         Ok(())
     }
 

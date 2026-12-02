@@ -88,6 +88,14 @@ pub struct Service {
     supervisor: RwLock<Arc<Supervisor>>,
     pending: Arc<Pending>,
     idempotency: Idempotency,
+    /// Held across a lock or an unlock *and* the work that follows it.
+    ///
+    /// `Vault::lock` and [`Service::locked`] are two steps, and so are
+    /// `Vault::unlock` and [`Service::unlocked`]. Left to interleave, an
+    /// unlock arriving between a lock's two halves leaves a live key with the
+    /// session's tasks stopped (or a locked vault with them running). One
+    /// mutex makes each pair one step. See [`Service::lock_gate`].
+    lock_gate: tokio::sync::Mutex<()>,
     /// Archives on their way out of this vault or into it.
     ///
     /// Here rather than in the domain that uses them for the reason the
@@ -245,6 +253,7 @@ impl Service {
             pending: Arc::default(),
             pronunciations: crate::speech::script::Book::default(),
             idempotency: Idempotency::default(),
+            lock_gate: tokio::sync::Mutex::new(()),
             transfers: Arc::default(),
             calendar_sync: std::sync::Mutex::default(),
             reported_news: RwLock::new(HashSet::new()),
@@ -832,6 +841,19 @@ impl Service {
     /// `supervisor.rs`'s module doc. Their factories stay registered, so
     /// [`Service::unlocked`] starts the same ones again.
     pub async fn locked(&self) {
+        // Answers kept for retries are the vault's own words, held in the
+        // clear; a retry after a lock must run, not be answered from them.
+        self.idempotency.clear();
+        // Recordings decrypted to be transcribed: the key is gone, and so
+        // must the plaintext be, a crash or a long-running transcription
+        // notwithstanding.
+        if let Some(vault) = self.get() {
+            let root = match vault.layout() {
+                Some(layout) => layout.scratch,
+                None => jatayu_core::files::disk::scratch_base(vault.path()),
+            };
+            crate::scratch::clear_decrypted(&root);
+        }
         self.transfers.clear();
         self.sign_ins.clear();
         // A bank sign-in in flight holds a Plaid link token, a bearer
@@ -903,6 +925,21 @@ impl Service {
             pending.retain(|settle| !settle.is_finished());
             pending.push(settling);
         }
+    }
+
+    /// Take the one lock that makes a vault's lock-and-clean-up (or
+    /// unlock-and-start) a single step, held until the guard is dropped.
+    pub(crate) async fn lock_gate(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock_gate.lock().await
+    }
+
+    /// [`Service::lock_gate`] for a caller on a thread of its own (the app's
+    /// start-up and keychain auto-unlock run in `spawn_blocking`), so the
+    /// unlock and the start of the supervised tasks that follows it cannot be
+    /// split by a lock or the idle auto-lock. Never call it from async code:
+    /// it blocks the thread, and tokio refuses that on a runtime thread.
+    pub fn lock_gate_blocking(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock_gate.blocking_lock()
     }
 
     /// Say the vault has unlocked, and act on it.
@@ -1594,9 +1631,14 @@ impl Service {
         // answering it from a cache would mean serving a stale list to whoever
         // retried, which is the opposite of what they asked for.
         let key = match (&ctx.request_id, command.effect.is_write()) {
-            (Some(id), true) => {
-                Some(format!("{}:{id}", ctx.caller.origin().unwrap_or("anonymous")))
-            }
+            // The command and its arguments are part of the key: the id is
+            // the client's to mint, and a reused or colliding one must not
+            // answer a different request with the first one's result.
+            (Some(id), true) => Some(format!(
+                "{}:{id}:{name}:{:016x}",
+                ctx.caller.origin().unwrap_or("anonymous"),
+                crate::idempotency::args_hash(&args)
+            )),
             _ => None,
         };
 
@@ -1654,6 +1696,7 @@ impl Service {
         let (pictures, files) =
             crate::pictures::with_files(&vault, args.attachments, args.files).await?;
         let turned = crate::agent::run_turn_routed(crate::agent::Turn {
+            caller_withheld: crate::domains::meta::withheld_domains(&ctx, None),
             service: self.clone(),
             vault,
             pending: self.pending(),

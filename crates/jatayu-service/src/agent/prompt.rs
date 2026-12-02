@@ -33,6 +33,12 @@ pub(super) struct TurnMeta {
     /// by [`build`], which offers a job none of the tools in
     /// [`tools::Domain::Jobs`] but `report_progress`, and only to a project.
     pub(super) job: bool,
+    /// The domains this turn may not reach: [`WITHHELD_FROM_JOBS`] for a job,
+    /// and whatever the caller that started it may not see
+    /// ([`Turn::caller_withheld`]). Handed to every [`ToolContext`] this turn
+    /// builds, and read by [`build`] to leave out the tools that would hand
+    /// the answer over anyway.
+    pub(super) withheld: Vec<tools::Domain>,
     /// Set when this turn is a *project's* own: a job of the kind
     /// [`jatayu_core::JobKind::Project`], read from the record in
     /// [`run_turn`]. Read by [`build`], which offers it `report_progress`
@@ -401,6 +407,7 @@ pub(super) fn build(
         tools::available_for(&vault, Some(&caller), Some(&assistant_provider))
             .into_iter()
             .filter(|tool| jobs.offers(tool))
+            .filter(|tool| tools::offered_despite(tool, &meta.withheld))
             .filter(|tool| files_offered(tool, may_look_at_files))
             .filter(|tool| !meta.read_only || tool.effect == tools::Effect::Read)
             .collect();
@@ -449,18 +456,23 @@ pub(super) fn build(
     // built, which it is again when a kit is loaded: so it is made once. What
     // time it is where they are goes with the turn's message instead -- see
     // `run_turn`'s `note`.
+    // A caller kept from domains a job is not (a client paired with only
+    // `agent`) is told no memories and no profile: memories are written from
+    // every domain -- a medicine, a balance -- and its catalogue already
+    // leaves out the tools that read them (`Tool::draws_from`).
+    let narrowed = meta.withheld.iter().any(|d| !withheld_for(meta.job).contains(d));
     let mut preamble = meta
         .kept_text("prompt", || {
-            let memories = vault.memories()?;
+            let memories = if narrowed { Vec::new() } else { vault.memories()? };
             let skills = if can_read_skills { vault.skills()? } else { Vec::new() };
-            let profile = vault.profile()?;
+            let profile = if narrowed { Default::default() } else { vault.profile()? };
             Ok(Some(jatayu_core::agent::system_prompt(
                 settings,
                 &profile,
                 &memories,
                 &skills,
                 settings.now().date(),
-                &prompt_context(&vault, meta.job, may_look_at_files),
+                &prompt_context_withholding(&vault, &meta.withheld, may_look_at_files),
             )))
         })?
         .unwrap_or_default();
@@ -1238,12 +1250,25 @@ impl std::fmt::Display for Guidance {
 /// A background job is not told of the four it is kept from
 /// ([`WITHHELD_FROM_JOBS`]), and Files only when the person let the assistant
 /// look through them.
+#[cfg(test)]
 pub(super) fn prompt_context(
     vault: &Vault,
     job: bool,
     may_look_at_files: bool,
 ) -> jatayu_core::agent::PromptContext {
-    let kept_from = withheld_for(job);
+    prompt_context_withholding(vault, withheld_for(job), may_look_at_files)
+}
+
+/// [`prompt_context`] for a turn's whole withheld list ([`TurnMeta::withheld`]):
+/// a job's four and whatever the caller's scopes keep from it, so the prompt
+/// never names an app the caller was handed no tools for -- a model told
+/// health records exist, with no way to read them, invents an answer
+/// instead of saying it may not see them.
+pub(super) fn prompt_context_withholding(
+    vault: &Vault,
+    kept_from: &[tools::Domain],
+    may_look_at_files: bool,
+) -> jatayu_core::agent::PromptContext {
     let allowed = |domain: tools::Domain| !kept_from.contains(&domain);
     let mut apps = vec!["a journal"];
     let mut add = |has: bool, app: &'static str| {
@@ -1265,7 +1290,7 @@ pub(super) fn prompt_context(
     add(vault.supports_news(), "the Feed");
     jatayu_core::agent::PromptContext {
         apps: apps.into_iter().map(String::from).collect(),
-        priorities: priorities_for(vault, job),
+        priorities: priorities_withholding(vault, kept_from),
         picture: picture_prompt(vault),
     }
 }
@@ -1312,8 +1337,18 @@ fn picture_prompt(vault: &Vault) -> Option<jatayu_core::agent::PicturePrompt> {
 /// Progress stays out: it changes daily and would make each day's prompt new
 /// to a provider's cache. `list_goals` with `include_activity` is one call
 /// away.
+#[cfg(test)]
 pub(super) fn priorities_for(vault: &Vault, job: bool) -> jatayu_core::agent::Priorities {
-    let mut priorities = priorities_of_goals(vault, job);
+    priorities_withholding(vault, withheld_for(job))
+}
+
+/// [`priorities_for`] for a turn's whole withheld list: a standard that reads
+/// health or screen time is left out when either is withheld.
+pub(super) fn priorities_withholding(
+    vault: &Vault,
+    kept_from: &[tools::Domain],
+) -> jatayu_core::agent::Priorities {
+    let mut priorities = priorities_of_goals(vault, kept_from);
     priorities.working_on = working_on(vault);
     priorities
 }
@@ -1336,7 +1371,10 @@ fn working_on(vault: &Vault) -> Vec<String> {
     }
 }
 
-fn priorities_of_goals(vault: &Vault, job: bool) -> jatayu_core::agent::Priorities {
+fn priorities_of_goals(
+    vault: &Vault,
+    kept_from: &[tools::Domain],
+) -> jatayu_core::agent::Priorities {
     use jatayu_core::agent::{Priorities, PriorityGoal, Standard};
     use jatayu_core::purpose::{GoalStatus, Purpose};
     use jatayu_core::store::purpose::GoalQuery;
@@ -1372,7 +1410,9 @@ fn priorities_of_goals(vault: &Vault, job: bool) -> jatayu_core::agent::Prioriti
             .into_iter()
             .filter(|tracker| !tracker.archived && !tracker.targets.is_empty())
             .filter(|tracker| {
-                !(job && (tracker.source.reads_health() || tracker.source.reads_screen_time()))
+                !((tracker.source.reads_health() && kept_from.contains(&tools::Domain::Health))
+                    || (tracker.source.reads_screen_time()
+                        && kept_from.contains(&tools::Domain::ScreenTime)))
             })
             .filter_map(|tracker| {
                 let filed_under = match tracker.purpose? {

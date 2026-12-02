@@ -259,12 +259,11 @@ impl Kde {
             .map_err(|e| Error::Unavailable(format!("KWin is not on the session bus: {e}")))?;
         lock(&heard).kwin = Some(kwin);
 
-        let script = script_path(&service);
-        std::fs::write(&script, script_for(&service)).map_err(|e| {
-            failed(format!("could not write the KWin script to {}: {e}", script.display()))
+        let script = write_script(&service, &script_for(&service)).map_err(|(path, e)| {
+            failed(format!("could not write the KWin script to {}: {e}", path.display()))
         })?;
         if let Err(e) = load_script(&mut calls, &script) {
-            let _ = std::fs::remove_file(&script);
+            remove_script(&script);
             return Err(e);
         }
 
@@ -290,14 +289,76 @@ impl Kde {
     }
 }
 
-/// Where the script is written: the runtime directory, private to the user
-/// and cleared at logout, else the temporary directory.
-fn script_path(service: &str) -> PathBuf {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    dir.join(format!("{service}.kwinscript.js"))
+/// Write the script where only this user can reach it, and say where.
+///
+/// KWin runs whatever is in the file it is told to load, as the user, so a
+/// path another local account could get at first -- a predictable name in a
+/// shared `/tmp`, a link planted there -- would be a way to run code as them.
+/// The runtime directory is private to the user and cleared at logout; with
+/// none, a directory of our own is made under the temporary one, refusing to
+/// reuse one that exists. The file itself is created with `create_new` and
+/// mode 0600, so nothing is followed and nothing is overwritten.
+fn write_script(
+    service: &str,
+    script: &str,
+) -> std::result::Result<PathBuf, (PathBuf, std::io::Error)> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let name = format!("{service}.kwinscript.js");
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty());
+    let (dir, ours) = match runtime {
+        Some(dir) => (PathBuf::from(dir), false),
+        None => {
+            let dir = std::env::temp_dir().join(format!(
+                "{PRIVATE_DIR}{}-{}",
+                std::process::id(),
+                nanos()
+            ));
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| (dir.clone(), e))?;
+            (dir, true)
+        }
+    };
+    let path = dir.join(name);
+    // A leftover of an earlier run under the same name, in a directory that
+    // is the user's own: replaced, never written through.
+    let _ = std::fs::remove_file(&path);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(script.as_bytes()));
+    match written {
+        Ok(()) => Ok(path),
+        Err(e) => {
+            if ours {
+                let _ = std::fs::remove_dir(&dir);
+            }
+            Err((path, e))
+        }
+    }
+}
+
+/// What a directory this module makes under the temporary one begins with.
+const PRIVATE_DIR: &str = "jatayu-focus-";
+
+fn nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default()
+}
+
+/// Remove the script, and the private directory it was made in when there
+/// was no runtime directory to put it in.
+fn remove_script(script: &Path) {
+    let _ = std::fs::remove_file(script);
+    if let Some(dir) = script.parent()
+        && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(PRIVATE_DIR))
+    {
+        let _ = std::fs::remove_dir(dir);
+    }
 }
 
 /// Load the script into KWin and start it, replacing one a previous run
@@ -337,7 +398,7 @@ impl Drop for Kde {
         if let Err(e) = unloaded {
             tracing::debug!(error = %e, "could not unload the KWin focus script");
         }
-        let _ = std::fs::remove_file(&self.script);
+        remove_script(&self.script);
     }
 }
 

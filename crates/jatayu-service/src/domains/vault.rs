@@ -85,6 +85,9 @@ async fn status(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<V
 
 async fn unlock(svc: Arc<Service>, _ctx: Ctx, args: Unlock) -> CommandResult<VaultStatus> {
     let vault = svc.require()?;
+    // One step with `svc.unlocked()` below, and never beside a lock: see
+    // `Service::lock_gate`.
+    let _gate = svc.lock_gate().await;
     let v = vault.clone();
     blocking(move || {
         v.unlock(Some(&args.password))?;
@@ -127,6 +130,9 @@ async fn verify_password(svc: Arc<Service>, _ctx: Ctx, args: Unlock) -> CommandR
 
 async fn lock(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<VaultStatus> {
     let vault = svc.require()?;
+    // The key going and the session's tasks stopping are one step: an unlock
+    // in between would leave a live key with nothing running.
+    let _gate = svc.lock_gate().await;
     let status = blocking(move || {
         vault.lock();
         Ok(vault.status())
@@ -257,6 +263,7 @@ async fn touch(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<()>
 /// polls it too, so a machine serving a vault with no window attached still
 /// honours the timeout.
 async fn poll_auto_lock(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<bool> {
+    let _gate = svc.lock_gate().await;
     let locked = svc.get().is_some_and(|v| v.forget_key_if_idle());
     if locked {
         svc.locked().await;
@@ -435,6 +442,7 @@ pub async fn unlock_with_device_wrap(
     device_id: String,
 ) -> CommandResult<VaultStatus> {
     let vault = svc.require()?;
+    let _gate = svc.lock_gate().await;
     let v = vault.clone();
     blocking(move || {
         v.unlock_with_device_wrap(&wrap, &device_key_hex, &user, &device_id).map_err(|e| match e {

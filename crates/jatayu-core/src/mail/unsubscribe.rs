@@ -42,7 +42,12 @@ const MAX_LINKS: usize = 8;
 const MAX_LINK_CHARS: usize = 2048;
 
 /// The longest subject taken from a `mailto:` link.
-const MAX_SUBJECT_CHARS: usize = 200;
+///
+/// Short, because the subject is the one thing of a stranger's that goes out
+/// in this person's name: a list that wants "unsubscribe" or a token wants a
+/// few words, not a paragraph. A longer one, or one with a line break or any
+/// other control character in it, is not used at all -- see [`parse_mailto`].
+const MAX_SUBJECT_CHARS: usize = 80;
 
 /// The longest body taken from a `mailto:` link.
 const MAX_BODY_CHARS: usize = 2000;
@@ -125,9 +130,11 @@ impl Method {
 pub struct Mailto {
     /// The one address it goes to: the first plausible one the link names.
     pub to: String,
-    /// The link's `subject`, or "Unsubscribe" when it gave none.
+    /// The link's `subject` when it is one short line, else "Unsubscribe".
     pub subject: String,
-    /// The link's `body`, or "Unsubscribe" when it gave none.
+    /// The link's `body`, or "Unsubscribe" when it gave none. Read for what
+    /// the link asked, but never sent: the email goes out with Jatayu's own
+    /// words, since a body is free text in this person's name.
     pub body: String,
 }
 
@@ -257,7 +264,13 @@ pub fn parse_mailto(link: &str) -> Option<Mailto> {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         match name.to_ascii_lowercase().as_str() {
             "subject" if subject.is_none() => {
-                subject = Some(clean(&percent_decode(value), MAX_SUBJECT_CHARS, false))
+                // Refused whole rather than trimmed to fit: a cut-off or
+                // line-stripped subject is words the link never wrote.
+                let decoded = percent_decode(value);
+                let one_short_line = decoded.chars().count() <= MAX_SUBJECT_CHARS
+                    && !decoded.chars().any(char::is_control);
+                subject =
+                    Some(if one_short_line { decoded.trim().to_string() } else { String::new() });
             }
             "body" if body.is_none() => {
                 body = Some(clean(&percent_decode(value), MAX_BODY_CHARS, true))
@@ -424,7 +437,11 @@ mod tests {
         );
         assert_eq!(parse_mailto("https://x.example"), None);
         let subject = parse_mailto("mailto:a@b.example?subject=one%0D%0Atwo").unwrap().subject;
-        assert_eq!(subject, "onetwo", "a subject is one line");
+        assert_eq!(subject, "Unsubscribe", "a subject with a line break is not used");
+        let long = format!("mailto:a@b.example?subject={}", "x".repeat(81));
+        assert_eq!(parse_mailto(&long).unwrap().subject, "Unsubscribe");
+        let ok = format!("mailto:a@b.example?subject={}", "x".repeat(80));
+        assert_eq!(parse_mailto(&ok).unwrap().subject, "x".repeat(80));
     }
 
     #[test]

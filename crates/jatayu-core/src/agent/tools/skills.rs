@@ -29,7 +29,10 @@
 
 use serde_json::{Value, json};
 
-use super::{Args, Built, Tool, ToolContext, done, empty_schema, schema, text};
+use super::{
+    Args, Built, Domain, Hears, Keeps, Recoverable, Tool, ToolContext, done, empty_schema, schema,
+    text,
+};
 use crate::agent::Skill;
 use crate::error::{Error, Result};
 use crate::id::SkillId;
@@ -37,101 +40,119 @@ use crate::proposal::{Payload, ProposalKind, ProposedRecord};
 use crate::timestamped::Timestamped;
 
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "read_skill",
-        Read,
-        Agent,
-        schema(
-            vec![(
-                "name",
-                text("A skill's name, exactly as it was given to you in your instructions.")
-            )],
-            &["name"]
-        ),
-        "Load the full instructions for one of the skills named in your instructions \u{2014} a \
-         process you were given for a certain kind of request, such as planning a trip or \
-         running a weekly review. Call this before acting on a request that matches one; the \
-         description in your instructions is only enough to recognise that it applies, not what \
-         to do.",
-        run_read_skill
-    ),
-    tool!(
-        "list_skills",
-        Read,
-        Agent,
-        empty_schema(),
-        "Every skill that exists in this vault, switched off ones included, with id, name, \
-         description and when each last changed \u{2014} but not its instructions; call \
-         read_skill for those. Use this before writing a new skill, to check there is no close \
-         match already, and to find the id an update or a delete needs.",
-        run_list_skills
-    ),
-    tool!(
-        "create_skill",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("name", text("What to call it. Short: it is matched by this name.")),
-                (
-                    "description",
-                    text(
-                        "One or two sentences on when to reach for this \u{2014} the trigger, \
-                         not the process. This is what every other conversation is told; say \
-                         what kind of request it applies to."
-                    )
-                ),
-                (
-                    "instructions",
-                    text(
-                        "The process itself, in as much detail as it takes. Markdown. Never \
-                         sent with the prompt \u{2014} only read_skill sees it, and only once a \
-                         request actually matches."
-                    )
-                ),
-            ],
-            &["name", "description", "instructions"]
-        ),
-        "Write a new skill: a process to follow whenever a certain kind of request comes up, so \
-         it does not have to be worked out fresh each time. Use this for something you expect \
-         to do again in roughly the same way, not for a one-off plan. Saved switched on. Refused \
-         if a skill with this name \u{2014} ignoring case and surrounding spaces \u{2014} \
-         already exists; call list_skills first and use update_skill instead.",
-        run_create_skill,
-        None,
-        Some(build_create_skill)
-    ),
-    tool!(
-        "update_skill",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("skill_id", text("Id from list_skills.")),
-                ("name", text("Replaces the name. Omit to leave it alone.")),
-                ("description", text("Replaces the description. Omit to leave it alone.")),
-                ("instructions", text("Replaces the instructions. Omit to leave them alone.")),
-            ],
-            &["skill_id"]
-        ),
-        "Change an existing skill. Every field is optional and omitted fields are left alone. \
-         This never switches a skill on or off \u{2014} that is the person's own call, from \
-         Settings \u{2014} and it refuses outright on a skill that is currently switched off.",
-        run_update_skill,
-        None,
-        Some(build_update_skill)
-    ),
-    tool!(
-        "delete_skill",
-        Destructive,
-        Agent,
-        schema(vec![("skill_id", text("Id of the skill to delete."))], &["skill_id"]),
-        "Permanently delete a skill. There is no undo. Only do this when explicitly asked to \
-         remove that specific process.",
-        run_delete_skill,
-        Some(describe_delete_skill),
-        Some(build_delete_skill)
-    ),
+    Tool {
+        hears: Some(Hears::Own),
+        draws_from: &[Domain::Agent],
+        ..tool!(
+            "read_skill",
+            Read,
+            Agent,
+            schema(
+                vec![(
+                    "name",
+                    text("A skill's name, exactly as it was given to you in your instructions.")
+                )],
+                &["name"]
+            ),
+            "Load the full instructions for one of the skills named in your instructions \u{2014} a \
+             process you were given for a certain kind of request, such as planning a trip or \
+             running a weekly review. Call this before acting on a request that matches one; the \
+             description in your instructions is only enough to recognise that it applies, not what \
+             to do.",
+            run_read_skill
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        draws_from: &[Domain::Agent],
+        ..tool!(
+            "list_skills",
+            Read,
+            Agent,
+            empty_schema(),
+            "Every skill that exists in this vault, switched off ones included, with id, name, \
+             description and when each last changed \u{2014} but not its instructions; call \
+             read_skill for those. Use this before writing a new skill, to check there is no close \
+             match already, and to find the id an update or a delete needs.",
+            run_list_skills
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "create_skill",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("name", text("What to call it. Short: it is matched by this name.")),
+                    (
+                        "description",
+                        text(
+                            "One or two sentences on when to reach for this \u{2014} the trigger, \
+                             not the process. This is what every other conversation is told; say \
+                             what kind of request it applies to."
+                        )
+                    ),
+                    (
+                        "instructions",
+                        text(
+                            "The process itself, in as much detail as it takes. Markdown. Never \
+                             sent with the prompt \u{2014} only read_skill sees it, and only once a \
+                             request actually matches."
+                        )
+                    ),
+                ],
+                &["name", "description", "instructions"]
+            ),
+            "Write a new skill: a process to follow whenever a certain kind of request comes up, so \
+             it does not have to be worked out fresh each time. Use this for something you expect \
+             to do again in roughly the same way, not for a one-off plan. Saved switched on. Refused \
+             if a skill with this name \u{2014} ignoring case and surrounding spaces \u{2014} \
+             already exists; call list_skills first and use update_skill instead.",
+            run_create_skill,
+            None,
+            Some(build_create_skill)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "update_skill",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("skill_id", text("Id from list_skills.")),
+                    ("name", text("Replaces the name. Omit to leave it alone.")),
+                    ("description", text("Replaces the description. Omit to leave it alone.")),
+                    ("instructions", text("Replaces the instructions. Omit to leave them alone.")),
+                ],
+                &["skill_id"]
+            ),
+            "Change an existing skill. Every field is optional and omitted fields are left alone. \
+             This never switches a skill on or off \u{2014} that is the person's own call, from \
+             Settings \u{2014} and it refuses outright on a skill that is currently switched off.",
+            run_update_skill,
+            None,
+            Some(build_update_skill)
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_skill",
+            Destructive,
+            Agent,
+            schema(vec![("skill_id", text("Id of the skill to delete."))], &["skill_id"]),
+            "Delete a skill. It goes to Recently deleted, where the person can put it back \
+            . Only do this when explicitly asked to remove that specific process.",
+            run_delete_skill,
+            Some(describe_delete_skill),
+            Some(build_delete_skill)
+        )
+    },
 ];
 
 fn run_read_skill(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {

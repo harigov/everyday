@@ -132,6 +132,12 @@ pub(super) fn parse_moment(line: &Line<'_>, value: &str) -> Option<Moment> {
         Some(rest) => (rest, true),
         None => (v, false),
     };
+    // Every slice below is by byte offset, and a stranger's feed can put a
+    // multi-byte character where a digit belongs; `str` slicing panics in
+    // the middle of one, which would take the whole refresh down.
+    if !digits.is_ascii() {
+        return None;
+    }
     let bytes = digits.as_bytes();
     if bytes.len() < 8 || !bytes[..8].iter().all(u8::is_ascii_digit) {
         return None;
@@ -654,9 +660,17 @@ pub fn events_for(
     let mut out = Vec::new();
     let mut skipped = 0u64;
 
-    for e in &feed.events {
+    'feed: for e in &feed.events {
         if e.recurrence_id.is_some() {
             continue; // emitted below, in its series' place
+        }
+        // The cap is on the feed, not on one event: five thousand events
+        // that each repeat a thousand times are as much of a vault as one
+        // that repeats five million. Counted across them, and the whole
+        // walk stops, the rest reported as skipped.
+        if out.len() >= EXPANSION_CAP * 4 {
+            skipped += 1;
+            break 'feed;
         }
         let zone = zone_for(&e.tz, feed_tz, default_tz);
         let span = e.span();
@@ -707,7 +721,7 @@ pub fn events_for(
             if out.len() >= EXPANSION_CAP * 4 {
                 // A single feed is not allowed to become the whole vault.
                 skipped += 1;
-                break;
+                break 'feed;
             }
         }
     }
@@ -822,6 +836,32 @@ pub(super) mod tests {
         let f = feed(body);
         assert_eq!(f.events.len(), 1, "expected exactly one event in {body:?}");
         f.events.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn a_non_ascii_moment_is_refused_not_sliced() {
+        let line = Line { name: "DTSTART".into(), params: Vec::new(), value: "" };
+        // Eight digits, then a character whose bytes straddle the slices.
+        assert!(parse_moment(&line, "20260906T1\u{e9}0000").is_none());
+        assert!(parse_moment(&line, "2026090\u{e9}T100000").is_none());
+        assert!(parse_moment(&line, "20260906T100000").is_some());
+    }
+
+    #[test]
+    fn the_expansion_cap_stops_the_whole_feed_not_one_event() {
+        let mut body = String::new();
+        for i in 0..20 {
+            body.push_str(&format!(
+                "BEGIN:VEVENT\r\nUID:e{i}\r\nSUMMARY:Daily\r\n\
+                 DTSTART:20200101T090000Z\r\nDTEND:20200101T093000Z\r\n\
+                 RRULE:FREQ=DAILY\r\nEND:VEVENT\r\n"
+            ));
+        }
+        let f = feed(&body);
+        let (events, skipped) =
+            events_for(&calendar(), &f, (date(2020, 1, 1), date(2040, 1, 1)), "UTC");
+        assert!(events.len() <= EXPANSION_CAP * 4, "{} events", events.len());
+        assert!(skipped > 0);
     }
 
     #[test]

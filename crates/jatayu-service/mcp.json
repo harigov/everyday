@@ -2291,6 +2291,20 @@
       "title": "List conditions"
     },
     {
+      "domain": "agent",
+      "effect": "read",
+      "name": "list_deleted",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "List deleted"
+    },
+    {
       "domain": "journals",
       "effect": "read",
       "name": "list_entries",
@@ -4267,6 +4281,27 @@
       "scope": "mail",
       "sensitivity": "ordinary",
       "title": "Respond to invite"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "restore_deleted",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Id of the entry, from list_deleted.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Restore deleted"
     },
     {
       "domain": "routines",

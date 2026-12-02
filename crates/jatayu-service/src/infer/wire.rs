@@ -25,6 +25,7 @@
 //! password or a path to a vault. See `docs/plans/multi-user.md`.
 
 use super::Kind;
+use jatayu_core::documents::DocFormat;
 use jatayu_core::meeting::LocalModel;
 use jatayu_core::speech::LocalVoice;
 use jatayu_core::speech::words::Expected;
@@ -37,9 +38,13 @@ use std::path::PathBuf;
 /// stray old worker is refused in a sentence rather than misread.
 pub const VERSION: u16 = 1;
 
-/// The largest frame either end will read or write: 48 MiB, past a minute
-/// of 16 kHz audio and a good deal more than any answer.
-pub const MAX_FRAME: usize = 48 * 1024 * 1024;
+/// The largest frame either end will read or write: 320 MiB. The engines'
+/// frames are a minute or so of 16 kHz audio at most; the size is for a
+/// document sent to the parse worker, which may be up to
+/// `documents::parse::MAX_DOCUMENT_BYTES` (256 MiB), with room over for the
+/// parsed text coming back. It is still a bound: a corrupt length makes
+/// neither end allocate more than this.
+pub const MAX_FRAME: usize = 320 * 1024 * 1024;
 
 /// Bytes of a frame after `len` that are not header or payload: kind, id and
 /// header length.
@@ -428,6 +433,15 @@ pub enum Req {
     /// Let go of whatever of this catalogue id is in memory, before its file
     /// is deleted. Answers `{"freed": bool}`.
     UnloadAll { what: String },
+    /// Read the payload (a document's bytes) as `format`. Answers `{}`, the
+    /// parsed `DocText` as JSON in the payload, or an `invalid` error that
+    /// says in words for the person why it could not be read. Only the
+    /// [`Kind::Parse`] worker answers it.
+    Parse { format: DocFormat },
+    /// The file at `path` inside the payload (an EPUB's picture). Answers
+    /// `{"found": bool, "mime": string}`, the file's bytes as the payload.
+    /// Only the [`Kind::Parse`] worker answers it.
+    ParseResource { format: DocFormat, path: String },
 
     /// Test: answer with `text`.
     Echo { text: String },
@@ -666,6 +680,8 @@ mod tests {
             Req::SayOpen { voice: LocalVoice::Kokoro, speaker: 3, speed: 1.25 },
             Req::Say { handle: 2, text: "Hello there.".into() },
             Req::UnloadAll { what: "speechKit".into() },
+            Req::Parse { format: DocFormat::Pdf },
+            Req::ParseResource { format: DocFormat::Epub, path: "OEBPS/cover.jpg".into() },
             Req::Echo { text: "hi".into() },
             Req::Slow { ms: 10 },
             Req::Abort,

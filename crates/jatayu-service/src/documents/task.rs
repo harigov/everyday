@@ -41,15 +41,23 @@
 //! -- is recorded with its version, and is not tried again until its contents
 //! change or a reindex is asked for: parsing a broken file again every five
 //! minutes would be the same wasted work for ever. A file that could not be
-//! *reached* (the folder is away, the disk is busy) is not recorded; it is
-//! tried again at the next pass.
+//! *reached* (the folder is away, the disk is busy), or that the reader of
+//! documents was not ready to look at, is not recorded; it is tried again at
+//! the next pass.
+//!
+//! The record is kept past a restart ([`remember_failure`]): a file that
+//! makes the parse worker die would otherwise kill it once more every time
+//! the app is opened. It is a sealed entry in the documents' cache, named
+//! by the file's version like the parsed texts are, so it is swept with them
+//! once the file has changed or gone, and a reindex (which raises the
+//! state's epoch) makes the old ones count for nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use jatayu_core::Vault;
-use jatayu_core::documents::{DocFormat, DocText};
+use jatayu_core::documents::{DOC_TEXT_VERSION, DocFormat, DocMeta, DocText};
 use jatayu_core::error::{Error, Result as CoreResult};
 use jatayu_core::files::{
     FileEntry, FileFilter, FileKind, FileOrigin, FileQuery, FileSort, StatusFilter,
@@ -376,11 +384,14 @@ fn index_one(state: &DocumentsState, vault: &Vault, file: &FileEntry, commit: bo
                 }
             }
         }
+        // The reader was not ready to look: not the file's fault.
+        Err(LoadError::Unparsable(reason)) if super::parse::is_temporary(&reason) => Step::Skipped,
         Err(LoadError::Unparsable(reason)) => {
             // Nothing of an older version is left to be found.
             if let Err(e) = index.remove(file.id) {
                 tracing::debug!(error = %e, "documents: could not take a file out of the index");
             }
+            remember_failure(state, &version, &reason);
             state.progress().failed.insert(file.id, (version, reason));
             Step::Failed
         }
@@ -400,6 +411,41 @@ fn index_one(state: &DocumentsState, vault: &Vault, file: &FileEntry, commit: bo
         tracing::warn!(error = %e, "documents: could not commit the index");
     }
     step
+}
+
+/// The cache's name for the record that the file at `version` could not be
+/// read. A keyed hash like every name there, from a string no file's identity
+/// looks like.
+fn failure_name(state: &DocumentsState, version: &str) -> String {
+    state.cache().name(&format!("unreadable:{version}"))
+}
+
+/// Keep, sealed in the cache, that the file at `version` could not be read,
+/// so that a restart does not try it again. The entry is a document with no
+/// text whose warnings say why and in which epoch of the state it was
+/// recorded.
+fn remember_failure(state: &DocumentsState, version: &str, reason: &str) {
+    let record = DocText {
+        version: DOC_TEXT_VERSION,
+        format: DocFormat::Text,
+        pages: 0,
+        meta: DocMeta::default(),
+        sections: Vec::new(),
+        chapters: Vec::new(),
+        blocks: Vec::new(),
+        warnings: vec![reason.to_string(), state.epoch().to_string()],
+    };
+    if let Err(e) = state.cache().put(&failure_name(state, version), &record) {
+        tracing::debug!(error = %e, "documents: could not keep that a file cannot be read");
+    }
+}
+
+/// Why the file at `version` was recorded as unreadable by an earlier run, if
+/// it was, and not before this epoch (a reindex asks for everything again).
+fn recalled_failure(state: &DocumentsState, version: &str) -> Option<String> {
+    let record = state.cache().get(&failure_name(state, version))?;
+    let [reason, epoch] = record.warnings.as_slice() else { return None };
+    (epoch.parse::<u64>().ok()? == state.epoch()).then(|| reason.clone())
 }
 
 /// Work out what a pass has to do. Blocking.
@@ -433,11 +479,22 @@ fn plan(state: &DocumentsState, vault: &Vault) -> CoreResult<Plan> {
     each_document(vault, |file| {
         let version = state.version_of(&file);
         plan.names.insert(version.clone());
+        // What was recorded as unreadable is kept as long as its file's
+        // version is, so the sweep must not take it.
+        plan.names.insert(failure_name(state, &version));
         if !settings.indexes(&file) {
             return;
         }
         let current = indexed.get(&file.id) == Some(&version);
-        let given_up = failed.get(&file.id).is_some_and(|(was, _)| *was == version);
+        let mut given_up = failed.get(&file.id).is_some_and(|(was, _)| *was == version);
+        if !current
+            && !given_up
+            && let Some(reason) = recalled_failure(state, &version)
+        {
+            // Found unreadable by an earlier run.
+            state.progress().failed.insert(file.id, (version.clone(), reason));
+            given_up = true;
+        }
         wanted.insert(file.id, version);
         if !current && !given_up {
             plan.work.push(file);
@@ -930,6 +987,31 @@ mod tests {
         assert!(state.status(&vault).failed.is_empty());
         let planned = plan(&state, &vault).unwrap();
         assert_eq!(planned.work.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_read_is_not_tried_again_after_a_restart_either() {
+        let (_home, _folder, svc, vault) = with_folder();
+        let state = svc.documents().unwrap();
+        let bad = plain(&vault, "broken.pdf", b"this is not a pdf at all");
+        run_pass(&svc, &vault).await;
+        assert_eq!(state.status(&vault).failed.len(), 1);
+
+        // A restart: what was in memory is gone.
+        state.progress().failed.clear();
+        let planned = plan(&state, &vault).unwrap();
+        assert!(planned.work.is_empty(), "the sealed record says it was tried");
+        let status = state.status(&vault);
+        assert_eq!(status.failed.len(), 1);
+        assert_eq!(status.failed[0].file, bad.id);
+        assert!(
+            planned.names.contains(&failure_name(&state, &state.version_of(&bad))),
+            "the sweep keeps the record as long as the file's version"
+        );
+
+        // A reindex asks for everything again, the record notwithstanding.
+        state.reindex();
+        assert_eq!(plan(&state, &vault).unwrap().work.len(), 1);
     }
 
     #[tokio::test]

@@ -778,6 +778,7 @@ impl Service {
         }
 
         let turned = crate::agent::run_turn_routed(Turn {
+            caller_withheld: Vec::new(),
             service: self.clone(),
             vault,
             pending: self.pending(),

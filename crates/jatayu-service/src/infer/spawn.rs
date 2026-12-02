@@ -115,7 +115,7 @@ fn spawn(config: &Config, kind: Kind) -> io::Result<Spawned> {
 
     let mut child = command.spawn()?;
     let stderr = child.stderr.take();
-    super::note_started();
+    super::note_started(kind);
     Ok(Spawned { child, stream: mine, stderr })
 }
 

@@ -450,12 +450,19 @@ impl jatayu_mcp::Host for VaultHost {
             // turned MCP send on, per `docs/plans/mail.md`'s phase 5.
             let args = json!({ "caller": mcp_caller(&ctx) });
             let named_ctx = ctx.clone();
+            let withheld = withheld_for(&ctx);
             let value = service.call(ctx, "list_tools", args).await.map_err(host_error)?;
             let tools: Vec<WireTool> = serde_json::from_value(value).map_err(|e| HostError {
                 code: "internal".to_string(),
                 message: format!("list_tools answered with something unexpected: {e}"),
             })?;
 
+            let mut refused_for_any_call = Vec::new();
+            for t in &tools {
+                if judge(&service, &named_ctx, &t.name, &json!({})).await?.refused {
+                    refused_for_any_call.push(t.name.clone());
+                }
+            }
             Ok(tools
                 .into_iter()
                 // Absent, not refused -- see the module doc. Filtered here
@@ -480,6 +487,24 @@ impl jatayu_mcp::Host for VaultHost {
                 // own -- see the module doc's "What makes the assistant act
                 // on its own is not offered at all".
                 .filter(|t| !kept_for_the_app(&t.name))
+                // Nor a tool that keeps words for later whatever it is
+                // given -- a rule, a memory, a routine: what a later turn
+                // reads as the person's own, which an outside model must not
+                // be able to write. The rest that keep only for some
+                // arguments are refused at the call.
+                .filter(|t| !jatayu_core::agent::tools::always_keeps(&t.name))
+                // And one every call of which would be refused all the same --
+                // `remember`, which keeps whenever somebody is there to have
+                // said it, and over MCP somebody always is.
+                .filter(|t| !refused_for_any_call.contains(&t.name))
+                // Nor one whose answer draws on a domain this token does
+                // not name -- a tracker that counts a Health metric, a
+                // routine's report -- see `Tool::draws_from`.
+                .filter(|t| {
+                    jatayu_core::agent::tools::find(&t.name).is_none_or(|tool| {
+                        jatayu_core::agent::tools::offered_despite(tool, &withheld)
+                    })
+                })
                 .map(|t| ToolDef {
                     name: t.name,
                     title: t.title,
@@ -541,10 +566,33 @@ impl jatayu_mcp::Host for VaultHost {
                     ),
                 });
             }
-            if !allow_destructive
-                && jatayu_core::agent::tools::find(&name)
-                    .is_some_and(|t| t.effect == Effect::Destructive)
+            // Judged on this call, not the tool: a tool that is a write
+            // until its arguments say otherwise (`create_event` with guests
+            // sends invitations, a delete that loses more than it recovers)
+            // is another effect then, and so are the words a call keeps for
+            // later. See `tools::effect_for`.
+            let judged = judge(&service, &ctx, &name, &arguments).await?;
+            if judged.refused {
+                return Err(HostError {
+                    code: "forbidden".to_string(),
+                    message: jatayu_core::agent::tools::not_over_mcp_message(&name),
+                });
+            }
+            let withheld = withheld_for(&ctx);
+            if jatayu_core::agent::tools::find(&name)
+                .is_some_and(|tool| !jatayu_core::agent::tools::offered_despite(tool, &withheld))
             {
+                return Err(HostError {
+                    code: "forbidden".to_string(),
+                    message: format!(
+                        "{name} could hand over records this connection's token was not given \
+                         the scope to read"
+                    ),
+                });
+            }
+            let static_effect = jatayu_core::agent::tools::find(&name).map(|t| t.effect);
+            let effect = judged.effect.or(static_effect);
+            if !allow_destructive && effect == Some(Effect::Destructive) {
                 return Err(HostError {
                     code: "unsupported".to_string(),
                     message: format!(
@@ -564,9 +612,12 @@ impl jatayu_mcp::Host for VaultHost {
             // does is let a *permitted* send reach that check at all,
             // rather than being refused two layers too early by a generic
             // "nobody confirmed this" rule meant for a caller that could be
-            // asked.
-            let outward =
-                jatayu_core::agent::tools::find(&name).is_some_and(|t| t.effect == Effect::Outward);
+            // asked. The call's own effect, not the tool's: a calendar call
+            // that reaches guests (`create_event` with attendees, a delete
+            // that cancels on them) is outward too, and is gated the same way
+            // -- by the account's `mcp_access.send`, which the calendar tools
+            // check for an MCP caller before anything is sent.
+            let outward = effect == Some(Effect::Outward);
             let args = json!({
                 "name": name,
                 "arguments": arguments,
@@ -574,7 +625,8 @@ impl jatayu_mcp::Host for VaultHost {
                 // tools are absent, not refused". This is the server's own
                 // configuration, or a fact about the tool's own effect, not
                 // a field `tools/call` accepted from the wire.
-                "confirmDestructive": allow_destructive || outward,
+                "confirmDestructive": (allow_destructive && effect == Some(Effect::Destructive))
+                    || outward,
                 "caller": mcp_caller(&ctx),
             });
             service.call(ctx, "run_tool", args).await.map_err(host_error)
@@ -631,6 +683,64 @@ fn named_if_needed(ctx: &Ctx, tool: &str) -> Result<(), (&'static str, Scope)> {
         Some((what, scope)) if !ctx.names(scope) => Err((what, scope)),
         _ => Ok(()),
     }
+}
+
+/// The domains this token may not have read through another domain's tool:
+/// every domain it does not hold, and every private domain it does not name
+/// -- an MCP token is minted as `All` unless its owner narrows it, and most
+/// were minted before those domains existed. The list `jatayu_service::domains::meta` builds for the tools
+/// themselves, built the same way here so what is offered and what is
+/// answered agree.
+fn withheld_for(ctx: &Ctx) -> Vec<Domain> {
+    Domain::ALL
+        .iter()
+        .copied()
+        .filter(|domain| {
+            let scope = jatayu_service::domains::meta::scope_of(*domain);
+            // A private domain must be named; any other, merely held -- a
+            // token for the Files app holds Files and not Mail, and a mail
+            // attachment among the files is Mail's.
+            !ctx.holds(scope) || (PRIVATE_DOMAINS.contains(domain) && !ctx.names(scope))
+        })
+        .collect()
+}
+
+/// What the catalogue says of one call: whether an MCP client is refused it,
+/// and the effect it has with these arguments (`None` when `name` is not a
+/// tool, or the vault cannot say).
+struct Judged {
+    refused: bool,
+    effect: Option<Effect>,
+}
+
+/// [`Judged`], from the vault itself: both answers read the records the call
+/// names, so they are made where a tool is run, not guessed from its name.
+async fn judge(
+    service: &Arc<Service>,
+    ctx: &Ctx,
+    name: &str,
+    arguments: &Value,
+) -> Result<Judged, HostError> {
+    let Some(vault) = service.get() else {
+        return Ok(Judged { refused: false, effect: None });
+    };
+    let (name, arguments) = (name.to_string(), arguments.clone());
+    let tz = service.zone_name();
+    let withheld = withheld_for(ctx);
+    let client = ctx.caller.origin().unwrap_or("mcp").to_string();
+    jatayu_service::blocking(move || {
+        use jatayu_core::agent::tools::{self, Caller as ToolCaller, ToolContext};
+        let today = jatayu_core::zone::local_date_in(jiff::Timestamp::now(), &tz);
+        let tctx = ToolContext::new(&vault, today, &tz)
+            .with_withheld(&withheld)
+            .with_caller(ToolCaller::Mcp { client });
+        Ok(Judged {
+            refused: tools::refused_over_mcp(&tctx, &name, &arguments),
+            effect: tools::effect_for(&tctx, &name, &arguments),
+        })
+    })
+    .await
+    .map_err(host_error)
 }
 
 /// The `caller` field `jatayu_service::domains::meta::WireCaller`

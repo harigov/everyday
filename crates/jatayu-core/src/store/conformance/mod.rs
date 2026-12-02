@@ -45,6 +45,7 @@ mod screentime;
 mod secrets;
 mod tasks;
 mod trackers;
+mod trash;
 mod writing;
 
 pub use accounts::run_account_suite;
@@ -66,6 +67,7 @@ pub use screentime::run_screen_time_suite;
 pub use secrets::run_secret_suite;
 pub use tasks::run_task_suite;
 pub use trackers::run_tracker_suite;
+pub use trash::run_trash_suite;
 pub use writing::run_writing_suite;
 
 use super::agent::{AgentStore, ConversationQuery};
@@ -295,6 +297,10 @@ pub fn run_all(store: &dyn JournalStore) {
         Some(_) => run_health_suite(store),
         None => eprintln!("backend {name:?} stores no health data; skipping its suite"),
     }
+
+    // And Recently deleted, which is on the base trait because a delete of any
+    // domain lands there. A backend that keeps none is asked only to say so.
+    run_trash_suite(store);
 
     journal::cleanup(store);
     eprintln!("--- backend {name:?} passed ---");

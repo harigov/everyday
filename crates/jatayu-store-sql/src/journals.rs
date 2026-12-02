@@ -226,6 +226,30 @@ impl JournalStore for SqlStore {
         self.write_setup_progress(progress)
     }
 
+    fn keeps_trash(&self) -> bool {
+        true
+    }
+
+    fn put_trashed(&self, entry: &jatayu_core::trash::TrashEntry) -> Result<()> {
+        self.write_trashed(entry)
+    }
+
+    fn get_trashed(&self, id: jatayu_core::id::TrashId) -> Result<jatayu_core::trash::TrashEntry> {
+        self.read_trashed(id)
+    }
+
+    fn list_trashed(&self) -> Result<Vec<jatayu_core::trash::TrashSummary>> {
+        self.read_trash_list()
+    }
+
+    fn delete_trashed(&self, id: jatayu_core::id::TrashId) -> Result<()> {
+        self.forget_trashed(id)
+    }
+
+    fn trashed_before(&self, cutoff: jiff::Timestamp) -> Result<Vec<jatayu_core::id::TrashId>> {
+        self.trash_ids_before(cutoff)
+    }
+
     fn connection_settings(&self) -> Result<Option<jatayu_core::connection::ConnectionSettings>> {
         self.read_connection_settings()
     }

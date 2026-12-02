@@ -221,52 +221,13 @@ pub(super) fn trimmed_page(page: &Value) -> Value {
 /// quoted any of the above in full -- a hostile mail read last week is just
 /// as hostile replayed today.
 pub(super) fn reads_strangers_words(name: &str) -> bool {
-    tools::find(name).is_some_and(|t| {
-        t.effect == Effect::Read
-            && (matches!(
-                t.domain,
-                tools::Domain::Mail
-                    | tools::Domain::News
-                    | tools::Domain::Money
-                    | tools::Domain::ScreenTime
-                    | tools::Domain::Health
-                    | tools::Domain::Calendars
-                    | tools::Domain::Meetings
-            ) || matches!(
-                t.name,
-                READ_FILE
-                    | DOCUMENT_OUTLINE
-                    | READ_DOCUMENT
-                    | SEARCH_DOCUMENT
-                    | SEARCH_DOCUMENTS
-                    | SEARCH_CONVERSATIONS
-                    | READ_CONVERSATION
-            ))
-            // A calendar's name and colour, which the person chose or the
-            // account gave it, are not anybody's message.
-            && t.name != "list_calendars"
-    })
+    // The catalogue says it, tool by tool, so a read added next year cannot
+    // leave the turn believing it heard only the person
+    // (`every_read_says_what_it_hears`). The reads that are not in the
+    // catalogue -- a page, a search, a connected service -- are named by
+    // [`names_strangers_words`] and armed where they run.
+    tools::hears(name) == Some(tools::Hears::Strangers)
 }
-
-/// The tools whose answer is words that earlier runs, jobs and dreams wrote
-/// down -- a job's summary, a routine's report, a proposal's caption and
-/// record -- and that were written from whatever those read, a stranger's
-/// mail or page included. They arm the taint whenever they return anything
-/// ([`reads_back_saved_words`]), whoever wrote what they return.
-///
-/// `job_status` is the one that matters most now that jobs keep watching: what
-/// it hands back for a watch is what a connected service last returned and
-/// what the judge made of it (`untrusted_text`), and for a project what its
-/// own turn wrote after reading the web. It was here before either existed,
-/// for a research job's summary, so a watch's observation and updates arm the
-/// fetch check through the same entry -- nothing more to name for the four
-/// tools that started and changed jobs, which hand back only what the model
-/// itself sent and the job's rules in words.
-///
-/// `get_brief` likewise: a brief is written from invitations, mail headers and
-/// stories other people wrote.
-pub(super) const READS_BACK_WHAT_WAS_SAVED: [&str; 5] =
-    [JOB_STATUS, "list_runs", "get_brief", "get_proposal", "list_proposals"];
 
 /// What is added to the one line a thread keeps of a call whose answer armed
 /// the taint through [`reads_back_saved_words`] -- a note a meeting wrote, a
@@ -281,29 +242,6 @@ pub(super) const SAVED_WORDS_MARK: &str = "[words saved by the assistant or a me
 pub(super) fn marked_as_saved_words(summary: &str) -> String {
     format!("{summary} {SAVED_WORDS_MARK}").trim().to_string()
 }
-
-/// The tools whose answers carry an `"origin"` that says who wrote each note,
-/// journal entry or meeting transcript in them -- `own`, `assistant` or
-/// `meeting` -- and so the only ones whose results are searched for one that is
-/// not the person's ([`reads_back_saved_words`]).
-///
-/// A list rather than every tool, because `"origin"` means something else
-/// elsewhere: the files tools say where a file came from, and `assistant` is a
-/// picture the assistant made, which is nothing a stranger wrote. Listing
-/// those would taint a conversation for nothing. Every other tool that hands
-/// back what a run or a call wrote is either named in
-/// [`READS_BACK_WHAT_WAS_SAVED`] or a read of a domain [`reads_strangers_words`]
-/// already arms.
-pub(super) const READS_ORIGIN_MARKED_RECORDS: [&str; 8] = [
-    "get_note",
-    "list_notes",
-    "search",
-    "get_entry",
-    "list_entries",
-    tools::READ_OWN_JOURNAL,
-    "list_meeting_notes",
-    "get_transcript",
-];
 
 /// The deepest a tool's result is searched for a record marked as written by
 /// the assistant or a meeting -- see [`marks_saved_words`]. A list of notes
@@ -322,7 +260,11 @@ pub(super) fn marks_saved_words(result: &Value, depth: usize) -> bool {
     match result {
         Value::Object(fields) => {
             fields.get("origin").and_then(Value::as_str).is_some_and(|o| {
-                o.eq_ignore_ascii_case("assistant") || o.eq_ignore_ascii_case("meeting")
+                o.eq_ignore_ascii_case("assistant")
+                    || o.eq_ignore_ascii_case("meeting")
+                    // A task says so of one made from a mail, and a mail is
+                    // not the person either.
+                    || o.eq_ignore_ascii_case("mail")
             }) || (depth < MOST_NESTED_ORIGIN_SEARCH
                 && fields.values().any(|value| marks_saved_words(value, depth + 1)))
         }
@@ -341,21 +283,22 @@ pub(super) fn marks_saved_words(result: &Value, depth: usize) -> bool {
 ///
 /// What a meeting transcribed, what a research job wrote up from the web,
 /// what a routine reported after reading the person's mail, a page of the
-/// assistant's own journal -- each is somebody's words once removed, and each
-/// is read back through an ordinary tool of the vault that
-/// [`reads_strangers_words`] has no reason to name. So the result of a tool
-/// in [`READS_ORIGIN_MARKED_RECORDS`] is searched instead: any record in it
-/// marked as the assistant's or a meeting's arms the taint. Those of
-/// [`READS_BACK_WHAT_WAS_SAVED`] always do when they returned something
-/// (`count` is how a list says so; a single record has none). `result` is
-/// `None` for an answer that was not JSON, which for the latter is treated as
-/// having returned something.
+/// assistant's own journal, what a watch's `job_status` hands back, a brief,
+/// a proposal's caption -- each is somebody's words once removed, written from
+/// whatever those runs read and read back as the vault's own. The catalogue
+/// says which kind each read is: [`tools::Hears::Saved`] arms the taint
+/// whenever the answer returned something (`count` is how a list says so; a
+/// single record has none), and [`tools::Hears::OriginMarked`] only when a
+/// record in the answer says somebody else wrote it ([`marks_saved_words`]).
+/// `result` is `None` for an answer that was not JSON, which for the former
+/// is treated as having returned something.
 pub(super) fn reads_back_saved_words(name: &str, result: Option<&Value>) -> bool {
-    let returned_something =
-        result.is_none_or(|json| json.get("count").and_then(Value::as_u64).is_none_or(|n| n > 0));
-    (READS_BACK_WHAT_WAS_SAVED.contains(&name) && returned_something)
-        || (READS_ORIGIN_MARKED_RECORDS.contains(&name)
-            && result.is_some_and(|json| marks_saved_words(json, 0)))
+    match tools::hears(name) {
+        Some(tools::Hears::Saved) => result
+            .is_none_or(|json| json.get("count").and_then(Value::as_u64).is_none_or(|n| n > 0)),
+        Some(tools::Hears::OriginMarked) => result.is_some_and(|json| marks_saved_words(json, 0)),
+        _ => false,
+    }
 }
 
 /// Whether a call by this name, in an earlier turn of the conversation, put

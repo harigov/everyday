@@ -25,7 +25,7 @@ use crate::dialect::Dialect;
 use jatayu_core::error::{Error, Result};
 
 /// Schema the code in this crate expects. Bumped by adding a step below.
-pub const SCHEMA_VERSION: i64 = 38;
+pub const SCHEMA_VERSION: i64 = 39;
 
 /// How a driver remembers which step a database has reached.
 ///
@@ -127,6 +127,27 @@ pub fn steps(d: Dialect) -> Vec<Vec<String>> {
         v36(),
         v37(d),
         v38(d),
+        v39(d),
+    ]
+}
+
+/// Version 39: Recently deleted -- `jatayu_core::trash`: what a delete
+/// removed, kept sealed for the retention period so it can be put back. In
+/// the clear only when it was deleted, which the hourly sweep is queried by;
+/// the summary a list shows and the payload that restores it are sealed
+/// apart. Additive.
+fn v39(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS trash (
+                 id          TEXT  PRIMARY KEY NOT NULL,
+                 deleted_us  {int} NOT NULL,
+                 summary     {blob} NOT NULL,
+                 data        {blob} NOT NULL
+             )"
+        ),
+        "CREATE INDEX IF NOT EXISTS trash_by_deleted ON trash (deleted_us)".into(),
     ]
 }
 

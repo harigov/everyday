@@ -56,6 +56,7 @@ import { screentime } from './screentime.svelte'
 import { isSettingsTab, panels } from './panels.svelte'
 import { app } from './state.svelte'
 import { templates } from './templates.svelte'
+import { trash } from './trash.svelte'
 import { player } from './player.svelte'
 import { todo } from './todo.svelte'
 import { targets as goalTargets } from './targets.svelte'
@@ -294,6 +295,10 @@ export const RELOAD = {
   // an import. A target of its own so it can be held to far less than a
   // record is: at most once a minute. See `health.samplesArrived`.
   healthSamples: () => health.samplesArrived(),
+  // Something went into Recently deleted, or came back out of it, on another
+  // machine. Read again only once something has drawn the list. A delete in
+  // any app is a `*Deleted` change that adds to it too: see `#note`.
+  trash: () => (trash.loaded ? trash.refresh() : undefined),
 } satisfies Record<string, () => Promise<unknown> | void>
 
 /**
@@ -518,6 +523,7 @@ export const RELOADS: Record<ChangeKind, ReloadTarget | null> = {
   food: 'health',
   meal: 'health',
   healthSample: 'healthSamples',
+  trash: 'trash',
 }
 
 /**
@@ -826,6 +832,10 @@ class Live {
     // stale, so it hears every change, this window's own writes included
     // (a task ticked in Todo must still move the Overview's card).
     overview.noteChange(change.kind)
+    // A delete of anything puts it in Recently deleted -- this window's own
+    // included, which is why it is above the early return. A `trash` change
+    // is the list's own and is routed by `RELOADS` like the rest.
+    if (change.op === 'deleted' && change.kind !== 'trash') trash.noteDeleted()
     if (change.origin === ownOrigin) {
       this.#ownWrite(change.kind)
       return

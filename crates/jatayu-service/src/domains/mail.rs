@@ -1253,6 +1253,33 @@ fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Whether `domain` is a provider anyone can open an address at, so that two
+/// addresses on it say nothing about each other. Lower-case in. `gmx.` and
+/// `yandex.` are matched as a name with any country ending, as they are sold
+/// per country (`gmx.de`, `gmx.net`, `yandex.ru`).
+fn is_shared_mailbox_domain(domain: &str) -> bool {
+    const SHARED: [&str; 17] = [
+        "gmail.com",
+        "googlemail.com",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "msn.com",
+        "yahoo.com",
+        "ymail.com",
+        "icloud.com",
+        "me.com",
+        "mac.com",
+        "aol.com",
+        "proton.me",
+        "protonmail.com",
+        "pm.me",
+        "mail.com",
+        "zoho.com",
+    ];
+    SHARED.contains(&domain) || domain.starts_with("gmx.") || domain.starts_with("yandex.")
+}
+
 /// Whether an invitation's `ORGANIZER` is somebody the message plausibly
 /// came from, and an error saying so when it is not.
 ///
@@ -1265,7 +1292,10 @@ fn escape_html(s: &str) -> String {
 /// invitation sent on someone's behalf is real (a secretary, a booking
 /// tool), and the file's `SENT-BY` is how it says so, but the invite
 /// reader does not keep that parameter, so the test is the plainer one: the
-/// same address, or the same domain.
+/// same address, or the same domain -- not a domain anyone can have an
+/// address at ([`is_shared_mailbox_domain`]): "somebody at gmail.com" is
+/// nobody in particular, and a stranger writing from a free address could
+/// otherwise name any other Gmail user as the organiser.
 ///
 /// Asked only of the assistant, a routine and an MCP client -- callers that
 /// may be answering on the word of the invitation itself. The person's own
@@ -1283,7 +1313,7 @@ fn refuse_a_reply_to_a_stranger(
     let organiser = organizer.email.trim().to_lowercase();
     let same_address = !organiser.is_empty() && sender == organiser;
     let same_domain = match (domain(&sender), domain(&organiser)) {
-        (Some(a), Some(b)) => !a.is_empty() && a == b,
+        (Some(a), Some(b)) => !a.is_empty() && a == b && !is_shared_mailbox_domain(&a),
         _ => false,
     };
     if same_address || same_domain {
@@ -2755,6 +2785,16 @@ mod tests {
             refuse_a_reply_to_a_stranger(&from, &Address::new("", "priya@example.com")).is_ok()
         );
         assert!(refuse_a_reply_to_a_stranger(&from, &Address::new("", "room@example.com")).is_ok());
+        // A free-mail domain is nobody's own: two Gmail users are strangers.
+        let gmail = Address::new("", "someone@gmail.com");
+        assert!(
+            refuse_a_reply_to_a_stranger(&gmail, &Address::new("", "victim@gmail.com")).is_err()
+        );
+        assert!(
+            refuse_a_reply_to_a_stranger(&gmail, &Address::new("", "SOMEONE@gmail.com")).is_ok()
+        );
+        let gmx = Address::new("", "a@gmx.de");
+        assert!(refuse_a_reply_to_a_stranger(&gmx, &Address::new("", "b@gmx.net")).is_err());
         // A third party: refused, and both addresses are named.
         let err = refuse_a_reply_to_a_stranger(&from, &Address::new("", "victim@elsewhere.org"))
             .unwrap_err();

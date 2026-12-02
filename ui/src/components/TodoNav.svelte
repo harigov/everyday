@@ -16,6 +16,7 @@
   import { focusOnMount } from '../lib/focus'
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
+  import { KINDS_BY_APP } from '../lib/trash.svelte'
   import {
     colourItems,
     goalAreaItems,
@@ -26,6 +27,7 @@
   import Icon from './Icon.svelte'
   import Symbol from './Symbol.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import RecentlyDeleted from './RecentlyDeleted.svelte'
   import type { IconName } from '../lib/icons'
   import type { Goal, GoalId, Project } from '../lib/types'
 
@@ -239,6 +241,9 @@
   }
 
   /** The panel itself, where there is no project under the pointer. */
+  /** Recently deleted projects, tasks and time blocks, over the app. */
+  let showDeleted = $state(false)
+
   function navMenu(): MenuItem[] {
     return tidyMenu([
       { label: 'New project', icon: 'plus', run: () => (creating = true) },
@@ -255,6 +260,8 @@
         icon: 'compass',
         run: () => panels.openSettings('profile'),
       },
+      SEP,
+      { label: 'Recently deleted', icon: 'trash', run: () => (showDeleted = true) },
     ])
   }
 
@@ -460,12 +467,21 @@
       {todo.stats.blocks === 1 ? 'block' : 'blocks'}
     </p>
   {/if}
+
+  <button class="side-row quiet" onclick={() => (showDeleted = true)}>
+    <span class="side-icon"><Icon name="trash" size={14} /></span>
+    <span class="side-text">Recently deleted</span>
+  </button>
 </nav>
+
+{#if showDeleted}
+  <RecentlyDeleted sheet kinds={KINDS_BY_APP.todo} onclose={() => (showDeleted = false)} />
+{/if}
 
 {#if pendingDelete}
   <ConfirmDialog
     title={'Delete “' + pendingDelete.name + '”?'}
-    detail="Its tasks, their subtasks and every block of time booked against them will be removed too. This cannot be undone."
+    detail="Its tasks, their subtasks and every block of time booked against them will be removed too. It goes to Recently deleted first, where it can be put back."
     confirmLabel="Delete project"
     onconfirm={remove}
     oncancel={() => (pendingDelete = null)}

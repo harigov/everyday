@@ -593,6 +593,7 @@ async fn answer_turn(
         job: None,
     });
     let turned = crate::agent::run_turn_routed(crate::agent::Turn {
+        caller_withheld: Vec::new(),
         service: service.clone(),
         vault: vault.clone(),
         pending: service.pending(),

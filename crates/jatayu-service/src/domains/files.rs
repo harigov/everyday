@@ -15,10 +15,11 @@
 //!   `set_up_files_folder` takes a `path`, only from that same shell; anyone
 //!   else may set the folder up at the default place if it never was.
 //! - **`save_mail_part_to_files` reads mail**, so it needs `Mail` as well.
-//! - **Health's files need `Health` as well**: a clinical document's pages
-//!   and a meal's photographs are listed only to a connection that holds it,
-//!   and every command naming files by id refuses one to a connection that
-//!   does not ([`sees_health`]).
+//! - **A file made by another part needs that part's scope as well**: a
+//!   clinical document's pages and a meal's photographs need `Health`, a
+//!   mail attachment `Mail`, and so on ([`sees_origin`]). They are listed only
+//!   to a connection that holds it, and every command naming files by id
+//!   refuses one to a connection that does not.
 //!
 //! Every command that adds a file answers as soon as the bytes are in place
 //! and leaves reading what the file says about itself, and drawing its
@@ -429,31 +430,37 @@ async fn set_up_files_folder(
     Ok(status)
 }
 
-// ---- Health's files ---------------------------------------------------------
+// ---- Files that answer to another scope ---------------------------------------
 
-/// Whether `ctx` may see Health's files -- a clinical document's pages, a
-/// meal's photographs. They answer to Health's scope as well as this one: a
-/// connection allowed `files` and not `health` reads the folder, not
+/// Whether `ctx` may see files of `origin`. Every origin but the folder's
+/// own answers to the scope of the domain that made it
+/// ([`FileOrigin::domain`], the one table every door reads): a clinical
+/// document's pages and a meal's photographs to Health's, an attachment kept
+/// from mail to Mail's, a picture from a journal entry to Journals', and so
+/// on. A connection allowed `files` and not `health` reads the folder, not
 /// somebody's lab reports. It is shown none of them -- a listing would hand
 /// it their blob addresses, which `/v1/blob` answers -- and is refused any
 /// act on one by id. The window and a paired copy of the app hold `All`, and
 /// see everything.
-fn sees_health(ctx: &Ctx) -> bool {
-    ctx.holds(Scope::Health)
+pub fn sees_origin(ctx: &Ctx, origin: FileOrigin) -> bool {
+    origin.domain().is_none_or(|domain| ctx.holds(super::meta::scope_of(domain)))
 }
 
-/// Refuse, for a connection that may not see Health's files, any of `ids`
-/// that is one of them. A file that is not there is left for the command's
-/// own read to report.
-fn refuse_healths(ctx: &Ctx, vault: &Vault, ids: &[FileId]) -> CommandResult<()> {
-    if sees_health(ctx) {
-        return Ok(());
-    }
+/// The origins `ctx` may not see: what a listing leaves out.
+pub(crate) fn hidden_origins(ctx: &Ctx) -> Vec<FileOrigin> {
+    FileOrigin::ALL.into_iter().filter(|o| !sees_origin(ctx, *o)).collect()
+}
+
+/// Refuse, for a connection that may not see some origin's files, any of
+/// `ids` that is one of them. A file that is not there is left for the
+/// command's own read to report.
+fn refuse_hidden(ctx: &Ctx, vault: &Vault, ids: &[FileId]) -> CommandResult<()> {
     for id in ids {
-        if vault.file(*id).is_ok_and(|f| f.origin == FileOrigin::Health) {
+        if vault.file(*id).is_ok_and(|f| !sees_origin(ctx, f.origin)) {
             return Err(CommandError::new(
                 codes::FORBIDDEN,
-                "that file is one of Health's, which this connection is not allowed to reach",
+                "that file belongs to another part of Jatayu, which this connection is not \
+                 allowed to reach",
             ));
         }
     }
@@ -469,7 +476,7 @@ where
 {
     let vault = svc.require()?;
     blocking(move || {
-        refuse_healths(&ctx, &vault, &ids)?;
+        refuse_hidden(&ctx, &vault, &ids)?;
         Ok(f(&vault)?)
     })
     .await
@@ -477,23 +484,31 @@ where
 
 async fn list_files(svc: Arc<Service>, ctx: Ctx, args: ListFiles) -> CommandResult<FilePage> {
     let mut query = args.query;
-    if !sees_health(&ctx) {
-        query.filter.exclude_origins.push(FileOrigin::Health);
-    }
+    query.filter.exclude_origins.extend(hidden_origins(&ctx));
     svc.on_vault(move |vault| vault.files(&query)).await
 }
 
 /// One page of what a mirror syncs: id, mirror path, size, hash, kind. Health's
-/// files are left out by the vault itself, for any caller whatever it holds,
-/// so this does not consult [`sees_health`]. `includeSealed` in the page says
-/// whether sealed files are among the rows (only on a server holding several
-/// people's vaults).
+/// files are left out by the vault itself, for any caller whatever it holds;
+/// those of every other origin the caller may not see ([`sees_origin`]) are
+/// dropped here, after the page is cut so that `next` still follows the last
+/// row the vault gave and paging advances over a page that loses rows. A
+/// row left in would hand its name and hash to a caller the by-id commands
+/// refuse. `includeSealed` in the page says whether sealed files are among
+/// the rows (only on a server holding several people's vaults).
 async fn list_file_index(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: ListFileIndex,
 ) -> CommandResult<jatayu_core::files::MirrorPage> {
-    svc.on_vault(move |vault| vault.mirror_index(args.after, args.limit.unwrap_or(5000))).await
+    svc.on_vault(move |vault| {
+        let mut page = vault.mirror_index(args.after, args.limit.unwrap_or(5000))?;
+        if !hidden_origins(&ctx).is_empty() {
+            page.rows.retain(|row| vault.file(row.id).is_ok_and(|f| sees_origin(&ctx, f.origin)));
+        }
+        Ok(page)
+    })
+    .await
 }
 
 /// Replace a file's bytes with a finished upload, compare-and-swap on the hash.
@@ -509,7 +524,7 @@ async fn replace_file_content(
     let entry = {
         let vault = vault.clone();
         blocking(move || {
-            refuse_healths(&ctx, &vault, &[id])?;
+            refuse_hidden(&ctx, &vault, &[id])?;
             Ok(vault.replace_file(id, &args.upload, &args.base_hash)?)
         })
         .await?
@@ -524,11 +539,9 @@ async fn list_folder(
     args: ListFolder,
 ) -> CommandResult<FolderListing> {
     let mut listing = svc.on_vault(move |vault| vault.list_folder(&args.dir)).await?;
-    if !sees_health(&ctx) {
-        // Health seals what it keeps, so one of its files is in a folder
-        // only after somebody wrote it out there; it is still Health's.
-        listing.files.retain(|f| f.origin != FileOrigin::Health);
-    }
+    // Health seals what it keeps, so one of its files is in a folder only
+    // after somebody wrote it out there; it is still Health's.
+    listing.files.retain(|f| sees_origin(&ctx, f.origin));
     Ok(listing)
 }
 
@@ -630,13 +643,14 @@ async fn begin_upload(
     ctx: Ctx,
     args: BeginUpload,
 ) -> CommandResult<UploadTicket> {
-    // A file marked as Health's is hidden from a connection without Health's
-    // scope (see `sees_health`): it may not make one either, or it could
+    // A file marked as another part's is hidden from a connection without
+    // that scope (see `sees_origin`): it may not make one either, or it could
     // file anything under a name nobody who could read it would look for.
-    if args.origin == Some(FileOrigin::Health) && !sees_health(&ctx) {
+    if args.origin.is_some_and(|o| !sees_origin(&ctx, o)) {
         return Err(CommandError::new(
             codes::FORBIDDEN,
-            "files that belong to Health are added only by a connection allowed Health's data",
+            "files that belong to another part of Jatayu are added only by a connection \
+             allowed its data",
         ));
     }
     let options = import_options(args.dir, args.origin, args.encrypted);
@@ -780,7 +794,7 @@ async fn set_file_thumbnail(
 ) -> CommandResult<FileEntry> {
     let vault = svc.require()?;
     blocking(move || {
-        refuse_healths(&ctx, &vault, &[args.id])?;
+        refuse_hidden(&ctx, &vault, &[args.id])?;
         let bytes = decode_image(&args.image)?;
         let jpeg = files::thumb::accept_uploaded(&bytes).ok_or_else(|| {
             CommandError::new(
@@ -955,7 +969,7 @@ async fn restore_file_from_backup(
     let path = {
         let vault = vault.clone();
         blocking(move || {
-            refuse_healths(&ctx, &vault, &[id])?;
+            refuse_hidden(&ctx, &vault, &[id])?;
             let entry = vault.file(id)?;
             match (&entry.status, &entry.storage) {
                 (FileStatus::Missing { .. }, FileStorage::Plain { path }) => Ok(path.clone()),

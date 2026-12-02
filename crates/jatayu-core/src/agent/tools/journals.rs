@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use super::{
-    Args, Tool, ToolContext, day, describe_by_id, done, empty_schema, flag, limit_arg, list,
-    load_by_id, one_of, run_delete, schema, text,
+    Args, Hears, Keeps, Recoverable, Tool, ToolContext, day, describe_by_id, done, empty_schema,
+    flag, limit_arg, list, load_by_id, one_of, run_delete, schema, text,
 };
 use crate::error::{Error, Result};
 use crate::id::{EntryId, JournalId, NoteId};
@@ -31,128 +31,147 @@ const SEARCH_SCOPES: &[&str] = &["everything", "entries", "notes"];
 
 pub(super) static TOOLS: &[Tool] = &[
     // ---- orientation ------------------------------------------------------
-    tool!(
-        "overview",
-        Read,
-        Journals,
-        empty_schema(),
-        "What this vault contains: its journals, projects, shelves and trackers, \
-         with counts, plus what is due today and what they are in the middle of on \
-         each shelf. Call this first in a new conversation when you do not yet know \
-         what exists.",
-        run_overview
-    ),
-    tool!(
-        "search",
-        Read,
-        Journals,
-        schema(
-            vec![
-                (
-                    "query",
-                    text(
-                        "Words to look for. Full-text over entry titles and bodies, and over \
-                         note titles and bodies."
-                    )
-                ),
-                (
-                    "scope",
-                    one_of(
-                        "What kind of writing to search. Defaults to everything.",
-                        SEARCH_SCOPES
-                    )
-                ),
-                (
-                    "journal_id",
-                    text(
-                        "Restrict to one journal. Narrows the search to that journal's entries \
-                         \u{2014} cannot be combined with scope \"notes\"."
-                    )
-                ),
-                limit_arg(),
-            ],
-            &["query"]
-        ),
-        "Full-text search over journal entries and notes together, or over either \
-         one on its own with scope. The way to find an entry or a note when you \
-         know roughly what it said but not where it is filed. This is also how a \
-         note is found by what is in it; list_notes only filters by tag and pinned \
-         state. It does not search the rest: for tasks use list_tasks with text, \
-         for mail search_mail, for files find_files, for shelves list_items.",
-        run_search
-    ),
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "overview",
+            Read,
+            Journals,
+            empty_schema(),
+            "What this vault contains: its journals, projects, shelves and trackers, \
+             with counts, plus what is due today and what they are in the middle of on \
+             each shelf. Call this first in a new conversation when you do not yet know \
+             what exists.",
+            run_overview
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "search",
+            Read,
+            Journals,
+            schema(
+                vec![
+                    (
+                        "query",
+                        text(
+                            "Words to look for. Full-text over entry titles and bodies, and over \
+                             note titles and bodies."
+                        )
+                    ),
+                    (
+                        "scope",
+                        one_of(
+                            "What kind of writing to search. Defaults to everything.",
+                            SEARCH_SCOPES
+                        )
+                    ),
+                    (
+                        "journal_id",
+                        text(
+                            "Restrict to one journal. Narrows the search to that journal's entries \
+                             \u{2014} cannot be combined with scope \"notes\"."
+                        )
+                    ),
+                    limit_arg(),
+                ],
+                &["query"]
+            ),
+            "Full-text search over journal entries and notes together, or over either \
+             one on its own with scope. The way to find an entry or a note when you \
+             know roughly what it said but not where it is filed. This is also how a \
+             note is found by what is in it; list_notes only filters by tag and pinned \
+             state. It does not search the rest: for tasks use list_tasks with text, \
+             for mail search_mail, for files find_files, for shelves list_items.",
+            run_search
+        )
+    },
     // ---- journals and entries -----------------------------------------------
-    tool!(
-        "list_journals",
-        Read,
-        Journals,
-        empty_schema(),
-        "Every journal in the vault, with its id, name and description.",
-        run_list_journals
-    ),
-    tool!(
-        "list_entries",
-        Read,
-        Journals,
-        schema(
-            vec![
-                ("journal_id", text("Restrict to one journal.")),
-                ("from", day("Earliest date, inclusive.")),
-                ("to", day("Latest date, inclusive.")),
-                ("tags", list("Keep only entries carrying every one of these tags.")),
-                ("starred", flag("Keep only starred entries.")),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "Journal entries matching a filter, newest first. Returns summaries \u{2014} \
-         id, date, title, tags \u{2014} not the text. Call get_entry for the body. \
-         Without journal_id, their own journals only: your own notes are read with \
-         read_own_journal.",
-        run_list_entries
-    ),
-    tool!(
-        "get_entry",
-        Read,
-        Journals,
-        schema(vec![("entry_id", text("Id from list_entries or search."))], &["entry_id"]),
-        "One entry in full, its body rendered as Markdown.",
-        run_get_entry
-    ),
-    tool!(
-        "create_entry",
-        Write,
-        Journals,
-        schema(
-            vec![
-                ("journal_id", text("Which journal to file it in. From list_journals.")),
-                (
-                    "body",
-                    text(
-                        "The entry text. Markdown: paragraphs, headings, lists. Required \
-                         unless a template is given, after whose text it goes."
-                    )
-                ),
-                (
-                    "template",
-                    text(
-                        "Start it from a template, filled in for its date: a name or id \
-                         from list_templates, or \"journal\" for the one this journal \
-                         starts that day's entry from."
-                    )
-                ),
-                ("title", text("Optional heading. Omit and the first line becomes one.")),
-                ("date", day("File it under this day instead of today. Back-dating is fine.")),
-                ("tags", list("Tags to attach.")),
-            ],
-            &["journal_id"]
-        ),
-        "Write a new journal entry. Use this when asked to record, draft or write \
-         something up \u{2014} not for a task, which is create_task.",
-        run_create_entry
-    ),
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_journals",
+            Read,
+            Journals,
+            empty_schema(),
+            "Every journal in the vault, with its id, name and description.",
+            run_list_journals
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "list_entries",
+            Read,
+            Journals,
+            schema(
+                vec![
+                    ("journal_id", text("Restrict to one journal.")),
+                    ("from", day("Earliest date, inclusive.")),
+                    ("to", day("Latest date, inclusive.")),
+                    ("tags", list("Keep only entries carrying every one of these tags.")),
+                    ("starred", flag("Keep only starred entries.")),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "Journal entries matching a filter, newest first. Returns summaries \u{2014} \
+             id, date, title, tags \u{2014} not the text. Call get_entry for the body. \
+             Without journal_id, their own journals only: your own notes are read with \
+             read_own_journal.",
+            run_list_entries
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "get_entry",
+            Read,
+            Journals,
+            schema(vec![("entry_id", text("Id from list_entries or search."))], &["entry_id"]),
+            "One entry in full, its body rendered as Markdown.",
+            run_get_entry
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "create_entry",
+            Write,
+            Journals,
+            schema(
+                vec![
+                    ("journal_id", text("Which journal to file it in. From list_journals.")),
+                    (
+                        "body",
+                        text(
+                            "The entry text. Markdown: paragraphs, headings, lists. Required \
+                             unless a template is given, after whose text it goes."
+                        )
+                    ),
+                    (
+                        "template",
+                        text(
+                            "Start it from a template, filled in for its date: a name or id \
+                             from list_templates, or \"journal\" for the one this journal \
+                             starts that day's entry from."
+                        )
+                    ),
+                    ("title", text("Optional heading. Omit and the first line becomes one.")),
+                    ("date", day("File it under this day instead of today. Back-dating is fine.")),
+                    ("tags", list("Tags to attach.")),
+                ],
+                &["journal_id"]
+            ),
+            "Write a new journal entry. Use this when asked to record, draft or write \
+             something up \u{2014} not for a task, which is create_task.",
+            run_create_entry
+        )
+    },
     Tool {
         destructive_when: Some(replaces_entry_text),
+        keeps: Some(Keeps::No),
         ..tool!(
             "update_entry",
             Write,
@@ -177,68 +196,79 @@ pub(super) static TOOLS: &[Tool] = &[
         )
     },
     // ---- its own journal ----------------------------------------------------
-    tool!(
-        "write_own_journal",
-        Write,
-        Journals,
-        schema(
-            vec![
-                (
-                    "date",
-                    day("The day the note is about -- the day it should be read on. Any day, \
-                         past or future. Defaults to today.")
-                ),
-                (
-                    "text",
-                    text(
-                        "The note, in Markdown, written to yourself: what to raise or check \
-                         that day, what a plan decided about it, and why."
-                    )
-                ),
-                (
-                    "heading",
-                    text(
-                        "A short heading for this note on the day's page, such as \
-                         \"From the weekly plan\". Optional."
-                    )
-                ),
-            ],
-            &["text"]
-        ),
-        "Leave yourself a note in your own journal, on the day it is about. It is yours, \
-         not theirs: one page a day, which they can read, and which you read back with \
-         read_own_journal when that day comes. Use it for what a plan or review decided \
-         about a particular day, so the run on that day knows. A note is added to the \
-         day's page, never replacing what is there. Never write your notes into their \
-         journals. Not for what they want to write down (create_entry in their \
-         journal, or create_note for a note).",
-        run_write_own_journal
-    ),
-    tool!(
-        "read_own_journal",
-        Read,
-        Journals,
-        schema(
-            vec![
-                ("from", day("First day, inclusive. Defaults to today.")),
-                ("to", day("Last day, inclusive. Defaults to the same day as from.")),
-            ],
-            &[]
-        ),
-        "Read your own journal: the notes you left yourself for these days, in full. \
-         Before you plan or brief on a day, read its page.",
-        run_read_own_journal
-    ),
-    tool!(
-        "delete_entry",
-        Destructive,
-        Journals,
-        schema(vec![("entry_id", text("Id of the entry to delete."))], &["entry_id"]),
-        "Permanently delete a journal entry. There is no undo. Only do this when \
-         explicitly asked to delete that specific entry.",
-        run_delete_entry,
-        Some(describe_delete_entry)
-    ),
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "write_own_journal",
+            Write,
+            Journals,
+            schema(
+                vec![
+                    (
+                        "date",
+                        day("The day the note is about -- the day it should be read on. Any day, \
+                             past or future. Defaults to today.")
+                    ),
+                    (
+                        "text",
+                        text(
+                            "The note, in Markdown, written to yourself: what to raise or check \
+                             that day, what a plan decided about it, and why."
+                        )
+                    ),
+                    (
+                        "heading",
+                        text(
+                            "A short heading for this note on the day's page, such as \
+                             \"From the weekly plan\". Optional."
+                        )
+                    ),
+                ],
+                &["text"]
+            ),
+            "Leave yourself a note in your own journal, on the day it is about. It is yours, \
+             not theirs: one page a day, which they can read, and which you read back with \
+             read_own_journal when that day comes. Use it for what a plan or review decided \
+             about a particular day, so the run on that day knows. A note is added to the \
+             day's page, never replacing what is there. Never write your notes into their \
+             journals. Not for what they want to write down (create_entry in their \
+             journal, or create_note for a note).",
+            run_write_own_journal
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "read_own_journal",
+            Read,
+            Journals,
+            schema(
+                vec![
+                    ("from", day("First day, inclusive. Defaults to today.")),
+                    ("to", day("Last day, inclusive. Defaults to the same day as from.")),
+                ],
+                &[]
+            ),
+            "Read your own journal: the notes you left yourself for these days, in full. \
+             Before you plan or brief on a day, read its page.",
+            run_read_own_journal
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_entry",
+            Destructive,
+            Journals,
+            schema(vec![("entry_id", text("Id of the entry to delete."))], &["entry_id"]),
+            "Delete a journal entry. It goes to Recently deleted, where the person can \
+             put it back. Only do this when explicitly asked to delete that \
+             specific entry.",
+            run_delete_entry,
+            Some(describe_delete_entry)
+        )
+    },
 ];
 
 fn describe_delete_entry(ctx: &ToolContext<'_>, args: &Args<'_>) -> Option<String> {

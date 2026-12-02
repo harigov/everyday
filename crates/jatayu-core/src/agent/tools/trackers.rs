@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use super::{
-    Args, Domain, Tool, ToolContext, Window, day, decimal, describe_by_id, empty_schema, flag,
-    limit_arg, one_of, resolve_purpose, run_delete, schema, text,
+    Args, Domain, Hears, Keeps, Recoverable, Tool, ToolContext, Window, day, decimal,
+    describe_by_id, empty_schema, flag, limit_arg, one_of, resolve_purpose, run_delete, schema,
+    text,
 };
 use crate::error::{Error, Result};
 use crate::health::report::resolve_stat;
@@ -22,280 +23,314 @@ use crate::tracker::{
 const PERIODS: [&str; 5] = ["day", "week", "month", "quarter", "year"];
 
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "list_trackers",
-        Read,
-        Trackers,
-        empty_schema(),
-        "What this vault records in numbers rather than prose \u{2014} habits, doses, \
-         symptoms, counts \u{2014} with what each one's values mean, which goal or area \
-         it is filed under, and its targets (e.g. 'at most 60 min a day', 'at least 12 \
-         a year'), each measured over its current period: the period's dates, the \
-         value so far, whether that is short, within or over, and for a period longer \
-         than a day what an even pace would have reached by today. Weeks run Monday \
-         to Sunday. A tracker whose source is not 'manual' is worked out from other \
-         records \u{2014} 'time' is minutes of logged time filed under its goal or \
-         area, 'finished' is library items finished or re-read, 'health' is a day's \
-         figure from the Health app and 'measures' says which \u{2014} and cannot be \
-         logged to.",
-        run_list_trackers
-    ),
-    tool!(
-        "create_tracker",
-        Write,
-        Trackers,
-        schema(
-            vec![
-                ("name", text("What is being recorded, e.g. 'Water', 'Creatine', 'Flossed'.")),
-                (
-                    "kind",
-                    one_of(
-                        "'check' for a yes/no habit, 'amount' for a quantity (the \
-                         default), 'dose' for medication taken in the unit given.",
-                        &["check", "amount", "dose"]
-                    )
-                ),
-                ("unit", text("The unit, e.g. 'min', 'glasses', 'mg'. Empty for a plain count.")),
-                ("goal_id", text("File it under this goal, from list_goals.")),
-                ("area_id", text("Or under this area directly, from list_areas.")),
-            ],
-            &["name"]
-        ),
-        "Start tracking something new by hand \u{2014} a habit, a dose, a count \u{2014} \
-         so there is a tracker log_reading can record against afterwards. Refuses a \
-         second tracker of a name already in use; log_reading against the existing \
-         one instead, or tracker_summary to see what it already holds. File it under \
-         a goal or area straight away with goal_id or area_id, or leave both out and \
-         do it later with set_target. For something already worked out from logged \
-         time or the library \u{2014} list_trackers calls these 'time' and 'finished' \
-         \u{2014} there is nothing to create here: set_target makes one of those \
-         itself.",
-        run_create_tracker
-    ),
-    tool!(
-        "log_reading",
-        Write,
-        Trackers,
-        schema(
-            vec![
-                ("tracker_id", text("From list_trackers.")),
-                ("value", decimal("The number. For a yes/no tracker, 1 or 0.")),
-                ("date", day("The day it belongs to. Defaults to today.")),
-                ("note", text("Anything worth noting alongside it.")),
-            ],
-            &["tracker_id", "value"]
-        ),
-        "Record one reading against a tracker. The value is clamped to whatever \
-         the tracker's scale allows. Only for trackers whose source is 'manual': \
-         the others are worked out from time blocks and the library, and are \
-         changed by logging time or finishing something there. Not for a health \
-         measurement (log_health_reading), a meal (log_meal), a dose (log_dose) or a \
-         line in a library item's history (log_item).",
-        run_log_reading
-    ),
-    tool!(
-        "update_reading",
-        Write,
-        Trackers,
-        schema(
-            vec![
-                ("reading_id", text("From list_readings.")),
-                ("value", decimal("The corrected number. For a yes/no tracker, 1 or 0.")),
-                ("date", day("The corrected day it belongs to.")),
-                ("note", text("Replaces the note entirely.")),
-            ],
-            &["reading_id"]
-        ),
-        "Correct a reading that was logged wrong \u{2014} the wrong number, the wrong \
-         day, or a note that needs fixing \u{2014} rather than leaving a bad row \
-         beside a good one. Give only what changed. The value is clamped to the \
-         tracker's scale the same way log_reading already clamps it, and moving a \
-         reading to a different day drops whatever time of day it carried. Refused for a \
-         reading on a derived tracker ('time', 'finished' in list_trackers): there \
-         is no row there to correct, only the time blocks or the library log it was \
-         worked out from.",
-        run_update_reading
-    ),
-    tool!(
-        "delete_reading",
-        Destructive,
-        Trackers,
-        schema(vec![("reading_id", text("From list_readings."))], &["reading_id"]),
-        "Delete one reading that should never have been logged \u{2014} not a \
-         correction, which is update_reading. Refused for a reading on a derived \
-         tracker ('time', 'finished' in list_trackers): there is no row there to \
-         delete, only the time blocks or the library log it was worked out from \
-         \u{2014} change those instead if they are wrong.",
-        run_delete_reading,
-        Some(describe_delete_reading)
-    ),
-    tool!(
-        "tracker_summary",
-        Read,
-        Trackers,
-        schema(
-            vec![
-                ("tracker_id", text("From list_trackers. Omit for every tracker.")),
-                ("from", day("Start of the window, inclusive. Defaults to 30 days back.")),
-                ("to", day("End of the window, inclusive. Defaults to today.")),
-            ],
-            &[]
-        ),
-        "One row per tracker per day over a window, already aggregated. Use this \
-         rather than reading every reading: it is what answers 'how has my sleep \
-         been' without pulling a year of rows through the conversation. Derived \
-         trackers ('time', 'finished') are included, one row per day they have \
-         anything. For how a target is going this period, list_trackers or \
-         list_goals with include_activity already says.",
-        run_tracker_summary
-    ),
-    tool!(
-        "list_readings",
-        Read,
-        Trackers,
-        schema(
-            vec![
-                ("tracker_id", text("From list_trackers. Omit for every tracker.")),
-                ("from", day("Start of the window, inclusive. Defaults to 30 days back.")),
-                ("to", day("End of the window, inclusive. Defaults to today.")),
-                ("timed_only", flag("Only readings that know their time of day.")),
-                limit_arg(),
-            ],
-            &[]
-        ),
-        "Every individual reading over a window, with its id, its day and \u{2014} \
-         where it is known \u{2014} its time. Prefer tracker_summary for 'how has my \
-         sleep been': this is for questions that need the readings themselves, such \
-         as lining up the days one thing happened against what another said the day \
-         after, or finding the id of one to fix with update_reading or delete it \
-         with delete_reading.",
-        run_list_readings
-    ),
-    tool!(
-        "set_target",
-        Write,
-        Trackers,
-        schema(
-            vec![
-                (
-                    "tracker_id",
-                    text(
-                        "An existing tracker to set a target on. From list_trackers. \
-                         Omit to make a new one with `measure`."
-                    )
-                ),
-                (
-                    "measure",
-                    one_of(
-                        "When there is no tracker_id, what to count: 'time' is minutes of \
-                         logged time filed under the goal or area; 'finished' is things \
-                         finished off a shelf (a re-read counts); 'screen' is minutes of \
-                         screen time from the Screen time app, all of it or narrowed by \
-                         `screen_category` or `screen_item`; 'health' is a day's figure from \
-                         the Health app, named by `health_metric` (or written \
-                         'health:<metric>'); 'new' makes a tracker recorded by hand, named \
-                         by `name`.",
-                        &["time", "finished", "screen", "health", "new"]
-                    )
-                ),
-                ("goal_id", text("File the tracker under this goal. From list_goals.")),
-                ("area_id", text("Or under this area directly. From list_areas.")),
-                (
-                    "shelf_id",
-                    text("For 'finished': which shelf. From list_shelves. Omit for every shelf.")
-                ),
-                (
-                    "screen_category",
-                    text("For 'screen': only this screen time category, by name, e.g. 'Social'.")
-                ),
-                (
-                    "screen_item",
-                    text(
-                        "For 'screen': only this app or site, as screen_time names it \
-                         (app:firefox, site:youtube.com) or by its name or web address."
-                    )
-                ),
-                (
-                    "health_metric",
-                    text(
-                        "For 'health': which measurement, by its key, e.g. steps, \
-                         resting_heart_rate, weight, blood_glucose, active_energy, sleep_stage."
-                    )
-                ),
-                (
-                    "health_stat",
-                    one_of(
-                        "For 'health': how a day is worked out. Defaults to the metric's own \
-                         (steps add up, heart rate averages, weight takes the last reading). \
-                         in_range is the share of the day inside health_low..health_high, as \
-                         a percentage.",
-                        &["auto", "sum", "mean", "min", "max", "last", "count", "in_range"]
-                    )
-                ),
-                (
-                    "health_low",
-                    decimal("For health_stat in_range: the bottom of the range, in their unit.")
-                ),
-                (
-                    "health_high",
-                    decimal("For health_stat in_range: the top of the range, in their unit.")
-                ),
-                ("name", text("For 'new': what is being recorded, e.g. 'TV'.")),
-                ("unit", text("For 'new': the unit, e.g. 'min', 'pages'. Empty for a count.")),
-                (
-                    "kind",
-                    one_of(
-                        "For 'new': 'check' for a yes/no habit, 'amount' for a quantity \
-                         (the default), 'dose' for medication.",
-                        &["check", "amount", "dose"]
-                    )
-                ),
-                ("per", one_of("The calendar period the target is counted over.", &PERIODS)),
-                ("min", decimal("At least this much per period. In the tracker's unit.")),
-                ("max", decimal("At most this much per period. In the tracker's unit.")),
-                (
-                    "tiny",
-                    decimal(
-                        "The tiny version of a target with a `min`: a smaller amount, above \
-                         zero and below `min`, that still keeps the habit alive on a hard day \
-                         (5 minutes of a 30-minute walk). It counts as kept for streaks, \
-                         consistency and Karma. 0 or null clears it; leave it out to keep \
-                         what is there."
-                    )
-                ),
-                (
-                    "count_days",
-                    flag(
-                        "Count days with something recorded rather than adding values up \
-                         \u{2014} 'run 3 times a week' is min 3, per week, count_days."
-                    )
-                ),
-                (
-                    "remove",
-                    flag("Remove the tracker's target for this period instead of setting it.")
-                ),
-            ],
-            &["per"]
-        ),
-        "Say how much of something is wanted per day, week, month, quarter or year, \
-         and so how a goal is measured: 'between 1 and 2 hours of piano a week' is \
-         measure 'time', goal_id of the piano goal, per week, min 60, max 120; \
-         'twelve books this year' is measure 'finished' on the books shelf, per year, \
-         min 12; 'under an hour of social media a day' is measure 'screen', \
-         screen_category 'Social', per day, max 60; 'eight thousand steps a day' is \
-         measure 'health', health_metric 'steps', per day, min 8000; 'glucose in range \
-         70% of the time' is measure 'health', health_metric 'blood_glucose', health_stat \
-         'in_range', health_low 70, health_high 180 in their glucose unit, per day, min \
-         70; 'no more than an hour of TV a day' is measure 'new', name 'TV', unit \
-         'min', per day, max 60. Time is always in minutes, and a health target's min and \
-         max are in the unit list_trackers gives that tracker (kilograms, not pounds), a \
-         share in range being a percentage. A tracker holds one target per period and tally, so setting one again \
-         replaces it \u{2014} and a measure that already has a tracker (time on the same \
-         goal, the same shelf, the same screen time, the same health metric, a tracker \
-         of the same name) reuses it rather than making another. Give min, max or both. Passing goal_id or \
-         area_id with an existing tracker also files it there.",
-        run_set_target
-    ),
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_trackers",
+            Read,
+            Trackers,
+            empty_schema(),
+            "What this vault records in numbers rather than prose \u{2014} habits, doses, \
+             symptoms, counts \u{2014} with what each one's values mean, which goal or area \
+             it is filed under, and its targets (e.g. 'at most 60 min a day', 'at least 12 \
+             a year'), each measured over its current period: the period's dates, the \
+             value so far, whether that is short, within or over, and for a period longer \
+             than a day what an even pace would have reached by today. Weeks run Monday \
+             to Sunday. A tracker whose source is not 'manual' is worked out from other \
+             records \u{2014} 'time' is minutes of logged time filed under its goal or \
+             area, 'finished' is library items finished or re-read, 'health' is a day's \
+             figure from the Health app and 'measures' says which \u{2014} and cannot be \
+             logged to.",
+            run_list_trackers
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "create_tracker",
+            Write,
+            Trackers,
+            schema(
+                vec![
+                    ("name", text("What is being recorded, e.g. 'Water', 'Creatine', 'Flossed'.")),
+                    (
+                        "kind",
+                        one_of(
+                            "'check' for a yes/no habit, 'amount' for a quantity (the \
+                             default), 'dose' for medication taken in the unit given.",
+                            &["check", "amount", "dose"]
+                        )
+                    ),
+                    (
+                        "unit",
+                        text("The unit, e.g. 'min', 'glasses', 'mg'. Empty for a plain count.")
+                    ),
+                    ("goal_id", text("File it under this goal, from list_goals.")),
+                    ("area_id", text("Or under this area directly, from list_areas.")),
+                ],
+                &["name"]
+            ),
+            "Start tracking something new by hand \u{2014} a habit, a dose, a count \u{2014} \
+             so there is a tracker log_reading can record against afterwards. Refuses a \
+             second tracker of a name already in use; log_reading against the existing \
+             one instead, or tracker_summary to see what it already holds. File it under \
+             a goal or area straight away with goal_id or area_id, or leave both out and \
+             do it later with set_target. For something already worked out from logged \
+             time or the library \u{2014} list_trackers calls these 'time' and 'finished' \
+             \u{2014} there is nothing to create here: set_target makes one of those \
+             itself.",
+            run_create_tracker
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "log_reading",
+            Write,
+            Trackers,
+            schema(
+                vec![
+                    ("tracker_id", text("From list_trackers.")),
+                    ("value", decimal("The number. For a yes/no tracker, 1 or 0.")),
+                    ("date", day("The day it belongs to. Defaults to today.")),
+                    ("note", text("Anything worth noting alongside it.")),
+                ],
+                &["tracker_id", "value"]
+            ),
+            "Record one reading against a tracker. The value is clamped to whatever \
+             the tracker's scale allows. Only for trackers whose source is 'manual': \
+             the others are worked out from time blocks and the library, and are \
+             changed by logging time or finishing something there. Not for a health \
+             measurement (log_health_reading), a meal (log_meal), a dose (log_dose) or a \
+             line in a library item's history (log_item).",
+            run_log_reading
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "update_reading",
+            Write,
+            Trackers,
+            schema(
+                vec![
+                    ("reading_id", text("From list_readings.")),
+                    ("value", decimal("The corrected number. For a yes/no tracker, 1 or 0.")),
+                    ("date", day("The corrected day it belongs to.")),
+                    ("note", text("Replaces the note entirely.")),
+                ],
+                &["reading_id"]
+            ),
+            "Correct a reading that was logged wrong \u{2014} the wrong number, the wrong \
+             day, or a note that needs fixing \u{2014} rather than leaving a bad row \
+             beside a good one. Give only what changed. The value is clamped to the \
+             tracker's scale the same way log_reading already clamps it, and moving a \
+             reading to a different day drops whatever time of day it carried. Refused for a \
+             reading on a derived tracker ('time', 'finished' in list_trackers): there \
+             is no row there to correct, only the time blocks or the library log it was \
+             worked out from.",
+            run_update_reading
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::Yes,
+        ..tool!(
+            "delete_reading",
+            Destructive,
+            Trackers,
+            schema(vec![("reading_id", text("From list_readings."))], &["reading_id"]),
+            "Delete one reading that should never have been logged \u{2014} not a \
+             correction, which is update_reading. Refused for a reading on a derived \
+             tracker ('time', 'finished' in list_trackers): there is no row there to \
+             delete, only the time blocks or the library log it was worked out from \
+             \u{2014} change those instead if they are wrong.",
+            run_delete_reading,
+            Some(describe_delete_reading)
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "tracker_summary",
+            Read,
+            Trackers,
+            schema(
+                vec![
+                    ("tracker_id", text("From list_trackers. Omit for every tracker.")),
+                    ("from", day("Start of the window, inclusive. Defaults to 30 days back.")),
+                    ("to", day("End of the window, inclusive. Defaults to today.")),
+                ],
+                &[]
+            ),
+            "One row per tracker per day over a window, already aggregated. Use this \
+             rather than reading every reading: it is what answers 'how has my sleep \
+             been' without pulling a year of rows through the conversation. Derived \
+             trackers ('time', 'finished') are included, one row per day they have \
+             anything. For how a target is going this period, list_trackers or \
+             list_goals with include_activity already says.",
+            run_tracker_summary
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_readings",
+            Read,
+            Trackers,
+            schema(
+                vec![
+                    ("tracker_id", text("From list_trackers. Omit for every tracker.")),
+                    ("from", day("Start of the window, inclusive. Defaults to 30 days back.")),
+                    ("to", day("End of the window, inclusive. Defaults to today.")),
+                    ("timed_only", flag("Only readings that know their time of day.")),
+                    limit_arg(),
+                ],
+                &[]
+            ),
+            "Every individual reading over a window, with its id, its day and \u{2014} \
+             where it is known \u{2014} its time. Prefer tracker_summary for 'how has my \
+             sleep been': this is for questions that need the readings themselves, such \
+             as lining up the days one thing happened against what another said the day \
+             after, or finding the id of one to fix with update_reading or delete it \
+             with delete_reading.",
+            run_list_readings
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "set_target",
+            Write,
+            Trackers,
+            schema(
+                vec![
+                    (
+                        "tracker_id",
+                        text(
+                            "An existing tracker to set a target on. From list_trackers. \
+                             Omit to make a new one with `measure`."
+                        )
+                    ),
+                    (
+                        "measure",
+                        one_of(
+                            "When there is no tracker_id, what to count: 'time' is minutes of \
+                             logged time filed under the goal or area; 'finished' is things \
+                             finished off a shelf (a re-read counts); 'screen' is minutes of \
+                             screen time from the Screen time app, all of it or narrowed by \
+                             `screen_category` or `screen_item`; 'health' is a day's figure from \
+                             the Health app, named by `health_metric` (or written \
+                             'health:<metric>'); 'new' makes a tracker recorded by hand, named \
+                             by `name`.",
+                            &["time", "finished", "screen", "health", "new"]
+                        )
+                    ),
+                    ("goal_id", text("File the tracker under this goal. From list_goals.")),
+                    ("area_id", text("Or under this area directly. From list_areas.")),
+                    (
+                        "shelf_id",
+                        text(
+                            "For 'finished': which shelf. From list_shelves. Omit for every shelf."
+                        )
+                    ),
+                    (
+                        "screen_category",
+                        text(
+                            "For 'screen': only this screen time category, by name, e.g. 'Social'."
+                        )
+                    ),
+                    (
+                        "screen_item",
+                        text(
+                            "For 'screen': only this app or site, as screen_time names it \
+                             (app:firefox, site:youtube.com) or by its name or web address."
+                        )
+                    ),
+                    (
+                        "health_metric",
+                        text(
+                            "For 'health': which measurement, by its key, e.g. steps, \
+                             resting_heart_rate, weight, blood_glucose, active_energy, sleep_stage."
+                        )
+                    ),
+                    (
+                        "health_stat",
+                        one_of(
+                            "For 'health': how a day is worked out. Defaults to the metric's own \
+                             (steps add up, heart rate averages, weight takes the last reading). \
+                             in_range is the share of the day inside health_low..health_high, as \
+                             a percentage.",
+                            &["auto", "sum", "mean", "min", "max", "last", "count", "in_range"]
+                        )
+                    ),
+                    (
+                        "health_low",
+                        decimal(
+                            "For health_stat in_range: the bottom of the range, in their unit."
+                        )
+                    ),
+                    (
+                        "health_high",
+                        decimal("For health_stat in_range: the top of the range, in their unit.")
+                    ),
+                    ("name", text("For 'new': what is being recorded, e.g. 'TV'.")),
+                    ("unit", text("For 'new': the unit, e.g. 'min', 'pages'. Empty for a count.")),
+                    (
+                        "kind",
+                        one_of(
+                            "For 'new': 'check' for a yes/no habit, 'amount' for a quantity \
+                             (the default), 'dose' for medication.",
+                            &["check", "amount", "dose"]
+                        )
+                    ),
+                    ("per", one_of("The calendar period the target is counted over.", &PERIODS)),
+                    ("min", decimal("At least this much per period. In the tracker's unit.")),
+                    ("max", decimal("At most this much per period. In the tracker's unit.")),
+                    (
+                        "tiny",
+                        decimal(
+                            "The tiny version of a target with a `min`: a smaller amount, above \
+                             zero and below `min`, that still keeps the habit alive on a hard day \
+                             (5 minutes of a 30-minute walk). It counts as kept for streaks, \
+                             consistency and Karma. 0 or null clears it; leave it out to keep \
+                             what is there."
+                        )
+                    ),
+                    (
+                        "count_days",
+                        flag(
+                            "Count days with something recorded rather than adding values up \
+                             \u{2014} 'run 3 times a week' is min 3, per week, count_days."
+                        )
+                    ),
+                    (
+                        "remove",
+                        flag("Remove the tracker's target for this period instead of setting it.")
+                    ),
+                ],
+                &["per"]
+            ),
+            "Say how much of something is wanted per day, week, month, quarter or year, \
+             and so how a goal is measured: 'between 1 and 2 hours of piano a week' is \
+             measure 'time', goal_id of the piano goal, per week, min 60, max 120; \
+             'twelve books this year' is measure 'finished' on the books shelf, per year, \
+             min 12; 'under an hour of social media a day' is measure 'screen', \
+             screen_category 'Social', per day, max 60; 'eight thousand steps a day' is \
+             measure 'health', health_metric 'steps', per day, min 8000; 'glucose in range \
+             70% of the time' is measure 'health', health_metric 'blood_glucose', health_stat \
+             'in_range', health_low 70, health_high 180 in their glucose unit, per day, min \
+             70; 'no more than an hour of TV a day' is measure 'new', name 'TV', unit \
+             'min', per day, max 60. Time is always in minutes, and a health target's min and \
+             max are in the unit list_trackers gives that tracker (kilograms, not pounds), a \
+             share in range being a percentage. A tracker holds one target per period and tally, so setting one again \
+             replaces it \u{2014} and a measure that already has a tracker (time on the same \
+             goal, the same shelf, the same screen time, the same health metric, a tracker \
+             of the same name) reuses it rather than making another. Give min, max or both. Passing goal_id or \
+             area_id with an existing tracker also files it there.",
+            run_set_target
+        )
+    },
 ];
 
 /// Is this tracker one whose values come out of a domain `ctx`'s caller may
@@ -434,6 +469,7 @@ fn run_create_tracker(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     tracker.unit = args.opt_str("unit").unwrap_or_default().trim().to_string();
     tracker.purpose = resolve_purpose(ctx, args)?;
 
+    tracker.check()?;
     ctx.vault.save_tracker(&tracker)?;
     let saved = ctx.vault.tracker(tracker.id)?;
     Ok(json!({

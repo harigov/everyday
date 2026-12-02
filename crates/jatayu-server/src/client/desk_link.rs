@@ -66,6 +66,33 @@ const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// session is the one that can type, and it is not there now.
 const NO_TYPIST: &str = "Nothing on your computer can type just now.";
 
+/// Why a link that is not a web address is not opened.
+const NOT_WEB: &str = "Only web addresses can be opened.";
+
+/// Why an application that is not listed is not launched.
+const NOT_LISTED: &str = "That application isn't installed.";
+
+/// Whether `url` is an `http` or `https` address and nothing a desktop would
+/// take for a command. The desktop's own desk checks this too
+/// (`jatayu_app::desk::policy`); a request arriving over the link is held to
+/// it here as well, whatever desk answers, because the other end is another
+/// computer's assistant and whatever it read.
+fn is_web_address(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
+    rest.is_some_and(|rest| !rest.is_empty()) && !url.trim().chars().any(|c| c.is_control())
+}
+
+/// Whether `id` is one of the applications this desktop lists, whole -- or
+/// that one without its `.desktop`.
+fn is_listed(id: &str, apps: &[jatayu_service::desk::InstalledApp]) -> bool {
+    let id = id.trim();
+    !id.is_empty()
+        && apps
+            .iter()
+            .any(|a| a.id == id || a.id.strip_suffix(".desktop").is_some_and(|bare| bare == id))
+}
+
 /// How a session ended, and so how long to wait before the next.
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
@@ -346,11 +373,18 @@ async fn answer(offer: &DeskOffer, call: DeskCall) -> DeskResult {
 
     let desk = &offer.desk;
     let result = match call {
+        DeskCall::OpenUrl { url } if !is_web_address(&url) => Err(NOT_WEB.to_string()),
         DeskCall::OpenUrl { url } => nothing(desk.open_url(url).await),
         DeskCall::OpenFile { id } => nothing(desk.open_file(id).await),
         DeskCall::ShowSection { section } => nothing(desk.show_section(section).await),
         DeskCall::Apps => value(desk.apps().await),
-        DeskCall::Launch { id } => nothing(desk.launch(id).await),
+        // Only what this desktop itself lists as installed, never a path or a
+        // desktop file the other end made up.
+        DeskCall::Launch { id } => match desk.apps().await {
+            Ok(apps) if is_listed(&id, &apps) => nothing(desk.launch(id).await),
+            Ok(_) => Err(NOT_LISTED.to_string()),
+            Err(e) => Err(e),
+        },
         DeskCall::Media { action } => value(desk.media(action).await),
         DeskCall::Volume { change } => value(desk.volume(change).await),
         DeskCall::Setting { setting, on } => value(desk.setting(setting, on).await),
@@ -377,6 +411,26 @@ async fn answer(offer: &DeskOffer, call: DeskCall) -> DeskResult {
 mod tests {
     use super::*;
     use futures::future::BoxFuture;
+
+    #[test]
+    fn the_link_opens_only_web_addresses_and_launches_only_listed_apps() {
+        assert!(is_web_address("https://example.com"));
+        assert!(is_web_address("HTTP://example.com/a"));
+        for refused in ["file:///etc/passwd", "https://", "javascript:1", "https://a\nb", ""] {
+            assert!(!is_web_address(refused), "{refused:?}");
+        }
+        let apps = vec![jatayu_service::desk::InstalledApp {
+            id: "firefox.desktop".into(),
+            name: "Firefox".into(),
+            keywords: Vec::new(),
+        }];
+        assert!(is_listed("firefox.desktop", &apps));
+        assert!(is_listed("firefox", &apps));
+        for refused in ["", "/tmp/x.desktop", "firefox.desktop --private", "fire"] {
+            assert!(!is_listed(refused, &apps), "{refused:?}");
+        }
+    }
+
     use jatayu_core::id::FileId;
     use jatayu_service::Service;
     use jatayu_service::agent::ConfirmAnswer;

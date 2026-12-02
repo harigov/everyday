@@ -297,6 +297,7 @@ async fn a_typed_turn_is_not_offered_dictation_even_with_a_typist_about() {
     let model = fake_model(Script { calls: Vec::new(), then: "Hello.".into() }).await;
     let (svc, _dir) = service(&model.endpoint);
     let turned = jatayu_service::agent::run_turn(Turn {
+        caller_withheld: Vec::new(),
         service: svc.clone(),
         vault: svc.get().unwrap(),
         pending: svc.pending(),

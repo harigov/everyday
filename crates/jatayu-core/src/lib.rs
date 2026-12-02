@@ -146,6 +146,7 @@ pub mod testing;
 pub mod text;
 pub mod timestamped;
 pub mod tracker;
+pub mod trash;
 pub mod urlenc;
 pub mod usage;
 pub mod vault;
@@ -179,7 +180,7 @@ pub use id::{
     MessageId, MoneyCategoryId, MoneyRuleId, NewsSourceId, NoteId, OpId, PackId, ProjectId,
     ProposalId, QueueEntryId, ReadingId, RecordingId, RoutineId, RoutineRunId, ScreenAppId,
     ScreenCategoryId, ScreenSpanId, SkillId, StoryId, TaskId, TemplateId, ThreadId, TrackerId,
-    TranscriptId, TxnId, VoiceprintId, WorkoutId, WritingId,
+    TranscriptId, TrashId, TxnId, VoiceprintId, WorkoutId, WritingId,
 };
 pub use job::{Job, JobKind, JobOutput, JobRules, JobStatus, JobUpdate, Observed, Probe};
 pub use library::{

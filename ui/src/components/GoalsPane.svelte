@@ -965,7 +965,7 @@
 {#if pendingDelete}
   <ConfirmDialog
     title={'Delete “' + pendingDelete.title + '”?'}
-    detail="Nothing filed under it is deleted. Projects, tasks, hours and entries that pointed at it stop being counted towards any goal. This cannot be undone."
+    detail="Nothing filed under it is deleted. Projects, tasks, hours and entries that pointed at it stop being counted towards any goal. It goes to Recently deleted first, where it can be put back."
     confirmLabel="Delete goal"
     onconfirm={() => {
       const doomed = pendingDelete

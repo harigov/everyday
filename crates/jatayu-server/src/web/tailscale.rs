@@ -74,6 +74,10 @@ pub struct Node {
     /// pseudo-user every tagged node in the tailnet has.
     #[serde(rename = "Tags", default)]
     pub tags: Option<Vec<String>>,
+    /// Shared in from another tailnet: not one of this tailnet's machines at
+    /// all, whoever owns it.
+    #[serde(rename = "ShareeNode", default)]
+    pub sharee_node: bool,
 }
 
 /// One of the tailnet's other machines, as `status?peers=true` lists it.
@@ -88,6 +92,30 @@ pub struct Peer {
     pub tailscale_ips: Vec<IpAddr>,
     #[serde(rename = "Online", default)]
     pub online: bool,
+    /// Whose machine it is. A tagged node has no owner; see [`Node::tags`].
+    #[serde(rename = "UserID", default)]
+    pub user_id: i64,
+    /// See [`Node::tags`].
+    #[serde(rename = "Tags", default)]
+    pub tags: Option<Vec<String>>,
+    /// See [`Node::sharee_node`].
+    #[serde(rename = "ShareeNode", default)]
+    pub sharee_node: bool,
+}
+
+impl Peer {
+    /// Whether this is one of the person's own machines: logged in as the
+    /// same Tailscale user as `me`, carrying no ACL tag, and not shared in
+    /// from somebody else's tailnet. Anything else on a tailnet -- a family
+    /// member's laptop, a tagged server, a shared-in device -- is a machine
+    /// the person did not put there, so its address says nothing about whose
+    /// server it is. An unknown self (no `UserID`) owns nothing.
+    pub fn owned_by(&self, me: &Node) -> bool {
+        me.user_id != 0
+            && self.user_id == me.user_id
+            && self.tags.as_ref().is_none_or(|t| t.is_empty())
+            && !self.sharee_node
+    }
 }
 
 /// `status?peers=true`, of which only the peers matter here: `Peer` is a map
@@ -334,6 +362,26 @@ mod tests {
         assert_eq!(peers.len(), 1);
         assert_eq!(peers[0].host_name, "nas");
         assert_eq!(peers[0].tailscale_ips[0].to_string(), "100.101.102.103");
+    }
+
+    #[test]
+    fn only_my_own_untagged_machines_are_owned() {
+        let me: Node = serde_json::from_str(r#"{"DNSName":"me.t.ts.net.","UserID":42}"#).unwrap();
+        let peers = online_peers(
+            r#"{"Peer":{
+              "a":{"DNSName":"mine.t.ts.net.","Online":true,"UserID":42},
+              "b":{"DNSName":"kin.t.ts.net.","Online":true,"UserID":43},
+              "c":{"DNSName":"ci.t.ts.net.","Online":true,"UserID":42,"Tags":["tag:ci"]},
+              "d":{"DNSName":"shared.t.ts.net.","Online":true,"UserID":42,"ShareeNode":true},
+              "e":{"DNSName":"old.t.ts.net.","Online":true}}}"#,
+        )
+        .unwrap();
+        let owned: Vec<&str> =
+            peers.iter().filter(|p| p.owned_by(&me)).map(|p| p.dns_name.as_str()).collect();
+        assert_eq!(owned, ["mine.t.ts.net."]);
+        // Without knowing who I am, nothing is mine.
+        let nobody: Node = serde_json::from_str(r#"{"DNSName":"me.t.ts.net."}"#).unwrap();
+        assert!(peers.iter().all(|p| !p.owned_by(&nobody)));
     }
 
     #[test]

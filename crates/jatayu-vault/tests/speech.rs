@@ -277,33 +277,57 @@ fn the_speech_card_sets_and_clears_its_endpoints_key() {
     assert!(vault.model_access(ModelTier::Medium).is_err(), "one endpoint, one key");
 }
 
-/// Speech never carries mail, so choosing, moving or dropping a speech
-/// model leaves every account's acknowledgement exactly as it was.
+/// A speech model is sent what a person says, so where it lives is part of
+/// what an account's mail acknowledgement names. One on this computer, or at
+/// an address already named, leaves every acknowledgement as it was. One at
+/// a new address changes the name and clears the tick (it was for the old
+/// list). Dropping it again only takes an endpoint away, so an
+/// acknowledgement of the longer list moves to the shorter one.
 #[test]
-fn the_speech_model_never_clears_a_mail_acknowledgement() {
+fn the_speech_model_changes_a_mail_acknowledgement_only_by_its_address() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());
-    let ack = vault.model_settings().unwrap().acknowledgement_name();
+    let default_name = vault.model_settings().unwrap().acknowledgement_name();
     let mut account =
         jatayu_core::Account::new(jatayu_core::account::Provider::Custom, "me@example.com");
-    account.assistant_provider_acknowledged = Some(ack.clone());
+    account.assistant_provider_acknowledged = Some(default_name.clone());
     vault.save_account(&account).unwrap();
+    let acknowledged = |vault: &jatayu_core::Vault| {
+        vault.account(account.id).unwrap().assistant_provider_acknowledged
+    };
 
-    for speech in [
-        Some(google()),
+    // On this computer: nowhere for mail to go.
+    choose(&vault, Some(TranscriberConfig::Local { model: LocalModel::WhisperTurbo }));
+    assert_eq!(vault.model_settings().unwrap().acknowledgement_name(), default_name);
+    assert_eq!(acknowledged(&vault).as_deref(), Some(default_name.as_str()));
+
+    // At a new address: the name changes and the old tick no longer counts.
+    choose(&vault, Some(google()));
+    let with_google = vault.model_settings().unwrap().acknowledgement_name();
+    assert_ne!(with_google, default_name);
+    assert_eq!(acknowledged(&vault), None);
+
+    // Ticked again for the new list, then moved to another new address.
+    let mut again = vault.account(account.id).unwrap();
+    again.assistant_provider_acknowledged = Some(with_google.clone());
+    vault.save_account(&again).unwrap();
+    choose(
+        &vault,
         Some(TranscriberConfig::Compatible {
             base_url: "https://whisper.example.com/v1".into(),
             model: "whisper-1".into(),
         }),
-        None,
-    ] {
-        choose(&vault, speech);
-        assert_eq!(vault.model_settings().unwrap().acknowledgement_name(), ack);
-        assert_eq!(
-            vault.account(account.id).unwrap().assistant_provider_acknowledged.as_deref(),
-            Some(ack.as_str())
-        );
-    }
-    // And with the speech model dropped, the models are the defaults again.
+    );
+    let with_whisper = vault.model_settings().unwrap().acknowledgement_name();
+    assert_ne!(with_whisper, with_google);
+    assert_ne!(with_whisper, default_name);
+    assert_eq!(acknowledged(&vault), None);
+
+    // Dropped: only an endpoint went, so a tick of the longer list follows.
+    let mut again = vault.account(account.id).unwrap();
+    again.assistant_provider_acknowledged = Some(with_whisper);
+    vault.save_account(&again).unwrap();
+    choose(&vault, None);
     assert_eq!(vault.model_settings().unwrap(), ModelSettings::default());
+    assert_eq!(acknowledged(&vault).as_deref(), Some(default_name.as_str()));
 }

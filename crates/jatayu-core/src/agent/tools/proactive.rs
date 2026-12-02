@@ -13,7 +13,7 @@ use jiff::{Span, Timestamp};
 use serde_json::{Value, json};
 
 use super::trackers::is_out_of_reach;
-use super::{Args, Tool, ToolContext, day, number, one_of, schema, text};
+use super::{Args, Domain, Hears, Keeps, Tool, ToolContext, day, number, one_of, schema, text};
 use crate::agent::ASSISTANT_NAME;
 use crate::agent::proactive::{
     Horizon, MAX_PAUSE_WHY_CHARS, MAX_PICTURE_CHARS, MAX_PRIORITY_CHARS, MAX_WAKE_REASON_CHARS,
@@ -35,180 +35,212 @@ const HABIT_HISTORY_DAYS: i64 = 120;
 const MAX_STEPS_CHARS: usize = 2_000;
 
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "write_picture",
-        Write,
-        Agent,
-        schema(
-            vec![(
-                "markdown",
-                text(
-                    "The whole picture, in Markdown. It replaces the last one, so keep what \
-                     is still true."
-                )
-            )],
-            &["markdown"]
-        ),
-        "Write your own standing notes on this person's life -- the picture. What is true \
-         now, what matters to them, the efforts under way, guesses you have not yet \
-         checked, what you want to ask them, and the plan for tomorrow. You read it back \
-         at the start of every pass, so write it for yourself: plain, dated where a date \
-         matters, and short enough to stay true. It rewrites the whole note each time, so \
-         begin from what you were given and change it rather than starting empty.",
-        run_write_picture
-    ),
-    tool!(
-        "set_priority",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("horizon", one_of("Which one: this month, this week or today.", HORIZONS)),
-                (
-                    "text",
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "write_picture",
+            Write,
+            Agent,
+            schema(
+                vec![(
+                    "markdown",
                     text(
-                        "What matters, in their words. Leave it empty to clear it -- when they \
-                         say it no longer applies."
+                        "The whole picture, in Markdown. It replaces the last one, so keep what \
+                         is still true."
                     )
-                ),
-            ],
-            &["horizon"]
-        ),
-        "Record what the person says matters this month, this week or today, in their own \
-         words. Use it only when they tell you -- 'this month it is the launch', 'today I \
-         just need to get the taxes done' -- never to write down what you think should \
-         matter. It is read into every conversation after it, and when it goes stale you \
-         will be told so and should ask again. Returns all three as they read now.",
-        run_set_priority
-    ),
-    tool!(
-        "set_next_wake",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("minutes", number("Minutes from now, 5 to 1440. Give this or `at`, not both.")),
-                (
-                    "at",
-                    text(
-                        "A time of day like 14:40 -- today, or tomorrow if that has passed -- \
-                         or a full date and time like 2026-09-09T09:00:00-07:00."
-                    )
-                ),
-                (
-                    "reason",
-                    text(
-                        "Why then, in a sentence: 'when his 2pm ends', 'at 9:40 if he still \
-                         has not answered'."
-                    )
-                ),
-            ],
-            &["reason"]
-        ),
-        "Say when you mean to look in on them next, and why -- 'when his 2pm ends', 'at \
-         9:40 if he still hasn't answered'. Replaces the last time you set. It is a \
-         promise to yourself, not to them: nothing is sent when it comes, you wake and \
-         decide. Give minutes from now, or a clock time.",
-        run_set_next_wake
-    ),
-    tool!(
-        "add_pause",
-        Write,
-        Agent,
-        schema(
-            vec![
-                ("from", day("First day of the pause.")),
-                ("to", day("Last day of the pause, inclusive.")),
-                ("why", text("Sick, travelling, on holiday -- in a few words.")),
-            ],
-            &["from", "to"]
-        ),
-        "Record that the person is away from their habits -- sick, travelling, on \
-         holiday -- when they tell you so. Habits are not expected on those days: they \
-         drop out of streaks and consistency, and you leave them be. Work the dates out \
-         from today's date yourself.",
-        run_add_pause
-    ),
-    tool!(
-        "outreach_record",
-        Read,
-        Agent,
-        schema(vec![("days", number("How many days back, 1 to 14. Defaults to 3."))], &[]),
-        "What you have said to this person lately, why, and what came of it: each contact \
-         with its time, where it went, the words, why you chose that moment, and whether \
-         it was answered, with their answer; how often each channel is answered over the \
-         last two weeks; and when you meant to look next. Read it before you reach out, so \
-         you do not repeat yourself or lean on a channel that is going unanswered.",
-        run_outreach_record
-    ),
-    tool!(
-        "habit_stats",
-        Read,
-        Trackers,
-        schema(
-            vec![(
-                "tracker_id",
-                text("From list_trackers. Leave out to read every habit that has a target.")
-            )],
-            &[]
-        ),
-        "How each habit is going, counted the way the person sees it in the app: kept on \
-         how many of the last 14 days (or 8 weeks for a weekly one), the streak with the \
-         shields that protect it, the best run, how many times they came back after a \
-         miss, and when it was last kept. Days inside a pause count for nothing either way. \
-         Use these numbers when you say how something is going -- 'kept 9 of the last 14' \
-         -- rather than a feeling.",
-        run_habit_stats
-    ),
-    tool!(
-        "read_karma",
-        Read,
-        Agent,
-        schema(vec![("days", number("Days back, 1 to 90. Defaults to 14."))], &[]),
-        "Their Karma: the total, today, this week, where they stand (the rank, the next, \
-         and how far it is), the Siddhis they have earned, and each day's net over the \
-         window. Karma is earned by real things -- habits kept, tasks finished, writing -- \
-         and lost by slips. Quote it only with the numbers; never to scold.",
-        run_read_karma
-    ),
-    tool!(
-        "stuck_tasks",
-        Read,
-        Tasks,
-        schema(vec![("limit", number("Most to return, 1 to 20. Defaults to 8."))], &[]),
-        "Their open tasks that are stuck, worst first: how many times the due date has \
-         been put back (the strongest sign), how many days overdue, and how long it has \
-         sat untouched, with the estimate, what it is filed under and the start of its \
-         notes. Use it to find the one thing worth a conversation or a smaller first \
-         step -- not a list to read out.",
-        run_stuck_tasks
-    ),
-    tool!(
-        "prepare_task",
-        Write,
-        Tasks,
-        schema(
-            vec![
-                ("task_id", text("From stuck_tasks or list_tasks.")),
-                (
-                    "steps",
-                    text(
-                        "The steps in Markdown, short and concrete, the first one small enough \
-                         to start in two minutes. At most 2,000 characters."
-                    )
-                ),
-                ("minutes", number("About how long it takes, once started.")),
-            ],
-            &["task_id", "steps"]
-        ),
-        "When you have worked out how something they keep putting off is actually done, \
-         write it onto the task so it is easy to start: the steps are added to the task's \
-         notes under a line saying you prepared them (nothing already there is removed), \
-         and the estimate is set if it had none. Do the thinking first -- find the phone \
-         number, the form, the first command -- so the steps are things to do, not things \
-         to find out.",
-        run_prepare_task
-    ),
+                )],
+                &["markdown"]
+            ),
+            "Write your own standing notes on this person's life -- the picture. What is true \
+             now, what matters to them, the efforts under way, guesses you have not yet \
+             checked, what you want to ask them, and the plan for tomorrow. You read it back \
+             at the start of every pass, so write it for yourself: plain, dated where a date \
+             matters, and short enough to stay true. It rewrites the whole note each time, so \
+             begin from what you were given and change it rather than starting empty.",
+            run_write_picture
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "set_priority",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("horizon", one_of("Which one: this month, this week or today.", HORIZONS)),
+                    (
+                        "text",
+                        text(
+                            "What matters, in their words. Leave it empty to clear it -- when they \
+                             say it no longer applies."
+                        )
+                    ),
+                ],
+                &["horizon"]
+            ),
+            "Record what the person says matters this month, this week or today, in their own \
+             words. Use it only when they tell you -- 'this month it is the launch', 'today I \
+             just need to get the taxes done' -- never to write down what you think should \
+             matter. It is read into every conversation after it, and when it goes stale you \
+             will be told so and should ask again. Returns all three as they read now.",
+            run_set_priority
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "set_next_wake",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    (
+                        "minutes",
+                        number("Minutes from now, 5 to 1440. Give this or `at`, not both.")
+                    ),
+                    (
+                        "at",
+                        text(
+                            "A time of day like 14:40 -- today, or tomorrow if that has passed -- \
+                             or a full date and time like 2026-09-09T09:00:00-07:00."
+                        )
+                    ),
+                    (
+                        "reason",
+                        text(
+                            "Why then, in a sentence: 'when his 2pm ends', 'at 9:40 if he still \
+                             has not answered'."
+                        )
+                    ),
+                ],
+                &["reason"]
+            ),
+            "Say when you mean to look in on them next, and why -- 'when his 2pm ends', 'at \
+             9:40 if he still hasn't answered'. Replaces the last time you set. It is a \
+             promise to yourself, not to them: nothing is sent when it comes, you wake and \
+             decide. Give minutes from now, or a clock time.",
+            run_set_next_wake
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::Always),
+        ..tool!(
+            "add_pause",
+            Write,
+            Agent,
+            schema(
+                vec![
+                    ("from", day("First day of the pause.")),
+                    ("to", day("Last day of the pause, inclusive.")),
+                    ("why", text("Sick, travelling, on holiday -- in a few words.")),
+                ],
+                &["from", "to"]
+            ),
+            "Record that the person is away from their habits -- sick, travelling, on \
+             holiday -- when they tell you so. Habits are not expected on those days: they \
+             drop out of streaks and consistency, and you leave them be. Work the dates out \
+             from today's date yourself.",
+            run_add_pause
+        )
+    },
+    Tool {
+        hears: Some(Hears::Saved),
+        draws_from: super::growth::OUTREACH_SOURCES,
+        ..tool!(
+            "outreach_record",
+            Read,
+            Agent,
+            schema(vec![("days", number("How many days back, 1 to 14. Defaults to 3."))], &[]),
+            "What you have said to this person lately, why, and what came of it: each contact \
+             with its time, where it went, the words, why you chose that moment, and whether \
+             it was answered, with their answer; how often each channel is answered over the \
+             last two weeks; and when you meant to look next. Read it before you reach out, so \
+             you do not repeat yourself or lean on a channel that is going unanswered.",
+            run_outreach_record
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "habit_stats",
+            Read,
+            Trackers,
+            schema(
+                vec![(
+                    "tracker_id",
+                    text("From list_trackers. Leave out to read every habit that has a target.")
+                )],
+                &[]
+            ),
+            "How each habit is going, counted the way the person sees it in the app: kept on \
+             how many of the last 14 days (or 8 weeks for a weekly one), the streak with the \
+             shields that protect it, the best run, how many times they came back after a \
+             miss, and when it was last kept. Days inside a pause count for nothing either way. \
+             Use these numbers when you say how something is going -- 'kept 9 of the last 14' \
+             -- rather than a feeling.",
+            run_habit_stats
+        )
+    },
+    Tool {
+        hears: Some(Hears::Own),
+        draws_from: &[Domain::Agent],
+        ..tool!(
+            "read_karma",
+            Read,
+            Agent,
+            schema(vec![("days", number("Days back, 1 to 90. Defaults to 14."))], &[]),
+            "Their Karma: the total, today, this week, where they stand (the rank, the next, \
+             and how far it is), the Siddhis they have earned, and each day's net over the \
+             window. Karma is earned by real things -- habits kept, tasks finished, writing -- \
+             and lost by slips. Quote it only with the numbers; never to scold.",
+            run_read_karma
+        )
+    },
+    Tool {
+        hears: Some(Hears::OriginMarked),
+        ..tool!(
+            "stuck_tasks",
+            Read,
+            Tasks,
+            schema(vec![("limit", number("Most to return, 1 to 20. Defaults to 8."))], &[]),
+            "Their open tasks that are stuck, worst first: how many times the due date has \
+             been put back (the strongest sign), how many days overdue, and how long it has \
+             sat untouched, with the estimate, what it is filed under and the start of its \
+             notes. Use it to find the one thing worth a conversation or a smaller first \
+             step -- not a list to read out.",
+            run_stuck_tasks
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        ..tool!(
+            "prepare_task",
+            Write,
+            Tasks,
+            schema(
+                vec![
+                    ("task_id", text("From stuck_tasks or list_tasks.")),
+                    (
+                        "steps",
+                        text(
+                            "The steps in Markdown, short and concrete, the first one small enough \
+                             to start in two minutes. At most 2,000 characters."
+                        )
+                    ),
+                    ("minutes", number("About how long it takes, once started.")),
+                ],
+                &["task_id", "steps"]
+            ),
+            "When you have worked out how something they keep putting off is actually done, \
+             write it onto the task so it is easy to start: the steps are added to the task's \
+             notes under a line saying you prepared them (nothing already there is removed), \
+             and the estimate is set if it had none. Do the thinking first -- find the phone \
+             number, the form, the first command -- so the steps are things to do, not things \
+             to find out.",
+            run_prepare_task
+        )
+    },
 ];
 
 // ---- local time ---------------------------------------------------------------
@@ -651,6 +683,7 @@ fn run_stuck_tasks(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         if !notes.is_empty() {
             m.insert("notes".into(), json!(notes));
         }
+        super::tasks::mark_origin(&mut row, task);
         rows.push(row);
     }
     Ok(json!({ "count": rows.len(), "tasks": rows }))

@@ -42,6 +42,7 @@ mod environment;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod policy;
 mod words;
 
 use std::sync::Arc;
@@ -49,6 +50,7 @@ use std::sync::Arc;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use jatayu_core::FileId;
+use jatayu_server::desk::DeskCall;
 use jatayu_service::Service;
 use jatayu_service::desk::{
     Abilities, Desk, DeskSetting, InstalledApp, MediaAction, NowPlaying, Timer, Volume,
@@ -106,9 +108,9 @@ impl Desk for AppDesk {
         let app = self.app.clone();
         async move {
             let url = url.trim().to_string();
-            if !is_web_address(&url) {
-                return Err("Only web addresses can be opened.".to_string());
-            }
+            policy::DeskPolicy { apps: &[] }
+                .allows(&DeskCall::OpenUrl { url: url.clone() })
+                .map_err(str::to_string)?;
             // A process to start, and on Linux a call to the desktop over
             // D-Bus made with zbus's own blocking runtime, which panics when
             // it is started from inside an async task: a thread of its own,
@@ -160,20 +162,32 @@ impl Desk for AppDesk {
     }
 
     fn launch(&self, id: String) -> BoxFuture<'static, Result<(), String>> {
+        // Only what this desktop lists: asked of the list itself, now, so a
+        // call from the model or from another computer over the desk link
+        // cannot name a path or a desktop file of its own making.
+        let listed = self.apps();
         #[cfg(target_os = "linux")]
-        {
-            let app = self.app.clone();
-            async move { linux::apps::launch(&app, id).await }.boxed()
+        let app = self.app.clone();
+        async move {
+            let ids: Vec<String> = listed.await?.into_iter().map(|a| a.id).collect();
+            policy::DeskPolicy { apps: &ids }
+                .allows(&DeskCall::Launch { id: id.clone() })
+                .map_err(str::to_string)?;
+            #[cfg(target_os = "linux")]
+            {
+                linux::apps::launch(&app, id).await
+            }
+            #[cfg(target_os = "macos")]
+            {
+                off_thread(move || macos::apps::launch(&id)).await
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            {
+                let _ = id;
+                unavailable::<()>("Opening applications").await
+            }
         }
-        #[cfg(target_os = "macos")]
-        {
-            async move { off_thread(move || macos::apps::launch(&id)).await }.boxed()
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            let _ = id;
-            unavailable("Opening applications")
-        }
+        .boxed()
     }
 
     fn media(&self, action: MediaAction) -> BoxFuture<'static, Result<Option<NowPlaying>, String>> {
@@ -311,45 +325,10 @@ fn unavailable<T: Send + 'static>(what: &str) -> BoxFuture<'static, Result<T, St
     async move { Err(message) }.boxed()
 }
 
-/// Is `url` something the browser should be given: a web address, and
-/// nothing a desktop would take for a command? `open_url` is handed what the
-/// model wrote, so this is checked here and not only where it is said to be.
-///
-/// Only `http` and `https`, as a scheme and not as the start of something
-/// else, and no control characters -- a newline in an address is how one
-/// argument becomes two to a program that is handed it.
-fn is_web_address(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
-    rest.is_some_and(|rest| !rest.is_empty()) && !url.chars().any(|c| c.is_control())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use jiff::Timestamp;
-
-    #[test]
-    fn only_web_addresses_are_opened() {
-        assert!(is_web_address("https://www.amazon.com/s?k=headphones"));
-        assert!(is_web_address("http://localhost:8080/"));
-        assert!(is_web_address("HTTPS://EXAMPLE.COM"));
-        for refused in [
-            "",
-            "https://",
-            "javascript:alert(1)",
-            "file:///etc/passwd",
-            "ftp://example.com",
-            "mailto:a@b.c",
-            "example.com",
-            "xhttps://example.com",
-            " https://example.com",
-            "https://example.com\n--help",
-            "https://example.com\0",
-        ] {
-            assert!(!is_web_address(refused), "{refused:?}");
-        }
-    }
 
     #[test]
     fn a_timer_rings_with_its_label_and_how_long_it_was() {

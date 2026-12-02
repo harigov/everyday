@@ -22,7 +22,7 @@ use std::time::Duration;
 
 /// The workers of one server.
 pub struct Pool {
-    lanes: [Arc<Lane>; 3],
+    lanes: [Arc<Lane>; 4],
     mirror: Arc<Mirror>,
     ids: Arc<AtomicU64>,
     limits: Limits,
@@ -40,7 +40,7 @@ impl Pool {
         let mirror = Arc::new(Mirror::new());
         let lane = |kind| Lane::new(kind, config.clone(), spawner.clone(), mirror.clone());
         Pool {
-            lanes: [lane(Kind::Llama), lane(Kind::Onnx), lane(Kind::Voice)],
+            lanes: [lane(Kind::Llama), lane(Kind::Onnx), lane(Kind::Voice), lane(Kind::Parse)],
             mirror,
             ids: Arc::new(AtomicU64::new(0)),
             limits,
@@ -140,10 +140,20 @@ impl Pool {
         self.mirror.status()
     }
 
-    /// Each worker's condition: state, crash counts, how it last ended.
-    /// Nothing of what it was asked.
+    /// Each engine worker's condition: state, crash counts, how it last
+    /// ended. Nothing of what it was asked. The parse worker has a pool of
+    /// its own and is not listed here.
     pub fn health(&self) -> Vec<LaneHealth> {
-        self.lanes.iter().map(|lane| lane.health()).collect()
+        self.lanes
+            .iter()
+            .filter(|lane| lane.kind() != Kind::Parse)
+            .map(|lane| lane.health())
+            .collect()
+    }
+
+    /// The parse worker's condition, for the pool [`super::parse`] keeps.
+    pub fn parse_health(&self) -> LaneHealth {
+        self.lane(Kind::Parse).health()
     }
 
     /// End the `kind` worker if it is running and clear a pause after repeated

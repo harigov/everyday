@@ -11,7 +11,8 @@
   // which escapes everything before it writes a single tag, so what is put in
   // the page is safe by construction. Printing goes through a hidden frame
   // holding only the rendered brief and its own small stylesheet, so the
-  // paper carries the brief and not the window around it.
+  // paper carries the brief and not the window around it. The frame is
+  // sandboxed and under its own CSP, like the other frames the app draws.
 
   import { onDestroy } from 'svelte'
   import { health } from '../lib/health.svelte'
@@ -113,9 +114,16 @@
     const frame = document.createElement('iframe')
     frame.setAttribute('aria-hidden', 'true')
     frame.setAttribute('tabindex', '-1')
+    // The page is rendered Markdown and a stylesheet, nothing that runs, and
+    // it is kept that way: no scripts, no forms, no navigation. Only the
+    // print dialog is allowed (`allow-modals`), and `allow-same-origin` so
+    // that this window can ask the frame to print -- without it the frame is
+    // an opaque origin and `contentWindow.print()` is refused.
+    frame.setAttribute('sandbox', 'allow-same-origin allow-modals')
     frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;'
     frame.srcdoc =
       '<!doctype html><html><head><meta charset="utf-8"><title>Visit brief</title>' +
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">` +
       `<style>${PRINT_CSS}</style></head><body>${renderMarkdown(brief.markdown)}</body></html>`
     frame.onload = () => {
       try {

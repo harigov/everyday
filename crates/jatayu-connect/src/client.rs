@@ -116,10 +116,22 @@ impl Client {
         endpoint: Endpoint,
         options: ClientOptions,
     ) -> Result<Client, ConnectError> {
+        Self::connect_with(endpoint, options, None).await
+    }
+
+    /// [`Client::connect`], over `http` when the caller hands a client: how
+    /// the service makes an MCP connection follow the same rule about where a
+    /// request may go as everything else it sends. The client must not
+    /// follow redirects (see [`crate::transport::http::Http::with_client`]).
+    pub async fn connect_with(
+        endpoint: Endpoint,
+        options: ClientOptions,
+        http: Option<reqwest::Client>,
+    ) -> Result<Client, ConnectError> {
         // The timeout covers spawning and the handshake alike; a program
         // that was started and then abandoned is killed with its handle.
         let opened = tokio::time::timeout(options.connect_timeout, async {
-            let transport = Transport::open(endpoint, &options)?;
+            let transport = Transport::open_with(endpoint, &options, http)?;
             let (server, modern) = handshake(&transport, &options).await?;
             Ok::<_, ConnectError>((transport, server, modern))
         })

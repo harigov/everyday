@@ -13,10 +13,12 @@
   import { NO_SOURCE, sourceLabel } from '../lib/websearch'
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
+  import { KINDS_BY_APP } from '../lib/trash.svelte'
   import { colourItems } from '../lib/menus'
   import { web } from '../lib/websearch'
   import type { Kind, KindInfo, SourceInfo } from '../lib/types'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import RecentlyDeleted from './RecentlyDeleted.svelte'
   import Icon from './Icon.svelte'
   import Symbol from './Symbol.svelte'
 
@@ -52,8 +54,8 @@
   function deleteDetail(kind: KindInfo): string {
     const n = kind.items
     return n > 0
-      ? `Its ${n} ${n === 1 ? 'item' : 'items'} go with it, along with everything you recorded about them. This cannot be undone.`
-      : 'This cannot be undone.'
+      ? `Its ${n} ${n === 1 ? 'item' : 'items'} go with it, along with everything you recorded about them. It goes to Recently deleted first, where it can be put back.`
+      : 'It goes to Recently deleted first, where it can be put back.'
   }
 
   const stats = $derived(library.stats)
@@ -168,6 +170,9 @@
   }
 
   /** The panel itself, where there is no shelf under the pointer. */
+  /** Recently deleted shelves, items and logs, over the app. */
+  let showDeleted = $state(false)
+
   function navMenu(): MenuItem[] {
     return tidyMenu([
       { label: 'New shelf', icon: 'plus', run: () => (creating = true) },
@@ -204,6 +209,8 @@
           run: () => library.saveShelf({ ...shelfOnly(kind), visible: !kind.visible }),
         })),
       },
+      SEP,
+      { label: 'Recently deleted', icon: 'trash', run: () => (showDeleted = true) },
     ])
   }
 </script>
@@ -319,7 +326,16 @@
       {/if}
     </div>
   {/if}
+
+  <button class="side-row quiet" onclick={() => (showDeleted = true)}>
+    <span class="side-icon"><Icon name="trash" size={14} /></span>
+    <span class="side-text">Recently deleted</span>
+  </button>
 </nav>
+
+{#if showDeleted}
+  <RecentlyDeleted sheet kinds={KINDS_BY_APP.library} onclose={() => (showDeleted = false)} />
+{/if}
 
 {#if pendingDelete}
   <ConfirmDialog
@@ -336,6 +352,10 @@
 {/if}
 
 <style>
+  .side-row.quiet .side-text {
+    color: var(--fg-muted);
+  }
+
   /* The rows, headings and counts are the shared sidebar's -- see app.css's
      "Sidebars". What is the library's own: the Favourites row's star, the
      hidden shelves at the foot and the tally under them. */

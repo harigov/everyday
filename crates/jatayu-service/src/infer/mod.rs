@@ -19,6 +19,7 @@
 //!   spawn     starting the process with a clean environment (unix)
 //!   client    the Pool the rest of the crate calls (unix)
 //!   vad       the streaming voice detector, over a worker session
+//!   parse     documents read by a worker of the other kind (below)
 //!   worker    the other end: what a worker runs
 //! ```
 //!
@@ -44,7 +45,24 @@
 //!
 //! A worker is started the first time it is used, so a server whose people
 //! use no local model holds no engine process.
+//!
+//! # A worker for documents, everywhere
+//!
+//! The one rule above is about the *engines*. A [`Kind::Parse`] worker is the
+//! exception: it reads documents (PDF, EPUB, Markdown, text, web pages), whose
+//! parsers are written in Rust but run on whatever file a person -- or
+//! somebody who sent them one -- put in the folder. A file that makes a
+//! parser run out of memory, or hang, must not do that to the process that
+//! holds the vault's key. So on every Unix installation, personal ones
+//! included, `jatayu` and the desktop app call [`enable_parse`] at start, and
+//! [`parse`] sends the bytes to a worker of their own (started on first use,
+//! one small pool, memory-limited, and given a time limit per file) and takes
+//! the parsed document back. Nothing of the vault goes with it, and the
+//! worker's environment has no `JATAYU_*` in it. Where it is not enabled (a
+//! test, a platform without Unix sockets) documents are read in this process
+//! as they always were.
 
+pub mod parse;
 pub mod status;
 pub mod vad;
 pub mod wire;
@@ -62,6 +80,7 @@ pub use client::{Pool, Stream};
 #[cfg(not(unix))]
 pub use stub::{Pool, Stream};
 
+pub use parse::enable_parse;
 pub use status::Status;
 pub use wire::{Req, Threads};
 
@@ -86,16 +105,20 @@ pub enum Kind {
     /// A voice that runs on the processor and keeps threads of its own
     /// (Phonon). Not used yet.
     Voice,
+    /// Reads documents. Unlike the engines it runs on personal installations
+    /// too, from its own pool ([`parse`]); see the module docs.
+    Parse,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Llama, Kind::Onnx, Kind::Voice];
+    pub const ALL: [Kind; 4] = [Kind::Llama, Kind::Onnx, Kind::Voice, Kind::Parse];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Llama => "llama",
             Kind::Onnx => "onnx",
             Kind::Voice => "voice",
+            Kind::Parse => "parse",
         }
     }
 
@@ -109,6 +132,7 @@ impl Kind {
             Kind::Llama => 0,
             Kind::Onnx => 1,
             Kind::Voice => 2,
+            Kind::Parse => 3,
         }
     }
 }
@@ -151,6 +175,9 @@ pub struct Limits {
     /// The wait before the first restart, doubling to [`Self::backoff_max`].
     pub backoff_base: Duration,
     pub backoff_max: Duration,
+    /// How long a document may take to read once the parse worker has begun
+    /// it, before the worker is killed and the file is given up on.
+    pub parse_hard: Duration,
     /// How long a new worker has to say hello.
     pub handshake: Duration,
 }
@@ -167,6 +194,7 @@ impl Default for Limits {
             breaker_pause: Duration::from_secs(10 * 60),
             backoff_base: Duration::from_millis(500),
             backoff_max: Duration::from_secs(30),
+            parse_hard: Duration::from_secs(5 * 60),
             handshake: Duration::from_secs(20),
         }
     }
@@ -269,8 +297,9 @@ pub fn pool() -> Option<&'static Pool> {
     POOL.get()
 }
 
-/// How many worker processes this process has started. A test hook: personal
-/// mode must start none.
+/// How many engine worker processes this process has started (the parse
+/// worker, which personal installations run too, is not one). A test hook:
+/// personal mode must start none.
 pub fn workers_started() -> usize {
     STARTED.load(Ordering::Relaxed)
 }
@@ -278,7 +307,10 @@ pub fn workers_started() -> usize {
 static STARTED: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn note_started() {
+pub(crate) fn note_started(kind: Kind) {
+    if kind == Kind::Parse {
+        return;
+    }
     STARTED.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -393,6 +425,16 @@ mod tests {
         assert_eq!(workers_started(), 0, "nothing was started, or even looked for");
     }
 
+    /// The parse lane is not an engine: it runs on personal installations
+    /// too, so starting its worker is not counted against the rule that
+    /// engines never start there (other tests in the process start one).
+    #[test]
+    fn the_parse_lane_is_not_counted_among_the_engines() {
+        let before = workers_started();
+        note_started(Kind::Parse);
+        assert_eq!(workers_started(), before);
+    }
+
     #[test]
     fn kinds_have_names_that_parse_back() {
         for kind in Kind::ALL {
@@ -401,7 +443,8 @@ mod tests {
         assert_eq!(Kind::parse(" onnx "), Some(Kind::Onnx));
         assert_eq!(Kind::parse("gpu"), None);
         let indices: Vec<usize> = Kind::ALL.iter().map(|k| k.index()).collect();
-        assert_eq!(indices, vec![0, 1, 2]);
+        assert_eq!(indices, vec![0, 1, 2, 3]);
+        assert_eq!(Kind::parse("parse"), Some(Kind::Parse));
     }
 
     #[test]

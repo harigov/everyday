@@ -356,6 +356,9 @@ async fn update_connection(
     let id = args.connection.id;
     let writing = Arc::clone(&vault);
     let local = may_run_programs(&ctx);
+    // The token, header values and client secret stored for a connection are
+    // sent to wherever it points; moving it is the owner's alone.
+    let owner = ctx.require_owner_for_destination(svc.now());
     blocking(move || {
         // `save_connection` adds what it does not know; an edit of one that
         // has been removed meanwhile is an error, not a resurrection.
@@ -376,12 +379,19 @@ async fn update_connection(
         let auth_changed =
             std::mem::discriminant(&before.auth) != std::mem::discriminant(&after.auth);
         if moved {
+            owner?;
             after.policies.clear();
         }
         writing.save_connection(after.clone())?;
         if moved || auth_changed {
             let mut secret = writing.connection_secret(id)?;
             secret.grant = None;
+            if moved {
+                // Header values and the OAuth client's secret were given to
+                // the old address as surely as the token was.
+                secret.headers.clear();
+                secret.client_secret = None;
+            }
             if moved || !matches!(after.auth, AuthMethod::Bearer) {
                 secret.bearer = None;
             }

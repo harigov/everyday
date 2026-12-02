@@ -431,7 +431,7 @@
       title="Delete this entry?"
       detail={'“' +
         (entry.title || 'Untitled entry') +
-        '” and anything attached to it will be removed. This cannot be undone.'}
+        '” and anything attached to it will be removed. It goes to Recently deleted first, where it can be put back.'}
       confirmLabel="Delete entry"
       onconfirm={deleteEntry}
       oncancel={() => (confirmingDelete = false)}

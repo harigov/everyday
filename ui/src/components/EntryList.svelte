@@ -446,7 +446,7 @@
 {#if pendingDelete}
   <ConfirmDialog
     title={'Delete “' + (pendingDelete.title || 'Untitled entry') + '”?'}
-    detail="The entry and anything attached to it are removed. This cannot be undone."
+    detail="The entry and anything attached to it are removed. It goes to Recently deleted first, where it can be put back."
     confirmLabel="Delete entry"
     onconfirm={remove}
     oncancel={() => (pendingDelete = null)}

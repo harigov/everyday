@@ -52,6 +52,7 @@ impl Vault {
 
     pub fn delete_writing_assist(&self, id: WritingId) -> Result<()> {
         self.writable()?;
+        self.keep_writing_assist(id)?;
         self.with_writing(|w| w.delete_writing_assist(id))?;
         self.wrote(RecordKind::WritingAssist, id);
         Ok(())

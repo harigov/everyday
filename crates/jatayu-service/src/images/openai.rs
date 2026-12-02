@@ -77,7 +77,10 @@ impl OpenAiPainter {
     /// [`super::Shape::openai_size`].
     pub async fn paint(&self, prompt: &str, size: &str) -> CommandResult<Vec<u8>> {
         let body = request_body(&self.model, prompt, size);
-        let mut request = http::client()?.post(self.url()).timeout(REQUEST_TIMEOUT).json(&body);
+        let mut request = http::model_client(&self.base_url)?
+            .post(self.url())
+            .timeout(REQUEST_TIMEOUT)
+            .json(&body);
         if let Some(key) = &self.key {
             request = request.bearer_auth(key);
         }

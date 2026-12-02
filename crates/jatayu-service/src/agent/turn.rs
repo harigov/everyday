@@ -130,7 +130,7 @@ pub(super) async fn run_tool(
             .with_conversation(meta.conversation)
             .with_unattended(meta.unattended)
             .with_follow_up(meta.follow_up)
-            .with_withheld(withheld_for(meta.job))
+            .with_withheld(&meta.withheld)
             .with_caller(ToolCaller::Assistant { conversation: meta.conversation })
             .with_mail_search(mail_index.as_deref())
             .with_documents(documents.as_ref().map(|d| d as &dyn jatayu_core::documents::Documents))
@@ -240,7 +240,7 @@ pub struct Turn {
     /// writes is read aloud, and it is told so. See [`crate::voice`].
     pub spoken: bool,
     /// Set when what was said may itself approve the changes it asks for --
-    /// see `ConfirmGate::approved_by_voice`. Only a voice session at this
+    /// see `ConfirmGate::approved_by_words`. Only a voice session at this
     /// computer sets it, and only for words the person began while nothing
     /// of the application's own was audible: an echo of a reply, or of an
     /// article being read aloud, must never be the yes. Never on a call
@@ -250,7 +250,7 @@ pub struct Turn {
     /// Set for a voice conversation the wake word opened rather than a key or
     /// a click. Nothing shows the person is at the computer -- a video or a
     /// podcast can say the name as well as they can -- so their words approve
-    /// no change (`ConfirmGate::approved_by_voice`), and what they ask to
+    /// no change (`ConfirmGate::approved_by_words`), and what they ask to
     /// have typed is shown first unless it is one line
     /// (`ConfirmGate::typing_question`).
     pub woken: bool,
@@ -342,6 +342,16 @@ pub struct Turn {
     ///
     /// [`Routine::effort`]: jatayu_core::Routine::effort
     pub effort: Option<jatayu_core::llm::ReasoningEffort>,
+    /// Domains the caller that started this turn may not see, beyond what a
+    /// job is always withheld -- every domain whose scope it does not hold
+    /// (`domains::meta::withheld_domains`): a client paired with only `agent`
+    /// asking the assistant to read the journal or its health must be told no,
+    /// as the command table would tell it. Empty for the window, a whole copy
+    /// of the app, and every turn the vault starts itself. Set by
+    /// `Service::send_message` from the caller's scopes; read wherever a turn
+    /// builds its [`ToolContext`], its catalogue and its system prompt (which
+    /// then carries no memories or profile).
+    pub caller_withheld: Vec<jatayu_core::agent::tools::Domain>,
 }
 
 /// What a job's own turn needs to know about the job.
@@ -558,14 +568,14 @@ pub(super) struct WordsThatApprove {
     pub(super) spoken_request: Option<String>,
     pub(super) chat_request: Option<String>,
     pub(super) earlier_reply: Option<String>,
-    pub(super) keep_request: Option<String>,
 }
 
 /// A typed chat message may approve what it asks for, and a plain yes agrees
 /// to `earlier_reply`. A call is spoken and comes through a chat, so none of
-/// its words approve anything. At the desk, typed words and a request spoken
-/// clearly at this computer (`asked_aloud`) may approve a save. A routine, a
-/// job, or a follow-up is not the person (`person_is_here`).
+/// its words approve anything. A request spoken clearly at this computer
+/// (`asked_aloud`) may approve a change to a task, an event or a note. A
+/// routine, a job, or a follow-up is not the person (`person_is_here`). No
+/// words approve a save: see [`ConfirmGate::approved_by_words`].
 pub(super) fn words_that_approve(
     prompt: &str,
     earlier_reply: Option<String>,
@@ -579,7 +589,6 @@ pub(super) fn words_that_approve(
         spoken_request: asked_aloud.then(|| prompt.to_string()),
         chat_request: typed_chat.then(|| prompt.to_string()),
         earlier_reply: typed_chat.then_some(earlier_reply).flatten(),
-        keep_request: (person_is_here && (!spoken || asked_aloud)).then(|| prompt.to_string()),
     }
 }
 
@@ -608,7 +617,7 @@ fn earlier_reply(thread: &[VaultMessage], current: MessageId) -> Option<String> 
 ///
 /// Arming the gate is not the same as asking. A message that already asks
 /// for the change, or a plain yes to what the assistant just proposed, is
-/// that confirmation: [`ConfirmGate::approved_by_chat`] runs the call and
+/// that confirmation: [`ConfirmGate::approved_by_words`] runs the call and
 /// does not post a question. Sending, spending, and anything the message
 /// does not cover still ask.
 ///
@@ -699,6 +708,7 @@ pub async fn run_turn_routed(turn: Turn) -> CommandResult<Turned> {
 
 pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let Turn {
+        caller_withheld,
         service,
         vault,
         pending,
@@ -971,6 +981,11 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
             context
         })
     };
+    // What this turn may not see: what a job is always kept from, and what
+    // the caller that started it is not allowed (`Turn::caller_withheld`).
+    // Read by the tools' context, the gate's, and the catalogue.
+    let withheld: Vec<jatayu_core::agent::tools::Domain> =
+        withheld_for(job.is_some()).iter().copied().chain(caller_withheld).collect();
     // Or, for somebody writing from a chat, where they are -- which is not
     // here. Nothing is "open" for them to be looking at, so whatever a caller
     // said was on screen is not described either: telling the model about a
@@ -988,7 +1003,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         (None, Some(screen)) => {
             let zone = zone_name(&settings);
             let today = settings.now().date();
-            let withheld = withheld_for(job.is_some());
+            let withheld = withheld.clone();
             let acknowledgement = access.acknowledgement.clone();
             let (vault, service) = (vault.clone(), service.clone());
             // On the blocking pool, like every tool: describing the screen
@@ -1003,7 +1018,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
                     })
                 });
                 let ctx = ToolContext::new(&vault, today, &zone)
-                    .with_withheld(withheld)
+                    .with_withheld(&withheld)
                     .with_caller(ToolCaller::Assistant { conversation })
                     .with_assistant_provider(acknowledgement)
                     .with_documents(
@@ -1038,6 +1053,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         from_chat: via.is_some(),
         unattended: nobody_watching,
         job: job.is_some(),
+        withheld: withheld.clone(),
         project,
         follow_up: follow_up.is_some(),
         max_steps,
@@ -1096,7 +1112,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // would put back the confirmations on the person's own questions that
     // were taken out. What it quotes is quoted, and labelled as information;
     // the check is armed if the model goes on to read the job with
-    // `job_status` (see `READS_BACK_WHAT_WAS_SAVED`).
+    // `job_status` (see `Hears::Saved`).
     let background = background_note(&vault, &settings, conversation, about_job, job.is_some());
     // The files that came with the message: the application's words, so they
     // are in its note like the rest. A message of nothing but files has no
@@ -1148,8 +1164,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let site_trusted: Arc<AtomicBool> = Arc::default();
     // A typed chat message can be the yes. A call's words cannot: a phone is
     // easier to lose, and an echo of the assistant must not approve a delete.
-    // The desk is not a chat, so it has no `chat_request`; what they typed
-    // there can still approve a save they asked for (`keep_request`).
+    // The desk is not a chat, so it has no `chat_request`.
     let said = words_that_approve(
         &prompt,
         reply_before,
@@ -1179,10 +1194,10 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         spoken_request: said.spoken_request,
         chat_request: said.chat_request,
         earlier_reply: said.earlier_reply,
-        keep_request: said.keep_request,
         woken,
         unattended: nobody_watching,
         job: job.is_some(),
+        withheld: withheld.clone(),
         research: job
             .as_ref()
             .map(|job| ResearchReading::of(&vault, job, vault.quick_allows(RESEARCH_EXTRACT.name))),

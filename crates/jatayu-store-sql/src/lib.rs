@@ -199,6 +199,7 @@ mod secrets;
 mod setup_progress;
 mod tasks;
 mod trackers;
+mod trash;
 mod writing;
 
 use conn::{Connection, Sql, SqlExt, Value};

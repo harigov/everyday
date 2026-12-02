@@ -6,7 +6,7 @@
 //! [`super::fake`]. Everything it calls is the crate's own engine code,
 //! unchanged.
 
-use super::{decide, fake, speech, synth, vad};
+use super::{decide, fake, parse, speech, synth, vad};
 use crate::error::codes;
 use crate::infer::wire::{Req, Threads, WireError};
 use crate::infer::{Kind, STALE_HANDLE};
@@ -82,6 +82,13 @@ pub(super) fn apply_threads(threads: Threads) {
 /// Answer one request. `id` is its request id, which a streaming detector's
 /// session takes for its own.
 pub(super) fn handle(state: &State, kind: Kind, id: u64, req: Req, payload: Vec<u8>) -> Answer {
+    // The parse worker reads documents and nothing else, and the engines do
+    // not read them: each kind of worker answers its own requests only, so a
+    // worker that was handed something it was not made for says so.
+    let for_parse = matches!(req, Req::Parse { .. } | Req::ParseResource { .. });
+    if !is_test_operation(&req) && for_parse != (kind == Kind::Parse) {
+        return err(codes::UNSUPPORTED, "this worker does not answer that kind of request");
+    }
     match req {
         Req::DecideChoose { .. }
         | Req::DecideWarm { .. }
@@ -103,6 +110,8 @@ pub(super) fn handle(state: &State, kind: Kind, id: u64, req: Req, payload: Vec<
 
         Req::SayOpen { .. } | Req::Say { .. } => synth::handle(state, req),
 
+        Req::Parse { .. } | Req::ParseResource { .. } => parse::handle(req, &payload),
+
         Req::VadOpen { .. }
         | Req::VadAccept { .. }
         | Req::VadReset { .. }
@@ -123,6 +132,22 @@ pub(super) fn handle(state: &State, kind: Kind, id: u64, req: Req, payload: Vec<
             }
         }
     }
+}
+
+/// Whether `req` is one of the test operations, which a fake worker answers
+/// whatever its kind.
+fn is_test_operation(req: &Req) -> bool {
+    matches!(
+        req,
+        Req::Echo { .. }
+            | Req::Slow { .. }
+            | Req::Abort
+            | Req::Segv
+            | Req::Hang
+            | Req::Panic
+            | Req::Big { .. }
+            | Req::EnvHas { .. }
+    )
 }
 
 #[cfg(test)]
@@ -150,6 +175,17 @@ mod tests {
         let (value, _) =
             handle(&state, Kind::Llama, 1, Req::Echo { text: "hi".into() }, Vec::new()).unwrap();
         assert_eq!(value["text"], "hi");
+    }
+
+    #[test]
+    fn each_kind_of_worker_answers_only_its_own_requests() {
+        let state = State::new();
+        let parse = Req::Parse { format: jatayu_core::documents::DocFormat::Text };
+        let on_engine = handle(&state, Kind::Onnx, 1, parse.clone(), b"hi".to_vec());
+        assert_eq!(on_engine.unwrap_err().code, codes::UNSUPPORTED);
+        assert!(handle(&state, Kind::Parse, 1, parse, b"hi".to_vec()).is_ok());
+        let on_parse = handle(&state, Kind::Parse, 1, Req::KitVad, Vec::new());
+        assert_eq!(on_parse.unwrap_err().code, codes::UNSUPPORTED);
     }
 
     #[test]

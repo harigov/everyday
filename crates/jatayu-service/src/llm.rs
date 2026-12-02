@@ -295,7 +295,22 @@ static PLAIN: Shared = Shared::new(plain);
 /// What every connection to a model on this machine sends on.
 static DIRECT: Shared = Shared::new(direct);
 
+/// The client for a model elsewhere. On a server holding several people it
+/// is held to the same rule as [`crate::http::client`]: public addresses
+/// only, no proxy, redirects the same. A model on the server's own loopback
+/// is [`DIRECT`] either way -- see [`crate::http::model_client`].
 fn plain() -> reqwest::Client {
+    if jatayu_core::host::is_multi_user() {
+        return pooled()
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(crate::http::PublicOnly))
+            .redirect(crate::http::public_redirect_policy(
+                5,
+                crate::http::RedirectSchemes::HttpOrHttps,
+            ))
+            .build()
+            .unwrap_or_default();
+    }
     pooled().build().unwrap_or_default()
 }
 
@@ -444,6 +459,19 @@ where
     F: Fn(reqwest::Client, Request<B>) -> Fut,
     Fut: Future<Output = http_client::Result<R>>,
 {
+    // The resolver filter never sees an address written as a number, so on a
+    // shared server the first hop is checked here: a model endpoint of
+    // `http://10.0.0.5/` or `http://169.254.169.254/` is refused before
+    // anything is sent. (A model on this machine is `DIRECT`, never this.)
+    if std::ptr::eq(shared, &PLAIN)
+        && jatayu_core::host::is_multi_user()
+        && req.uri().host().is_some_and(crate::http::names_private_host)
+    {
+        return Err(http_client::Error::Instance(Box::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "this server is shared, so it cannot connect to an address on its own network",
+        ))));
+    }
     let (client, generation) = shared.get();
     match send(client, req.clone()).await {
         Err(error) if broke_before_answering(&error) => {

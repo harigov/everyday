@@ -124,9 +124,9 @@ impl Vault {
     /// computer, a tier switched off). Somebody who agreed to more has
     /// agreed to less, so an acknowledgement of the old list is moved to the
     /// new one instead of being cleared out from under the mail features
-    /// that rely on it. The speech model is a card a key is kept for and
-    /// never a place mail goes, so it counts for the first rule and not the
-    /// second.
+    /// that rely on it. The speech, voice and image models count for both
+    /// rules: what they are sent can be a person's words, so one moved to a
+    /// new address clears the tick like a tier does.
     pub fn save_model_settings(&self, settings: &ModelSettings) -> Result<()> {
         self.writable()?;
         let (before, fewer) = self.write(|u| {
@@ -136,7 +136,7 @@ impl Vault {
             let old = Models::read(store)?.settings;
             settings.validate_changed_from(&old)?;
             let before = old.acknowledgement_name();
-            let fewer = settings.endpoints().iter().all(|e| old.endpoints().contains(e));
+            let fewer = settings.all_endpoints().iter().all(|e| old.all_endpoints().contains(e));
             store.put_model_settings(settings)?;
             let endpoints = settings.all_endpoints();
             let mut keys = read_keys(store)?;

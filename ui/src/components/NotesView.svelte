@@ -555,7 +555,7 @@
       title="Delete this note?"
       detail={'“' +
         (note.title || 'Untitled note') +
-        '” and anything attached to it will be removed. This cannot be undone.'}
+        '” and anything attached to it will be removed. It goes to Recently deleted first, where it can be put back.'}
       confirmLabel="Delete note"
       onconfirm={remove}
       oncancel={() => (confirmingDelete = false)}

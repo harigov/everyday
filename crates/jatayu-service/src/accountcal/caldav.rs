@@ -119,7 +119,7 @@ const EXPAND_LIMIT: usize = 4_000;
 /// so the same number serves.
 const PERIOD_LIMIT: u64 = EXPAND_LIMIT as u64;
 
-type Connector = hyper_rustls::HttpsConnector<HttpConnector>;
+type Connector = hyper_rustls::HttpsConnector<HttpConnector<ServerNames>>;
 type Client = OwnServerAuth<LegacyClient<Connector, String>>;
 
 /// Longest reaching a CalDAV server may take. The shared HTTP client's own
@@ -135,8 +135,50 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// but noticing first is better than waiting it out.
 const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How a CalDAV server's name becomes an address.
+///
+/// The ordinary lookup, except on a server holding several people, where an
+/// answer on the server's own network (loopback, a LAN, a tailnet) is
+/// dropped before a socket can use it: [`crate::http::refuse_private_host`]
+/// only reads the name the person typed, and a public name can point
+/// inward. Checked in the connector's own lookup, so the address refused is
+/// the address that would have been connected to.
+#[derive(Clone, Copy, Default)]
+struct ServerNames;
+
+impl tower_service::Service<hyper_util::client::legacy::connect::dns::Name> for ServerNames {
+    type Response = std::vec::IntoIter<std::net::SocketAddr>;
+    type Error = std::io::Error;
+    type Future = std::pin::Pin<
+        Box<dyn std::future::Future<Output = std::io::Result<Self::Response>> + Send>,
+    >;
+
+    fn poll_ready(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: hyper_util::client::legacy::connect::dns::Name) -> Self::Future {
+        Box::pin(async move {
+            let mut found: Vec<std::net::SocketAddr> =
+                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            if jatayu_core::host::is_multi_user() {
+                found.retain(|a| !crate::http::is_forbidden_address(a.ip(), false));
+                if found.is_empty() {
+                    return Err(std::io::Error::other(
+                        "that address points at a private network, or at nothing",
+                    ));
+                }
+            }
+            Ok(found.into_iter())
+        })
+    }
+}
+
 fn https_connector() -> CommandResult<Connector> {
-    let mut http = HttpConnector::new();
+    let mut http = HttpConnector::new_with_resolver(ServerNames);
     // The TLS wrapper below decides the scheme; this only opens sockets.
     http.enforce_http(false);
     http.set_connect_timeout(Some(CONNECT_TIMEOUT));

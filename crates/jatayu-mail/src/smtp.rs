@@ -138,10 +138,24 @@ pub async fn connect(
     security: Security,
     credential: &Credential,
 ) -> Result<SmtpTransport> {
+    // On a server holding several people the name is resolved once, here,
+    // and `lettre` is given the address that was checked instead of the
+    // name: it has no second lookup for a rebinding answer to change, and
+    // the pool's later connections (after an idle timeout) redial that same
+    // address rather than resolving again. The certificate and SNI are still
+    // checked against the host name through `TlsParameters`.
+    let dial: String = if jatayu_core::host::is_multi_user() {
+        match crate::imap::reach_public_only(host, port).await?.first() {
+            Some(addr) => addr.ip().to_string(),
+            None => return Err(MailError::Protocol(format!("could not find {host}"))),
+        }
+    } else {
+        host.to_string()
+    };
     let tls = TlsParameters::new(host.to_string()).map_err(classify)?;
     let (credentials, mechanisms) = lettre_credentials(credential);
 
-    let transport: LettreTransport = LettreTransport::builder_dangerous(host)
+    let transport: LettreTransport = LettreTransport::builder_dangerous(dial)
         .port(port)
         .tls(match security {
             Security::Tls => Tls::Wrapper(tls),

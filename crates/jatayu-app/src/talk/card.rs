@@ -128,7 +128,9 @@ impl Confirm {
             });
         }
         let line = match self.kind.as_str() {
-            "destructive" => "This can't be undone.",
+            "destructive" => {
+                "Whatever can be restored goes to Recently deleted; the rest can't be undone."
+            }
             "outward" => "This goes to someone besides you.",
             "search" => "This sends the search to a search engine.",
             "fetch" => "This opens the page.",
@@ -1935,7 +1937,10 @@ mod tests {
         let card = build(&state);
         assert_eq!(ids(&card), ["allow", "deny", "later"]);
         assert_eq!(card.actions[2].icon.as_deref(), Some("later"));
-        assert_eq!(card.body.as_deref(), Some("This can't be undone."));
+        assert_eq!(
+            card.body.as_deref(),
+            Some("Whatever can be restored goes to Recently deleted; the rest can't be undone.")
+        );
         assert!(state.confirm().is_some_and(|c| c.can_park));
 
         state.hear(&asked("c2", "fetch", "https://example.org/a", Some("example.org"), false));

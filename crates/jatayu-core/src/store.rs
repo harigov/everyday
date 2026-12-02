@@ -935,6 +935,46 @@ pub trait JournalStore: Send + Sync {
         Err(Error::Unsupported("keeping setup progress"))
     }
 
+    // ---- recently deleted -------------------------------------------------
+
+    /// Whether this backend keeps Recently deleted. `false` here; a backend
+    /// that implements the methods below says `true`.
+    fn keeps_trash(&self) -> bool {
+        false
+    }
+
+    /// Keep `entry` in Recently deleted -- see [`crate::trash`]. On the base
+    /// trait, as the assistant's book is: a delete of any domain lands here.
+    /// A backend that keeps no trash answers `Unsupported`, and the vault
+    /// then deletes as it always did.
+    fn put_trashed(&self, entry: &crate::trash::TrashEntry) -> Result<()> {
+        let _ = entry;
+        Err(Error::Unsupported("keeping deleted things"))
+    }
+
+    /// One entry, whole.
+    fn get_trashed(&self, id: crate::id::TrashId) -> Result<crate::trash::TrashEntry> {
+        Err(Error::NotFound { kind: "deleted item", id: id.to_string() })
+    }
+
+    /// Every entry's summary, newest first, without unsealing a payload.
+    fn list_trashed(&self) -> Result<Vec<crate::trash::TrashSummary>> {
+        Ok(Vec::new())
+    }
+
+    /// Forget one entry. Not there is not an error.
+    fn delete_trashed(&self, id: crate::id::TrashId) -> Result<()> {
+        let _ = id;
+        Ok(())
+    }
+
+    /// The ids of every entry deleted at or before `cutoff`, oldest first:
+    /// what the sweep lets go of.
+    fn trashed_before(&self, cutoff: jiff::Timestamp) -> Result<Vec<crate::id::TrashId>> {
+        let _ = cutoff;
+        Ok(Vec::new())
+    }
+
     // ---- connections ------------------------------------------------------
 
     /// The MCP servers the assistant may use -- see [`crate::connection`] --

@@ -27,7 +27,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    Args, CalendarWriter, Tool, ToolContext, day, flag, list, one_line, one_of, schema, text,
+    Args, CalendarWriter, Hears, Keeps, Recoverable, Tool, ToolContext, day, flag, list, one_line,
+    one_of, schema, text,
 };
 use crate::calendar::{
     Attendee, Calendar, CalendarAccess, CalendarOrigin, EditableEvent, EventDraft, EventScope,
@@ -43,20 +44,24 @@ use crate::zone::zone_of;
 const THIS_COMPUTER: &str = "this_computer";
 
 pub(super) static TOOLS: &[Tool] = &[
-    tool!(
-        "list_calendars",
-        Read,
-        Calendars,
-        schema(vec![], &[]),
-        "Every calendar here and whether new events can go on it: this computer \
+    Tool {
+        hears: Some(Hears::Own),
+        ..tool!(
+            "list_calendars",
+            Read,
+            Calendars,
+            schema(vec![], &[]),
+            "Every calendar here and whether new events can go on it: this computer \
          (the person's own planned time), each signed-in account's calendars (Google, \
          Microsoft, iCloud and the like), and subscribed feeds, which are read-only. Says \
          which one new events go to by default. Call it when the person names a calendar, \
          to find its id for create_event.",
-        run_list_calendars
-    ),
+            run_list_calendars
+        )
+    },
     Tool {
         outward_when: Some(invites_anybody),
+        keeps: Some(Keeps::No),
         ..tool!(
             "create_event",
             Write,
@@ -108,6 +113,7 @@ pub(super) static TOOLS: &[Tool] = &[
     },
     Tool {
         outward_when: Some(notifies_anybody),
+        keeps: Some(Keeps::No),
         ..tool!(
             "update_event",
             Write,
@@ -161,6 +167,8 @@ pub(super) static TOOLS: &[Tool] = &[
     },
     Tool {
         outward_when: Some(cancels_on_anybody),
+        keeps: Some(Keeps::No),
+        recoverable: Recoverable::When(can_be_put_back),
         ..tool!(
             "delete_event",
             Destructive,
@@ -664,6 +672,9 @@ fn run_create_event(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
             }))
         }
         Target::Account(calendar) => {
+            if !draft.attendees.is_empty() {
+                require_send(ctx, calendar.id, "create_event")?;
+            }
             let created = writer(ctx)?.create(calendar.id, &draft)?;
             Ok(json!({
                 "ok": true,
@@ -716,6 +727,17 @@ fn has_guests(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
         Ok(event) => !event.attendees.is_empty(),
         Err(_) => true,
     }
+}
+
+/// Whether an MCP client may make `calendar`'s server email people: only when
+/// the account's owner has let that client send. Nothing to ask of a calendar
+/// that is not an account's, or of a caller that is not an MCP client -- see
+/// [`super::mail::require_send_for_invitations`].
+fn require_send(ctx: &ToolContext<'_>, calendar: CalendarId, tool: &str) -> Result<()> {
+    let Some(account_id) = ctx.vault.calendar(calendar)?.origin.account_id() else {
+        return Ok(());
+    };
+    super::mail::require_send_for_invitations(ctx, &ctx.vault.account(account_id)?, tool)
 }
 
 /// The event as its server has it now, refusing one the person cannot
@@ -836,6 +858,28 @@ fn apply_update(
     Ok((draft, scope))
 }
 
+/// Whether a delete can be undone from Recently deleted: the event is on a
+/// calendar of the vault's own, which keeps it whole, or it has no guests, so
+/// putting it back makes it again through the same server-first path without
+/// emailing anybody twice. One whose guests were sent a cancellation cannot
+/// be unsent, so it always asks. Read from the stored copy, as
+/// [`has_guests`] is; an event that is not found is not promised back.
+///
+/// Mirrors what the service keeps (`accountcal::restore::is_kept`): on a
+/// synced calendar a whole series is never kept -- the stored copy has no rule
+/// to make it again from -- so a `scope=series` delete of a repeating event is
+/// not promised back, and neither is one with guests of either kind.
+fn can_be_put_back(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
+    let Ok(id) = event_id(args) else { return false };
+    let Ok(event) = ctx.vault.event(id) else { return false };
+    let Ok(scope) = scope_from(args) else { return false };
+    if ctx.vault.calendar(event.calendar_id).is_ok_and(|c| c.origin.account_id().is_none()) {
+        return true;
+    }
+    let whole_series = scope == EventScope::Series && event.series.is_some();
+    !whole_series && event.guests.is_empty() && event.attendees.is_empty()
+}
+
 /// The card an `update_event` that reaches guests is confirmed on. Names
 /// the new title, location and description rather than only saying they
 /// change -- the guests are sent the new words, so the person approving
@@ -935,6 +979,13 @@ fn run_update_event(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
                 .into(),
         ));
     }
+    // An invitation, a change to a guest list and a change an invited guest is
+    // told of all go out by the server in the person's name.
+    if notifies_anybody(ctx, args)
+        && let Ok(event) = ctx.vault.event(id)
+    {
+        require_send(ctx, event.calendar_id, "update_event")?;
+    }
     writer(ctx)?.update(id, &draft, scope)?;
     Ok(json!({
         "ok": true,
@@ -976,6 +1027,9 @@ fn run_delete_event(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
              needs cancelling and leave it to them."
                 .into(),
         ));
+    }
+    if !event.attendees.is_empty() {
+        require_send(ctx, event.calendar_id, "delete_event")?;
     }
     let scope = scope_from(args)?;
     writer(ctx)?.delete(id, scope)?;

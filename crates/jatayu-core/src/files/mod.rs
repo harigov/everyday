@@ -219,6 +219,29 @@ pub enum FileOrigin {
 }
 
 impl FileOrigin {
+    /// The domain whose records this file belongs to, besides Files itself:
+    /// a picture in a journal entry is the journal's as much as the folder's.
+    ///
+    /// A caller allowed Files and not this domain -- an MCP token minted for
+    /// tidying photos, a device paired for the Files app -- is shown none of
+    /// these files and refused each by id. The one table every door reads
+    /// (`jatayu_service::domains::files`, the server's `/v1/files`, the
+    /// assistant's file tools), so a new origin is decided once. `None` for a
+    /// file that is the folder's own.
+    pub fn domain(self) -> Option<crate::agent::tools::Domain> {
+        use crate::agent::tools::Domain;
+        match self {
+            FileOrigin::Files | FileOrigin::Found => None,
+            FileOrigin::Journal => Some(Domain::Journals),
+            FileOrigin::Notes => Some(Domain::Notes),
+            FileOrigin::Assistant | FileOrigin::Chat => Some(Domain::Agent),
+            FileOrigin::Mail => Some(Domain::Mail),
+            FileOrigin::Jobs => Some(Domain::Jobs),
+            FileOrigin::Health => Some(Domain::Health),
+            FileOrigin::Feed => Some(Domain::News),
+        }
+    }
+
     pub const ALL: [FileOrigin; 10] = [
         FileOrigin::Files,
         FileOrigin::Found,

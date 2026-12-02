@@ -179,10 +179,16 @@ pub async fn tick(service: &Arc<Service>) {
         service.state.sched.forget_whole_look();
         return;
     }
-    if vault.forget_key_if_idle() {
-        service.state.sched.forget_whole_look();
-        service.locked().await;
-        return;
+    // Under the lock gate, as the lock and unlock commands are: an unlock
+    // landing between forgetting the key and `locked()` would otherwise have
+    // its freshly started tasks stopped under a live key.
+    {
+        let _gate = service.lock_gate().await;
+        if vault.forget_key_if_idle() {
+            service.state.sched.forget_whole_look();
+            service.locked().await;
+            return;
+        }
     }
     // A second copy of the application holds the write claim. Reading is
     // fine and writing is not, and every routine writes something.
@@ -1737,6 +1743,7 @@ async fn resume(
     // happens, including a timeout.
     service.set_running_routine(Some(routine.name.clone()));
     let turn = Turn {
+        caller_withheld: Vec::new(),
         service: service.clone(),
         vault: vault.clone(),
         pending: service.pending(),

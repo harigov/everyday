@@ -411,6 +411,9 @@ pub enum Kind {
     /// the variant has to exist before the first task does, and the first
     /// task is mail's, not phase 0's.
     BackgroundTask,
+    /// Something went into, came out of, or left Recently deleted -- see
+    /// `jatayu_core::trash`. Raised beside the restored record's own change.
+    Trash,
 }
 
 impl Kind {
@@ -469,7 +472,8 @@ impl Kind {
             | Kind::Food
             | Kind::Meal
             | Kind::HealthSample => Some(Scope::Health),
-            Kind::Settings | Kind::BackgroundTask => None,
+            // Entries of every domain: only a whole copy of the app is told.
+            Kind::Settings | Kind::BackgroundTask | Kind::Trash => None,
         }
     }
 }
@@ -550,6 +554,7 @@ impl TryFrom<Kind> for RecordKind {
             Kind::AssistantBook => Err(()),
             // Not a record: a supervisor task's status.
             Kind::BackgroundTask => Err(()),
+            Kind::Trash => Err(()),
         }
     }
 }

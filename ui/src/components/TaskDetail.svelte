@@ -772,8 +772,8 @@
     <ConfirmDialog
       title={'Delete “' + (task.title || 'this task') + '”?'}
       detail={todo.progressOf(task.id)[1] > 0
-        ? 'Its subtasks and every block of time booked against them go too. This cannot be undone.'
-        : 'Any time booked against it goes too. This cannot be undone.'}
+        ? 'Its subtasks and every block of time booked against them go too. It goes to Recently deleted first, where it can be put back.'
+        : 'Any time booked against it goes too. It goes to Recently deleted first, where it can be put back.'}
       confirmLabel="Delete task"
       onconfirm={() => {
         confirming = false

@@ -71,6 +71,7 @@ mod templates;
 mod tests;
 pub mod touched;
 mod trackers;
+mod trash;
 pub mod upnext_entry;
 mod writing;
 

@@ -357,20 +357,12 @@ fn a_tracker_counting_health_is_not_there_for_a_caller_kept_from_health() {
         ("tracker_summary", json!({ "tracker_id": id })),
         ("list_readings", json!({ "tracker_id": id })),
         ("log_reading", json!({ "tracker_id": id, "value": 1 })),
-        ("set_target", json!({ "tracker_id": id, "per": "day", "min": 8000 })),
     ] {
         let said = refused(&mcp, tool, args);
         assert!(said.contains("not found"), "{tool}: {said}");
     }
-    // And one cannot be made.
-    for measure in ["health", "health:steps"] {
-        let said = refused(
-            &mcp,
-            "set_target",
-            json!({ "measure": measure, "health_metric": "weight", "per": "day", "min": 1 }),
-        );
-        assert!(said.contains("Health"), "{measure}: {said}");
-    }
+    // (`set_target`, which could once make a Health-counting tracker, is
+    // refused over MCP outright now, so it is not exercised here.)
     assert_eq!(vault.trackers().unwrap().len(), 2, "nothing was made");
 }
 

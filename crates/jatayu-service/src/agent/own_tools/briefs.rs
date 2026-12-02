@@ -83,7 +83,7 @@ pub(in crate::agent) fn readable(
         .to_zoned(jiff::tz::TimeZone::get(zone).unwrap_or(jiff::tz::TimeZone::UTC))
         .date();
     let ctx = ToolContext::new(vault, today, zone)
-        .with_withheld(withheld_for(meta.job))
+        .with_withheld(&meta.withheld)
         .with_caller(ToolCaller::Assistant { conversation: meta.conversation })
         .with_assistant_provider(provider.to_string());
     tools::readable_thread(&ctx, id, tool).map_err(|e| ToolExecutionError::other(e.to_string()))

@@ -122,26 +122,32 @@ fn resolve_caller(ctx: &Ctx, claimed: Option<WireCaller>) -> CommandResult<Optio
 /// The domains whose records this caller may not see even through a tool of
 /// another domain -- what `ToolContext::withheld` is given.
 ///
-/// The [private domains](tools::PRIVATE_DOMAINS) -- records so private that
-/// holding a scope for some other domain is not leave to see them: Money,
-/// Screen time, Files and Health today. One is withheld when the connection does not hold its scope at
-/// all, and -- for an MCP client, where a token is minted as `All` unless its
-/// owner narrows it and most were minted before those domains existed -- when
-/// it holds it only through `All` rather than naming it, the rule
-/// `jatayu_server::mcp` keeps for those domains' own tools. The assistant's
-/// own writing and the trackers that count them can quote any of the four, so
-/// the tools that hand those over consult this list.
+/// The domains a connection may not have read through another domain's tool:
+/// every domain whose scope it does not hold, and -- for an MCP client, where a
+/// token is minted as `All` unless its owner narrows it and most were minted
+/// before those domains existed -- every [private domain](tools::PRIVATE_DOMAINS)
+/// (Money, Screen time, Files, Health) it holds only through `All` rather than
+/// naming it, the rule `jatayu_server::mcp` keeps for those domains' own
+/// tools. A file of another domain's origin, the assistant's own writing and
+/// the trackers that count a metric can each carry another domain's records,
+/// so the tools that hand those over consult this list
+/// (`ToolContext::withheld`, `Tool::draws_from`).
 ///
 /// Empty for the vault's owner: the window, the CLI and a paired copy of this
 /// application hold `All` and are not MCP.
-fn withheld_domains(ctx: &Ctx, caller: Option<&ToolCaller>) -> Vec<tools::Domain> {
+pub(crate) fn withheld_domains(ctx: &Ctx, caller: Option<&ToolCaller>) -> Vec<tools::Domain> {
     let mcp = matches!(caller, Some(ToolCaller::Mcp { .. }));
-    tools::PRIVATE_DOMAINS
+    tools::Domain::ALL
         .iter()
         .copied()
         .filter(|domain| {
             let scope = scope_of(*domain);
-            !ctx.holds(scope) || (mcp && !ctx.names(scope))
+            // Any domain the caller does not hold, and a private one an MCP
+            // token does not name: a client paired for the Files app holds
+            // Files and not Mail, so a mail attachment among the files, or a
+            // memory written from a mail, is not its to read.
+            !ctx.holds(scope)
+                || (mcp && tools::PRIVATE_DOMAINS.contains(domain) && !ctx.names(scope))
         })
         .collect()
 }
@@ -673,17 +679,17 @@ mod tests {
     fn a_caller_without_a_scope_is_kept_from_its_domain_even_when_not_mcp() {
         use tools::Domain;
         // A paired phone narrowed to Tasks, say: no claim to be MCP, and still
-        // not somebody who may read Health through the assistant's writing.
+        // not somebody who may read Health -- or the journal, or mail --
+        // through the assistant's writing or a file of that origin.
         let tasks_only = Ctx { caller: Caller::Local, scopes: vec![Scope::Tasks], ..Ctx::local() };
-        assert_eq!(
-            withheld_domains(&tasks_only, None),
-            vec![Domain::Money, Domain::ScreenTime, Domain::Files, Domain::Health]
-        );
+        let all_but = |kept: &[Domain]| -> Vec<Domain> {
+            Domain::ALL.iter().copied().filter(|d| !kept.contains(d)).collect()
+        };
+        assert_eq!(withheld_domains(&tasks_only, None), all_but(&[Domain::Tasks]));
         let with_health = Ctx { scopes: vec![Scope::Tasks, Scope::Health], ..tasks_only };
-        assert_eq!(
-            withheld_domains(&with_health, None),
-            vec![Domain::Money, Domain::ScreenTime, Domain::Files]
-        );
+        assert_eq!(withheld_domains(&with_health, None), all_but(&[Domain::Tasks, Domain::Health]));
+        // The vault's owner, through `All`, is kept from nothing.
+        assert!(withheld_domains(&Ctx::local(), None).is_empty());
     }
 
     #[test]

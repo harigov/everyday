@@ -932,6 +932,86 @@ async fn connect_with(
         })?
 }
 
+/// Whether `ip` is on this computer or a private network: loopback,
+/// unspecified, private, link-local, shared (CGNAT, which holds a tailnet's
+/// `100.64.0.0/10`) and unique-local addresses, and an IPv4 address carried
+/// inside an IPv6 one. The address-side half of the check the service makes
+/// on what a person typed; see [`reach_public_only`].
+fn is_inward(ip: std::net::IpAddr) -> bool {
+    // An IPv4 address written inside an IPv6 one -- `::ffff:a.b.c.d`, the
+    // old `::a.b.c.d`, NAT64's `64:ff9b::/96` and 6to4's `2002::/16` -- is
+    // judged as the IPv4 address it names.
+    if let std::net::IpAddr::V6(v6) = ip {
+        let s = v6.segments();
+        let low = |a: u16, b: u16| {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+                (a >> 8) as u8,
+                (a & 0xff) as u8,
+                (b >> 8) as u8,
+                (b & 0xff) as u8,
+            ))
+        };
+        if s[..5] == [0; 5] && s[5] == 0xffff {
+            return is_inward(low(s[6], s[7]));
+        }
+        if s[..6] == [0; 6] && s[6..] != [0, 0] && s[6..] != [0, 1] {
+            return is_inward(low(s[6], s[7]));
+        }
+        if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0; 4] {
+            return is_inward(low(s[6], s[7]));
+        }
+        if s[0] == 0x2002 {
+            return is_inward(low(s[1], s[2]));
+        }
+    }
+    // The same ranges as `jatayu_service::http::is_forbidden_address` (this
+    // crate cannot depend on the service): 0.0.0.0/8, 192.0.0.0/24,
+    // 198.18.0.0/15 and 224.0.0.0/3 beyond what the standard predicates and
+    // the app's "says it is home" list cover.
+    let reserved = match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 0
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (18..=19).contains(&o[1]))
+                || o[0] >= 224
+        }
+        std::net::IpAddr::V6(v6) => {
+            let s0 = v6.segments()[0];
+            s0 & 0xff00 == 0xff00 || (s0 == 0x0064 && v6.segments()[1] == 0xff9b)
+        }
+    };
+    reserved
+        || ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        // Same list the app uses for "a name that says it is home".
+        || jatayu_core::chat::is_private_network_host(&ip.to_string())
+}
+
+/// Resolve `host`, and on a server holding several people refuse it if any
+/// answer is on the server's own network; hand back the addresses to connect
+/// to, which are the ones that were checked.
+///
+/// The service refuses a typed host that *says* it is private, but a public
+/// name can resolve inward, and a person's mail server is reached from the
+/// server's own network. Done here, in the connector, so that the address
+/// that was checked is the address connected to (no second lookup for a
+/// rebinding answer to change). A personal installation connects as it
+/// always did.
+pub(crate) async fn reach_public_only(host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>> {
+    let found: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host((host, port)).await.map_err(classify_io)?.collect();
+    if jatayu_core::host::is_multi_user() && found.iter().any(|a| is_inward(a.ip())) {
+        return Err(MailError::Protocol(
+            "this server is shared, so it cannot connect to an address on its own network; \
+             use a server on the internet"
+                .into(),
+        ));
+    }
+    Ok(found)
+}
+
 async fn open(
     host: &str,
     port: u16,
@@ -939,7 +1019,12 @@ async fn open(
     credential: Credential,
     verifier: Verifier,
 ) -> Result<ImapSession> {
-    let tcp = TcpStream::connect((host, port)).await.map_err(classify_io)?;
+    let tcp = if jatayu_core::host::is_multi_user() {
+        let addrs = reach_public_only(host, port).await?;
+        TcpStream::connect(&addrs[..]).await.map_err(classify_io)?
+    } else {
+        TcpStream::connect((host, port)).await.map_err(classify_io)?
+    };
     notice_when_dead(&tcp);
 
     let mut session = match security {

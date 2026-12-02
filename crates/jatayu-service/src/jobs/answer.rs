@@ -191,6 +191,7 @@ pub async fn answer_now(
 
     let prompt = follow_up_prompt(&job, note.as_ref().map(|(id, title)| (*id, title.as_str())));
     let turn = Turn {
+        caller_withheld: Vec::new(),
         service: service.clone(),
         vault: vault.clone(),
         pending: service.pending(),

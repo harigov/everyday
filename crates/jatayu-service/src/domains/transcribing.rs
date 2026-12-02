@@ -48,11 +48,27 @@ async fn transcribe_episode(svc: Arc<Service>, _ctx: Ctx, args: StoryRef) -> Com
 }
 
 /// Transcribe a recording or a film in Files. One kept by Health is refused.
-async fn transcribe_file(svc: Arc<Service>, _ctx: Ctx, args: FileRef) -> CommandResult<()> {
+async fn transcribe_file(svc: Arc<Service>, ctx: Ctx, args: FileRef) -> CommandResult<()> {
+    // Its words become a note and its text is read by a model: the file is
+    // read as surely as by opening it, so Files' scope as well as the Feed's.
+    ctx.require(crate::ctx::Scope::Files)?;
     let vault = svc.require_unlocked()?;
     ready_to_write(&vault)?;
     let id = args.id;
-    blocking(move || transcribe::check_recording(&vault.file(id)?)).await?;
+    blocking(move || {
+        let file = vault.file(id)?;
+        // Files' scope is not the scope of the file's own origin: a voice
+        // memo kept from mail is Mail's, whoever holds Files.
+        if !super::files::sees_origin(&ctx, file.origin) {
+            return Err(CommandError::new(
+                codes::FORBIDDEN,
+                "that file belongs to another part of Jatayu, which this connection is not \
+                 allowed to reach",
+            ));
+        }
+        transcribe::check_recording(&file)
+    })
+    .await?;
     transcribe::request_again(&svc, Job::File(args.id));
     Ok(())
 }

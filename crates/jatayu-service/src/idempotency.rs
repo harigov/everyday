@@ -56,6 +56,20 @@ pub struct Idempotency {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
 }
 
+/// A hash of a command's arguments, for the slot's key.
+///
+/// The id alone is the client's to mint, so a client that reuses one -- a
+/// counter that restarted, a second device sharing a prefix -- would be handed
+/// the first request's result for a different one. Keyed by the arguments too,
+/// that retry runs instead. Not a security boundary and not stable across
+/// builds, which a five-minute cache has no need of.
+pub fn args_hash(args: &Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    args.to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
 /// What a caller got when it asked for a slot.
 pub enum Claim {
     /// This caller runs the command and must call [`Idempotency::fulfil`].
@@ -102,6 +116,16 @@ impl Idempotency {
         });
         slots.insert(key.to_string(), slot.clone());
         Claim::Mine(slot)
+    }
+
+    /// Forget every recorded answer, at lock.
+    ///
+    /// What is kept is a command's result -- the vault's own words, in the
+    /// clear -- and a lock is the promise that nothing of that is left
+    /// readable in memory. Callers already waiting on a slot hold it
+    /// themselves and are still answered; only a *later* retry starts afresh.
+    pub fn clear(&self) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// Record what the command answered, and wake anyone waiting.
@@ -243,5 +267,27 @@ mod tests {
         let cache = Idempotency::default();
         assert!(matches!(cache.claim("device-a:1"), Claim::Mine(_)));
         assert!(matches!(cache.claim("device-b:1"), Claim::Mine(_)));
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_arguments_hash_alike_and_different_ones_do_not() {
+        let a = serde_json::json!({"id": 1, "text": "one"});
+        assert_eq!(args_hash(&a), args_hash(&a.clone()));
+        assert_ne!(args_hash(&a), args_hash(&serde_json::json!({"id": 1, "text": "two"})));
+    }
+
+    #[test]
+    fn locking_forgets_recorded_answers() {
+        let cache = Idempotency::default();
+        let Claim::Mine(slot) = cache.claim("k") else { panic!("first claim is ours") };
+        cache.fulfil(&slot, Ok(Value::Null));
+        assert!(matches!(cache.claim("k"), Claim::Theirs(_)));
+        cache.clear();
+        assert!(matches!(cache.claim("k"), Claim::Mine(_)));
     }
 }

@@ -57,6 +57,15 @@ pub(crate) fn help_text() -> String {
     )
 }
 
+/// Whether a `fetch` question's subject names an application or a file on the
+/// computer rather than an address -- the gate's `open_subject` wording.
+fn opens_on_computer(subject: &str) -> bool {
+    let subject = subject.trim();
+    subject.starts_with("the application ")
+        || subject.starts_with("the file ")
+        || subject == "a file from Files"
+}
+
 /// The question put to the owner for a call that needs their say.
 ///
 /// `subject` is what the assistant's tools name the thing as -- the record's
@@ -75,16 +84,31 @@ pub(crate) fn confirmation_question(
     let site = site.map(one_line).filter(|site| !site.is_empty());
     let mut markdown = match kind {
         "destructive" if subject.is_empty() => {
-            "**I want to delete something, but I can't say what.** That can't be undone."
+            "**I want to delete something, but I can't say what.** Whatever can be restored \
+             goes to Recently deleted; the rest can't be undone."
                 .to_string()
         }
         "destructive" => {
-            format!("**Delete {}?** That can't be undone.", escape_markdown(&one_line(subject)))
+            // The question does not say which a delete is: most go to Recently
+            // deleted and can be put back, a few are for good.
+            format!(
+                "**Delete {}?** If it can be restored it goes to Recently deleted; if not, \
+                 that can't be undone.",
+                escape_markdown(&one_line(subject))
+            )
         }
         "outward" => with_quote("**This reaches someone outside your vault.**", subject),
         "search" => with_quote(
             "**Search the web for this?** I've read your mail in this conversation, so I'm \
              checking before words from it leave your machine.",
+            subject,
+        ),
+        // The gate asks this of a program or a file opened on the computer too,
+        // naming it ("the application Terminal", "the file x.pdf"): no address
+        // and no site to speak of.
+        "fetch" if opens_on_computer(subject) => with_quote(
+            "**Open this application or file on your computer?** I put the request together \
+             myself rather than you asking for it.",
             subject,
         ),
         "fetch" => {

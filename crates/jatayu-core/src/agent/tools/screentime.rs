@@ -26,7 +26,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Args, MAX_LIMIT, Tool, ToolContext, Window, day, flag, number, schema, text};
+use super::{Args, Hears, MAX_LIMIT, Tool, ToolContext, Window, day, flag, number, schema, text};
 use crate::error::{Error, Result};
 use crate::id::ScreenCategoryId;
 use crate::screentime::{ScreenCategory, ScreenQuery, ScreenReport, SpanKind, domain};
@@ -34,47 +34,50 @@ use crate::screentime::{ScreenCategory, ScreenQuery, ScreenReport, SpanKind, dom
 /// How many apps and sites an answer lists when nobody says.
 const DEFAULT_ITEMS: u32 = 10;
 
-pub(super) static TOOLS: &[Tool] = &[tool!(
-    "screen_time",
-    Read,
-    ScreenTime,
-    schema(
-        vec![
-            ("from", day("First day, inclusive. Defaults to `to`.")),
-            ("to", day("Last day, inclusive. Defaults to today. At most 400 days in all.")),
-            (
-                "category",
-                text(
-                    "Only this screen time category, by name (e.g. \"Social\", \"Work\"), or \
-                     \"uncategorized\" for apps and sites in none."
-                )
-            ),
-            (
-                "item",
-                text(
-                    "Only this app or site: its key as an earlier answer gave it (app:firefox, \
-                     site:youtube.com), its name as shown (\"YouTube\"), or a web address."
-                )
-            ),
-            ("limit", number("Most apps and sites to list. Defaults to 10, capped at 200.")),
-            (
-                "by_device",
-                flag("Also split the total by computer. Only when they ask about one machine.")
-            ),
-        ],
-        &[]
-    ),
-    "How long they spent on which apps and websites, from the Screen time app, which \
-     records what was focused on each of their computers \u{2014} never what was typed or \
-     shown. Answers total_minutes for the range, the top apps and sites (key, name, app or \
-     site, minutes, category), minutes per category, minutes per day when the range is \
-     longer than a day, and previous_total_minutes for the range of the same length just \
-     before, for 'more or less than last week?'. A browser's time is split by site where \
-     the browser extension is installed; browser_other marks what was left over in the \
-     browser itself. Defaults to today. Window titles are never available. To set a limit \
-     or a goal on screen time, use set_target with measure 'screen'.",
-    run_screen_time
-)];
+pub(super) static TOOLS: &[Tool] = &[Tool {
+    hears: Some(Hears::Strangers),
+    ..tool!(
+        "screen_time",
+        Read,
+        ScreenTime,
+        schema(
+            vec![
+                ("from", day("First day, inclusive. Defaults to `to`.")),
+                ("to", day("Last day, inclusive. Defaults to today. At most 400 days in all.")),
+                (
+                    "category",
+                    text(
+                        "Only this screen time category, by name (e.g. \"Social\", \"Work\"), or \
+                         \"uncategorized\" for apps and sites in none."
+                    )
+                ),
+                (
+                    "item",
+                    text(
+                        "Only this app or site: its key as an earlier answer gave it (app:firefox, \
+                         site:youtube.com), its name as shown (\"YouTube\"), or a web address."
+                    )
+                ),
+                ("limit", number("Most apps and sites to list. Defaults to 10, capped at 200.")),
+                (
+                    "by_device",
+                    flag("Also split the total by computer. Only when they ask about one machine.")
+                ),
+            ],
+            &[]
+        ),
+        "How long they spent on which apps and websites, from the Screen time app, which \
+         records what was focused on each of their computers \u{2014} never what was typed or \
+         shown. Answers total_minutes for the range, the top apps and sites (key, name, app or \
+         site, minutes, category), minutes per category, minutes per day when the range is \
+         longer than a day, and previous_total_minutes for the range of the same length just \
+         before, for 'more or less than last week?'. A browser's time is split by site where \
+         the browser extension is installed; browser_other marks what was left over in the \
+         browser itself. Defaults to today. Window titles are never available. To set a limit \
+         or a goal on screen time, use set_target with measure 'screen'.",
+        run_screen_time
+    )
+}];
 
 fn run_screen_time(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let (from, to) = args.window(ctx, Window::Back(0))?;

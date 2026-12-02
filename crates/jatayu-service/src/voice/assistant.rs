@@ -129,6 +129,7 @@ impl VoiceAssistant for ServiceAssistant {
             let prompt = if first_wake_turn { without_the_name(prompt) } else { prompt };
             let vault = service.require()?;
             let turned = crate::agent::run_turn_routed(Turn {
+                caller_withheld: Vec::new(),
                 service: service.clone(),
                 vault,
                 pending: service.pending(),

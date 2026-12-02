@@ -240,7 +240,9 @@
 {#if pendingDelete}
   <ConfirmDialog
     title="Delete this skill?"
-    detail={'“' + pendingDelete.name + '” will be removed. This cannot be undone.'}
+    detail={'“' +
+      pendingDelete.name +
+      '” will be removed. It goes to Recently deleted first, where it can be put back.'}
     confirmLabel="Delete"
     onconfirm={remove}
     oncancel={() => (pendingDelete = null)}

@@ -1218,7 +1218,7 @@
 {#if confirming}
   <ConfirmDialog
     title={'Delete “' + item.title + '”?'}
-    detail="Its notes, its rating and its whole history go with it. This cannot be undone."
+    detail="Its notes, its rating and its whole history go with it. It goes to Recently deleted first, where it can be put back."
     confirmLabel="Delete"
     onconfirm={() => {
       confirming = false

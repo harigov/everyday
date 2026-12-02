@@ -2770,6 +2770,26 @@
         {
           "name": "id",
           "required": true,
+          "type": "TrashId"
+        }
+      ],
+      "changes": {
+        "kind": "trash",
+        "op": "deleted"
+      },
+      "effect": "destructive",
+      "name": "delete_trash",
+      "orScope": null,
+      "returns": "void",
+      "scope": "all",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
           "type": "string"
         }
       ],
@@ -3243,6 +3263,20 @@
       "orScope": null,
       "returns": "number",
       "scope": "mail",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": {
+        "kind": "trash",
+        "op": "deleted"
+      },
+      "effect": "destructive",
+      "name": "empty_trash",
+      "orScope": null,
+      "returns": "number",
+      "scope": "all",
       "sensitive": false,
       "streams": false
     },
@@ -5589,6 +5623,17 @@
       "orScope": null,
       "returns": "TxnPage",
       "scope": "money",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "list_trash",
+      "orScope": null,
+      "returns": "TrashSummary[]",
+      "scope": "all",
       "sensitive": false,
       "streams": false
     },
@@ -8170,6 +8215,26 @@
       "orScope": null,
       "returns": "FileEntry[]",
       "scope": "files",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "TrashId"
+        }
+      ],
+      "changes": {
+        "kind": "trash",
+        "op": "deleted"
+      },
+      "effect": "write",
+      "name": "restore_trash",
+      "orScope": null,
+      "returns": "TrashSummary",
+      "scope": "all",
       "sensitive": false,
       "streams": false
     },

@@ -91,6 +91,9 @@ export const SETTINGS_TABS = [
   // BackupPanel.
   'backup',
   'data',
+  // What was deleted lately and can still be put back, from every app. See
+  // RecentlyDeleted.
+  'trash',
   'vault',
   // Administering a server that holds several people's vaults: who is on it,
   // invitations, devices, the shared models, backups and usage. Drawn only on

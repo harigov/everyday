@@ -129,17 +129,23 @@ async fn backup_settings(
 
 async fn save_backup_settings(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: SaveBackupSettings,
 ) -> CommandResult<BackupView> {
     not_managed(&svc.state.backup)?;
     let slot = svc.state.backup.clone();
-    let view = svc
-        .on_vault(move |vault| {
-            vault.save_backup_settings(&args.settings)?;
-            view(&slot, vault)
-        })
-        .await?;
+    // Every copy is the whole vault, sealed, sent to the destination -- and
+    // the stored bucket keys with it -- so moving it is the owner's alone.
+    let owner = ctx.require_owner_for_destination(svc.now());
+    let vault = svc.require()?;
+    let view = blocking(move || {
+        if vault.backup_settings()?.destination != args.settings.destination {
+            owner?;
+        }
+        vault.save_backup_settings(&args.settings)?;
+        Ok(view(&slot, &vault)?)
+    })
+    .await?;
     // Turning backups on, or changing how often, can make one due now.
     backup::task::wake(&svc);
     Ok(view)
@@ -147,9 +153,10 @@ async fn save_backup_settings(
 
 async fn set_backup_keys(
     svc: Arc<Service>,
-    _ctx: Ctx,
+    ctx: Ctx,
     args: SetBackupKeys,
 ) -> CommandResult<BackupView> {
+    ctx.require_owner_for_destination(svc.now())?;
     not_managed(&svc.state.backup)?;
     let slot = svc.state.backup.clone();
     svc.on_vault(move |vault| {

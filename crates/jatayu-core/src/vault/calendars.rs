@@ -288,6 +288,18 @@ impl Vault {
         self.with_calendars(|c| c.get_event(id))
     }
 
+    /// Write one event back to its calendar under its own id, for Recently
+    /// deleted. A calendar that is gone is an error, not a quiet drop.
+    pub(crate) fn put_back_event(&self, event: &Event) -> Result<()> {
+        self.writable()?;
+        self.calendar(event.calendar_id)?;
+        self.with_calendars(|c| {
+            c.upsert_events(event.calendar_id, std::slice::from_ref(event), &[])
+        })?;
+        self.wrote(RecordKind::Event, event.id);
+        Ok(())
+    }
+
     /// How many events are held for one calendar.
     pub fn event_count(&self, id: CalendarId) -> Result<u64> {
         self.with_calendars(|c| c.count_events(id))

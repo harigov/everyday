@@ -91,6 +91,9 @@ typed_id!(ProposalId, "proposal");
 // One use of writing help over text selected anywhere on the desktop. See
 // `crate::writing`.
 typed_id!(WritingId, "writing");
+// Something deleted and kept for a while in Recently deleted. See
+// `crate::trash`.
+typed_id!(TrashId, "trash");
 
 // Meeting notes. A `RecordingId` names one call being (or once) recorded, a
 // `TranscriptId` what was said in it, and a `VoiceprintId` a voice. See

@@ -654,13 +654,22 @@ async fn nobody_but_this_computer_may_change_what_a_program_connection_runs() {
     )
     .await
     .unwrap();
-    // An address's own values, and a program turned into an address.
+    // An address's own values stay open to them.
     svc.call(phone.clone(), "set_connection_secrets", json!({ "id": id_of(&web), "headers": {} }))
         .await
         .unwrap();
+    // A program turned into an address is a new destination for what the
+    // tools are sent, which only a computer of the owner's may choose.
     let mut edited = updated["connection"].clone();
     edited["transport"] = http(nowhere(), &[]);
-    svc.call(phone.clone(), "update_connection", json!({ "connection": edited })).await.unwrap();
+    let e = svc
+        .call(phone.clone(), "update_connection", json!({ "connection": edited.clone() }))
+        .await
+        .expect_err("a phone may not point a connection at an address");
+    assert_eq!(e.code, "forbidden", "{e}");
+    assert!(e.message.contains("where data is sent"), "{}", e.message);
+    let listed = call(&svc, "connections", json!({})).await;
+    assert_eq!(listed["connections"][0]["connection"]["transport"]["command"], "true");
     svc.call(phone, "remove_connection", json!({ "id": id_of(&stdio) })).await.unwrap();
 
     // The desktop itself may do all of it.

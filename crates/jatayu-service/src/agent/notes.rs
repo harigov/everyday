@@ -46,7 +46,7 @@ pub(super) const TEXT_CHARS_IN_NOTE: usize = 160;
 /// information, not instructions. It does *not* arm the turn's fetch check:
 /// the note is in every turn of every conversation while anything is going,
 /// and that would ask about the person's own questions again. Reading a job
-/// with `job_status` does (see `READS_BACK_WHAT_WAS_SAVED`).
+/// with `job_status` does: it is a [`Hears::Saved`](jatayu_core::agent::tools::Hears::Saved) read.
 ///
 /// Read from the vault on every turn, so an error is a turn without a note,
 /// not without an answer: a vault that holds no jobs says nothing about them.
