@@ -1,3 +1,23 @@
+<script module lang="ts">
+  import { friendlyDate } from '../lib/format'
+  import { isoDate } from '../lib/time'
+  import type { DeviceInfo } from '../lib/types'
+
+  /**
+   * What a paired device's row says under its name.
+   *
+   * `lastSeen` is an instant and `friendlyDate` wants a day: given the instant
+   * it drew an invalid date and threw, which took the whole panel -- the
+   * switch and "Add a computer" with it -- off the page of anybody who had
+   * paired anything.
+   */
+  export function lastUsed(device: Pick<DeviceInfo, 'expired' | 'lastSeen'>): string {
+    return device.expired
+      ? 'Not used for a month — it must pair again'
+      : `Last used ${friendlyDate(isoDate(new Date(device.lastSeen)))}`
+  }
+</script>
+
 <script lang="ts">
   // Serving this vault to other computers.
   //
@@ -12,7 +32,6 @@
   import { api } from '../lib/api'
   import { app } from '../lib/state.svelte'
   import { notify } from '../lib/notify.svelte'
-  import { friendlyDate } from '../lib/format'
   import type { ShareStatus } from '../lib/types'
   import Icon from './Icon.svelte'
   import RemoteNote from './RemoteNote.svelte'
@@ -157,9 +176,7 @@
               <b>{device.name}</b>
               {#if device.desktop}<span class="desk-tag">desk</span>{/if}
               <small>
-                {device.expired
-                  ? 'Not used for a month — it must pair again'
-                  : `Last used ${friendlyDate(device.lastSeen)}`}
+                {lastUsed(device)}
               </small>
             </span>
             <button
