@@ -62,6 +62,7 @@ import type {
   NewSource,
   NewsSource,
   NewsSourceId,
+  NewsCategorySuggestion,
   NewsletterRef,
   NewsletterSender,
   PodcastGenre,
@@ -3012,4 +3013,87 @@ export function mockMarkNotNewsletters(
   // The mock's Feed has no mail of its own to move, so two messages a
   // newsletter stand in for what the service would have moved in Mail.
   return { removed, moved: category ? removed * 2 : 0, shared: 0 }
+}
+
+/** One story gone, with its body and whatever was made for it. */
+function removeStory(id: StoryId): boolean {
+  const at = stories.findIndex((s) => s.id === id)
+  if (at < 0) return false
+  bodies.delete(id)
+  bodyOrigins.delete(id)
+  summaries.delete(id)
+  stories.splice(at, 1)
+  return true
+}
+
+/**
+ * `delete_stories {ids}`: really gone from the mock's stories. An id that is
+ * not there is passed over, as the service passes over one already deleted.
+ */
+export function mockDeleteStories(ids: StoryId[]): { deleted: number } {
+  let deleted = 0
+  for (const id of new Set(ids)) if (removeStory(id)) deleted += 1
+  return { deleted }
+}
+
+/**
+ * `clear_news_stories {sources, keepSaved}`: every story of these sources, or
+ * of all of them when none are named; saved ones stay when `keepSaved` is set.
+ */
+export function mockClearNewsStories(
+  sourceIds: NewsSourceId[] | undefined,
+  keepSaved: boolean,
+): { deleted: number } {
+  const wanted = sourceIds && sourceIds.length > 0 ? new Set(sourceIds) : null
+  const doomed = stories
+    .filter((s) => (!wanted || wanted.has(s.sourceId)) && !(keepSaved && s.saved))
+    .map((s) => s.id)
+  return mockDeleteStories(doomed)
+}
+
+/** `delete_news_sources {ids}`: each unfollowed, as `delete_news_source` does one. */
+export function mockDeleteNewsSources(ids: NewsSourceId[]): void {
+  for (const id of new Set(ids)) {
+    if (sources.some((s) => s.id === id)) mockDeleteNewsSource(id)
+  }
+}
+
+/**
+ * `suggest_news_categories {ids}`: a made-up read of each source, so the
+ * dialog has every kind of answer to draw. A one-sender newsletter gets a
+ * category -- The Algorithm reads as a promotion, the rest as newsletters --
+ * and anything else comes back with the reason the real service gives.
+ */
+export function mockSuggestNewsCategories(ids: NewsSourceId[]): NewsCategorySuggestion[] {
+  return [...new Set(ids)].map((id) => {
+    const source = sources.find((s) => s.id === id)
+    if (!source) return { id, category: null, sampled: 0, votes: [], reason: 'No longer followed.' }
+    if (source.kind.type !== 'mail') {
+      return {
+        id,
+        category: null,
+        sampled: 0,
+        votes: [],
+        reason: 'Only a newsletter from one sender can be sorted.',
+      }
+    }
+    const sampled = Math.max(2, Math.min(5, stories.filter((s) => s.sourceId === id).length))
+    if (source.title === 'The Algorithm') {
+      return {
+        id,
+        category: 'promotion' as MailCategory,
+        sampled,
+        votes: [
+          { category: 'promotion', count: sampled - 1 },
+          { category: 'newsletter', count: 1 },
+        ],
+      }
+    }
+    return {
+      id,
+      category: 'newsletter' as MailCategory,
+      sampled,
+      votes: [{ category: 'newsletter', count: sampled }],
+    }
+  })
 }

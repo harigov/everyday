@@ -26,7 +26,9 @@ import {
   KIND_LABELS,
   bodyAboutOf,
   bodyOriginOf,
+  deletedNote,
   filterStories,
+  groupByCategory,
   groupFolders,
   isPickable,
   isWebUrl,
@@ -36,6 +38,7 @@ import {
   scopeSources,
   scopeUnread,
   sortStories,
+  sortedNote,
   sourceLabel,
   storyText,
   unsubscribedNote,
@@ -48,6 +51,7 @@ import { notify } from './notify.svelte'
 import { seen, type Showing } from './onscreen'
 import { openExternal } from './open-external'
 import { schemeOrigin } from './platform'
+import { workActive } from './podcast'
 import { pref } from './prefs'
 import { readingPage, withReading } from './reading'
 import { reading } from './reading.svelte'
@@ -64,6 +68,7 @@ import type {
   OpmlImportReport,
   ItemId,
   MailCategory,
+  NewsCategorySuggestion,
   NotNewslettersReport,
   NewSource,
   NewsSource,
@@ -107,6 +112,23 @@ export type FeedScope =
   | { kind: 'upnext' }
   | { kind: 'recommended' }
   | { kind: 'history' }
+
+/**
+ * What "Delete all articles" is about to remove: which sources, named for the
+ * question that asks first, and how many articles are known to be in them.
+ * `sources` is `'all'` for every source, which the service reads as an empty
+ * list -- and which a folder with nothing in it must never be sent as.
+ */
+export interface ClearTarget {
+  sources: NewsSourceId[] | 'all'
+  /** What the confirmation names: one source's name, a folder's, or nothing for everything. */
+  names: string[]
+  /** What the whole of it is called when it is more than one source. */
+  label: string
+  articles: number
+  /** Any of it is a newsletter, whose emails stay in Mail. */
+  letters: boolean
+}
 
 /** How many hits a directory search asks for. */
 const DIRECTORY_LIMIT = 40
@@ -183,6 +205,11 @@ function precedes(a: Story, b: Story): boolean {
   const x = Date.parse(a.publishedAt)
   const y = Date.parse(b.publishedAt)
   return x !== y ? x > y : a.id > b.id
+}
+
+/** One sender's newsletter, or the source that finds them: either keeps its emails in Mail. */
+function isLetter(source: NewsSource): boolean {
+  return source.kind.type === 'mail' || source.kind.type === 'newsletters'
 }
 
 function plural(n: number, one: string, many: string): string {
@@ -314,6 +341,18 @@ class FeedState {
    * shows it until it is put away.
    */
   unsubscribeResults = $state.raw<readonly UnsubscribeOutcome[] | null>(null)
+  /**
+   * The sources the "Sort again" dialog is open for, or `null` when it is
+   * shut. Held here because it is asked from a source's menu and from the
+   * picking bar, and drawn once.
+   */
+  resort = $state.raw<readonly NewsSourceId[] | null>(null)
+  /**
+   * A request that the open story show its Summary tab, which the pane's tabs
+   * answer and put away. A number rides along so asking twice is two asks.
+   */
+  summaryAsk = $state.raw<{ id: StoryId; n: number } | null>(null)
+  #asks = 0
 
   // -- the directory: podcasts and feeds to follow ----------------------
   /** The directory sheet is open. */
@@ -679,6 +718,7 @@ class FeedState {
   /** Back to the list. */
   close(): void {
     this.selected = null
+    this.summaryAsk = null
     this.#detached = null
   }
 
@@ -1049,9 +1089,23 @@ class FeedState {
     ids: readonly NewsSourceId[],
     category: MailCategory | null,
   ): Promise<void> {
+    await this.#markNot(ids, category, true)
+  }
+
+  /**
+   * What `markNotNewsletters` does, and how many sources it took out of the
+   * Feed (`-1` when the service refused, which has been said). `say` is
+   * whether it speaks for itself: sorting several by category says it once
+   * for all of them instead.
+   */
+  async #markNot(
+    ids: readonly NewsSourceId[],
+    category: MailCategory | null,
+    say: boolean,
+  ): Promise<number> {
     const wanted = this.#bulkTargets(ids).filter((id) => this.#isNewsletter(id))
     this.stopSelecting()
-    if (wanted.length === 0) return
+    if (wanted.length === 0) return 0
     const names = this.sources
       .filter((s) => wanted.includes(s.source.id))
       .map((s) => sourceLabel(s.source))
@@ -1061,11 +1115,211 @@ class FeedState {
       report = await this.#track(api.markNotNewsletters(wanted, category))
     } catch (e) {
       await handle(e, () => this.#reloadAll())
+      return -1
+    }
+    await this.#reloadAll()
+    if (say) {
+      const said = notNewslettersNote(names, category, report)
+      notify.success(said.title, { body: said.body, key: 'feed-not-newsletters' })
+    }
+    return wanted.length
+  }
+
+  // ── sorting newsletters again ────────────────────────────────────────
+
+  /** Open the dialog that asks the decision model what each of these is. */
+  openResort(ids: readonly NewsSourceId[]): void {
+    const wanted = this.#bulkTargets(ids)
+    if (wanted.length > 0) this.resort = wanted
+  }
+
+  closeResort(): void {
+    this.resort = null
+  }
+
+  /**
+   * Ask the decision model what each of `ids` is, from a sample of its
+   * issues. Throws when the model is not set up or the ask fails: the dialog
+   * says why, in its own words, rather than a toast over a window about to
+   * be left empty.
+   */
+  async suggestCategories(ids: readonly NewsSourceId[]): Promise<NewsCategorySuggestion[]> {
+    return await api.suggestNewsCategories([...new Set(ids)])
+  }
+
+  /**
+   * Put each source in the category chosen for it. A newsletter left as a
+   * newsletter stays; every other category is one call, since the service
+   * moves a group's emails to one place. Says what happened once, at the end.
+   */
+  async applyCategories(choices: Readonly<Record<NewsSourceId, MailCategory>>): Promise<void> {
+    const kept = Object.values(choices).filter((c) => c === 'newsletter').length
+    let moved = 0
+    for (const [category, ids] of groupByCategory(choices)) {
+      const done = await this.#markNot(ids, category, false)
+      // Refused, and said: the rest are left for another try rather than half done twice.
+      if (done < 0) break
+      moved += done
+    }
+    this.resort = null
+    const said = sortedNote(moved, kept)
+    notify.success(said.title, { body: said.body, key: 'feed-sorted' })
+  }
+
+  // ── deleting what was fetched ────────────────────────────────────────
+
+  /**
+   * Delete stories, so a refresh does not bring them back. A newsletter's
+   * email stays in Mail.
+   *
+   * Off the screen at once -- the rows, the sidebar's counts, and the pane if
+   * it was showing one of them, which moves on to the story below (or above,
+   * at the end of the list) unless `advance` is off, as on a phone where the
+   * list is the place to land. Put back if the service refuses.
+   */
+  async deleteStories(ids: readonly StoryId[], opts: { advance?: boolean } = {}): Promise<void> {
+    const gone = new Set(ids)
+    if (gone.size === 0) return
+    const rows = this.visible
+    const open = this.selected
+    let next: StoryId | null = null
+    if (open && gone.has(open)) {
+      const at = rows.findIndex((s) => s.id === open)
+      if (at >= 0) {
+        next =
+          rows.slice(at + 1).find((s) => !gone.has(s.id))?.id ??
+          rows
+            .slice(0, at)
+            .reverse()
+            .find((s) => !gone.has(s.id))?.id ??
+          null
+      }
+    }
+    await optimisticRemove({
+      optimistic: () => {
+        for (const story of this.stories) {
+          if (!gone.has(story.id)) continue
+          const summary = this.sources.find((s) => s.source.id === story.sourceId)
+          if (!summary) continue
+          if (!story.read) summary.unread = Math.max(0, summary.unread - 1)
+          summary.total = Math.max(0, summary.total - 1)
+        }
+        this.stories = this.stories.filter((s) => !gone.has(s.id))
+        if (open && gone.has(open)) {
+          this.close()
+          if (next && opts.advance !== false) void this.open(next)
+        }
+      },
+      call: () => this.#track(api.deleteStories([...gone])),
+      onSuccess: () => void this.#loadSources(true),
+      rollback: () => this.#reloadAll(),
+    })
+  }
+
+  /**
+   * What "Delete all articles" would remove for a place in the sidebar, or
+   * `null` where there is nothing of the kind to delete (Up Next, History).
+   * The same sources the list, the counts and "mark all read" are made from.
+   */
+  clearTargetFor(scope: FeedScope): ClearTarget | null {
+    if (scope.kind !== 'all' && scope.kind !== 'folder' && scope.kind !== 'source') return null
+    const covered = scopeSources(scope, this.sources, this.kind)
+    if (covered.length === 0) return null
+    const everything = scope.kind === 'all' && this.kind === 'all'
+    const label =
+      scope.kind === 'folder'
+        ? scope.name
+        : everything
+          ? 'the Feed'
+          : KIND_LABELS[this.kind].toLowerCase()
+    return {
+      sources: everything ? 'all' : covered.map((s) => s.source.id),
+      names: covered.length === 1 ? [sourceLabel(covered[0]!.source)] : [],
+      label,
+      articles: covered.reduce((n, s) => n + s.total, 0),
+      letters: covered.some((s) => isLetter(s.source)),
+    }
+  }
+
+  /** The same, for the sources picked in the sidebar. */
+  clearTargetForPicked(): ClearTarget | null {
+    const covered = this.checkedSummaries
+    if (covered.length === 0) return null
+    return {
+      sources: covered.map((s) => s.source.id),
+      names: covered.length === 1 ? [sourceLabel(covered[0]!.source)] : [],
+      label: `${covered.length} sources`,
+      articles: covered.reduce((n, s) => n + s.total, 0),
+      letters: covered.some((s) => isLetter(s.source)),
+    }
+  }
+
+  /**
+   * Delete the articles of a `ClearTarget`, saved ones kept. Reloaded rather
+   * than taken off the screen first: it is a sweep of unknown size, and the
+   * list that follows is the answer.
+   */
+  async clearStories(target: ClearTarget): Promise<void> {
+    this.stopSelecting()
+    // The pane goes if its story does; a saved one stays and so does the pane.
+    const open = this.story
+    if (open && !open.saved) {
+      const inside = target.sources === 'all' || target.sources.includes(open.sourceId)
+      if (inside) this.close()
+    }
+    let report: { deleted: number }
+    try {
+      report = await this.#track(
+        api.clearNewsStories(target.sources === 'all' ? [] : target.sources, true),
+      )
+    } catch (e) {
+      await handle(e, () => this.#reloadAll())
       return
     }
     await this.#reloadAll()
-    const said = notNewslettersNote(names, category, report)
-    notify.success(said.title, { body: said.body, key: 'feed-not-newsletters' })
+    notify.success(deletedNote(report.deleted), { key: 'feed-deleted' })
+  }
+
+  /**
+   * Unfollow several at once, taking their stories with them. Unlike
+   * `unsubscribeSources` nobody is asked to stop sending: a newsletter's
+   * sender is left alone and its emails stay in Mail.
+   */
+  async unfollowSources(ids: readonly NewsSourceId[]): Promise<void> {
+    const wanted = this.#bulkTargets(ids)
+    this.stopSelecting()
+    if (wanted.length === 0) return
+    this.#dropSources(wanted)
+    try {
+      await this.#track(api.deleteNewsSources(wanted))
+    } catch (e) {
+      await handle(e, () => this.#reloadAll())
+      return
+    }
+    await this.#reloadAll()
+    notify.success(`Unfollowed ${plural(wanted.length, 'source', 'sources')}`, {
+      key: 'feed-unfollowed',
+    })
+  }
+
+  // ── summarising ──────────────────────────────────────────────────────
+
+  /**
+   * Show a story's Summary tab, and start a summary when there is none and
+   * none is being made. An episode's Summary is the article written from its
+   * transcript, which that tab offers itself, so for one this only shows the
+   * tab.
+   */
+  async summarise(id: StoryId): Promise<void> {
+    if (this.selected !== id) await this.open(id)
+    this.summaryAsk = { id, n: ++this.#asks }
+    const story = this.#find(id)
+    if (!story || story.media || story.expired) return
+    await upnext.checkLinks([story.files?.summary])
+    if (upnext.linkedFile(story.files?.summary) !== null) return
+    const work = upnext.workFor({ story: id }, 'summary')
+    if (work && workActive(work)) return
+    await upnext.summarize(id)
   }
 
   /**

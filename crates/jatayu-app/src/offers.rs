@@ -163,6 +163,10 @@ struct Running {
     /// The application whose call it is being taken on, when the platform
     /// named one: what tells a rejoin of this call from some other call.
     app: Option<String>,
+    /// The calendar event it was begun for, by id, when it was begun with
+    /// one: what a recording that follows it on the same call is begun for
+    /// too. `meeting_now` never names it while it is being recorded.
+    event_id: Option<EventId>,
 }
 
 /// The recording that stopped last, kept for [`REJOIN_WINDOW_MS`] so a call
@@ -305,6 +309,38 @@ fn should_roll_over(
     }
 }
 
+/// What the call's microphone stream being replaced (every stream id gone)
+/// means for the recording that is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handover {
+    /// The calendar's next meeting has begun: the existing roll-over, which
+    /// keeps the two notes apart (`Carry::Apart`).
+    RollOver,
+    /// Two different known programs -- a Slack huddle, then Chrome -- so
+    /// definitely another call. What follows is taken or offered as a fresh
+    /// call would be, and told it follows this one.
+    NewCall,
+    /// The same program, or one unnamed: it may be the next call or the
+    /// same one over again. Notes go on in a new recording that follows
+    /// this one, whatever the settings ask, and the pipeline decides.
+    Unsure,
+}
+
+/// Decide a [`Handover`]: `roll_over` is [`should_roll_over`]'s answer for
+/// the meeting the service says is on now; `new_app` is the application the
+/// platform now names. The calendar's say comes first, then the programs:
+/// only when both are named and differ is it surely another call.
+fn after_handover(current: &Running, new_app: Option<&str>, roll_over: bool) -> Handover {
+    if roll_over {
+        Handover::RollOver
+    } else if jatayu_core::meeting::calls::same_app(current.app.as_deref(), new_app) == Some(false)
+    {
+        Handover::NewCall
+    } else {
+        Handover::Unsure
+    }
+}
+
 /// Where an offer came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -348,6 +384,15 @@ pub struct OfferPayload {
     /// notes by hand and is back in the call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continues: Option<RecordingId>,
+    /// The recording whose call this one's took over from, when the shell
+    /// cannot say whether it is the same conversation: a call on another
+    /// program began as the last one ended, and the settings ask first.
+    /// Taking notes begins with [`Carry::After`] -- nothing is carried on
+    /// now, and the pipeline joins the two notes or keeps them apart once
+    /// the words are in. Unlike `continues` the person has not said it is
+    /// the same call, so the card does not either.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<RecordingId>,
 }
 
 /// The corner card, when one is up: whose it is and which face it wears.
@@ -422,6 +467,7 @@ fn calendar_payload(
         auto_record: offer.auto_record,
         recording_id: None,
         continues: None,
+        follows: None,
     }
 }
 
@@ -449,6 +495,7 @@ fn mic_payload(n: u64, app_name: Option<String>, ready: bool) -> OfferPayload {
         auto_record: false,
         recording_id: None,
         continues: None,
+        follows: None,
     }
 }
 
@@ -608,10 +655,31 @@ fn call_ended_text(title: &str, app_name: Option<&str>) -> NoticeText {
 }
 
 /// What to tell somebody whose rejoined call went into the same note.
-fn continuing_text(title: &str) -> NoticeText {
+///
+/// `sure` is a rejoin of the same calendar meeting, which goes into the same
+/// note; otherwise the pipeline decides whether it was the same conversation.
+fn continuing_text(title: &str, sure: bool) -> NoticeText {
+    let body = if sure {
+        "You are back in the call; this goes into the same note."
+    } else {
+        "You are back in the call. If it is the same conversation these notes are joined to \
+         the earlier ones; if not, they are a note of their own."
+    };
     NoticeText {
         summary: format!("Continuing notes for {title}"),
-        body: "You are back in the call; this goes into the same note.".to_string(),
+        body: body.to_string(),
+        actions: vec![("stop", "Stop recording")],
+    }
+}
+
+/// What to tell somebody whose call changed hands -- another call began as
+/// the last one ended, and notes go on without asking.
+fn following_text() -> NoticeText {
+    NoticeText {
+        summary: "Still taking notes".to_string(),
+        body: "A new call has started, so these are fresh notes. If it turns out to be the \
+               same conversation as before, they are joined to the earlier ones."
+            .to_string(),
         actions: vec![("stop", "Stop recording")],
     }
 }
@@ -1752,12 +1820,14 @@ pub fn on_mic_started(app: &AppHandle, app_name: Option<String>) {
 /// `handover` is whether the streams before and after share none (see
 /// [`crate::micwatch::MicEvent::Restarted`]); without one this does nothing.
 ///
-/// Only the call's own recording is concerned. When the service says another
-/// meeting is on now and [`should_roll_over`] agrees, the recording is
-/// stopped, never discarded, and the next meeting's begun at once: the
-/// person already chose to take notes on this call, so the second meeting
-/// does not ask again. Anything else -- the same meeting, or none -- is a
-/// rejoin, and the recording simply carries on.
+/// Only the call's own recording is concerned. Whatever replaced the stream,
+/// the recording is stopped, never discarded, and the next begun at once
+/// (see [`Handover`] and [`after_handover`]): the person already chose to
+/// take notes on this call. When [`should_roll_over`] says the calendar's
+/// next meeting has begun that is its own note; when the program changed
+/// the settings decide whether to begin or ask; and when it may be the same
+/// call over again a new recording follows this one (`Carry::After`) and the
+/// pipeline puts the two back together if they were one conversation.
 pub fn on_mic_restarted(app: &AppHandle, app_name: Option<String>, handover: bool) {
     // A stream that dropped and came back as itself, or a program that
     // paused its capture, is the same call running over, not the next
@@ -1770,89 +1840,157 @@ pub fn on_mic_restarted(app: &AppHandle, app_name: Option<String>, handover: boo
     if !linked || !crate::meeting::state_already_recording(app) {
         return;
     }
+    // The call is on another program now, or still on this one: either way
+    // that is whose call a recording begun next is taken on.
+    offers(app).with(|o| o.mic_app = app_name.clone());
     let app = app.clone();
     tauri::async_runtime::spawn(async move { mic_restarted(&app, app_name).await });
 }
 
-async fn mic_restarted(app: &AppHandle, _app_name: Option<String>) {
+/// The application whose call is on now, if a call is and the platform named
+/// the program: what a recording begun now is taken on, and what the service
+/// is told so it can leave out calendar meetings that cannot be a call on it.
+pub(crate) fn call_app_now(app: &AppHandle) -> Option<String> {
+    let in_call = app.try_state::<crate::micwatch::MicWatch>().is_some_and(|m| m.session_active());
+    if !in_call {
+        return None;
+    }
+    offers(app).with(|o| o.mic_app.clone())
+}
+
+async fn mic_restarted(app: &AppHandle, app_name: Option<String>) {
     let session = app.state::<AppState>().session().as_session();
-    let now: MeetingNow = match session.call(Ctx::local(), "meeting_now", json!({})).await {
-        Ok(value) => match serde_json::from_value(value) {
-            Ok(now) => now,
+    let now: MeetingNow =
+        match session.call(Ctx::local(), "meeting_now", json!({ "app": app_name })).await {
+            Ok(value) => match serde_json::from_value(value) {
+                Ok(now) => now,
+                Err(e) => {
+                    tracing::debug!(error = %e, "meeting_now answered oddly");
+                    return;
+                }
+            },
             Err(e) => {
-                tracing::debug!(error = %e, "meeting_now answered oddly");
+                tracing::debug!(error = %e, "the next meeting could not be looked for");
                 return;
             }
-        },
-        Err(e) => {
-            tracing::debug!(error = %e, "the next meeting could not be looked for");
-            return;
-        }
-    };
-    if !now.offers {
-        return;
-    }
-    let Some(next) = now.event else { return };
-    if !now.ready {
+        };
+    if !now.offers || !now.ready {
         return;
     }
     let Some(current) = offers(app).with(|o| o.running.clone()) else { return };
-    let next_key = event_key(next.calendar_id, &next.uid);
     // A resume hint beside a chosen meeting names a recording of that same
     // meeting: it was recorded and stopped lately, and is not begun again.
-    if !should_roll_over(
-        &current,
-        &next_key,
-        next.start,
-        now.resume.is_some(),
-        jiff::Timestamp::now(),
-    ) {
-        return;
-    }
-    // No titles in the journal: a meeting's name is the person's business.
-    tracing::info!(from = %current.id, "ending the recording for the next meeting");
-    if let Err(e) = crate::meeting::stop_because(app, false, StopCause::Rollover).await {
-        tracing::warn!(error = %e, "could not stop the recording to begin the next meeting's");
-        return;
-    }
-    if !(starts_automatically(&next) || now.auto_record) {
-        // The person's settings ask first: the recording is over, so the two
-        // meetings are not one note, and the next meeting's own offer is
-        // raised, as the calendar would. The call is on, so not the join
-        // card. It was offered before, and its card taken down when this
-        // recording began, so it is let be offered again.
-        let payload = calendar_payload(&next, OfferSource::Calendar, None);
-        offers(app).with(|o| o.book.forget_offered(&next_key));
-        offer_event(app, payload, next.end, true);
-        return;
-    }
-    // The calendar's own offer for it must not come as well.
-    offers(app).with(|o| {
-        o.book.mark_offered(&next_key, next.end, jiff::Timestamp::now());
+    let roll_over = now.event.as_ref().is_some_and(|next| {
+        should_roll_over(
+            &current,
+            &event_key(next.calendar_id, &next.uid),
+            next.start,
+            now.resume.is_some(),
+            jiff::Timestamp::now(),
+        )
     });
-    match crate::meeting::begin(
-        app.clone(),
-        Ctx::local(),
-        Some(next.event_id),
-        None,
-        None,
-        true,
-        Carry::Apart(current.id),
-    )
-    .await
-    {
+    let handover = after_handover(&current, app_name.as_deref(), roll_over);
+    // No titles in the journal: a meeting's name is the person's business.
+    tracing::info!(from = %current.id, ?handover, "the call's microphone stream was replaced");
+    if let Err(e) = crate::meeting::stop_because(app, false, StopCause::Rollover).await {
+        tracing::warn!(error = %e, "could not stop the recording to begin the next one");
+        return;
+    }
+    let next = now.event.as_ref();
+    let asks_first = !(next.is_some_and(starts_automatically) || now.auto_record);
+    // A call with no meeting is offered only to somebody who has not turned
+    // the microphone's offers off; for them the notes simply go on, as for a
+    // change of hands nobody can judge, rather than stop with nothing asked.
+    let offer_it = next.is_some() || now.mic_offer;
+    if handover == Handover::NewCall && asks_first && offer_it {
+        // The person's settings ask first: the recording is over, and the
+        // call that began is offered as a fresh one would be, told which
+        // recording it follows. The call is on, so not the join card. The
+        // calendar's meeting, if one fits the program, was offered before
+        // and its card taken down when this recording began, so it is let
+        // be offered again.
+        let mut payload = match next {
+            Some(next) => {
+                offers(app)
+                    .with(|o| o.book.forget_offered(&event_key(next.calendar_id, &next.uid)));
+                calendar_payload(next, OfferSource::Microphone, app_name)
+            }
+            None => {
+                let mut p = offers(app)
+                    .with(|o| mic_payload(o.book.next_mic_number(), app_name, now.ready));
+                p.auto_record = now.auto_record;
+                p
+            }
+        };
+        payload.follows = Some(current.id);
+        match next {
+            Some(next) => offer_event(app, payload, next.end, true),
+            None => raise(app, payload, None, true),
+        }
+        return;
+    }
+    if handover == Handover::RollOver && asks_first {
+        // As a roll-over always has: the next meeting's own offer, as the
+        // calendar would raise it, and nothing carried on from this one.
+        if let Some(next) = next {
+            let payload = calendar_payload(next, OfferSource::Calendar, None);
+            offers(app).with(|o| o.book.forget_offered(&event_key(next.calendar_id, &next.uid)));
+            offer_event(app, payload, next.end, true);
+        }
+        return;
+    }
+    // What the next recording is filed under. A change of hands nobody can
+    // judge is the same call until the pipeline says otherwise, so it keeps
+    // the meeting this one was begun for -- never the one `meeting_now`
+    // names, which is never the meeting being recorded and may be the next
+    // one about to start. Another call, or the meeting that has begun, is
+    // filed under the meeting on now (fitting its program).
+    let (event_id, filed_under_next) = match handover {
+        Handover::Unsure => (current.event_id, false),
+        Handover::NewCall | Handover::RollOver => (next.map(|n| n.event_id), true),
+    };
+    // The calendar's own offer for it must not come as well.
+    if filed_under_next && let Some(next) = next {
+        offers(app).with(|o| {
+            o.book.mark_offered(
+                &event_key(next.calendar_id, &next.uid),
+                next.end,
+                jiff::Timestamp::now(),
+            );
+        });
+    }
+    // A meeting that has begun is its own note, and the earlier one is not
+    // its business. Any other change of hands may be the same call, and the
+    // person already chose to take notes on this one whatever the settings
+    // say about asking: a new recording follows, and the pipeline decides.
+    let carry = match handover {
+        Handover::RollOver => Carry::Apart(current.id),
+        Handover::NewCall | Handover::Unsure => Carry::After(current.id),
+    };
+    let began =
+        crate::meeting::begin(app.clone(), Ctx::local(), event_id, None, None, true, carry).await;
+    match began {
         Ok(_) => {
-            let text = rollover_text(&current.title, &next.title);
+            let text = match (handover, next) {
+                (Handover::RollOver, Some(next)) => rollover_text(&current.title, &next.title),
+                _ => following_text(),
+            };
             offers(app).with(|o| o.shown.push(CONTINUE_KEY.to_string()));
             raise_notice(app, CONTINUE_KEY, &text);
         }
-        Err(e) => report_failure(app, "", &e),
+        Err(e) => {
+            report_failure(app, "", &e);
+            // The call is not to go unrecorded with nothing to press: the
+            // recording just stopped is offered back, to carry on.
+            crate::recordcard::offer_resume(app, current.id, current.title.clone()).await;
+        }
     }
 }
 
 async fn mic_started(app: &AppHandle, app_name: Option<String>) {
     let session = app.state::<AppState>().session().as_session();
-    let now: MeetingNow = match session.call(Ctx::local(), "meeting_now", json!({})).await {
+    let asked = session.call(Ctx::local(), "meeting_now", json!({ "app": app_name })).await;
+    let now: MeetingNow = match asked {
         Ok(value) => match serde_json::from_value(value) {
             Ok(now) => now,
             Err(e) => {
@@ -1909,19 +2047,25 @@ async fn mic_started(app: &AppHandle, app_name: Option<String>) {
     let had_resume = now.resume.is_some();
     if let (Some(resume), Rejoin::Continue) = (now.resume.as_ref(), rejoin) {
         let event_id = now.event.as_ref().map(|e| e.event_id);
-        let began = crate::meeting::begin(
-            app.clone(),
-            Ctx::local(),
-            event_id,
-            Some(resume.title.clone()),
-            None,
-            true,
-            Carry::On(resume.recording_id),
-        )
-        .await;
+        // Back in the same calendar meeting, on the same program, having
+        // dropped out of it: that is the meeting carried on, as it always
+        // was. With no meeting to go by, two calls on one program -- a
+        // WhatsApp call in the browser, then a Meet in it -- look just like
+        // this, so the pipeline decides once the words are in.
+        let sure = event_id.is_some();
+        let (title, carry) = if sure {
+            (Some(resume.title.clone()), Carry::On(resume.recording_id))
+        } else {
+            // Not the earlier note's title: if this turns out to be another
+            // call it is a note of its own, and the service names it.
+            (None, Carry::After(resume.recording_id))
+        };
+        let began =
+            crate::meeting::begin(app.clone(), Ctx::local(), event_id, title, None, true, carry)
+                .await;
         match began {
             Ok(_) => {
-                let text = continuing_text(&resume.title);
+                let text = continuing_text(&resume.title, sure);
                 offers(app).with(|o| o.shown.push(CONTINUE_KEY.to_string()));
                 raise_notice(app, CONTINUE_KEY, &text);
                 return;
@@ -2050,7 +2194,13 @@ pub fn on_mic_ended(app: &AppHandle) {
 /// Remembers whether a call is on, so [`on_mic_ended`] knows this recording
 /// belongs to it; and withdraws every pending offer, since there is one
 /// microphone and it is spoken for.
-pub(crate) fn on_recording_started(app: &AppHandle, recording: &Recording) {
+/// `event_id` is the event it was begun for, as [`crate::meeting::begin`]
+/// asked; kept only when the recording did end up tied to an event.
+pub(crate) fn on_recording_started(
+    app: &AppHandle,
+    recording: &Recording,
+    event_id: Option<EventId>,
+) {
     let in_call = app.try_state::<crate::micwatch::MicWatch>().is_some_and(|m| m.session_active());
     offers(app).with(|o| {
         o.mic_linked = in_call;
@@ -2063,6 +2213,7 @@ pub(crate) fn on_recording_started(app: &AppHandle, recording: &Recording) {
             end: recording.event.as_ref().map(|e| e.end),
             started: recording.started_at,
             app: if in_call { o.mic_app.clone() } else { None },
+            event_id: event_id.filter(|_| recording.event.is_some()),
         });
         // Whatever it was, it has been used or is not wanted now.
         o.last_stop = None;
@@ -2232,7 +2383,9 @@ async fn take_now_inner(app: &AppHandle) {
 /// start that fails is said, as any other is.
 pub(crate) async fn new_note(app: &AppHandle, from: RecordingId) {
     let session = app.state::<AppState>().session().as_session();
-    let next = match session.call(Ctx::local(), "meeting_now", json!({})).await {
+    let call_app = offers(app)
+        .with(|o| o.running.as_ref().and_then(|r| r.app.clone()).or_else(|| o.mic_app.clone()));
+    let next = match session.call(Ctx::local(), "meeting_now", json!({ "app": call_app })).await {
         Ok(value) => serde_json::from_value::<MeetingNow>(value).ok().and_then(|n| n.event),
         Err(e) => {
             tracing::debug!(error = %e, "no meeting looked for to begin a new note for");
@@ -2418,9 +2571,14 @@ async fn start(
 }
 
 async fn take(app: &AppHandle, payload: &OfferPayload, fresh: bool) -> CommandResult<Recording> {
-    let carry = match (payload.continues, fresh) {
-        (Some(earlier), true) => Carry::Apart(earlier),
-        (continues, _) => continues.into(),
+    // The person's own answer is definitive: "Continue" carries the earlier
+    // note on, "New note" keeps it apart. An offer that only follows one
+    // (another call began as the last ended) leaves the pipeline to decide.
+    let carry = match (payload.continues, payload.follows, fresh) {
+        (Some(earlier), _, true) => Carry::Apart(earlier),
+        (Some(earlier), _, false) => Carry::On(earlier),
+        (None, Some(earlier), _) => Carry::After(earlier),
+        (None, None, _) => Carry::Auto,
     };
     // A new note is not the earlier one's: never the "Continue notes for
     // ..." of the offer, nor the earlier title under it. With a meeting the
@@ -2432,6 +2590,9 @@ async fn take(app: &AppHandle, payload: &OfferPayload, fresh: bool) -> CommandRe
             Some(name) => format!("Call on {name}"),
             None => "Call".to_string(),
         }),
+        // Another call may be the same one: the earlier title is not its,
+        // and the service names it from its meeting, or the call.
+        Carry::After(_) => None,
         _ => Some(continued_title(&payload.title).to_string()),
     };
     crate::meeting::begin(app.clone(), Ctx::local(), payload.event_id, title, None, false, carry)
@@ -2519,6 +2680,7 @@ mod tests {
             end,
             started: at(NOW - 3_600),
             app: None,
+            event_id: None,
         }
     }
 
@@ -2552,6 +2714,46 @@ mod tests {
             false,
             at(NOW)
         ));
+    }
+
+    fn running_on(app: Option<&str>) -> Running {
+        Running { app: app.map(str::to_owned), ..running(None, None, None) }
+    }
+
+    #[test]
+    fn a_meeting_that_has_begun_is_a_roll_over_whatever_the_programs() {
+        assert_eq!(
+            after_handover(&running_on(Some("Slack")), Some("Slack"), true),
+            Handover::RollOver
+        );
+        assert_eq!(
+            after_handover(&running_on(Some("Slack")), Some("Google Chrome"), true),
+            Handover::RollOver
+        );
+        assert_eq!(after_handover(&running_on(None), None, true), Handover::RollOver);
+    }
+
+    #[test]
+    fn two_different_known_programs_are_another_call() {
+        assert_eq!(
+            after_handover(&running_on(Some("Slack")), Some("Google Chrome"), false),
+            Handover::NewCall
+        );
+        assert_eq!(
+            after_handover(&running_on(Some("zoom")), Some("WhatsApp"), false),
+            Handover::NewCall
+        );
+    }
+
+    #[test]
+    fn the_same_or_an_unnamed_program_is_not_known_either_way() {
+        assert_eq!(
+            after_handover(&running_on(Some("Zoom")), Some("zoom"), false),
+            Handover::Unsure
+        );
+        assert_eq!(after_handover(&running_on(Some("Zoom")), None, false), Handover::Unsure);
+        assert_eq!(after_handover(&running_on(None), Some("Zoom"), false), Handover::Unsure);
+        assert_eq!(after_handover(&running_on(None), None, false), Handover::Unsure);
     }
 
     #[test]
@@ -2610,6 +2812,7 @@ mod tests {
             end,
             started: at(NOW - 3600),
             app: Some("Zoom".into()),
+            event_id: None,
         };
         let near = |end| LastStop::of(running(end), StopCause::CallEnded, at(NOW)).near_end;
         assert!(!near(Some(at(NOW + 20 * 60))), "mid-meeting: a drop-out");

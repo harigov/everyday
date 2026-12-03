@@ -159,3 +159,71 @@ The supervisor wires `automation::arrived` into the web-feed store path and
 | --- | --- |
 | U1 (sidebar) | `FeedNav.svelte`, `feed.svelte.ts`, `feed.ts`, `FeedView.svelte`, `StoryList.svelte` |
 | U2 (pane + settings) | `StoryView.svelte`, new `StoryTabs.svelte`, `SourceSettings.svelte`, `FeedSettingsPanel.svelte`, `types.ts`, `api.ts`, `mock.ts`, `mock-feed.ts`, `upnext.svelte.ts`, `ui/scripts/*.test.mjs` for these |
+
+## Deleting, re-sorting and summarising on demand (Dec 2026)
+
+Three requests: delete a story, every story, or several feeds at once; sort
+several feeds again as newsletters, promotions and so on with the decision
+model; and make a summary somebody asked for start at once.
+
+### Deleting stories
+
+- A deleted story is a **tombstone**, as an expired one is
+  (`NewsStore::delete_stories`): id, source, key and date stay, everything else
+  goes -- the sealed content, the body, the row in the files index, the story's
+  Up Next entry and its rank. The key is what stops the next refresh, which
+  still lists the article, bringing it back (`keys_for_source` includes
+  tombstones, and `insert_stories` is idempotent by `(source, key)`).
+- Saved stories go too: expiry spares them, but deleting one is the explicit
+  act. The tombstone is not marked saved.
+- What a story made stays: summaries, transcripts and audio live in Files and
+  outlive their story, as when its source is deleted. What was consumed stays
+  as well.
+- A newsletter issue's email is left alone. Re-creating the story from the same
+  message is stopped by the tombstone for the source it was stored under, which
+  is every case but one: a tombstone left under the Newsletters source for a
+  message whose sender is later followed by hand. Re-homing cannot move a
+  tombstone, and the new source has no tombstone of its own, so the next turn
+  stores the issue again. Rare, and not fixed here: `gather` in
+  `news/newsletters.rs` would have to skip a message whose key is a tombstone
+  under any source.
+- `clear_news_stories` reads the ids (`NewsStore::live_story_ids`, empty
+  sources = all, `keepSaved` leaves saved ones) and deletes them in the same
+  call on the vault. `delete_news_sources` unfollows each id as
+  `delete_news_source` does (`domains::news::unfollow`: turn a found newsletter
+  down, then delete), leaves the Newsletters source and ids already gone, goes
+  on past a failure, and returns the first one at the end unless the vault is
+  locked, in use elsewhere or keeps no feed, which every source would meet.
+
+### Sorting newsletters again
+
+`suggest_news_categories` suggests and applies nothing: the person reviews it
+and applies it through `mark_not_newsletters`, which moves their mail.
+
+- Only a `SourceKind::Mail` source can be sorted; any other gets
+  `category: None` and a sentence. It needs `Scope::Mail`.
+- The sample is the newest five issues of the source, as
+  `newsletters::source_messages` finds them (the messages its stories point at,
+  else what Mail still has of the sender). Each is asked about with
+  `mail::sort::classify_message`: the same content, question and categories as
+  Mail's own sorting, answering the category's `treat_as` (Important in place
+  of Priority when the model was not sure) and not filing anything.
+- Votes are counted by `treat_as`, most first; a tie goes to the category an
+  issue was first put in, newest issue first. `sampled` is the issues asked.
+- An account that has not allowed sorting by the models, a local model that is
+  not ready, and a newsletter with no issues in Mail each give a sentence in
+  `reason`. No decision model at all is an error naming Settings → Models.
+  A model that fails while nothing answers is the command's error.
+- A model on this computer is asked one issue at a time, one at an address four.
+
+### A summary somebody asked for goes first
+
+The Feed's background list (`news/work.rs`) is taken in the order asked. A
+policy that transcribes every episode of a show can leave hours of that ahead of
+a button pressed on an article. `Queue::queue_first` puts a piece ahead of
+everything waiting that was not asked for the same way, and behind other
+pieces that were, so two buttons are served in the order pressed. A piece
+already waiting is moved up; one under way is never stopped (a recogniser or a
+model is not paused halfway), and parked work is left parked. `summary::request`
+keeps the back of the list for a source's automation; `summary::request_asked`
+is for `summarize_story`.

@@ -175,6 +175,29 @@ impl Vault {
         Ok(moved)
     }
 
+    /// Delete stories, as [`NewsStore::delete_stories`] does: tombstones, so
+    /// a refresh does not bring them back, and gone from Up Next with them.
+    /// Answers how many changed. Every id asked for is recorded as touched,
+    /// so a list showing one redraws.
+    pub fn delete_stories(&self, ids: &[StoryId]) -> Result<u32> {
+        self.writable()?;
+        let deleted = self.with_news(|n| n.delete_stories(ids))?;
+        for id in ids {
+            self.wrote(RecordKind::Story, id);
+        }
+        Ok(deleted)
+    }
+
+    /// The ids of every live story in these sources (all when empty), without
+    /// the saved ones when `keep_saved`.
+    pub fn live_story_ids(
+        &self,
+        sources: &[NewsSourceId],
+        keep_saved: bool,
+    ) -> Result<Vec<StoryId>> {
+        self.with_news(|n| n.live_story_ids(sources, keep_saved))
+    }
+
     pub fn stories(&self, query: &StoryQuery) -> Result<StoryPage> {
         self.with_news(|n| n.list_stories(query))
     }

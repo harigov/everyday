@@ -186,114 +186,134 @@
     if (folded && e.key === 'Escape') sidebar.hide()
   }}
 >
-  {#if Nav}
-    <Nav />
-  {:else if section !== 'journal'}
-    <!-- Its sidebar has not loaded yet: see `App.svelte`'s empty stage. -->
-  {:else}
-    <nav class="scroll side-nav">
-      <button
-        class="side-row"
-        class:sel={app.selectedJournal === null && !app.showStarredOnly}
-        onclick={() => {
-          app.showStarredOnly = false
-          void app.selectJournal(null)
-        }}
-      >
-        <span class="side-icon"><Symbol name="layers" size={17} /></span>
-        <span class="side-text">All entries</span>
-        <span class="side-count">{total}</span>
-      </button>
-
-      <button
-        class="side-row"
-        class:sel={app.showStarredOnly}
-        onclick={() => {
-          app.showStarredOnly = true
-          void app.selectJournal(null)
-        }}
-      >
-        <span class="side-icon star"><Symbol name="star" size={16} /></span>
-        <span class="side-text">Starred</span>
-      </button>
-
-      <div class="side-head">
-        <span class="eyebrow">Journals</span>
-        <button
-          class="side-add"
-          title="New journal"
-          aria-label="New journal"
-          onclick={() => (creating = true)}
-        >
-          <Icon name="plus" size={15} />
-        </button>
-      </div>
-
-      {#snippet journalRow(j: Journal)}
-        <div class="slot">
+  <!-- A throw while one app's list draws or updates would leave this panel
+       dead and blank while the stage beside it carried on, with nothing to
+       press. Contained here, per app, as the stage is in `App.svelte`. -->
+  {#key section}
+    <svelte:boundary onerror={(e) => console.error(`${section} sidebar failed to draw`, e)}>
+      {#if Nav}
+        <Nav />
+      {:else if section !== 'journal' && section !== 'overview' && views.failed(section)}
+        <!-- Its chunk would not load. Asked for again from here: nothing else
+             will, and an empty sidebar gives no way to. -->
+        <div class="side-failed" role="alert">
+          <p>This list could not be loaded.</p>
+          <button class="btn" onclick={() => views.retry(section)}>Try again</button>
+        </div>
+      {:else if section !== 'journal'}
+        <!-- Its sidebar has not loaded yet: see `App.svelte`'s empty stage. -->
+      {:else}
+        <nav class="scroll side-nav">
           <button
             class="side-row"
-            class:sel={app.selectedJournal === j.id && !app.showStarredOnly}
+            class:sel={app.selectedJournal === null && !app.showStarredOnly}
             onclick={() => {
               app.showStarredOnly = false
-              void app.selectJournal(j.id)
+              void app.selectJournal(null)
             }}
-            oncontextmenu={(e) => menu.show(e, journalMenu(j))}
-            title={j.description || j.name}
           >
-            <span class="side-icon">{j.icon}</span>
-            <span class="side-text">{j.name}</span>
-            <span class="side-dot" style:--dot={j.color} aria-hidden="true"></span>
+            <span class="side-icon"><Symbol name="layers" size={17} /></span>
+            <span class="side-text">All entries</span>
+            <span class="side-count">{total}</span>
           </button>
+
           <button
-            class="cog"
-            title="{j.name} settings"
-            aria-label="{j.name} settings"
-            onclick={() => (settingsFor = j)}
+            class="side-row"
+            class:sel={app.showStarredOnly}
+            onclick={() => {
+              app.showStarredOnly = true
+              void app.selectJournal(null)
+            }}
           >
-            <Icon name="settings" size={13} />
+            <span class="side-icon star"><Symbol name="star" size={16} /></span>
+            <span class="side-text">Starred</span>
           </button>
+
+          <div class="side-head">
+            <span class="eyebrow">Journals</span>
+            <button
+              class="side-add"
+              title="New journal"
+              aria-label="New journal"
+              onclick={() => (creating = true)}
+            >
+              <Icon name="plus" size={15} />
+            </button>
+          </div>
+
+          {#snippet journalRow(j: Journal)}
+            <div class="slot">
+              <button
+                class="side-row"
+                class:sel={app.selectedJournal === j.id && !app.showStarredOnly}
+                onclick={() => {
+                  app.showStarredOnly = false
+                  void app.selectJournal(j.id)
+                }}
+                oncontextmenu={(e) => menu.show(e, journalMenu(j))}
+                title={j.description || j.name}
+              >
+                <span class="side-icon">{j.icon}</span>
+                <span class="side-text">{j.name}</span>
+                <span class="side-dot" style:--dot={j.color} aria-hidden="true"></span>
+              </button>
+              <button
+                class="cog"
+                title="{j.name} settings"
+                aria-label="{j.name} settings"
+                onclick={() => (settingsFor = j)}
+              >
+                <Icon name="settings" size={13} />
+              </button>
+            </div>
+          {/snippet}
+
+          {#each app.ownJournals as j (j.id)}
+            {@render journalRow(j)}
+          {/each}
+
+          {#if creating}
+            <input
+              class="side-new"
+              placeholder="Journal name"
+              bind:value={draft}
+              use:focusOnMount
+              onblur={create}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') void create()
+                if (e.key === 'Escape') {
+                  draft = ''
+                  creating = false
+                }
+              }}
+            />
+          {/if}
+
+          <!-- The assistant's own journal: notes it leaves itself for the day
+               they are about. Theirs to read, apart from where they write. -->
+          {#each app.journals.filter((j) => j.assistant) as j (j.id)}
+            <div class="side-head">
+              <span class="eyebrow">Kept by the assistant</span>
+            </div>
+            {@render journalRow(j)}
+          {/each}
+
+          <!-- Apart from the journals above: what was deleted is no journal's,
+               the assistant's least of all. -->
+          <button class="side-row quiet apart" onclick={() => (showDeleted = true)}>
+            <span class="side-icon"><Icon name="trash" size={14} /></span>
+            <span class="side-text">Recently deleted</span>
+          </button>
+        </nav>
+      {/if}
+      {#snippet failed(_error, reset)}
+        <div class="side-failed" role="alert">
+          <p>Something went wrong showing this list.</p>
+          <button class="btn" onclick={reset}>Try again</button>
         </div>
       {/snippet}
-
-      {#each app.ownJournals as j (j.id)}
-        {@render journalRow(j)}
-      {/each}
-
-      {#if creating}
-        <input
-          class="side-new"
-          placeholder="Journal name"
-          bind:value={draft}
-          use:focusOnMount
-          onblur={create}
-          onkeydown={(e) => {
-            if (e.key === 'Enter') void create()
-            if (e.key === 'Escape') {
-              draft = ''
-              creating = false
-            }
-          }}
-        />
-      {/if}
-
-      <!-- The assistant's own journal: notes it leaves itself for the day
-           they are about. Theirs to read, apart from where they write. -->
-      {#each app.journals.filter((j) => j.assistant) as j (j.id)}
-        <div class="side-head">
-          <span class="eyebrow">Kept by the assistant</span>
-        </div>
-        {@render journalRow(j)}
-      {/each}
-
-      <!-- Apart from the journals above: what was deleted is no journal's,
-           the assistant's least of all. -->
-      <button class="side-row quiet apart" onclick={() => (showDeleted = true)}>
-        <span class="side-icon"><Icon name="trash" size={14} /></span>
-        <span class="side-text">Recently deleted</span>
-      </button>
-    </nav>
-  {/if}
+    </svelte:boundary>
+  {/key}
   <PaneResizer
     cssVar="--sidebar-w"
     storageKey="pane-w:sidebar"
@@ -447,5 +467,19 @@
   }
   .apart {
     margin-top: var(--sp-3);
+  }
+
+  /* A list that failed: a line and a way to ask again, in the sidebar's own
+     margins, so the panel is never simply empty. */
+  .side-failed {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sp-3);
+    padding: var(--sp-4);
+    color: var(--fg-muted);
+  }
+  .side-failed p {
+    margin: 0;
   }
 </style>

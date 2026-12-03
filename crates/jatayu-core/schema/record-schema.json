@@ -13302,6 +13302,13 @@
           "null"
         ]
       },
+      "app": {
+        "description": "The call application whose microphone use the recording began with,\nas the platform named it (\"Slack\", \"Google Chrome input\"), when it\ndid. What tells a Slack huddle from the Zoom meeting on the calendar\n(see [`calls::app_fits_link`]).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "automatic": {
         "default": false,
         "description": "Started by \"Always\" rather than by a press.",
@@ -13340,6 +13347,14 @@
           }
         ],
         "description": "`None` for a call that was not on the calendar."
+      },
+      "follows": {
+        "description": "The recording whose call this one's took over from: the shell saw the\ncall application's microphone stream give way to another, or a call\nstart again moments after one ended, and could not tell whether it\nwas the same conversation. The pipeline settles it once this one's\nwords are in (`calls`): the same call sets [`Recording::continues`]\nto it, another call sets [`Recording::apart_from`]. Kept afterwards,\nas the history of where the recording began.",
+        "format": "uuid",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "id": {
         "format": "uuid",

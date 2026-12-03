@@ -58,8 +58,9 @@ use std::sync::Arc;
 
 use jatayu_core::calendar::{Calendar, Event};
 use jatayu_core::id::CalendarId;
+use jatayu_core::meeting::calls::Fit;
 use jatayu_core::meeting::{
-    CalendarFilter, MeetingSettings, Offer, REJOIN_WINDOW_MS, Recording, Stage, detect,
+    CalendarFilter, MeetingSettings, Offer, REJOIN_WINDOW_MS, Recording, Stage, calls, detect,
 };
 use jatayu_core::store::calendars::EventQuery;
 use jatayu_core::store::meetings::RecordingQuery;
@@ -263,11 +264,18 @@ const NOW_LOOKAHEAD_SECS: i64 = 5 * 60;
 /// and `resume` then names the recording a new one would carry on. One
 /// recorded longer ago is not, as before.
 ///
+/// `app` is the call application that has just taken the microphone, when
+/// the platform named one. A meeting whose join link is on another service is
+/// not the call it is (`calls::app_fits_link` says `No`): a Slack huddle begun
+/// at 10:56 is not the Zoom meeting at 11:00, and offering it as that meeting
+/// is what once made the shell take the Zoom call for the huddle carried on.
+/// A browser, no application and a link nobody knows all still fit.
+///
 /// A read, deliberately: it never calls [`Service::meeting_offer_seen`].
 /// The shell de-duplicates its own offers (one per time another application
 /// takes the microphone), and marking the event seen here would silence the
 /// watcher's own offer for it a minute later.
-pub fn now(svc: &Arc<Service>, vault: &Vault) -> CoreResult<MeetingNow> {
+pub fn now(svc: &Arc<Service>, vault: &Vault, app: Option<&str>) -> CoreResult<MeetingNow> {
     let settings = vault.meeting_settings()?;
     let Gate { offers, ready } = gate(vault, &settings)?;
     let mut answer = MeetingNow {
@@ -300,6 +308,11 @@ pub fn now(svc: &Arc<Service>, vault: &Vault) -> CoreResult<MeetingNow> {
         let Some(calendar) = a_meeting_of_ours(&settings, &owners, &calendars, event) else {
             continue;
         };
+        if let Some(link) = detect::join_link(event)
+            && calls::app_fits_link(app, &link) == Fit::No
+        {
+            continue;
+        }
         if recorded_and_not_rejoinable(vault, event, now)? {
             continue;
         }
@@ -889,7 +902,7 @@ mod tests {
         let event = running_event(calendar.id, 600, "Design sync");
         seed_event(&vault, calendar.id, &event);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert!(answer.offers);
         assert!(answer.ready);
@@ -908,7 +921,7 @@ mod tests {
         let over = running_event(calendar.id, 3_600, "Over");
         seed_event(&vault, calendar.id, &over);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert!(answer.offers);
         assert!(answer.event.is_none());
@@ -924,7 +937,7 @@ mod tests {
         let later = running_event(calendar.id, 300, "Later");
         seed_event(&vault, calendar.id, &later);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert_eq!(answer.event.expect("one of the two").title, "Later");
     }
@@ -937,7 +950,7 @@ mod tests {
         let event = running_event(calendar.id, 600, "Design sync");
         seed_event(&vault, calendar.id, &event);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert!(!answer.offers);
         assert!(answer.event.is_none());
@@ -950,11 +963,54 @@ mod tests {
         let event = running_event(calendar.id, 600, "Design sync");
         seed_event(&vault, calendar.id, &event);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert!(answer.offers);
         assert!(!answer.ready);
         assert!(answer.event.is_some_and(|o| !o.ready && !o.automatic));
+    }
+
+    /// A Slack huddle begun a few minutes before a Zoom meeting is not that
+    /// meeting: the shell asks with the application that took the
+    /// microphone, and a link on another service is not offered.
+    #[test]
+    fn now_does_not_offer_a_meeting_on_another_service_than_the_call() {
+        let (svc, vault, _dir) = env();
+        enable(&vault, Offer::Ask);
+        let calendar = account_calendar(&vault);
+        let mut event = online_event(calendar.id, 4 * 60);
+        event.title = "Zoom standup".into();
+        event.description = "Join: https://acme.zoom.us/j/123456789".into();
+        seed_event(&vault, calendar.id, &event);
+
+        let slack = now(&svc, &vault, Some("Slack")).unwrap();
+        assert!(slack.event.is_none(), "a Slack call is not a Zoom meeting");
+
+        let zoom = now(&svc, &vault, Some("zoom.us")).unwrap();
+        assert_eq!(zoom.event.map(|o| o.event_id), Some(event.id), "the Zoom app is");
+
+        let browser = now(&svc, &vault, Some("Google Chrome input")).unwrap();
+        assert!(browser.event.is_some(), "a browser can hold any web call");
+
+        assert!(now(&svc, &vault, None).unwrap().event.is_some(), "no application: as before");
+    }
+
+    /// The meeting that does not fit is passed over for the next one that
+    /// does, not only refused.
+    #[test]
+    fn now_falls_through_to_a_meeting_that_fits_the_call() {
+        let (svc, vault, _dir) = env();
+        enable(&vault, Offer::Ask);
+        let calendar = account_calendar(&vault);
+        // The later start would be chosen first; the Zoom app is not a Meet.
+        let meet = online_event(calendar.id, 4 * 60);
+        seed_event(&vault, calendar.id, &meet);
+        let mut zoom = running_event(calendar.id, 600, "Zoom standup");
+        zoom.description = "Join: https://acme.zoom.us/j/123456789".into();
+        seed_event(&vault, calendar.id, &zoom);
+
+        let answer = now(&svc, &vault, Some("zoom.us")).unwrap();
+        assert_eq!(answer.event.map(|o| o.event_id), Some(zoom.id));
     }
 
     /// `now` is a read. If it marked the event seen, the watcher's own tick
@@ -970,7 +1026,7 @@ mod tests {
         let event = online_event(calendar.id, 0);
         seed_event(&vault, calendar.id, &event);
 
-        assert!(now(&svc, &vault).unwrap().event.is_some());
+        assert!(now(&svc, &vault, None).unwrap().event.is_some());
         tick(&svc, &vault);
 
         assert_eq!(sink.offers.lock().unwrap().len(), 1);
@@ -1123,7 +1179,7 @@ mod tests {
         seed_event(&vault, calendar.id, &event);
         let earlier = recorded(&vault, &event, 120, Stage::Transcribing);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert_eq!(answer.event.as_ref().map(|e| e.event_id), Some(event.id));
         let resume = answer.resume.expect("a rejoin");
@@ -1143,7 +1199,7 @@ mod tests {
         seed_event(&vault, calendar.id, &event);
         recorded(&vault, &event, 3 * 60 * 60, Stage::Done);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert!(answer.event.is_none());
         assert!(answer.resume.is_none());
@@ -1160,7 +1216,7 @@ mod tests {
         live.ended_at = None;
         vault.save_recording(&live).unwrap();
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert!(answer.event.is_none());
         assert!(answer.resume.is_none());
@@ -1177,7 +1233,7 @@ mod tests {
         seed_event(&vault, calendar.id, &next);
         recorded(&vault, &last, 60, Stage::Transcribing);
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert_eq!(answer.event.as_ref().map(|e| e.event_id), Some(next.id));
         assert!(answer.resume.is_none());
@@ -1194,7 +1250,7 @@ mod tests {
         call.stage = Stage::Identifying;
         vault.save_recording(&call).unwrap();
 
-        let answer = now(&svc, &vault).unwrap();
+        let answer = now(&svc, &vault, None).unwrap();
 
         assert!(answer.event.is_none());
         assert_eq!(answer.resume.map(|r| r.recording_id), Some(call.id));
@@ -1211,6 +1267,6 @@ mod tests {
         call.stage = Stage::Done;
         vault.save_recording(&call).unwrap();
 
-        assert!(now(&svc, &vault).unwrap().resume.is_none());
+        assert!(now(&svc, &vault, None).unwrap().resume.is_none());
     }
 }

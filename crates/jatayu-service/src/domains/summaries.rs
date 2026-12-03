@@ -26,7 +26,7 @@ use super::news::StoryRef;
 /// for a newsletter, Mail has not been allowed to send its account's mail to
 /// one.
 async fn summarize_story(svc: Arc<Service>, _ctx: Ctx, args: StoryRef) -> CommandResult<()> {
-    summary::request(&svc, args.id).await
+    summary::request_asked(&svc, args.id).await
 }
 
 pub static COMMANDS: &[crate::command::Command] = &[command! {

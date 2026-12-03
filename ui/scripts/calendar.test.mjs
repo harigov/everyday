@@ -19,7 +19,7 @@
 import { load, makeCheck } from './harness.mjs'
 
 const { module: time, close } = await load('/src/lib/time.ts')
-const { addDays, addMonths, daysFrom, monthGrid, packLanes, snap, startOfWeek } = time
+const { addDays, addMonths, daysFrom, monthGrid, nextWeekday, packLanes, snap, startOfWeek } = time
 
 const { check, finish } = makeCheck()
 
@@ -176,6 +176,17 @@ check(
 )
 
 check('nothing to pack is not an error', packLanes([]), [])
+
+// `nextWeekday` is what the Todo menu's "Next Saturday" and "Next Monday"
+// are made of. 2026-12-02 is a Wednesday.
+check('the coming Saturday from a Wednesday', nextWeekday('2026-12-02', 6), '2026-12-05')
+check('on a Saturday, next Saturday is a week on', nextWeekday('2026-12-05', 6), '2026-12-12')
+check('the coming Monday from a Sunday is the next day', nextWeekday('2026-12-06', 1), '2026-12-07')
+check('on a Monday, next Monday is a week on', nextWeekday('2026-12-07', 1), '2026-12-14')
+check('the coming Saturday from a Sunday', nextWeekday('2026-12-06', 6), '2026-12-12')
+check('rolls over a month', nextWeekday('2026-11-30', 6), '2026-12-05')
+check('rolls over a year', nextWeekday('2026-12-31', 1), '2027-01-04')
+check('the Monday after a Saturday in a leap February', nextWeekday('2028-02-26', 1), '2028-02-28')
 
 await close()
 finish('calendar')

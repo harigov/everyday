@@ -290,6 +290,17 @@ pub(super) fn request_summary(svc: &Arc<Service>, story: StoryId) {
     ask(svc, Work::Summary(story));
 }
 
+/// [`request_summary`] for a summary a person asked for, by pressing a button:
+/// it goes ahead of every transcript, article and automatic summary still
+/// waiting -- those can take hours behind a long recording, and somebody who
+/// is looking at the story is not going to wait for them -- though not ahead of
+/// the piece already under way, which is never stopped for it
+/// ([`Queue::queue_first`]).
+pub(super) fn request_summary_first(svc: &Arc<Service>, story: StoryId) {
+    svc.listening.transcripts.queue_first(Work::Summary(story), String::new());
+    svc.listening.transcripts.wake();
+}
+
 /// Quick, and no read of the vault: it is called from places that must not
 /// wait for one. The list is given no title, and the task looks it up before it
 /// does anything else ([`Worker::name`]).

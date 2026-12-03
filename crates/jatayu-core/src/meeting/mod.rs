@@ -18,6 +18,7 @@
 //! that exists until the note does. See `docs/plans/meeting-notes.md`.
 
 pub mod brief;
+pub mod calls;
 pub mod detect;
 pub mod echo;
 pub mod filing;
@@ -269,6 +270,21 @@ pub struct Recording {
     /// leaves a meeting early and joins the next before the first is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apart_from: Option<RecordingId>,
+    /// The recording whose call this one's took over from: the shell saw the
+    /// call application's microphone stream give way to another, or a call
+    /// start again moments after one ended, and could not tell whether it
+    /// was the same conversation. The pipeline settles it once this one's
+    /// words are in (`calls`): the same call sets [`Recording::continues`]
+    /// to it, another call sets [`Recording::apart_from`]. Kept afterwards,
+    /// as the history of where the recording began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<RecordingId>,
+    /// The call application whose microphone use the recording began with,
+    /// as the platform named it ("Slack", "Google Chrome input"), when it
+    /// did. What tells a Slack huddle from the Zoom meeting on the calendar
+    /// (see [`calls::app_fits_link`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
     /// Whether the pipeline has already looked for the calendar meeting a
     /// recording begun without one belongs to -- so a retry does not ask
     /// the model twice. Never set on a recording begun with its meeting.
@@ -371,6 +387,8 @@ impl Recording {
             notes: Vec::new(),
             continues: None,
             apart_from: None,
+            follows: None,
+            app: None,
             link_checked: false,
             note_written_at: None,
             updated_at: now,

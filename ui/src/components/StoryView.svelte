@@ -299,6 +299,11 @@
         disabled: shelved.has(story.id),
         run: () => void addToLibrary(),
       },
+      !story.expired && {
+        label: 'Summarise',
+        icon: 'sparkle',
+        run: () => void feed.summarise(story.id),
+      },
       listening.available && !story.expired && !story.media && SEP,
       listening.available &&
         !story.expired &&
@@ -326,6 +331,14 @@
         label: 'Source settings',
         icon: 'settings',
         run: () => (settings = true),
+      },
+      SEP,
+      {
+        label: 'Delete',
+        icon: 'trash',
+        danger: true,
+        // The list is where a phone lands: there is no next story under it.
+        run: () => void feed.deleteStories([story.id], { advance: false }),
       },
     ]
     menu.show(e, tidyMenu(items))
@@ -421,6 +434,17 @@
         <Icon name="book" size={15} />
         {shelved.has(story.id) ? 'In the Library' : 'Add to Library'}
       </button>
+      {#if !story.expired}
+        <button
+          class="btn btn-outline"
+          title={story.media
+            ? 'Show the summary: the article written from the transcript'
+            : 'Show the summary, and make one if there is none'}
+          onclick={() => void feed.summarise(story.id)}
+        >
+          <Icon name="sparkle" size={15} /> Summarise
+        </button>
+      {/if}
       {#if !story.media}
         <EpisodeActions {story} />
       {/if}
@@ -447,6 +471,13 @@
         {/if}
       {/if}
       <span class="spacer"></span>
+      <button
+        class="btn btn-outline"
+        title="Delete this article; a refresh does not bring it back (#)"
+        onclick={() => void feed.deleteStories([story.id], { advance: !phone.on })}
+      >
+        <Icon name="trash" size={15} /> Delete
+      </button>
       {#if canFetch}
         <button
           class="btn btn-outline"

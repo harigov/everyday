@@ -573,6 +573,81 @@ impl NewsStore for SqlStore {
         Ok(moved)
     }
 
+    fn delete_stories(&self, ids: &[StoryId]) -> Result<u32> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        // Selected and rewritten on the writer, in one transaction, for
+        // `tombstone_source`'s reason: a story saved a moment ago is read as
+        // it is now, and the tombstone is built from the clear columns alone,
+        // so a long list decrypts nothing. Saved stories go too -- deleting
+        // one is the explicit act, which expiry is not -- and the tombstone
+        // drops the saved mark, so nothing reads it as a saved story that is
+        // not there.
+        //
+        // What hangs off the story goes with it, as when its source is
+        // deleted: its body, its row in the files index, and its Up Next
+        // entry and rank. The files themselves are not touched; they live in
+        // Files and outlive their story. What was consumed stays, as it does
+        // when a source is deleted.
+        let mut conn = self.write();
+        let mut tx = conn.begin()?;
+        let mut deleted = 0u32;
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut args = vec![Value::Bool(false)];
+            args.extend(chunk.iter().map(|id| Value::Text(id.to_string())));
+            let rows = tx.query(
+                &format!(
+                    "SELECT id, source_id, dedupe_key, published_us, created_us
+                     FROM news_stories WHERE expired = ?1 AND id IN ({})",
+                    placeholders(2, chunk.len())
+                ),
+                &args,
+            )?;
+            for row in &rows {
+                let id: StoryId = id_of(&row.text(0)?)?;
+                let source: NewsSourceId = id_of(&row.text(1)?)?;
+                let mut tombstone = Story::new(source, row.text(2)?, "", from_us(row.i64(3)?));
+                tombstone.id = id;
+                tombstone.fetched_at = from_us(row.i64(4)?);
+                tombstone.expired = true;
+                let data = self.seal(&story_aad(id), &tombstone)?;
+                tx.execute(
+                    "UPDATE news_stories SET data = ?2, expired = ?3, saved = ?4 WHERE id = ?1",
+                    &vals![id.to_string(), data, true, false],
+                )?;
+                tx.execute("DELETE FROM news_bodies WHERE story_id = ?1", &vals![id.to_string()])?;
+                tx.execute(
+                    "DELETE FROM news_story_files WHERE story_id = ?1",
+                    &vals![id.to_string()],
+                )?;
+                for table in ["feed_queue", "feed_ranks"] {
+                    tx.execute(
+                        &format!("DELETE FROM {table} WHERE target = ?1"),
+                        &vals![ContentRef::Story(id).key()],
+                    )?;
+                }
+                deleted += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    fn live_story_ids(&self, sources: &[NewsSourceId], keep_saved: bool) -> Result<Vec<StoryId>> {
+        let mut w = Where::new().eq("expired", false);
+        if keep_saved {
+            w = w.eq("saved", false);
+        }
+        let (where_sql, args) =
+            w.in_list("source_id", sources.iter().map(|s| s.to_string())).finish();
+        self.read()
+            .query(&format!("SELECT id FROM news_stories WHERE {where_sql}"), &args)?
+            .iter()
+            .map(|r| id_of(&r.text(0)?))
+            .collect()
+    }
+
     fn list_stories(&self, query: &StoryQuery) -> Result<StoryPage> {
         let mut w = Where::new().eq("s.expired", false);
         if !query.sources.is_empty() {

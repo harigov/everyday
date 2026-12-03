@@ -680,3 +680,59 @@ resumed.
 * **Resume.** A recording stopped by hand leaves a "Notes stopped" card for two
   minutes, once its capture has finished, whose *Resume* begins a recording
   that carries it on (`Carry::On`), exactly as a rejoin does.
+
+## Calls back to back (Dec 2026)
+
+A Slack huddle or WhatsApp call followed at once by a Google Meet or Zoom
+meeting was merged into one note, and now and then one call was split in two.
+Two causes: `meeting_now` offered the calendar meeting starting within five
+minutes whatever application held the microphone (a huddle begun at 10:56 was
+tied to the 11:00 Zoom meeting, so the Zoom call looked like the same meeting
+when it took the microphone over), and a stream that changed hands with no
+calendar change split nothing, while a call that ended and the same
+application took the microphone again within ten minutes was carried on
+blindly.
+
+**Split eagerly, put back together when it was the same call.**
+
+* **The shell splits.** At a handover it cannot judge it stops recording A and
+  begins B with `Recording::follows = Some(A)`, and stores the call application
+  in `Recording::app`. `spool::begin` keeps the event B was begun with (even
+  A's), takes nothing from A, and does not derive `continues`; a person's own
+  `continues` or `apart_from` still wins and `follows` is then only history.
+  *Separate note* works on a follows recording (sets `apart_from`).
+* **`meeting_now` takes the application** (`MeetingNowArgs.app`) and skips an
+  event whose join link `calls::app_fits_link` says cannot be that
+  application (`Fit::No`). A browser, no application, or a link on a service
+  not known all still fit. The late calendar link (`pipeline/link.rs`) drops
+  such candidates too, using `Recording::app`, else the program in a
+  "Call on <app>" title.
+* **`pipeline/follow.rs::settle_follow`** runs in `run_recording` just before
+  `link_to_calendar`, once B's words are in, and only while B follows a
+  recording that is still there and neither `continues` nor `apart_from` is
+  set. It judges, cheapest first: `calls::obvious` (different known apps,
+  different meetings, goodbyes then hellos); the decision model if set up and
+  ready (trusted at probability 0.6 or more); the language model, one word;
+  `calls::fallback`. A model error is logged at warn and falls through. A's
+  last ~90 s come from its `partial` or, once it is done, its note's
+  transcript; B's first ~90 s from its `partial`.
+* **Same call:** `continues = A`; B takes A's meeting when it has none, A's
+  title when its own was made up, A's template; B's own draft is folded into
+  A's note at once (`ensure_draft`) and the combine gate parks B until A is
+  finished.
+* **New call:** `apart_from = A`. When both were filed under one meeting X the
+  application decides who keeps it (the one whose app cannot be X's service
+  loses it), else the time (B keeps it when it began at or after X's start
+  less five minutes and A began before; otherwise A). B losing it: event
+  cleared, `link_checked` reset, a title that was X's becomes "Recording", so
+  linking looks again. A losing it, if A is not yet `Done`: event cleared and
+  `link_checked` set; a `Done` A stays filed under X as well.
+* Writes happen under `spool::mutate_recording`, re-checked, so a *Separate
+  note* pressed meanwhile wins. Logs carry ids, the verdict and which judge
+  decided, never titles or words.
+
+Not verified: no run against a real decision model or a real call (tests use
+scripted summarisers); the rules in `calls` were written by another hand and
+the tests here lean on them (goodbye/hello, differing apps, `SAME`/`NEW`);
+the draft note of a B that loses its meeting is retitled only through the
+usual draft refresh, which leaves a note the person has edited alone.

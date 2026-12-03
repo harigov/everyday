@@ -74,6 +74,10 @@ pub enum Carry {
     /// meeting (`Recording::apart_from`): the person said this is another
     /// meeting.
     Apart(RecordingId),
+    /// Took over from this one's call, and may or may not be the same
+    /// conversation (`Recording::follows`): nothing is carried on now, and
+    /// the pipeline decides once the words are in.
+    After(RecordingId),
 }
 
 impl Carry {
@@ -87,6 +91,13 @@ impl Carry {
     fn apart_from(self) -> Option<RecordingId> {
         match self {
             Carry::Apart(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn follows(self) -> Option<RecordingId> {
+        match self {
+            Carry::After(id) => Some(id),
             _ => None,
         }
     }
@@ -164,7 +175,7 @@ pub(crate) async fn begin(
     }
     // After the tray: this settles the offers that are now moot, and that
     // rebuilds the tray again without their "Take notes" item.
-    crate::offers::on_recording_started(&app, &recording);
+    crate::offers::on_recording_started(&app, &recording, event_id);
     Ok(recording)
 }
 
@@ -344,6 +355,10 @@ async fn try_begin(
                 "automatic": automatic,
                 "continues": carry.continues(),
                 "apartFrom": carry.apart_from(),
+                "follows": carry.follows(),
+                // Whose call this is taken on, so the service can tell a
+                // Slack huddle from the Zoom meeting beside it.
+                "app": app.as_ref().and_then(crate::offers::call_app_now),
             }),
         )
         .await?;

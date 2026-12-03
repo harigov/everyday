@@ -1183,6 +1183,20 @@ assert.equal(elapsed(72_000), '1m 12s')
     ['Older'],
   )
   assert.deepEqual(threadGroups([], now), [], 'nothing yet is no headings at all')
+  // Out of order, a heading came twice -- a repeated key in the sidebar's
+  // keyed list, which throws in Svelte and leaves the sidebar blank.
+  const shuffled = threadGroups(
+    [t('c', at(9, 3, 23)), t('a', at(9, 4, 9)), t('b', at(9, 4, 0))],
+    now,
+  )
+  assert.deepEqual(
+    shuffled.map((g) => [g.label, g.threads.map((x) => x.id)]),
+    [
+      ['Today', ['a', 'b']],
+      ['Yesterday', ['c']],
+    ],
+    'each heading once, newest first, whatever order the threads came in',
+  )
 }
 
 // The sites Settings says the assistant already knows are the core's own,

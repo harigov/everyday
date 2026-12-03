@@ -827,6 +827,16 @@
           "name": "apartFrom",
           "required": false,
           "type": "RecordingId | null"
+        },
+        {
+          "name": "follows",
+          "required": false,
+          "type": "RecordingId | null"
+        },
+        {
+          "name": "app",
+          "required": false,
+          "type": "string | null"
         }
       ],
       "changes": {
@@ -1389,6 +1399,31 @@
       "orScope": null,
       "returns": "ModelSettingsView",
       "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "sources",
+          "required": false,
+          "type": "NewsSourceId[]"
+        },
+        {
+          "name": "keepSaved",
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "changes": {
+        "kind": "story",
+        "op": "deleted"
+      },
+      "effect": "destructive",
+      "name": "clear_news_stories",
+      "orScope": null,
+      "returns": "DeletedStories",
+      "scope": "news",
       "sensitive": false,
       "streams": false
     },
@@ -2513,6 +2548,26 @@
     {
       "args": [
         {
+          "name": "ids",
+          "required": true,
+          "type": "NewsSourceId[]"
+        }
+      ],
+      "changes": {
+        "kind": "newsSource",
+        "op": "deleted"
+      },
+      "effect": "destructive",
+      "name": "delete_news_sources",
+      "orScope": null,
+      "returns": "void",
+      "scope": "news",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "id",
           "required": true,
           "type": "NoteId"
@@ -2732,6 +2787,26 @@
       "orScope": null,
       "returns": "void",
       "scope": "meetings",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "ids",
+          "required": true,
+          "type": "StoryId[]"
+        }
+      ],
+      "changes": {
+        "kind": "story",
+        "op": "deleted"
+      },
+      "effect": "destructive",
+      "name": "delete_stories",
+      "orScope": null,
+      "returns": "DeletedStories",
+      "scope": "news",
       "sensitive": false,
       "streams": false
     },
@@ -6332,7 +6407,13 @@
       "streams": false
     },
     {
-      "args": [],
+      "args": [
+        {
+          "name": "app",
+          "required": false,
+          "type": "string | null"
+        }
+      ],
       "changes": null,
       "effect": "read",
       "name": "meeting_now",
@@ -11396,6 +11477,23 @@
       "orScope": null,
       "returns": "AreaSuggestion",
       "scope": "purpose",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "ids",
+          "required": true,
+          "type": "NewsSourceId[]"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "suggest_news_categories",
+      "orScope": null,
+      "returns": "NewsCategorySuggestion[]",
+      "scope": "news",
       "sensitive": false,
       "streams": false
     },

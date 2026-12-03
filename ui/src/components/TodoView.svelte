@@ -27,6 +27,7 @@
   import TaskList from './TaskList.svelte'
   import TaskBoard from './TaskBoard.svelte'
   import TaskDetail from './TaskDetail.svelte'
+  import DueDatePicker from './DueDatePicker.svelte'
   import TaskProposalDetail from './TaskProposalDetail.svelte'
   import type { GroupBy } from '../lib/tasklist'
   import type { Priority } from '../lib/types'
@@ -403,6 +404,10 @@
       <TaskDetail />
     {/if}
   </main>
+{/if}
+
+{#if todo.wantsDue}
+  <DueDatePicker taskId={todo.wantsDue} onclose={() => (todo.wantsDue = null)} />
 {/if}
 
 <style>

@@ -22,6 +22,14 @@
 //!   goes back on the list when the worker says it is over.
 //! - **An interrupted piece goes back to the front.** The future that was doing
 //!   it is gone when the task stops, and nothing else will ever end it.
+//! - **A person's own ask can go first.** Work is taken in the order it was
+//!   asked for, which is right for a policy's hundred transcripts and wrong
+//!   for a button: somebody who pressed "Summarise" should not wait out the
+//!   hours of listening ahead of it. [`Queue::queue_first`] puts a piece
+//!   ahead of everything waiting that was not asked for the same way -- and
+//!   behind the other pieces that were, so two buttons are served in the
+//!   order they were pressed. It never stops what is under way: a piece of work
+//!   holds a recogniser or a model, and is not paused halfway for another.
 //! - **A name can wait.** Asking is quick and never reads the vault -- it is
 //!   called from places that must not -- so a piece of work may be put on the
 //!   list with no title, and the task looks it up on the blocking pool before
@@ -119,12 +127,27 @@ struct Waiting<T> {
     work: T,
     /// What the interface calls it; empty until it has been looked up.
     title: String,
+    /// A person asked for it ([`Queue::queue_first`]): it waits behind other
+    /// such asks and ahead of everything else.
+    first: bool,
+}
+
+/// Where a person's ask goes on the waiting list: just after the last one
+/// asked before it, so asks are served in the order they were made -- even
+/// when a piece that was under way, and stopped, was put back at the very
+/// front ahead of them ([`Queue::requeue_interrupted`]) -- and at the front
+/// when there is none.
+fn after_last_ask<T>(waiting: &VecDeque<Waiting<T>>) -> usize {
+    waiting.iter().rposition(|w| w.first).map_or(0, |at| at + 1)
 }
 
 struct Running<T, P> {
     work: T,
     title: String,
     progress: Arc<P>,
+    /// Asked for first, so that if the task is stopped it goes back where it
+    /// belongs.
+    first: bool,
 }
 
 struct Failure<T> {
@@ -168,20 +191,49 @@ impl<T: Task, P: Measured> Queue<T, P> {
     ///
     /// `title` may be empty, to be looked up by the task.
     pub fn queue(&self, work: T, title: String) -> bool {
+        self.put(work, title, false)
+    }
+
+    /// [`Queue::queue`] for a piece of work a person asked for: it goes ahead
+    /// of everything waiting that was not asked for so, and behind what was,
+    /// in the order they were asked. What is already waiting is moved up to
+    /// there, folded with this ask as ever; what is under way, or parked for a
+    /// download, is left alone -- the person's ask is the same thing, and
+    /// it will be done when its turn comes.
+    pub fn queue_first(&self, work: T, title: String) -> bool {
+        self.put(work, title, true)
+    }
+
+    fn put(&self, work: T, title: String, first: bool) -> bool {
         let mut guard = self.state();
         // Through a plain reference, so that the two lists are borrowed apart.
         let state = &mut *guard;
         if state.running.as_ref().is_some_and(|r| r.work.same(work)) {
             return false;
         }
-        if let Some(there) =
-            state.waiting.iter_mut().chain(state.parked.iter_mut()).find(|w| w.work.same(work))
-        {
+        if let Some(at) = state.waiting.iter().position(|w| w.work.same(work)) {
+            state.waiting[at].work.absorb(work);
+            if first
+                && !state.waiting[at].first
+                && let Some(mut moved) = state.waiting.remove(at)
+            {
+                moved.first = true;
+                let to = after_last_ask(&state.waiting);
+                state.waiting.insert(to, moved);
+            }
+            return false;
+        }
+        if let Some(there) = state.parked.iter_mut().find(|w| w.work.same(work)) {
             there.work.absorb(work);
             return false;
         }
         state.failed.retain(|f| !f.work.same(work));
-        state.waiting.push_back(Waiting { work, title });
+        if first {
+            let to = after_last_ask(&state.waiting);
+            state.waiting.insert(to, Waiting { work, title, first });
+        } else {
+            state.waiting.push_back(Waiting { work, title, first });
+        }
         true
     }
 
@@ -193,9 +245,10 @@ impl<T: Task, P: Measured> Queue<T, P> {
     /// Take the next piece of work off the list and mark it as under way.
     pub fn start_next(&self) -> Option<(T, String, Arc<P>)> {
         let mut state = self.state();
-        let Waiting { work, title } = state.waiting.pop_front()?;
+        let Waiting { work, title, first } = state.waiting.pop_front()?;
         let progress = Arc::new(P::default());
-        state.running = Some(Running { work, title: title.clone(), progress: progress.clone() });
+        state.running =
+            Some(Running { work, title: title.clone(), progress: progress.clone(), first });
         Some((work, title, progress))
     }
 
@@ -213,7 +266,9 @@ impl<T: Task, P: Measured> Queue<T, P> {
         let Some(running) = state.running.take() else { return };
         match ended {
             Ended::Finished => {}
-            Ended::Parked(work) => state.parked.push(Waiting { work, title: running.title }),
+            Ended::Parked(work) => {
+                state.parked.push(Waiting { work, title: running.title, first: running.first });
+            }
             Ended::Failed(error) => {
                 state.failed.push_back(Failure { work: running.work, title: running.title, error });
                 while state.failed.len() > MAX_FAILED {
@@ -228,7 +283,11 @@ impl<T: Task, P: Measured> Queue<T, P> {
     pub fn requeue_interrupted(&self) {
         let mut state = self.state();
         if let Some(running) = state.running.take() {
-            state.waiting.push_front(Waiting { work: running.work, title: running.title });
+            state.waiting.push_front(Waiting {
+                work: running.work,
+                title: running.title,
+                first: running.first,
+            });
         }
     }
 
@@ -624,5 +683,84 @@ mod tests {
         // A name is not given over one that is there.
         list.name(Number::new(1), "Other");
         assert_eq!(titles(&list)[0].0, "One");
+    }
+
+    fn order(list: &List) -> Vec<u32> {
+        let mut out = Vec::new();
+        while let Some((work, _, _)) = list.start_next() {
+            out.push(work.n);
+            list.end(Ended::Finished);
+        }
+        out
+    }
+
+    #[test]
+    fn what_a_person_asked_for_goes_ahead_of_the_list_and_in_the_order_it_was_asked() {
+        let list = List::default();
+        for n in [1, 2, 3] {
+            list.queue(Number::new(n), "x".into());
+        }
+        assert!(list.queue_first(Number::new(10), "ten".into()));
+        assert!(list.queue_first(Number::new(11), "eleven".into()));
+        assert!(list.queue(Number::new(4), "x".into()), "later work still goes to the back");
+        assert_eq!(order(&list), [10, 11, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn asking_for_what_already_waits_moves_it_up_and_folds_the_asks() {
+        let list = List::default();
+        for n in [1, 2, 3] {
+            list.queue(Number::new(n), "x".into());
+        }
+        assert!(!list.queue_first(Number::new(3), "x".into()), "it was there already");
+        assert!(!list.queue_first(Number::new(3), "x".into()), "and asking again changes nothing");
+        let (work, _, _) = list.start_next().unwrap();
+        assert_eq!((work.n, work.asked), (3, 3), "first, and both asks folded into it");
+        list.end(Ended::Finished);
+        assert_eq!(order(&list), [1, 2]);
+    }
+
+    #[test]
+    fn a_first_ask_never_stops_what_is_under_way_or_what_is_parked() {
+        let list = List::default();
+        for n in [1, 2] {
+            list.queue(Number::new(n), "x".into());
+        }
+        list.start_next().unwrap();
+        assert!(!list.queue_first(Number::new(1), "x".into()), "under way: left alone");
+        list.requeue_interrupted();
+        assert!(list.queue_first(Number::new(9), "nine".into()));
+        // The interrupted piece, back at the front, is passed by a person's ask.
+        assert_eq!(order(&list), [9, 1, 2]);
+
+        list.queue(Number::new(5), "x".into());
+        list.start_next().unwrap();
+        list.end(Ended::Parked(Number::new(5)));
+        assert!(!list.queue_first(Number::new(5), "x".into()), "parked: folded in, not moved");
+        assert_eq!((list.parked_len(), list.waiting_len()), (1, 0));
+    }
+
+    #[test]
+    fn a_first_ask_that_is_interrupted_goes_back_ahead_of_the_others() {
+        let list = List::default();
+        list.queue(Number::new(1), "x".into());
+        list.queue_first(Number::new(10), "ten".into());
+        list.queue_first(Number::new(11), "eleven".into());
+        list.start_next().unwrap();
+        list.requeue_interrupted();
+        assert_eq!(order(&list), [10, 11, 1]);
+    }
+
+    #[test]
+    fn asks_stay_in_the_order_made_behind_an_interrupted_piece() {
+        let list = List::default();
+        list.queue(Number::new(1), "x".into());
+        list.start_next().unwrap();
+        list.queue_first(Number::new(10), "ten".into());
+        // The piece under way is stopped and put back at the very front, and
+        // an ask made after the first still goes behind that first ask.
+        list.requeue_interrupted();
+        list.queue_first(Number::new(11), "eleven".into());
+        assert_eq!(order(&list), [1, 10, 11]);
     }
 }

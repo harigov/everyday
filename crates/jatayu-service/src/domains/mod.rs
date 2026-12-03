@@ -43,6 +43,7 @@ pub mod meta;
 pub mod models;
 pub mod money;
 pub mod news;
+pub mod newsclean;
 pub mod newsmail;
 pub mod notes;
 pub mod podcasts;
@@ -118,6 +119,7 @@ pub fn catalog() -> &'static [&'static Command] {
             mailwrite::COMMANDS,
             news::COMMANDS,
             newsmail::COMMANDS,
+            newsclean::COMMANDS,
             podcasts::COMMANDS,
             downloads::COMMANDS,
             upnext::COMMANDS,

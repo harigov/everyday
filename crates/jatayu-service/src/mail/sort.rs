@@ -665,6 +665,66 @@ async fn ask(
     Ok(Asked { message_count: thread.message_count, filed })
 }
 
+/// Ask the decision model which of the person's categories `message` belongs
+/// in, exactly as [`ask`] does for a thread's newest message -- the same
+/// content, the same question, the same options -- and answer without
+/// filing it, marking its thread asked or touching anything. For a caller that
+/// wants to know what a message is, not to move it: the Feed asking about a
+/// sample of a newsletter's issues.
+///
+/// Unlike [`ask`] it looks at the message it is given, whatever is newest in
+/// its thread, and whoever wrote it: it was chosen to be asked about.
+/// Answers the tab the chosen category files under, as [`filed_under`] has it
+/// -- one that files under Priority is Important when the model was not sure --
+/// and how sure the model was, when it said. `Ok(None)` when the model would
+/// not take the message, or answered with a name that is not one of the
+/// categories; `Err` for a failure of the model itself. `own` is the message's
+/// account's own addresses ([`own_mailboxes`]).
+pub(crate) async fn classify_message(
+    vault: &Arc<Vault>,
+    decision: &DecisionAccess,
+    sorting: &MailSorting,
+    own: &HashSet<String>,
+    contacts: &ContactBook,
+    message: MailMessageId,
+) -> CommandResult<Option<(Category, Option<f64>)>> {
+    let (message, thread, body) = {
+        let vault = vault.clone();
+        blocking(move || {
+            let message = vault.mail_message(message)?;
+            let (thread, _) = vault.thread(message.thread_id)?;
+            let body = vault.body(message.id).ok().map(|b| b.model_text()).unwrap_or_default();
+            Ok((message, thread, body))
+        })
+        .await?
+    };
+    let content = content(
+        &display_address(&message.from),
+        addressed_words(&message, own),
+        &thread.subject,
+        &message.snippet,
+        &jatayu_core::mail::voice::own_words(&body),
+        thread.message_count,
+        contacts.has_sent_to(&message.from.email),
+        message.has_attachments,
+    );
+    let options: Vec<ChoiceOption> = sorting
+        .categories
+        .iter()
+        .map(|c| ChoiceOption { name: c.name.clone(), description: c.description.clone() })
+        .collect();
+    let choice = match decision::choose(decision, &content, INSTRUCTIONS, &options).await {
+        Ok(choice) => choice,
+        Err(e) if decision::about_this_request(&e) => {
+            tracing::debug!(error = %e, message = %message.id, "the decision model would not classify a message");
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    let Some(category) = sorting.by_name(&choice.name) else { return Ok(None) };
+    Ok(Some((filed_under(category.treat_as, choice.probability), choice.probability)))
+}
+
 /// What the model is shown of one message. Pure, so its shape can be
 /// checked without a vault.
 ///

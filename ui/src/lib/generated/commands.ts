@@ -81,6 +81,7 @@ import type {
   DayTimeline,
   DecisionBenchmark,
   DeclineReason,
+  DeletedStories,
   Destination,
   DestinationCheck,
   DocChapterView,
@@ -241,6 +242,7 @@ import type {
   NetWorthPoint,
   NewSource,
   NewTxn,
+  NewsCategorySuggestion,
   NewsSource,
   NewsSourceId,
   NewsletterSender,
@@ -504,6 +506,8 @@ export interface Commands {
       automatic?: boolean
       continues?: RecordingId | null
       apartFrom?: RecordingId | null
+      follows?: RecordingId | null
+      app?: string | null
     }
     result: Recording
   }
@@ -541,6 +545,10 @@ export interface Commands {
   clearBackupKeys: { args: Record<string, never>; result: BackupView }
   clearHealthKeys: { args: Record<string, never>; result: void }
   clearModelKey: { args: { tier: ModelSlot }; result: ModelSettingsView }
+  clearNewsStories: {
+    args: { sources?: NewsSourceId[]; keepSaved?: boolean }
+    result: DeletedStories
+  }
   clearPlaidCredentials: { args: Record<string, never>; result: void }
   clearRecoveryCode: { args: { password: string }; result: void }
   clipLink: {
@@ -608,6 +616,7 @@ export interface Commands {
   deleteMoneyCategory: { args: { id: MoneyCategoryId }; result: void }
   deleteMoneyRule: { args: { id: MoneyRuleId }; result: void }
   deleteNewsSource: { args: { id: NewsSourceId }; result: void }
+  deleteNewsSources: { args: { ids: NewsSourceId[] }; result: void }
   deleteNote: { args: { id: NoteId }; result: void }
   deleteProject: { args: { id: ProjectId }; result: void }
   deleteReading: { args: { id: ReadingId }; result: void }
@@ -619,6 +628,7 @@ export interface Commands {
   deleteScreenTime: { args: { from: string; to: string }; result: number }
   deleteSkill: { args: { id: SkillId }; result: void }
   deleteSpeechModel: { args: { id: string }; result: void }
+  deleteStories: { args: { ids: StoryId[] }; result: DeletedStories }
   deleteTask: { args: { id: TaskId }; result: void }
   deleteTemplate: { args: { id: TemplateId }; result: void }
   deleteThreadDraft: { args: { draft?: DraftId; copies: MailMessageId[] }; result: void }
@@ -915,7 +925,7 @@ export interface Commands {
   medicationAlerts: { args: { from: string; to: string; tz: string }; result: RuleAlert[] }
   meetingActivity: { args: { from: string; to: string; tz?: string }; result: MeetingActivity }
   meetingBrief: { args: { calendarId: CalendarId; uid: string }; result: MeetingBrief | null }
-  meetingNow: { args: Record<string, never>; result: MeetingNow }
+  meetingNow: { args: { app?: string | null }; result: MeetingNow }
   meetingSettings: { args: Record<string, never>; result: MeetingSettingsView }
   mergeTrackers: { args: { from: TrackerId; into: TrackerId }; result: number }
   modelSettings: { args: Record<string, never>; result: ModelSettingsView }
@@ -1289,6 +1299,7 @@ export interface Commands {
   subscribeCalendar: { args: { name: string; url: string; color: string }; result: CalendarInfo }
   suggestAddresses: { args: { prefix: string; limit?: number | null }; result: MailAddress[] }
   suggestGoalArea: { args: { title: string; notes?: string }; result: AreaSuggestion }
+  suggestNewsCategories: { args: { ids: NewsSourceId[] }; result: NewsCategorySuggestion[] }
   suggestReplies: { args: { id: ThreadId }; result: ReplySuggestions }
   summarizeStory: { args: { id: StoryId }; result: void }
   summarizeThread: { args: { id: ThreadId }; result: ThreadSummary }
@@ -1419,6 +1430,7 @@ export const COMMAND_NAMES = {
   clearBackupKeys: 'clear_backup_keys',
   clearHealthKeys: 'clear_health_keys',
   clearModelKey: 'clear_model_key',
+  clearNewsStories: 'clear_news_stories',
   clearPlaidCredentials: 'clear_plaid_credentials',
   clearRecoveryCode: 'clear_recovery_code',
   clipLink: 'clip_link',
@@ -1471,6 +1483,7 @@ export const COMMAND_NAMES = {
   deleteMoneyCategory: 'delete_money_category',
   deleteMoneyRule: 'delete_money_rule',
   deleteNewsSource: 'delete_news_source',
+  deleteNewsSources: 'delete_news_sources',
   deleteNote: 'delete_note',
   deleteProject: 'delete_project',
   deleteReading: 'delete_reading',
@@ -1482,6 +1495,7 @@ export const COMMAND_NAMES = {
   deleteScreenTime: 'delete_screen_time',
   deleteSkill: 'delete_skill',
   deleteSpeechModel: 'delete_speech_model',
+  deleteStories: 'delete_stories',
   deleteTask: 'delete_task',
   deleteTemplate: 'delete_template',
   deleteThreadDraft: 'delete_thread_draft',
@@ -1921,6 +1935,7 @@ export const COMMAND_NAMES = {
   subscribeCalendar: 'subscribe_calendar',
   suggestAddresses: 'suggest_addresses',
   suggestGoalArea: 'suggest_goal_area',
+  suggestNewsCategories: 'suggest_news_categories',
   suggestReplies: 'suggest_replies',
   summarizeStory: 'summarize_story',
   summarizeThread: 'summarize_thread',
@@ -2055,6 +2070,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_backup_keys',
   'clear_health_keys',
   'clear_model_key',
+  'clear_news_stories',
   'clear_plaid_credentials',
   'clear_recovery_code',
   'clip_link',
@@ -2107,6 +2123,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_money_category',
   'delete_money_rule',
   'delete_news_source',
+  'delete_news_sources',
   'delete_note',
   'delete_project',
   'delete_reading',
@@ -2118,6 +2135,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_screen_time',
   'delete_skill',
   'delete_speech_model',
+  'delete_stories',
   'delete_task',
   'delete_template',
   'delete_thread_draft',
@@ -2556,6 +2574,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'subscribe_calendar',
   'suggest_addresses',
   'suggest_goal_area',
+  'suggest_news_categories',
   'suggest_replies',
   'summarize_story',
   'summarize_thread',
@@ -2667,6 +2686,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_backup_keys',
   'clear_health_keys',
   'clear_model_key',
+  'clear_news_stories',
   'clear_plaid_credentials',
   'clear_recovery_code',
   'clip_link',
@@ -2714,6 +2734,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_money_category',
   'delete_money_rule',
   'delete_news_source',
+  'delete_news_sources',
   'delete_note',
   'delete_project',
   'delete_reading',
@@ -2725,6 +2746,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_screen_time',
   'delete_skill',
   'delete_speech_model',
+  'delete_stories',
   'delete_task',
   'delete_template',
   'delete_thread_draft',
@@ -2999,6 +3021,7 @@ export const CHANGE_KINDS = {
   clear_backup_keys: 'settings',
   clear_health_keys: 'settings',
   clear_model_key: 'settings',
+  clear_news_stories: 'story',
   clear_plaid_credentials: 'settings',
   clear_recovery_code: 'settings',
   clip_link: 'item',
@@ -3044,6 +3067,7 @@ export const CHANGE_KINDS = {
   delete_money_category: 'moneyCategory',
   delete_money_rule: 'moneyRule',
   delete_news_source: 'newsSource',
+  delete_news_sources: 'newsSource',
   delete_note: 'note',
   delete_project: 'project',
   delete_reading: 'reading',
@@ -3055,6 +3079,7 @@ export const CHANGE_KINDS = {
   delete_screen_time: 'screenSpan',
   delete_skill: 'skill',
   delete_speech_model: 'settings',
+  delete_stories: 'story',
   delete_task: 'task',
   delete_template: 'template',
   delete_thread_draft: 'draft',

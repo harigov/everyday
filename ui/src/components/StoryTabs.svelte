@@ -89,6 +89,19 @@
     rememberTab(kind, next)
   }
 
+  // "Summarise" in the toolbar or a row's menu asks for the Summary tab; this
+  // answers, and puts the ask away so it is not answered again by the next
+  // story's pane. The store starts the work itself. Read on mount as well as on
+  // a change: a row's menu opens the story first, and this pane may be new.
+  $effect(() => {
+    const ask = feed.summaryAsk
+    if (!ask || ask.id !== story.id) return
+    untrack(() => {
+      pick('summary')
+      feed.summaryAsk = null
+    })
+  })
+
   // ── What there is ─────────────────────────────────────────────────────
 
   /**
