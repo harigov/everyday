@@ -58,6 +58,16 @@ export function addDays(iso: string, days: number): string {
   return isoDate(at)
 }
 
+/**
+ * The next `weekday` (0 Sunday .. 6 Saturday) after `iso`, never `iso` itself:
+ * asked for on that very weekday it is a week on. "Next Saturday", said on a
+ * Saturday, means the one after -- today is already what "Today" is for.
+ */
+export function nextWeekday(iso: string, weekday: number): string {
+  const ahead = (weekday - startOfDay(iso).getDay() + 7) % 7
+  return addDays(iso, ahead === 0 ? 7 : ahead)
+}
+
 /** How many days on `to` is from `from`, both `YYYY-MM-DD`; negative when earlier. */
 export function daysApart(from: string, to: string): number {
   // Rounded, because a day with a change of clocks is 23 or 25 hours long.

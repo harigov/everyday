@@ -119,6 +119,27 @@ pub struct BeginRecording {
     /// meeting is not this one's. Wins over `continues`.
     #[serde(default)]
     pub apart_from: Option<RecordingId>,
+    /// The recording whose call this one's took over from, when the shell
+    /// could not tell whether it is the same conversation (see
+    /// `Recording::follows`): nothing is carried on now, and the pipeline
+    /// decides once this one's words are in. Ignored with `continues` or
+    /// `apart_from`, which are the person's own say.
+    #[serde(default)]
+    pub follows: Option<RecordingId>,
+    /// The call application the recording begins with, as the platform
+    /// named it (`Recording::app`).
+    #[serde(default)]
+    pub app: Option<String>,
+}
+
+/// What `meeting_now` is told: the call application that has just taken
+/// the microphone, when the platform named one, so a meeting whose join
+/// link is on another service is not the one chosen.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingNowArgs {
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 /// What `separate_recording` is told: the recording being made, which is to
@@ -616,6 +637,8 @@ async fn begin_recording(
                 automatic: args.automatic,
                 continues: args.continues,
                 apart_from: args.apart_from,
+                follows: args.follows,
+                app: args.app,
             },
         )
     })
@@ -747,9 +770,13 @@ async fn dismiss_meeting_offer(
 /// and may I offer?" -- see [`MeetingNow`] and `watch::now`. A read: it marks
 /// nothing offered, because the shell de-duplicates its own offers and the
 /// watcher's minute tick must still be free to raise one for the same event.
-async fn meeting_now(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<MeetingNow> {
+async fn meeting_now(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: MeetingNowArgs,
+) -> CommandResult<MeetingNow> {
     let vault = svc.require()?;
-    blocking(move || Ok(watch::now(&svc, &vault)?)).await
+    blocking(move || Ok(watch::now(&svc, &vault, args.app.as_deref())?)).await
 }
 
 /// The brief prepared this session for a meeting, if there is one -- see
@@ -853,6 +880,8 @@ pub static COMMANDS: &[crate::command::Command] = &[
             ("automatic", "boolean", false),
             ("continues", "RecordingId | null", false),
             ("apartFrom", "RecordingId | null", false),
+            ("follows", "RecordingId | null", false),
+            ("app", "string | null", false),
         ],
         run: begin_recording,
     },
@@ -931,7 +960,8 @@ pub static COMMANDS: &[crate::command::Command] = &[
     },
     command! {
         name: "meeting_now", scope: Meetings, effect: Read,
-        args: Nothing, returns: "MeetingNow", signature: &[],
+        args: MeetingNowArgs, returns: "MeetingNow",
+        signature: &[("app", "string | null", false)],
         run: meeting_now,
     },
     command! {

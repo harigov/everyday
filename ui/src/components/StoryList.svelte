@@ -230,6 +230,21 @@
         icon: 'link',
         run: () => void feed.openDiscussion(story.id),
       },
+      SEP,
+      // Opens it on its Summary tab and starts one if there is none.
+      !story.expired && {
+        label: 'Summarise',
+        icon: 'sparkle',
+        run: () => void feed.summarise(story.id),
+      },
+      // No question asked: it is one article, and a refresh does not bring it back.
+      {
+        label: 'Delete',
+        icon: 'trash',
+        danger: true,
+        hint: '#',
+        run: () => void feed.deleteStories([story.id], { advance: !phone.on }),
+      },
     ])
   }
 

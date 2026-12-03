@@ -87,6 +87,21 @@ pub async fn run_recording(
                 }
             }
             Stage::Identifying => {
+                // First, a call the shell began as following another: whether
+                // it is that call carried on or a new one decides what the
+                // link below may do (a new call that gave up a meeting is
+                // filed afresh) and whether it has a note of its own. Never
+                // fatal either -- unsettled, it is left as it was begun.
+                if let Err(e) =
+                    super::follow::settle_follow(&vault, summariser.as_deref(), events.as_ref(), id)
+                        .await
+                {
+                    tracing::warn!(
+                        recording = %id,
+                        error = %e.message,
+                        "meeting pipeline: could not settle whether this call carried on the one before"
+                    );
+                }
                 // Before voices are told apart, because who was invited is
                 // what names them: look for the calendar meeting a call
                 // begun without one belongs to. Never fatal -- an unfiled

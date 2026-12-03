@@ -27,6 +27,7 @@ import type {
   HnList,
   MailCategory,
   NewsSource,
+  NewsCategorySuggestion,
   NewsSourceId,
   NotNewslettersReport,
   RankingStatus,
@@ -545,6 +546,112 @@ export function notNewslettersNote(
   else if (report.shared > 0)
     body = `${its} emails stay in Newsletters in Mail: another newsletter in the Feed comes from the same address.`
   else body = `${names.length === 1 ? 'It' : 'They'} had no emails in Mail to move.`
+  return { title, body }
+}
+
+// ── Deleting what was fetched ────────────────────────────────────────────
+//
+// An article can be deleted on its own, or every article of some sources at
+// once, or several feeds unfollowed together. The confirmations say what goes
+// and what stays, in one place, so the sidebar's menu and its picking bar do
+// not word it twice.
+
+/** What the confirmation before deleting every article of `count` sources is titled. */
+export function clearTitle(names: readonly string[], scopeName?: string): string {
+  const [only] = names
+  if (names.length === 1 && only !== undefined) return `Delete all articles from “${only}”?`
+  if (scopeName) return `Delete all articles in ${scopeName}?`
+  return `Delete the articles of ${plural(names.length, 'source')}?`
+}
+
+/**
+ * What it says is lost and what is not: saved articles are kept, and a
+ * newsletter's emails stay in Mail. `articles` is how many are known to be
+ * there, when it is.
+ */
+export function clearDetail(articles: number | null, anyNewsletter: boolean): string {
+  const goes =
+    articles === null
+      ? 'The articles are deleted from this device.'
+      : // Up to: the count is every article there, and the saved ones stay.
+        `Up to ${plural(articles, 'article')} will be deleted from this device.`
+  const kept = ' Saved articles are kept.'
+  const mail = anyNewsletter ? ' A newsletter’s emails stay in Mail.' : ''
+  return `${goes}${kept}${mail} They are not brought back when the feed refreshes.`
+}
+
+/** What the confirmation before unfollowing several feeds at once says. */
+export function unfollowManyDetail(sources: readonly NewsSource[]): string {
+  const letters = sources.some((s) => s.kind.type === 'mail' || s.kind.type === 'newsletters')
+  return `Their stories are removed from this device, saved ones included.${
+    letters ? ' A newsletter’s emails stay in Mail.' : ''
+  } Nobody is asked to stop sending.`
+}
+
+/** What the toast says once articles have been deleted. */
+export function deletedNote(count: number): string {
+  return count === 0 ? 'Nothing to delete' : `Deleted ${plural(count, 'article')}`
+}
+
+// ── Sorting newsletters again ────────────────────────────────────────────
+
+/** The categories a newsletter can be put in, in the order the choice lists them. */
+export const SORT_CATEGORIES: readonly MailCategory[] = [
+  'newsletter',
+  'promotion',
+  'notification',
+  'important',
+  'priority',
+  'other',
+]
+
+/** A category by the name of its tab in Mail. */
+export function categoryLabel(category: MailCategory): string {
+  return MAIL_TABS[category]
+}
+
+/**
+ * How the sample voted, in quiet words: "Looked at 5 issues: 4 Promotions,
+ * 1 Newsletters". Empty when nothing was looked at.
+ */
+export function votesLine(suggestion: Pick<NewsCategorySuggestion, 'sampled' | 'votes'>): string {
+  if (suggestion.sampled <= 0) return ''
+  const looked = `Looked at ${plural(suggestion.sampled, 'issue')}`
+  const votes = [...suggestion.votes]
+    .filter((v) => v.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .map((v) => `${v.count} ${MAIL_TABS[v.category]}`)
+  return votes.length > 0 ? `${looked}: ${votes.join(', ')}` : looked
+}
+
+/** The category chosen for each source the model could sort; `newsletter` leaves it where it is. */
+export type CategoryChoices = Record<NewsSourceId, MailCategory>
+
+/**
+ * The sources to move, grouped by the category chosen: one call to the store
+ * for each. A source left as a newsletter stays where it is and is not here.
+ */
+export function groupByCategory(
+  choices: Readonly<Record<NewsSourceId, MailCategory>>,
+): Map<MailCategory, NewsSourceId[]> {
+  const groups = new Map<MailCategory, NewsSourceId[]>()
+  for (const [id, category] of Object.entries(choices)) {
+    if (category === 'newsletter') continue
+    groups.set(category, [...(groups.get(category) ?? []), id])
+  }
+  return groups
+}
+
+/** What the toast says once the choices have been applied. */
+export function sortedNote(moved: number, kept: number): { title: string; body: string } {
+  const title =
+    moved > 0 ? `Sorted ${plural(moved, 'newsletter')} out of the Feed` : 'Nothing was moved'
+  const body =
+    kept > 0 && moved > 0
+      ? `${plural(kept, 'newsletter')} stayed in the Feed.`
+      : moved > 0
+        ? 'Their emails are in their new tabs in Mail.'
+        : 'Every newsletter stays in the Feed.'
   return { title, body }
 }
 

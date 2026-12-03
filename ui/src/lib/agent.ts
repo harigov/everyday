@@ -1111,7 +1111,13 @@ export function threadGroups(threads: ConversationSummary[], now = new Date()): 
     ['Older', -Infinity],
   ]
   const groups: ThreadGroup[] = []
-  for (const thread of threads) {
+  // Newest first, whatever order they came in: the groups are made from runs
+  // of one label, and a list out of order would make a second "Today" -- a
+  // repeated key in the sidebar's keyed list, which throws and blanks it.
+  const newestFirst = [...threads].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  )
+  for (const thread of newestFirst) {
     const at = new Date(thread.updatedAt).getTime()
     const label = bounds.find(([, from]) => at >= from)?.[0] ?? 'Older'
     const last = groups.at(-1)

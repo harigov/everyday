@@ -46,6 +46,9 @@
 //!   files (a transcript, a kept article, audio, a summary) do not keep it:
 //!   they stay in Files as the Feed's memory of it when it is cleaned up, and
 //!   with a source summarising everything, every story would have one.
+//! - **Deleting a story leaves a tombstone** ([`NewsStore::delete_stories`]):
+//!   the explicit act, so a saved story goes too, and its key keeps the
+//!   article from coming back.
 //! - **Up Next holds one entry per thing.** Putting an entry for something
 //!   already queued under another id replaces that one. Deleting a source
 //!   takes its stories' queue entries and ranks with it, but never a
@@ -186,6 +189,28 @@ pub trait NewsStore: Send + Sync {
     /// `docs/plans/feed-usability.md`.
     fn move_stories(&self, moves: &[(StoryId, NewsSourceId)]) -> Result<u32> {
         let _ = moves;
+        Err(unsupported())
+    }
+
+    /// Delete these stories: each live one becomes a tombstone -- id, source,
+    /// key and date, nothing else -- so a refresh that still lists the article
+    /// does not bring it back, and its body, its entry in the files index, its
+    /// Up Next entry and its rank go. Saved stories go too (deleting one is
+    /// the explicit act, which expiry is not), and the tombstone is not saved.
+    /// A story's files stay in Files. A mail-backed story's message is left
+    /// alone. Unknown ids and tombstones are skipped. Answers how many
+    /// changed.
+    fn delete_stories(&self, ids: &[StoryId]) -> Result<u32> {
+        let _ = ids;
+        Err(unsupported())
+    }
+
+    /// The ids of every live story in these sources (every source when
+    /// empty), leaving out the saved ones when `keep_saved`. A newsletter
+    /// story whose message has left Mail is included: it is not listed, but it
+    /// is a row a clear-out should take. Decrypts nothing.
+    fn live_story_ids(&self, sources: &[NewsSourceId], keep_saved: bool) -> Result<Vec<StoryId>> {
+        let _ = (sources, keep_saved);
         Err(unsupported())
     }
 

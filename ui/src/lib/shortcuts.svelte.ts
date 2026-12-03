@@ -35,6 +35,7 @@ import { APPS } from './apps'
 import { canOpenWindows, pinned } from './appwindow'
 import { calendar } from './calendar.svelte'
 import { feed } from './feed.svelte'
+import { phone } from './phone.svelte'
 import { health } from './health.svelte'
 import { SEQUENCE_MS, chordOf, isTyping, match, withoutShift, type Binding } from './keys'
 import { library } from './library.svelte'
@@ -1161,6 +1162,17 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     when: () => anywhere() && inApp('feed')() && !!feed.selected,
     run: () => void feed.markRead([feed.selected!], true),
   },
+  // `#` as in Mail; Delete and Backspace are everybody else's, and only when
+  // no button, field or chip has focus -- Backspace belongs to a field, and
+  // Delete to a checkbox in the sidebar's picking.
+  ...(['#', 'Delete', 'Backspace'] as const).map((keys) => ({
+    keys,
+    label: 'Delete the story',
+    group: 'Feed' as const,
+    when: () =>
+      anywhere() && inApp('feed')() && !!feed.selected && (keys === '#' || !focusIsControl()),
+    run: () => void feed.deleteStories([feed.selected!], { advance: !phone.on }),
+  })),
   {
     keys: 'm',
     label: 'Mark everything in view read',

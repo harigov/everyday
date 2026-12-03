@@ -160,6 +160,8 @@ import type {
   NewSource,
   NewsSource,
   NewsSourceId,
+  NewsCategorySuggestion,
+  DeletedStories,
   Note,
   NoteId,
   NoteQuery,
@@ -2770,6 +2772,16 @@ export const api = {
    *  `category` their mail moves there in Mail. */
   markNotNewsletters: (ids: NewsSourceId[], category: MailCategory | null) =>
     call('markNotNewsletters', { ids, category }),
+  /** Unfollow several feeds at once, each as `deleteNewsSource` does one. */
+  deleteNewsSources: (ids: NewsSourceId[]) => call('deleteNewsSources', { ids }),
+  /** Ask the decision model what each newsletter is, from a sample of its issues. */
+  suggestNewsCategories: (ids: NewsSourceId[]): Promise<NewsCategorySuggestion[]> =>
+    call('suggestNewsCategories', { ids }),
+  /** Delete stories so a refresh does not bring them back; a newsletter's email stays in Mail. */
+  deleteStories: (ids: StoryId[]): Promise<DeletedStories> => call('deleteStories', { ids }),
+  /** Delete every story of these sources (all of them when none are named). */
+  clearNewsStories: (sources: NewsSourceId[], keepSaved: boolean): Promise<DeletedStories> =>
+    call('clearNewsStories', { sources, keepSaved }),
 
   stories: (query: StoryQuery) => call('listStories', { query }),
   story: (id: StoryId) => call('getStory', { id }),

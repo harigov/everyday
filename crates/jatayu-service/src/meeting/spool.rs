@@ -124,6 +124,10 @@ pub struct BeginArgs {
     pub continues: Option<RecordingId>,
     /// See `BeginRecording::apart_from`.
     pub apart_from: Option<RecordingId>,
+    /// See `BeginRecording::follows`.
+    pub follows: Option<RecordingId>,
+    /// See `BeginRecording::app`.
+    pub app: Option<String>,
 }
 
 /// The earlier recording a recording of `event` starting at `started_at`
@@ -243,7 +247,7 @@ fn ms_before(at: jiff::Timestamp, ms: i64) -> jiff::Timestamp {
 /// Only the shell's own forms count -- "Call", "Call on <app>" and
 /// "Recording" -- so a typed "Callback plan" or "Recording studio sync" is
 /// kept as the person wrote it.
-fn is_generic_title(title: &str) -> bool {
+pub(crate) fn is_generic_title(title: &str) -> bool {
     let t = title.trim();
     t.is_empty()
         || t == "Call"
@@ -542,10 +546,21 @@ pub fn begin(svc: &Arc<Service>, args: BeginArgs) -> CommandResult<Recording> {
     let mut recording = Recording::new(title, event_ref, template_id);
     recording.automatic = args.automatic;
     recording.apart_from = args.apart_from;
+    recording.follows = args.follows;
+    recording.app = args.app.clone();
     // Kept apart, the recording's meeting is not the apart one's (dropped
     // above), so what this finds is an earlier part of its own meeting.
+    //
+    // A recording that `follows` another is the shell's guess that one call
+    // gave way to the next, and the pipeline settles it once the words are
+    // in (`pipeline::follow`): it is begun with the event it was begun with,
+    // even when that is the followed recording's, and is *not* put on that
+    // recording's note here, by rejoin or otherwise. A person's own word
+    // (`continues`, `apart_from`) still wins over the guess.
+    let deciding_later = args.follows.is_some() && args.apart_from.is_none();
     recording.continues = match continues {
         Some(id) => Some(id),
+        None if deciding_later => None,
         None => continued_by(&vault, recording.event.as_ref(), recording.started_at, recording.id)?
             .filter(|id| Some(*id) != args.apart_from),
     };
@@ -591,7 +606,11 @@ pub fn separate(
                 "only a recording still being made can be kept apart",
             ));
         }
-        let Some(earlier) = recording.continues.take() else {
+        // A recording the shell began as following another, whose
+        // pipeline has not yet said whether it is the same call, is kept
+        // apart just the same: the person has settled it first.
+        let follows = recording.follows.filter(|_| recording.apart_from.is_none());
+        let Some(earlier) = recording.continues.take().or(follows) else {
             return Err(CommandError::new(
                 codes::INVALID,
                 "this recording does not carry on another one",
@@ -1732,6 +1751,8 @@ this note fills in by itself when the summary is ready._"
             automatic: false,
             continues,
             apart_from: None,
+            follows: None,
+            app: None,
         }
     }
 
@@ -2012,6 +2033,64 @@ this note fills in by itself when the summary is ready._"
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn a_recording_that_follows_another_keeps_its_event_and_is_not_continued_yet() {
+        let (svc, vault, _dir) = env();
+        enable(&vault);
+        let calendar = account_calendar(&vault);
+        let event = event_on(calendar.id, "Design sync");
+        seed_event(&vault, &event);
+        let prev = ended_recording(&vault, &event, 2 * 60 * 1000);
+
+        // The same meeting right after one ended would be a rejoin; told it
+        // follows, the pipeline is left to decide.
+        let mut a = args(Some(&event), None);
+        a.follows = Some(prev.id);
+        a.app = Some("Zoom".into());
+        let next = begin(&svc, a).unwrap();
+        assert_eq!(next.continues, None);
+        assert_eq!(next.apart_from, None);
+        assert_eq!(next.follows, Some(prev.id));
+        assert_eq!(next.app.as_deref(), Some("Zoom"));
+        assert_eq!(next.event.as_ref().map(|e| e.uid.as_str()), Some(event.uid.as_str()));
+        assert_eq!(next.title, "Design sync");
+        discard(&svc, next.id).unwrap();
+
+        // The person's own word wins over the guess.
+        let mut a = args(Some(&event), Some(prev.id));
+        a.follows = Some(prev.id);
+        let said = begin(&svc, a).unwrap();
+        assert_eq!((said.continues, said.follows), (Some(prev.id), Some(prev.id)));
+        discard(&svc, said.id).unwrap();
+
+        let mut a = args(None, None);
+        a.follows = Some(prev.id);
+        a.apart_from = Some(prev.id);
+        let apart = begin(&svc, a).unwrap();
+        assert_eq!((apart.continues, apart.apart_from), (None, Some(prev.id)));
+    }
+
+    #[test]
+    fn a_following_recording_can_be_kept_apart() {
+        let (svc, vault, _dir) = env();
+        enable(&vault);
+        let calendar = account_calendar(&vault);
+        let event = event_on(calendar.id, "Design sync");
+        seed_event(&vault, &event);
+        let prev = ended_recording(&vault, &event, 2 * 60 * 1000);
+        let mut a = args(Some(&event), None);
+        a.follows = Some(prev.id);
+        let next = begin(&svc, a).unwrap();
+
+        let apart = separate(&svc, next.id, Some("Call on Zoom".into())).unwrap();
+        assert_eq!(apart.apart_from, Some(prev.id));
+        assert_eq!(apart.continues, None);
+        assert!(apart.event.is_none(), "not the meeting of the call it was kept apart from");
+        assert_eq!(apart.title, "Call on Zoom");
+        // Once apart, there is nothing left to separate.
+        assert!(separate(&svc, next.id, None).is_err());
     }
 
     #[test]

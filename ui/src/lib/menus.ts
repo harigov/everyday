@@ -23,7 +23,7 @@ import { reader } from './reader.svelte'
 import { tracking } from './tracking.svelte'
 import { purpose, samePurpose } from './purpose.svelte'
 import { todo } from './todo.svelte'
-import { addDays, minutesBetween, offsetInDay, todayIso } from './time'
+import { addDays, minutesBetween, nextWeekday, offsetInDay, todayIso } from './time'
 import { formatMinutes, friendlyDate } from './format'
 import { MAX_STARS, fromStars, stars } from './rating'
 import {
@@ -213,13 +213,26 @@ export function taskMenu(task: Task, hooks: TaskMenuHooks): MenuItem[] {
   const showing = todo.selectedTask === task.id
   const today = todayIso()
   const reorder = hooks.reorder !== false
+  const saturday = nextWeekday(today, 6)
+  const monday = nextWeekday(today, 1)
+  const presets = [today, addDays(today, 1), saturday, monday, addDays(today, 7)]
+  const customDue = task.dueDate && !presets.includes(task.dueDate) ? task.dueDate : null
 
-  const due = (label: string, date: string | null): MenuItem => ({
-    label,
-    checked: (task.dueDate ?? null) === date,
-    // A time of day is meaningless without a date, so it goes with it.
-    run: () => todo.patch(task.id, { dueDate: date, dueTime: date ? task.dueTime : null }),
-  })
+  // Two choices can fall on one day -- Next Monday is In a week on a Monday,
+  // Next Saturday is Tomorrow on a Friday -- and only the first is ticked:
+  // they are built in the order shown, so the first that matches says it.
+  let ticked = false
+  const due = (label: string, date: string | null, hint?: string): MenuItem => {
+    const checked = !ticked && (task.dueDate ?? null) === date
+    ticked ||= checked
+    return {
+      label,
+      hint,
+      checked,
+      // A time of day is meaningless without a date, so it goes with it.
+      run: () => todo.patch(task.id, { dueDate: date, dueTime: date ? task.dueTime : null }),
+    }
+  }
 
   return tidyMenu([
     {
@@ -264,8 +277,22 @@ export function taskMenu(task: Task, hooks: TaskMenuHooks): MenuItem[] {
           : [
               due('Today', today),
               due('Tomorrow', addDays(today, 1)),
+              // The week's edges, with the date said: "Next Saturday" alone
+              // is ambiguous on a Thursday.
+              due('Next Saturday', saturday, shortDate(saturday)),
+              due('Next Monday', monday, shortDate(monday)),
               due('In a week', addDays(today, 7)),
               SEP,
+              // The picker is `DueDatePicker`, drawn by `TodoView` from this.
+              // A date none of the above names is shown ticked here, with the
+              // date said, so the menu never looks as if the task had none.
+              {
+                label: 'Custom date…',
+                ...(customDue
+                  ? { checked: true, hint: shortDate(customDue) }
+                  : { icon: 'calendar' as const }),
+                run: () => (todo.wantsDue = task.id),
+              },
               due('No date', null),
             ],
     },

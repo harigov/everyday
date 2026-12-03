@@ -46,6 +46,8 @@ pub fn run_news_suite(store: &dyn JournalStore) {
     a_long_list_of_ids_is_one_call(news);
     bodies_round_trip_and_set_has_body(news);
     expiry_leaves_tombstones_and_spares_saved_stories(news);
+    deleting_stories_leaves_tombstones_and_takes_what_hangs_off_them(news);
+    live_story_ids_leave_out_tombstones_and_optionally_saved(news);
     old_tombstones_are_removed_and_their_keys_forgotten(news);
     deleting_a_source_takes_its_stories_bodies_and_fetch_state(news);
     blob_refs_name_icons_and_cached_pictures(store);
@@ -954,6 +956,99 @@ fn expiry_leaves_tombstones_and_spares_saved_stories(news: &dyn NewsStore) {
     assert_eq!(news.expire(&rules, now()).unwrap(), ExpireReport::default());
 
     forget(news, &[&tight, &loose]);
+}
+
+fn deleting_stories_leaves_tombstones_and_takes_what_hangs_off_them(news: &dyn NewsStore) {
+    let source = followed(news, "deleting");
+    let other = followed(news, "deleting-other");
+    let plain = new_story(&source, "x-plain", "Plain", ago(1));
+    let mut saved = new_story(&source, "x-saved", "Saved", ago(2));
+    saved.saved = true;
+    let queued_story = new_story(&source, "x-queued", "Queued", ago(3));
+    let kept = new_story(&source, "x-kept", "Kept", ago(4));
+    let elsewhere = new_story(&other, "x-other", "Other", ago(5));
+    let pairs: Vec<(Story, Option<StoryBody>)> = [&plain, &saved, &queued_story, &kept, &elsewhere]
+        .iter()
+        .map(|s| ((*s).clone(), Some(body_of(s, "<p>text</p>"))))
+        .collect();
+    assert_eq!(news.insert_stories(&pairs).unwrap().len(), 5);
+
+    let queued_ref = ContentRef::Story(queued_story.id);
+    news.put_queue_entry(&entry(queued_ref, "Queued", 1, 0)).unwrap();
+    news.put_ranks(&[rank_of(queued_ref, 0.5, 0)]).unwrap();
+    let history = consumed(queued_ref, "Read once", -10);
+    news.put_consumption(&history).unwrap();
+    news.set_story_files(plain.id, &files_of(false, true)).unwrap();
+
+    // Live, saved and queued stories go; an id nobody stored is skipped.
+    let unknown = StoryId::new();
+    let deleted =
+        news.delete_stories(&[plain.id, saved.id, queued_story.id, unknown, plain.id]).unwrap();
+    assert_eq!(deleted, 3, "a duplicate and a stranger are not counted");
+    assert_eq!(news.delete_stories(&[]).unwrap(), 0);
+
+    assert_eq!(
+        sorted(listed_ids(news, &StoryQuery::default())),
+        sorted(vec![kept.id, elsewhere.id]),
+        "what is left is listed, what was deleted is not"
+    );
+    assert_eq!((tally(news, source.id), tally(news, other.id)), ((1, 1), (1, 1)));
+    for story in [&plain, &saved, &queued_story] {
+        let tombstone = news.get_story(story.id).unwrap();
+        assert!(tombstone.expired && !tombstone.saved, "{}", story.key);
+        assert_eq!((tombstone.source_id, tombstone.key.as_str()), (source.id, story.key.as_str()));
+        assert_eq!(tombstone.published_at, story.published_at);
+        assert!(tombstone.title.is_empty() && !tombstone.has_body);
+        assert!(news.get_body(story.id).unwrap().is_none(), "{}: body deleted", story.key);
+        assert!(news.story_by_key(&story.key).unwrap().is_none(), "{}: not live", story.key);
+    }
+    assert!(news.stories_with_files().unwrap().is_empty(), "its row in the files index went");
+    assert!(queued(news).is_empty(), "and its Up Next entry");
+    assert!(ranked(news, &[queued_ref]).is_empty(), "and its rank");
+    assert_eq!(
+        news.consumption(&queued_ref).unwrap().as_ref(),
+        Some(&history),
+        "what was read is remembered"
+    );
+
+    // Deleting a tombstone again changes nothing.
+    assert_eq!(news.delete_stories(&[plain.id, saved.id]).unwrap(), 0);
+
+    // The key is remembered: a refresh that still lists it does not bring it
+    // back, and the key is among the source's keys.
+    let revived = new_story(&source, "x-plain", "Back again", ago(1));
+    assert!(insert(news, &[&revived]).is_empty(), "a deleted story's key blocks re-insertion");
+    super::assert_not_found(news.get_story(revived.id));
+    assert!(news.keys_for_source(source.id).unwrap().contains(&"x-plain".to_string()));
+    assert_eq!(listed_ids(news, &StoryQuery::default()).len(), 2);
+
+    news.delete_consumption(history.id).unwrap();
+    news.clear_ranks(None).unwrap();
+    forget(news, &[&source, &other]);
+}
+
+fn live_story_ids_leave_out_tombstones_and_optionally_saved(news: &dyn NewsStore) {
+    let a = followed(news, "live-a");
+    let b = followed(news, "live-b");
+    let a_plain = new_story(&a, "a-1", "A one", ago(1));
+    let mut a_saved = new_story(&a, "a-2", "A two", ago(2));
+    a_saved.saved = true;
+    let a_gone = new_story(&a, "a-3", "A three", ago(3));
+    let b_plain = new_story(&b, "b-1", "B one", ago(1));
+    insert(news, &[&a_plain, &a_saved, &a_gone, &b_plain]);
+    news.delete_stories(&[a_gone.id]).unwrap();
+
+    let ids = |sources: &[NewsSourceId], keep_saved: bool| {
+        sorted(news.live_story_ids(sources, keep_saved).unwrap())
+    };
+    assert_eq!(ids(&[], false), sorted(vec![a_plain.id, a_saved.id, b_plain.id]));
+    assert_eq!(ids(&[], true), sorted(vec![a_plain.id, b_plain.id]), "saved ones are kept out");
+    assert_eq!(ids(&[a.id], false), sorted(vec![a_plain.id, a_saved.id]));
+    assert_eq!(ids(&[a.id], true), vec![a_plain.id]);
+    assert_eq!(ids(&[b.id], true), vec![b_plain.id]);
+    assert!(ids(&[NewsSourceId::new()], false).is_empty());
+
+    forget(news, &[&a, &b]);
 }
 
 fn old_tombstones_are_removed_and_their_keys_forgotten(news: &dyn NewsStore) {

@@ -124,6 +124,11 @@ pub(crate) struct Live {
     hidden: bool,
     /// It carries on an earlier recording's note: a rejoin, or a resume.
     continues: bool,
+    /// It took over from an earlier recording's call and may or may not be
+    /// the same conversation (`Recording::follows`): not yet carried on
+    /// anywhere, but "Separate note" is offered in case the pipeline joins
+    /// it to the earlier note and the person knows better.
+    follows: bool,
     /// What went wrong with "Separate note", said on the card.
     trouble: Option<String>,
     /// "Separate note" was pressed and the service has not answered.
@@ -161,6 +166,7 @@ impl Live {
             stopping: false,
             hidden: false,
             continues: false,
+            follows: false,
             trouble: None,
             separating: false,
             next: 0,
@@ -338,7 +344,7 @@ pub(crate) fn card(live: &Live) -> Panel {
     // Not while it is being stopped -- the stop answers for both -- nor while
     // it is being kept apart, which is pressed once.
     if !live.stopping && !live.separating {
-        panel.actions.push(if live.continues {
+        panel.actions.push(if live.continues || live.follows {
             Action::new("separate", "Separate note")
         } else {
             Action::new("renew", "New note")
@@ -467,11 +473,13 @@ pub fn on_started(app: &AppHandle, recording: &Recording) {
             live.title = recording.title.clone();
             live.started_ms = started_ms;
             live.continues = recording.continues.is_some();
+            live.follows = recording.follows.is_some();
         }
     } else {
         take_down(app, &mut book);
         let mut live = Live::new(recording.id, recording.title.clone(), started_ms);
         live.continues = recording.continues.is_some();
+        live.follows = recording.follows.is_some();
         book.live = Some(live);
     }
     if let Some(live) = &book.live {
@@ -658,7 +666,7 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
 /// card says so -- its own title, and no "added to the notes" any more.
 fn separate(app: &AppHandle, recording: RecordingId) {
     let go = edit(app, recording, |live| {
-        if live.separating || !live.continues {
+        if live.separating || !(live.continues || live.follows) {
             return false;
         }
         live.separating = true;
@@ -675,6 +683,7 @@ fn separate(app: &AppHandle, recording: RecordingId) {
                 edit(&app, recording, |live| {
                     live.title = separated.title.clone();
                     live.continues = false;
+                    live.follows = false;
                     live.separating = false;
                     live.trouble = None;
                 });

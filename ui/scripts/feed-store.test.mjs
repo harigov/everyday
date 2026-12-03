@@ -567,7 +567,10 @@ assert.equal((await api.story('st-2')).saved, false)
   await feed.deleteSource(letter.id)
   assert.ok(!feed.sources.some((s) => s.source.id === letter.id))
   assert.deepEqual(feed.scope, { kind: 'all' }, 'the deleted source was the scope')
-  assert.ok(!feed.stories.some((s) => s.sourceId === letter.id))
+  // The undo above started a reload that can land after the optimistic
+  // removal and put the issues back for a moment; the delete's own reload
+  // settles it.
+  await until('its stories go with it', () => !feed.stories.some((s) => s.sourceId === letter.id))
   await feed.deleteSource(added.id)
   // The first delete's reload can land after the second's optimistic removal.
   await until('the vault agrees', () => feed.sources.length === 10)

@@ -193,6 +193,13 @@ class TodoState {
 
   selectedTask = $state<TaskId | null>(null)
   /**
+   * The task whose due date the "Custom date…" menu item is choosing, while
+   * its picker is open. State here, not in a row: a menu item's `run` has no
+   * component to open anything in, and `TodoView` draws the picker once for
+   * the list, the board and the detail pane alike.
+   */
+  wantsDue = $state<TaskId | null>(null)
+  /**
    * The pending task proposal open in the detail pane, by id -- not the
    * `Proposal` itself, so that accepting or declining it *anywhere* (a ghost
    * row's own buttons, the Assistant app's Proposals list, another window)
@@ -281,6 +288,7 @@ class TodoState {
     this.tasks = []
     this.detailBlocks = []
     this.selectedTask = null
+    this.wantsDue = null
     this.#selectedProposalId = null
     this.#collapsed = new Set()
     this.stats = null

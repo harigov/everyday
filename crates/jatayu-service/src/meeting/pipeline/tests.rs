@@ -2212,3 +2212,403 @@ async fn releasing_a_later_part_takes_its_lines_and_marker_out_of_the_earlier_on
     let note = vault.note(note_id).unwrap();
     assert_eq!(vault.recording(first).unwrap().note_written_at, Some(note.updated_at));
 }
+
+// ---- calls back to back: was the later one the earlier carried on? --------
+
+/// What the later call's words say, kept after the earlier's: neutral words
+/// that settle nothing on their own, so the verdict is the model's or a rule's.
+const NEUTRAL_BEFORE: &str = "so that is the budget for the quarter";
+const NEUTRAL_AFTER: &str = "and the budget for the next quarter";
+
+/// Answers every request with `answer`, and counts what it was asked.
+struct Answers {
+    answer: &'static str,
+    asked: AtomicU32,
+}
+
+impl Answers {
+    fn new(answer: &'static str) -> Self {
+        Self { answer, asked: AtomicU32::new(0) }
+    }
+
+    fn asked(&self) -> u32 {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+impl Summariser for Answers {
+    fn ask<'a>(
+        &'a self,
+        _system: &'a str,
+        _user: &'a str,
+    ) -> crate::speech::transcribe::BoxFuture<'a, CommandResult<String>> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let answer = self.answer;
+        Box::pin(async move { Ok(answer.to_string()) })
+    }
+}
+
+/// Says SAME to the question whether a call carried on the one before, and
+/// writes notes for everything else.
+struct SameThenNotes;
+
+impl Summariser for SameThenNotes {
+    fn ask<'a>(
+        &'a self,
+        system: &'a str,
+        user: &'a str,
+    ) -> crate::speech::transcribe::BoxFuture<'a, CommandResult<String>> {
+        if system.contains("SAME") && system.contains("NEW") {
+            return Box::pin(async move { Ok("SAME".to_string()) });
+        }
+        FakeSummariser.ask(system, user)
+    }
+}
+
+fn said(text: &str) -> TrackSegment {
+    TrackSegment {
+        track: Track::System,
+        start_ms: 100,
+        end_ms: 1_900,
+        text: text.into(),
+        speaker_hint: None,
+        hint_scope: 0,
+    }
+}
+
+/// A shared calendar meeting: 14:30 to 15:00 on a fixed day.
+fn shared_meeting(start: &str, join_url: &str) -> EventRef {
+    let mut event = event_with(vec![]);
+    event.calendar_id = jatayu_core::CalendarId::new();
+    event.uid = "shared".into();
+    event.title = "Design sync".into();
+    event.start = start.parse().unwrap();
+    event.end = event.start + Duration::from_secs(30 * 60);
+    event.join_url = join_url.into();
+    event
+}
+
+/// Two calls, both with their words in and neither on a meeting: the first
+/// 14:00 to 14:20 on a fixed day, the second begun half a minute after it
+/// ended and following it, as the shell begins one it cannot judge.
+fn seed_follow(
+    vault: &Vault,
+    audio: &FakeAudio,
+    apps: (Option<&str>, Option<&str>),
+    words: (&str, &str),
+) -> (RecordingId, RecordingId) {
+    let first = seed_identifying(vault, audio);
+    let second = seed_identifying(vault, audio);
+    let began: Timestamp = "2026-09-16T14:00:00Z".parse().unwrap();
+    let ended = began + Duration::from_secs(20 * 60);
+    crate::meeting::spool::mutate_recording(vault, first, |r| {
+        r.event = None;
+        r.title = "Call".into();
+        r.started_at = began;
+        r.ended_at = Some(ended);
+        r.app = apps.0.map(str::to_string);
+        r.partial = vec![said(words.0)];
+        Ok(())
+    })
+    .unwrap();
+    crate::meeting::spool::mutate_recording(vault, second, |r| {
+        r.event = None;
+        r.title = "Call".into();
+        r.started_at = ended + Duration::from_secs(30);
+        r.ended_at = Some(ended + Duration::from_secs(10 * 60));
+        r.app = apps.1.map(str::to_string);
+        r.follows = Some(first);
+        r.partial = vec![said(words.1)];
+        Ok(())
+    })
+    .unwrap();
+    (first, second)
+}
+
+async fn settle(vault: &Arc<Vault>, summariser: Option<&dyn Summariser>, id: RecordingId) {
+    super::follow::settle_follow(vault, summariser, &Seen::default(), id).await.unwrap();
+}
+
+#[tokio::test]
+async fn goodbyes_and_then_hellos_are_two_calls_and_nobody_is_asked() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) = seed_follow(
+        &vault,
+        &audio,
+        (None, None),
+        ("okay that is everything thanks everyone bye", "hi hello how are you doing today"),
+    );
+    let model = Answers::new("SAME");
+
+    settle(&vault, Some(&model), second).await;
+
+    let later = vault.recording(second).unwrap();
+    assert_eq!(later.apart_from, Some(first));
+    assert_eq!(later.continues, None);
+    assert_eq!(later.follows, Some(first), "kept as the history of where it began");
+    assert_eq!(model.asked(), 0);
+}
+
+#[tokio::test]
+async fn calls_on_different_applications_are_two_calls_and_nobody_is_asked() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) = seed_follow(
+        &vault,
+        &audio,
+        (Some("Slack"), Some("zoom.us")),
+        (NEUTRAL_BEFORE, NEUTRAL_AFTER),
+    );
+    let model = Answers::new("SAME");
+
+    settle(&vault, Some(&model), second).await;
+
+    assert_eq!(vault.recording(second).unwrap().apart_from, Some(first));
+    assert_eq!(model.asked(), 0);
+}
+
+#[tokio::test]
+async fn the_model_saying_same_puts_the_later_call_on_the_earlier_ones_note() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) = seed_follow(
+        &vault,
+        &audio,
+        (None, None),
+        (NEUTRAL_BEFORE, "sorry my microphone died where were we"),
+    );
+    crate::meeting::spool::mutate_recording(&vault, first, |r| {
+        r.title = "Weekly with Bob".into();
+        Ok(())
+    })
+    .unwrap();
+    let model = Answers::new("SAME");
+
+    settle(&vault, Some(&model), second).await;
+
+    let later = vault.recording(second).unwrap();
+    assert_eq!(later.continues, Some(first));
+    assert_eq!(later.apart_from, None);
+    assert_eq!(later.title, "Weekly with Bob", "a made-up title gives way to the call's own");
+    assert_eq!(model.asked(), 1);
+}
+
+#[tokio::test]
+async fn the_model_saying_new_keeps_the_later_call_apart() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) =
+        seed_follow(&vault, &audio, (None, None), (NEUTRAL_BEFORE, NEUTRAL_AFTER));
+    let model = Answers::new("NEW");
+
+    settle(&vault, Some(&model), second).await;
+
+    let later = vault.recording(second).unwrap();
+    assert_eq!((later.continues, later.apart_from), (None, Some(first)));
+}
+
+#[tokio::test]
+async fn a_model_that_fails_still_leaves_the_call_settled_one_way_or_the_other() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (_first, second) =
+        seed_follow(&vault, &audio, (None, None), (NEUTRAL_BEFORE, NEUTRAL_AFTER));
+
+    settle(&vault, Some(&FailingSummariser), second).await;
+    let later = vault.recording(second).unwrap();
+    assert!(later.continues.is_some() ^ later.apart_from.is_some(), "the rule decided");
+
+    // No model at all is the same.
+    let (_first, second) =
+        seed_follow(&vault, &audio, (None, None), (NEUTRAL_BEFORE, NEUTRAL_AFTER));
+    settle(&vault, None, second).await;
+    let later = vault.recording(second).unwrap();
+    assert!(later.continues.is_some() ^ later.apart_from.is_some());
+}
+
+#[tokio::test]
+async fn a_note_kept_apart_by_the_person_first_is_left_alone() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) =
+        seed_follow(&vault, &audio, (None, None), (NEUTRAL_BEFORE, NEUTRAL_AFTER));
+    // "Separate note", pressed while the call was on.
+    crate::meeting::spool::mutate_recording(&vault, second, |r| {
+        r.apart_from = Some(first);
+        Ok(())
+    })
+    .unwrap();
+    let model = Answers::new("SAME");
+
+    settle(&vault, Some(&model), second).await;
+
+    let later = vault.recording(second).unwrap();
+    assert_eq!((later.continues, later.apart_from), (None, Some(first)));
+    assert_eq!(model.asked(), 0);
+}
+
+#[tokio::test]
+async fn a_followed_call_that_has_been_deleted_leaves_the_later_one_alone() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (_first, second) =
+        seed_follow(&vault, &audio, (None, None), (NEUTRAL_BEFORE, NEUTRAL_AFTER));
+    crate::meeting::spool::mutate_recording(&vault, second, |r| {
+        r.follows = Some(RecordingId::new());
+        Ok(())
+    })
+    .unwrap();
+    let model = Answers::new("SAME");
+
+    settle(&vault, Some(&model), second).await;
+
+    let later = vault.recording(second).unwrap();
+    assert_eq!((later.continues, later.apart_from), (None, None));
+    assert_eq!(model.asked(), 0);
+}
+
+/// Both calls were filed under one meeting. The one begun at the meeting's
+/// time keeps it when the other was held before; the other is not on it.
+#[tokio::test]
+async fn a_new_call_that_began_at_the_meetings_time_keeps_it_and_the_earlier_one_gives_it_up() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) = seed_follow(
+        &vault,
+        &audio,
+        (None, None),
+        ("okay that is everything thanks everyone bye", "hi hello how are you doing today"),
+    );
+    // The call at 14:00 was a huddle; the meeting is at 14:20.
+    let meeting = shared_meeting("2026-09-16T14:20:00Z", "");
+    for id in [first, second] {
+        crate::meeting::spool::mutate_recording(&vault, id, |r| {
+            r.event = Some(meeting.clone());
+            r.title = meeting.title.clone();
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    settle(&vault, None, second).await;
+
+    let (a, b) = (vault.recording(first).unwrap(), vault.recording(second).unwrap());
+    assert_eq!(b.apart_from, Some(first));
+    assert!(b.event.is_some(), "the later call is the meeting");
+    assert!(a.event.is_none(), "the earlier was a call of its own");
+    assert!(a.link_checked, "so linking does not put it straight back");
+    assert_eq!(a.title, "Recording");
+}
+
+#[tokio::test]
+async fn a_new_call_begun_after_the_meeting_was_on_gives_it_up_to_the_earlier_one() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) = seed_follow(
+        &vault,
+        &audio,
+        (None, None),
+        ("okay that is everything thanks everyone bye", "hi hello how are you doing today"),
+    );
+    // The meeting began with the first call, which ran on past it.
+    let meeting = shared_meeting("2026-09-16T14:00:00Z", "");
+    for id in [first, second] {
+        crate::meeting::spool::mutate_recording(&vault, id, |r| {
+            r.event = Some(meeting.clone());
+            r.title = meeting.title.clone();
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    settle(&vault, None, second).await;
+
+    let (a, b) = (vault.recording(first).unwrap(), vault.recording(second).unwrap());
+    assert!(a.event.is_some());
+    assert!(b.event.is_none());
+    assert!(!b.link_checked, "linking looks again, for the meeting it was");
+    assert_eq!(b.title, "Recording");
+    assert_eq!(b.apart_from, Some(first));
+}
+
+#[tokio::test]
+async fn a_finished_earlier_note_stays_under_a_meeting_it_gave_up() {
+    let (_dir, vault) = test_vault();
+    let audio = FakeAudio::new();
+    let (first, second) = seed_follow(
+        &vault,
+        &audio,
+        (None, None),
+        ("okay that is everything thanks everyone bye", "hi hello how are you doing today"),
+    );
+    let meeting = shared_meeting("2026-09-16T14:20:00Z", "");
+    for id in [first, second] {
+        crate::meeting::spool::mutate_recording(&vault, id, |r| {
+            r.event = Some(meeting.clone());
+            Ok(())
+        })
+        .unwrap();
+    }
+    crate::meeting::spool::mutate_recording(&vault, first, |r| {
+        r.stage = Stage::Done;
+        Ok(())
+    })
+    .unwrap();
+
+    settle(&vault, None, second).await;
+
+    assert!(vault.recording(first).unwrap().event.is_some(), "final: both are filed under it");
+    assert!(vault.recording(second).unwrap().event.is_some());
+}
+
+/// Who keeps a shared meeting, by what each call was before the time.
+#[test]
+fn the_application_that_cannot_be_the_meeting_gives_it_up() {
+    let zoom = shared_meeting("2026-09-16T14:00:00Z", "https://acme.zoom.us/j/123456789");
+    let call = |app: &str, started: &str| {
+        let mut r = Recording::new("Call", None, jatayu_core::TemplateId::new());
+        r.app = Some(app.into());
+        r.started_at = started.parse().unwrap();
+        r
+    };
+    // A Slack huddle at 13:56, the Zoom meeting at 14:00: the Zoom call keeps it,
+    // though both began inside the five minutes before.
+    let huddle = call("Slack", "2026-09-16T13:56:00Z");
+    let meeting = call("zoom.us", "2026-09-16T14:00:00Z");
+    assert!(super::follow::keeps_meeting(&huddle, &meeting, &zoom));
+    // And the other way about: the Zoom call first, then a huddle.
+    let huddle = call("Slack", "2026-09-16T14:20:00Z");
+    let meeting = call("zoom.us", "2026-09-16T13:58:00Z");
+    assert!(!super::follow::keeps_meeting(&meeting, &huddle, &zoom));
+}
+
+/// The whole of it through the pipeline: a call that said it carried on the
+/// one before is written into that one's note, once the earlier is done.
+#[tokio::test]
+async fn a_call_found_to_be_the_one_before_carried_on_ends_in_its_note() {
+    let (_dir, vault) = test_vault();
+    let audio = Arc::new(FakeAudio::new());
+    let (first, second) = seed_follow(
+        &vault,
+        &audio,
+        (None, None),
+        (NEUTRAL_BEFORE, "sorry my microphone died where were we"),
+    );
+    let seen = Arc::new(Seen::default());
+
+    run_all(&vault, &audio, second, Arc::new(SameThenNotes), &seen).await.unwrap();
+    let waiting = vault.recording(second).unwrap();
+    assert_eq!(waiting.continues, Some(first));
+    assert_eq!(waiting.stage, Stage::Summarising, "parked until the earlier part is written");
+
+    run_all(&vault, &audio, first, Arc::new(SameThenNotes), &seen).await.unwrap();
+    run_all(&vault, &audio, second, Arc::new(SameThenNotes), &seen).await.unwrap();
+
+    let first = vault.recording(first).unwrap();
+    let second = vault.recording(second).unwrap();
+    assert_eq!(second.stage, Stage::Done);
+    assert_eq!(second.note_id, first.note_id, "one call, one note");
+    let transcript = vault.transcript_for_note(first.note_id.unwrap()).unwrap().unwrap();
+    assert!(transcript.as_lines().contains("sorry my microphone died"));
+}

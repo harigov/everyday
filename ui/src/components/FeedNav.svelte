@@ -33,11 +33,13 @@
 
   import { onDestroy } from 'svelte'
   import { isMailSender } from '../lib/automation'
-  import { feed, type FeedFolder, type FeedScope } from '../lib/feed.svelte'
+  import { feed, type ClearTarget, type FeedFolder, type FeedScope } from '../lib/feed.svelte'
   import {
     FEED_KINDS,
     KIND_LABELS,
     KIND_NONE,
+    clearDetail,
+    clearTitle,
     isPickable,
     notNewsletterChoices,
     notNewslettersDetail,
@@ -46,6 +48,7 @@
     siteOf,
     sourceLabel,
     unfollowDetail,
+    unfollowManyDetail,
     unsubscribeDetail,
     unsubscribeTitle,
     unsubscribeVerb,
@@ -60,6 +63,7 @@
   import type { MailCategory, NewsSource, SourceSummary, UnsubscribeOutcome } from '../lib/types'
   import ChoiceDialog from './ChoiceDialog.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import FeedResort from './FeedResort.svelte'
   import Icon from './Icon.svelte'
   import Symbol from './Symbol.svelte'
   import SourceIcon from './SourceIcon.svelte'
@@ -72,6 +76,10 @@
   let pendingUnsubscribe = $state.raw<NewsSource[] | null>(null)
   /** Newsletters waiting on the question before they are said not to be. Replaced whole. */
   let pendingNotNewsletters = $state.raw<NewsSource[] | null>(null)
+  /** Articles waiting on the question before they are all deleted. Replaced whole. */
+  let pendingClear = $state.raw<ClearTarget | null>(null)
+  /** Sources waiting on the question before they are unfollowed together. Replaced whole. */
+  let pendingUnfollowMany = $state.raw<NewsSource[] | null>(null)
 
   // ── Which folders are shut ────────────────────────────────────────────
 
@@ -171,6 +179,10 @@
   const picked = $derived(feed.checkedSummaries.map((s) => s.source))
   /** Only one sender's newsletter can be said not to be one. */
   const allNewsletters = $derived(picked.length > 0 && picked.every((s) => isMailSender(s)))
+  /** Any newsletter among them can be read again; a feed among them says it cannot be sorted. */
+  const anyNewsletter = $derived(picked.some((s) => isMailSender(s)))
+  /** Unsubscribing already only unfollows when nothing picked is a newsletter, so one button does. */
+  const unfollowApart = $derived(unsubscribeVerb(picked) === 'Unsubscribe')
 
   function toggleSelecting() {
     if (feed.selecting) feed.stopSelecting()
@@ -193,6 +205,16 @@
       sources.map((s) => s.id),
       category,
     )
+  }
+
+  function clearArticles(target: ClearTarget) {
+    pendingClear = null
+    void feed.clearStories(target)
+  }
+
+  function unfollowMany(sources: readonly NewsSource[]) {
+    pendingUnfollowMany = null
+    void feed.unfollowSources(sources.map((s) => s.id))
   }
 
   // Leaving the Feed is leaving what was being picked in it.
@@ -250,6 +272,19 @@
       { label: 'Settings…', icon: 'settings', run: () => (editing = summary) },
       site !== '' && { label: 'Open site', icon: 'globe', run: () => void openExternal(site) },
       SEP,
+      // Reads a few of its issues with the decision model, for the one answer a
+      // newsletter can be wrong about: what it is.
+      letter && {
+        label: 'Check what this is…',
+        icon: 'sparkle',
+        run: () => feed.openResort([id]),
+      },
+      summary.total > 0 && {
+        label: 'Delete all articles…',
+        icon: 'trash',
+        danger: true,
+        run: () => (pendingClear = feed.clearTargetFor({ kind: 'source', id })),
+      },
       letter && {
         label: 'Unsubscribe…',
         icon: 'mail',
@@ -297,6 +332,12 @@
         run: () => void markScopeRead(scope),
       },
       SEP,
+      folder.sources.some((s) => s.total > 0) && {
+        label: 'Delete all articles…',
+        icon: 'trash',
+        danger: true,
+        run: () => (pendingClear = feed.clearTargetFor(scope)),
+      },
       {
         label: folderOpen(folder.name) ? 'Fold' : 'Unfold',
         icon: 'chevron',
@@ -307,6 +348,9 @@
 
   /** The blank space, and the heading: nothing in either is about one source. */
   function navMenu(): MenuItem[] {
+    // What the list on screen holds, which is what "all articles" means there.
+    const here = feed.clearTargetFor(feed.scope)
+    const clearable = !!here && here.articles > 0
     return tidyMenu([
       { label: 'Follow something…', icon: 'plus', run: () => feed.openAdd() },
       { label: 'Browse podcasts and feeds…', icon: 'compass', run: () => feed.openDirectory() },
@@ -320,6 +364,12 @@
         icon: 'tick',
         hint: String(feed.unreadTotal),
         run: () => void markScopeRead({ kind: 'all' }),
+      },
+      clearable && {
+        label: 'Delete all articles…',
+        icon: 'trash',
+        danger: true,
+        run: () => (pendingClear = feed.clearTargetFor(feed.scope)),
       },
       (canPick || feed.selecting) && SEP,
       (canPick || feed.selecting) && {
@@ -411,7 +461,7 @@
         class:on={feed.selecting}
         title={feed.selecting
           ? 'Stop picking sources'
-          : 'Pick sources to unsubscribe from, or to say they aren’t newsletters'}
+          : 'Pick sources to unsubscribe from, sort again or delete the articles of'}
         onclick={toggleSelecting}
       >
         {feed.selecting ? 'Done' : 'Select'}
@@ -482,13 +532,32 @@
           >
             Not newsletters…
           </button>
+          <button
+            class="btn btn-sm btn-outline"
+            disabled={!anyNewsletter}
+            title="Ask the decision model what each newsletter is"
+            onclick={() => feed.openResort(picked.map((s) => s.id))}
+          >
+            Sort again…
+          </button>
+          {#if unfollowApart}
+            <button class="btn btn-sm btn-outline" onclick={() => (pendingUnfollowMany = picked)}>
+              Just unfollow…
+            </button>
+          {/if}
+          <button
+            class="btn btn-sm btn-outline"
+            onclick={() => (pendingClear = feed.clearTargetForPicked())}
+          >
+            Delete articles…
+          </button>
         </div>
         {#if !allNewsletters}
           <p class="pick-note">Pick only newsletters to say they aren’t newsletters.</p>
         {/if}
       {:else}
         <p class="pick-note">
-          Tick sources to unsubscribe from them, or to say they aren’t newsletters.
+          Tick sources to unsubscribe from them, sort them again, or delete their articles.
         </p>
       {/if}
     </div>
@@ -643,6 +712,32 @@
       }))}
       oncancel={() => (pendingNotNewsletters = null)}
     />
+  {/if}
+
+  {#if pendingClear}
+    {@const target = pendingClear}
+    <ConfirmDialog
+      title={clearTitle(target.names, target.label)}
+      detail={clearDetail(target.articles, target.letters)}
+      confirmLabel="Delete articles"
+      onconfirm={() => clearArticles(target)}
+      oncancel={() => (pendingClear = null)}
+    />
+  {/if}
+
+  {#if pendingUnfollowMany}
+    {@const doomed = pendingUnfollowMany}
+    <ConfirmDialog
+      title={doomed.length === 1 ? 'Unfollow 1 source?' : `Unfollow ${doomed.length} sources?`}
+      detail={unfollowManyDetail(doomed)}
+      confirmLabel="Unfollow"
+      onconfirm={() => unfollowMany(doomed)}
+      oncancel={() => (pendingUnfollowMany = null)}
+    />
+  {/if}
+
+  {#if feed.resort}
+    <FeedResort ids={feed.resort} />
   {/if}
 
   {#if feed.unsubscribeResults}

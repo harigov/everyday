@@ -7,10 +7,11 @@
 use std::sync::Arc;
 
 use jatayu_core::calendar::Event;
+use jatayu_core::meeting::calls::{self, Fit};
 use jatayu_core::meeting::linking::{self, LinkAnswer, Span};
 use jatayu_core::meeting::people::{self, Confidence, Owner};
 use jatayu_core::meeting::prompt::estimate_tokens;
-use jatayu_core::meeting::{EventRef, Recording, SAMPLE_RATE, Stage, Track, TrackSegment};
+use jatayu_core::meeting::{EventRef, Recording, SAMPLE_RATE, Stage, Track, TrackSegment, detect};
 use jatayu_core::store::calendars::EventQuery;
 use jatayu_core::store::meetings::RecordingQuery;
 use jatayu_core::{RecordingId, Vault};
@@ -162,9 +163,19 @@ fn load(vault: &Vault, id: RecordingId) -> CommandResult<Option<Loaded>> {
     // the one meeting it is known not to be.
     let not_this =
         recording.apart_from.and_then(|id| vault.recording(id).ok()).and_then(|r| r.event);
+    // A meeting whose join link is on another service than the call's
+    // application is not the one the call was: a Slack huddle is not the Zoom
+    // meeting that happens to be on the calendar at the time.
+    let titled = app_of(&recording.title);
+    let app = recording.app.as_deref().or((!titled.is_empty()).then_some(titled));
     let events = events
         .into_iter()
         .filter_map(|e| {
+            if let Some(link) = detect::join_link(&e)
+                && calls::app_fits_link(app, &link) == Fit::No
+            {
+                return None;
+            }
             if not_this.as_ref().is_some_and(|n| n.calendar_id == e.calendar_id && n.uid == e.uid) {
                 return None;
             }

@@ -506,20 +506,28 @@ async fn save_news_source(svc: Arc<Service>, _ctx: Ctx, args: SaveSource) -> Com
 /// back with the next issue.
 async fn delete_news_source(svc: Arc<Service>, _ctx: Ctx, args: SourceRef) -> CommandResult<()> {
     let id = args.id;
-    svc.on_vault(move |vault| {
-        match vault.news_source(id) {
-            Ok(NewsSource { found: true, kind: SourceKind::Mail { sender, name }, .. }) => {
-                turn_down(vault, &[NewsletterRef { sender, name }])?;
-            }
-            Ok(_) | Err(jatayu_core::Error::NotFound { .. }) => {}
-            Err(e) => return Err(e),
-        }
-        vault.delete_news_source(id)
-    })
-    .await?;
+    svc.on_vault(move |vault| unfollow(vault, id).map(|_| ())).await?;
     // Forgotten, so that following it again and watching it fail is news again.
     svc.news_recovered(id);
     Ok(())
+}
+
+/// What [`delete_news_source`] does on the vault, for the commands that
+/// unfollow more than one (`delete_news_sources`): turn down a newsletter that
+/// was found, then delete the source with its stories. Answers whether it was
+/// one that was turned down, which writes Settings → Feed's list. Forgetting
+/// that a source failed ([`Service::news_recovered`]) is the caller's.
+pub(super) fn unfollow(vault: &Vault, id: NewsSourceId) -> jatayu_core::Result<bool> {
+    let turned_down = match vault.news_source(id) {
+        Ok(NewsSource { found: true, kind: SourceKind::Mail { sender, name }, .. }) => {
+            turn_down(vault, &[NewsletterRef { sender, name }])?;
+            true
+        }
+        Ok(_) | Err(jatayu_core::Error::NotFound { .. }) => false,
+        Err(e) => return Err(e),
+    };
+    vault.delete_news_source(id)?;
+    Ok(turned_down)
 }
 
 // ---- leaving many at once -------------------------------------------------

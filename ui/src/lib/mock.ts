@@ -199,7 +199,11 @@ import {
   mockAddToQueue,
   mockCancelDownload,
   mockDeleteNewsSource,
+  mockClearNewsStories,
+  mockDeleteNewsSources,
+  mockDeleteStories,
   mockMarkNotNewsletters,
+  mockSuggestNewsCategories,
   mockUnsubscribeNewsSources,
   mockDiscoverFeeds,
   mockDownloadEpisode,
@@ -9228,6 +9232,22 @@ export const mockInvoke = async <T>(
     case 'unsubscribe_news_sources':
       requireUnlocked()
       return mockUnsubscribeNewsSources(strArray(args.ids)) as T
+    case 'delete_news_sources':
+      requireUnlocked()
+      mockDeleteNewsSources(strArray(args.ids))
+      return undefined as T
+    case 'suggest_news_categories':
+      requireUnlocked()
+      return mockSuggestNewsCategories(strArray(args.ids)) as T
+    case 'delete_stories':
+      requireUnlocked()
+      return mockDeleteStories(strArray(args.ids)) as T
+    case 'clear_news_stories':
+      requireUnlocked()
+      return mockClearNewsStories(
+        Array.isArray(args.sources) ? strArray(args.sources) : undefined,
+        args.keepSaved === true,
+      ) as T
     case 'mark_not_newsletters':
       requireUnlocked()
       return mockMarkNotNewsletters(

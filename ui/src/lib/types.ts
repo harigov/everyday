@@ -2940,6 +2940,27 @@ export interface NotNewslettersReport {
   shared: number
 }
 
+/** What `delete_stories` and `clear_news_stories` did: how many stories went. */
+export interface DeletedStories {
+  deleted: number
+}
+
+/** One newsletter's sampled issues counted by the category the model put each in. */
+export interface CategoryVote {
+  category: MailCategory
+  count: number
+}
+
+/** What `suggest_news_categories` makes of one source from a sample of its
+ *  issues: the category most of them were put in, or why there is none. */
+export interface NewsCategorySuggestion {
+  id: NewsSourceId
+  category: MailCategory | null
+  sampled: number
+  votes: CategoryVote[]
+  reason?: string | null
+}
+
 /** One sender of one account, as `set_sender_category` takes them. */
 export interface SenderRef {
   account: AccountId
@@ -5786,6 +5807,12 @@ export interface Recording {
   /** The earlier recording the person said this one is not part of ("New
    *  note", "Separate note"): never carried on, nor filed under its meeting. */
   apartFrom?: RecordingId | null
+  /** The recording whose call this one's took over from, when the shell
+   *  could not tell whether it was the same conversation: the pipeline
+   *  settles it, setting `continues` or `apartFrom`. */
+  follows?: RecordingId | null
+  /** The call application the recording began with, as the platform named it. */
+  app?: string | null
   /** The pipeline already looked for the calendar meeting this belongs to. */
   linkChecked?: boolean
   /** The note's `updatedAt` as the pipeline last wrote it; a note still at

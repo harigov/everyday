@@ -184,7 +184,36 @@ fn followed_by(vault: &Vault) -> String {
 /// written now -- no model is set up, or Mail has not been allowed to send
 /// this newsletter's account's mail to one. The reads are made on the blocking
 /// pool.
+///
+/// At the back of the list, behind what is waiting: for a source's automation,
+/// which summarises what arrives and has no one waiting for it. What somebody
+/// asked for with a button is [`request_asked`].
 pub async fn request(svc: &Arc<Service>, story: StoryId) -> CommandResult<()> {
+    check(svc, story).await?;
+    transcribe::request_summary(svc, story);
+    Ok(())
+}
+
+/// [`request`] for a summary a person asked for (`summarize_story`): it goes
+/// to the front of the Feed's work list, ahead of every transcript and
+/// automatic summary still waiting, and behind other summaries asked for
+/// the same way. The list is one the transcription task works through one
+/// piece at a time, and a policy that transcribes every episode of a show
+/// leaves hours of it waiting; a button pressed on an article is not to be
+/// answered after all of that. Whatever is already under way is let finish --
+/// a recogniser stopped halfway has nothing to show for the time it took.
+///
+/// A summary already waiting, because automation asked for it, is moved up to
+/// the front; one under way is left to finish and is not asked twice.
+pub async fn request_asked(svc: &Arc<Service>, story: StoryId) -> CommandResult<()> {
+    check(svc, story).await?;
+    transcribe::request_summary_first(svc, story);
+    Ok(())
+}
+
+/// What a request asks before it promises anything: that this process may
+/// write, and that the summary could be written now.
+async fn check(svc: &Arc<Service>, story: StoryId) -> CommandResult<()> {
     let vault = svc.require_unlocked()?;
     if !vault.is_writable() {
         return Err(CommandError::new(
@@ -193,9 +222,7 @@ pub async fn request(svc: &Arc<Service>, story: StoryId) -> CommandResult<()> {
              summarised here.",
         ));
     }
-    blocking(move || ready(&vault, story)).await?;
-    transcribe::request_summary(svc, story);
-    Ok(())
+    blocking(move || ready(&vault, story)).await
 }
 
 /// Whether `story`'s summary can be written now, answered as the refusal it
@@ -1072,6 +1099,53 @@ mod tests {
             (crate::news::WorkKind::Summary, Some(story.id), crate::news::WorkState::Waiting, None)
         );
         assert_eq!(request(&f.svc, StoryId::new()).await.unwrap_err().code, codes::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_summary_somebody_asked_for_goes_ahead_of_the_waiting_work_and_automation_does_not() {
+        use crate::news::WorkKind;
+        let f = fixture();
+        with_a_model(&f.vault);
+        let source = follow(&f.vault, "Show");
+        let (a, b, c) = (
+            article(&f.vault, &source, "A", Some("Alpha.")),
+            article(&f.vault, &source, "B", Some("Beta.")),
+            article(&f.vault, &source, "C", Some("Gamma.")),
+        );
+        // Hours of listening are waiting, then an automatic summary.
+        let long = StoryId::new();
+        transcribe::request(&f.svc, transcribe::Job::Story(long));
+        request(&f.svc, a.id).await.unwrap();
+        let shape = |svc: &Arc<Service>| -> Vec<(WorkKind, Option<StoryId>)> {
+            transcribe::status(svc).iter().map(|i| (i.kind, i.story_id)).collect()
+        };
+        assert_eq!(
+            shape(&f.svc),
+            [(WorkKind::Transcript, Some(long)), (WorkKind::Summary, Some(a.id))]
+        );
+
+        // The button goes first -- and a second button behind the first.
+        request_asked(&f.svc, b.id).await.unwrap();
+        request_asked(&f.svc, c.id).await.unwrap();
+        assert_eq!(
+            shape(&f.svc),
+            [
+                (WorkKind::Summary, Some(b.id)),
+                (WorkKind::Summary, Some(c.id)),
+                (WorkKind::Transcript, Some(long)),
+                (WorkKind::Summary, Some(a.id)),
+            ]
+        );
+
+        // Pressing it for what automation had waiting moves that up, once.
+        request_asked(&f.svc, a.id).await.unwrap();
+        let after = shape(&f.svc);
+        assert_eq!(after.len(), 4, "it is one summary, not two");
+        assert_eq!(after[2], (WorkKind::Summary, Some(a.id)));
+
+        // A refusal is the same one, and puts nothing on the list.
+        assert_eq!(request_asked(&f.svc, StoryId::new()).await.unwrap_err().code, codes::NOT_FOUND);
+        assert_eq!(shape(&f.svc).len(), 4);
     }
 
     // ── Names ────────────────────────────────────────────────────────────
