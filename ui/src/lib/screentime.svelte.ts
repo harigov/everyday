@@ -65,8 +65,10 @@ import type {
   ScreenTimeSettings,
   ScreenTimeStatus,
   ScreenTimeline,
+  SiteLimit,
   SpanKind,
 } from './types'
+import { VaultError } from './types'
 
 /** The panes of the app, as the sidebar lists them. */
 export const SCREEN_VIEWS = ['summary', 'timeline', 'apps', 'categories'] as const
@@ -715,6 +717,27 @@ class ScreenTimeState {
     }
   }
 
+  /**
+   * Save the website limits, with the rest of the settings as they are now.
+   * Nothing is shown until the vault has taken them: the list is read back
+   * from it afterwards, and a refusal is answered as its own plain words --
+   * for the editor to show beside the form -- rather than as a notice.
+   * Answers `null` when saved.
+   */
+  async saveLimits(limits: SiteLimit[]): Promise<string | null> {
+    if (!app.supportsScreenTime || !this.settings) return 'Settings are not loaded yet.'
+    const next = { ...$state.snapshot(this.settings), limits: $state.snapshot(limits) }
+    try {
+      await this.#track(api.saveScreenTimeSettings(next))
+    } catch (e) {
+      if (e instanceof VaultError) return errorMessage(e)
+      await handle(e)
+      return 'Could not save the limits.'
+    }
+    await this.#loadBasics(true)
+    return null
+  }
+
   /** Delete everything recorded between two instants (ISO), after asking. */
   deleteRange(from: string, to: string, label: string): void {
     void this.#deleteRange(from, to, label)
@@ -782,10 +805,13 @@ class ScreenTimeState {
 
   /** Mint a connection for a browser extension (`chrome`, `firefox`,
    *  `edge`, ...). Shown once. */
-  async connectBrowser(browser: string): Promise<BrowserConnection | null> {
+  async connectBrowser(
+    browser: string,
+    features: { clip: boolean; ask: boolean },
+  ): Promise<BrowserConnection | null> {
     this.busy = true
     try {
-      return await api.screentimeConnectBrowser(browser)
+      return await api.screentimeConnectBrowser(browser, features)
     } catch (e) {
       await handle(e)
       return null

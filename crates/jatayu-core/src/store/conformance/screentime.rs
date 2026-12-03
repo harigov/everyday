@@ -595,6 +595,19 @@ fn settings_default_until_saved_and_round_trip(screen: &dyn ScreenTimeStore) {
         title_days: 90,
         titles_cleared_to: Some(t(5)),
         browsers: vec!["librewolf".into(), "org.qutebrowser.qutebrowser".into()],
+        limits: Some(vec![crate::screentime::SiteLimit {
+            id: "social".into(),
+            name: "Social".into(),
+            sites: vec!["reddit.com".into(), "youtube.com".into()],
+            enabled: true,
+            daily_minutes: Some(30),
+            session_minutes: Some(15),
+            sessions_per_day: Some(3),
+            cooldown_minutes: None,
+            days: vec![1, 2, 3, 4, 5],
+            window_start: Some("09:00".into()),
+            window_end: Some("17:30".into()),
+        }]),
     };
     screen.put_screen_settings(&changed).expect("put_screen_settings");
     assert_eq!(screen.screen_settings().unwrap(), changed);

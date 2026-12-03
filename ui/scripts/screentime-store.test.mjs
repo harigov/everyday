@@ -403,14 +403,45 @@ await screentime.setDevice('   ')
 assert.equal(screentime.status.device, 'work laptop', 'an empty name changes nothing')
 await screentime.installGnomeExtension()
 assert.equal(screentime.status.extension.installed, true)
-const connection = await screentime.connectBrowser('chrome')
+const connection = await screentime.connectBrowser('chrome', { clip: true, ask: false })
 assert.ok(connection, 'a connection')
 assert.equal(connection.device, 'work laptop')
 const parsed = parseConnectionCode(connection.code)
 assert.equal(parsed?.endpoint, 'http://127.0.0.1:7399')
 assert.equal(parsed?.device, 'work laptop')
 assert.ok(parsed?.token, 'with a token in it')
-assert.equal(await screentime.connectBrowser('not a browser!'), null, 'refused, not thrown')
+// Website limits: saved with the settings, read back from the vault, refused in its words.
+const lim = {
+  id: 'abc123',
+  name: '',
+  sites: ['https://www.YouTube.com/watch'],
+  enabled: true,
+  dailyMinutes: 30,
+  sessionMinutes: null,
+  sessionsPerDay: null,
+  cooldownMinutes: null,
+  days: [],
+  windowStart: null,
+  windowEnd: null,
+}
+assert.equal(await screentime.saveLimits([lim]), null)
+assert.deepEqual(
+  screentime.settings.limits.map((l) => l.sites),
+  [['youtube.com']],
+  'tidied by the vault',
+)
+assert.match(
+  await screentime.saveLimits([{ ...lim, sites: [] }]),
+  /website/,
+  'a refusal is its words',
+)
+assert.equal(screentime.settings.limits.length, 1, 'the list is as it was')
+assert.equal(await screentime.saveLimits([]), null)
+assert.equal(
+  await screentime.connectBrowser('not a browser!', { clip: true, ask: false }),
+  null,
+  'refused, not thrown',
+)
 await screentime.refreshStatus()
 assert.equal(screentime.status.device, 'work laptop')
 

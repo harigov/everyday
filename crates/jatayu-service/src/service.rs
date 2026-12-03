@@ -1681,10 +1681,64 @@ impl Service {
         args: Value,
         sink: crate::agent::Sink,
     ) -> CommandResult<()> {
-        ctx.require(crate::ctx::Scope::Agent)?;
+        // The assistant's own scope, or the browser extension's narrower
+        // one -- which buys a turn that only reads, whatever it asks for.
+        let asks_only = !ctx.holds(crate::ctx::Scope::Agent);
+        if asks_only {
+            ctx.require(crate::ctx::Scope::Ask)?;
+        }
         let args: crate::domains::assistant::SendMessage =
             crate::command::parse("send_message", args)?;
+        // A caller that may only ask has no way to hand the assistant a file
+        // from the catalog (Files is a private domain, and a picture among
+        // them would be shown to the model) or a stored picture: refused
+        // whole rather than quietly dropped, like a picture that is missing.
+        if asks_only && (!args.files.is_empty() || !args.attachments.is_empty()) {
+            return Err(CommandError::new(
+                crate::error::codes::FORBIDDEN,
+                "this connection may ask a question, not send files or pictures",
+            ));
+        }
+        // A page, an asked-for read-only turn, or a caller that may only ask:
+        // the turn reads and answers, and does nothing else. See
+        // `agent::page` for why a page always means this.
+        let read_only = args.read_only || args.page.is_some() || asks_only;
+        // What such a turn may not read, besides what the caller may not:
+        // the private domains, which a browser has no business asking about.
+        let mut caller_withheld =
+            if asks_only { Vec::new() } else { crate::domains::meta::withheld_domains(&ctx, None) };
+        if read_only {
+            for domain in jatayu_core::agent::tools::PRIVATE_DOMAINS {
+                if !caller_withheld.contains(domain) {
+                    caller_withheld.push(*domain);
+                }
+            }
+        }
         let vault = self.require()?;
+        // A caller that may only ask continues only a thread it started: any
+        // other's history is replayed to the model, and with it whatever was
+        // read there -- a mail, a figure from Money -- which its narrow token
+        // must never have handed back. A new thread is made here, marked as
+        // the browser's, before the turn would make it unmarked.
+        if asks_only {
+            let (vault, id) = (vault.clone(), args.conversation_id);
+            blocking(move || match vault.conversation(id) {
+                Ok(thread) if thread.from_browser => Ok(()),
+                Ok(_) => Err(CommandError::new(
+                    crate::error::codes::FORBIDDEN,
+                    "the browser may continue only a conversation it started",
+                )),
+                Err(jatayu_core::Error::NotFound { .. }) => {
+                    Ok(vault.save_conversation(&jatayu_core::agent::Conversation {
+                        id,
+                        from_browser: true,
+                        ..jatayu_core::agent::Conversation::new()
+                    })?)
+                }
+                Err(e) => Err(e.into()),
+            })
+            .await?;
+        }
         // Pictures the interface says it stored, checked against the vault
         // before anything is written: a message that names a picture that
         // is not there, or not one a model takes, is refused whole rather
@@ -1696,7 +1750,7 @@ impl Service {
         let (pictures, files) =
             crate::pictures::with_files(&vault, args.attachments, args.files).await?;
         let turned = crate::agent::run_turn_routed(crate::agent::Turn {
-            caller_withheld: crate::domains::meta::withheld_domains(&ctx, None),
+            caller_withheld,
             service: self.clone(),
             vault,
             pending: self.pending(),
@@ -1708,6 +1762,7 @@ impl Service {
                 .on_screen
                 .as_ref()
                 .and_then(jatayu_core::agent::onscreen::OnScreen::lenient),
+            page: args.page,
             channel: sink,
             // Somebody is sitting in front of this one, so a destructive call
             // stops and asks them.
@@ -1732,7 +1787,7 @@ impl Service {
             about_job: None,
             max_steps: None,
             tier: None,
-            read_only: false,
+            read_only,
             effort: None,
         })
         .await?;

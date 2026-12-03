@@ -1,0 +1,160 @@
+/* Jatayu: the page a limited website is sent to. Calm, plain, light or dark
+   as the system is. Stands alone (its own tokens, in step with the options
+   page's look) so a change to that page cannot unstyle this one. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4;
+  --text: #1f2328;
+  --muted: #626970;
+  --line: #e2e2de;
+  --accent: #2f6f62;
+  --accent-text: #ffffff;
+  --problem: #a3371f;
+  --problem-bg: #fbeee9;
+  --focus: #2f6f62;
+  font:
+    16px/1.55 system-ui,
+    -apple-system,
+    "Segoe UI",
+    Cantarell,
+    Ubuntu,
+    sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #18191b;
+    --text: #e6e6e3;
+    --muted: #a1a5aa;
+    --line: #34363a;
+    --accent: #7cc2b1;
+    --accent-text: #10201c;
+    --problem: #f0a08c;
+    --problem-bg: #3a2420;
+    --focus: #7cc2b1;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body.blocked {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.blocked .page {
+  width: min(32rem, 100%);
+  padding: 2rem 1.5rem 3rem;
+}
+
+.mark {
+  display: block;
+  margin: 0 0 0.75rem;
+  border-radius: 12px;
+}
+
+.brand {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  letter-spacing: 0.02em;
+}
+
+.blocked h1 {
+  margin: 0 0 0.75rem;
+  font-size: 1.7rem;
+  line-height: 1.25;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.blocked p {
+  margin: 0 0 0.5rem;
+}
+
+.blocked p:empty {
+  display: none;
+}
+
+.detail,
+.opens {
+  color: var(--text);
+}
+
+.summary,
+.note,
+.small {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.small {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+.blocked button {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.55rem 1.25rem;
+  cursor: pointer;
+}
+
+.blocked button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.blocked button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.blocked a {
+  color: var(--accent);
+}
+
+.blocked button:focus-visible,
+.blocked a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.blocked .problem {
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: var(--problem-bg);
+  color: var(--problem);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .blocked .page {
+    animation: settle 0.25s ease-out;
+  }
+  @keyframes settle {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}

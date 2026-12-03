@@ -56,6 +56,8 @@ import type {
   ChatLink,
   ChatLinkId,
   ChatLinkView,
+  ClippedLink,
+  ClippedPage,
   CollectorConfig,
   Condition,
   ConditionId,
@@ -254,6 +256,7 @@ import type {
   OpmlImportReport,
   OutboxItem,
   OwnerVoice,
+  PageContext,
   PartInfo,
   PassReport,
   Pause,
@@ -540,6 +543,14 @@ export interface Commands {
   clearModelKey: { args: { tier: ModelSlot }; result: ModelSettingsView }
   clearPlaidCredentials: { args: Record<string, never>; result: void }
   clearRecoveryCode: { args: { password: string }; result: void }
+  clipLink: {
+    args: { url: string; title?: string; author?: string; publication?: string; summary?: string }
+    result: ClippedLink
+  }
+  clipPage: {
+    args: { url: string; title?: string; html?: string; selection?: string }
+    result: ClippedPage
+  }
   collectGarbage: { args: Record<string, never>; result: number }
   conditionReport: { args: { id: ConditionId; date: string; tz: string }; result: ConditionReport }
   conditionTemplates: { args: Record<string, never>; result: TemplateInfo[] }
@@ -1198,6 +1209,8 @@ export interface Commands {
       onScreen?: OnScreen | null
       attachments?: Attachment[]
       files?: FileId[]
+      page?: PageContext | null
+      readOnly?: boolean
     }
     result: void
   }
@@ -1408,6 +1421,8 @@ export const COMMAND_NAMES = {
   clearModelKey: 'clear_model_key',
   clearPlaidCredentials: 'clear_plaid_credentials',
   clearRecoveryCode: 'clear_recovery_code',
+  clipLink: 'clip_link',
+  clipPage: 'clip_page',
   collectGarbage: 'collect_garbage',
   conditionReport: 'condition_report',
   conditionTemplates: 'condition_templates',
@@ -2042,6 +2057,8 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_model_key',
   'clear_plaid_credentials',
   'clear_recovery_code',
+  'clip_link',
+  'clip_page',
   'collect_garbage',
   'condition_report',
   'condition_templates',
@@ -2652,6 +2669,8 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'clear_model_key',
   'clear_plaid_credentials',
   'clear_recovery_code',
+  'clip_link',
+  'clip_page',
   'collect_garbage',
   'confirm_tool_call',
   'create_event',
@@ -2982,6 +3001,8 @@ export const CHANGE_KINDS = {
   clear_model_key: 'settings',
   clear_plaid_credentials: 'settings',
   clear_recovery_code: 'settings',
+  clip_link: 'item',
+  clip_page: 'note',
   create_event: 'event',
   create_folder: 'file',
   create_item_from_file: 'item',

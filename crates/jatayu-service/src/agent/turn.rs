@@ -203,6 +203,12 @@ pub struct Turn {
     /// reference, and described by [`run_turn`] itself; see
     /// [`jatayu_core::agent::onscreen`].
     pub on_screen: Option<OnScreen>,
+    /// The web page the person asked about, from the browser extension's
+    /// side panel. Shown to the model fenced, for this turn alone, and named
+    /// in the thread -- see [`crate::agent::page`]. A turn that carries one
+    /// must be [`Turn::read_only`]; `Service::send_message` makes it so.
+    /// `None` for every other turn.
+    pub page: Option<crate::agent::PageContext>,
     pub channel: Sink,
     /// Set when this turn is a scheduled run rather than something somebody
     /// typed.
@@ -717,6 +723,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         pictures,
         files,
         on_screen,
+        page,
         channel,
         unattended,
         drafting,
@@ -733,6 +740,11 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         read_only,
         effort,
     } = turn;
+    // A turn that carries a page only reads, whatever its caller asked for:
+    // the page is a stranger's words, and nothing it says may be acted on.
+    // `Service::send_message` already says so; this is for a caller that
+    // forgot. See `agent::page`.
+    let read_only = read_only || page.is_some();
     // The application's own words never come with a picture, or a file.
     let (pictures, files) =
         if follow_up.is_some() { (Vec::new(), Vec::new()) } else { (pictures, files) };
@@ -808,8 +820,16 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let asked = if follow_up.is_some() {
         VaultMessage::system(conversation, prompt.clone())
     } else {
-        let mut asked =
-            VaultMessage::user(conversation, prompt.clone()).with_attachments(pictures.clone());
+        // The thread keeps the question and a fenced line naming the page --
+        // never the page itself -- so that this conversation's every later
+        // turn has heard a stranger ([`thread_heard_strangers`] reads the
+        // fence), and the thread is not a page long.
+        let kept = match &page {
+            Some(page) if prompt.trim().is_empty() => page.for_thread(),
+            Some(page) => format!("{prompt}\n\n{}", page.for_thread()),
+            None => prompt.clone(),
+        };
+        let mut asked = VaultMessage::user(conversation, kept).with_attachments(pictures.clone());
         asked.files = files.clone();
         // Words a recogniser heard, not words they typed: kept as such so a
         // reading of how they write never takes a mishearing for grammar.
@@ -837,7 +857,10 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // from what a job found on strangers' pages -- see
     // `thread_heard_strangers`. The turn's taint starts from it rather than
     // from clean.
-    let earlier_words = follow_up.is_some() || thread_heard_strangers(&thread);
+    //
+    // A page is a stranger's words put in front of the model in this very
+    // turn, so it counts from the start of it, whatever the saved line says.
+    let earlier_words = follow_up.is_some() || page.is_some() || thread_heard_strangers(&thread);
     let (history, history_trimmed) =
         replay(&thread, asked.id, |a| shown_picture(&vault, a), |ids| files_line(&vault, ids));
     // Which tools this turn is offered. A turn nobody routes -- and a dream or
@@ -1127,10 +1150,15 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let parts = jatayu_core::agent::NoteParts {
         today: glance.as_deref(),
         screen,
-        more: [typing.as_deref(), background.as_deref(), attached_in_note.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect(),
+        more: [
+            typing.as_deref(),
+            background.as_deref(),
+            attached_in_note.as_deref(),
+            page.is_some().then_some(PAGE_NOTE),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     };
     let note = if spoken {
         jatayu_core::agent::spoken_turn_note(&settings.now(), &parts)
@@ -1236,7 +1264,12 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
                 Err(_) => line,
             }
         }
-        None => prompt,
+        // The page goes in this turn's message only: fenced, after the
+        // person's words, and never into the system prompt or the thread.
+        None => match &page {
+            Some(page) => format!("{prompt}\n\n{}", page.for_model()),
+            None => prompt,
+        },
     };
     // Whatever files came with it are in the note, or -- for a message of
     // nothing else -- are the message; see `attached_in_note`. `replay` names

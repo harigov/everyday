@@ -133,6 +133,7 @@ impl Vault {
         Ok(CollectorConfig {
             idle_minutes: settings.idle_minutes,
             keep_titles: settings.keep_titles,
+            limits: settings.limits.unwrap_or_default(),
         })
     }
 
@@ -484,13 +485,25 @@ impl Vault {
         if browsers.len() > MAX_BROWSERS {
             return Err(Error::Invalid(format!("at most {MAX_BROWSERS} browsers can be named")));
         }
+        // Website limits, checked and tidied: what every collector is handed
+        // is in the one shape the extension reads.
+        let limits =
+            settings.limits.as_deref().map(crate::screentime::limits::clean_limits).transpose()?;
         self.write_in(&self.gates.screen, |u| {
             let screen = u.screentime()?;
             // The sweep's own bookmark is the vault's, not the caller's: the
             // interface never sees it, so whatever it sent is ignored.
-            let cleared_to = screen.screen_settings()?.titles_cleared_to;
-            let settings =
-                ScreenTimeSettings { browsers, titles_cleared_to: cleared_to, ..settings.clone() };
+            let stored = screen.screen_settings()?;
+            let cleared_to = stored.titles_cleared_to;
+            // A save that says nothing of limits -- from a client older than
+            // them -- keeps the ones there are. See `ScreenTimeSettings::limits`.
+            let limits = limits.or(stored.limits);
+            let settings = ScreenTimeSettings {
+                browsers,
+                limits,
+                titles_cleared_to: cleared_to,
+                ..settings.clone()
+            };
             screen.put_screen_settings(&settings)
         })
     }

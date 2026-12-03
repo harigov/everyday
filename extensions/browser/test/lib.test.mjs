@@ -709,3 +709,39 @@ test("backoffMs doubles from 30 seconds up to 10 minutes", () => {
 test("lib.js also sets globalThis.ScreenTimeLib for the extension pages", () => {
   assert.equal(globalThis.ScreenTimeLib, L);
 });
+
+// ----- A look the clock asked for ----------------------------------------
+
+test("observe: a polled look that finds nothing ends the run where it was last seen", () => {
+  let s = L.observe(L.emptyState(), 0, seen("a.com", "A"));
+  s = L.observe(s, 10 * S, seen("a.com", "A"));
+  // The thirty-second alarm finds the window unfocused: when focus went is
+  // unknown, so the run ends at the last look that saw it.
+  s = L.observe(s, 25 * S, null, { polled: true });
+  assert.equal(s.open, null);
+  assert.deepEqual(s.queue, [
+    { seq: 1, host: "a.com", title: "A", start: 0, end: 10 * S },
+  ]);
+});
+
+test("observe: an event that finds nothing still ends the run at that moment", () => {
+  let s = L.observe(L.emptyState(), 0, seen("a.com"));
+  s = L.observe(s, 10 * S, seen("a.com"));
+  s = L.observe(s, 25 * S, null, { polled: false });
+  assert.equal(s.queue[0].end, 25 * S);
+  s = L.observe(L.observe(L.emptyState(), 0, seen("a.com")), 20 * S, null, {});
+  assert.equal(s.queue[0].end, 20 * S);
+});
+
+test("observe: a polled look that sees the same site goes on as before", () => {
+  let s = L.observe(L.emptyState(), 0, seen("a.com"));
+  s = L.observe(s, 30 * S, seen("a.com"), { polled: true });
+  assert.deepEqual(s.open, { host: "a.com", title: "", start: 0, end: 30 * S });
+});
+
+test("observe: a polled look that sees another site ends the first where the look is", () => {
+  let s = L.observe(L.emptyState(), 0, seen("a.com"));
+  s = L.observe(s, 30 * S, seen("b.com"), { polled: true });
+  assert.equal(s.queue[0].end, 30 * S);
+  assert.equal(s.open.host, "b.com");
+});

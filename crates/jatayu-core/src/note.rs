@@ -53,6 +53,11 @@ pub enum NoteOrigin {
     Assistant,
     /// The meeting-notes pipeline wrote it from a recording.
     Meeting,
+    /// Saved from a web page by the browser extension: a stranger's words,
+    /// kept as they were. The assistant reads such a note as it reads a
+    /// page -- never as something the person wrote or asked for (see
+    /// `jatayu_service::agent::trust::marks_saved_words`).
+    Web,
 }
 
 impl NoteOrigin {
@@ -61,6 +66,7 @@ impl NoteOrigin {
             NoteOrigin::Own => "own",
             NoteOrigin::Assistant => "assistant",
             NoteOrigin::Meeting => "meeting",
+            NoteOrigin::Web => "web",
         }
     }
 
@@ -90,6 +96,7 @@ impl std::str::FromStr for NoteOrigin {
             "own" => Ok(NoteOrigin::Own),
             "assistant" => Ok(NoteOrigin::Assistant),
             "meeting" => Ok(NoteOrigin::Meeting),
+            "web" => Ok(NoteOrigin::Web),
             other => Err(Error::Invalid(format!("{other:?} is not a note origin"))),
         }
     }
@@ -351,7 +358,8 @@ mod tests {
 
     #[test]
     fn an_origin_round_trips_through_its_name() {
-        for origin in [NoteOrigin::Own, NoteOrigin::Assistant, NoteOrigin::Meeting] {
+        for origin in [NoteOrigin::Own, NoteOrigin::Assistant, NoteOrigin::Meeting, NoteOrigin::Web]
+        {
             assert_eq!(origin.as_str().parse::<NoteOrigin>().unwrap(), origin);
             assert_eq!(serde_json::to_value(origin).unwrap(), origin.as_str());
         }

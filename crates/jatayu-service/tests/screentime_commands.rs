@@ -166,7 +166,55 @@ async fn a_collector_is_told_what_the_settings_say() {
         .call(holding(vec![Scope::Heartbeats]), "screen_time_collector", json!({}))
         .await
         .unwrap();
-    assert_eq!(config, json!({ "idleMinutes": 7, "keepTitles": false }));
+    assert_eq!(config, json!({ "idleMinutes": 7, "keepTitles": false, "limits": [] }));
+}
+
+#[tokio::test]
+async fn a_collector_is_handed_the_limits_and_a_save_without_them_keeps_them() {
+    let (svc, _dir) = support::vault::service(None);
+    let limit = json!({
+        "id": "social", "name": "Social", "sites": ["https://www.YouTube.com/watch?v=1"],
+        "dailyMinutes": 30,
+    });
+    call(
+        &svc,
+        "save_screen_time_settings",
+        json!({ "settings": {
+            "idleMinutes": 3, "keepTitles": true, "titleDays": 0, "browsers": [], "limits": [limit],
+        }}),
+    )
+    .await;
+    // A client from before limits saves settings knowing nothing of them.
+    call(
+        &svc,
+        "save_screen_time_settings",
+        json!({ "settings": {
+            "idleMinutes": 5, "keepTitles": true, "titleDays": 0, "browsers": [],
+        }}),
+    )
+    .await;
+    let config = svc
+        .call(holding(vec![Scope::Heartbeats]), "screen_time_collector", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(config["idleMinutes"], 5);
+    let limits = config["limits"].as_array().expect("limits");
+    assert_eq!(limits.len(), 1, "{config}");
+    assert_eq!(limits[0]["sites"], json!(["youtube.com"]), "tidied on the way in");
+    // An empty list is "no limits", and is kept as such.
+    call(
+        &svc,
+        "save_screen_time_settings",
+        json!({ "settings": {
+            "idleMinutes": 5, "keepTitles": true, "titleDays": 0, "browsers": [], "limits": [],
+        }}),
+    )
+    .await;
+    let config = svc
+        .call(holding(vec![Scope::Heartbeats]), "screen_time_collector", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(config["limits"], json!([]));
 }
 
 // ---- what the edge refuses -------------------------------------------------

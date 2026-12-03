@@ -1048,6 +1048,30 @@
       ]
     },
     {
+      "command": "clip_link",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "item",
+          "op": "created",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "clip_page",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "note",
+          "op": "created",
+          "origin": "local"
+        }
+      ]
+    },
+    {
       "command": "add_to_queue",
       "events": [
         {

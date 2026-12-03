@@ -172,6 +172,21 @@ pub struct SendMessage {
     /// client that has never sent one sends exactly what it always has.
     #[serde(default)]
     pub files: Vec<FileId>,
+    /// The web page the person is asking about, from the browser
+    /// extension's side panel. Makes the turn read-only, whatever
+    /// [`SendMessage::read_only`] says -- see [`crate::agent::page`].
+    #[serde(default)]
+    pub page: Option<crate::agent::PageContext>,
+    /// Asked for a turn that only reads and answers: no tool that changes
+    /// anything or reaches past the vault, and none of the private domains
+    /// (Money, Screen time, Files, Health). What the browser extension
+    /// always asks for; a caller holding [`Scope::Ask`] and not
+    /// [`Scope::Agent`] gets it whatever it asks.
+    ///
+    /// [`Scope::Ask`]: crate::ctx::Scope::Ask
+    /// [`Scope::Agent`]: crate::ctx::Scope::Agent
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -598,6 +613,8 @@ pub static COMMANDS: &[crate::command::Command] = &[
             ("onScreen", "OnScreen | null", false),
             ("attachments", "Attachment[]", false),
             ("files", "FileId[]", false),
+            ("page", "PageContext | null", false),
+            ("readOnly", "boolean", false),
         ],
         run: send_message,
     },

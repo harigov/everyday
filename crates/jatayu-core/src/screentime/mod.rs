@@ -54,6 +54,7 @@
 pub mod defaults;
 pub mod domain;
 pub mod focus;
+pub mod limits;
 pub mod merge;
 pub mod report;
 
@@ -321,6 +322,84 @@ pub struct ScreenTimeSettings {
     /// App ids, beyond [`defaults::is_browser`]'s, that are browsers.
     #[serde(default)]
     pub browsers: Vec<String>,
+    /// Limits on websites, which the browser extension enforces. See
+    /// [`SiteLimit`] and [`limits::clean_limits`], which every save goes
+    /// through.
+    ///
+    /// `None` in a save means "not mine to say": what a client from before
+    /// limits sends, since it knows nothing of them. The vault then keeps
+    /// the limits it has, rather than taking the missing field for "none"
+    /// and wiping every limit somebody set from a newer window. `Some(vec![])`
+    /// is how a save says "no limits". Read back, `None` is a vault where no
+    /// limit was ever saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<Vec<SiteLimit>>,
+}
+
+/// A limit on some websites: how long they may be used a day, how many
+/// sessions of how long, on which days and at which hours. The browser
+/// extension enforces it (`extensions/browser/limits.js`); the vault only
+/// keeps it and hands it to every collector that says hello. See
+/// `docs/plans/browser-extension.md`, "Limits".
+///
+/// What it means, exactly -- the extension implements this and nothing
+/// else:
+///
+/// - It covers a page whose host is one of [`SiteLimit::sites`] or ends in
+///   `.` followed by one (`youtube.com` covers `m.youtube.com`).
+/// - It is *in force* on [`SiteLimit::days`] (every day when empty) and,
+///   when [`SiteLimit::window_start`]/[`SiteLimit::window_end`] are set,
+///   only between them, local time (an end before the start runs over
+///   midnight, and the small hours belong to the day the window began on:
+///   Fridays 22:00 to 06:00 is in force at 02:00 on Saturday). Outside
+///   that, the sites are not limited at all, and time spent there does not
+///   count.
+/// - [`SiteLimit::daily_minutes`]: minutes of use a day across all of its
+///   sites, counted as screen time counts (the focused tab, not idle).
+///   `Some(0)` blocks the sites outright while the limit is in force.
+/// - [`SiteLimit::session_minutes`]: the sites open only in sessions. A
+///   session is started on purpose (the extension asks first) and lasts
+///   this many minutes of the clock, used or not. With
+///   [`SiteLimit::sessions_per_day`], at most that many a day; with
+///   [`SiteLimit::cooldown_minutes`], at least that long between the end of
+///   one and the start of the next.
+/// - A day starts at local midnight.
+/// - Both kinds together: the sites are open only in a session *and* only
+///   until the day's minutes are used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SiteLimit {
+    /// Made by whoever made the limit, and kept: the extension keys what it
+    /// has counted today by it. 1 to [`limits::MAX_ID`] characters of
+    /// `[A-Za-z0-9_-]`.
+    pub id: String,
+    /// What the person calls it ("Social"). Empty: the sites, joined.
+    #[serde(default)]
+    pub name: String,
+    /// Hosts, lower case, without scheme, `www.`, port or path, as
+    /// [`limits::clean_site`] leaves them. One to [`limits::MAX_SITES`].
+    pub sites: Vec<String>,
+    /// Off keeps the limit without enforcing it.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub daily_minutes: Option<u32>,
+    #[serde(default)]
+    pub session_minutes: Option<u32>,
+    #[serde(default)]
+    pub sessions_per_day: Option<u32>,
+    #[serde(default)]
+    pub cooldown_minutes: Option<u32>,
+    /// ISO weekdays, 1 = Monday to 7 = Sunday, sorted, no repeats. Empty:
+    /// every day.
+    #[serde(default)]
+    pub days: Vec<u8>,
+    /// `HH:MM`, 24-hour, local time. Both or neither.
+    #[serde(default)]
+    pub window_start: Option<String>,
+    #[serde(default)]
+    pub window_end: Option<String>,
 }
 
 fn default_idle_minutes() -> u32 {
@@ -339,6 +418,7 @@ impl Default for ScreenTimeSettings {
             title_days: 0,
             titles_cleared_to: None,
             browsers: Vec::new(),
+            limits: None,
         }
     }
 }
@@ -349,6 +429,11 @@ impl Default for ScreenTimeSettings {
 pub struct CollectorConfig {
     pub idle_minutes: u32,
     pub keep_titles: bool,
+    /// Every limit, enabled or not: the extension enforces the enabled ones
+    /// and shows the rest. Defaulted so a collector config from before
+    /// limits still reads.
+    #[serde(default)]
+    pub limits: Vec<SiteLimit>,
 }
 
 /// A report's range and filter.

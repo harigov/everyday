@@ -1,0 +1,250 @@
+/* Jatayu's side panel: the assistant. Builds on options.css's colours and
+   buttons; light or dark as the system is. */
+
+body.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar h1 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.bar button {
+  padding: 0.2rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+.gate {
+  padding: 1rem 0.9rem;
+}
+
+#chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.log {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.8rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.empty,
+.note {
+  color: var(--muted);
+  margin: 0;
+}
+
+.note {
+  font-size: 0.85rem;
+}
+
+.msg {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.msg.you {
+  align-self: flex-end;
+  max-width: 90%;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.45rem 0.75rem;
+  white-space: pre-wrap;
+}
+
+.msg.jatayu > :first-child {
+  margin-top: 0;
+}
+
+.msg p,
+.msg ul,
+.msg ol,
+.msg blockquote,
+.msg pre,
+.msg h3,
+.msg h4,
+.msg h5 {
+  margin: 0 0 0.6rem;
+}
+
+.msg p {
+  white-space: pre-wrap;
+}
+
+.msg h3,
+.msg h4,
+.msg h5 {
+  font-size: 1rem;
+}
+
+.msg ul,
+.msg ol {
+  padding-left: 1.25rem;
+}
+
+.msg li.depth-1 {
+  margin-left: 1rem;
+}
+
+.msg li.depth-2 {
+  margin-left: 2rem;
+}
+
+.msg li.depth-3 {
+  margin-left: 3rem;
+}
+
+.msg blockquote {
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.msg pre {
+  overflow-x: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+}
+
+.msg pre code {
+  font-size: 0.85rem;
+  white-space: pre;
+}
+
+.msg :not(pre) > code {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 0.25em;
+}
+
+.msg hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 0.6rem 0;
+}
+
+.activity {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.activity::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity::before {
+    animation: none;
+  }
+}
+
+.composer {
+  border-top: 1px solid var(--line);
+  padding: 0.6rem 0.9rem 0.8rem;
+  background: var(--bg);
+}
+
+.composer textarea {
+  font: inherit;
+  min-height: 3.5rem;
+  max-height: 10rem;
+}
+
+.composer .problem {
+  margin: 0 0 0.5rem;
+}
+
+.grant {
+  margin-bottom: 0.5rem;
+}
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+
+.switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.switch input {
+  margin-top: 0.2rem;
+}
+
+.switch-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.switch-title {
+  font-weight: 500;
+}
+
+.switch-page {
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.msg a {
+  overflow-wrap: anywhere;
+}

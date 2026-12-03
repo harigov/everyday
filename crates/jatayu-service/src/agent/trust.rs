@@ -262,6 +262,9 @@ pub(super) fn marks_saved_words(result: &Value, depth: usize) -> bool {
             fields.get("origin").and_then(Value::as_str).is_some_and(|o| {
                 o.eq_ignore_ascii_case("assistant")
                     || o.eq_ignore_ascii_case("meeting")
+                    // A note saved from a web page by the browser extension
+                    // is the page's words, not the person's.
+                    || o.eq_ignore_ascii_case("web")
                     // A task says so of one made from a mail, and a mail is
                     // not the person either.
                     || o.eq_ignore_ascii_case("mail")

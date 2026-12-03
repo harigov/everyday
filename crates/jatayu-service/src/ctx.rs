@@ -173,6 +173,27 @@ pub enum Scope {
     /// app on a phone, and one that leaks can add made-up readings and read
     /// nothing. [`Scope::Health`] does not imply it, nor it `Health`.
     HealthIngest,
+    /// Saving a link to the Library and a web page as a note, and nothing
+    /// else: what the browser extension is issued when its owner lets it
+    /// clip (`clip_link`, `clip_page`).
+    ///
+    /// Write-only, for [`Scope::Heartbeats`]' reason: the token sits in a
+    /// browser profile, and one that leaks can add a link or a note and read
+    /// nothing -- not the shelf it adds to, not the note it made.
+    /// [`Scope::Library`] and [`Scope::Notes`] do not imply it is needed,
+    /// and holding it implies neither.
+    Clip,
+    /// Asking the assistant a question that it answers by reading and only
+    /// reading: what the browser extension is issued when its owner turns
+    /// on the assistant in the browser.
+    ///
+    /// Not a corner of [`Scope::Agent`]: a caller holding only this may
+    /// call `send_message` and nothing else of the assistant's, and every
+    /// turn it starts is read-only whatever it asks for -- no tool that
+    /// changes anything or reaches past the vault, and none of the private
+    /// domains (see `Service::send_message`). It reads nothing directly:
+    /// no conversation list, no memories, no settings, no event stream.
+    Ask,
     /// Searching the web and fetching a picture. Its own scope because it is
     /// the one capability that puts a request on the network, and a client
     /// that only wants to read a shelf has no business asking for it.
@@ -248,6 +269,8 @@ impl Scope {
             Scope::Heartbeats => "heartbeats",
             Scope::Health => "health",
             Scope::HealthIngest => "healthIngest",
+            Scope::Clip => "clip",
+            Scope::Ask => "ask",
             Scope::Web => "web",
             Scope::Admin => "admin",
             Scope::Any => "any",
@@ -280,6 +303,8 @@ impl Scope {
         Scope::Heartbeats,
         Scope::Health,
         Scope::HealthIngest,
+        Scope::Clip,
+        Scope::Ask,
         Scope::Web,
         Scope::Admin,
     ];

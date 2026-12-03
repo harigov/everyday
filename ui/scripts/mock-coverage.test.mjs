@@ -53,6 +53,10 @@ const UNMOCKED = new Set([
   'collect_garbage',
   'flush',
   'set_health_source_token',
+  // The browser extension's: it calls them through the loopback listener,
+  // never the interface.
+  'clip_link',
+  'clip_page',
 ])
 
 const here = dirname(fileURLToPath(import.meta.url))

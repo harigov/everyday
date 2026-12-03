@@ -2117,6 +2117,10 @@
         "format": "date-time",
         "type": "string"
       },
+      "fromBrowser": {
+        "description": "Started from the browser extension's side panel by a caller that may\nonly ask (`Scope::Ask`). Such a caller may continue a thread marked\nso and no other: every other thread's history -- a mail read in the\nrail, a figure from Money -- is what its narrow token must not have\nreplayed to it. See `jatayu_service::Service::send_message`.",
+        "type": "boolean"
+      },
       "id": {
         "format": "uuid",
         "type": "string"
@@ -9006,6 +9010,11 @@
             "const": "meeting",
             "description": "The meeting-notes pipeline wrote it from a recording.",
             "type": "string"
+          },
+          {
+            "const": "web",
+            "description": "Saved from a web page by the browser extension: a stranger's words,\nkept as they were. The assistant reads such a note as it reads a\npage -- never as something the person wrote or asked for (see\n`jatayu_service::agent::trust::marks_saved_words`).",
+            "type": "string"
           }
         ]
       },
@@ -11446,6 +11455,11 @@
           {
             "const": "meeting",
             "description": "The meeting-notes pipeline wrote it from a recording.",
+            "type": "string"
+          },
+          {
+            "const": "web",
+            "description": "Saved from a web page by the browser extension: a stranger's words,\nkept as they were. The assistant reads such a note as it reads a\npage -- never as something the person wrote or asked for (see\n`jatayu_service::agent::trust::marks_saved_words`).",
             "type": "string"
           }
         ]
@@ -15725,6 +15739,101 @@
     "type": "object"
   },
   "ScreenTimeSettings": {
+    "$defs": {
+      "SiteLimit": {
+        "description": "A limit on some websites: how long they may be used a day, how many\nsessions of how long, on which days and at which hours. The browser\nextension enforces it (`extensions/browser/limits.js`); the vault only\nkeeps it and hands it to every collector that says hello. See\n`docs/plans/browser-extension.md`, \"Limits\".\n\nWhat it means, exactly -- the extension implements this and nothing\nelse:\n\n- It covers a page whose host is one of [`SiteLimit::sites`] or ends in\n  `.` followed by one (`youtube.com` covers `m.youtube.com`).\n- It is *in force* on [`SiteLimit::days`] (every day when empty) and,\n  when [`SiteLimit::window_start`]/[`SiteLimit::window_end`] are set,\n  only between them, local time (an end before the start runs over\n  midnight, and the small hours belong to the day the window began on:\n  Fridays 22:00 to 06:00 is in force at 02:00 on Saturday). Outside\n  that, the sites are not limited at all, and time spent there does not\n  count.\n- [`SiteLimit::daily_minutes`]: minutes of use a day across all of its\n  sites, counted as screen time counts (the focused tab, not idle).\n  `Some(0)` blocks the sites outright while the limit is in force.\n- [`SiteLimit::session_minutes`]: the sites open only in sessions. A\n  session is started on purpose (the extension asks first) and lasts\n  this many minutes of the clock, used or not. With\n  [`SiteLimit::sessions_per_day`], at most that many a day; with\n  [`SiteLimit::cooldown_minutes`], at least that long between the end of\n  one and the start of the next.\n- A day starts at local midnight.\n- Both kinds together: the sites are open only in a session *and* only\n  until the day's minutes are used.",
+        "properties": {
+          "cooldownMinutes": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dailyMinutes": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "days": {
+            "default": [],
+            "description": "ISO weekdays, 1 = Monday to 7 = Sunday, sorted, no repeats. Empty:\nevery day.",
+            "items": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "default": true,
+            "description": "Off keeps the limit without enforcing it.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Made by whoever made the limit, and kept: the extension keys what it\nhas counted today by it. 1 to [`limits::MAX_ID`] characters of\n`[A-Za-z0-9_-]`.",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "What the person calls it (\"Social\"). Empty: the sites, joined.",
+            "type": "string"
+          },
+          "sessionMinutes": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sessionsPerDay": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sites": {
+            "description": "Hosts, lower case, without scheme, `www.`, port or path, as\n[`limits::clean_site`] leaves them. One to [`limits::MAX_SITES`].",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "windowEnd": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "windowStart": {
+            "default": null,
+            "description": "`HH:MM`, 24-hour, local time. Both or neither.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "sites"
+        ],
+        "type": "object"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "The vault's own screen-time settings. Per machine settings -- whether\nthis computer tracks, what it is called -- are the shell's, not these.",
     "properties": {
@@ -15747,6 +15856,16 @@
         "default": true,
         "description": "Keep window and tab titles. Off drops them on arrival.",
         "type": "boolean"
+      },
+      "limits": {
+        "description": "Limits on websites, which the browser extension enforces. See\n[`SiteLimit`] and [`limits::clean_limits`], which every save goes\nthrough.\n\n`None` in a save means \"not mine to say\": what a client from before\nlimits sends, since it knows nothing of them. The vault then keeps\nthe limits it has, rather than taking the missing field for \"none\"\nand wiping every limit somebody set from a newer window. `Some(vec![])`\nis how a save says \"no limits\". Read back, `None` is a vault where no\nlimit was ever saved.",
+        "items": {
+          "$ref": "#/$defs/SiteLimit"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
       },
       "titleDays": {
         "default": 0,

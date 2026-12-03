@@ -337,13 +337,21 @@
   //   had attention until this moment) and, for a host, a new one starts.
   // - Past GAP_MS, or a clock that went backwards: the open run ends where
   //   it was last seen, and a host starts afresh.
-  function observe(state, now, seen) {
+  //
+  // `options.polled` says the look came from the clock and not from an
+  // event: when such a look finds nothing, nobody knows when the person
+  // looked away -- only that it was after the last look that saw something
+  // -- so the run ends where it was last seen. An event (focus lost, a tab
+  // changed) is the moment itself, and ends the run now.
+  function observe(state, now, seen, options) {
     let s = normalizeState(state);
     const host =
       seen && typeof seen.host === "string" && seen.host ? seen.host : null;
     const title = host ? cutTitle(seen.title) : "";
     const open = s.open;
-    const fresh = open && now >= open.end && now - open.end <= GAP_MS;
+    const polled = !!(options && options.polled);
+    const fresh =
+      open && now >= open.end && now - open.end <= GAP_MS && (host || !polled);
 
     if (open && fresh) {
       if (host === open.host) {

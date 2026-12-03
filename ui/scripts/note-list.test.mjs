@@ -187,7 +187,7 @@ assert.deepEqual(
     note('c', { origin: 'meeting' }),
     note('d', { origin: 'meeting' }),
   ]),
-  { own: 1, assistant: 1, meeting: 2 },
+  { own: 1, assistant: 1, meeting: 2, web: 0 },
 )
 assert.equal(
   noteOrigin({ origin: 'assistant', tags: ['meeting'] }),
@@ -199,6 +199,8 @@ assert.equal(noteOrigin({ origin: null, tags: ['research'] }), 'assistant')
 assert.equal(noteOrigin({ tags: ['boats'] }), 'own')
 assert.equal(originLabel('assistant', 'Sakha'), 'Sakha', 'the assistant goes by its own name')
 assert.equal(originLabel('meeting', 'Sakha'), 'Meetings')
+assert.equal(originLabel('web', 'Sakha'), 'From the web')
+assert.equal(originLine('web', 'Sakha'), 'Saved from the web')
 assert.equal(originLine('own', 'Sakha'), null, 'the person’s own notes say nothing about it')
 assert.equal(originLine('assistant', 'Sakha'), 'Written by Sakha')
 

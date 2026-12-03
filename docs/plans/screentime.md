@@ -276,7 +276,8 @@ a change of mind about splitting applies to every recorded day.
 
 ```text
 GET  /v1/screentime/hello       Authorization: Bearer <heartbeats token>
-  -> {"device": "laptop", "idleMinutes": 3, "keepTitles": true, "version": "0.1.0"}
+  -> {"device": "laptop", "idleMinutes": 3, "keepTitles": true, "version": "0.1.0",
+      "limits": [SiteLimit...], "can": ["heartbeats", "clip", "ask"]}
 POST /v1/screentime/heartbeats  Authorization: Bearer <heartbeats token>
   <- {"device"?: "laptop", "collector": "firefox",
       "beats": [{"kind": "site", "app": "Firefox", "host": "github.com",
@@ -284,6 +285,10 @@ POST /v1/screentime/heartbeats  Authorization: Bearer <heartbeats token>
                  "end": "2026-11-05T17:00:30Z"}]}
   -> {"accepted": 1, "rejected": 0, "spans": 1}
 ```
+
+`limits` and `can` arrived with the browser extension's other features;
+see `docs/plans/browser-extension.md` for them and for the routes under
+`/v1/extension/`.
 
 Served by the shell's loopback listener (`127.0.0.1:7399`, fills in
 `device`) and by the sharing server's TLS router (must name `device`).

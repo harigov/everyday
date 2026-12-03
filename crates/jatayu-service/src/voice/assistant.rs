@@ -140,6 +140,7 @@ impl VoiceAssistant for ServiceAssistant {
                 pictures: Vec::new(),
                 files: Vec::new(),
                 on_screen,
+                page: None,
                 channel: sink,
                 // Somebody is there, so a destructive call stops and asks --
                 // see `confirm` for which of those a voice may answer.

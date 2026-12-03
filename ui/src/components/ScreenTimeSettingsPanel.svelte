@@ -23,6 +23,7 @@
   import type { BrowserConnection, ScreenTimeSettings } from '../lib/types'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
+  import SiteLimitsEditor from './SiteLimitsEditor.svelte'
 
   void screentime.refreshStatus()
   // The vault's half comes with the app's first load; opened straight from
@@ -88,6 +89,8 @@
   }
 
   let browser = $state('chrome')
+  let clip = $state(true)
+  let ask = $state(false)
   let connecting = $state(false)
   let connection = $state<BrowserConnection | null>(null)
   let copied = $state(false)
@@ -96,7 +99,7 @@
   async function connect() {
     connecting = true
     try {
-      connection = await screentime.connectBrowser(browser)
+      connection = await screentime.connectBrowser(browser, { clip, ask })
       copied = false
     } finally {
       connecting = false
@@ -189,7 +192,7 @@
           <small>
             Counts the app or website in front of you, and only while you are using it: not a window
             behind another, not while the screen is locked, and not after a few minutes with no
-            input. Nothing is ever blocked.
+            input. It only counts: a website is blocked only if you set a limit for it, below.
           </small>
         </span>
       </label>
@@ -274,6 +277,25 @@
         {:else}
           <p class="hint">None connected yet.</p>
         {/if}
+
+        <label class="check-row">
+          <input type="checkbox" bind:checked={clip} disabled={connecting} />
+          <span>
+            <b>Save links and pages to Jatayu</b>
+            <small>The extension can add a link to your Library or a page to your notes.</small>
+          </span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" bind:checked={ask} disabled={connecting} />
+          <span>
+            <b>Ask the assistant about pages</b>
+            <small>
+              The assistant in the browser can read your notes, tasks, calendar and mail to answer,
+              but not money, health, files or screen time. It never changes anything and does not go
+              on the web. Anyone using this browser profile could ask it.
+            </small>
+          </span>
+        </label>
 
         <div class="connect">
           <select bind:value={browser} aria-label="Browser" disabled={connecting}>
@@ -409,6 +431,11 @@
           time is split by the sites the browser extension reports.
         </small>
       </label>
+
+      <div class="fact">
+        <span class="fact-label" id="st-limits">Website limits</span>
+        <SiteLimitsEditor />
+      </div>
 
       <div class="danger-zone">
         <span>

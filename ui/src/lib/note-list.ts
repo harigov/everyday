@@ -125,7 +125,7 @@ export function sameTag(a: string, b: string | null): boolean {
 }
 
 /** Each kind of note, in the order the filter offers them. */
-export const ORIGINS: NoteOrigin[] = ['own', 'assistant', 'meeting']
+export const ORIGINS: NoteOrigin[] = ['own', 'assistant', 'meeting', 'web']
 
 /** Each kind's icon: the mark in a row's gutter and over the open note,
  *  and its chip in the kind filter. Only the filter draws `own`'s -- a row
@@ -136,6 +136,7 @@ export const ORIGIN_ICONS: Record<NoteOrigin, IconName> = {
   own: 'pencil',
   assistant: 'wing',
   meeting: 'mic',
+  web: 'globe',
 }
 
 /**
@@ -145,6 +146,7 @@ export const ORIGIN_ICONS: Record<NoteOrigin, IconName> = {
  */
 export function originLabel(origin: NoteOrigin, assistant: string): string {
   if (origin === 'assistant') return assistant
+  if (origin === 'web') return 'From the web'
   return origin === 'meeting' ? 'Meetings' : 'Mine'
 }
 
@@ -152,6 +154,7 @@ export function originLabel(origin: NoteOrigin, assistant: string): string {
  *  person's own, for the reason `ORIGIN_ICONS` gives. */
 export function originLine(origin: NoteOrigin, assistant: string): string | null {
   if (origin === 'assistant') return `Written by ${assistant}`
+  if (origin === 'web') return 'Saved from the web'
   return origin === 'meeting' ? 'Notes from a call' : null
 }
 
@@ -171,7 +174,7 @@ export function noteOrigin(note: { origin?: NoteOrigin | null; tags: string[] })
 
 /** How many of `notes` are of each kind. */
 export function countOrigins(notes: NoteSummary[]): Record<NoteOrigin, number> {
-  const counts: Record<NoteOrigin, number> = { own: 0, assistant: 0, meeting: 0 }
+  const counts: Record<NoteOrigin, number> = { own: 0, assistant: 0, meeting: 0, web: 0 }
   for (const n of notes) counts[n.origin] += 1
   return counts
 }

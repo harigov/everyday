@@ -1412,6 +1412,26 @@ add heartbeats and nothing else. While a browser has focus, the browser's
 own time is split between the sites it showed; what no site claimed is left
 as "Firefox (other)".
 
+The browser extension does more than count (see
+[`extensions/browser/README.md`](extensions/browser/README.md) and
+`docs/plans/browser-extension.md`):
+
+- **Website limits**, set under Settings → Screen time → Website limits —
+  minutes a day, sessions of so long so many times a day, blocked at certain
+  hours — and kept to by the extension, which sends a site that is out of
+  time to a page saying why and when it opens again.
+- **Save to Library** puts the page's link on the Articles shelf to read
+  later; **Save as note** keeps the article (or the selection) as a note
+  marked as saved from the web.
+- **Ask the assistant** about the page, in the browser's side panel. Off
+  unless ticked when connecting; such a turn only reads, never goes on the
+  web, leaves out Money, Health, Files and Screen time, and treats the page
+  as somebody else's words.
+
+Each of the last two needs its box ticked under **Connect a browser**; the
+token behind the code can do what was ticked and nothing more. The Release
+workflow builds the extension for Chrome, Firefox and Safari beside the app.
+
 **What you see**: today, a week or a month, by hour or by day and by
 category; the apps and sites that took the most of it; a timeline of any
 day, machine by machine; and a list of everything seen, where you rename an

@@ -789,6 +789,7 @@ impl Service {
             // Whoever is writing from a phone cannot be looking at this
             // application's screen, so there is nothing on it to describe.
             on_screen: None,
+            page: None,
             channel: sink,
             // Somebody is there to ask: a destructive call stops and waits
             // for their answer in the chat.

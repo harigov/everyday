@@ -1752,6 +1752,7 @@ async fn resume(
         pictures: Vec::new(),
         files: Vec::new(),
         on_screen: None,
+        page: None,
         // Nothing is listening: there is no window on the other end of a
         // scheduled run. The events are dropped rather than buffered, and what
         // is kept is the transcript in the vault.

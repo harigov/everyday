@@ -45,6 +45,7 @@ import type {
   ScreenReport,
   ScreenTimeline,
   ScreenTimeSettings,
+  SiteLimit,
   ScreenTimeStatus,
   SpanKind,
   TimelineRun,
@@ -249,7 +250,13 @@ const categories: ScreenCategory[] = []
 /** Set once the starter categories have been written, as `ensure_screen_defaults` does. */
 let seeded = false
 const labels: ScreenApp[] = []
-let settings: ScreenTimeSettings = { idleMinutes: 3, keepTitles: true, titleDays: 0, browsers: [] }
+let settings: ScreenTimeSettings = {
+  idleMinutes: 3,
+  keepTitles: true,
+  titleDays: 0,
+  browsers: [],
+  limits: [],
+}
 
 function categoryIdOf(builtin: string): ScreenCategoryId {
   return `screen-cat-${builtin}`
@@ -1067,6 +1074,47 @@ function deleteCategory(id: string): void {
   for (const l of labels) if (l.category === id) l.category = null
 }
 
+/** The vault's checks on limits, lightly: enough for the editor's refusals to be seen. */
+function cleanLimits(input: SiteLimit[]): SiteLimit[] {
+  const seen = new Set<string>()
+  return input.map((l) => {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(l.id) || seen.has(l.id)) {
+      throw new VaultError('invalid', 'A limit needs its own short id.')
+    }
+    seen.add(l.id)
+    const sites = [
+      ...new Set(
+        l.sites
+          .map((s) =>
+            s
+              .trim()
+              .toLowerCase()
+              .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
+              .replace(/^www\./, '')
+              .replace(/[/?#:].*$/, ''),
+          )
+          .filter(Boolean),
+      ),
+    ]
+    if (sites.length === 0) throw new VaultError('invalid', 'A limit needs at least one website.')
+    const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/
+    const one = (l.windowStart ?? null) === null ? 0 : 1
+    const two = (l.windowEnd ?? null) === null ? 0 : 1
+    if (one !== two || (one && (!hhmm.test(l.windowStart!) || !hhmm.test(l.windowEnd!)))) {
+      throw new VaultError('invalid', 'The hours need a start and an end, like 09:00 and 17:00.')
+    }
+    if (l.dailyMinutes == null && l.sessionMinutes == null) {
+      throw new VaultError('invalid', 'A limit needs minutes a day or sessions.')
+    }
+    return {
+      ...l,
+      name: l.name.trim().slice(0, 60),
+      sites,
+      days: [...new Set(l.days)].sort(),
+    }
+  })
+}
+
 function saveSettings(input: ScreenTimeSettings): void {
   const idle = input.idleMinutes
   if (!Number.isInteger(idle) || idle < 1 || idle > 60) {
@@ -1083,6 +1131,8 @@ function saveSettings(input: ScreenTimeSettings): void {
     browsers: strArray(input.browsers)
       .map((b) => b.trim())
       .filter(Boolean),
+    // Left out, the vault keeps what it has, as the real one does.
+    limits: input.limits == null ? (settings.limits ?? []) : cleanLimits(input.limits),
   }
   if (!settings.keepTitles) for (const s of spans) s.title = ''
   // Old titles go; the time stays, as the vault keeps it.
@@ -1234,13 +1284,14 @@ function shellStatus(): ScreenTimeStatus {
   }
 }
 
-function connectBrowser(browser: string): BrowserConnection {
+function connectBrowser(browser: string, clip = true, ask = false): BrowserConnection {
   const name = browser.trim().toLowerCase()
   if (!/^[a-z0-9-]{1,40}$/.test(name)) {
     throw new VaultError('invalid', 'A browser is named like “firefox” or “chrome”.')
   }
   shell.connections += 1
-  const token = `mock-heartbeats-${name}-${hash(`${name}/${shell.connections}`).toString(36)}`
+  const scopes = ['heartbeats', clip ? 'clip' : '', ask ? 'ask' : ''].filter(Boolean).join('-')
+  const token = `mock-${scopes}-${name}-${hash(`${name}/${shell.connections}`).toString(36)}`
   const code =
     CONNECTION_PREFIX +
     base64Url(JSON.stringify({ endpoint: LISTENING, token, device: shell.device }))
@@ -1366,7 +1417,7 @@ export function mockScreenTime(cmd: string, args: Record<string, unknown>): unkn
       shell.enabled = true
       return shellStatus()
     case 'screentime_connect_browser':
-      return connectBrowser(str(args.browser))
+      return connectBrowser(str(args.browser), args.clip !== false, args.ask === true)
   }
   throw new VaultError('unknown', `no mock for command ${cmd}`)
 }

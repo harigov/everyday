@@ -954,6 +954,7 @@ impl Look {
             pictures: Vec::new(),
             files: Vec::new(),
             on_screen: None,
+            page: None,
             channel,
             // Unattended in every way that matters, and says so with `job`
             // rather than a routine run's id: it has none.

@@ -336,12 +336,153 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The browser extension (extensions/browser), as the zips Chrome and Firefox
+  # take. It is plain JavaScript with nothing to compile, so this is a minute
+  # on one runner whatever the `platforms` choice: Linux's bundles are not
+  # what it waits for, and a macOS-only run still gets its zips. The tests run
+  # first, so a release never ships an extension whose own checks fail.
+  extension:
+    name: Browser extension
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: ui/.nvmrc
+
+      - name: Test the extension
+        run: node --test extensions/browser/test/*.test.mjs
+
+      # The version goes in through the environment, like the workflow's
+      # inputs: it is text from tauri.conf.json, not something to splice into
+      # the shell source.
+      - name: Package for Chrome and Firefox
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/package-extension.mjs --version "$VERSION" \
+            --browsers chrome,firefox --out dist
+          ls -lh dist/*.zip
+
+      # The artifact name starts with `jatayu-`, which is what the release
+      # job's download pattern picks up; the zips then sit in dist/ with the
+      # installers for the checksums and the attestation.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: jatayu-extension
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # Safari only loads an extension that is inside a macOS app, so this wraps
+  # the Safari folder with Apple's converter and builds the app. Unsigned,
+  # like the installers: there is no Apple certificate in this repository.
+  # Only when macOS is being built; it needs Xcode, so it is the one job
+  # here that cannot run elsewhere.
+  extension-safari:
+    name: Safari extension
+    needs: plan
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'macos' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: ui/.nvmrc
+
+      - name: Package for Safari
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/package-extension.mjs --version "$VERSION" \
+            --browsers safari --out "$RUNNER_TEMP/ext"
+          ls "$RUNNER_TEMP/ext/safari"
+
+      # Its own name and bundle id, never the desktop app's (`Jatayu`,
+      # `app.jatayu.Jatayu` in tauri.conf.json): the two would replace each
+      # other in Applications, and macOS would take them for one app.
+      #
+      # `--copy-resources` makes the project hold its own copy of the files,
+      # so building it does not reach back into the checkout. `--no-open`
+      # and `--no-prompt` because nobody is there to answer.
+      - name: Make the Xcode project
+        run: |
+          set -euo pipefail
+          xcrun safari-web-extension-converter "$RUNNER_TEMP/ext/safari" \
+            --project-location "$RUNNER_TEMP/safari-project" \
+            --app-name "Jatayu for Safari" \
+            --bundle-identifier app.jatayu.SafariExtension \
+            --swift --macos-only --copy-resources \
+            --no-open --no-prompt --force
+          find "$RUNNER_TEMP/safari-project" -maxdepth 2 -name '*.xcodeproj'
+
+      # The converter names the project and its macOS scheme after the app;
+      # list them rather than trust that, and fail with the list if there is
+      # no scheme with that name.
+      #
+      # Signed ad hoc (`-`), not left unsigned: Apple silicon will not start
+      # an arm64 binary with no signature at all, and Safari's "Allow
+      # Unsigned Extensions" takes an ad hoc one. There is no certificate or
+      # team here, so nothing more than that is possible.
+      - name: Build the app, signed ad hoc
+        run: |
+          set -euo pipefail
+          project=$(find "$RUNNER_TEMP/safari-project" -maxdepth 2 -name '*.xcodeproj' | head -n 1)
+          [ -n "$project" ] || { echo "::error::the converter made no Xcode project" >&2; exit 1; }
+          xcodebuild -list -project "$project"
+          scheme=$(xcodebuild -list -json -project "$project" \
+            | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")).project.schemes; const m=s.find(n=>/mac/i.test(n))||s.find(n=>n==="Jatayu for Safari")||s[0]; if(!m){process.exit(1)} console.log(m)')
+          echo "scheme: $scheme"
+          xcodebuild -project "$project" -scheme "$scheme" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Zip the app
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/derived/Build/Products/Release/Jatayu for Safari.app"
+          [ -d "$app" ] || { echo "::error::no 'Jatayu for Safari.app' in the build products" >&2; ls "$RUNNER_TEMP/derived/Build/Products/Release" >&2; exit 1; }
+          mkdir -p dist
+          # Named as the Chrome and Firefox zips are: the script cuts a
+          # pre-release suffix off the version, so this does too.
+          ditto -c -k --keepParent "$app" "dist/jatayu-extension-safari-${VERSION%%[-+]*}.zip"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: jatayu-extension-safari
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Release
-    needs: [plan, build]
-    # `needs` already requires every build to have succeeded, so a partial
-    # set never reaches a Release.
-    if: ${{ inputs.release != 'none' }}
+    needs: [plan, build, extension, extension-safari]
+    # `needs` used to be enough: it requires every build to have succeeded,
+    # so a partial set never reaches a Release. Safari's extension is the one
+    # thing that may fail or be skipped (it is skipped when macOS is not being
+    # built, and it is the least proven job here), and a job that needs a
+    # failed or skipped job is skipped itself. So the condition says it
+    # outright: not cancelled, the plan, every app build and the Chrome and
+    # Firefox extension all succeeded, and whatever Safari did is accepted.
+    # The download below takes whichever `jatayu-*` artifacts exist.
+    if: >-
+      ${{ !cancelled()
+      && inputs.release != 'none'
+      && needs.plan.result == 'success'
+      && needs.build.result == 'success'
+      && needs.extension.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -413,6 +554,20 @@ jobs:
           later: Ubuntu 24.04, Debian 13 or Fedora 39, or anything newer.
 
           Verify a download against `SHA256SUMS.txt` before installing it.
+
+          The browser extension comes as `jatayu-extension-chrome-<version>.zip`
+          and `jatayu-extension-firefox-<version>.zip`. For Chrome, Edge or
+          Brave, unzip it, open the extensions page, turn on Developer mode and
+          choose Load unpacked. Firefox loads it from about:debugging as a
+          temporary add-on; a permanent install needs Mozilla to sign it.
+          `jatayu-extension-safari-<version>.zip` holds an app signed only ad
+          hoc, "Jatayu for Safari": unzip it, move it to Applications, and if
+          macOS calls it damaged run
+          `xattr -dr com.apple.quarantine "/Applications/Jatayu for Safari.app"`.
+          Open it once, then in Safari choose Develop, Allow Unsigned
+          Extensions and turn it on in Settings, Extensions. It sits beside the
+          Jatayu app and does not replace it. (It is left out of a release
+          whose Safari job failed.)
           EOF
           )
           notes+=$'\n\n'"Each file also carries a GitHub build attestation, which shows it was built by this repository's release workflow: \`gh attestation verify <file> --repo $GH_REPO\`."

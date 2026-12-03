@@ -116,6 +116,31 @@ pub async fn full_article(vault: &Vault, story: StoryId) -> CommandResult<StoryB
 /// own metadata, and the page's picture for itself when the article starts
 /// without one -- a lead picture often sits outside the element kept.
 fn extract(story: StoryId, html: &str, page_url: &str) -> CommandResult<StoryBody> {
+    read(story, html, page_url).map(|read| read.body)
+}
+
+/// What [`read`] found: the article as a body, and the title Readability
+/// took from the page, which a story has already (its feed's) and a page
+/// clipped by the browser has not.
+pub(crate) struct Read {
+    pub body: StoryBody,
+    /// The page's own title for the article, on one line; `None` when it
+    /// has none worth keeping.
+    pub title: Option<String>,
+}
+
+/// The article on a page, for something that is not a story: the browser
+/// extension's "Save as note". The same rules, Readability and sanitiser as
+/// [`extract`], over a throwaway story id -- the id only names the
+/// `jatayu://news/img/...` addresses the sanitiser rewrites pictures to, and
+/// the caller reads each picture's real address back from
+/// [`StoryBody::images`] by its token and keeps nothing of the rewritten one.
+pub(crate) fn article(html: &str, page_url: &str) -> CommandResult<Read> {
+    read(StoryId::new(), html, page_url)
+}
+
+/// [`extract`] with the title kept; the one place the page is read.
+fn read(story: StoryId, html: &str, page_url: &str) -> CommandResult<Read> {
     let prepared = rules::prepare(html, page_url);
     let config = Config { max_elements_to_parse: MAX_ELEMENTS, ..Config::default() };
     let parsed = Readability::new(prepared.page.as_str(), Some(page_url), Some(config))
@@ -141,9 +166,16 @@ fn extract(story: StoryId, html: &str, page_url: &str) -> CommandResult<StoryBod
         body.byline = byline(prepared.byline.as_deref())
             .or_else(|| byline(parsed.as_ref().and_then(|article| article.byline.as_deref())));
         body.site_name = label(parsed.as_ref().and_then(|article| article.site_name.as_deref()));
-        return Ok(body);
+        let title = parsed.as_ref().and_then(|article| title_line(&article.title));
+        return Ok(Read { body, title });
     }
     Err(no_article())
+}
+
+/// A page's title on one line, or `None` when it is empty.
+fn title_line(raw: &str) -> Option<String> {
+    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
 }
 
 /// How many letters `text` has, not counting the space between them: what a
@@ -373,6 +405,18 @@ mod tests {
         assert_eq!(body.images.len(), 1);
         assert_eq!(body.images[0].url, "https://gazette.example/img/harbour.jpg");
         assert!(body.html.contains(&format!("jatayu://news/img/{story}/")), "{}", body.html);
+    }
+
+    #[test]
+    fn an_article_without_a_story_comes_with_the_pages_title() {
+        let read = article(&page(), "https://gazette.example/2026/10/harbour").unwrap();
+        assert!(read.body.text.contains("breakwater"), "{}", read.body.text);
+        assert!(!read.body.html.contains("steal"), "{}", read.body.html);
+        let title = read.title.expect("a title");
+        assert!(title.contains("Harbour plans"), "{title}");
+        assert_eq!(read.body.images.len(), 1);
+        let err = article("<html><body></body></html>", "https://gazette.example/").err().unwrap();
+        assert_eq!(err.code, codes::UNREADABLE);
     }
 
     /// [`page`] with what a publisher's head says about it.

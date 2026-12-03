@@ -1,4 +1,4 @@
-// Jatayu Screen time: what the options page and the popup share. Both
+// Jatayu in the browser: what the options page and the popup share. Both
 // talk only to the background page, which owns the connection and the runs.
 
 "use strict";
@@ -11,8 +11,13 @@
   async function ask(type, extra) {
     const reply = await ext.runtime.sendMessage({ type, ...(extra || {}) });
     if (!reply) throw new Error("The extension did not answer. Try again.");
-    if (reply.ok === false)
-      throw new Error(reply.error || "Something went wrong.");
+    if (reply.ok === false) {
+      // The whole reply rides on the error: a refusal can carry more than
+      // its words (`needsPermission`, for the side panel's button).
+      const err = new Error(reply.error || "Something went wrong.");
+      err.reply = reply;
+      throw err;
+    }
     return reply;
   }
 
@@ -61,5 +66,9 @@
       : status.endpoint;
   }
 
-  root.ScreenTimeUi = { ext, ask, ago, liveText, destination };
+  function plural(n, word) {
+    return n + " " + word + (n === 1 ? "" : "s");
+  }
+
+  root.ScreenTimeUi = { ext, ask, ago, liveText, destination, plural };
 })(globalThis);

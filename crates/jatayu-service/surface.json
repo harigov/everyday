@@ -1427,6 +1427,81 @@
       "streams": false
     },
     {
+      "args": [
+        {
+          "name": "url",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "title",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "author",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "publication",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "summary",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "item",
+        "op": "created"
+      },
+      "effect": "write",
+      "name": "clip_link",
+      "orScope": null,
+      "returns": "ClippedLink",
+      "scope": "clip",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "url",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "title",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "html",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "selection",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "note",
+        "op": "created"
+      },
+      "effect": "write",
+      "name": "clip_page",
+      "orScope": null,
+      "returns": "ClippedPage",
+      "scope": "clip",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [],
       "changes": null,
       "effect": "destructive",
@@ -10182,6 +10257,16 @@
           "name": "files",
           "required": false,
           "type": "FileId[]"
+        },
+        {
+          "name": "page",
+          "required": false,
+          "type": "PageContext | null"
+        },
+        {
+          "name": "readOnly",
+          "required": false,
+          "type": "boolean"
         }
       ],
       "changes": {

@@ -46,6 +46,8 @@
   import { askExamples } from '../lib/suggestions'
   import { renderMarkdown } from '../lib/markdown'
   import { notify } from '../lib/notify.svelte'
+  import { openExternal } from '../lib/open-external'
+  import { isWebUrl, pageAskLabel, splitPageAsk } from '../lib/page-ask'
   import { headline, toWire } from '../lib/onscreen'
   import { panels } from '../lib/panels.svelte'
   import { phone } from '../lib/phone.svelte'
@@ -1011,7 +1013,8 @@
                  what follows it is data the person did not write and would
                  not otherwise see, so it is folded rather than dropped -- see
                  `splitDigest` and docs/plans/dreaming.md. -->
-            {@const { text, digest } = splitDigest(turn.text)}
+            {@const asked = splitPageAsk(turn.text)}
+            {@const { text, digest } = splitDigest(asked ? asked.text : turn.text)}
             {#if turn.files.length}
               <!-- What was handed over, as it is in Files. A picture is a tile
                    and anything else a card, and each opens the viewer, with
@@ -1059,6 +1062,25 @@
               </div>
             {/if}
             {#if text}<p class="said">{text}</p>{/if}
+            {#if asked}
+              <!-- A question asked in the browser about a page: the fence the
+                   model saw is drawn as one muted line naming the page. -->
+              <p class="asked">
+                {pageAskLabel(asked)}
+                {#if isWebUrl(asked.url)}
+                  <a
+                    href={asked.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open {asked.title || asked.url} in your browser"
+                    onclick={(e) => {
+                      e.preventDefault()
+                      void openExternal(asked.url)
+                    }}><Icon name="link" size={12} /></a
+                  >
+                {/if}
+              </p>
+            {/if}
             {#if digest}
               <details class="digest">
                 <summary>What it looked at</summary>
@@ -1679,6 +1701,19 @@
   }
   .digest[open] summary {
     margin-bottom: var(--sp-2);
+  }
+  .asked {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--sp-2);
+    margin: var(--sp-1) 0 0;
+    font-size: var(--text-xs);
+    color: var(--fg-faint);
+  }
+  .asked a {
+    display: inline-flex;
+    color: var(--fg-muted);
   }
   .digest .reply {
     font-size: var(--text-sm);

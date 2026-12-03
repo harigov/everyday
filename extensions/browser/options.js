@@ -1,11 +1,17 @@
-// Jatayu Screen time: the options page. Paste a connection code,
-// connect, see what the extension is doing, disconnect.
+// Jatayu in the browser: the options page. Paste a connection code,
+// connect, see what the extension is doing and what the connection may do,
+// allow reading pages, disconnect.
 
 "use strict";
 
 (function () {
   const L = globalThis.ScreenTimeLib;
-  const { ext, ask, ago, liveText, destination } = globalThis.ScreenTimeUi;
+  const { ext, ask, ago, liveText, destination, plural } =
+    globalThis.ScreenTimeUi;
+
+  // What "Reading pages" is: the optional permission to read any page the
+  // person asks about without first clicking the extension on it.
+  const READ_ORIGINS = { origins: ["https://*/*", "http://*/*"] };
 
   const $ = (id) => document.getElementById(id);
   const form = $("connect-form");
@@ -20,6 +26,8 @@
 
   function render(status) {
     $("connected").hidden = !status.connected;
+    $("abilities").hidden = !status.connected;
+    if (status.connected) renderAbilities(status);
     $("connect-title").textContent = status.connected
       ? "Connect with a new code"
       : "Connect to Jatayu";
@@ -51,8 +59,7 @@
       ? "sent"
       : "not sent (Jatayu does not keep them)";
     $("idle").textContent =
-      plural(status.idleMinutes, "minute") +
-      " without input, as set in Jatayu";
+      plural(status.idleMinutes, "minute") + " without input, as set in Jatayu";
 
     let problem = "";
     if (status.revoked) {
@@ -65,9 +72,66 @@
     show($("last-error"), problem);
   }
 
-  function plural(n, word) {
-    return n + " " + word + (n === 1 ? "" : "s");
+  // The three things a connection may do, from `status.can`.
+  function renderAbilities(status) {
+    const can = Array.isArray(status.can) ? status.can : [];
+    const rows = {
+      "can-heartbeats": can.includes("heartbeats") || can.length === 0,
+      "can-clip": can.includes("clip"),
+      "can-ask": can.includes("ask"),
+    };
+    let missing = false;
+    for (const [id, on] of Object.entries(rows)) {
+      const row = $(id);
+      row.querySelector(".state").textContent = on ? "on" : "off";
+      row.classList.toggle("off", !on);
+      if (!on) missing = true;
+    }
+    $("abilities-how").hidden = !missing;
+    refreshReading();
   }
+
+  async function hasReadPermission() {
+    try {
+      return await ext.permissions.contains(READ_ORIGINS);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function refreshReading() {
+    const granted = await hasReadPermission();
+    $("read-state").textContent = granted
+      ? "allowed on every page"
+      : "only the page you act on";
+    $("grant-read").hidden = granted;
+    $("read-help").textContent = granted
+      ? "Jatayu can read the page in front of you when you ask about it, without a click on its button first."
+      : "Without this, Jatayu reads a page only when you use its menu, shortcut or button on that page. Allowing it lets the side panel read the page you ask about as you move between tabs. It reads nothing until you send a question.";
+  }
+
+  // Asked here, in the click: a browser shows its permission prompt only for
+  // a request a person's action made.
+  $("grant-read").addEventListener("click", () => {
+    show($("read-error"), "");
+    let asked;
+    try {
+      asked = ext.permissions.request(READ_ORIGINS);
+    } catch (e) {
+      asked = Promise.reject(e);
+    }
+    Promise.resolve(asked)
+      .then((granted) => {
+        if (!granted) {
+          show(
+            $("read-error"),
+            "The browser did not allow it. Jatayu still reads the page you act on.",
+          );
+        }
+        return refreshReading();
+      })
+      .catch((e) => show($("read-error"), (e && e.message) || String(e)));
+  });
 
   async function refresh() {
     try {

@@ -203,7 +203,11 @@ fn titles_are_dropped_on_arrival_unless_kept() {
     assert_eq!(titles, ["", "kept.rs"], "the first was never stored");
     assert_eq!(
         vault.collector_config().unwrap(),
-        jatayu_core::screentime::CollectorConfig { idle_minutes: 3, keep_titles: true }
+        jatayu_core::screentime::CollectorConfig {
+            idle_minutes: 3,
+            keep_titles: true,
+            limits: Vec::new(),
+        }
     );
 }
 

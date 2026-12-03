@@ -839,6 +839,28 @@ async fn every_offline_write_announces_what_was_written_down() {
     run(&svc, &h, "refresh_news", json!({ "source": source_id })).await;
     run(&svc, &h, "add_story_to_library", json!({ "id": first })).await;
 
+    // The browser extension's two clips: a link onto that same Articles
+    // shelf, then a page kept as a note. A selection is what is sent, so the
+    // page needs no article found in it; neither fetches anything.
+    run(
+        &svc,
+        &h,
+        "clip_link",
+        json!({ "url": "https://clip.example/post", "title": "A post", "author": "Ada" }),
+    )
+    .await;
+    run(
+        &svc,
+        &h,
+        "clip_page",
+        json!({
+            "url": "https://clip.example/post",
+            "title": "A post",
+            "selection": "<p>The part that was selected.</p>",
+        }),
+    )
+    .await;
+
     // Up Next, what was read, and Settings → Feed. A story with no episode,
     // so nothing is downloaded; stopping a download that is not under way
     // and ranking again with no model both change nothing anybody draws.

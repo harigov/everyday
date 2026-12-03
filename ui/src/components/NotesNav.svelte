@@ -228,6 +228,7 @@
   /** What an empty list says, under a kind filter that left nothing. */
   function emptyLine(origin: NoteOrigin): string {
     if (origin === 'assistant') return `Nothing ${agent.displayName} has written here.`
+    if (origin === 'web') return 'Nothing saved from the web here.'
     return origin === 'meeting' ? 'No notes from calls here.' : 'Nothing you have written here.'
   }
 
@@ -932,6 +933,9 @@
   }
   .mark.meeting {
     color: color-mix(in oklab, var(--app-calendar) 70%, var(--fg));
+  }
+  .mark.web {
+    color: color-mix(in oklab, var(--app-feed, var(--app-assistant)) 70%, var(--fg));
   }
   .side-row.sel .mark {
     color: inherit;

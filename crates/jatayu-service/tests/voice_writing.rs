@@ -418,6 +418,7 @@ async fn neither_is_offered_without_a_typist_or_to_a_typed_turn_or_a_call() {
         pictures: Vec::new(),
         files: Vec::new(),
         on_screen: None,
+        page: None,
         channel: quiet(),
         unattended: None,
         drafting: None,

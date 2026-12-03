@@ -40,11 +40,31 @@ impl Forward for Fake {
     }
 
     fn config(&self) -> BoxFuture<'static, CommandResult<CollectorConfig>> {
-        Box::pin(async { Ok(CollectorConfig { idle_minutes: 5, keep_titles: false }) })
+        Box::pin(async {
+            Ok(CollectorConfig { idle_minutes: 5, keep_titles: false, limits: Vec::new() })
+        })
     }
 
     fn heard(&self, collector: &str) {
         self.heard.lock().unwrap().push(collector.to_string());
+    }
+
+    fn call(
+        &self,
+        _ctx: jatayu_service::Ctx,
+        _command: &'static str,
+        _args: Value,
+    ) -> BoxFuture<'static, CommandResult<Value>> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+
+    fn ask(
+        &self,
+        _ctx: jatayu_service::Ctx,
+        _args: Value,
+        _sink: jatayu_service::agent::Sink,
+    ) -> BoxFuture<'static, CommandResult<()>> {
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -99,6 +119,8 @@ async fn over_a_real_socket_an_extension_says_hello_and_delivers() {
     assert_eq!(hello["device"], "laptop");
     assert_eq!(hello["idleMinutes"], 5);
     assert_eq!(hello["keepTitles"], false);
+    assert_eq!(hello["limits"], json!([]));
+    assert_eq!(hello["can"], json!(["heartbeats"]));
 
     let response = http
         .post(format!("{base}/v1/screentime/heartbeats"))

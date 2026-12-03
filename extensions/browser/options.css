@@ -1,4 +1,4 @@
-/* Jatayu Screen time: the options page and the popup. Calm and neutral,
+/* Jatayu in the browser: the options page and the popup. Calm and neutral,
    light or dark as the system is. */
 
 :root {
@@ -67,6 +67,44 @@ h2 {
 
 h2:not(:first-child) {
   margin-top: 1.25rem;
+}
+
+h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 1rem 0 0.35rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.abilities {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+}
+
+.abilities li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.abilities .state {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.abilities .off .state {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+#abilities .facts {
+  margin-top: 0.5rem;
 }
 
 .lede,
@@ -230,4 +268,34 @@ body.popup {
 .popup .muted {
   color: var(--muted);
   font-size: 0.9rem;
+}
+
+.popup h2 {
+  font-size: 0.9rem;
+  margin: 0.8rem 0 0.35rem;
+}
+
+.popup .plain {
+  margin: 0 0 0.6rem;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+}
+
+.popup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+}
+
+.popup-actions button {
+  width: 100%;
+  text-align: center;
+}
+
+.outcome {
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
 }

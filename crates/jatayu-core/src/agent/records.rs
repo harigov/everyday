@@ -878,6 +878,13 @@ pub struct Conversation {
     /// another device rather than in the rail. See [`crate::chat`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<crate::chat::Via>,
+    /// Started from the browser extension's side panel by a caller that may
+    /// only ask (`Scope::Ask`). Such a caller may continue a thread marked
+    /// so and no other: every other thread's history -- a mail read in the
+    /// rail, a figure from Money -- is what its narrow token must not have
+    /// replayed to it. See `jatayu_service::Service::send_message`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_browser: bool,
 }
 
 impl Conversation {
@@ -891,6 +898,7 @@ impl Conversation {
             run_id: None,
             job_id: None,
             via: None,
+            from_browser: false,
         }
     }
 

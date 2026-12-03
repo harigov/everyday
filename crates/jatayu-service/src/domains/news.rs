@@ -1143,7 +1143,7 @@ async fn add_story_to_library(
 /// Somebody who deleted Articles said something, and an app that puts it
 /// back is arguing -- the reason `Vault::seed_library` does nothing to a
 /// library with any shelf in it.
-fn articles_shelf(vault: &Vault) -> CommandResult<KindId> {
+pub(crate) fn articles_shelf(vault: &Vault) -> CommandResult<KindId> {
     let mut kinds = vault.kinds()?;
     if kinds.is_empty() {
         vault.seed_library()?;

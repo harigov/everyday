@@ -633,7 +633,7 @@ export interface Entry {
  * Who started a note -- `jatayu_core::note::NoteOrigin`. Never changes
  * after: editing the assistant's report does not make it yours.
  */
-export type NoteOrigin = 'own' | 'assistant' | 'meeting'
+export type NoteOrigin = 'own' | 'assistant' | 'meeting' | 'web'
 
 /**
  * A note: writing that is not a day.
@@ -4213,6 +4213,31 @@ export interface AddedItem {
   lookedUp: boolean
 }
 
+// ── Clipping from the browser ────────────────────────────────────────────
+// Mirrors `jatayu_service::domains::clip`. See docs/plans/browser-extension.md.
+
+/** What `clip_link` answers. */
+export interface ClippedLink {
+  itemId: ItemId
+  /** The address was already on the Articles shelf; nothing was added. */
+  existed: boolean
+}
+
+/** What `clip_page` answers. */
+export interface ClippedPage {
+  noteId: NoteId
+  title: string
+}
+
+/** The web page a question in the browser's side panel is about. Mirrors
+ *  `jatayu_service::agent::PageContext`. */
+export interface PageContext {
+  url: string
+  title: string
+  text: string
+  selection: string
+}
+
 // ── Web search ───────────────────────────────────────────────────────────
 //
 // A facility rather than a feature of the library: `lib/websearch.ts` is the
@@ -5129,6 +5154,9 @@ export interface Conversation {
    *  another device rather than in the rail. Absent for every other
    *  conversation -- the Rust side leaves it off the wire entirely. */
   via?: Via | null
+  /** Started from the browser extension's side panel; a browser's narrow
+   *  token may continue only such a thread. */
+  fromBrowser?: boolean
 }
 
 /** A thread in the history list, with how long it is. */
@@ -7098,6 +7126,37 @@ export interface ScreenTimeSettings {
   titleDays: number
   /** App ids that are browsers, beyond the ones already known. */
   browsers: string[]
+  /** Limits on websites, enforced by the browser extension. Saved through
+   *  `jatayu_core::screentime::limits::clean_limits`, which tidies and
+   *  checks them (see `SiteLimit`). Absent from a vault that never saved
+   *  any; left out of a save, the vault keeps the ones it has. */
+  limits?: SiteLimit[] | null
+}
+
+/** A limit on some websites, which the browser extension enforces. Mirrors
+ *  `jatayu_core::screentime::SiteLimit`; what each field means exactly is
+ *  documented there. */
+export interface SiteLimit {
+  /** Made by the interface and kept: `[A-Za-z0-9_-]`, at most 64. */
+  id: string
+  /** What the person calls it. Empty: the sites, joined. */
+  name: string
+  /** Bare lower-case hosts (`youtube.com`); each covers its subdomains. */
+  sites: string[]
+  enabled: boolean
+  /** Minutes of use a day across all the sites; 0 blocks them. */
+  dailyMinutes: number | null
+  /** The sites open only in sessions this many minutes long. */
+  sessionMinutes: number | null
+  /** At most this many sessions a day (needs `sessionMinutes`). */
+  sessionsPerDay: number | null
+  /** At least this long between sessions (needs `sessionMinutes`). */
+  cooldownMinutes: number | null
+  /** ISO weekdays, 1 = Monday to 7 = Sunday. Empty: every day. */
+  days: number[]
+  /** `HH:MM`, local. Both or neither: the limit is in force only between. */
+  windowStart: string | null
+  windowEnd: string | null
 }
 
 export interface ScreenQuery {
@@ -7264,6 +7323,7 @@ export interface Heartbeat {
 export interface CollectorConfig {
   idleMinutes: number
   keepTitles: boolean
+  limits: SiteLimit[]
 }
 
 // ---- Files -------------------------------------------------------------------

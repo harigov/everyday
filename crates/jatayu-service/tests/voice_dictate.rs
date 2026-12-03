@@ -306,6 +306,7 @@ async fn a_typed_turn_is_not_offered_dictation_even_with_a_typist_about() {
         pictures: Vec::new(),
         files: Vec::new(),
         on_screen: None,
+        page: None,
         channel: quiet(),
         unattended: None,
         drafting: None,

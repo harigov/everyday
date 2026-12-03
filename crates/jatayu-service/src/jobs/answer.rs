@@ -202,6 +202,7 @@ pub async fn answer_now(
         // The person is not looking at a screen that is listening, so there
         // is nothing on it to describe.
         on_screen: None,
+        page: None,
         channel: questions_for(service, &conversation, &job, asked_in),
         unattended: None,
         drafting: None,

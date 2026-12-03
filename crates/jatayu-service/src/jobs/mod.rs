@@ -748,6 +748,7 @@ async fn execute(
         pictures: Vec::new(),
         files: Vec::new(),
         on_screen: None,
+        page: None,
         channel,
         // A job is unattended in every way that matters, and says so with
         // `job` rather than with a routine run's id: it has none.

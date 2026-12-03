@@ -732,6 +732,7 @@ const ORIGIN_VIEWS: Record<NoteOrigin, string> = {
   own: 'notes the person wrote',
   assistant: 'notes the assistant wrote',
   meeting: 'meeting notes',
+  web: 'notes saved from the web',
 }
 
 export const notes = new NotesState()

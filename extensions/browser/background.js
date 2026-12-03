@@ -36,11 +36,13 @@
 
 "use strict";
 
+// Chrome's service worker loads the other files itself; Firefox's event
+// page has them listed before this one in `background.scripts`.
 if (
   typeof ScreenTimeLib === "undefined" &&
   typeof importScripts === "function"
 ) {
-  importScripts("lib.js");
+  importScripts("lib.js", "limits.js", "pagelib.js", "enforce.js", "clip.js");
 }
 const L = globalThis.ScreenTimeLib;
 
@@ -53,7 +55,10 @@ const localArea = ext.storage.local;
 
 const TICK = "screentime-tick";
 const HELLO = "screentime-hello";
-const HELLO_EVERY_MIN = 6 * 60;
+// Often, so a limit edited in Jatayu reaches the browser within minutes
+// (the popup asks sooner when it opens: see `status`).
+const HELLO_EVERY_MIN = 5;
+const HELLO_STALE_MS = 60 * 1000;
 const FETCH_TIMEOUT_MS = 15 * 1000;
 
 // Which browser this is, sent as each beat's `app` and, lower-cased, as the
@@ -162,13 +167,32 @@ async function look(config, hint) {
   };
 }
 
-// Look, and fold what was seen into the runs.
+// Look, and fold what was seen into the runs -- and tell the limits what
+// was seen (enforce.js), which counts it and acts on it.
+//
+// `hint.polled` marks a look the clock asked for (the thirty-second alarm)
+// rather than an event: finding nothing then does not say when the person
+// looked away, so the run ends where it was last seen (lib.js `observe`).
+// An event that says "focus went" ends the run at that moment.
 function record(hint) {
   return serial(async () => {
     const config = await getConfig();
     const found = await look(config, hint);
     const now = Date.now();
-    await setState(L.observe(await getState(), now, found.seen));
+    await setState(
+      L.observe(await getState(), now, found.seen, {
+        polled: !!(hint && hint.polled),
+      }),
+    );
+    try {
+      await globalThis.JatayuEnforce.observe(
+        now,
+        found.seen ? found.seen.host : null,
+        found.reason,
+      );
+    } catch (e) {
+      console.warn("limits:", e);
+    }
     const live = {
       counting: !!found.seen,
       host: found.seen ? found.seen.host : "",
@@ -264,6 +288,10 @@ function withHello(config, answer) {
         ? Math.min(60, idle)
         : config.idleMinutes || 3,
     keepTitles: answer.keepTitles !== false,
+    // The website limits (enforce.js), and what this code may do beyond
+    // screen time: "clip", "ask". An app from before either says neither.
+    limits: Array.isArray(answer.limits) ? answer.limits : [],
+    can: Array.isArray(answer.can) ? answer.can : ["heartbeats"],
   };
 }
 
@@ -275,13 +303,40 @@ async function applyIdle(config) {
   }
 }
 
-// Ask the app again what it wants (every six hours, and at start-up when
-// it has been longer than that).
-async function refresh() {
+// Ask the app again what it wants (every five minutes, when the popup
+// opens if the last was over a minute ago, and at start-up when it has been
+// longer than that).
+// One hello at a time: the alarm, the popup and the options page can all
+// ask for one together.
+let refreshing = null;
+function refresh() {
+  if (!refreshing) {
+    refreshing = refreshOnce().finally(() => {
+      refreshing = null;
+    });
+  }
+  return refreshing;
+}
+
+// Is `config` still the connection that is kept? A hello can take fifteen
+// seconds to fail, and a Connect or Disconnect in the meantime must not be
+// undone by what it brings back.
+async function stillConnectedAs(config) {
+  const now = await getConfig();
+  return (
+    !!now && now.endpoint === config.endpoint && now.token === config.token
+  );
+}
+
+async function refreshOnce() {
   const config = await getConfig();
   if (!config) return;
+  // Tried, whatever the answer: an app that cannot be reached is not asked
+  // again on every opening of the popup (see `status`).
+  await updateStatus({ helloTriedAt: Date.now() });
   try {
     const answer = await hello(config);
+    if (!(await stillConnectedAs(config))) return;
     const next = withHello(config, answer);
     await localArea.set({ config: next });
     await applyIdle(next);
@@ -294,7 +349,7 @@ async function refresh() {
       Object.assign(changes, { revoked: false, lastError: "" });
     await updateStatus(changes);
   } catch (e) {
-    if (e.revoked)
+    if (e.revoked && (await stillConnectedAs(config)))
       await updateStatus({
         revoked: true,
         lastError: e.message,
@@ -410,7 +465,10 @@ async function ensureAlarms() {
   if (!(await ext.alarms.get(TICK))) {
     ext.alarms.create(TICK, { periodInMinutes: 0.5 });
   }
-  if (!(await ext.alarms.get(HELLO))) {
+  // An alarm made by an earlier version keeps its old period (it was six
+  // hours), so one with another period is made again.
+  const existing = await ext.alarms.get(HELLO);
+  if (!existing || existing.periodInMinutes !== HELLO_EVERY_MIN) {
     ext.alarms.create(HELLO, { periodInMinutes: HELLO_EVERY_MIN });
   }
 }
@@ -442,6 +500,7 @@ async function describe() {
     endpoint: config ? config.endpoint : "",
     loopback: config ? L.isLoopback(config.endpoint) : false,
     device: config ? config.device || "" : "",
+    can: config && Array.isArray(config.can) ? config.can : [],
     keepTitles: config ? config.keepTitles !== false : true,
     idleMinutes: config ? config.idleMinutes || 3 : 3,
     version: status.version || "",
@@ -460,9 +519,37 @@ async function describe() {
   };
 }
 
+// What the other modules may use, at call time (they load first).
+globalThis.JatayuBackground = {
+  ext,
+  getConfig,
+  getStatus,
+  updateStatus,
+  call,
+  where,
+  explain,
+  record,
+  refresh,
+  describe,
+  BROWSER,
+  COLLECTOR,
+};
+
 const handlers = {
-  // A fresh look, then everything there is to show.
+  // The limits' and clipping's own (enforce.js, clip.js).
+  ...globalThis.JatayuEnforce.handlers,
+  ...globalThis.JatayuClip.handlers,
+
+  // A fresh look, then everything there is to show. The popup and the
+  // options page ask this when they open, so it is also where a limit
+  // edited in Jatayu is fetched if the last hello is over a minute old.
+  // The hello is not waited for: an app that is shut, or a sharing server
+  // out of reach, would hold the popup blank for the whole fetch timeout.
+  // What it brings is there for the next opening.
   async status() {
+    const s = await getStatus();
+    const at = Math.max(s.helloAt || 0, s.helloTriedAt || 0);
+    if (Date.now() - at > HELLO_STALE_MS) quietly(refresh());
     await record();
     return describe();
   },
@@ -545,13 +632,21 @@ ext.tabs.onUpdated.addListener((_tabId, change, tab) => {
     quietly(record());
 });
 
-ext.idle.onStateChanged.addListener((newState) => {
-  quietly(record({ idle: newState }));
-});
+// Safari has no `idle` API. Without it the person simply counts as active
+// whenever the window is focused (`look` treats a failed query that way),
+// and there is nothing to listen to; this must not throw at load, or the
+// whole background would be dead.
+if (ext.idle && ext.idle.onStateChanged) {
+  ext.idle.onStateChanged.addListener((newState) => {
+    quietly(record({ idle: newState }));
+  });
+}
 
 ext.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === TICK) {
-    quietly(quietly(record()).then(() => flush()));
+    // Every tick looks (and so counts, and closes tabs whose session or
+    // minutes ran out, in enforce.js) even when nothing changed.
+    quietly(quietly(record({ polled: true })).then(() => flush()));
   } else if (alarm.name === HELLO) {
     quietly(refresh());
   }
@@ -565,6 +660,11 @@ ext.runtime.onInstalled.addListener(() => {
   quietly(start());
 });
 
+// The limits' and clipping's own listeners, added at the top level like
+// these.
+globalThis.JatayuEnforce.listen();
+globalThis.JatayuClip.listen();
+
 ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Only this extension's own pages.
   if (sender && sender.id && sender.id !== ext.runtime.id) return false;
@@ -573,7 +673,7 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     Object.prototype.hasOwnProperty.call(handlers, msg.type) &&
     handlers[msg.type];
   if (!handler) return false;
-  handler(msg).then(sendResponse, (e) =>
+  handler(msg, sender).then(sendResponse, (e) =>
     sendResponse({ ok: false, error: (e && e.message) || String(e) }),
   );
   // The answer comes later: keep the channel open (Chrome needs this).

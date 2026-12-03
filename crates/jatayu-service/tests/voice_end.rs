@@ -246,6 +246,7 @@ async fn a_typed_turn_is_not_offered_it() {
         pictures: Vec::new(),
         files: Vec::new(),
         on_screen: None,
+        page: None,
         channel: quiet(),
         unattended: None,
         drafting: None,

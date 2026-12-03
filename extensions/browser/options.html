@@ -4,17 +4,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>Jatayu Screen time</title>
+    <title>Jatayu</title>
     <link rel="icon" href="icons/icon-32.png" />
     <link rel="stylesheet" href="options.css" />
   </head>
   <body>
     <main class="page">
       <header>
-        <h1>Screen time</h1>
+        <h1>Jatayu</h1>
         <p class="lede">
-          Tells Jatayu which website had your attention: the active tab of
-          the focused window, while you are not idle. Nothing else.
+          Jatayu in your browser: save links and pages, ask your assistant about
+          the page in front of you, count which website had your attention, and
+          keep to the limits you set on websites.
         </p>
       </header>
 
@@ -51,6 +52,43 @@
         </div>
       </section>
 
+      <section
+        class="card"
+        id="abilities"
+        hidden
+        aria-labelledby="abilities-title"
+      >
+        <h2 id="abilities-title">What this connection can do</h2>
+        <ul class="abilities" id="abilities-list">
+          <li id="can-heartbeats">
+            <strong>Screen time</strong> <span class="state"></span>
+          </li>
+          <li id="can-clip">
+            <strong>Save links and pages</strong> <span class="state"></span>
+          </li>
+          <li id="can-ask">
+            <strong>Ask the assistant about pages</strong>
+            <span class="state"></span>
+          </li>
+        </ul>
+        <p class="muted" id="abilities-how" hidden>
+          To turn on the rest, open
+          <strong>Settings → Screen time → Connect a browser</strong> in Jatayu,
+          tick what you want, and paste the new code below.
+        </p>
+        <dl class="facts">
+          <dt>Reading pages</dt>
+          <dd>
+            <span id="read-state"></span>
+            <button type="button" id="grant-read" class="quiet" hidden>
+              Grant
+            </button>
+          </dd>
+        </dl>
+        <p class="muted" id="read-help"></p>
+        <p class="problem" id="read-error" role="alert" hidden></p>
+      </section>
+
       <section class="card" aria-labelledby="connect-title">
         <h2 id="connect-title">Connect to Jatayu</h2>
         <ol class="steps">
@@ -78,6 +116,7 @@
 
       <section class="card" aria-labelledby="what-title">
         <h2 id="what-title">What is sent</h2>
+        <h3>Screen time</h3>
         <ul class="plain">
           <li>
             The site's address without the page (<code>github.com</code>, not
@@ -86,20 +125,44 @@
             name.
           </li>
           <li>
-            Only to the address in the connection code: the app on this
-            computer, or your own sharing server.
+            Only the active tab of the focused window, and nothing while you are
+            idle or the screen is locked. Never private windows, browser pages
+            or extension pages.
           </li>
         </ul>
-        <h2>What is not</h2>
+        <h3>Save links and pages</h3>
         <ul class="plain">
           <li>
-            Full addresses, page contents, keystrokes, history or screenshots.
+            Only when you ask: from the menu, the shortcut or the popup. A link
+            sends its address, title, and the author, site and summary the page
+            names in its meta tags.
           </li>
           <li>
-            Tabs in windows that are not focused, or anything while you are idle
-            or locked.
+            A page saved as a note sends the page's HTML (or only your
+            selection) so Jatayu can find the article in it. Nothing is fetched
+            again.
           </li>
-          <li>Private windows, browser pages and extension pages.</li>
+        </ul>
+        <h3>Ask the assistant</h3>
+        <ul class="plain">
+          <li>
+            Only when you send a question in the side panel: your question, and,
+            while “Include this page” is on, the page's address, title, readable
+            text and selection.
+          </li>
+          <li>
+            The assistant can only read for these questions, and it is told the
+            page is somebody else's words. Its replies are drawn as text: no
+            pictures, no code from the page.
+          </li>
+        </ul>
+        <h3>Never</h3>
+        <ul class="plain">
+          <li>Keystrokes, history, screenshots, or form contents.</li>
+          <li>
+            Anywhere but the address in the connection code: the app on this
+            computer, or your own sharing server.
+          </li>
         </ul>
       </section>
     </main>

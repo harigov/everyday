@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Closed for now - Jatayu</title>
+    <link rel="icon" href="icons/icon-32.png" />
+    <link rel="stylesheet" href="blocked.css" />
+  </head>
+  <body class="blocked">
+    <main class="page" aria-labelledby="title">
+      <img class="mark" src="icons/icon-48.png" alt="" width="48" height="48" />
+      <p class="brand">Jatayu &middot; website limit</p>
+      <h1 id="title">Checking&hellip;</h1>
+      <p class="detail" id="detail"></p>
+      <p class="opens" id="opens"></p>
+      <p class="summary" id="summary"></p>
+
+      <div class="actions">
+        <button type="button" class="primary" id="start" hidden></button>
+        <a id="again" href="#" class="again">Try again</a>
+      </div>
+      <p class="note" id="note" role="status" aria-live="polite"></p>
+      <p class="problem" id="problem" role="alert" hidden></p>
+
+      <p class="plain small">
+        Limits are set in the Jatayu app, under Settings &rarr; Screen time
+        &rarr; Website limits. Change one there and this page notices.
+      </p>
+    </main>
+    <script src="limits.js"></script>
+    <script src="blocked.js"></script>
+  </body>
+</html>

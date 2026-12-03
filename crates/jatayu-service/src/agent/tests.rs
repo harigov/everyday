@@ -5795,3 +5795,24 @@ async fn a_turn_is_written_down_reply_first_then_what_it_ran() {
     assert_eq!(touched.updated_at, thread[3].created_at, "moved on to the last of them");
     assert!(touched.title.starts_with("Tidy up my week"), "named from what was asked");
 }
+
+// ---- a page asked about ------------------------------------------------
+
+/// What the thread keeps of a question asked about a web page is enough for a
+/// later turn, in the app as much as in the browser, to know a stranger's
+/// words were put in front of the model -- the taint is about the
+/// conversation, not the minute.
+#[test]
+fn a_thread_that_was_asked_about_a_page_has_heard_a_stranger() {
+    let conversation = ConversationId::new();
+    let page = PageContext {
+        url: "https://example.com/a".into(),
+        title: "A page".into(),
+        text: "BODY".into(),
+        selection: String::new(),
+    };
+    let asked = VaultMessage::user(conversation, format!("What is this?\n\n{}", page.for_thread()));
+    assert!(thread_heard_strangers(&[asked]));
+    // The same question without a page has heard nobody.
+    assert!(!thread_heard_strangers(&[VaultMessage::user(conversation, "What is this?")]));
+}

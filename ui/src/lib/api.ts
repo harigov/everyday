@@ -2963,9 +2963,15 @@ export const api = {
   /** Copy the GNOME Shell extension into place, enable it, and write its token. */
   screentimeInstallGnomeExtension: () =>
     invoke<ScreenTimeStatus>('screentime_install_gnome_extension'),
-  /** Mint a heartbeats token for a browser extension, as one code to paste. */
-  screentimeConnectBrowser: (browser: string) =>
-    invoke<BrowserConnection>('screentime_connect_browser', { browser }),
+  /** Mint a token for a browser extension, as one code to paste: screen
+   *  time always, plus saving links and pages (`clip`) and asking the
+   *  assistant (`ask`) when asked for. */
+  screentimeConnectBrowser: (browser: string, features: { clip: boolean; ask: boolean }) =>
+    invoke<BrowserConnection>('screentime_connect_browser', {
+      browser,
+      clip: features.clip,
+      ask: features.ask,
+    }),
 
   // ── Files ──────────────────────────────────────────────────────────
   //

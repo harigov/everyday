@@ -3,18 +3,41 @@
   <head>
     <meta charset="utf-8" />
     <meta name="color-scheme" content="light dark" />
-    <title>Screen time</title>
+    <title>Jatayu</title>
     <link rel="icon" href="icons/icon-32.png" />
     <link rel="stylesheet" href="options.css" />
   </head>
   <body class="popup">
     <main>
-      <h1>Screen time</h1>
+      <h1>Jatayu</h1>
+
+      <div class="popup-actions" id="actions" hidden>
+        <button type="button" id="save-link" class="primary" hidden>
+          Save to Library
+        </button>
+        <button type="button" id="save-note" hidden>Save as note</button>
+        <button type="button" id="ask" hidden>Ask about this page</button>
+      </div>
+      <p
+        id="outcome"
+        class="outcome"
+        role="status"
+        aria-live="polite"
+        hidden
+      ></p>
+
       <p id="live" role="status" aria-live="polite">Looking…</p>
       <p id="where" class="muted"></p>
       <p id="problem" class="problem" role="alert" hidden></p>
+
+      <section id="limits" aria-labelledby="limits-title" hidden>
+        <h2 id="limits-title">Limits today</h2>
+        <ul id="limits-list" class="plain"></ul>
+      </section>
+
       <p><a href="options.html" id="options">Options</a></p>
     </main>
+    <script src="pagelib.js"></script>
     <script src="ui.js"></script>
     <script src="popup.js"></script>
   </body>

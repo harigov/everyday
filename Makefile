@@ -19,7 +19,7 @@ UI_DIR  := ui
 ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help setup app-deps run dev ui build dist test test-speech test-postgres test-imap test-smtp test-mail test-caldav test-matrix test-livekit test-call lint check fix fmt cli icons desktop-entry undesktop-entry clean distclean
+.PHONY: help setup app-deps run dev ui build dist test test-speech test-postgres test-imap test-smtp test-mail test-caldav test-matrix test-livekit test-call lint check fix fmt cli icons extension desktop-entry undesktop-entry clean distclean
 
 help: ## Show this help
 	@echo "Jatayu -- make <target>"
@@ -530,6 +530,9 @@ desktop-entry: ## Give a locally built binary its name and icon in the desktop
 
 undesktop-entry: ## Undo `make desktop-entry`
 	./scripts/desktop-entry.sh --remove
+
+extension: ## Package the browser extension for Chrome, Firefox and Safari into target/extension
+	node scripts/package-extension.mjs --out target/extension
 
 clean: ## Remove build output
 	cargo clean

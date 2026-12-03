@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Jatayu Screen time",
-  "short_name": "Screen time",
-  "version": "0.1.0",
-  "description": "Tells the Jatayu app which website had your attention: the active tab of the focused window, while you are not idle.",
+  "name": "Jatayu",
+  "short_name": "Jatayu",
+  "version": "0.2.0",
+  "description": "Jatayu in your browser: save links to your Library and pages as notes, ask your assistant about the page, count screen time, and keep to the limits you set on websites.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -12,17 +12,34 @@
   },
   "background": {
     "service_worker": "background.js",
-    "scripts": ["lib.js", "background.js"]
+    "scripts": [
+      "lib.js",
+      "limits.js",
+      "pagelib.js",
+      "enforce.js",
+      "clip.js",
+      "background.js"
+    ]
   },
-  "permissions": ["tabs", "idle", "storage", "alarms"],
+  "permissions": [
+    "tabs",
+    "idle",
+    "storage",
+    "alarms",
+    "activeTab",
+    "scripting",
+    "contextMenus",
+    "webNavigation",
+    "sidePanel"
+  ],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
-  "optional_host_permissions": ["https://*/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true
   },
   "action": {
-    "default_title": "Screen time",
+    "default_title": "Jatayu",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
@@ -30,10 +47,37 @@
     },
     "default_popup": "popup.html"
   },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "sidebar_action": {
+    "default_title": "Jatayu",
+    "default_panel": "sidepanel.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    },
+    "open_at_install": false
+  },
+  "commands": {
+    "save-link": {
+      "suggested_key": { "default": "Alt+Shift+L" },
+      "description": "Save this page's link to your Library"
+    },
+    "save-note": {
+      "suggested_key": { "default": "Alt+Shift+N" },
+      "description": "Save this page as a note"
+    },
+    "open-assistant": {
+      "suggested_key": { "default": "Alt+Shift+J" },
+      "description": "Ask your assistant about this page"
+    }
+  },
   "browser_specific_settings": {
     "gecko": {
       "id": "screentime@jatayu.app",
-      "strict_min_version": "121.0"
+      "strict_min_version": "128.0"
     }
   }
 }

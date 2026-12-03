@@ -84,7 +84,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::future::BoxFuture;
-use jatayu_core::screentime::{CollectorConfig, Heartbeat, HeartbeatBatch, IngestReport};
+use jatayu_core::screentime::{
+    CollectorConfig, Heartbeat, HeartbeatBatch, IngestReport, SiteLimit,
+};
 use jatayu_service::error::codes;
 use jatayu_service::{Caller, CommandError, CommandResult, Ctx, Scope};
 use serde::{Deserialize, Serialize};
@@ -130,15 +132,27 @@ pub struct CollectorHello {
     pub keep_titles: bool,
     /// This build's version, for an extension to show.
     pub version: String,
+    /// Every website limit, enabled or not, for the extension to enforce.
+    /// Optional on the wire: an extension reading an app from before limits
+    /// takes `[]`.
+    #[serde(default)]
+    pub limits: Vec<SiteLimit>,
+    /// What this token may do: `"heartbeats"` always, `"clip"` and `"ask"`
+    /// when it holds them (see `crate::extension`). An extension reading an
+    /// app from before these takes `["heartbeats"]`.
+    #[serde(default)]
+    pub can: Vec<String>,
 }
 
 impl CollectorHello {
-    fn new(device: String, config: CollectorConfig) -> Self {
+    fn new(device: String, config: CollectorConfig, can: Vec<String>) -> Self {
         Self {
             device,
             idle_minutes: config.idle_minutes,
             keep_titles: config.keep_titles,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            limits: config.limits,
+            can,
         }
     }
 }
@@ -155,6 +169,23 @@ pub trait Forward: Send + Sync + 'static {
     /// Told after every accepted delivery, with the collector's name -- so
     /// the shell can say which extensions it has heard from.
     fn heard(&self, collector: &str);
+    /// Run one of the commands the extension's routes stand for
+    /// (`clip_link`, `clip_page`) under the token's own `ctx`, through the
+    /// vault the window is looking at.
+    fn call(
+        &self,
+        ctx: Ctx,
+        command: &'static str,
+        args: Value,
+    ) -> BoxFuture<'static, CommandResult<Value>>;
+    /// Run a read-only assistant turn under the token's `ctx`, its events
+    /// going to `sink`. `args` are `send_message`'s, already made read-only.
+    fn ask(
+        &self,
+        ctx: Ctx,
+        args: Value,
+        sink: jatayu_service::agent::Sink,
+    ) -> BoxFuture<'static, CommandResult<()>>;
 }
 
 /// The loopback listener's state.
@@ -167,7 +198,7 @@ pub struct Listener {
 
 /// A refusal, as either door answers it: the status the contract gives its
 /// code -- see the module doc's table -- and the `{code, message}` body.
-fn refused(e: CommandError) -> Response {
+pub(crate) fn refused(e: CommandError) -> Response {
     (status_of(&e.code), Json(e)).into_response()
 }
 
@@ -180,7 +211,7 @@ fn status_of(code: &str) -> StatusCode {
 }
 
 /// Answer `outcome` as JSON, or as the refusal it is.
-fn answer<T: Serialize>(outcome: CommandResult<T>) -> Response {
+pub(crate) fn answer<T: Serialize>(outcome: CommandResult<T>) -> Response {
     match outcome {
         Ok(value) => Json(value).into_response(),
         Err(e) => refused(e),
@@ -192,15 +223,30 @@ fn answer<T: Serialize>(outcome: CommandResult<T>) -> Response {
 /// `403` with one that may not send them -- see the module doc for why a
 /// token minted for an MCP client has to name the scope.
 pub(crate) fn authenticate(registry: &Arc<Registry>, headers: &HeaderMap) -> CommandResult<Ctx> {
-    let token = bearer(headers, Leniency::Trimmed)
-        .ok_or_else(|| CommandError::new("unauthorized", "this request carried no token"))?;
-    registry.authenticate_for(
-        token,
+    authenticate_for(
+        registry,
+        headers,
         Scope::Heartbeats,
         "this token may not send screen-time heartbeats; issue one for a collector in \
          Settings → Screen time",
     )
 }
+
+/// [`authenticate`] for any one scope: the extension's routes ask for `Clip`
+/// or `Ask` through this.
+pub(crate) fn authenticate_for(
+    registry: &Arc<Registry>,
+    headers: &HeaderMap,
+    scope: Scope,
+    refusal: &str,
+) -> CommandResult<Ctx> {
+    let token = bearer(headers, Leniency::Trimmed)
+        .ok_or_else(|| CommandError::new("unauthorized", "this request carried no token"))?;
+    registry.authenticate_for(token, scope, refusal)
+}
+
+const HEARTBEATS_REFUSAL: &str = "this token may not send screen-time heartbeats; issue one for a \
+     collector in Settings → Screen time";
 
 /// Read a batch, at most [`MAX_BODY_BYTES`] of it. Only ever called once
 /// the token has checked out.
@@ -222,10 +268,12 @@ type Shared = State<(Arc<Server>, Transport)>;
 /// Who is calling the sharing server's copy of the routes. Over its local
 /// socket nobody has to prove anything, as everywhere else on that router;
 /// over the network, a heartbeats token.
-async fn shared_caller(
+pub(crate) async fn shared_caller(
     server: &Arc<Server>,
     transport: Transport,
     headers: &HeaderMap,
+    scope: Scope,
+    refusal: &str,
 ) -> CommandResult<(Ctx, Arc<UserRuntime>)> {
     match transport {
         // Whoever holds the socket is the one person a personal server has.
@@ -253,14 +301,7 @@ async fn shared_caller(
             let token = bearer(headers, Leniency::Trimmed).ok_or_else(|| {
                 CommandError::new("unauthorized", "this request carried no token")
             })?;
-            crate::health::authenticate_scoped(
-                &server.host,
-                token,
-                Scope::Heartbeats,
-                "this token may not send screen-time heartbeats; issue one for a collector in \
-                 Settings → Screen time",
-            )
-            .await
+            crate::health::authenticate_scoped(&server.host, token, scope, refusal).await
         }
         // Never routed: web access's router leaves these two routes out. A
         // refusal rather than an `unreachable!` all the same, so a router
@@ -285,10 +326,12 @@ async fn shared_config(
     transport: Transport,
     headers: &HeaderMap,
 ) -> CommandResult<CollectorHello> {
-    let (ctx, rt) = shared_caller(server, transport, headers).await?;
+    let (ctx, rt) =
+        shared_caller(server, transport, headers, Scope::Heartbeats, HEARTBEATS_REFUSAL).await?;
+    let can = crate::extension::can(&ctx);
     let value = rt.service.call(ctx, "screen_time_collector", json!({})).await?;
     let config: CollectorConfig = serde_json::from_value(value).map_err(internal)?;
-    Ok(CollectorHello::new(String::new(), config))
+    Ok(CollectorHello::new(String::new(), config, can))
 }
 
 /// `POST /v1/screentime/heartbeats` on the sharing server: the batch, as
@@ -307,7 +350,8 @@ async fn shared_record(
     headers: &HeaderMap,
     body: Body,
 ) -> CommandResult<Value> {
-    let (ctx, rt) = shared_caller(server, transport, headers).await?;
+    let (ctx, rt) =
+        shared_caller(server, transport, headers, Scope::Heartbeats, HEARTBEATS_REFUSAL).await?;
     let body = read_heartbeats(body).await?;
     // Nothing here knows which machine sent this: the server is somebody
     // else's computer, and guessing would file a laptop's day under the
@@ -339,6 +383,9 @@ fn router(listener: Arc<Listener>) -> Router {
         // given.
         .route(path::SCREENTIME_HELLO, get(loopback_hello).options(preflight))
         .route(path::SCREENTIME_HEARTBEATS, post(loopback_heartbeats).options(preflight))
+        .route(path::EXTENSION_LINK, post(crate::extension::loopback_link).options(preflight))
+        .route(path::EXTENSION_NOTE, post(crate::extension::loopback_note).options(preflight))
+        .route(path::EXTENSION_ASK, post(crate::extension::loopback_ask).options(preflight))
         .layer(middleware::from_fn(guard))
         .with_state(listener)
 }
@@ -353,9 +400,9 @@ async fn loopback_config(
     listener: &Listener,
     headers: &HeaderMap,
 ) -> CommandResult<CollectorHello> {
-    authenticate(&listener.registry, headers)?;
+    let ctx = authenticate(&listener.registry, headers)?;
     let config = listener.forward.config().await?;
-    Ok(CollectorHello::new(listener.forward.device(), config))
+    Ok(CollectorHello::new(listener.forward.device(), config, crate::extension::can(&ctx)))
 }
 
 /// `POST /v1/screentime/heartbeats` on loopback: the batch, with this
@@ -633,11 +680,31 @@ mod router_tests {
             if self.locked.load(Ordering::SeqCst) {
                 return Box::pin(async { Err(CommandError::new(codes::LOCKED, "locked")) });
             }
-            Box::pin(async { Ok(CollectorConfig { idle_minutes: 3, keep_titles: true }) })
+            Box::pin(async {
+                Ok(CollectorConfig { idle_minutes: 3, keep_titles: true, limits: Vec::new() })
+            })
         }
 
         fn heard(&self, collector: &str) {
             self.heard.lock().unwrap().push(collector.to_string());
+        }
+
+        fn call(
+            &self,
+            _ctx: Ctx,
+            _command: &'static str,
+            _args: Value,
+        ) -> BoxFuture<'static, CommandResult<Value>> {
+            Box::pin(async { Ok(Value::Null) })
+        }
+
+        fn ask(
+            &self,
+            _ctx: Ctx,
+            _args: Value,
+            _sink: jatayu_service::agent::Sink,
+        ) -> BoxFuture<'static, CommandResult<()>> {
+            Box::pin(async { Ok(()) })
         }
     }
 

@@ -602,6 +602,7 @@ async fn answer_turn(
         pictures: Vec::new(),
         files: Vec::new(),
         on_screen: None,
+        page: None,
         channel: Arc::new(|_| {}),
         // They are at the computer: a destructive call stops and asks.
         unattended: None,

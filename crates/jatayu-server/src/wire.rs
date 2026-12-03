@@ -49,6 +49,10 @@ pub mod path {
     pub const ADMIN: &str = "/v1/admin";
     pub const SCREENTIME_HELLO: &str = "/v1/screentime/hello";
     pub const SCREENTIME_HEARTBEATS: &str = "/v1/screentime/heartbeats";
+    /// The browser extension's routes beyond screen time: see `crate::extension`.
+    pub const EXTENSION_LINK: &str = "/v1/extension/link";
+    pub const EXTENSION_NOTE: &str = "/v1/extension/note";
+    pub const EXTENSION_ASK: &str = "/v1/extension/ask";
     pub const HEALTH_PUSH_ROUTE: &str = "/v1/health/hae/{source}";
     pub const CALL_ROUTE: &str = "/v1/call/{name}";
     pub const STREAM_ROUTE: &str = "/v1/stream/{name}";

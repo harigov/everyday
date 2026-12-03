@@ -227,7 +227,12 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
             // and a body that must name its device. Their handlers are shared
             // with the shell's loopback listener -- see `crate::screentime`.
             .route(path::SCREENTIME_HELLO, get(crate::screentime::shared_hello))
-            .route(path::SCREENTIME_HEARTBEATS, post(crate::screentime::shared_heartbeats));
+            .route(path::SCREENTIME_HEARTBEATS, post(crate::screentime::shared_heartbeats))
+            // The browser extension's three, on the same terms with a
+            // scope of their own each -- see `crate::extension`.
+            .route(path::EXTENSION_LINK, post(crate::extension::shared_link))
+            .route(path::EXTENSION_NOTE, post(crate::extension::shared_note))
+            .route(path::EXTENSION_ASK, post(crate::extension::shared_ask));
         // Only a server holding several people has a way in by name, a way
         // to join, and (below, for every transport) a callback for the providers
         // that send somebody back:
@@ -1313,10 +1318,15 @@ struct BlobQuery {
     w: Option<String>,
 }
 
-/// Does this caller hold only scopes that write and never read?
+/// Does this caller hold only scopes that never read a record directly --
+/// the collectors' and the browser extension's? `Ask` is among them: it
+/// reaches the vault only through a read-only assistant turn, never through
+/// a route that hands records back.
 fn write_only(ctx: &Ctx) -> bool {
     !ctx.scopes.is_empty()
-        && ctx.scopes.iter().all(|s| matches!(s, Scope::Heartbeats | Scope::HealthIngest))
+        && ctx.scopes.iter().all(|s| {
+            matches!(s, Scope::Heartbeats | Scope::HealthIngest | Scope::Clip | Scope::Ask)
+        })
 }
 
 /// Turn a write-only caller away from a route that only reads.

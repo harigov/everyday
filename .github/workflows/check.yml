@@ -259,3 +259,14 @@ jobs:
       # arithmetic -- the same four `make lint` runs locally.
       - name: Format, lint, typecheck and test
         run: npm --prefix ui run check
+
+      # The browser extension has no packages to install: plain JavaScript and
+      # Node's own test runner. The second command builds all three browsers'
+      # packages into a temporary directory and checks that every file their
+      # manifests and pages name is in them, so a renamed file or a stray
+      # reference fails here and not in the release.
+      - name: Browser extension
+        run: |
+          set -euo pipefail
+          node --test extensions/browser/test/*.test.mjs
+          node scripts/package-extension.mjs --check

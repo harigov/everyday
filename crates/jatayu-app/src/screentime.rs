@@ -759,16 +759,24 @@ impl ScreenTime {
         &self,
         app: &AppHandle,
         browser: &str,
+        clip: bool,
+        ask: bool,
     ) -> CommandResult<BrowserConnection> {
         let browser = clean_browser(browser)?;
+        // Collecting always; saving links and pages and asking the assistant
+        // only when the person ticked them (see `docs/plans/browser-extension.md`).
+        let mut scopes = vec![Scope::Heartbeats];
+        if clip {
+            scopes.push(Scope::Clip);
+        }
+        if ask {
+            scopes.push(Scope::Ask);
+        }
         let _guard = self.setup.lock().await;
         let registry = app.state::<AppState>().registry()?;
         let config = self.shared.config();
-        let (token, id) = registry.issue(
-            &format!("{} extension", display_browser(&browser)),
-            vec![Scope::Heartbeats],
-            false,
-        )?;
+        let (token, id) =
+            registry.issue(&format!("{} extension", display_browser(&browser)), scopes, false)?;
         let old = config.browsers.get(&browser).cloned();
         if let Err(e) = self.update_config(|c| {
             c.browsers.insert(browser.clone(), id.clone());
@@ -1130,6 +1138,47 @@ impl Forward for ShellForward {
 
     fn heard(&self, collector: &str) {
         self.shared.heard(collector);
+    }
+
+    // The extension's own routes: under the token's `ctx`, through the
+    // window's session. Over another machine's vault the session speaks
+    // with that machine's own pairing and the token's scope has done its
+    // work here, at the door -- which is why the ask arguments arrive
+    // already read-only.
+    fn call(
+        &self,
+        ctx: Ctx,
+        command: &'static str,
+        args: serde_json::Value,
+    ) -> Boxed<serde_json::Value> {
+        let session = self.app.state::<AppState>().session();
+        Box::pin(async move { session.as_session().call(ctx, command, args).await })
+    }
+
+    fn ask(
+        &self,
+        ctx: Ctx,
+        args: serde_json::Value,
+        sink: jatayu_service::agent::Sink,
+    ) -> Boxed<()> {
+        let session = self.app.state::<AppState>().session();
+        // Only this computer's own vault. A window looking at another
+        // machine's vault would send the question under its own pairing,
+        // which may do anything, and the browser token's narrow scope would
+        // be a field in the arguments that the other machine -- perhaps an
+        // older build -- is trusted to honour. The extension can be connected
+        // to that machine's sharing server instead, where its own token is
+        // what is checked.
+        if matches!(session, crate::state::SessionHandle::Remote(_)) {
+            return Box::pin(async {
+                Err(CommandError::new(
+                    "invalid",
+                    "this window is looking at a vault on another computer; the assistant \
+                     in the browser works with the vault on this computer",
+                ))
+            });
+        }
+        Box::pin(async move { session.as_session().send_message(ctx, args, sink).await })
     }
 }
 
@@ -1623,8 +1672,10 @@ pub async fn screentime_connect_browser(
     app: AppHandle,
     state: State<'_, ScreenTime>,
     browser: String,
+    clip: Option<bool>,
+    ask: Option<bool>,
 ) -> CommandResult<BrowserConnection> {
-    state.connect_browser(&app, &browser).await
+    state.connect_browser(&app, &browser, clip.unwrap_or(true), ask.unwrap_or(false)).await
 }
 
 #[cfg(test)]

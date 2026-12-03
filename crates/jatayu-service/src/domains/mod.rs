@@ -14,6 +14,7 @@ pub mod backup;
 pub mod briefs;
 pub mod calendars;
 pub mod chat;
+pub mod clip;
 pub mod connections;
 pub mod documents;
 pub mod downloads;
@@ -105,6 +106,7 @@ pub fn catalog() -> &'static [&'static Command] {
             calendars::COMMANDS,
             insights::COMMANDS,
             library::COMMANDS,
+            clip::COMMANDS,
             mail::COMMANDS,
             mailcleanup::COMMANDS,
             mailunsub::COMMANDS,
