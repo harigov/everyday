@@ -431,11 +431,19 @@ assert.deepEqual(
   'tidied by the vault',
 )
 assert.match(
-  await screentime.saveLimits([{ ...lim, sites: [] }]),
+  await screentime.saveLimits([{ ...lim, sites: ['not a site!'] }]),
   /website/,
   'a refusal is its words',
 )
 assert.equal(screentime.settings.limits.length, 1, 'the list is as it was')
+// A limit saved with no `apps` at all -- by a client older than apps --
+// keeps the apps the vault holds for it; `apps: []` clears them.
+assert.equal(await screentime.saveLimits([{ ...lim, apps: ['com.instagram.android'] }]), null)
+assert.equal(await screentime.saveLimits([{ ...lim, enabled: false }]), null)
+assert.deepEqual(screentime.settings.limits[0].apps, ['com.instagram.android'], 'kept, left out')
+assert.equal(screentime.settings.limits[0].enabled, false, 'and the rest saved')
+assert.equal(await screentime.saveLimits([{ ...lim, apps: [] }]), null)
+assert.equal('apps' in screentime.settings.limits[0], false, 'cleared, sent empty')
 assert.equal(await screentime.saveLimits([]), null)
 assert.equal(
   await screentime.connectBrowser('not a browser!', { clip: true, ask: false }),

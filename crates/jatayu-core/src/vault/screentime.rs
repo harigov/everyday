@@ -32,11 +32,12 @@ use crate::crypto::SecretKey;
 use crate::error::{Error, Result};
 use crate::id::{ScreenAppId, ScreenCategoryId, ScreenSpanId};
 use crate::record::RecordKind;
+use crate::screentime::limits::{carry_apps, clean_limits};
 use crate::screentime::report::{self, Labels};
 use crate::screentime::{
     CollectorConfig, HeartbeatBatch, IngestReport, SCREEN_KEY_LABEL, ScreenApp, ScreenAppRow,
-    ScreenCategory, ScreenDevice, ScreenQuery, ScreenReport, ScreenSpan, ScreenTimeSettings,
-    ScreenTimeline, SpanKind, defaults, domain, item_key, merge,
+    ScreenCategory, ScreenDevice, ScreenQuery, ScreenReport, ScreenSpan, ScreenTimeSave,
+    ScreenTimeSettings, ScreenTimeline, SpanKind, defaults, domain, item_key, merge,
 };
 use crate::store::screentime::ScreenTimeStore;
 use jiff::civil::Date;
@@ -451,13 +452,29 @@ impl Vault {
     }
 
     /// Validate (idle minutes 1..=60, title days 0..=3650, at most 50
-    /// browsers of at most 200 characters) and store.
+    /// browsers of at most 200 characters) and store, every limit with the
+    /// apps it says it has: [`Vault::save_screen_settings_as_sent`] for
+    /// settings whole.
+    pub fn save_screen_settings(&self, settings: &ScreenTimeSettings) -> Result<()> {
+        self.save_screen_settings_as_sent(&ScreenTimeSave::from(settings.clone()))
+    }
+
+    /// Validate and store settings as a client sent them: what
+    /// `save_screen_time_settings` saves.
     ///
     /// Browser ids are trimmed, blank ones dropped, and repeats -- compared
     /// case-insensitively, as [`crate::screentime::defaults::is_browser`]
     /// compares -- kept once, before they are counted.
-    pub fn save_screen_settings(&self, settings: &ScreenTimeSettings) -> Result<()> {
+    ///
+    /// Limits sent are checked and tidied by [`clean_limits`], once a limit
+    /// sent with no `apps` at all -- from a client older than apps in limits
+    /// -- has been given those of the stored limit with the same id
+    /// ([`carry_apps`], [`ScreenTimeSave`]). Both happen inside the write,
+    /// where the stored limits are read, so a save landing beside another
+    /// cannot carry apps from limits that are already gone.
+    pub fn save_screen_settings_as_sent(&self, save: &ScreenTimeSave) -> Result<()> {
         self.writable()?;
+        let settings = &save.settings;
         if !(1..=60).contains(&settings.idle_minutes) {
             return Err(Error::Invalid("idle minutes must be between 1 and 60".into()));
         }
@@ -485,19 +502,24 @@ impl Vault {
         if browsers.len() > MAX_BROWSERS {
             return Err(Error::Invalid(format!("at most {MAX_BROWSERS} browsers can be named")));
         }
-        // Website limits, checked and tidied: what every collector is handed
-        // is in the one shape the extension reads.
-        let limits =
-            settings.limits.as_deref().map(crate::screentime::limits::clean_limits).transpose()?;
         self.write_in(&self.gates.screen, |u| {
             let screen = u.screentime()?;
             // The sweep's own bookmark is the vault's, not the caller's: the
             // interface never sees it, so whatever it sent is ignored.
             let stored = screen.screen_settings()?;
             let cleared_to = stored.titles_cleared_to;
-            // A save that says nothing of limits -- from a client older than
-            // them -- keeps the ones there are. See `ScreenTimeSettings::limits`.
-            let limits = limits.or(stored.limits);
+            // Limits, checked and tidied: what every collector is handed --
+            // the extension its sites, the phone its apps -- is in the one
+            // shape each reads. A save that says nothing of limits -- from a
+            // client older than them -- keeps the ones there are. See
+            // `ScreenTimeSettings::limits`.
+            let limits = match &save.limits {
+                Some(sent) => {
+                    let held = stored.limits.as_deref().unwrap_or_default();
+                    Some(clean_limits(&carry_apps(sent, held))?)
+                }
+                None => stored.limits,
+            };
             let settings = ScreenTimeSettings {
                 browsers,
                 limits,

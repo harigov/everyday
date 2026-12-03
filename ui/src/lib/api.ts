@@ -39,6 +39,9 @@ import type {
   ScreenQuery,
   ScreenTimeSettings,
   ScreenTimeStatus,
+  PhoneFeatureName,
+  PhonePermission,
+  PhoneStatus,
   Album,
   AlbumId,
   FileEntry,
@@ -798,6 +801,14 @@ const PHONE_SHELL_COMMANDS = new Set([
   'voice_stop',
   'voice_set_muted',
   'voice_set_screen',
+  // The phone's own half: its app usage, the focus guard, its health data.
+  // See docs/plans/phone.md.
+  'phone_status',
+  'phone_enable',
+  'phone_permission',
+  'phone_sync',
+  'phone_pick_apps',
+  'phone_set_device',
 ])
 
 /**
@@ -2984,6 +2995,28 @@ export const api = {
       clip: features.clip,
       ask: features.ask,
     }),
+
+  // ── The phone's own half ───────────────────────────────────────────
+  //
+  // Only on the phone app (`mobileShell`): its app usage sent to Screen time,
+  // Screen time's limits enforced on it, its health data sent to Health. The
+  // phone shell answers these itself; each answers the status afterwards.
+  // See docs/plans/phone.md.
+  phoneStatus: () => invoke<PhoneStatus>('phone_status'),
+  /** Turn one of the three on or off. Turning health on connects a Health
+   *  source for this phone on the computer. */
+  phoneEnable: (feature: PhoneFeatureName, on: boolean) =>
+    invoke<PhoneStatus>('phone_enable', { feature, on }),
+  /** Ask the system for something (its dialog or its settings page);
+   *  answers once the person is back in the app. */
+  phonePermission: (kind: PhonePermission) => invoke<PhoneStatus>('phone_permission', { kind }),
+  /** Send what is new now, and hand the guard the latest limits. */
+  phoneSync: () => invoke<PhoneStatus>('phone_sync'),
+  /** iPhone: choose which apps, categories and sites a limit covers there. */
+  phonePickApps: (limitId: string, name: string) =>
+    invoke<PhoneStatus>('phone_pick_apps', { limitId, name }),
+  /** The name this phone's app usage is filed under in Screen time. */
+  phoneSetDevice: (device: string) => invoke<PhoneStatus>('phone_set_device', { device }),
 
   // ── Files ──────────────────────────────────────────────────────────
   //

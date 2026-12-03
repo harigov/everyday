@@ -206,6 +206,39 @@ pub fn remove(day: &mut SeriesDay, from: i64, to: i64, source: Option<&str>) -> 
     (before - day.samples.len()) as u64
 }
 
+/// Take back readings a source sent before and has since changed its mind
+/// about: remove each sample of `day` that is one of `withdrawn` exactly --
+/// the same start, the same length (an instant matches only an instant),
+/// the same value as [`merge`] compares values, and filed under the same
+/// source. Answers how many went.
+///
+/// No tombstone is left, unlike [`remove`]: nobody deleted the reading. The
+/// record it was read from changed where it was kept -- a step count an app
+/// went on adding to, the day's basal rate measured again -- and the new
+/// readings arrive in the same batch. Should the record later be changed
+/// back, the same reading sent again is a reading like any other.
+///
+/// Only the same source's: when another source sent the same reading first,
+/// the day holds it under that source's name, and it is that source's
+/// reading still, whatever this one now says.
+pub fn withdraw(day: &mut SeriesDay, withdrawn: &[Incoming]) -> u64 {
+    let before = day.samples.len();
+    for w in withdrawn {
+        let sources = &day.sources;
+        let filed_by = |s: &Sample| sources.get(usize::from(s.source)).map(String::as_str);
+        let first = day.samples.partition_point(|s| s.start < w.start);
+        let found = day.samples[first..].iter().take_while(|s| s.start == w.start).position(|s| {
+            s.secs == w.secs
+                && same_value(s.value, w.value)
+                && filed_by(s).is_some_and(|name| same_source(name, &w.source))
+        });
+        if let Some(at) = found {
+            day.samples.remove(first + at);
+        }
+    }
+    (before - day.samples.len()) as u64
+}
+
 /// How trusted a source is when nobody has said: an Apple Watch first,
 /// then an iPhone, then other devices and apps, then readings typed in
 /// here. Lower is more trusted.
@@ -1026,6 +1059,43 @@ mod tests {
         // Something else at that minute is not a deleted reading.
         let out = merge(&mut day, &[at(60, 0, 180.0, "Dexcom G7")]);
         assert_eq!(out.added, 1);
+    }
+
+    #[test]
+    fn a_withdrawn_reading_goes_without_a_tombstone_and_may_come_back() {
+        let mut day =
+            filed(Metric::Steps, &[at(0, 3600, 800.0, PHONE), at(3600, 3600, 300.0, PHONE)]);
+        // The app went on counting the hour: the phone takes back 800 and
+        // sends 1,500 in its place.
+        assert_eq!(withdraw(&mut day, &[at(0, 3600, 800.0, PHONE)]), 1);
+        assert!(day.tombstones.is_empty(), "nobody deleted it");
+        assert_eq!(merge(&mut day, &[at(0, 3600, 1500.0, PHONE)]).added, 1);
+        let held: Vec<(i64, f64)> = day.samples.iter().map(|s| (s.start - DAY, s.value)).collect();
+        assert_eq!(held, [(0, 1500.0), (3600, 300.0)]);
+        // Changed back, the first value is a reading like any other.
+        assert_eq!(withdraw(&mut day, &[at(0, 3600, 1500.0, PHONE)]), 1);
+        assert_eq!(merge(&mut day, &[at(0, 3600, 800.0, PHONE)]).added, 1);
+    }
+
+    #[test]
+    fn only_the_exact_reading_of_the_same_source_is_withdrawn() {
+        let mut day = filed(Metric::Steps, &[at(0, 60, 42.0, WATCH), at(60, 0, 7.0, PHONE)]);
+        let before = day.clone();
+        for other in [
+            at(0, 60, 42.0, PHONE),  // another source's, though the reading is the same
+            at(0, 120, 42.0, WATCH), // longer
+            at(0, 0, 42.0, WATCH),   // an instant is not the interval
+            at(0, 60, 43.0, WATCH),  // another value
+            at(1, 60, 42.0, WATCH),  // another start
+            at(60, 30, 7.0, PHONE),  // the instant is not an interval either
+        ] {
+            assert_eq!(withdraw(&mut day, std::slice::from_ref(&other)), 0, "{other:?}");
+        }
+        assert_eq!(day, before);
+        // Within a conversion's rounding, and the name as `merge` compares it.
+        let same = at(0, 60, 42.0 + 1e-12, &format!(" {} ", WATCH.to_uppercase()));
+        assert_eq!(withdraw(&mut day, &[same, at(60, 0, 7.0, PHONE)]), 2);
+        assert!(day.samples.is_empty() && day.tombstones.is_empty());
     }
 
     #[test]

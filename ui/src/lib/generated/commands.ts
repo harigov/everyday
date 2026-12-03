@@ -69,6 +69,7 @@ import type {
   ConnectionValues,
   ConnectionView,
   ConnectionsView,
+  Connector,
   ConsumedQuery,
   Consumption,
   ConsumptionId,
@@ -264,6 +265,7 @@ import type {
   PassReport,
   Pause,
   PersonDue,
+  PhoneHealthBatch,
   PlaidEnvironment,
   PlaidSetup,
   PodcastBrief,
@@ -567,6 +569,7 @@ export interface Commands {
     args: { callId: string; approved: boolean; later?: boolean; always?: boolean }
     result: boolean
   }
+  connectPhoneHealth: { args: { connector: Connector; name: string }; result: HealthSource }
   connections: { args: Record<string, never>; result: ConnectionsView }
   conversationMessages: { args: { id: ConversationId }; result: AgentMessage[] }
   createEvent: { args: { calendarId: CalendarId; draft: EventDraft }; result: CalendarEvent | null }
@@ -1043,6 +1046,10 @@ export interface Commands {
     args: { sourceId: HealthSourceId; headers: PushHeaders; body: unknown }
     result: HealthIngestReport
   }
+  recordPhoneHealth: {
+    args: { sourceId: HealthSourceId; batch: PhoneHealthBatch }
+    result: HealthIngestReport
+  }
   recordProgress: { args: { progress: ProgressReport }; result: Consumption }
   recordScreenTime: {
     args: { device: string; collector: string; beats: Heartbeat[] }
@@ -1442,6 +1449,7 @@ export const COMMAND_NAMES = {
   conditionReport: 'condition_report',
   conditionTemplates: 'condition_templates',
   confirmToolCall: 'confirm_tool_call',
+  connectPhoneHealth: 'connect_phone_health',
   connections: 'connections',
   conversationMessages: 'conversation_messages',
   createEvent: 'create_event',
@@ -1774,6 +1782,7 @@ export const COMMAND_NAMES = {
   recategorizeMail: 'recategorize_mail',
   recommended: 'recommended',
   recordHealthPush: 'record_health_push',
+  recordPhoneHealth: 'record_phone_health',
   recordProgress: 'record_progress',
   recordScreenTime: 'record_screen_time',
   refreshNews: 'refresh_news',
@@ -2084,6 +2093,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'condition_report',
   'condition_templates',
   'confirm_tool_call',
+  'connect_phone_health',
   'connections',
   'conversation_messages',
   'create_event',
@@ -2416,6 +2426,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'recategorize_mail',
   'recommended',
   'record_health_push',
+  'record_phone_health',
   'record_progress',
   'record_screen_time',
   'refresh_news',
@@ -2700,6 +2711,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'clip_page',
   'collect_garbage',
   'confirm_tool_call',
+  'connect_phone_health',
   'create_event',
   'create_folder',
   'create_item_from_file',
@@ -2821,6 +2833,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'rebuild_mail_index',
   'recategorize_mail',
   'record_health_push',
+  'record_phone_health',
   'record_progress',
   'record_screen_time',
   'refresh_news',
@@ -3034,6 +3047,7 @@ export const CHANGE_KINDS = {
   clear_recovery_code: 'settings',
   clip_link: 'item',
   clip_page: 'note',
+  connect_phone_health: 'healthSource',
   create_event: 'event',
   create_folder: 'file',
   create_item_from_file: 'item',
@@ -3144,6 +3158,7 @@ export const CHANGE_KINDS = {
   name_speaker: 'transcript',
   new_draft: 'draft',
   record_health_push: 'healthSample',
+  record_phone_health: 'healthSample',
   record_progress: 'consumption',
   record_screen_time: 'screenSpan',
   refresh_news: 'story',

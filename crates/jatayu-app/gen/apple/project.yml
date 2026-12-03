@@ -1,8 +1,12 @@
 name: jatayu-app
 options:
   bundleIdPrefix: app.jatayu.Jatayu
+  # As bundle.iOS.minimumSystemVersion in tauri.conf.json, which the Rust and
+  # the plugins' Swift are built for. iOS 16: FamilyControls' individual
+  # authorisation and named ManagedSettings stores (the focus guard), and
+  # HealthKit's sleep stages and workout statistics.
   deploymentTarget:
-    iOS: 15.0
+    iOS: 16.0
 fileGroups: [../../src]
 configs:
   debug: debug
@@ -58,8 +62,13 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleShortVersionString: 0.1.0
         CFBundleVersion: "0.1.0"
-        # The privacy texts (local network, microphone, camera) are merged in
-        # from crates/jatayu-app/Info.ios.plist on every build.
+        # The privacy texts (local network, microphone, camera, Health) are
+        # merged in from crates/jatayu-app/Info.ios.plist on every build.
+    # Kept by hand, with no `properties:` here, so XcodeGen leaves the file
+    # alone: Screen Time (family-controls, and app-and-website-usage for
+    # reading app usage on iOS 26.4), HealthKit (reading only; no clinical
+    # records, so an empty access list), and the App Group the Screen Time
+    # extensions read the focus guard's limits from.
     entitlements:
       path: jatayu-app_iOS/jatayu-app_iOS.entitlements
     scheme:
@@ -77,6 +86,15 @@ targets:
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
       groups: [app]
     dependencies:
+      # The focus guard's Screen Time extensions, built and embedded with the
+      # app (PlugIns/). The jatayu-phone plugin offers the guard only when
+      # JatayuMonitor.appex is there.
+      - target: JatayuMonitor
+        embed: true
+      - target: JatayuShield
+        embed: true
+      - target: JatayuShieldAction
+        embed: true
       - framework: libapp.a
         embed: false
       - sdk: CoreGraphics.framework
@@ -86,6 +104,13 @@ targets:
       - sdk: Security.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
+      # What the jatayu-phone plugin's Swift (inside libapp.a) uses. Swift
+      # links them by itself as well; named so the app says what it needs.
+      - sdk: DeviceActivity.framework
+      - sdk: FamilyControls.framework
+      - sdk: HealthKit.framework
+      - sdk: ManagedSettings.framework
+      - sdk: SwiftUI.framework
     preBuildScripts:
       - script: |
           cargo tauri ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${FORCE_COLOR} ${ARCHS:?}
@@ -94,3 +119,140 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+
+  # ---- the focus guard's Screen Time extensions -------------------------------
+  #
+  # docs/plans/phone.md, "Guard, iOS". The app (the jatayu-phone plugin) plans
+  # Screen time's limits as DeviceActivity schedules; the system runs these
+  # three, with the app closed too, to shield what a limit covers and to draw
+  # and answer the shield. They share the focus guard's plan with the app
+  # through the App Group, and GuardShared.swift (the names, the plan, the
+  # shielding) with the plugin, compiled into each that needs it.
+  #
+  # Their names must not contain "_iOS": `cargo tauri ios build` sets the
+  # app's bundle id and signing team on the first configuration list whose
+  # name does, and could pick one of these. It sets them on that one list
+  # only, so these need their own: DEVELOPMENT_TEAM below comes from
+  # APPLE_DEVELOPMENT_TEAM in the environment of the build (which tauri-cli
+  # reads for the app too), or is set on each extension in Xcode. Each bundle
+  # id is the app's plus a suffix, as the system requires.
+  #
+  # Their version is the app's, which the App Store requires of an extension.
+  # tauri-cli writes the version from tauri.conf.json into the app's own
+  # Info.plist only, before every build; the "Version from the app" step
+  # below copies it from there into each extension as it is built, so the
+  # 0.1.0 under their `info:` is a placeholder no built extension keeps.
+  #
+  # The committed jatayu-app.xcodeproj does not have these three yet: it was
+  # last generated before they were added here, and XcodeGen runs only on a
+  # Mac (only its two IPHONEOS_DEPLOYMENT_TARGET lines were raised to 16.0
+  # by hand). `cargo tauri ios build` never runs XcodeGen, so until
+  # `xcodegen generate` has been run in gen/apple, on a Mac, and the
+  # regenerated jatayu-app.xcodeproj committed, an iPhone build has no
+  # extensions and offers no focus guard. The same after changing anything
+  # here.
+  JatayuMonitor:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: JatayuMonitor
+      - path: ../../../jatayu-phone/ios/Sources/GuardShared.swift
+    info:
+      path: JatayuMonitor/Info.plist
+      properties:
+        CFBundleDisplayName: Jatayu focus guard
+        CFBundleShortVersionString: 0.1.0
+        CFBundleVersion: "0.1.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).DeviceActivityMonitorExtension
+    entitlements:
+      path: JatayuMonitor/JatayuMonitor.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.jatayu.Jatayu.Monitor
+        DEVELOPMENT_TEAM: $(APPLE_DEVELOPMENT_TEAM)
+        SKIP_INSTALL: YES
+        # The Swift 5 language mode the plugin's package is built in too.
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - sdk: DeviceActivity.framework
+      - sdk: FamilyControls.framework
+      - sdk: ManagedSettings.framework
+    # The app's version over the placeholder in the built extension's
+    # Info.plist, after Xcode has written that and before it signs the
+    # extension. Run on every build: the Info.plist step writes the
+    # placeholder again whenever it runs, and the processed Info.plist is not
+    # declared as this step's output, since that step already produces it.
+    # The same step, by its anchor, in the other two extensions.
+    postBuildScripts: &appVersion
+      - name: Version from the app
+        script: |
+          set -eu
+          app="${SRCROOT:?}/jatayu-app_iOS/Info.plist"
+          built="${TARGET_BUILD_DIR:?}/${INFOPLIST_PATH:?}"
+          short=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app")
+          build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app")
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $short" -c "Set :CFBundleVersion $build" "$built"
+        inputFiles:
+          - $(SRCROOT)/jatayu-app_iOS/Info.plist
+        basedOnDependencyAnalysis: false
+  JatayuShield:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: JatayuShield
+      - path: ../../../jatayu-phone/ios/Sources/GuardShared.swift
+    info:
+      path: JatayuShield/Info.plist
+      properties:
+        CFBundleDisplayName: Jatayu shield
+        CFBundleShortVersionString: 0.1.0
+        CFBundleVersion: "0.1.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.ManagedSettingsUI.shield-configuration-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShieldConfigurationExtension
+    entitlements:
+      path: JatayuShield/JatayuShield.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.jatayu.Jatayu.Shield
+        DEVELOPMENT_TEAM: $(APPLE_DEVELOPMENT_TEAM)
+        SKIP_INSTALL: YES
+        # The Swift 5 language mode the plugin's package is built in too.
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - sdk: DeviceActivity.framework
+      - sdk: FamilyControls.framework
+      - sdk: ManagedSettings.framework
+      - sdk: ManagedSettingsUI.framework
+      - sdk: UIKit.framework
+    postBuildScripts: *appVersion
+  # Reads nothing of the plan (its one button closes the app), so it needs
+  # neither GuardShared.swift nor more than ManagedSettings.
+  JatayuShieldAction:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: JatayuShieldAction
+    info:
+      path: JatayuShieldAction/Info.plist
+      properties:
+        CFBundleDisplayName: Jatayu shield action
+        CFBundleShortVersionString: 0.1.0
+        CFBundleVersion: "0.1.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.ManagedSettings.shield-action-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShieldActionExtension
+    entitlements:
+      path: JatayuShieldAction/JatayuShieldAction.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.jatayu.Jatayu.ShieldAction
+        DEVELOPMENT_TEAM: $(APPLE_DEVELOPMENT_TEAM)
+        SKIP_INSTALL: YES
+        # The Swift 5 language mode the plugin's package is built in too.
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - sdk: ManagedSettings.framework
+    postBuildScripts: *appVersion

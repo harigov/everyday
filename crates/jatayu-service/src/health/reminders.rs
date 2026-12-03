@@ -19,7 +19,7 @@ use crate::ctx::Scope;
 use crate::events::{Level, Notification};
 use crate::service::{Service, blocking};
 use jatayu_core::Vault;
-use jatayu_core::health::{Connector, DueDose, HealthSource};
+use jatayu_core::health::{DueDose, HealthSource};
 use jatayu_core::id::MedicationId;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -148,9 +148,15 @@ fn dose_notices(
     notices
 }
 
-/// One notice a day for each Health Auto Export source that has not been
-/// heard from for `stale_hours`. A paused source is quiet on purpose and is
-/// left alone; one never heard from counts from when it was set up.
+/// One notice a day for each source that sends by itself -- Health Auto
+/// Export, or this app's own phone build reading Apple Health or Health
+/// Connect ([`arrives_unasked`]) -- that has not been heard from
+/// for `stale_hours`. A paused source is quiet on purpose and is left
+/// alone -- a phone's own source is paused when Health is turned off on the
+/// phone, so stopping it there is never reported as it going quiet -- and
+/// one never heard from counts from when it was set up.
+///
+/// [`arrives_unasked`]: jatayu_core::health::Connector::arrives_unasked
 fn quiet_notices(
     sources: &[HealthSource],
     stale_hours: u32,
@@ -162,25 +168,40 @@ fn quiet_notices(
     let today = now.to_zoned(zone.clone()).date();
     let mut notices = Vec::new();
     for source in sources {
-        if source.connector != Connector::HealthAutoExport || source.paused {
+        if !source.connector.arrives_unasked() || source.paused {
             continue;
         }
         let heard = source.status.last_received_at.unwrap_or(source.created_at);
         if now.duration_since(heard) <= after {
             continue;
         }
-        let key = format!("health-stale:{}:{today}", source.id);
+        // Once a day for Health Auto Export, which somebody set up to run on
+        // its own. Once per quiet spell for the phone app: a phone that went
+        // quiet because it was paired again, or Jatayu taken off it, leaves a
+        // source that will never hear from it again, and a notice every day
+        // for ever about that would be noise. Keyed by when it was last heard
+        // from, so the next spell -- after it sent something -- is told too.
+        let key = if source.connector.is_phone() {
+            format!("health-stale:{}:{}", source.id, heard.as_second())
+        } else {
+            format!("health-stale:{}:{today}", source.id)
+        };
         if announced.insert(key.clone(), now).is_some() {
             continue;
         }
         let since = heard.to_zoned(zone.clone()).strftime("%a %-d %b, %-I:%M %P").to_string();
+        // What usually stops each: Health Auto Export runs on its own and
+        // finds the vault locked; the phone app sends only while it runs.
+        let why = if source.connector.is_phone() {
+            "The app on the phone sends only while it is open, or its access to health data \
+             may have been turned off. This is said once; Today keeps listing the source until \
+             it sends again, or is paused or deleted in Health."
+        } else {
+            "Health Auto Export may be paused, or the vault was locked when it tried."
+        };
         notices.push(
             Notification::new(Level::Info, format!("No health data from your phone since {since}"))
-                .body(format!(
-                    "{} has sent nothing since. Health Auto Export may be paused, or the vault \
-                     was locked when it tried.",
-                    source.name.trim()
-                ))
+                .body(format!("{} has sent nothing since. {why}", source.name.trim()))
                 .domain(Scope::Health)
                 .for_user()
                 .key(key),
@@ -199,7 +220,7 @@ pub struct Announced(Mutex<Option<HashMap<String, Timestamp>>>);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jatayu_core::health::{Dose, SourceStatus};
+    use jatayu_core::health::{Connector, Dose, SourceStatus};
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()
@@ -355,6 +376,48 @@ mod tests {
         let list = [recent, paused, export, manual];
         let notices = quiet_notices(&list, 24, now, &TimeZone::UTC, &mut announced);
         assert!(notices.is_empty());
+    }
+
+    #[test]
+    fn the_phones_own_sources_go_quiet_as_health_auto_export_does() {
+        let now = at("2026-11-15T12:00:00Z");
+        let long_ago = at("2026-10-01T00:00:00Z");
+        let heard = Some(at("2026-11-13T06:00:00Z"));
+        let iphone = source(Connector::AppleHealth, heard, long_ago);
+        let android = source(Connector::HealthConnect, heard, long_ago);
+        let mut paused = source(Connector::HealthConnect, heard, long_ago);
+        paused.paused = true;
+        let fresh = source(Connector::AppleHealth, Some(at("2026-11-15T11:00:00Z")), long_ago);
+        let mut announced = HashMap::new();
+        let list = [iphone.clone(), android.clone(), paused, fresh];
+        let notices = quiet_notices(&list, 24, now, &TimeZone::UTC, &mut announced);
+        assert_eq!(notices.len(), 2, "{:?}", notices.iter().map(|n| &n.key).collect::<Vec<_>>());
+        let spell = at("2026-11-13T06:00:00Z").as_second();
+        assert_eq!(notices[0].key, Some(format!("health-stale:{}:{spell}", iphone.id)));
+        assert_eq!(notices[1].key, Some(format!("health-stale:{}:{spell}", android.id)));
+        let body = notices[0].body.as_deref().unwrap_or_default();
+        assert!(body.contains("sends only while it is open"), "{body}");
+        assert!(!body.contains("Health Auto Export"), "{body}");
+    }
+
+    /// A phone that went quiet for good -- paired again, Jatayu taken off it --
+    /// would otherwise be announced every day for ever: once per quiet spell,
+    /// and again only after it sent something and went quiet again.
+    #[test]
+    fn a_quiet_phone_is_said_once_a_spell_not_once_a_day() {
+        let long_ago = at("2026-10-01T00:00:00Z");
+        let mut android =
+            source(Connector::HealthConnect, Some(at("2026-11-13T06:00:00Z")), long_ago);
+        let mut announced = HashMap::new();
+        let on = |when: &str, list: &[HealthSource], announced: &mut HashMap<_, _>| {
+            quiet_notices(list, 24, at(when), &TimeZone::UTC, announced).len()
+        };
+        assert_eq!(on("2026-11-15T12:00:00Z", &[android.clone()], &mut announced), 1);
+        assert_eq!(on("2026-11-16T12:00:00Z", &[android.clone()], &mut announced), 0);
+        assert_eq!(on("2026-11-20T12:00:00Z", &[android.clone()], &mut announced), 0);
+        android.status.last_received_at = Some(at("2026-11-21T06:00:00Z"));
+        assert_eq!(on("2026-11-21T12:00:00Z", &[android.clone()], &mut announced), 0);
+        assert_eq!(on("2026-11-23T12:00:00Z", &[android], &mut announced), 1, "a new spell");
     }
 
     #[test]

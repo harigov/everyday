@@ -20,7 +20,10 @@
 //     down, a TSH that went up, an allergy, two documents (one waiting for
 //     its results to be accepted);
 //   - a Health Auto Export source heard from an hour ago, an Apple export
-//     imported six weeks ago, settings and no food-database key.
+//     imported six weeks ago, settings and no food-database key;
+//   - on a phone (`?mobile`), the phone app's own source once the phone mock
+//     (`mock-phone.ts`) has turned Health on, as the phone shell connects
+//     one on the computer; and with `?phonehealth`, another phone's.
 //
 // Deterministic: each day's data comes from a PRNG seeded by what it is and
 // the date, so a day always looks the same whatever today is. Days are local
@@ -33,8 +36,11 @@
 
 import {
   durationText,
+  isPhoneApp,
   labKey,
   newId,
+  sendsOnItsOwn,
+  SOURCE_NAMES,
   scaleNutrients,
   slotName,
   sumNutrients,
@@ -42,6 +48,7 @@ import {
   VITALS_METRICS,
 } from './health'
 import { mockCatalogFile, mockFileUsed, mockFilesReleased, mockHealthFile } from './mock-files'
+import { mockPhone, mockPhoneComputer } from './mock-phone'
 import { addDays, daysApart, isoDate, startOfDay, startOfWeek, todayIso } from './time'
 import type {
   ActivityDay,
@@ -51,6 +58,7 @@ import type {
   Code,
   Condition,
   ConditionReport,
+  Connector,
   DayTimeline,
   DocFile,
   DocKind,
@@ -80,6 +88,7 @@ import type {
   MetricKind,
   Nutrients,
   NutritionDay,
+  PhoneStatus,
   PushSetup,
   RoutePoint,
   RuleAlert,
@@ -1745,6 +1754,115 @@ function buildSources(): void {
       updatedAt: iso(NOW - 45 * DAY),
     },
   ]
+  // Another phone's app sending, behind a flag: the card for a source the
+  // phone app connected can be looked at -- on a desktop, or on a phone that
+  // is not the one sending -- while every other check sees what it always did.
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('phonehealth')) {
+    sources.push({
+      id: 'src-phone-app',
+      connector: 'appleHealth',
+      name: 'Work iPhone',
+      paused: false,
+      status: {
+        lastReceivedAt: iso(NOW - 25 * MIN),
+        newestSampleAt: iso(NOW - 31 * MIN),
+        lastError: '',
+        samplesTotal: 22_614,
+        automations: [],
+        devices: ['Work iPhone'],
+      },
+      tokenId: 'mock-device-work-iphone',
+      createdAt: iso(NOW - 12 * DAY),
+      updatedAt: iso(NOW - 25 * MIN),
+    })
+  }
+}
+
+// ── the phone app's own source ───────────────────────────────────────────
+//
+// On a phone the shell connects a source for itself when Health is turned on
+// (`phone_enable` → `connect_phone_health`) and feeds it on every sync
+// (`record_phone_health`); the interface only reads the sources again
+// afterwards. The mock's phone (`mock-phone.ts`) answers the shell's half and
+// says which source it sends to; this side makes that source the first time
+// it is asked anything after the phone started sending, with what the first
+// sync's thirty days back would have brought, so the two agree on the id
+// without either calling the other's commands. The phone mock reaches that
+// source through `mockPhoneComputer`, below, as the shell reaches it through
+// the vault: to find it paused before a sync, to pause it when Health is
+// turned off on the phone and to resume it when Health is turned on again.
+
+/** The id the mock's phone is paired under. The vault binds a phone's source
+ *  to the caller's own pairing, so this is what its `tokenId` holds -- and
+ *  why deleting one must never revoke it. */
+const MOCK_PHONE_DEVICE = 'mock-device-this-phone'
+
+/** Whether the mock's phone was sending health data when last looked at. */
+let phoneSending = false
+
+/** Pause or resume a source the vault holds, as a person's choice is saved. */
+function setPaused(source: HealthSource, paused: boolean): void {
+  if (source.paused === paused) return
+  source.paused = paused
+  source.updatedAt = new Date().toISOString()
+}
+
+mockPhoneComputer({
+  paused: (id) => sources.find((s) => s.id === id)?.paused === true,
+  setPaused: (id, paused) => {
+    const source = sources.find((s) => s.id === id)
+    if (source) setPaused(source, paused)
+  },
+})
+
+/**
+ * The source `connector` binds to the mock's phone: the one already bound,
+ * as the vault finds it -- resumed, since a phone connecting again means to
+ * send -- or a new one. `id` is the phone mock's when it said one;
+ * otherwise the same ids it uses.
+ */
+function connectPhone(connector: Connector, name: string, id?: string): HealthSource {
+  const found = sources.find((s) => s.connector === connector && s.tokenId === MOCK_PHONE_DEVICE)
+  if (found) {
+    setPaused(found, false)
+    return found
+  }
+  const now = new Date().toISOString()
+  const made: HealthSource = {
+    id: id || (connector === 'appleHealth' ? 'hsrc-phone-ios' : 'hsrc-phone-android'),
+    connector,
+    name: name.trim().slice(0, 200) || SOURCE_NAMES[connector],
+    paused: false,
+    status: { lastError: '', samplesTotal: 0, automations: [], devices: [] },
+    tokenId: MOCK_PHONE_DEVICE,
+    createdAt: now,
+    updatedAt: now,
+  }
+  sources.push(made)
+  return made
+}
+
+/** Make the phone's source once it has started sending (again). */
+function adoptPhone(): void {
+  const phone = mockPhone('phone_status', {}) as PhoneStatus
+  const id = phone.health.sourceId
+  const sending = phone.health.enabled && !!id
+  if (sending && !phoneSending) {
+    const ios = phone.platform === 'ios'
+    const source = connectPhone(ios ? 'appleHealth' : 'healthConnect', phone.device, id)
+    // What connecting syncs: thirty days back the first time, from where it
+    // left off after that. A paused source refuses it, as the vault does.
+    if (!source.paused) {
+      const now = Date.now()
+      if (source.status.samplesTotal === 0) {
+        source.status.samplesTotal = ios ? 38_906 : 9_412
+        source.status.newestSampleAt = iso(now - 4 * MIN)
+        source.status.devices = ios ? [phone.device, WATCH] : [phone.device]
+      }
+      source.status.lastReceivedAt = iso(now)
+    }
+  }
+  phoneSending = sending
 }
 
 // ── adding samples up ────────────────────────────────────────────────────
@@ -2493,12 +2611,7 @@ function healthToday(date: string): HealthDay {
       .filter((d) => d.due && d.due <= soon),
     staleSources: sources.filter((s) => {
       const heard = s.status.lastReceivedAt ? Date.parse(s.status.lastReceivedAt) : 0
-      return (
-        s.connector === 'healthAutoExport' &&
-        !s.paused &&
-        staleMs > 0 &&
-        Date.now() - heard > staleMs
-      )
+      return sendsOnItsOwn(s.connector) && !s.paused && staleMs > 0 && Date.now() - heard > staleMs
     }),
   }
 }
@@ -3010,6 +3123,8 @@ export const MOCK_HEALTH_COMMANDS: ReadonlySet<string> = new Set([
   'save_health_source',
   'delete_health_source',
   'record_health_push',
+  'connect_phone_health',
+  'record_phone_health',
   'import_apple_health',
   'import_apple_health_file',
   'apple_import_status',
@@ -3087,6 +3202,7 @@ export const MOCK_HEALTH_SHELL_COMMANDS: ReadonlySet<string> = new Set([
  */
 export function mockHealth(cmd: string, args: Record<string, unknown>): unknown {
   ensure()
+  adoptPhone()
   switch (cmd) {
     case 'health_catalog':
       return wire(CATALOG)
@@ -3138,6 +3254,26 @@ export function mockHealth(cmd: string, args: Record<string, unknown>): unknown 
       const source = sources.find((s) => s.id === str(args.sourceId))
       if (!source) throw notFound('source')
       if (source.paused) throw new VaultError('paused', 'That source is paused.')
+      source.status.lastReceivedAt = new Date().toISOString()
+      return emptyReport()
+    }
+    case 'connect_phone_health': {
+      const connector = str(args.connector) as Connector
+      if (!isPhoneApp(connector)) {
+        throw invalid('A phone connects Apple Health or Health Connect, nothing else.')
+      }
+      return wire(connectPhone(connector, str(args.name)))
+    }
+    case 'record_phone_health': {
+      const source = sources.find((s) => s.id === str(args.sourceId))
+      if (!source) throw notFound('source')
+      if (!isPhoneApp(source.connector)) {
+        throw invalid('That source is not one the phone app connected.')
+      }
+      // In words of its own, which the shell knows from any other refusal.
+      if (source.paused) throw invalid("This phone's Health source is paused on the computer")
+      const batch = args.batch
+      if (typeof batch !== 'object' || batch === null) throw invalid('A batch is needed.')
       source.status.lastReceivedAt = new Date().toISOString()
       return emptyReport()
     }

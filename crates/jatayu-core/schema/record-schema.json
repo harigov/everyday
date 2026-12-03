@@ -4553,7 +4553,7 @@
       },
       "staleHours": {
         "default": 24,
-        "description": "Warn when no push has arrived from a Health Auto Export source for\nthis many hours. 0 never warns.",
+        "description": "Warn when nothing has arrived for this many hours from a source that\nsends by itself -- Health Auto Export, or this app's own phone build\n([`Connector::arrives_unasked`]). A paused source is never warned of.\n0 never warns.",
         "format": "uint32",
         "minimum": 0,
         "type": "integer"
@@ -4630,6 +4630,16 @@
           {
             "const": "manual",
             "description": "What a person types in here.",
+            "type": "string"
+          },
+          {
+            "const": "appleHealth",
+            "description": "HealthKit on an iPhone, read by this app's own phone build with\nanchored queries and sent with `record_phone_health`\n([`connect::phone`]). The phone binds the source to its own paired\ndevice with `connect_phone_health`, so `token_id` is that device's\nregistry id. Like Health Auto Export it arrives on its own while the\napp runs, so a source that goes quiet is worth saying so about.",
+            "type": "string"
+          },
+          {
+            "const": "healthConnect",
+            "description": "Health Connect on an Android phone, read by this app's own phone\nbuild with change tokens and sent as [`Connector::AppleHealth`] is.\nHealth Connect has no cloud API: the phone is the only way to it.",
             "type": "string"
           }
         ]
@@ -4714,7 +4724,7 @@
       },
       "tokenId": {
         "default": "",
-        "description": "The registry id of the token minted for this source's phone push\n(`health_push_setup`), empty when none. A push is accepted only\nfrom that token, so one phone's token cannot write into another\nsource. Written only by `Vault::set_health_source_token`.",
+        "description": "The registry id of the token minted for this source's phone push\n(`health_push_setup`), or, for [`Connector::AppleHealth`] and\n[`Connector::HealthConnect`], of the paired phone that bound it to\nitself; empty when none. A push is accepted only from that token, so\none phone's token cannot write into another source. Written only by\n`Vault::set_health_source_token` and, when it makes a phone's source,\n`Vault::connect_phone_health_source`.",
         "type": "string"
       },
       "updatedAt": {
@@ -15652,7 +15662,7 @@
         "oneOf": [
           {
             "const": "app",
-            "description": "A desktop application had focus.",
+            "description": "An application had focus: a desktop's window, or the app in front\non a phone.",
             "type": "string"
           },
           {
@@ -15771,8 +15781,15 @@
   "ScreenTimeSettings": {
     "$defs": {
       "SiteLimit": {
-        "description": "A limit on some websites: how long they may be used a day, how many\nsessions of how long, on which days and at which hours. The browser\nextension enforces it (`extensions/browser/limits.js`); the vault only\nkeeps it and hands it to every collector that says hello. See\n`docs/plans/browser-extension.md`, \"Limits\".\n\nWhat it means, exactly -- the extension implements this and nothing\nelse:\n\n- It covers a page whose host is one of [`SiteLimit::sites`] or ends in\n  `.` followed by one (`youtube.com` covers `m.youtube.com`).\n- It is *in force* on [`SiteLimit::days`] (every day when empty) and,\n  when [`SiteLimit::window_start`]/[`SiteLimit::window_end`] are set,\n  only between them, local time (an end before the start runs over\n  midnight, and the small hours belong to the day the window began on:\n  Fridays 22:00 to 06:00 is in force at 02:00 on Saturday). Outside\n  that, the sites are not limited at all, and time spent there does not\n  count.\n- [`SiteLimit::daily_minutes`]: minutes of use a day across all of its\n  sites, counted as screen time counts (the focused tab, not idle).\n  `Some(0)` blocks the sites outright while the limit is in force.\n- [`SiteLimit::session_minutes`]: the sites open only in sessions. A\n  session is started on purpose (the extension asks first) and lasts\n  this many minutes of the clock, used or not. With\n  [`SiteLimit::sessions_per_day`], at most that many a day; with\n  [`SiteLimit::cooldown_minutes`], at least that long between the end of\n  one and the start of the next.\n- A day starts at local midnight.\n- Both kinds together: the sites are open only in a session *and* only\n  until the day's minutes are used.",
+        "description": "A limit on some websites and apps: how long they may be used a day, how\nmany sessions of how long, on which days and at which hours. The vault\nonly keeps it and hands it to every collector that says hello; three\ndifferent things enforce it, each on its own device and each counting\nonly that device's use:\n\n- the browser extension enforces [`SiteLimit::sites`]\n  (`extensions/browser/limits.js`, and `docs/plans/browser-extension.md`,\n  \"Limits\"), and ignores a limit that names none;\n- the phone app on Android enforces [`SiteLimit::apps`], with a guard\n  that covers an app out of time;\n- an iPhone applies a limit to the apps, categories and websites chosen\n  for it on that iPhone, with Apple's picker. What was chosen there comes\n  back as tokens only that iPhone can read, so the vault never sees it,\n  and a limit kept for an iPhone alone may name no sites and no apps at\n  all. See `docs/plans/phone.md`.\n\nWhat it means, exactly -- the extension implements this and nothing\nelse, and the Android guard implements the same for its apps:\n\n- It covers a page whose host is one of [`SiteLimit::sites`] or ends in\n  `.` followed by one (`youtube.com` covers `m.youtube.com`), and an app\n  whose id is one of [`SiteLimit::apps`].\n- It is *in force* on [`SiteLimit::days`] (every day when empty) and,\n  when [`SiteLimit::window_start`]/[`SiteLimit::window_end`] are set,\n  only between them, local time (an end before the start runs over\n  midnight, and the small hours belong to the day the window began on:\n  Fridays 22:00 to 06:00 is in force at 02:00 on Saturday). Outside\n  that, what it covers is not limited at all, and time spent there does\n  not count.\n- [`SiteLimit::daily_minutes`]: minutes of use a day across everything\n  it covers on the device, counted as screen time counts (the focused\n  tab or the app in front, not idle). `Some(0)` blocks it outright while\n  the limit is in force.\n- [`SiteLimit::session_minutes`]: what it covers opens only in sessions.\n  A session is started on purpose (the extension asks first) and lasts\n  this many minutes of the clock, used or not. With\n  [`SiteLimit::sessions_per_day`], at most that many a day; with\n  [`SiteLimit::cooldown_minutes`], at least that long between the end of\n  one and the start of the next. An iPhone does not enforce sessions.\n- A day starts at local midnight.\n- Both kinds together: it is open only in a session *and* only until the\n  day's minutes are used.",
         "properties": {
+          "apps": {
+            "description": "App ids as the phone reports them -- an Android package\n(`com.instagram.android`) or an iOS bundle id -- lower case, as\n[`limits::clean_app`] leaves them. None to [`limits::MAX_APPS`].\nOnly the Android guard reads them: an iPhone cannot be told which\napps to limit by name, and a browser cannot see apps. Left out of\nthe JSON when empty, so a limit with no apps reads exactly as it did\nbefore limits could name them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "cooldownMinutes": {
             "default": null,
             "format": "uint32",
@@ -15813,7 +15830,7 @@
           },
           "name": {
             "default": "",
-            "description": "What the person calls it (\"Social\"). Empty: the sites, joined.",
+            "description": "What the person calls it (\"Social\"). Empty: the sites and apps,\njoined.",
             "type": "string"
           },
           "sessionMinutes": {
@@ -15835,7 +15852,8 @@
             ]
           },
           "sites": {
-            "description": "Hosts, lower case, without scheme, `www.`, port or path, as\n[`limits::clean_site`] leaves them. One to [`limits::MAX_SITES`].",
+            "default": [],
+            "description": "Hosts, lower case, without scheme, `www.`, port or path, as\n[`limits::clean_site`] leaves them. None to [`limits::MAX_SITES`]:\na limit on apps alone names no websites. Defaulted so a limit sent\nwith only apps reads.",
             "items": {
               "type": "string"
             },
@@ -15858,8 +15876,7 @@
           }
         },
         "required": [
-          "id",
-          "sites"
+          "id"
         ],
         "type": "object"
       }
@@ -15888,7 +15905,7 @@
         "type": "boolean"
       },
       "limits": {
-        "description": "Limits on websites, which the browser extension enforces. See\n[`SiteLimit`] and [`limits::clean_limits`], which every save goes\nthrough.\n\n`None` in a save means \"not mine to say\": what a client from before\nlimits sends, since it knows nothing of them. The vault then keeps\nthe limits it has, rather than taking the missing field for \"none\"\nand wiping every limit somebody set from a newer window. `Some(vec![])`\nis how a save says \"no limits\". Read back, `None` is a vault where no\nlimit was ever saved.",
+        "description": "Limits on websites and apps, which the browser extension and the\nphone app enforce. See [`SiteLimit`] and [`limits::clean_limits`],\nwhich every save goes through.\n\n`None` in a save means \"not mine to say\": what a client from before\nlimits sends, since it knows nothing of them. The vault then keeps\nthe limits it has, rather than taking the missing field for \"none\"\nand wiping every limit somebody set from a newer window. `Some(vec![])`\nis how a save says \"no limits\". Read back, `None` is a vault where no\nlimit was ever saved.",
         "items": {
           "$ref": "#/$defs/SiteLimit"
         },

@@ -32,12 +32,14 @@ import {
   DEFAULT_UNITS,
   HEALTH_ACCENT,
   METRICS,
+  SOURCE_NAMES,
   VITALS_METRICS,
   bucketFor,
   dayInstants,
   digitsFor,
   formatMetric,
   isGlucoseCondition,
+  isPhoneApp,
   newId,
   newMeal,
   newMedication,
@@ -1214,8 +1216,7 @@ class HealthState {
     const source: HealthSource = {
       id: newId(),
       connector,
-      name:
-        name.trim() || (connector === 'appleExport' ? 'Apple Health export' : 'Health Auto Export'),
+      name: name.trim() || SOURCE_NAMES[connector],
       paused: false,
       status: { lastError: '', samplesTotal: 0, automations: [], devices: [] },
       tokenId: '',
@@ -1225,27 +1226,45 @@ class HealthState {
     return this.#save('The source could not be added', () => api.saveHealthSource(source), 'basics')
   }
 
-  async saveSource(source: HealthSource): Promise<void> {
-    if (!app.supportsHealth) return
+  /** A source renamed or paused. Answers whether the vault took it: the
+   *  phone's own source, resumed, is synced at once, and only then. */
+  async saveSource(source: HealthSource): Promise<boolean> {
+    if (!app.supportsHealth) return false
     const plain = { ...$state.snapshot(source), updatedAt: new Date().toISOString() }
     plain.name = plain.name.trim()
-    await this.#drop('The source could not be saved', () => api.saveHealthSource(plain), 'basics')
+    return this.#drop('The source could not be saved', () => api.saveHealthSource(plain), 'basics')
   }
 
-  /** Asks first. What it brought stays. A phone's token is revoked before the
-   *  source goes, so deleting one never leaves the phone able to write. */
-  deleteSource(source: HealthSource): void {
+  /**
+   * Asks first. What it brought stays.
+   *
+   * A token minted for the source -- Health Auto Export's -- is revoked before
+   * the source goes, so deleting one never leaves that phone able to write.
+   * A source the phone app connected itself is only deleted: the vault bound
+   * it to the phone's own pairing, so its `tokenId` is the id of the token
+   * the whole app on that phone uses, and revoking it would unpair the phone
+   * from the vault -- mail, notes and all -- rather than stop its readings.
+   *
+   * `afterwards` runs once the source is gone, and only then. Added for the
+   * phone app: deleting this phone's own source from the phone also stops
+   * the phone sending to a source that no longer exists.
+   */
+  deleteSource(source: HealthSource, afterwards?: () => Promise<void>): void {
     const id = source.id
-    const phone = source.connector === 'healthAutoExport' || source.tokenId !== ''
+    const fromPhoneApp = isPhoneApp(source.connector)
+    const minted =
+      !fromPhoneApp && (source.connector === 'healthAutoExport' || source.tokenId !== '')
     this.#confirm(
       `Delete “${source.name}”?`,
-      'Nothing else is sent through it, and its token stops working. What it already brought stays.',
+      fromPhoneApp
+        ? 'Readings from that phone stop arriving here until Health is connected again in its app. The phone stays paired, and what it already brought stays.'
+        : 'Nothing else is sent through it, and its token stops working. What it already brought stays.',
       'Delete',
       async () => {
         // If the token cannot be revoked the source stays, with the reason said:
         // a deleted source whose token still works is the one outcome to avoid.
         if (
-          phone &&
+          minted &&
           !(await this.#drop(
             'The phone’s token could not be revoked, so the source was not deleted',
             () => api.healthPushRevoke(id),
@@ -1254,13 +1273,24 @@ class HealthState {
         ) {
           return
         }
-        await this.#drop(
+        const gone = await this.#drop(
           'The source could not be deleted',
           () => api.deleteHealthSource(id),
           'basics',
         )
+        if (gone && afterwards) await afterwards()
       },
     )
+  }
+
+  /** Read the sources (and the rest of the basics) again. Added for the
+   *  phone app: the phone shell connects and feeds this phone's own source
+   *  on the computer itself (`phone_enable`, `phone_sync`), so nothing here
+   *  wrote it and nothing here would otherwise know to look. Quiet: a
+   *  failure here is not worth a notice over the one the phone call gave. */
+  async reloadSources(): Promise<void> {
+    if (!app.supportsHealth || app.screen !== 'main') return
+    await this.#loadBasics(true)
   }
 
   /** Mint the phone's token for a source (a shell call). The token is

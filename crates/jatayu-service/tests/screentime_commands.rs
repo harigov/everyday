@@ -217,6 +217,169 @@ async fn a_collector_is_handed_the_limits_and_a_save_without_them_keeps_them() {
     assert_eq!(config["limits"], json!([]));
 }
 
+/// A limit may name apps -- the Android guard enforces those -- or nothing at
+/// all, for an iPhone that limits what was chosen on it; a collector is
+/// handed every limit with its apps, tidied as they were kept.
+#[tokio::test]
+async fn limits_on_apps_are_kept_and_handed_to_a_collector() {
+    let (svc, _dir) = support::vault::service(None);
+    let limits = json!([
+        {
+            "id": "phone", "name": "Phone",
+            "apps": ["app:com.instagram.android", " Com.Burbn.Instagram "],
+            "dailyMinutes": 30,
+        },
+        { "id": "iphone", "name": "Chosen on the iPhone", "dailyMinutes": 0 },
+        {
+            "id": "both", "sites": ["reddit.com"], "apps": ["com.reddit.frontpage"],
+            "sessionMinutes": 15,
+        },
+    ]);
+    call(
+        &svc,
+        "save_screen_time_settings",
+        json!({ "settings": {
+            "idleMinutes": 3, "keepTitles": true, "titleDays": 0, "browsers": [], "limits": limits,
+        }}),
+    )
+    .await;
+    let config = svc
+        .call(holding(vec![Scope::Heartbeats]), "screen_time_collector", json!({}))
+        .await
+        .unwrap();
+    let limits = config["limits"].as_array().expect("limits");
+    assert_eq!(limits.len(), 3, "{config}");
+    assert_eq!(limits[0]["apps"], json!(["com.instagram.android", "com.burbn.instagram"]));
+    assert_eq!(limits[0]["sites"], json!([]));
+    assert_eq!(limits[1]["sites"], json!([]), "a limit naming nothing is kept");
+    assert!(limits[1].get("apps").is_none(), "no apps, none written: {}", limits[1]);
+    assert_eq!(limits[2]["sites"], json!(["reddit.com"]));
+    assert_eq!(limits[2]["apps"], json!(["com.reddit.frontpage"]));
+
+    let e = fails(
+        &svc,
+        "save_screen_time_settings",
+        json!({ "settings": {
+            "idleMinutes": 3, "keepTitles": true, "titleDays": 0, "browsers": [],
+            "limits": [{ "id": "x", "name": "Phone", "apps": ["https://instagram.com"],
+                         "dailyMinutes": 5 }],
+        }}),
+    )
+    .await;
+    assert_eq!(e.code, "invalid", "{e:?}");
+    assert!(e.message.contains("\"Phone\""), "the refusal names the limit: {}", e.message);
+}
+
+/// A client from before limits could name apps edits a limit and sends it
+/// back without them: the apps the limit had are kept, so the Android guard
+/// goes on enforcing it. Only `"apps": []` clears them. What a collector and
+/// a read are handed is as before: a limit with no apps leaves them out.
+#[tokio::test]
+async fn a_save_that_leaves_apps_out_keeps_them_and_only_an_empty_list_clears_them() {
+    let (svc, _dir) = support::vault::service(None);
+    let save = |limits: Value| {
+        json!({ "settings": {
+            "idleMinutes": 3, "keepTitles": true, "titleDays": 0, "browsers": [], "limits": limits,
+        }})
+    };
+    let collector_limits = |svc: Arc<Service>| async move {
+        let config = svc
+            .call(holding(vec![Scope::Heartbeats]), "screen_time_collector", json!({}))
+            .await
+            .unwrap();
+        config["limits"].as_array().expect("limits").clone()
+    };
+    call(
+        &svc,
+        "save_screen_time_settings",
+        save(json!([
+            {
+                "id": "social", "name": "Social", "sites": ["instagram.com"],
+                "apps": ["com.instagram.android"], "dailyMinutes": 30,
+            },
+            { "id": "games", "apps": ["com.supercell.clashroyale"], "dailyMinutes": 0 },
+        ])),
+    )
+    .await;
+
+    // The older editor changes Social's minutes and sends both back as it
+    // knows them, with no apps -- and adds a limit of its own.
+    call(
+        &svc,
+        "save_screen_time_settings",
+        save(json!([
+            { "id": "social", "name": "Social", "sites": ["instagram.com"], "dailyMinutes": 20 },
+            { "id": " games ", "dailyMinutes": 0 },
+            { "id": "news", "sites": ["news.ycombinator.com"], "dailyMinutes": 15 },
+        ])),
+    )
+    .await;
+    let limits = collector_limits(svc.clone()).await;
+    assert_eq!(limits.len(), 3, "{limits:?}");
+    assert_eq!(limits[0]["dailyMinutes"], json!(20), "what it changed is taken");
+    assert_eq!(limits[0]["apps"], json!(["com.instagram.android"]), "and the apps kept");
+    assert_eq!(limits[1]["id"], json!("games"));
+    assert_eq!(limits[1]["apps"], json!(["com.supercell.clashroyale"]), "found by its id, trimmed");
+    assert!(limits[2].get("apps").is_none(), "a new limit has none: {}", limits[2]);
+
+    // This application's own editor says so when a limit has no apps.
+    call(
+        &svc,
+        "save_screen_time_settings",
+        save(json!([
+            {
+                "id": "social", "name": "Social", "sites": ["instagram.com"], "apps": [],
+                "dailyMinutes": 20,
+            },
+            { "id": "games", "apps": ["com.supercell.clashroyale"], "dailyMinutes": 0 },
+        ])),
+    )
+    .await;
+    let limits = collector_limits(svc.clone()).await;
+    assert_eq!(limits.len(), 2, "{limits:?}");
+    assert!(limits[0].get("apps").is_none(), "cleared, and left out: {}", limits[0]);
+    assert_eq!(limits[1]["apps"], json!(["com.supercell.clashroyale"]));
+    // ...and the settings read back the same way.
+    let settings = call(&svc, "screen_time_settings", json!({})).await;
+    assert!(settings["limits"][0].get("apps").is_none(), "{settings}");
+    assert_eq!(settings["limits"][1]["apps"], json!(["com.supercell.clashroyale"]));
+
+    // Apps carried over are checked like any other: a limit that is now
+    // refused for something else is refused whole, and nothing changes.
+    let e = fails(
+        &svc,
+        "save_screen_time_settings",
+        save(json!([{ "id": "games", "dailyMinutes": 0, "sessionsPerDay": 2 }])),
+    )
+    .await;
+    assert_eq!(e.code, "invalid", "{e:?}");
+    assert_eq!(collector_limits(svc.clone()).await.len(), 2);
+}
+
+/// The phone app reports under a collector of its own, with the app's
+/// package and the name its launcher shows.
+#[tokio::test]
+async fn a_phones_runs_are_taken_under_its_own_collector() {
+    let (svc, _dir) = support::vault::service(None);
+    let start = Timestamp::now() - SignedDuration::from_secs(600);
+    let end = start + SignedDuration::from_secs(240);
+    for (collector, app) in [("android", "com.instagram.android"), ("ios", "com.burbn.instagram")] {
+        let batch = json!({
+            "device": "Pixel 9",
+            "collector": collector,
+            "beats": [{
+                "kind": "app", "app": app, "name": "Instagram",
+                "start": start.to_string(), "end": end.to_string(),
+            }],
+        });
+        let report = svc
+            .call(holding(vec![Scope::All]), "record_screen_time", batch)
+            .await
+            .unwrap_or_else(|e| panic!("{collector}: {e}"));
+        assert_eq!(report["accepted"], json!(1), "{collector}: {report}");
+    }
+}
+
 // ---- what the edge refuses -------------------------------------------------
 
 #[tokio::test]

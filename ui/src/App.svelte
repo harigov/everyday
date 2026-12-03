@@ -28,6 +28,7 @@
   import { screentime } from './lib/screentime.svelte'
   import { files } from './lib/files.svelte'
   import { health, type HealthQuestion } from './lib/health.svelte'
+  import { phoneSync } from './lib/phonesync.svelte'
   import { assistant } from './lib/assistant.svelte'
   import { proposals } from './lib/proposals.svelte'
   import { purpose } from './lib/purpose.svelte'
@@ -283,6 +284,12 @@
     // A window of one app hears the recording too, not the offers: see
     // `start` itself.
     meetings.start()
+    // The phone's own half, on the phone app alone (nothing anywhere else):
+    // where its app usage, focus guard and health data stand, and the
+    // listener that asks for a sync each time the app comes back to the
+    // front. Installed once; asked again after each unlock, since a
+    // permission may have been taken away in the system's settings meanwhile.
+    void phoneSync.load()
   })
 
   // Each app tints the window with the accent of whatever it has selected:

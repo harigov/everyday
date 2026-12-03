@@ -1,13 +1,19 @@
 // The screen time app on a phone: the summary over a day, a week and a month,
 // a column read, a category chosen, the timeline, the apps and sites with the
 // picker that files each under a category, the categories with their colours,
-// and the drawer. See ../scenarios.mjs.
+// the drawer, and Screen time's settings -- this phone's own half (its app
+// usage, the focus guard and what they still need, on Android and on an
+// iPhone) and the limits editor with the apps a limit names. See
+// ../scenarios.mjs.
 //
 // The mock records two devices with a few categories, so every screen has
-// something on it. The sidebar is a drawer on a phone and a column beside the
-// app on a desktop (this runs with `--desktop` too, which clicks: the screens
-// are what `compare.py` holds still while the phone's rules change); the range
-// chips are the header's on a phone and the sidebar's on a desktop.
+// something on it; playing a phone, it records the phone too, and keeps one
+// limit naming an app. The sidebar is a drawer on a phone and a column beside
+// the app on a desktop (this runs with `--desktop` too, which clicks: the
+// screens are what `compare.py` holds still while the phone's rules change);
+// the range chips are the header's on a phone and the sidebar's on a desktop.
+// The phone's half exists only on a phone, so those scenarios stop at the
+// settings page on a desktop.
 
 import { back, press } from '../helpers.mjs'
 
@@ -68,6 +74,68 @@ const openSummaryPicker = async ({ page, settle }) => {
   await press(page.locator('.top [aria-haspopup="listbox"]').first())
   await settle()
 }
+
+// ── Settings: this phone, and the limits ───────────────────────────────
+
+/** Start again with more of the mock's flags: `ios` for an iPhone,
+ *  `phonedenied` for a person who allows nothing when the system asks. */
+async function reopen(ctx, ...flags) {
+  const url = new URL(ctx.page.url())
+  for (const flag of flags) url.searchParams.set(flag, '')
+  await ctx.page.goto(url.toString())
+  const password = ctx.page.locator('input[type=password]')
+  await password.waitFor({ timeout: 15000 })
+  await password.fill('jatayu')
+  await password.press('Enter')
+  await ctx.page.locator('.shell').waitFor({ timeout: 15000 })
+  await ctx.settle(600)
+}
+
+/** Screen time's settings, from the row at the foot of its sidebar. */
+const settings = async (ctx) => {
+  await drawer(ctx)
+  await press(ctx.page.locator('.side-row.settings').first())
+  await ctx.settle()
+}
+
+/** One of this phone's two switches, by the words on it. */
+const turnOn =
+  (words) =>
+  async ({ page, settle }) => {
+    if (desktop()) return
+    await press(page.getByRole('checkbox', { name: words }).first())
+    await settle()
+  }
+const usageOn = turnOn(/Record this phone/)
+const guardOn = turnOn(/^Focus guard/)
+
+/** The form for a new limit. */
+const newLimit = async ({ page, settle }) => {
+  await press(page.getByRole('button', { name: 'Add a limit' }))
+  await settle()
+}
+
+/** Something typed into the Apps field's box. */
+const findApp =
+  (text) =>
+  async ({ page, settle }) => {
+    await page.getByLabel('Find an app to add').fill(text)
+    await settle()
+  }
+
+/** The first app the box lists, added. */
+const addFirstApp = async ({ page, settle }) => {
+  await press(page.locator('.found-row').first())
+  await settle()
+}
+
+/** A step for a phone only: the phone's half is not there on a desktop. */
+const phoneOnly = (fn) => async (ctx) => {
+  if (!desktop()) await fn(ctx)
+}
+
+/** Reopened as an iPhone, a phone only. */
+const asIphone = phoneOnly((ctx) => reopen(ctx, 'ios'))
 
 export default {
   screentime: [
@@ -185,5 +253,89 @@ export default {
     },
     { name: 'month', run: range('Month') },
     { name: 'month-bottom', run: steps(range('Month'), scrollEnd) },
+
+    // Settings on a phone: this phone's half with nothing on yet...
+    { name: 'settings', run: settings },
+    // ...app usage and the focus guard on, everything allowed at once, the
+    // guard keeping the one limit that names an app...
+    { name: 'settings-phone-on', run: steps(settings, usageOn, guardOn) },
+    // ...the same with nothing allowed: each thing still missing a row with
+    // its button, the hint about restricted settings, and why nothing was
+    // sent...
+    {
+      name: 'settings-phone-needs',
+      run: steps(
+        phoneOnly((ctx) => reopen(ctx, 'phonedenied')),
+        settings,
+        usageOn,
+        guardOn,
+      ),
+    },
+    // ...one of them allowed from its button, and the rest still waiting...
+    {
+      name: 'settings-phone-allowed',
+      run: steps(
+        phoneOnly((ctx) => reopen(ctx, 'phonedenied')),
+        settings,
+        usageOn,
+        guardOn,
+        phoneOnly(async ({ page, settle }) => {
+          await press(page.getByRole('button', { name: 'Open settings: Usage access' }))
+          await settle()
+        }),
+      ),
+    },
+    // ...and on an iPhone, where Screen Time keeps the limits and no limit
+    // has apps chosen there yet.
+    { name: 'settings-iphone', run: steps(asIphone, settings, usageOn, guardOn) },
+
+    // The limits: the list, a new one with the apps the phone has used
+    // offered under the box, an app found by name and added, an id typed, a
+    // saved one opened, and on an iPhone the choice made there.
+    {
+      name: 'limits',
+      run: steps(settings, async ({ page, settle }) => {
+        await page.locator('#st-limits').scrollIntoViewIfNeeded()
+        await settle()
+      }),
+    },
+    { name: 'limit-new', run: steps(settings, newLimit) },
+    { name: 'limit-find-app', run: steps(settings, newLimit, findApp('you')) },
+    {
+      name: 'limit-apps',
+      run: steps(settings, newLimit, findApp('you'), addFirstApp, findApp('wh'), addFirstApp),
+    },
+    { name: 'limit-typed-id', run: steps(settings, newLimit, findApp('com.example.reader')) },
+    {
+      name: 'limit-bad-id',
+      run: steps(settings, newLimit, findApp('https://example.com'), async ({ page, settle }) => {
+        await page.getByLabel('Find an app to add').press('Enter')
+        await settle()
+      }),
+    },
+    {
+      name: 'limit-edit',
+      run: steps(
+        settings,
+        phoneOnly(async ({ page, settle }) => {
+          await press(page.getByRole('button', { name: 'Edit Social' }))
+          await settle()
+        }),
+      ),
+    },
+    {
+      name: 'limit-iphone',
+      run: steps(
+        asIphone,
+        settings,
+        phoneOnly(async ({ page, settle }) => {
+          await press(page.getByRole('button', { name: /^Choose on this iPhone what/ }).first())
+          await settle()
+        }),
+      ),
+    },
+    // A limit with neither websites nor apps: on an iPhone it covers what is
+    // chosen there, and the form says so.
+    { name: 'limit-iphone-only', run: steps(asIphone, settings, newLimit) },
   ],
 }

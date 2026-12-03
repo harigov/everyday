@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only: permission to write a few kinds of health record, so
+  that `DebugSeed` can put a day of samples into an emulator's empty Health
+  Connect and reading can be tried end to end. A release build has neither
+  these permissions nor the seed.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.health.WRITE_STEPS" />
+    <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.WRITE_SLEEP" />
+    <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
+    <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
+
+    <application>
+        <!-- `adb shell am broadcast -n app.jatayu.Jatayu/app.jatayu.phone.DebugSeedReceiver` -->
+        <!-- Exported, but only to a sender holding DUMP: the shell user (adb) has
+             it, an ordinary app cannot. -->
+        <receiver
+            android:name="app.jatayu.phone.DebugSeedReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

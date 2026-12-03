@@ -7168,8 +7168,16 @@ export interface SiteLimit {
   id: string
   /** What the person calls it. Empty: the sites, joined. */
   name: string
-  /** Bare lower-case hosts (`youtube.com`); each covers its subdomains. */
+  /** Bare lower-case hosts (`youtube.com`); each covers its subdomains.
+   *  The browser extension enforces these. */
   sites: string[]
+  /** App ids as a phone reports them -- an Android package
+   *  (`com.instagram.android`) or an iOS bundle id -- lower case. The phone
+   *  app enforces these on Android; an iPhone enforces what was chosen on
+   *  it instead (`PhoneStatus.guard.picked`). Absent when there are none.
+   *  Left out of a save, the vault keeps the apps it has for the limit (a
+   *  client older than apps knows nothing of them); `[]` clears them. */
+  apps?: string[]
   enabled: boolean
   /** Minutes of use a day across all the sites; 0 blocks them. */
   dailyMinutes: number | null
@@ -8106,7 +8114,14 @@ export interface SeriesResult {
   latest?: SamplePoint | null
 }
 
-export type Connector = 'appleExport' | 'healthAutoExport' | 'manual'
+export type Connector =
+  | 'appleExport'
+  | 'healthAutoExport'
+  | 'manual'
+  /** This app on an iPhone, reading HealthKit. */
+  | 'appleHealth'
+  /** This app on an Android phone, reading Health Connect. */
+  | 'healthConnect'
 
 export interface AutomationSeen {
   id: string
@@ -9585,4 +9600,108 @@ export interface TrashSummary {
   deletedAt: string
   /** When it will be deleted for good. Absent when nothing is ever purged. */
   purgeAt?: string
+}
+
+/** What the phone app sends to `record_phone_health`: Health Connect's or
+ *  HealthKit's records as read on the phone, mapped to metrics on the
+ *  computer (`jatayu_core::health::connect::phone`). Only the phone shell
+ *  sends it; the interface never builds one. */
+export interface PhoneHealthBatch {
+  platform: 'ios' | 'android'
+  records: PhoneRecord[]
+  workouts: PhoneWorkout[]
+  /** Readings the phone sent before and takes back, each exactly as it was
+   *  sent, because the record they came from changed there. Only Android
+   *  sends any; a HealthKit sample never changes once written. */
+  retract?: PhoneRecord[]
+}
+
+/** One reading: an iOS HealthKit type identifier or an Android record kind. */
+export interface PhoneRecord {
+  kind: string
+  /** RFC 3339. */
+  start: string
+  /** RFC 3339; the same as `start` for an instant. */
+  end: string
+  value: number
+  /** Empty: the metric's own unit. */
+  unit: string
+  /** The app or device that wrote it. */
+  source: string
+  /** The UTC offset at `start`, in minutes. */
+  offsetMin: number
+  /** iOS insulin: 1 basal, 2 bolus. */
+  meta?: number | null
+}
+
+/** One workout: an iOS activity type's raw value, or an Android activity name. */
+export interface PhoneWorkout {
+  activity: string
+  name: string
+  start: string
+  end: string
+  offsetMin: number
+  activeEnergyKcal?: number | null
+  totalEnergyKcal?: number | null
+  distanceM?: number | null
+  avgHr?: number | null
+  maxHr?: number | null
+  indoor?: boolean | null
+  source: string
+  externalId: string
+}
+
+// ── The phone's own half ─────────────────────────────────────────────
+//
+// What only the phone app can do: send its app usage to Screen time, enforce
+// Screen time's limits on the phone, and send Health Connect's or HealthKit's
+// data to Health. Answered by the phone shell itself (`phone_*`), never by
+// the computer. See docs/plans/phone.md.
+
+/** Something the phone's system has to be asked for, or a page of its
+ *  settings the person has to be sent to. */
+export type PhonePermission =
+  'usageAccess' | 'overlay' | 'notifications' | 'battery' | 'familyControls' | 'health'
+
+export type PhoneFeatureName = 'usage' | 'guard' | 'health'
+
+export interface PhoneFeature {
+  /** The person turned it on here. */
+  enabled: boolean
+  /** This phone can do it at all. */
+  available: boolean
+  /** ...and the system allows it. */
+  permitted: boolean
+  /** The last sync that did this, RFC 3339. */
+  lastAt?: string
+  /** Why the last attempt failed, in a sentence; absent when it worked. */
+  lastError?: string
+}
+
+export interface PhoneStatus {
+  platform: 'android' | 'ios'
+  /** The name this phone's app usage is filed under in Screen time. */
+  device: string
+  usage: PhoneFeature
+  guard: PhoneFeature & {
+    /** What the guard still needs, each a button to the system's page. */
+    missing: PhonePermission[]
+    /** On and enforcing. */
+    running: boolean
+    /** How many limits it is enforcing on this phone. */
+    limits: number
+    /** iPhone: what was chosen there for each limit id ("3 apps, 1 category"). */
+    picked: Record<string, string>
+  }
+  health: PhoneFeature & {
+    /** The Health source this phone sends to, once connected. */
+    sourceId?: string
+    /** What the phone said about its health store alone: Health Connect
+     *  missing or needing an update, Apple Health with new kinds of data to
+     *  choose from. Shown with Health's sources, never in Screen time. */
+    note?: string
+  }
+  /** Something the phone said about itself that is not about Health (a
+   *  guard plan it could not keep), or why it could not be asked. */
+  note?: string
 }

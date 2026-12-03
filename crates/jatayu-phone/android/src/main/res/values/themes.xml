@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The theme of the plugin's own screens (the block screen and the Health
+  Connect rationale), light here and dark in values-night. A platform theme
+  rather than the app's: a library cannot name the app's resources, and
+  these screens must draw before the app has done anything. Light
+  navigation-bar icons come in at API 27, in values-v27.
+-->
+<resources>
+    <style name="Theme.JatayuPhone" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

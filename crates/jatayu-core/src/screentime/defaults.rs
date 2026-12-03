@@ -14,6 +14,11 @@
 //! below is keyed lower-case, and an id is looked up as it came and then
 //! without a trailing `.exe` or `.desktop`, so `code.exe` and `code` find
 //! the same row and the tables need not list both.
+//!
+//! A phone adds two more: the phone app reports an Android app by its
+//! package (`com.instagram.android`) and an iPhone app by its bundle id
+//! (`com.burbn.instagram`), and the tables know both for the apps people
+//! most often want to see or limit.
 
 use super::ScreenCategory;
 
@@ -314,6 +319,128 @@ const APPS: &[(&str, &str)] = &[
     ("org.gnome.systemmonitor", UTILITIES),
     ("gnome-system-monitor", UTILITIES),
     ("com.apple.activitymonitor", UTILITIES),
+    // ---- phones -----------------------------------------------------------
+    // The phone app reports an Android app by its package and an iPhone app
+    // by its bundle id, lower-cased here as every key is. Where the two
+    // platforms agree (`com.zhiliaoapp.musically`,
+    // `com.microsoft.office.outlook`) one row serves both; an id a desktop
+    // shares (`net.whatsapp.whatsapp`, `com.spotify.client`,
+    // `com.apple.mobilesms`, `com.amazon.kindle`) is listed above, once.
+    // Browsers are not here: like the desktop ones, they are in `BROWSERS`
+    // and their time belongs to the sites seen in them.
+    // Social.
+    ("com.instagram.android", SOCIAL),
+    ("com.burbn.instagram", SOCIAL),
+    ("com.facebook.katana", SOCIAL),
+    ("com.facebook.lite", SOCIAL),
+    ("com.facebook.facebook", SOCIAL),
+    ("com.zhiliaoapp.musically", SOCIAL),
+    ("com.ss.android.ugc.trill", SOCIAL),
+    ("com.reddit.frontpage", SOCIAL),
+    ("com.reddit.reddit", SOCIAL),
+    ("com.twitter.android", SOCIAL),
+    ("com.atebits.tweetie2", SOCIAL),
+    ("com.instagram.barcelona", SOCIAL),
+    ("com.burbn.barcelona", SOCIAL),
+    ("com.snapchat.android", SOCIAL),
+    ("com.toyopagroup.picaboo", SOCIAL),
+    ("com.linkedin.android", SOCIAL),
+    ("com.linkedin.linkedin", SOCIAL),
+    ("com.pinterest", SOCIAL),
+    ("pinterest", SOCIAL),
+    ("xyz.blueskyweb.app", SOCIAL),
+    ("org.joinmastodon.android", SOCIAL),
+    ("org.joinmastodon.app", SOCIAL),
+    // Messages, mail and calls.
+    ("com.whatsapp", COMMUNICATION),
+    ("com.whatsapp.w4b", COMMUNICATION),
+    ("net.whatsapp.whatsappsmb", COMMUNICATION),
+    ("com.facebook.orca", COMMUNICATION),
+    ("com.facebook.messenger", COMMUNICATION),
+    ("org.telegram.messenger", COMMUNICATION),
+    ("ph.telegra.telegraph", COMMUNICATION),
+    ("org.thoughtcrime.securesms", COMMUNICATION),
+    ("org.whispersystems.signal", COMMUNICATION),
+    ("com.discord", COMMUNICATION),
+    ("com.hammerandchisel.discord", COMMUNICATION),
+    ("com.slack", COMMUNICATION),
+    ("com.tinyspeck.chatlyio", COMMUNICATION),
+    ("com.microsoft.skype.teams", COMMUNICATION),
+    ("us.zoom.videomeetings", COMMUNICATION),
+    ("com.google.android.apps.tachyon", COMMUNICATION),
+    ("com.google.android.apps.meetings", COMMUNICATION),
+    ("im.vector.app", COMMUNICATION),
+    ("com.google.android.gm", COMMUNICATION),
+    ("com.google.gmail", COMMUNICATION),
+    ("com.microsoft.office.outlook", COMMUNICATION),
+    ("ch.protonmail.android", COMMUNICATION),
+    ("ch.protonmail.protonmail", COMMUNICATION),
+    ("com.apple.mobilemail", COMMUNICATION),
+    ("com.google.android.apps.messaging", COMMUNICATION),
+    ("com.samsung.android.messaging", COMMUNICATION),
+    ("com.apple.mobilephone", COMMUNICATION),
+    ("com.google.android.dialer", COMMUNICATION),
+    ("com.samsung.android.dialer", COMMUNICATION),
+    ("com.android.dialer", COMMUNICATION),
+    // Music and video.
+    ("com.google.android.youtube", ENTERTAINMENT),
+    ("com.google.ios.youtube", ENTERTAINMENT),
+    ("com.google.android.apps.youtube.music", ENTERTAINMENT),
+    ("com.google.ios.youtubemusic", ENTERTAINMENT),
+    ("com.spotify.music", ENTERTAINMENT),
+    ("com.apple.android.music", ENTERTAINMENT),
+    ("com.netflix.mediaclient", ENTERTAINMENT),
+    ("com.netflix.netflix", ENTERTAINMENT),
+    ("com.amazon.avod.thirdpartyclient", ENTERTAINMENT),
+    ("com.amazon.aiv.aivapp", ENTERTAINMENT),
+    ("com.disney.disneyplus", ENTERTAINMENT),
+    ("tv.twitch.android.app", ENTERTAINMENT),
+    ("tv.twitch", ENTERTAINMENT),
+    ("au.com.shiftyjelly.pocketcasts", ENTERTAINMENT),
+    ("au.com.shiftyjelly.podcasts", ENTERTAINMENT),
+    // Reading and learning.
+    ("com.duolingo", LEARNING),
+    ("com.duolingo.duolingomobile", LEARNING),
+    ("com.amazon.lassen", LEARNING),
+    ("com.apple.ibooks", LEARNING),
+    ("com.google.android.apps.books", LEARNING),
+    // Work.
+    ("com.microsoft.office.word", WORK),
+    ("com.microsoft.office.excel", WORK),
+    ("com.microsoft.office.powerpoint", WORK),
+    ("com.google.android.apps.docs.editors.docs", WORK),
+    ("com.google.android.apps.docs.editors.sheets", WORK),
+    ("com.google.docs", WORK),
+    ("com.google.sheets", WORK),
+    // The phone itself.
+    ("com.android.settings", UTILITIES),
+    ("com.apple.preferences", UTILITIES),
+    ("com.apple.camera", UTILITIES),
+    ("com.google.android.googlecamera", UTILITIES),
+    ("com.sec.android.app.camera", UTILITIES),
+    ("com.android.camera2", UTILITIES),
+    ("com.apple.mobileslideshow", UTILITIES),
+    ("com.google.android.apps.photos", UTILITIES),
+    ("com.google.photos", UTILITIES),
+    ("com.sec.android.gallery3d", UTILITIES),
+    ("com.apple.mobilecal", UTILITIES),
+    ("com.google.android.calendar", UTILITIES),
+    ("com.google.calendar", UTILITIES),
+    ("com.samsung.android.calendar", UTILITIES),
+    ("com.apple.maps", UTILITIES),
+    ("com.google.android.apps.maps", UTILITIES),
+    ("com.google.maps", UTILITIES),
+    ("com.apple.appstore", UTILITIES),
+    ("com.android.vending", UTILITIES),
+    ("com.google.android.googlequicksearchbox", UTILITIES),
+    ("com.google.googlemobile", UTILITIES),
+    ("com.google.android.apps.docs", UTILITIES),
+    ("com.google.drive", UTILITIES),
+    ("com.google.android.deskclock", UTILITIES),
+    ("com.apple.mobiletimer", UTILITIES),
+    ("com.google.android.calculator", UTILITIES),
+    ("com.amazon.mshop.android.shopping", UTILITIES),
+    ("com.amazon.amazon", UTILITIES),
 ];
 
 /// Well-known sites, by registrable domain (or a host, for the few that
@@ -512,7 +639,8 @@ const SITES: &[(&str, &str)] = &[
 
 /// The usual ids of web browsers on every platform, lower-case and without
 /// `.exe` or `.desktop`: desktop-file and Flatpak ids, X11 classes,
-/// executables, and macOS bundle ids.
+/// executables, macOS bundle ids, and a phone's Android packages and iOS
+/// bundle ids.
 const BROWSERS: &[&str] = &[
     // Firefox and its family.
     "firefox",
@@ -625,6 +753,27 @@ const BROWSERS: &[&str] = &[
     "ladybird",
     "org.ladybird.ladybird",
     "iexplore",
+    // Phones: Android packages and iOS bundle ids. A phone's own Firefox
+    // (`org.mozilla.firefox`) and Brave (`com.brave.browser`) share their
+    // ids with the desktop ones above.
+    "com.android.chrome",
+    "com.chrome.beta",
+    "com.google.chrome.ios",
+    "org.mozilla.fenix",
+    "org.mozilla.firefox_beta",
+    "org.mozilla.focus",
+    "org.mozilla.ios.firefox",
+    "org.mozilla.ios.focus",
+    "com.microsoft.emmx",
+    "com.microsoft.msedge",
+    "com.sec.android.app.sbrowser",
+    "com.duckduckgo.mobile.android",
+    "com.duckduckgo.mobile.ios",
+    "com.brave.ios.browser",
+    "com.opera.browser",
+    "com.opera.mini.native",
+    "com.vivaldi.browser",
+    "com.apple.mobilesafari",
 ];
 
 /// Friendlier names for well-known app ids, lower-case and without `.exe`
@@ -811,6 +960,144 @@ const NAMES: &[(&str, &str)] = &[
     ("bitwarden", "Bitwarden"),
     ("org.keepassxc.keepassxc", "KeePassXC"),
     ("taskmgr", "Task Manager"),
+    // ---- phones: Android packages and iOS bundle ids, as in `APPS` -------
+    // Browsers.
+    ("com.android.chrome", "Chrome"),
+    ("com.chrome.beta", "Chrome Beta"),
+    ("com.google.chrome.ios", "Chrome"),
+    ("org.mozilla.fenix", "Firefox Nightly"),
+    ("org.mozilla.firefox_beta", "Firefox Beta"),
+    ("org.mozilla.focus", "Firefox Focus"),
+    ("org.mozilla.ios.firefox", "Firefox"),
+    ("org.mozilla.ios.focus", "Firefox Focus"),
+    ("com.microsoft.emmx", "Edge"),
+    ("com.microsoft.msedge", "Edge"),
+    ("com.sec.android.app.sbrowser", "Samsung Internet"),
+    ("com.duckduckgo.mobile.android", "DuckDuckGo"),
+    ("com.duckduckgo.mobile.ios", "DuckDuckGo"),
+    ("com.brave.ios.browser", "Brave"),
+    ("com.opera.browser", "Opera"),
+    ("com.opera.mini.native", "Opera Mini"),
+    ("com.vivaldi.browser", "Vivaldi"),
+    ("com.apple.mobilesafari", "Safari"),
+    // Social.
+    ("com.instagram.android", "Instagram"),
+    ("com.burbn.instagram", "Instagram"),
+    ("com.facebook.katana", "Facebook"),
+    ("com.facebook.lite", "Facebook Lite"),
+    ("com.facebook.facebook", "Facebook"),
+    ("com.zhiliaoapp.musically", "TikTok"),
+    ("com.ss.android.ugc.trill", "TikTok"),
+    ("com.reddit.frontpage", "Reddit"),
+    ("com.reddit.reddit", "Reddit"),
+    ("com.twitter.android", "X"),
+    ("com.atebits.tweetie2", "X"),
+    ("com.instagram.barcelona", "Threads"),
+    ("com.burbn.barcelona", "Threads"),
+    ("com.snapchat.android", "Snapchat"),
+    ("com.toyopagroup.picaboo", "Snapchat"),
+    ("com.linkedin.android", "LinkedIn"),
+    ("com.linkedin.linkedin", "LinkedIn"),
+    ("com.pinterest", "Pinterest"),
+    ("pinterest", "Pinterest"),
+    ("xyz.blueskyweb.app", "Bluesky"),
+    ("org.joinmastodon.android", "Mastodon"),
+    ("org.joinmastodon.app", "Mastodon"),
+    // Messages, mail and calls.
+    ("com.whatsapp", "WhatsApp"),
+    ("net.whatsapp.whatsapp", "WhatsApp"),
+    ("com.whatsapp.w4b", "WhatsApp Business"),
+    ("net.whatsapp.whatsappsmb", "WhatsApp Business"),
+    ("com.facebook.orca", "Messenger"),
+    ("com.facebook.messenger", "Messenger"),
+    ("org.telegram.messenger", "Telegram"),
+    ("ph.telegra.telegraph", "Telegram"),
+    ("org.thoughtcrime.securesms", "Signal"),
+    ("org.whispersystems.signal", "Signal"),
+    ("com.discord", "Discord"),
+    ("com.hammerandchisel.discord", "Discord"),
+    ("com.slack", "Slack"),
+    ("com.tinyspeck.chatlyio", "Slack"),
+    ("com.microsoft.teams", "Teams"),
+    ("com.microsoft.skype.teams", "Teams"),
+    ("us.zoom.videomeetings", "Zoom"),
+    ("com.google.android.apps.tachyon", "Google Meet"),
+    ("com.google.android.apps.meetings", "Google Meet"),
+    ("im.vector.app", "Element"),
+    ("com.google.android.gm", "Gmail"),
+    ("com.google.gmail", "Gmail"),
+    ("com.microsoft.office.outlook", "Outlook"),
+    ("ch.protonmail.android", "Proton Mail"),
+    ("ch.protonmail.protonmail", "Proton Mail"),
+    ("com.apple.mobilemail", "Mail"),
+    ("com.google.android.apps.messaging", "Messages"),
+    ("com.samsung.android.messaging", "Messages"),
+    ("com.apple.mobilephone", "Phone"),
+    ("com.apple.facetime", "FaceTime"),
+    ("com.google.android.dialer", "Phone"),
+    ("com.samsung.android.dialer", "Phone"),
+    ("com.android.dialer", "Phone"),
+    // Music and video.
+    ("com.google.android.youtube", "YouTube"),
+    ("com.google.ios.youtube", "YouTube"),
+    ("com.google.android.apps.youtube.music", "YouTube Music"),
+    ("com.google.ios.youtubemusic", "YouTube Music"),
+    ("com.spotify.music", "Spotify"),
+    ("com.apple.android.music", "Apple Music"),
+    ("com.netflix.mediaclient", "Netflix"),
+    ("com.netflix.netflix", "Netflix"),
+    ("com.amazon.avod.thirdpartyclient", "Prime Video"),
+    ("com.amazon.aiv.aivapp", "Prime Video"),
+    ("com.disney.disneyplus", "Disney+"),
+    ("tv.twitch.android.app", "Twitch"),
+    ("tv.twitch", "Twitch"),
+    ("au.com.shiftyjelly.pocketcasts", "Pocket Casts"),
+    ("au.com.shiftyjelly.podcasts", "Pocket Casts"),
+    // Reading, learning and work.
+    ("com.duolingo", "Duolingo"),
+    ("com.duolingo.duolingomobile", "Duolingo"),
+    ("com.amazon.kindle", "Kindle"),
+    ("com.amazon.lassen", "Kindle"),
+    ("com.apple.ibooks", "Books"),
+    ("com.google.android.apps.books", "Google Play Books"),
+    ("com.microsoft.office.word", "Word"),
+    ("com.microsoft.office.excel", "Excel"),
+    ("com.microsoft.office.powerpoint", "PowerPoint"),
+    ("com.google.android.apps.docs.editors.docs", "Google Docs"),
+    ("com.google.android.apps.docs.editors.sheets", "Google Sheets"),
+    ("com.google.docs", "Google Docs"),
+    ("com.google.sheets", "Google Sheets"),
+    ("notion.id", "Notion"),
+    // The phone itself.
+    ("com.android.settings", "Settings"),
+    ("com.apple.preferences", "Settings"),
+    ("com.apple.camera", "Camera"),
+    ("com.google.android.googlecamera", "Camera"),
+    ("com.sec.android.app.camera", "Camera"),
+    ("com.android.camera2", "Camera"),
+    ("com.apple.mobileslideshow", "Photos"),
+    ("com.google.android.apps.photos", "Google Photos"),
+    ("com.google.photos", "Google Photos"),
+    ("com.sec.android.gallery3d", "Gallery"),
+    ("com.apple.mobilecal", "Calendar"),
+    ("com.google.android.calendar", "Google Calendar"),
+    ("com.google.calendar", "Google Calendar"),
+    ("com.samsung.android.calendar", "Calendar"),
+    ("com.apple.maps", "Maps"),
+    ("com.google.android.apps.maps", "Google Maps"),
+    ("com.google.maps", "Google Maps"),
+    ("com.apple.appstore", "App Store"),
+    ("com.android.vending", "Play Store"),
+    ("com.google.android.googlequicksearchbox", "Google"),
+    ("com.google.googlemobile", "Google"),
+    ("com.google.android.apps.docs", "Google Drive"),
+    ("com.google.drive", "Google Drive"),
+    ("com.google.android.deskclock", "Clock"),
+    ("com.apple.mobiletimer", "Clock"),
+    ("com.google.android.calculator", "Calculator"),
+    ("com.apple.calculator", "Calculator"),
+    ("com.amazon.mshop.android.shopping", "Amazon"),
+    ("com.amazon.amazon", "Amazon"),
 ];
 
 /// An app id as the tables key it: lower-case, trimmed, and the ids to try
@@ -1000,6 +1287,94 @@ mod tests {
         }
         for old in ["KarmaYoga-App", "karmayoga-app.desktop", "app.karmayogi.KarmaYoga"] {
             assert_eq!(friendly_name(old), Some("Jatayu"), "{old}");
+        }
+    }
+
+    /// The phone app reports Android packages and iOS bundle ids as the
+    /// platform spells them; each finds its category and its name whatever
+    /// the case, and a phone's browsers are browsers.
+    #[test]
+    fn phone_apps_are_known_on_both_platforms() {
+        for (android, ios, category, name) in [
+            ("com.whatsapp", "net.whatsapp.WhatsApp", "communication", "WhatsApp"),
+            ("com.instagram.android", "com.burbn.instagram", "social", "Instagram"),
+            ("com.facebook.katana", "com.facebook.Facebook", "social", "Facebook"),
+            ("com.facebook.orca", "com.facebook.Messenger", "communication", "Messenger"),
+            ("com.ss.android.ugc.trill", "com.zhiliaoapp.musically", "social", "TikTok"),
+            ("com.google.android.youtube", "com.google.ios.youtube", "entertainment", "YouTube"),
+            ("com.reddit.frontpage", "com.reddit.Reddit", "social", "Reddit"),
+            ("com.twitter.android", "com.atebits.Tweetie2", "social", "X"),
+            ("com.instagram.barcelona", "com.burbn.barcelona", "social", "Threads"),
+            ("com.snapchat.android", "com.toyopagroup.picaboo", "social", "Snapchat"),
+            ("com.linkedin.android", "com.linkedin.LinkedIn", "social", "LinkedIn"),
+            ("com.pinterest", "pinterest", "social", "Pinterest"),
+            ("com.discord", "com.hammerandchisel.discord", "communication", "Discord"),
+            ("com.Slack", "com.tinyspeck.chatlyio", "communication", "Slack"),
+            ("com.spotify.music", "com.spotify.client", "entertainment", "Spotify"),
+            ("com.netflix.mediaclient", "com.netflix.Netflix", "entertainment", "Netflix"),
+            (
+                "com.amazon.avod.thirdpartyclient",
+                "com.amazon.aiv.AIVApp",
+                "entertainment",
+                "Prime Video",
+            ),
+            ("com.google.android.gm", "com.google.Gmail", "communication", "Gmail"),
+            (
+                "com.microsoft.office.outlook",
+                "com.microsoft.Office.Outlook",
+                "communication",
+                "Outlook",
+            ),
+            ("com.google.android.apps.maps", "com.google.Maps", "utilities", "Google Maps"),
+            ("org.telegram.messenger", "ph.telegra.Telegraph", "communication", "Telegram"),
+            ("org.thoughtcrime.securesms", "org.whispersystems.signal", "communication", "Signal"),
+            ("com.duolingo", "com.duolingo.DuolingoMobile", "learning", "Duolingo"),
+            ("com.amazon.kindle", "com.amazon.Lassen", "learning", "Kindle"),
+            (
+                "com.google.android.apps.messaging",
+                "com.apple.MobileSMS",
+                "communication",
+                "Messages",
+            ),
+            ("com.google.android.dialer", "com.apple.mobilephone", "communication", "Phone"),
+            ("com.google.android.GoogleCamera", "com.apple.camera", "utilities", "Camera"),
+            ("com.android.settings", "com.apple.Preferences", "utilities", "Settings"),
+            ("com.google.android.calendar", "com.google.calendar", "utilities", "Google Calendar"),
+            ("com.google.android.apps.photos", "com.google.photos", "utilities", "Google Photos"),
+        ] {
+            for id in [android, ios] {
+                assert_eq!(suggest(&format!("app:{id}")), Some(category), "{id}");
+                assert_eq!(friendly_name(id), Some(name), "{id}");
+                assert!(!is_browser(id), "{id}");
+            }
+        }
+        for (id, name) in [
+            ("com.apple.mobilemail", "Mail"),
+            ("com.apple.mobileslideshow", "Photos"),
+            ("com.apple.mobilecal", "Calendar"),
+            ("com.zhiliaoapp.musically", "TikTok"),
+        ] {
+            assert!(suggest(&format!("app:{id}")).is_some(), "{id}");
+            assert_eq!(friendly_name(id), Some(name), "{id}");
+        }
+        for (id, name) in [
+            ("com.android.chrome", "Chrome"),
+            ("com.google.chrome.ios", "Chrome"),
+            ("org.mozilla.firefox", "Firefox"),
+            ("org.mozilla.ios.Firefox", "Firefox"),
+            ("com.microsoft.emmx", "Edge"),
+            ("com.microsoft.msedge", "Edge"),
+            ("com.sec.android.app.sbrowser", "Samsung Internet"),
+            ("com.duckduckgo.mobile.android", "DuckDuckGo"),
+            ("com.duckduckgo.mobile.ios", "DuckDuckGo"),
+            ("com.brave.browser", "Brave"),
+            ("com.apple.mobilesafari", "Safari"),
+        ] {
+            assert!(is_browser(id), "{id}");
+            assert_eq!(friendly_name(id), Some(name), "{id}");
+            // A browser's time belongs to its sites, so it has no category
+            // of its own, on a phone as on a desktop.
+            assert_eq!(suggest(&format!("app:{id}")), None, "{id}");
         }
     }
 

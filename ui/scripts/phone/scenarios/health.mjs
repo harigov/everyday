@@ -2,7 +2,8 @@
 // vitals, nutrition, medications, conditions, records), what each opens --
 // a workout, a measurement, a meal, a medicine, a condition, a document, a
 // test -- the editors and sheets over them, and the sources and import in
-// Health's settings. See ../scenarios.mjs.
+// Health's settings, with the phone's own health store connected as a source
+// of its own on Android and on an iPhone. See ../scenarios.mjs.
 //
 // The mock's clock is Wednesday 25 November, 10:30, with sixty days behind
 // it: a watch and a phone as sources, two workouts this week, metformin
@@ -136,6 +137,54 @@ const scrollTo =
 
 /** A phone's setup: the key is made once the person has agreed to a new one. */
 const openPush = steps(openSettings, tapButton('Phone setup…'), tapButton('Make a new key'))
+
+/** Start again with more in the address: `ios` for the mock's phone to be an
+ *  iPhone, `phonehealth` for the vault to have another phone's source,
+ *  `nohealth` for the phone to have no health store to read. */
+const reopen = (params) => async (ctx) => {
+  const url = new URL(ctx.page.url())
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
+  await ctx.page.goto(url.toString())
+  const password = ctx.page.locator('input[type=password]')
+  await password.waitFor({ timeout: 15000 })
+  await password.fill('jatayu')
+  await password.press('Enter')
+  await ctx.page.locator('.shell').waitFor({ timeout: 15000 })
+  await ctx.settle(600)
+}
+
+/** Steps only a phone has: a desktop has no phone shell, so no store of its
+ *  own to connect, and there these screens are Health's settings as ever. */
+const phoneOnly =
+  (...fns) =>
+  async (ctx) => {
+    if (desktop()) return
+    for (const fn of fns) await fn(ctx)
+  }
+
+/** A source's card, by something on it, scrolled into view. */
+const toCard =
+  (text) =>
+  async ({ page, settle }) => {
+    await page.locator('.card', { hasText: text }).first().scrollIntoViewIfNeeded()
+    await settle()
+  }
+
+/** The phone's own store connected -- access asked for, the source made on
+ *  the computer, a first sync -- and its card. */
+const connectAndroid = phoneOnly(
+  openSettings,
+  tapButton('Connect Health Connect'),
+  async ({ settle }) => settle(600),
+  toCard('This phone'),
+)
+const iphone = phoneOnly(reopen({ ios: '' }), openSettings)
+const connectIphone = phoneOnly(
+  iphone,
+  tapButton('Connect Apple Health'),
+  async ({ settle }) => settle(600),
+  toCard('This phone'),
+)
 
 /**
  * A day's readings sit under its entry in the journal: the entry opened, and
@@ -352,6 +401,51 @@ export default {
     { name: 'settings-push-bottom', run: steps(openPush, scrollEnd) },
     { name: 'settings-import', run: steps(openSettings, scrollTo('#import-head')) },
     { name: 'settings-bottom', run: steps(openSettings, scrollEnd) },
+
+    // The phone's own health store as a source. `settings` above is an
+    // Android phone before it connects ("Connect Health Connect" first, Health
+    // Auto Export second); these are after, stopped, paused on the computer,
+    // deleting it, a phone without Health Connect, and the same on an iPhone.
+    // On a desktop they are skipped.
+    { name: 'settings-phone-connected', run: connectAndroid },
+    {
+      name: 'settings-phone-stopped',
+      run: steps(connectAndroid, phoneOnly(tapButton('Stop sending'), toCard('This phone'))),
+    },
+    {
+      name: 'settings-phone-paused',
+      run: steps(
+        connectAndroid,
+        phoneOnly(async ({ page, settle }) => {
+          const card = page.locator('.card', { hasText: 'This phone' }).first()
+          await press(card.getByRole('button', { name: 'Pause', exact: true }))
+          await settle()
+        }, toCard('This phone')),
+      ),
+    },
+    {
+      name: 'settings-phone-delete',
+      run: steps(
+        connectAndroid,
+        phoneOnly(async ({ page, settle }) => {
+          const card = page.locator('.card', { hasText: 'This phone' }).first()
+          await press(card.getByRole('button', { name: 'Delete…' }))
+          await settle()
+        }),
+      ),
+    },
+    {
+      name: 'settings-phone-no-health-connect',
+      run: phoneOnly(reopen({ nohealth: '' }), openSettings),
+    },
+    { name: 'settings-phone-ios', run: iphone },
+    { name: 'settings-phone-ios-connected', run: connectIphone },
+    // Another phone's source, as any other device sees it: which phone's app
+    // sends to it, and no setup of its own. A desktop shows it too.
+    {
+      name: 'settings-phone-other',
+      run: steps(reopen({ phonehealth: '' }), openSettings, toCard('Work iPhone')),
+    },
 
     // A day's readings under its journal entry: the chips, the panel that
     // records one, the field that records anything.

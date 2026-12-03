@@ -3,7 +3,8 @@
   // device to believe when two of them saw the same thing.
   //
   // A source is one connection -- the iPhone sending on its own through
-  // Health Auto Export, an Apple Health export file, readings typed here.
+  // Health Auto Export, this app on a phone reading Apple Health or Health
+  // Connect there, an Apple Health export file, readings typed here.
   // Its card says when it was last heard from, how much it has brought,
   // which devices that was (a Watch, a phone, a scale) and, for the phone,
   // each automation that has pushed: its name, the window it asked for, and
@@ -16,12 +17,28 @@
   // so only the first one in this list that reported in it is counted.
   // The list is the devices every source has named, with the saved order
   // first; moving one saves the whole order.
+  //
+  // On the phone app the phone itself is a way in too: its own health store,
+  // read by this app and sent to a source the phone shell connects on the
+  // computer (docs/plans/phone.md). Connecting asks the phone for access,
+  // makes the source and syncs; that source's card is marked as this phone's
+  // and has the phone's own last sync, "Sync now" and "Stop sending". Paused
+  // on the computer, the phone reads and sends nothing, and the card says so
+  // rather than calling it a failure; resuming it there syncs at once.
+  // Stopped by the phone itself -- its source deleted on the computer -- the
+  // reason stays under the offer to connect again.
+  // Health Auto Export stays offered, second: it sends from an iPhone with
+  // this app closed, which this app cannot. Anywhere else a phone's source
+  // is a card that says which phone sends to it.
 
   import { health } from '../lib/health.svelte'
+  import { isPhoneApp } from '../lib/health'
+  import { sentence } from '../lib/chat'
   import { focusOnMount } from '../lib/focus'
   import { relativeTime } from '../lib/format'
   import type { IconName } from '../lib/icons'
-  import type { Connector, HealthSource, HealthSourceId } from '../lib/types'
+  import { phoneSync } from '../lib/phonesync.svelte'
+  import type { Connector, HealthSource, HealthSourceId, PhoneStatus } from '../lib/types'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import HealthPushSetup from './HealthPushSetup.svelte'
   import Icon from './Icon.svelte'
@@ -30,12 +47,21 @@
     appleExport: 'Apple Health export',
     healthAutoExport: 'iPhone, through Health Auto Export',
     manual: 'Typed in here',
+    appleHealth: 'Apple Health (this app on an iPhone)',
+    healthConnect: 'Health Connect (this app on Android)',
   }
   const ICONS: Record<Connector, IconName> = {
     appleExport: 'archive',
     healthAutoExport: 'globe',
     manual: 'pencil',
+    appleHealth: 'smartphone',
+    healthConnect: 'smartphone',
   }
+
+  /** Where Health Connect comes from, for a phone that cannot read it: said
+   *  after whatever the phone said about it ("needs an update"). */
+  const HEALTH_CONNECT_WHERE =
+    'It comes with Android 14 and later, and from the Play Store on Android 9 to 13.'
 
   const settings = $derived(health.settings)
 
@@ -61,6 +87,90 @@
     } finally {
       connecting = false
     }
+  }
+
+  // ── this phone ───────────────────────────────────────────────────────
+  //
+  // Turning it on, syncing and stopping are the phone shell's (`phoneSync`),
+  // which answers with the phone's whole status; the source is the vault's,
+  // made or fed by the shell on the computer, so after each the sources are
+  // read again.
+
+  /** Why the last of this phone's buttons failed, in the shell's words. Kept
+   *  here, not read from `phoneSync.error`, which Screen time's calls set too. */
+  let phoneProblem = $state('')
+  /** Which of this phone's buttons is waiting for the shell. */
+  let phoneWorking = $state<'connect' | 'allow' | 'sync' | 'stop' | null>(null)
+
+  if (phoneSync.here) void phoneSync.load().then(() => (phoneProblem = phoneSync.error))
+
+  /** This phone, as its shell last said; null anywhere but the phone app. */
+  const phone = $derived(phoneSync.here ? phoneSync.status : null)
+  /** What this phone's own health store is called. */
+  const store = $derived(phone?.platform === 'ios' ? 'Apple Health' : 'Health Connect')
+  /** The source this phone sends to, once it has connected one. */
+  const mine = $derived(phone?.health.sourceId ?? null)
+  /** Offered while this phone could send and does not. */
+  const offerPhone = $derived(!!phone && phone.health.available && !phone.health.enabled)
+  /** What the phone said about its health store, as a sentence; empty when
+   *  it said nothing. Only Health's own (`health.note`): what the phone says
+   *  about its guard belongs to Screen time. */
+  const storeNote = $derived(phone?.health.note ? sentence(phone.health.note) : '')
+  /** Why this phone's store cannot be read, when it cannot -- with the
+   *  phone's own sentence if it gave one ("Health Connect needs an update"),
+   *  and on Android where to get Health Connect after it. */
+  const unavailable = $derived.by(() => {
+    if (!phone || phone.health.available) return ''
+    if (phone.platform === 'ios') {
+      return ['Apple Health can’t be read on this device.', storeNote].filter(Boolean).join(' ')
+    }
+    const parts = ['Health Connect can’t be read on this phone.', storeNote, HEALTH_CONNECT_WHERE]
+    return parts.filter(Boolean).join(' ')
+  })
+  /** An iPhone with something to say about Apple Health while it can be
+   *  read: new kinds of data to choose from since it was asked, or why
+   *  asking failed. Apple's sheet is offered again, even with something
+   *  already allowed. */
+  const askAgain = $derived(phone?.platform === 'ios' && phone.health.available && !!storeNote)
+  /** This phone sends, but to no source in the list: one somebody deleted on
+   *  another device, or none at all. Not said before the list is first read,
+   *  nor while a button is still at work, when it is about to be read again. */
+  const lost = $derived(
+    !!phone &&
+      phone.health.enabled &&
+      health.loaded &&
+      phoneWorking === null &&
+      !health.sources.some((s) => s.id === mine),
+  )
+
+  async function onPhone(
+    what: NonNullable<typeof phoneWorking>,
+    call: () => Promise<void>,
+  ): Promise<void> {
+    phoneWorking = what
+    try {
+      await call()
+      phoneProblem = phoneSync.error
+      await health.reloadSources()
+    } finally {
+      phoneWorking = null
+    }
+  }
+
+  /** Ask the phone's store for access, connect this phone's source on the
+   *  computer, and send what it has: the shell does all three. */
+  const connectPhone = () => onPhone('connect', () => phoneSync.enable('health', true))
+  /** The system's sheet of what this app may read, again. */
+  const allowPhone = () => onPhone('allow', () => phoneSync.permission('health'))
+  const syncPhone = () => onPhone('sync', () => phoneSync.sync())
+  /** The source and what it brought stay; the phone stops reading and sending. */
+  const stopPhone = () => onPhone('stop', () => phoneSync.enable('health', false))
+
+  /** Delete a source, asking first. This phone's own, while it sends, also
+   *  stops the phone sending to a source that would no longer be there. */
+  function deleteSource(s: HealthSource) {
+    const sending = phone !== null && s.id === mine && phone.health.enabled
+    health.deleteSource(s, sending ? stopPhone : undefined)
   }
 
   // ── renaming and pausing ─────────────────────────────────────────────
@@ -94,8 +204,14 @@
     }
   }
 
-  function togglePaused(s: HealthSource) {
-    void health.saveSource({ ...$state.snapshot(s), paused: !s.paused })
+  /** Pause or resume a source. This phone's own, resumed while it sends,
+   *  syncs at once: it read nothing while paused, and its next sync could be
+   *  ten minutes off. */
+  async function togglePaused(s: HealthSource) {
+    const resuming = s.paused
+    const ownSending = phone !== null && s.id === mine && phone.health.enabled
+    const saved = await health.saveSource({ ...$state.snapshot(s), paused: !s.paused })
+    if (saved && resuming && ownSending) await syncPhone()
   }
 
   // ── which device counts first ────────────────────────────────────────
@@ -148,13 +264,94 @@
   }
 </script>
 
+<!-- This phone's part of its own source: when it last sent, what it still
+     needs, and the buttons that sync or stop it. On the source's card, or on
+     its own when the source is not in the list. `paused`: the computer holds
+     the source paused, and so refuses what the phone would send. -->
+{#snippet thisPhone(h: PhoneStatus['health'], paused: boolean)}
+  <div class="here">
+    {#if !h.enabled}
+      <p class="hint">This phone no longer sends to it.</p>
+    {:else}
+      <p class="hint">
+        This phone sends when the app opens, when you come back to it, and every ten minutes while
+        it is open. {h.lastAt ? `Last sync ${relativeTime(h.lastAt)}.` : 'It has not synced yet.'}
+      </p>
+      {#if !h.permitted}
+        <p class="hint">
+          {phone?.platform === 'ios'
+            ? 'Apple Health has not been asked yet what this app may read.'
+            : 'Health Connect has not let this app read anything yet.'}
+        </p>
+      {:else if phone?.platform === 'ios'}
+        <p class="hint">
+          Apple Health never tells an app what it may read, so if something you expect does not
+          arrive, look in Settings → Privacy &amp; Security → Health → Jatayu.
+        </p>
+      {/if}
+      {#if storeNote && h.available}
+        <p class="hint">{storeNote}</p>
+      {/if}
+      {#if paused}
+        <p class="hint">
+          Sending is paused on the computer, so this phone reads and sends nothing. Resume starts it
+          again.
+        </p>
+      {:else if h.lastError}
+        <p class="error" role="status">The last sync failed: {h.lastError}</p>
+      {/if}
+      <div class="here-actions">
+        {#if !h.permitted || askAgain}
+          <button
+            class="btn btn-primary btn-sm"
+            disabled={phoneSync.busy}
+            onclick={() => void allowPhone()}
+          >
+            {phoneWorking === 'allow' ? 'Asking…' : 'Choose what it may read…'}
+          </button>
+        {/if}
+        <button
+          class="btn btn-outline btn-sm"
+          disabled={phoneSync.busy || paused}
+          onclick={() => void syncPhone()}
+        >
+          <Icon name="refresh" size={13} />
+          {phoneWorking === 'sync' ? 'Syncing…' : 'Sync now'}
+        </button>
+        <button class="btn btn-sm" disabled={phoneSync.busy} onclick={() => void stopPhone()}>
+          {phoneWorking === 'stop' ? 'Stopping…' : 'Stop sending'}
+        </button>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <section class="source-list" aria-labelledby="sources-head">
-  <div class="head">
+  <div class="head" class:stacked={offerPhone}>
     <span class="eyebrow" id="sources-head">Sources</span>
-    <button class="btn btn-outline btn-sm" disabled={connecting} onclick={() => void connect()}>
-      <Icon name="plus" size={13} />
-      {connecting ? 'Connecting…' : 'Connect your iPhone'}
-    </button>
+    <div class="head-actions">
+      {#if offerPhone}
+        <button
+          class="btn btn-primary btn-sm"
+          disabled={phoneSync.busy}
+          onclick={() => void connectPhone()}
+        >
+          <Icon name="heart-pulse" size={13} />
+          {phoneWorking === 'connect' ? 'Connecting…' : `Connect ${store}`}
+        </button>
+      {/if}
+      <!-- Health Auto Export, through which an iPhone sends with this app
+           closed. On a phone it is the second way, after the phone's own. -->
+      <button
+        class="btn btn-sm"
+        class:btn-outline={!phoneSync.here}
+        disabled={connecting}
+        onclick={() => void connect()}
+      >
+        <Icon name="plus" size={13} />
+        {connecting ? 'Connecting…' : 'Connect your iPhone'}
+      </button>
+    </div>
   </div>
 
   <p class="hint">
@@ -163,15 +360,50 @@
     deletes what it already brought.
   </p>
 
+  {#if unavailable}
+    <p class="hint">{unavailable}</p>
+  {:else if offerPhone && phone}
+    <p class="hint">
+      Connect {store} to send what this phone and the apps on it record — steps, sleep, heart rate, workouts
+      and more — here. It sends the last thirty days first, then whatever is new each time this app is
+      open.
+    </p>
+    {#if storeNote}
+      <p class="hint">{storeNote}</p>
+    {/if}
+    <!-- Why the phone stopped sending by itself: its source deleted on the
+         computer. Nothing else would say so -- with Health off there is no
+         card of this phone's to say it on. -->
+    {#if phone.health.lastError}
+      <p class="error" role="status">{sentence(phone.health.lastError)}</p>
+    {/if}
+  {:else if lost && phone}
+    <p class="hint">
+      This phone is set to send its health data, but its source is not in this list: it may have
+      been deleted on another device. Stop sending, then connect {store} again to make a new one.
+    </p>
+    {@render thisPhone(phone.health, false)}
+  {/if}
+
+  {#if phoneProblem}
+    <p class="error" role="status">{phoneProblem}</p>
+  {/if}
+
   {#if health.sources.length === 0}
     <p class="hint">
-      Nothing is connected yet. Connect your iPhone to have your Apple Watch’s readings sent here
-      every hour, or import an Apple Health export below.
+      {#if offerPhone}
+        Nothing is connected yet. Connect {store} to send this phone’s readings here, or import an Apple
+        Health export below.
+      {:else}
+        Nothing is connected yet. Connect your iPhone to have your Apple Watch’s readings sent here
+        every hour, or import an Apple Health export below.
+      {/if}
     </p>
   {/if}
 
   <ul class="cards">
     {#each health.sources as s (s.id)}
+      {@const here = phone !== null && s.id === mine}
       <li class="card" class:paused={s.paused}>
         <div class="card-head">
           <span class="mark" aria-hidden="true"><Icon name={ICONS[s.connector]} size={16} /></span>
@@ -198,6 +430,9 @@
                 >
                   <Icon name="pencil" size={13} />
                 </button>
+                {#if here}
+                  <span class="tag">This phone</span>
+                {/if}
               </span>
             {/if}
             <span class="sub">
@@ -206,10 +441,10 @@
             </span>
           </div>
           <div class="actions">
-            <button class="btn btn-outline btn-sm" onclick={() => togglePaused(s)}>
+            <button class="btn btn-outline btn-sm" onclick={() => void togglePaused(s)}>
               {s.paused ? 'Resume' : 'Pause'}
             </button>
-            <button class="btn btn-ghost-danger btn-sm" onclick={() => health.deleteSource(s)}>
+            <button class="btn btn-ghost-danger btn-sm" onclick={() => deleteSource(s)}>
               Delete…
             </button>
           </div>
@@ -271,6 +506,15 @@
 
         {#if s.status.lastError}
           <p class="error" role="status">Last problem: {s.status.lastError}</p>
+        {/if}
+
+        {#if here && phone}
+          {@render thisPhone(phone.health, s.paused)}
+        {:else if isPhoneApp(s.connector)}
+          <p class="hint">
+            Sent by the Jatayu app on {s.name} whenever it is open there. A closed app sends nothing,
+            and catches up the next time it is opened.
+          </p>
         {/if}
 
         {#if s.connector === 'healthAutoExport'}
@@ -377,6 +621,13 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--sp-3);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--sp-2);
   }
   .hint {
     margin: 0;
@@ -538,6 +789,22 @@
   .error {
     margin: 0;
   }
+  .name .tag {
+    flex: none;
+  }
+
+  /* This phone's part of its own source, under what the vault knows of it. */
+  .here {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .here-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+  }
 
   .priority {
     display: flex;
@@ -602,9 +869,15 @@
      wide; the order of devices is moved by its arrows, not by a drag a
      finger cannot start. (The wrapper is not `.sources`, which Health's
      settings page has phone rules for that size every `.icon` inside it --
-     the drawn icons are `.icon` too.) */
+     the drawn icons are `.icon` too.) This phone's own buttons wrap under
+     its source's card a row at a time. */
   :global([data-phone]) .head {
     flex-wrap: wrap;
+  }
+  /* Two ways to connect take a line of their own, the phone's own first. */
+  :global([data-phone]) .head.stacked .head-actions {
+    flex: 1 1 100%;
+    justify-content: flex-start;
   }
   :global([data-phone]) .card-head {
     flex-wrap: wrap;

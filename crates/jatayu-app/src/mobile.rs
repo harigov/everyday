@@ -11,13 +11,19 @@
 //!
 //! What the desktop shell has and this does not: the tray, the OS-wide keys,
 //! the small windows that work over other applications, a second instance to
-//! turn away, app windows, serving a vault, screen time, recording a meeting.
-//! The interface is told (`Bootstrap::mobile`) and leaves them alone.
+//! turn away, app windows, serving a vault, the desktop's screen time
+//! collectors, recording a meeting. The interface is told
+//! (`Bootstrap::mobile`) and leaves them alone.
 //!
 //! What it does have of the desktop's: talking to the assistant. The voice
 //! transport (`voice`, `audio`) is the desktop's own, on this phone's
 //! microphone and speaker, with the session at the other end of the
 //! connection.
+//!
+//! And what only a phone has: its own app usage sent to Screen time, Screen
+//! time's limits enforced on it, and its health data sent to Health -- the
+//! `jatayu-phone` plugin reading and applying natively, and [`crate::phone`]
+//! syncing with the computer over this same connection.
 //!
 //! See `docs/mobile.md` for building and testing it.
 
@@ -25,7 +31,7 @@ use std::sync::Arc;
 use tauri::Manager;
 
 use crate::state::AppState;
-use crate::{commands, events, navigation, notice, protocol, voice};
+use crate::{commands, events, navigation, notice, phone, protocol, voice};
 
 /// The one window's label: the desktop's main window's, so the interface and
 /// `capabilities/` need not tell them apart.
@@ -36,6 +42,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        // The phone's own half, native: app usage, the focus guard, health
+        // data. Called from Rust only (`phone`), never from the page.
+        .plugin(jatayu_phone::init())
         .manage(AppState::new())
         .setup(|app| {
             // Before anything reads a setting: the paired computers and their
@@ -66,6 +75,10 @@ pub fn run() {
             // through this, as the desktop's does. See `remote`.
             app.state::<AppState>()
                 .set_sink(Arc::new(events::WindowSink::new(app.handle().clone())));
+            // The phone's own half: its settings, and the sync that sends
+            // what it saw to the computer and hands the guard its limits --
+            // the first shortly, then every ten minutes. See `phone`.
+            phone::start(app.handle());
             // A test script's way in, where no WebDriver reaches: the iOS
             // simulator. See `drive`.
             #[cfg(feature = "drive")]
@@ -108,6 +121,15 @@ pub fn run() {
             voice::voice_stop,
             voice::voice_set_muted,
             voice::voice_set_screen,
+            // The phone's own half, for its settings page: its app usage,
+            // the focus guard and its health data. A phone's alone -- see
+            // `PHONE_COMMANDS` in `build.rs` -- and `phone`.
+            phone::commands::phone_status,
+            phone::commands::phone_enable,
+            phone::commands::phone_permission,
+            phone::commands::phone_sync,
+            phone::commands::phone_pick_apps,
+            phone::commands::phone_set_device,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Jatayu");

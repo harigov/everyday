@@ -8,7 +8,9 @@
 //! is a person's own typing -- both file samples through the same two
 //! steps: [`Intake`] makes each one canonical and refuses the implausible,
 //! and [`file_samples`] merges what is left into its series days and
-//! rebuilds their summaries.
+//! rebuilds their summaries. What a phone takes back of what it sent before
+//! (`HealthBatch::retract`) goes through the same two, and comes out of the
+//! same days in the same write, before anything new goes in.
 //!
 //! # Keys
 //!
@@ -29,7 +31,7 @@ use super::{file_documents, file_source_doses};
 use crate::crypto::SecretKey;
 use crate::error::{Error, Result};
 use crate::health::chunk::{
-    Incoming, MANUAL_SOURCE, by_day, merge, points, ranker, remove, summarize, utc_day,
+    Incoming, MANUAL_SOURCE, by_day, merge, points, ranker, remove, summarize, utc_day, withdraw,
 };
 use crate::health::report::{self, ACTIVITY_METRICS};
 use crate::health::{
@@ -184,6 +186,80 @@ impl Vault {
         Ok(())
     }
 
+    /// The source a phone's own health reading feeds -- Apple Health on an
+    /// iPhone, Health Connect on Android -- bound to that phone: the one of
+    /// `connector` whose `token_id` is `device_id`, as it is, or a new one
+    /// called `name` and bound to it. Found and made in one write, so a
+    /// phone that asks twice at once still gets one source.
+    ///
+    /// A source found paused is resumed. A phone asks only when Health is
+    /// turned on there (or it has no source yet), and turning Health off on
+    /// the phone pauses its source here, so that a phone that stopped
+    /// sending on purpose is not reported every day as gone quiet. Turned on
+    /// again, the phone means to send, whoever paused it; a phone that finds
+    /// its source paused at any other time stops rather than asking.
+    ///
+    /// `device_id` is the phone's own registry id, which the service takes
+    /// from the authenticated caller and never from what it was sent: a
+    /// phone can bind only itself, so this needs none of the operator's
+    /// care [`Vault::set_health_source_token`] does. One phone has one
+    /// source per connector; two phones have one each, and their readings
+    /// meet in the series, where the same reading is stored once.
+    ///
+    /// Refused with `Invalid` for any other connector -- an export or Health
+    /// Auto Export source is set up from the computer -- and for an empty
+    /// device id or name.
+    pub fn connect_phone_health_source(
+        &self,
+        connector: Connector,
+        name: &str,
+        device_id: &str,
+    ) -> Result<HealthSource> {
+        self.writable()?;
+        if !connector.is_phone() {
+            return Err(Error::Invalid(
+                "only Apple Health and Health Connect are connected from a phone".into(),
+            ));
+        }
+        let device_id = device_id.trim();
+        if device_id.is_empty() || device_id.chars().count() > MAX_NAME {
+            return Err(Error::Invalid("a phone's connection needs the phone's own id".into()));
+        }
+        let name = name_text("a connection's name", name)?;
+        let now = Timestamp::now();
+        let (source, changed) = self.write_in(&self.gates.health, |u| {
+            let health = u.health()?;
+            let held = health
+                .list_sources()?
+                .into_iter()
+                .find(|s| s.connector == connector && s.token_id == device_id);
+            if let Some(held) = held {
+                if !held.paused {
+                    return Ok((held, false));
+                }
+                let resumed = HealthSource { paused: false, updated_at: now, ..held };
+                health.put_source(&resumed)?;
+                return Ok((resumed, true));
+            }
+            let fresh = HealthSource {
+                id: HealthSourceId::new(),
+                connector,
+                name,
+                paused: false,
+                status: SourceStatus::default(),
+                token_id: device_id.to_string(),
+                created_at: now,
+                updated_at: now,
+            };
+            health.put_source(&fresh)?;
+            Ok((fresh, true))
+        })?;
+        if changed {
+            self.wrote(RecordKind::HealthSource, source.id);
+        }
+        Ok(source)
+    }
+
     /// Delete the connection. What it brought stays.
     pub fn delete_health_source(&self, id: HealthSourceId) -> Result<()> {
         self.writable()?;
@@ -213,6 +289,16 @@ impl Vault {
     /// would be counted beside the watch's own raw samples. The workout's
     /// detail reads the raw samples over its span instead.
     ///
+    /// Readings the batch takes back ([`HealthBatch::retract`]: a record
+    /// changed on an Android phone) are made canonical as its samples are,
+    /// and each sample that is one exactly -- same metric, start, length and
+    /// value, filed under the same app or device -- is removed from its day
+    /// before the batch's samples are merged in, with no tombstone
+    /// ([`withdraw`]). The day is loaded and written once for both, so the
+    /// old reading and the one replacing it never stand side by side, and a
+    /// reading taken back and sent again later is filed like any other.
+    /// They come off the source's `samples_total`.
+    ///
     /// What was malformed, or measured something impossible, is counted in
     /// `samples_rejected`; what was not in the catalogue is in `skipped`.
     /// Nothing disappears without being counted.
@@ -223,7 +309,7 @@ impl Vault {
         headers: Option<&PushHeaders>,
     ) -> Result<HealthIngestReport> {
         self.writable()?;
-        if batch.samples.len() > MAX_BATCH_SAMPLES {
+        if batch.samples.len() + batch.retract.len() > MAX_BATCH_SAMPLES {
             return Err(Error::Invalid(format!(
                 "a batch can hold at most {MAX_BATCH_SAMPLES} samples; send less at a time"
             )));
@@ -237,12 +323,19 @@ impl Vault {
                 return Err(Error::Invalid("paused".into()));
             }
             let settings = health.health_settings()?;
-            let HealthBatch { samples, workouts, doses, documents, skipped, rejected } = batch;
+            let HealthBatch { samples, workouts, doses, documents, retract, skipped, rejected } =
+                batch;
             let carried = (samples.len() + workouts.len() + doses.len() + documents.len()) as u64;
             let mut tally =
                 HealthIngestReport { skipped, samples_rejected: rejected, ..Default::default() };
 
             let mut intake = Intake::new(&connection.name);
+            let mut withdrawn: BTreeMap<Metric, Vec<Incoming>> = BTreeMap::new();
+            for raw in &retract {
+                if let Some(filed) = intake.as_filed(raw) {
+                    withdrawn.entry(raw.metric).or_default().push(filed);
+                }
+            }
             for raw in &samples {
                 intake.take(raw);
             }
@@ -254,9 +347,9 @@ impl Vault {
             }
 
             let Intake { by_metric, devices, rejected: refused, first, last, .. } = intake;
-            let (added, duplicate) = file_samples(health, &key, &settings, by_metric)?;
-            tally.samples_added = added;
-            tally.samples_duplicate = duplicate;
+            let filed = file_samples(health, &key, &settings, by_metric, withdrawn)?;
+            tally.samples_added = filed.added;
+            tally.samples_duplicate = filed.duplicate;
             tally.samples_rejected += refused;
             tally.first = first;
             tally.last = last;
@@ -275,7 +368,8 @@ impl Vault {
                 (Some(held), Some(new)) => Some(held.max(new)),
                 (held, new) => held.or(new),
             };
-            status.samples_total = status.samples_total.saturating_add(added);
+            status.samples_total =
+                status.samples_total.saturating_add(filed.added).saturating_sub(filed.withdrawn);
             status.last_error.clear();
             for name in devices {
                 if status.devices.len() >= MAX_DEVICES {
@@ -437,7 +531,7 @@ impl Vault {
             let key = u.subkey(HEALTH_KEY_LABEL);
             let health = u.health()?;
             let settings = health.health_settings()?;
-            file_samples(health, &key, &settings, intake.by_metric)?;
+            file_samples(health, &key, &settings, intake.by_metric, BTreeMap::new())?;
             Ok(())
         })
     }
@@ -591,10 +685,13 @@ impl Vault {
     /// backend without medications, say) leaves its part empty rather than
     /// failing the whole screen.
     ///
-    /// A source is stale when it is a Health Auto Export connection that is
-    /// not paused, has been heard from, and has not been for
-    /// `stale_hours`; 0 never warns. A connection never heard from is not
-    /// stale, only not set up yet. Tests coming due are those of conditions
+    /// A source is stale when it is a connection that sends by itself
+    /// ([`Connector::arrives_unasked`]: Health Auto Export, or this app's own
+    /// phone build reading Apple Health or Health Connect) that is not
+    /// paused, has been heard from, and has not been for `stale_hours`; 0
+    /// never warns. A connection never heard from is not stale, only not set
+    /// up yet, and a paused one is quiet on purpose -- as a phone's is once
+    /// Health is turned off on it. Tests coming due are those of conditions
     /// not resolved, overdue or due within 30 days, each test once.
     pub fn health_today(&self, date: Date, tz: &str) -> Result<HealthDay> {
         let zone = zone_of(tz, &self.zone())?;
@@ -630,7 +727,7 @@ impl Vault {
                 .unwrap_or(Timestamp::MIN);
             self.health_sources()?
                 .into_iter()
-                .filter(|s| s.connector == Connector::HealthAutoExport && !s.paused)
+                .filter(|s| s.connector.arrives_unasked() && !s.paused)
                 .filter(|s| s.status.last_received_at.is_some_and(|heard| heard < cutoff))
                 .collect()
         } else {
@@ -1229,25 +1326,34 @@ impl Intake {
 
     /// Take one sample, or count it rejected. True when taken.
     fn take(&mut self, raw: &RawSample) -> bool {
-        let Some((value, secs)) = canonical(raw) else {
+        let Some(sample) = self.as_filed(raw) else {
             self.rejected += 1;
             return false;
         };
+        self.note(raw.start);
+        self.note(raw.end);
+        self.devices.insert(sample.source.clone());
+        self.by_metric.entry(raw.metric).or_default().push(sample);
+        true
+    }
+
+    /// `raw` as it would be filed -- canonical, under the name of the app or
+    /// device that sent it or else the connection's -- without taking it or
+    /// counting anything: `None` for one that would be refused. How a
+    /// reading taken back is matched with the sample it was filed as.
+    fn as_filed(&self, raw: &RawSample) -> Option<Incoming> {
+        let (value, secs) = canonical(raw)?;
         let source = match capped(&raw.source, MAX_NAME) {
             name if name.is_empty() => self.fallback.clone(),
             name => name,
         };
-        self.note(raw.start);
-        self.note(raw.end);
-        self.devices.insert(source.clone());
-        self.by_metric.entry(raw.metric).or_default().push(Incoming {
+        Some(Incoming {
             start: raw.start.as_second(),
             secs,
             value,
             source,
             offset_min: raw.offset_min,
-        });
-        true
+        })
     }
 
     /// Something arrived that happened at `at`.
@@ -1283,33 +1389,58 @@ fn canonical(raw: &RawSample) -> Option<(f64, u32)> {
     Some((value, u32::try_from(secs).ok()?))
 }
 
-/// Merge `incoming` into its series days -- each loaded, or new -- rebuild
-/// the summary of every day that gained a sample, and write those days in
-/// one batch or not at all. Answers (added, duplicate). A day that gained
-/// nothing is not rewritten, so a repeated import costs reads only.
+/// What [`file_samples`] did, in samples.
+struct Filed {
+    added: u64,
+    /// Already held: the same reading, from whichever source.
+    duplicate: u64,
+    /// Taken back and gone.
+    withdrawn: u64,
+}
+
+/// Take `withdrawn` out of their series days and merge `incoming` into
+/// theirs -- each day loaded once, or new -- rebuild the summary of every
+/// day that changed, and write those days in one batch or not at all. A day
+/// left with neither samples nor tombstones is deleted instead, as
+/// [`Vault::delete_health_samples`] deletes one. A day that changed nothing
+/// is not rewritten, so a repeated import costs reads only.
+///
+/// What is taken back goes first: a record changed on the phone whose old
+/// and new readings share some -- a heart-rate series with one sample put
+/// right -- sends the shared ones both ways, and they are withdrawn, then
+/// filed again, rather than lost.
 fn file_samples(
     health: &dyn HealthStore,
     key: &SecretKey,
     settings: &HealthSettings,
     incoming: BTreeMap<Metric, Vec<Incoming>>,
-) -> Result<(u64, u64)> {
+    withdrawn: BTreeMap<Metric, Vec<Incoming>>,
+) -> Result<Filed> {
     let mut rows = Vec::new();
-    let (mut added, mut duplicate) = (0u64, 0u64);
-    for (metric, samples) in incoming {
+    let mut emptied = Vec::new();
+    let mut filed = Filed { added: 0, duplicate: 0, withdrawn: 0 };
+    for (metric, (incoming, withdrawn)) in paired(incoming, withdrawn) {
         let series = series_hash(key, metric);
         let rank = ranker(settings, metric);
-        for (day, samples) in by_day(samples) {
+        for (day, (incoming, withdrawn)) in paired(by_day(incoming), by_day(withdrawn)) {
             let mut held =
                 health.series_days(&series, day, day)?.into_iter().next().unwrap_or_default();
             held.metric = Some(metric);
             held.day = Some(day);
-            let outcome = merge(&mut held, &samples);
-            added += outcome.added;
-            duplicate += outcome.duplicate;
-            // Written when anything was added, and when nothing was but a
-            // held instant was given its interval: the summary's quarter
-            // hours are spread by it.
-            if outcome.added > 0 || outcome.lengthened {
+            let gone = withdraw(&mut held, &withdrawn);
+            let outcome = merge(&mut held, &incoming);
+            filed.withdrawn += gone;
+            filed.added += outcome.added;
+            filed.duplicate += outcome.duplicate;
+            // Written when anything was taken out or added, and when neither
+            // was but a held instant was given its interval: the summary's
+            // quarter hours are spread by it.
+            if gone == 0 && outcome.added == 0 && !outcome.lengthened {
+                continue;
+            }
+            if held.samples.is_empty() && held.tombstones.is_empty() {
+                emptied.push((series.clone(), day));
+            } else {
                 let summary = summarize(&held, metric, &*rank);
                 rows.push(SeriesRow { series: series.clone(), day, data: held, summary });
             }
@@ -1318,7 +1449,27 @@ fn file_samples(
     if !rows.is_empty() {
         health.put_series(&rows)?;
     }
-    Ok((added, duplicate))
+    for (series, day) in emptied {
+        health.delete_series(&series, day, day)?;
+    }
+    Ok(filed)
+}
+
+/// Two maps over the same keys as one, each key with what each map had
+/// under it (nothing, where one had nothing): the samples to file and to
+/// take back, by metric or by day.
+fn paired<K: Ord>(
+    first: BTreeMap<K, Vec<Incoming>>,
+    second: BTreeMap<K, Vec<Incoming>>,
+) -> BTreeMap<K, (Vec<Incoming>, Vec<Incoming>)> {
+    let mut out: BTreeMap<K, (Vec<Incoming>, Vec<Incoming>)> = BTreeMap::new();
+    for (key, samples) in first {
+        out.entry(key).or_default().0 = samples;
+    }
+    for (key, samples) in second {
+        out.entry(key).or_default().1 = samples;
+    }
+    out
 }
 
 // ---- filing workouts --------------------------------------------------------
@@ -1367,10 +1518,32 @@ impl Filing<'_> {
                 source_fields(&mut rows[i], &raw, route, self.source);
                 continue;
             }
-            match self.health.workout_by_key(&dedupe)? {
+            // Not known by its times, but known by the id its source gave it:
+            // the same workout edited where it was recorded -- a session
+            // finished later than first written, its kind corrected. Updated in
+            // place under its new times, rather than filed as a second one
+            // beside it.
+            let held = match self.health.workout_by_key(&dedupe)? {
+                Some(held) => Some(held),
+                None => self.same_external(&raw)?,
+            };
+            match held {
                 // Deleted by a person: the row stays so that this key still
                 // matches, and the source does not bring it back.
                 Some(held) if held.hidden => {}
+                Some(held) if held.key != dedupe => {
+                    let route = self.route_if(held.route.is_none(), &raw.route)?;
+                    let mut moved = held.clone();
+                    moved.activity = raw.activity;
+                    moved.start = raw.start;
+                    moved.end = raw.end;
+                    moved.key = dedupe.clone();
+                    source_fields(&mut moved, &raw, route, self.source);
+                    moved.updated_at = self.now;
+                    at.insert(dedupe, rows.len());
+                    rows.push(moved);
+                    tally.workouts_updated += 1;
+                }
                 Some(held) => {
                     let route = self.route_if(held.route.is_none(), &raw.route)?;
                     let mut changed = held.clone();
@@ -1420,6 +1593,26 @@ impl Filing<'_> {
             self.health.put_workouts(&rows)?;
         }
         Ok(rows.into_iter().map(|w| w.id).collect())
+    }
+
+    /// The workout this source filed before under the same external id, when
+    /// `raw` carries one: looked for among the source's workouts from two days
+    /// either side, which is as far as an edit moves one. A row a person
+    /// deleted counts too, so an edit does not bring it back.
+    fn same_external(&self, raw: &RawWorkout) -> Result<Option<Workout>> {
+        let external = capped(&raw.external_id, MAX_NAME);
+        if external.is_empty() {
+            return Ok(None);
+        }
+        let reach = SignedDuration::from_hours(48);
+        let (Ok(from), Ok(to)) = (raw.start.checked_sub(reach), raw.end.checked_add(reach)) else {
+            return Ok(None);
+        };
+        Ok(self
+            .health
+            .workouts(from, to)?
+            .into_iter()
+            .find(|w| w.source_id == Some(self.source) && w.external_id == external))
     }
 
     /// [`Filing::route`], but only when `wanted`: a workout that already has

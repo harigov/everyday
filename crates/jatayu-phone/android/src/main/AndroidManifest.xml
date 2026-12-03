@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Merged into the app's manifest. Everything the phone's own half needs:
+  reading app usage, the focus guard (a foreground service, a boot receiver
+  and the screen it covers an app with), and reading Health Connect.
+  See docs/plans/phone.md.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- App usage. Declaring it grants nothing: the person turns on the
+         app-op in Settings → Usage access. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- The focus guard. Display over other apps is what lets a service
+         bring the block screen up over another app (a foreground service
+         alone may not start an activity from the background); the
+         notification is the service's ongoing one; boot brings the guard
+         back; leaving battery optimisation keeps it running. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- Health Connect: one read permission for each kind of record the
+         phone sends (docs/plans/phone.md, "Android kinds"). Heart-rate
+         variability and total calories are not read, because the computer
+         would skip them (RMSSD is not the SDNN the metric is; basal and
+         active energy are read on their own); nor are mindfulness sessions
+         (see Health.kt). The history permission is
+         declared but not asked for: the phone never reads further back than
+         30 days from now, which Health Connect allows without it (30 days
+         before the first grant onwards), and asking for what is not used
+         would only add a switch to the permission sheet. Never the
+         background permission: reading happens while the app is open or
+         the guard keeps its process running. -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_DISTANCE" />
+    <uses-permission android:name="android.permission.health.READ_ACTIVE_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.health.READ_BASAL_METABOLIC_RATE" />
+    <uses-permission android:name="android.permission.health.READ_FLOORS_CLIMBED" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_VO2_MAX" />
+    <uses-permission android:name="android.permission.health.READ_RESPIRATORY_RATE" />
+    <uses-permission android:name="android.permission.health.READ_OXYGEN_SATURATION" />
+    <uses-permission android:name="android.permission.health.READ_WEIGHT" />
+    <uses-permission android:name="android.permission.health.READ_HEIGHT" />
+    <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
+    <uses-permission android:name="android.permission.health.READ_LEAN_BODY_MASS" />
+    <uses-permission android:name="android.permission.health.READ_BODY_TEMPERATURE" />
+    <uses-permission android:name="android.permission.health.READ_BLOOD_PRESSURE" />
+    <uses-permission android:name="android.permission.health.READ_BLOOD_GLUCOSE" />
+    <uses-permission android:name="android.permission.health.READ_HYDRATION" />
+    <uses-permission android:name="android.permission.health.READ_NUTRITION" />
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_EXERCISE" />
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
+
+    <queries>
+        <!-- Every app with a launcher icon, so its label can be read for
+             usage and the block screen. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Launchers, which usually have no launcher icon of their own,
+             to be left out of usage and never covered. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <!-- Health Connect's app on Android 9 to 13. -->
+        <package android:name="com.google.android.apps.healthdata" />
+    </queries>
+
+    <application>
+        <service
+            android:name="app.jatayu.phone.GuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the screen time limits the owner set on this phone: watches which app is in front and covers one that is out of time" />
+        </service>
+
+        <receiver
+            android:name="app.jatayu.phone.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name="app.jatayu.phone.BlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/jatayu_phone_block_label"
+            android:launchMode="singleTask"
+            android:noHistory="false"
+            android:resizeableActivity="true"
+            android:taskAffinity="app.jatayu.phone.block"
+            android:theme="@style/Theme.JatayuPhone" />
+
+        <!-- Health Connect shows this when the person asks why the app wants
+             their data; it closes its permission sheet without one. -->
+        <activity
+            android:name="app.jatayu.phone.HealthRationaleActivity"
+            android:exported="true"
+            android:label="@string/jatayu_phone_health_title"
+            android:theme="@style/Theme.JatayuPhone">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
+        </activity>
+
+        <!-- The same screen from Android 14's Health Connect settings. -->
+        <activity-alias
+            android:name="app.jatayu.phone.ViewPermissionUsageActivity"
+            android:exported="true"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+            android:targetActivity="app.jatayu.phone.HealthRationaleActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

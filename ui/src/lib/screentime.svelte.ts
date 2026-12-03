@@ -39,6 +39,7 @@ import { plural } from './format'
 import { pref } from './prefs'
 import {
   categoryColor,
+  isPhoneDevice,
   keyKind,
   localZone,
   rangeLabel as labelOfRange,
@@ -48,11 +49,12 @@ import {
 } from './screentime'
 import type { Showing } from './onscreen'
 import { notify } from './notify.svelte'
+import { phoneSync } from './phonesync.svelte'
 import { app, errorMessage, handle, isLocked, quietly } from './state.svelte'
 import { latest } from './store/latest'
 import { optimisticRemove } from './store/optimistic-remove'
 import { guardedRefresh } from './store/refresh'
-import { localeWeekStart, todayIso } from './time'
+import { addDays, localeWeekStart, todayIso } from './time'
 import type {
   BrowserConnection,
   ScreenApp,
@@ -60,6 +62,7 @@ import type {
   ScreenCategory,
   ScreenCategoryId,
   ScreenDevice,
+  ScreenItem,
   ScreenQuery,
   ScreenReport,
   ScreenTimeSettings,
@@ -214,6 +217,11 @@ class ScreenTimeState {
     // every mount.
     app.onLock(() => this.reset())
     app.onFlush(() => this.flush())
+    // The phone app's own usage, just sent: heartbeats like any other, read
+    // as they are (at most once a minute, and only if today is on screen).
+    // The vault's change for them may not come back to the window that sent
+    // them -- see `phonesync.svelte.ts`. Nothing ever calls it off a phone.
+    phoneSync.afterSync(() => void this.spansArrived())
     this.view = viewPref.get()
     this.range = rangePref.get()
     this.devices = devicesPref.get()
@@ -337,6 +345,37 @@ class ScreenTimeState {
       this.categories.length === 0 ? this.#loadBasics(true) : Promise.resolve(),
       this.apps.length === 0 ? this.#loadApps(true) : Promise.resolve(),
     ])
+  }
+
+  /**
+   * The apps the phones on this vault reported in the last thirty days,
+   * most used first: what the limits editor offers first when a limit names
+   * apps, since a phone is where those are kept to. Empty when no phone has
+   * reported, and on a failure, which is quiet -- the editor then offers
+   * every app it knows instead, which is still a choice.
+   *
+   * A report narrowed to the phones rather than the label list, which says
+   * nothing of where an app was seen.
+   */
+  async phoneApps(): Promise<ScreenItem[]> {
+    if (!app.supportsScreenTime || app.screen !== 'main') return []
+    // Opened straight from Settings, the devices may not be read yet.
+    if (this.knownDevices.length === 0) await this.#loadBasics(true)
+    const phones = this.knownDevices.filter(isPhoneDevice).map((d) => d.device)
+    if (phones.length === 0) return []
+    const today = todayIso()
+    try {
+      const report = await api.screenTimeReport({
+        from: addDays(today, -29),
+        to: today,
+        tz: localZone(),
+        devices: phones,
+      })
+      return report.items.filter((i) => i.kind === 'app')
+    } catch (e) {
+      await quietly(e)
+      return []
+    }
   }
 
   /**

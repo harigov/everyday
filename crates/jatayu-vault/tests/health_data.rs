@@ -3,7 +3,8 @@
 //! they arrive; units made canonical on the way in and the impossible
 //! refused; workouts upserted by what they are without undoing what a person
 //! called them; paused sources; buckets; readings typed in; deletion; the
-//! food-lookup key; and health metrics as a tracker's source.
+//! food-lookup key; health metrics as a tracker's source; and a phone's own
+//! connection, bound to the phone, whose readings meet an export's as one.
 //!
 //! Samples are filed on fixed days in October 2026 and read back over the
 //! same days in UTC. The tracker tests are the exception: a tracker counts
@@ -13,6 +14,7 @@
 mod support;
 use support::vault;
 
+use jatayu_core::health::connect::{apple, phone as native};
 use jatayu_core::health::{
     Activity, BucketSize, Connector, HealthBatch, HealthIngestReport, HealthKeys, HealthSettings,
     HealthSource, ManualReading, Metric, PushHeaders, RawSample, RawWorkout, RoutePoint,
@@ -24,6 +26,7 @@ use jatayu_core::{
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use std::sync::atomic::AtomicBool;
 
 fn day(d: i8) -> Date {
     Date::constant(2026, 10, d)
@@ -403,6 +406,52 @@ fn a_workout_deleted_here_is_not_brought_back_by_its_source() {
     let again = workouts(&vault, &phone, vec![run("Outdoor Run", 450.0)]);
     assert_eq!((again.workouts_added, again.workouts_updated), (0, 0));
     assert!(listed(&vault).is_empty());
+}
+
+/// A workout edited where it was recorded -- finished later than first
+/// written, its kind corrected -- comes back with other times under the same
+/// id its source gave it: the same workout, updated, not a second beside it.
+/// One the person deleted stays deleted, edited or not; and the same id from
+/// another source is another workout.
+#[test]
+fn a_workout_edited_at_its_source_is_updated_by_its_id_not_added_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let phone = phone(&vault);
+    workouts(&vault, &phone, vec![run("Outdoor Run", 400.0)]);
+    let original = listed(&vault).remove(0);
+
+    let longer = RawWorkout { end: plus(at(5, 8), 660), ..run("Outdoor Run", 460.0) };
+    let report = workouts(&vault, &phone, vec![longer]);
+    assert_eq!((report.workouts_added, report.workouts_updated), (0, 1));
+    let held = listed(&vault);
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].id, original.id);
+    assert_eq!(held[0].end, plus(at(5, 8), 660));
+    assert_eq!(held[0].active_energy_kcal, Some(460.0));
+    assert_ne!(held[0].key, original.key, "filed under its new times");
+
+    let retyped = RawWorkout {
+        activity: Activity::Walking,
+        end: plus(at(5, 8), 660),
+        ..run("Outdoor Run", 460.0)
+    };
+    workouts(&vault, &phone, vec![retyped]);
+    let held = listed(&vault);
+    assert_eq!((held.len(), held[0].activity), (1, Activity::Walking));
+
+    // Another source's workout of the same id is its own.
+    let other = a_source(&vault, Connector::HealthAutoExport, "Strava");
+    let theirs = RawWorkout { start: at(5, 9), end: at(5, 10), ..run("Ride", 300.0) };
+    assert_eq!(workouts(&vault, &other, vec![theirs]).workouts_added, 1);
+    assert_eq!(listed(&vault).len(), 2);
+
+    // Deleted here, an edit at the source does not bring it back.
+    vault.delete_workout(original.id).unwrap();
+    let edited = RawWorkout { end: plus(at(5, 8), 900), ..run("Outdoor Run", 480.0) };
+    let report = workouts(&vault, &phone, vec![edited]);
+    assert_eq!((report.workouts_added, report.workouts_updated), (0, 0));
+    assert_eq!(listed(&vault).len(), 1, "only the other source's");
 }
 
 #[test]
@@ -1025,4 +1074,345 @@ fn an_instant_given_its_interval_later_spreads_over_the_hours_it_lasted() {
         ingest(&vault, &export, vec![lasting(Metric::Steps, start, 30 * 60, 900.0, "Apple Watch")]);
     assert_eq!((report.samples_added, report.samples_duplicate), (0, 1), "one reading, still");
     assert_eq!(hourly(&vault), [300.0, 600.0], "ten minutes in one hour, twenty in the next");
+}
+
+// ---- a phone's own connection -------------------------------------------------
+
+/// The phone's own source, as `connect_phone_health` makes it for a device.
+fn connect(vault: &Vault, connector: Connector, name: &str, device: &str) -> HealthSource {
+    vault.connect_phone_health_source(connector, name, device).unwrap()
+}
+
+fn refused(vault: &Vault, connector: Connector, name: &str, device: &str) -> Error {
+    vault.connect_phone_health_source(connector, name, device).unwrap_err()
+}
+
+#[test]
+fn a_phone_is_connected_once_and_bound_to_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let first = connect(&vault, Connector::AppleHealth, " iPhone ", "a-phone");
+    assert_eq!(first.connector, Connector::AppleHealth);
+    assert_eq!(first.name, "iPhone", "trimmed");
+    assert_eq!(first.token_id, "a-phone", "bound to the phone that asked");
+    assert!(!first.paused);
+
+    // Asked again -- the app reinstalled, the switch turned off and on --
+    // the same source comes back as it is, under the name it already had.
+    let again = connect(&vault, Connector::AppleHealth, "Another name", "a-phone");
+    assert_eq!(again, first);
+    assert_eq!(vault.health_sources().unwrap(), vec![first]);
+}
+
+#[test]
+fn two_phones_get_a_source_each_and_one_phone_one_per_connector() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let a = connect(&vault, Connector::HealthConnect, "Pixel", "phone-a");
+    let b = connect(&vault, Connector::HealthConnect, "Pixel", "phone-b");
+    assert_ne!(a.id, b.id);
+    assert_eq!((a.token_id.as_str(), b.token_id.as_str()), ("phone-a", "phone-b"));
+    let other = connect(&vault, Connector::AppleHealth, "iPad", "phone-a");
+    assert_ne!(other.id, a.id, "one source per connector");
+    assert_eq!(vault.health_sources().unwrap().len(), 3);
+
+    // A source of Health Auto Export bound to the same device is not a
+    // phone's own connection, and is not handed back for one.
+    let hae = phone(&vault);
+    vault.set_health_source_token(hae.id, "phone-c").unwrap();
+    let c = connect(&vault, Connector::AppleHealth, "iPhone", "phone-c");
+    assert_ne!(c.id, hae.id);
+}
+
+#[test]
+fn a_phones_connection_keeps_its_binding_when_renamed_or_paused() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let held = connect(&vault, Connector::HealthConnect, "Pixel", "a-phone");
+    let renamed = vault
+        .save_health_source(&HealthSource { name: "My Pixel".into(), paused: true, ..held.clone() })
+        .unwrap();
+    assert_eq!(renamed.token_id, "a-phone", "a rename never touches the binding");
+    let stored = vault.health_source(held.id).unwrap();
+    let kept = (stored.name.as_str(), stored.paused, stored.token_id.as_str());
+    assert_eq!(kept, ("My Pixel", true, "a-phone"));
+
+    // Asked again -- Health turned on again on the phone -- it is the same
+    // source under the person's name, and the phone means to send: resumed.
+    let again = connect(&vault, Connector::HealthConnect, "Pixel", "a-phone");
+    assert_eq!(again.id, held.id);
+    assert_eq!(again.name, "My Pixel", "found as it is, the person's name kept");
+    assert!(!again.paused, "resumed");
+    assert!(again.updated_at >= stored.updated_at);
+    let stored = vault.health_source(held.id).unwrap();
+    assert_eq!(stored, again, "resumed where it is kept");
+    let batch = HealthBatch {
+        samples: vec![sample(Metric::Weight, at(5, 8), 80.0, "Scale")],
+        ..Default::default()
+    };
+    assert_eq!(vault.ingest_health(held.id, batch, None).unwrap().samples_added, 1);
+}
+
+#[test]
+fn only_a_phones_own_connector_is_connected_from_a_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    for connector in [Connector::AppleExport, Connector::HealthAutoExport, Connector::Manual] {
+        let e = refused(&vault, connector, "Phone", "a-phone");
+        assert!(matches!(e, Error::Invalid(_)), "{connector:?}: {e}");
+    }
+    let e = refused(&vault, Connector::AppleHealth, "iPhone", "  ");
+    assert!(matches!(e, Error::Invalid(_)), "no device: {e}");
+    let e = refused(&vault, Connector::AppleHealth, "  ", "a-phone");
+    assert!(matches!(e, Error::Invalid(_)), "no name: {e}");
+    assert!(vault.health_sources().unwrap().is_empty(), "nothing made along the way");
+}
+
+/// Apple's export of what the phone also read, natively: a step count, a
+/// blood oxygen in HealthKit's fraction, a stretch of core sleep and a run.
+const EXPORT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<HealthData locale="en_US">
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="iPhone" unit="count" startDate="2026-10-05 08:00:00 -0700" endDate="2026-10-05 08:05:00 -0700" value="312"/>
+ <Record type="HKQuantityTypeIdentifierOxygenSaturation" sourceName="Apple Watch" unit="%" startDate="2026-10-05 09:00:00 -0700" endDate="2026-10-05 09:00:00 -0700" value="0.97"/>
+ <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Apple Watch" startDate="2026-10-05 01:00:00 -0700" endDate="2026-10-05 01:30:00 -0700" value="HKCategoryValueSleepAnalysisAsleepCore"/>
+ <Workout workoutActivityType="HKWorkoutActivityTypeRunning" duration="30" durationUnit="min" sourceName="Apple Watch" startDate="2026-10-05 07:00:00 -0700" endDate="2026-10-05 07:30:00 -0700"/>
+</HealthData>
+"#;
+
+fn from_export(xml: &str) -> Vec<HealthBatch> {
+    let mut batches = Vec::new();
+    apple::read_export_xml(
+        xml.as_bytes(),
+        xml.len() as u64,
+        &mut |batch| {
+            batches.push(batch);
+            Ok(())
+        },
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    batches
+}
+
+/// The same four things as HealthKit hands them to the phone: times to the
+/// millisecond, the sleep stage and the activity as raw values.
+fn from_the_phone() -> native::PhoneHealthBatch {
+    let record = |kind: &str, start: &str, end: &str, value: f64, unit: &str| native::PhoneRecord {
+        kind: kind.into(),
+        start: start.parse().unwrap(),
+        end: end.parse().unwrap(),
+        value,
+        unit: unit.into(),
+        source: "iPhone".into(),
+        offset_min: -420,
+        meta: None,
+    };
+    native::PhoneHealthBatch {
+        platform: native::PhonePlatform::Ios,
+        records: vec![
+            record(
+                "HKQuantityTypeIdentifierStepCount",
+                "2026-10-05T15:00:00.734Z",
+                "2026-10-05T15:05:00.250Z",
+                312.0,
+                "count",
+            ),
+            record(
+                "HKQuantityTypeIdentifierOxygenSaturation",
+                "2026-10-05T16:00:00.120Z",
+                "2026-10-05T16:00:00.120Z",
+                0.97,
+                "%",
+            ),
+            record(
+                "HKCategoryTypeIdentifierSleepAnalysis",
+                "2026-10-05T08:00:00.500Z",
+                "2026-10-05T08:30:00.900Z",
+                3.0,
+                "",
+            ),
+        ],
+        workouts: vec![native::PhoneWorkout {
+            activity: "37".into(),
+            name: String::new(),
+            start: "2026-10-05T14:00:00.310Z".parse().unwrap(),
+            end: "2026-10-05T14:30:00.870Z".parse().unwrap(),
+            offset_min: -420,
+            active_energy_kcal: Some(280.0),
+            total_energy_kcal: None,
+            distance_m: Some(4800.0),
+            avg_hr: None,
+            max_hr: None,
+            indoor: Some(false),
+            source: "Apple Watch".into(),
+            external_id: "6A1B2C3D-0000-4000-8000-000000000001".into(),
+        }],
+        retract: Vec::new(),
+    }
+}
+
+#[test]
+fn a_reading_from_healthkit_and_the_same_in_an_export_are_stored_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let export = a_source(&vault, Connector::AppleExport, "Apple Health export");
+    let iphone = connect(&vault, Connector::AppleHealth, "iPhone", "a-phone");
+
+    let mut imported = HealthIngestReport::default();
+    for batch in from_export(EXPORT) {
+        imported.absorb(vault.ingest_health(export.id, batch, None).unwrap());
+    }
+    assert_eq!((imported.samples_added, imported.workouts_added), (3, 1), "{imported:?}");
+
+    let batch = native::parse(&from_the_phone());
+    assert_eq!((batch.samples.len(), batch.workouts.len(), batch.rejected), (3, 1, 0));
+    let pushed = vault.ingest_health(iphone.id, batch, None).unwrap();
+    assert_eq!(
+        (pushed.samples_added, pushed.samples_duplicate, pushed.samples_rejected),
+        (0, 3, 0),
+        "the phone's readings are the export's: {pushed:?}"
+    );
+    let workouts = (pushed.workouts_added, pushed.workouts_updated);
+    assert_eq!(workouts, (0, 1), "the run is the export's run");
+
+    let steps = vault.health_samples(Metric::Steps, at(5, 0), at(6, 0)).unwrap();
+    assert_eq!(values(&steps), [312.0], "one step count, not two");
+    let oxygen = vault.health_samples(Metric::OxygenSaturation, at(5, 0), at(6, 0)).unwrap();
+    assert_eq!(values(&oxygen), [97.0]);
+    let sleep = vault.health_samples(Metric::SleepStage, at(5, 0), at(6, 0)).unwrap();
+    assert_eq!(sleep.len(), 1);
+    let runs = vault.list_workouts(at(5, 0), at(6, 0)).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].activity, Activity::Running);
+    // What the phone measured joined the export's run rather than standing
+    // beside it.
+    assert_eq!(runs[0].distance_m, Some(4800.0));
+
+    // The phone's source heard from, its devices noted, nothing counted
+    // twice in its total.
+    let status = vault.health_source(iphone.id).unwrap().status;
+    assert!(status.last_received_at.is_some());
+    assert_eq!(status.samples_total, 0);
+    assert!(status.devices.contains(&"iPhone".to_string()));
+}
+
+// ---- a record changed on an Android phone ---------------------------------------
+
+/// The app that wrote the records in these tests, as Health Connect names
+/// it.
+const SAMSUNG_HEALTH: &str = "com.sec.android.app.shealth";
+
+/// One record as Health Connect hands it to the phone: `secs` long from
+/// `start`.
+fn record(kind: &str, start: Timestamp, secs: i64, value: f64, unit: &str) -> native::PhoneRecord {
+    native::PhoneRecord {
+        kind: kind.into(),
+        start,
+        end: plus(start, secs),
+        value,
+        unit: unit.into(),
+        source: SAMSUNG_HEALTH.into(),
+        offset_min: 0,
+        meta: None,
+    }
+}
+
+/// What an Android phone sends: `records`, and `retract`, the readings it
+/// sent before that those replace.
+fn from_android(
+    records: Vec<native::PhoneRecord>,
+    retract: Vec<native::PhoneRecord>,
+) -> HealthBatch {
+    native::parse(&native::PhoneHealthBatch {
+        platform: native::PhonePlatform::Android,
+        records,
+        workouts: Vec::new(),
+        retract,
+    })
+}
+
+fn steps_on_5th(vault: &Vault) -> Vec<f64> {
+    values(&vault.health_samples(Metric::Steps, at(5, 0), at(6, 0)).unwrap())
+}
+
+#[test]
+fn a_reading_taken_back_goes_without_a_tombstone_and_may_be_sent_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let pixel = connect(&vault, Connector::HealthConnect, "Pixel", "a-phone");
+    let hour = |h: i8, value: f64| record("Steps", at(5, h), 3600, value, "count");
+    let first = from_android(vec![hour(14, 800.0), hour(15, 300.0)], Vec::new());
+    assert_eq!(vault.ingest_health(pixel.id, first, None).unwrap().samples_added, 2);
+
+    // The app went on counting the two o'clock hour and wrote the record
+    // again: the phone takes back the 800 it sent and sends 1,500.
+    let changed = from_android(vec![hour(14, 1500.0)], vec![hour(14, 800.0)]);
+    let report = vault.ingest_health(pixel.id, changed, None).unwrap();
+    let counts = (report.samples_added, report.samples_duplicate, report.samples_rejected);
+    assert_eq!(counts, (1, 0, 0), "{report:?}");
+    assert_eq!(steps_on_5th(&vault), [1500.0, 300.0], "the hour once, not 2,300");
+    assert_eq!(vault.health_source(pixel.id).unwrap().status.samples_total, 2);
+
+    // Changed back, the 800 is a reading like any other: taking it back
+    // left nothing to refuse it with.
+    let back = from_android(vec![hour(14, 800.0)], vec![hour(14, 1500.0)]);
+    assert_eq!(vault.ingest_health(pixel.id, back, None).unwrap().samples_added, 1);
+    assert_eq!(steps_on_5th(&vault), [800.0, 300.0]);
+
+    // Only the exact reading goes: not one of another value or length, and
+    // not one sent first by another source, which is that source's still.
+    let watch = phone(&vault);
+    ingest(&vault, &watch, vec![lasting(Metric::Steps, at(5, 16), 3600, 400.0, "Galaxy Watch")]);
+    let wrong = from_android(
+        Vec::new(),
+        vec![hour(14, 801.0), record("Steps", at(5, 14), 1800, 800.0, "count"), hour(16, 400.0)],
+    );
+    let report = vault.ingest_health(pixel.id, wrong, None).unwrap();
+    assert_eq!((report.samples_added, report.samples_duplicate), (0, 0));
+    assert_eq!(steps_on_5th(&vault), [800.0, 300.0, 400.0]);
+}
+
+#[test]
+fn a_day_left_with_nothing_once_a_reading_is_taken_back_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let pixel = connect(&vault, Connector::HealthConnect, "Pixel", "a-phone");
+    let weighed = record("Weight", at(7, 8), 0, 80.4, "kg");
+    vault.ingest_health(pixel.id, from_android(vec![weighed.clone()], Vec::new()), None).unwrap();
+    assert_eq!(vault.health_extents().unwrap().len(), 1);
+
+    // An edit on the phone moved the weighing to the day before.
+    let moved = record("Weight", at(6, 20), 0, 80.4, "kg");
+    vault.ingest_health(pixel.id, from_android(vec![moved], vec![weighed]), None).unwrap();
+    let held = vault.health_samples(Metric::Weight, at(6, 0), at(8, 0)).unwrap();
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].start, at(6, 20));
+    let extents = vault.health_extents().unwrap();
+    assert_eq!(extents, [(Metric::Weight, day(6), day(6), 1)], "the emptied day is not kept");
+}
+
+/// The phone sends the basal metabolic rate as the whole local day's resting
+/// energy at the latest rate. Measured again later that day, the second
+/// reading comes in a later batch with the first taken back, and the day
+/// holds the second alone.
+#[test]
+fn the_days_basal_rate_measured_again_replaces_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let pixel = connect(&vault, Connector::HealthConnect, "Pixel", "a-phone");
+    let rate = |value: f64| record("BasalMetabolicRate", at(5, 0), 86_400, value, "kcal");
+    let resting = |vault: &Vault| {
+        vault.health_daily(Metric::BasalEnergy, Stat::Sum, day(5), day(5), "UTC").unwrap()
+    };
+
+    vault.ingest_health(pixel.id, from_android(vec![rate(1600.0)], Vec::new()), None).unwrap();
+    assert!((resting(&vault)[&day(5)] - 1600.0).abs() < 1e-6, "{:?}", resting(&vault));
+
+    let again = from_android(vec![rate(1650.0)], vec![rate(1600.0)]);
+    assert_eq!(vault.ingest_health(pixel.id, again, None).unwrap().samples_added, 1);
+    let day_total = resting(&vault)[&day(5)];
+    assert!((day_total - 1650.0).abs() < 1e-6, "the second reading, not 3,250: {day_total}");
+    let held = vault.health_samples(Metric::BasalEnergy, at(5, 0), at(6, 0)).unwrap();
+    assert_eq!(values(&held), [1650.0]);
 }

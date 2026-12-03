@@ -11,13 +11,17 @@
   //
   // Devices are one choice, not several: "All devices" or one machine. The
   // list comes from the vault, so a laptop that has not reported in a while
-  // is still there to look back at.
+  // is still there to look back at. A phone -- one whose usage the phone app
+  // sends, under the `android` or `ios` collector -- is drawn as one, so it
+  // is not taken for another computer.
 
   import { SCREEN_VIEWS, screentime, type ScreenView } from '../lib/screentime.svelte'
-  import { formatDuration, type RangeKind } from '../lib/screentime'
+  import { formatDuration, isPhoneDevice, type RangeKind } from '../lib/screentime'
   import { panels } from '../lib/panels.svelte'
   import { relativeTime } from '../lib/format'
   import type { IconName } from '../lib/icons'
+  import type { SymbolName } from '../lib/symbols'
+  import type { ScreenDevice } from '../lib/types'
   import Symbol from './Symbol.svelte'
 
   const LABELS: Record<ScreenView, string> = {
@@ -57,6 +61,12 @@
    *  every device, so the block is dimmed there and says so. */
   const devicesApply = $derived(screentime.view === 'summary' || screentime.view === 'timeline')
   const devicesTitle = 'Applies to Summary and Timeline'
+
+  /** A computer's row and a phone's. The phone's is the tall page: of the
+   *  shapes the icon set has, the nearest to a phone held upright. */
+  function deviceIcon(device: ScreenDevice): SymbolName {
+    return isPhoneDevice(device) ? 'smartphone' : 'monitor'
+  }
 
   function openSettings() {
     panels.openSettings('screentime')
@@ -125,7 +135,7 @@
       title="{d.device} — last heard from {relativeTime(d.lastSeen)}"
       onclick={() => screentime.setDevices(picked === d.device ? [] : [d.device])}
     >
-      <span class="side-icon"><Symbol name="monitor" size={16} /></span>
+      <span class="side-icon"><Symbol name={deviceIcon(d)} size={16} /></span>
       <span class="side-text">{d.device}</span>
       {#if screentime.status && d.device === screentime.status.device}
         <span class="tag">this one</span>
