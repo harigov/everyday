@@ -254,6 +254,10 @@ export const SYMBOLS: Partial<Record<SymbolName, SymbolArt>> = {
     back: '<rect x="11" y="16" width="2" height="4.5"/><rect x="7.5" y="19.6" width="9" height="2" rx="1"/>',
     front: '<rect x="2" y="3.5" width="20" height="13.5" rx="2.6"/>',
   },
+  smartphone: {
+    front: '<rect x="5" y="1.5" width="14" height="21" rx="3"/>',
+    cut: '<rect x="10" y="17.6" width="4" height="1.8" rx=".9"/>',
+  },
   receipt: {
     front:
       '<path d="M4.5 3.2A1.2 1.2 0 0 1 5.7 2h12.6a1.2 1.2 0 0 1 1.2 1.2V21.4l-2.5-1.3-2.5 1.3-2.5-1.3-2.5 1.3-2.5-1.3-2.5 1.3Z"/>',

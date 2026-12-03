@@ -341,6 +341,37 @@ pub enum Connector {
     HealthAutoExport,
     /// What a person types in here.
     Manual,
+    /// HealthKit on an iPhone, read by this app's own phone build with
+    /// anchored queries and sent with `record_phone_health`
+    /// ([`connect::phone`]). The phone binds the source to its own paired
+    /// device with `connect_phone_health`, so `token_id` is that device's
+    /// registry id. Like Health Auto Export it arrives on its own while the
+    /// app runs, so a source that goes quiet is worth saying so about.
+    AppleHealth,
+    /// Health Connect on an Android phone, read by this app's own phone
+    /// build with change tokens and sent as [`Connector::AppleHealth`] is.
+    /// Health Connect has no cloud API: the phone is the only way to it.
+    HealthConnect,
+}
+
+impl Connector {
+    /// A connector whose data arrives by itself, pushed from a phone, so
+    /// a long silence means something stopped (the app was closed for
+    /// days, a permission was taken away) and Today and the reminders say
+    /// so. An export is imported when somebody chooses to, and typing is
+    /// typing: neither is ever "quiet".
+    pub fn arrives_unasked(self) -> bool {
+        matches!(
+            self,
+            Connector::HealthAutoExport | Connector::AppleHealth | Connector::HealthConnect
+        )
+    }
+
+    /// The phone app's own connectors, which only `connect_phone_health`
+    /// creates and only `record_phone_health` feeds.
+    pub fn is_phone(self) -> bool {
+        matches!(self, Connector::AppleHealth | Connector::HealthConnect)
+    }
 }
 
 /// One connection health data arrives through. What a person chose (name,
@@ -360,9 +391,12 @@ pub struct HealthSource {
     #[serde(default)]
     pub status: SourceStatus,
     /// The registry id of the token minted for this source's phone push
-    /// (`health_push_setup`), empty when none. A push is accepted only
-    /// from that token, so one phone's token cannot write into another
-    /// source. Written only by `Vault::set_health_source_token`.
+    /// (`health_push_setup`), or, for [`Connector::AppleHealth`] and
+    /// [`Connector::HealthConnect`], of the paired phone that bound it to
+    /// itself; empty when none. A push is accepted only from that token, so
+    /// one phone's token cannot write into another source. Written only by
+    /// `Vault::set_health_source_token` and, when it makes a phone's source,
+    /// `Vault::connect_phone_health_source`.
     #[serde(default)]
     pub token_id: String,
     pub created_at: Timestamp,
@@ -441,6 +475,15 @@ pub struct HealthBatch {
     pub doses: Vec<RawDose>,
     #[serde(default)]
     pub documents: Vec<RawDocument>,
+    /// Readings this source sent before and now takes back, because the
+    /// record they were read from was changed where it is kept: each sample
+    /// that is one of them exactly, filed under the same app or device, is
+    /// removed with no tombstone before `samples` are filed
+    /// (`Vault::ingest_health`, `chunk::withdraw`). Only this app's own
+    /// Android build sends any (`connect::phone`); an export or a push only
+    /// ever adds.
+    #[serde(default)]
+    pub retract: Vec<RawSample>,
     /// External types not in the catalogue, with how many of each were
     /// passed over: nothing disappears without being counted.
     #[serde(default)]
@@ -451,11 +494,13 @@ pub struct HealthBatch {
 }
 
 impl HealthBatch {
+    /// Nothing to file and nothing to take back.
     pub fn is_empty(&self) -> bool {
         self.samples.is_empty()
             && self.workouts.is_empty()
             && self.doses.is_empty()
             && self.documents.is_empty()
+            && self.retract.is_empty()
     }
 
     pub fn skip(&mut self, what: &str) {
@@ -745,8 +790,10 @@ pub struct HealthSettings {
     /// Remind at a dose's time; off silences every medication.
     #[serde(default = "yes")]
     pub dose_reminders: bool,
-    /// Warn when no push has arrived from a Health Auto Export source for
-    /// this many hours. 0 never warns.
+    /// Warn when nothing has arrived for this many hours from a source that
+    /// sends by itself -- Health Auto Export, or this app's own phone build
+    /// ([`Connector::arrives_unasked`]). A paused source is never warned of.
+    /// 0 never warns.
     #[serde(default = "stale_hours")]
     pub stale_hours: u32,
 }

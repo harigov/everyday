@@ -2,7 +2,8 @@
   // Settings → Health: where the data comes from, how it is shown, what it
   // is held against, and the one key the app needs.
   //
-  //   Sources, Import  how data gets here: the iPhone, an Apple export.
+  //   Sources, Import  how data gets here: the iPhone, this app on a phone,
+  //                    an Apple export.
   //   Units            how a number is shown. Storage is always in one unit
   //                    (kg, metres, kcal, mg/dL); this only changes what
   //                    is drawn and what a typed number is taken to mean.
@@ -504,9 +505,9 @@
     vault is locked. The assistant can read it to answer you, using the models you have set up under
     <button class="link" onclick={() => panels.openSettings('models')}>Models</button>: if one of
     them runs in the cloud, what it reads goes there. A photo of a meal or the pages of a document
-    are sent only when you ask for them to be read. The token on your phone can only add readings:
-    it cannot read anything, and you can revoke it at any time. This is not a medical device. It
-    makes no diagnosis and gives no advice about a dose.
+    are sent only when you ask for them to be read. The token Health Auto Export sends with can only
+    add readings: it cannot read anything, and you can revoke it at any time. This is not a medical
+    device. It makes no diagnosis and gives no advice about a dose.
   </p>
 </div>
 

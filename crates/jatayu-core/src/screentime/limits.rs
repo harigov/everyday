@@ -1,14 +1,17 @@
-//! Checking and tidying the website limits a person sets in Screen time,
-//! before the vault keeps them. What a limit *means* is on [`SiteLimit`];
-//! the browser extension enforces it (`extensions/browser/limits.js`).
+//! Checking and tidying the limits on websites and apps a person sets in
+//! Screen time, before the vault keeps them. What a limit *means* is on
+//! [`SiteLimit`]; the browser extension enforces its sites
+//! (`extensions/browser/limits.js`) and the phone app its apps
+//! (`docs/plans/phone.md`).
 //!
 //! Every save of [`super::ScreenTimeSettings`] goes through
 //! [`clean_limits`], so what a collector is handed is always in the shape
-//! the extension expects: hosts lower case and bare, weekdays sorted, times
-//! `HH:MM`, and nothing that contradicts itself (sessions without a length,
-//! a cooldown without sessions, a limit that limits nothing).
+//! the extension and the phone expect: hosts lower case and bare, app ids
+//! lower case, weekdays sorted, times `HH:MM`, and nothing that contradicts
+//! itself (sessions without a length, a cooldown without sessions, a limit
+//! that limits nothing).
 
-use super::SiteLimit;
+use super::{SiteLimit, SiteLimitSave};
 use crate::{Error, Result};
 use std::collections::HashSet;
 
@@ -16,6 +19,12 @@ use std::collections::HashSet;
 pub const MAX_LIMITS: usize = 50;
 /// The most sites one limit covers.
 pub const MAX_SITES: usize = 50;
+/// The most apps one limit covers.
+pub const MAX_APPS: usize = 50;
+/// The longest app id, in characters: [`super::MAX_APP`], what a
+/// collector's app id is cut to on arrival, so any id Screen time has kept
+/// can be named.
+pub const MAX_APP_ID: usize = super::MAX_APP;
 /// The longest id, in characters.
 pub const MAX_ID: usize = 64;
 /// The longest name, in characters.
@@ -84,22 +93,82 @@ pub fn clean_site(raw: &str) -> Option<String> {
     host.split('.').all(label_ok).then(|| host.to_string())
 }
 
+/// An app as a limit names it -- `com.instagram.android`,
+/// `  Com.Burbn.Instagram `, or `app:com.whatsapp` as Screen time's item
+/// keys spell it -- as the bare, lower-case id a limit keeps
+/// (`com.instagram.android`, `com.burbn.instagram`, `com.whatsapp`). `None`
+/// for anything that is not such an id: empty, longer than [`MAX_APP_ID`],
+/// or holding anything but `a`-`z`, digits, `.`, `_` and `-`.
+///
+/// Lower case because that is how the vault keys apps (an item key is
+/// `app:` and the id lower-cased) and how the phone compares them: an iOS
+/// bundle id such as `com.burbn.instagram` is case-sensitive to Apple but
+/// never differs from another only by case. The characters are what an
+/// Android package and an iOS bundle id may hold, so a typed website
+/// address (`https://...`) or a desktop program's path is refused rather
+/// than kept as an app nothing will ever report.
+pub fn clean_app(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    // ASCII first, before lower-casing, as for a site: lower-casing could
+    // make one non-ASCII letter into something that looks fine.
+    if !raw.is_ascii() {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    let id = lower.strip_prefix("app:").unwrap_or(&lower).trim();
+    if id.is_empty() || id.len() > MAX_APP_ID {
+        return None;
+    }
+    id.bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+        .then(|| id.to_string())
+}
+
+/// The limits a save sent, each with the apps it is to be kept with: the
+/// ones it sent, or -- for a limit sent with no `apps` at all, by a client
+/// from before limits could name apps -- the ones the limit in `stored`
+/// with the same id has, and none for a limit that is new. See
+/// [`super::ScreenTimeSave`]. Ids are compared trimmed, as
+/// [`clean_limits`] keeps them; what comes out goes through it next.
+pub fn carry_apps(sent: &[SiteLimitSave], stored: &[SiteLimit]) -> Vec<SiteLimit> {
+    sent.iter()
+        .map(|save| {
+            let apps = match &save.apps {
+                Some(apps) => apps.clone(),
+                None => stored
+                    .iter()
+                    .find(|held| held.id == save.limit.id.trim())
+                    .map(|held| held.apps.clone())
+                    .unwrap_or_default(),
+            };
+            SiteLimit { apps, ..save.limit.clone() }
+        })
+        .collect()
+}
+
 /// `limits` checked and tidied, or the first thing wrong with them, said so
 /// a person can fix it (`Error::Invalid`).
 ///
 /// Tidied: names and ids trimmed; each site through [`clean_site`] and
-/// repeats dropped; weekdays sorted with repeats dropped; times as `HH:MM`
-/// (`9:05` is accepted and kept as `09:05`, because a person types it that
-/// way and the extension compares the text).
+/// each app through [`clean_app`], repeats dropped; weekdays sorted with
+/// repeats dropped; times as `HH:MM` (`9:05` is accepted and kept as
+/// `09:05`, because a person types it that way and the extension compares
+/// the text).
 /// Refused: more than [`MAX_LIMITS`] limits; an id that is empty, too long,
-/// not `[A-Za-z0-9_-]` or used twice; a name past [`MAX_LIMIT_NAME`]; no
-/// sites, more than [`MAX_SITES`], or one [`clean_site`] cannot read; a
-/// minute field past [`MINUTES_IN_DAY`]; a session length of 0; sessions a
-/// day of 0 or past [`MAX_SESSIONS`], or without a session length; a
-/// cooldown without a session length; a weekday outside 1 to 7; only one of
-/// the two window times, one that is not a time, or the same time twice;
-/// and a limit with neither daily minutes nor a session length, which would
-/// limit nothing.
+/// not `[A-Za-z0-9_-]` or used twice; a name past [`MAX_LIMIT_NAME`]; more
+/// than [`MAX_SITES`] sites, or one [`clean_site`] cannot read; more than
+/// [`MAX_APPS`] apps, or one [`clean_app`] cannot read; a minute field past
+/// [`MINUTES_IN_DAY`]; a session length of 0; sessions a day of 0 or past
+/// [`MAX_SESSIONS`], or without a session length; a cooldown without a
+/// session length; a weekday outside 1 to 7; only one of the two window
+/// times, one that is not a time, or the same time twice; and a limit with
+/// neither daily minutes nor a session length, which would limit nothing.
+///
+/// Accepted: a limit with no sites and no apps. On an iPhone a limit covers
+/// what was chosen for it there, which the vault never sees, so such a
+/// limit is not empty, only not this vault's to read. The browser extension
+/// and the Android guard each pass over a limit that names nothing they
+/// can see.
 pub fn clean_limits(limits: &[SiteLimit]) -> Result<Vec<SiteLimit>> {
     if limits.len() > MAX_LIMITS {
         return Err(invalid(format!("there can be at most {MAX_LIMITS} website limits")));
@@ -135,9 +204,6 @@ pub fn clean_limits(limits: &[SiteLimit]) -> Result<Vec<SiteLimit>> {
             )));
         }
 
-        if limit.sites.is_empty() {
-            return Err(invalid(format!("{which} has no websites; add at least one")));
-        }
         if limit.sites.len() > MAX_SITES {
             return Err(invalid(format!("{which} has more than {MAX_SITES} websites")));
         }
@@ -151,6 +217,22 @@ pub fn clean_limits(limits: &[SiteLimit]) -> Result<Vec<SiteLimit>> {
             })?;
             if !sites.contains(&site) {
                 sites.push(site);
+            }
+        }
+        if limit.apps.len() > MAX_APPS {
+            return Err(invalid(format!("{which} has more than {MAX_APPS} apps")));
+        }
+        let mut apps: Vec<String> = Vec::new();
+        for raw in &limit.apps {
+            let app = clean_app(raw).ok_or_else(|| {
+                invalid(format!(
+                    "{which} lists the app \"{}\", which is not an app id such as \
+                     com.instagram.android",
+                    raw.trim()
+                ))
+            })?;
+            if !apps.contains(&app) {
+                apps.push(app);
             }
         }
 
@@ -227,6 +309,7 @@ pub fn clean_limits(limits: &[SiteLimit]) -> Result<Vec<SiteLimit>> {
             id: id.to_string(),
             name: name.to_string(),
             sites,
+            apps,
             enabled: limit.enabled,
             daily_minutes: limit.daily_minutes,
             session_minutes: limit.session_minutes,
@@ -260,12 +343,14 @@ fn clean_time(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screentime::{ScreenTimeSave, ScreenTimeSettings};
 
     fn limit(id: &str) -> SiteLimit {
         SiteLimit {
             id: id.into(),
             name: String::new(),
             sites: vec!["youtube.com".into()],
+            apps: Vec::new(),
             enabled: true,
             daily_minutes: Some(30),
             session_minutes: None,
@@ -420,10 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn sites_must_be_there_and_be_hosts() {
-        let mut l = limit("a");
-        l.sites = vec![];
-        assert!(refused(l).contains("no websites"));
+    fn sites_must_be_hosts() {
         let mut l = limit("a");
         l.sites = vec!["fine.com".into(), "not a site".into()];
         let m = refused(l);
@@ -431,6 +513,133 @@ mod tests {
         let mut l = limit("a");
         l.sites = vec!["   ".into()];
         assert!(refused(l).contains("not a website"));
+    }
+
+    #[test]
+    fn a_limit_without_websites_is_accepted() {
+        // Once refused ("has no websites"); now a limit on apps alone, or
+        // one an iPhone fills with what was chosen on it, names none.
+        let mut l = limit("a");
+        l.sites = vec![];
+        let out = clean_limits(&[l]).unwrap();
+        assert!(out[0].sites.is_empty());
+        assert!(out[0].apps.is_empty());
+
+        let mut l = limit("b");
+        l.sites = vec![];
+        l.apps = vec!["com.instagram.android".into()];
+        let out = clean_limits(&[l]).unwrap();
+        assert!(out[0].sites.is_empty());
+        assert_eq!(out[0].apps, ["com.instagram.android"]);
+    }
+
+    #[test]
+    fn an_app_is_tidied_to_its_lower_case_id() {
+        for (raw, want) in [
+            ("com.instagram.android", "com.instagram.android"),
+            ("  com.burbn.instagram  ", "com.burbn.instagram"),
+            ("net.whatsapp.WhatsApp", "net.whatsapp.whatsapp"),
+            ("app:com.whatsapp", "com.whatsapp"),
+            ("APP:Com.WhatsApp", "com.whatsapp"),
+            ("app: org.telegram.messenger ", "org.telegram.messenger"),
+            ("ph.telegra.Telegraph", "ph.telegra.telegraph"),
+            ("com.google.android.apps.photos", "com.google.android.apps.photos"),
+            ("com.sec.android.app.sbrowser", "com.sec.android.app.sbrowser"),
+            ("org.mozilla.ios.Firefox", "org.mozilla.ios.firefox"),
+            ("my_app-2", "my_app-2"),
+            ("x", "x"),
+        ] {
+            assert_eq!(clean_app(raw).as_deref(), Some(want), "{raw}");
+        }
+        assert_eq!(clean_app(&"a".repeat(MAX_APP_ID)).map(|a| a.len()), Some(MAX_APP_ID));
+    }
+
+    #[test]
+    fn something_that_is_not_an_app_id_is_none() {
+        for raw in [
+            "",
+            "   ",
+            "app:",
+            "app:   ",
+            "com.instagram android",
+            "https://instagram.com",
+            "instagram.com/explore",
+            "/usr/bin/firefox",
+            "C:\\Program Files\\App.exe",
+            "com.instagram:android",
+            "com.ïnstagram.android",
+            "com.instagram.android\u{200b}",
+            "app:app:com.x",
+            "com+instagram",
+        ] {
+            assert_eq!(clean_app(raw), None, "{raw:?}");
+        }
+        assert_eq!(clean_app(&"a".repeat(MAX_APP_ID + 1)), None);
+        assert_eq!(clean_app(&format!("app:{}", "a".repeat(MAX_APP_ID + 1))), None);
+    }
+
+    #[test]
+    fn apps_are_tidied_and_repeats_dropped() {
+        let mut l = limit("a");
+        l.apps = vec![
+            "com.instagram.android".into(),
+            "app:com.instagram.android".into(),
+            " Com.Burbn.Instagram ".into(),
+            "com.burbn.instagram".into(),
+        ];
+        let out = clean_limits(&[l]).unwrap();
+        assert_eq!(out[0].apps, ["com.instagram.android", "com.burbn.instagram"]);
+        assert_eq!(out[0].sites, ["youtube.com"], "the sites are kept beside them");
+        assert_eq!(clean_limits(&out).unwrap(), out, "tidying twice changes nothing");
+    }
+
+    #[test]
+    fn too_many_apps_are_refused() {
+        let mut l = limit("a");
+        l.apps = (0..=MAX_APPS).map(|i| format!("com.example.app{i}")).collect();
+        assert!(refused(l.clone()).contains(&format!("more than {MAX_APPS} apps")));
+        l.apps.pop();
+        assert_eq!(clean_limits(&[l]).unwrap()[0].apps.len(), MAX_APPS);
+    }
+
+    #[test]
+    fn an_app_that_is_not_an_id_is_refused_by_name() {
+        let mut l = limit("a");
+        l.name = "Phone".into();
+        l.apps = vec!["com.whatsapp".into(), "  not an app ".into()];
+        let m = refused(l);
+        assert!(m.starts_with("The limit \"Phone\""), "{m}");
+        assert!(m.contains("\"not an app\""), "{m}");
+        assert!(m.contains("not an app id"), "{m}");
+        let mut l = limit("a");
+        l.apps = vec![String::new()];
+        assert!(refused(l).starts_with("Limit 1 "));
+    }
+
+    #[test]
+    fn apps_are_left_out_of_the_json_when_there_are_none() {
+        let l = limit("a");
+        let json = serde_json::to_value(&l).unwrap();
+        assert!(json.get("apps").is_none(), "{json}");
+        let back: SiteLimit = serde_json::from_value(json).unwrap();
+        assert_eq!(back, l);
+
+        let mut l = limit("a");
+        l.apps = vec!["com.whatsapp".into()];
+        let json = serde_json::to_value(&l).unwrap();
+        assert_eq!(json["apps"], serde_json::json!(["com.whatsapp"]));
+
+        // A limit sent with only apps, and one with neither, both read.
+        let only_apps: SiteLimit = serde_json::from_value(serde_json::json!({
+            "id": "p", "apps": ["com.whatsapp"], "dailyMinutes": 30,
+        }))
+        .unwrap();
+        assert!(only_apps.sites.is_empty());
+        assert_eq!(only_apps.apps, ["com.whatsapp"]);
+        let neither: SiteLimit =
+            serde_json::from_value(serde_json::json!({ "id": "i", "dailyMinutes": 0 })).unwrap();
+        assert!(neither.sites.is_empty() && neither.apps.is_empty());
+        assert!(clean_limits(&[only_apps, neither]).is_ok());
     }
 
     #[test]
@@ -526,5 +735,94 @@ mod tests {
         let mut l = limit("a");
         l.daily_minutes = None;
         assert!(refused(l).starts_with("Limit 1 "));
+    }
+
+    /// A limit as a save sends it, read from JSON as the command reads it.
+    fn sent(json: serde_json::Value) -> SiteLimitSave {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_save_tells_apps_left_out_from_apps_cleared() {
+        let left_out = sent(serde_json::json!({ "id": "a", "sites": ["youtube.com"] }));
+        assert_eq!(left_out.apps, None);
+        let null = sent(serde_json::json!({ "id": "a", "apps": null, "dailyMinutes": 5 }));
+        assert_eq!(null.apps, None, "null says nothing either");
+        let cleared = sent(serde_json::json!({ "id": "a", "apps": [], "dailyMinutes": 5 }));
+        assert_eq!(cleared.apps, Some(Vec::new()));
+        let named = sent(serde_json::json!({
+            "id": "a", "name": "Phone", "apps": ["com.whatsapp"], "enabled": false,
+            "dailyMinutes": 5, "days": [1, 2], "windowStart": "09:00", "windowEnd": "17:00",
+        }));
+        assert_eq!(named.apps, Some(vec!["com.whatsapp".to_string()]));
+        // Every other field is read into the limit as a `SiteLimit` reads it,
+        // and the apps only into `apps`.
+        let l = &named.limit;
+        assert_eq!((l.id.as_str(), l.name.as_str(), l.enabled), ("a", "Phone", false));
+        assert_eq!((l.daily_minutes, l.days.as_slice()), (Some(5), [1, 2].as_slice()));
+        assert_eq!(l.window_start.as_deref(), Some("09:00"));
+        assert!(l.apps.is_empty() && l.sites.is_empty());
+        assert!(left_out.limit.enabled, "enabled when not said, as a SiteLimit is");
+    }
+
+    #[test]
+    fn apps_left_out_are_carried_from_the_stored_limit_and_cleared_only_when_said() {
+        let mut stored = limit("a");
+        stored.apps = vec!["com.instagram.android".into()];
+        let stored = vec![stored, limit("b")];
+        let changed = |apps: Option<Vec<String>>, id: &str| SiteLimitSave {
+            limit: SiteLimit { daily_minutes: Some(10), ..limit(id) },
+            apps,
+        };
+        let kept = carry_apps(
+            &[changed(None, " a "), changed(Some(Vec::new()), "b"), changed(None, "new")],
+            &stored,
+        );
+        assert_eq!(kept[0].apps, ["com.instagram.android"], "an older client's save keeps them");
+        assert_eq!(kept[0].daily_minutes, Some(10), "and what it did change");
+        assert!(kept[1].apps.is_empty());
+        assert!(kept[2].apps.is_empty(), "a new limit has none to carry");
+
+        let cleared = carry_apps(&[changed(Some(Vec::new()), "a")], &stored);
+        assert!(cleared[0].apps.is_empty(), "[] clears them");
+        let replaced = carry_apps(&[changed(Some(vec!["com.whatsapp".into()]), "a")], &stored);
+        assert_eq!(replaced[0].apps, ["com.whatsapp"]);
+        assert!(carry_apps(&[changed(None, "a")], &[])[0].apps.is_empty(), "nothing stored");
+    }
+
+    #[test]
+    fn settings_saved_whole_say_what_every_limits_apps_are() {
+        let mut with_apps = limit("a");
+        with_apps.apps = vec!["com.whatsapp".into()];
+        let settings = ScreenTimeSettings {
+            limits: Some(vec![with_apps, limit("b")]),
+            ..ScreenTimeSettings::default()
+        };
+        let save = ScreenTimeSave::from(settings);
+        assert_eq!(save.settings.limits, None);
+        let limits = save.limits.expect("limits");
+        assert_eq!(limits[0].apps, Some(vec!["com.whatsapp".to_string()]));
+        assert!(limits[0].limit.apps.is_empty());
+        assert_eq!(limits[1].apps, Some(Vec::new()), "none is something said");
+        assert_eq!(ScreenTimeSave::from(ScreenTimeSettings::default()).limits, None);
+    }
+
+    #[test]
+    fn a_save_without_limits_says_nothing_of_them() {
+        let save: ScreenTimeSave = serde_json::from_value(serde_json::json!({
+            "idleMinutes": 7, "keepTitles": false, "titleDays": 30, "browsers": ["vivaldi"],
+        }))
+        .unwrap();
+        assert_eq!(save.limits, None);
+        let s = &save.settings;
+        assert_eq!((s.idle_minutes, s.keep_titles, s.title_days), (7, false, 30));
+        assert_eq!(s.browsers, ["vivaldi"]);
+        let save: ScreenTimeSave = serde_json::from_value(serde_json::json!({
+            "limits": [{ "id": "a", "dailyMinutes": 5 }],
+        }))
+        .unwrap();
+        assert_eq!(save.settings.idle_minutes, 3, "defaults as ScreenTimeSettings has them");
+        assert_eq!(save.settings.limits, None, "the limits are read beside the settings");
+        assert_eq!(save.limits.map(|l| l.len()), Some(1));
     }
 }

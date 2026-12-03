@@ -265,9 +265,22 @@ pub fn describe(command: &Command) -> CommandInfo {
 /// - `list_file_index`: the desktop mirror's look at the server's files,
 ///   repeated on a timer while the mirror is on. A change the mirror sends
 ///   back (`replace_file_content`) is the person's own edit, and does touch.
+/// - `record_phone_health`: the phone app sending what HealthKit or Health
+///   Connect gathered -- a watch's heart rate from the night, steps counted
+///   in a pocket -- on its own timer and whenever it comes to the front.
+///   Health arriving while somebody slept is not somebody at the vault, and
+///   a phone left on with the app running would otherwise keep the key in
+///   memory for as long as it had a watch to read.
+/// - `screen_time_collector`: a collector's poll for the settings and the
+///   limits it enforces -- the desktop's collector and the phone's sync
+///   every ten minutes, a browser extension's hello every five. The
+///   heartbeats a collector sends are somebody's use, and do touch; asking
+///   what the limits are is not.
 ///
 /// `touch` is deliberately absent: it is the command whose entire job is to
 /// say somebody is here, and the interface sends it on real interaction.
+///
+/// [`IDLE_FROM_DEVICES`] adds one more for paired devices alone.
 const IDLE: &[&str] = &[
     "poll_auto_lock",
     "status",
@@ -280,7 +293,20 @@ const IDLE: &[&str] = &[
     "file_contents",
     // Polled by Settings → Files while the index or the queue is at work.
     "documents_status",
+    "record_phone_health",
+    "screen_time_collector",
 ];
+
+/// Commands that are not somebody using the vault when a paired device sends
+/// them, though they are from this computer.
+///
+/// - `record_screen_time`: this computer's collector sends heartbeats while
+///   somebody uses this computer, which is somebody at the vault. A phone
+///   sends its app usage from a sync -- every ten minutes while its app runs,
+///   and in the background while its focus guard keeps it alive -- about use
+///   of the phone, perhaps hours old. Counting that would keep the key in
+///   memory for as long as somebody used their phone anywhere.
+const IDLE_FROM_DEVICES: &[&str] = &["record_screen_time"];
 
 impl Command {
     /// Run this command, having checked that the caller may.
@@ -305,6 +331,7 @@ impl Command {
         // fire while any window was open at all. See `IDLE` for the rest.
         if !matches!(ctx.caller, Caller::Assistant(_))
             && !IDLE.contains(&self.name)
+            && !(matches!(ctx.caller, Caller::Device(_)) && IDLE_FROM_DEVICES.contains(&self.name))
             && let Some(vault) = svc.get()
         {
             vault.touch();
@@ -460,6 +487,7 @@ const KNOWN_MISMATCHES: &[&str] = &[
     // status moved, a workout, a dose. A push of nothing new touches only
     // its source. See `Vault::ingest_health`.
     "record_health_push",
+    "record_phone_health",
     "add_health_reading",
     "delete_health_samples",
     "cancel_apple_import",
@@ -686,7 +714,7 @@ mod tests {
     fn every_command_that_leaves_the_idle_clock_alone_exists() {
         // A renamed poll would silently start deferring the auto-lock again.
         let names: std::collections::HashSet<_> = catalog().iter().map(|c| c.name).collect();
-        for name in IDLE {
+        for name in IDLE.iter().chain(IDLE_FROM_DEVICES) {
             assert!(names.contains(name), "{name} is in IDLE but is not a command");
         }
     }

@@ -1,0 +1,6 @@
+# What `swift build` leaves beside the package when swift-rs builds it (the
+# build products themselves go to Cargo's OUT_DIR). Tauri's own package,
+# copied to ../.tauri, is ignored by the crate's .gitignore.
+/.build
+/.swiftpm
+/Package.resolved

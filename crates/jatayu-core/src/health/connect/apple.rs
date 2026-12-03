@@ -428,8 +428,10 @@ impl Record {
 /// still calls its unit `%`. Every other source writes 97, and a reading
 /// must be the same number whichever way it arrived to be stored once, so it
 /// is scaled here and rounded to shed the noise of the multiplication
-/// (0.57 * 100 is 56.99999999999999).
-fn percent(fraction: f64) -> f64 {
+/// (0.57 * 100 is 56.99999999999999). The phone's own HealthKit reader
+/// ([`super::phone`]) scales through this too, so a reading it sends and
+/// the same reading in an export are one number.
+pub(super) fn percent(fraction: f64) -> f64 {
     (fraction * 100.0 * 1e9).round() / 1e9
 }
 

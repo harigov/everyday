@@ -1,0 +1,8 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Nothing: the interface never calls this plugin. The app shell does, from Rust,
+which no permission applies to.
+"""
+permissions = []

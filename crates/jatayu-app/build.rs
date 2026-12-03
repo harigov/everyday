@@ -36,6 +36,14 @@
 //! capability files, so a forgotten command fails a test and not somebody's
 //! click. A typo in a permission name fails this build.
 //!
+//! A command only the phone has -- registered in `src/mobile.rs`'s
+//! `invoke_handler` and not in `src/lib.rs`'s -- goes in [`PHONE_COMMANDS`]
+//! instead, and is granted in `capabilities/default.json` all the same (the
+//! phone's one window is the main window). It is declared for every build,
+//! so a desktop has permissions for commands it never registers; they grant
+//! nothing there, and one list for every target is what lets the same
+//! capability file serve both. The same test checks it against `mobile.rs`.
+//!
 //! A service command -- anything reached through `call`, which is most of what
 //! the interface does -- is not listed here: `call` is one Tauri command, and
 //! the per-window check on *which* service commands a narrow window may reach
@@ -198,6 +206,19 @@ const APP_COMMANDS: &[&str] = &[
     "health_import_apple",
 ];
 
+/// The commands only the phone app registers, in `src/mobile.rs`'s
+/// `invoke_handler` and not in `src/lib.rs`'s: the phone's own half -- its
+/// app usage, the focus guard, its health data (`src/phone`). In the order
+/// `mobile.rs` registers them.
+const PHONE_COMMANDS: &[&str] = &[
+    "phone_status",
+    "phone_enable",
+    "phone_permission",
+    "phone_sync",
+    "phone_pick_apps",
+    "phone_set_device",
+];
+
 /// Hand the linker clang's own runtime on a Mac, for `@available`.
 ///
 /// llama.cpp's Metal code asks at run time which macOS it is on, which clang
@@ -229,12 +250,16 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         link_clang_runtime();
     }
+    // Both lists, as the one list that lives as long as the program that
+    // `AppManifest::commands` wants: leaked, once, by a build script that
+    // ends straight after.
+    let commands: &'static [&'static str] = [APP_COMMANDS, PHONE_COMMANDS].concat().leak();
     // `tauri_build::build()` does this itself with default attributes: print
     // the error where the build log shows it, then fail, rather than panic with
     // a backtrace that says nothing more.
     if let Err(error) = tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS)),
+            .app_manifest(tauri_build::AppManifest::new().commands(commands)),
     ) {
         println!("{error:#}");
         std::process::exit(1);

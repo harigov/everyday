@@ -56,6 +56,32 @@ test("normalizeLimits drops what cannot be used and tidies the rest", () => {
   assert.deepEqual(J.normalizeLimits(undefined), []);
 });
 
+// A limit may name apps beside its sites, for the phone's guard, or name
+// nothing at all, when it is kept for what was chosen on an iPhone. The
+// extension enforces sites only: such a limit is passed over, and a limit
+// with both is read for its sites alone.
+test("normalizeLimits passes over app-only limits and keeps only sites", () => {
+  const got = J.normalizeLimits([
+    { id: "phone", apps: ["com.instagram.android"], dailyMinutes: 30 },
+    { id: "iphone", dailyMinutes: 0 },
+    { id: "nothing", sites: [], apps: [], dailyMinutes: 10 },
+    {
+      id: "both",
+      sites: ["instagram.com"],
+      apps: ["com.instagram.android", "com.burbn.instagram"],
+      dailyMinutes: 0,
+    },
+  ]);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].id, "both");
+  assert.deepEqual(got[0].sites, ["instagram.com"]);
+  assert.equal("apps" in got[0], false);
+  // ...and blocks the site, not anything named like an app.
+  const noon = at(12, 2, 12);
+  assert.equal(J.blockedNow(got, null, "instagram.com", noon), got[0]);
+  assert.equal(J.blockedNow(got, null, "com.instagram.android", noon), null);
+});
+
 // ----- Covering ------------------------------------------------------------
 
 test("a limit covers its sites and their subdomains, nothing else", () => {
@@ -178,6 +204,20 @@ test("Some(0) blocks outright while in force", () => {
   assert.equal(J.blockedNow([l], null, "m.youtube.com", at(12, 2, 12)), l);
   assert.equal(J.blockedNow([l], null, "example.com", at(12, 2, 12)), null);
   assert.equal(J.blockedNow([l], null, null, at(12, 2, 12)), null);
+});
+
+// The phone's block screen says this in the same words (LimitsTest.kt has
+// the same check), so a limit reads the same in a browser and on the phone.
+test("blocked every day, all day: says it stays blocked until the limit is changed", () => {
+  const l = limit({ dailyMinutes: 0 });
+  const now = at(12, 2, 12);
+  const w = J.words(l, J.status(l, null, now), now, "youtube.com");
+  assert.equal(w.title, "youtube.com is blocked");
+  assert.equal(
+    w.opens,
+    "It stays blocked until you change this limit in Screen time.",
+  );
+  assert.equal(w.startLabel, "");
 });
 
 test("blocked on weekdays 9 to 5: says why and when it opens", () => {

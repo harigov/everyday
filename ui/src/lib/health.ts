@@ -25,6 +25,7 @@ import type {
   Activity,
   BucketSize,
   Condition,
+  Connector,
   DocKind,
   Food,
   HealthUnits,
@@ -803,4 +804,39 @@ export function newMedication(sortOrder = 0): Medication {
     createdAt: now,
     updatedAt: now,
   }
+}
+
+// ── sources ──────────────────────────────────────────────────────────────
+//
+// Added for the phone app (docs/plans/phone.md): two connectors that are this
+// app itself, on a phone, reading the phone's own health store. What sets
+// them apart from Health Auto Export is the token a source is bound to. A
+// Health Auto Export source holds a token minted for it alone, which can add
+// readings and nothing else, and deleting the source revokes that token. The
+// phone app binds its source to the phone's own pairing -- the token it reads
+// mail and writes notes with -- so such a source's `tokenId` is the pairing's
+// id, and revoking it would unpair the phone from the vault altogether.
+
+/** Whether a source of this connector is the phone app: HealthKit read on an
+ *  iPhone, Health Connect on Android. */
+export function isPhoneApp(connector: Connector): boolean {
+  return connector === 'appleHealth' || connector === 'healthConnect'
+}
+
+/** Whether a source of this connector sends by itself, unasked, and so can
+ *  go quiet: Health Auto Export and the phone app. An export is imported
+ *  when somebody imports it and readings are typed when somebody types
+ *  them, so neither is ever late. The vault's stale check says the same
+ *  (`stale_sources`, `quiet_notices`). */
+export function sendsOnItsOwn(connector: Connector): boolean {
+  return connector === 'healthAutoExport' || isPhoneApp(connector)
+}
+
+/** What a source of each connector is called when nobody named it. */
+export const SOURCE_NAMES: Record<Connector, string> = {
+  appleExport: 'Apple Health export',
+  healthAutoExport: 'Health Auto Export',
+  manual: 'Typed in here',
+  appleHealth: 'Apple Health',
+  healthConnect: 'Health Connect',
 }

@@ -1530,6 +1530,30 @@
       ]
     },
     {
+      "command": "connect_phone_health",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "healthSource",
+          "op": "updated",
+          "origin": "phone-for-the-snapshot"
+        }
+      ]
+    },
+    {
+      "command": "record_phone_health",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "healthSample",
+          "op": "updated",
+          "origin": "phone-for-the-snapshot"
+        }
+      ]
+    },
+    {
       "command": "cancel_apple_import",
       "events": [
         {
