@@ -121,7 +121,8 @@ each do, aimed at living with a chronic condition.
 
 ```text
   export.zip ──(connect::apple)──┐
-  HAE push ────(connect::hae)────┼──▶ HealthBatch ──▶ Vault::ingest_health ──▶ series days,
+  HAE push ────(connect::hae)────┤
+  the phone ───(connect::phone)──┼──▶ HealthBatch ──▶ Vault::ingest_health ──▶ series days,
   FHIR files ──(connect::fhir)───┘                                            workouts, doses,
   a person ──(add_health_reading, log_dose, save_meal...)                    documents
 ```
@@ -146,6 +147,39 @@ each do, aimed at living with a chronic condition.
 - **Not possible:** deletions on the phone never arrive; delete here by hand.
 - **Stale:** Today shows when each source was last heard from; after
   `stale_hours` (24) a notice, once a day.
+
+### The phone app (live, from Apple Health or Health Connect)
+
+This app's own phone build reads the phone's health store itself --
+HealthKit on an iPhone, Health Connect on Android -- and sends what it read
+over the connection it paired with; `docs/plans/phone.md` is the plan.
+
+- **Two connectors**, `appleHealth` and `healthConnect`. A phone binds a
+  source to itself with `connect_phone_health {connector, name}`: only a
+  paired device that is not an MCP client, and what is bound is its own
+  device id (`HealthSource.token_id`), so a phone can bind nothing but
+  itself. Asked again, it is answered the source it bound before
+  (`Vault::connect_phone_health_source`, one write).
+- **Sending:** `record_phone_health {sourceId, batch}`, a
+  `connect::phone::PhoneHealthBatch` of records named the platform's way (a
+  HealthKit type identifier and a category's raw value; a Health Connect
+  record type, one value each) and workouts. `connect::phone::parse` maps
+  them, never failing: an unknown kind is counted in `skipped`, a value it
+  cannot use in `rejected`. Health Connect's heart-rate variability (RMSSD,
+  not the SDNN the metric is) and total calories (basal plus active, which
+  come on their own) are skipped on purpose. At most 50,000 records and
+  workouts a call.
+- **The same reading once:** a HealthKit reading and the same one in an
+  `export.zip` come out as the same metric, second, length and value (a
+  percentage scaled the same way, a sleep stage the same code), so the
+  vault stores it once; a workout by activity, start and end, as ever.
+- **Only while the app runs:** the phone reads incrementally (anchors on
+  iOS, change tokens on Android) and commits its cursor only after the
+  computer answered, so nothing is lost while it is closed -- but nothing
+  arrives either. Like Health Auto Export's, a phone's source goes quiet
+  after `stale_hours`, and Today and the reminders say so.
+- **Not possible:** deletions on the phone never arrive, as with Health
+  Auto Export; delete here by hand.
 
 ### Apple's export.zip (history)
 
@@ -209,7 +243,7 @@ shapes; this is the map.
 - `units.rs`, `chunk.rs` (merge, dedupe, summarise, source rank),
   `report.rs` (buckets, daily values, activity), `sleep.rs`, `glucose.rs`,
   `schedule.rs` (due doses, adherence, supply), `rules.rs` (timing rules),
-  `templates.rs`, `nutrition.rs`, `connect/{apple,hae,fhir}.rs`.
+  `templates.rs`, `nutrition.rs`, `connect/{apple,hae,fhir,phone}.rs`.
 - `store/health.rs` -- `HealthStore` and every aad label.
 - `vault/health/{mod,data,care}.rs` -- the facade. `data.rs`: settings,
   sources, `ingest_health`, series and reports, workouts, keys, health
@@ -236,8 +270,15 @@ walked by `collect_garbage`; pages and photos are kept by the files catalog.
 ### Scopes and gates
 
 `health` (the app) and `healthIngest` (write-only push). Setting the food
-keys needs `all`. MCP reaches health tools only with `health` named in the
-token. Research jobs are never offered Health. A health read taints the
+keys needs `all`. `record_health_push` and `record_phone_health` are the two
+`healthIngest` commands; neither is reached by `health`, and each pushes
+only into a source bound to the caller's own token. `connect_phone_health`
+is `health`, and only a paired device that is not an MCP client may call
+it, binding itself; `set_health_source_token` (Health Auto Export's
+binding, a token of the caller's choosing) stays with the operator.
+`record_phone_health` does not defer the auto-lock: health arriving from a
+watch overnight is not somebody at the vault. MCP reaches health tools only
+with `health` named in the token. Research jobs are never offered Health. A health read taints the
 turn (the fetch check asks), and a document's text, a food database's
 names and a device's name reach the model as untrusted text.
 
@@ -252,6 +293,8 @@ names and a device's name reach the model as untrusted text.
 | `save_health_source` | write | healthSource/updated | `source` | `HealthSource` |
 | `delete_health_source` | destructive | healthSource/deleted | `id` | void |
 | `record_health_push` (**healthIngest**) | write | healthSample/updated | `sourceId`, `headers: PushHeaders`, `body` (JSON) | `HealthIngestReport` |
+| `connect_phone_health` (a paired phone only) | write | healthSource/updated | `connector` (`appleHealth` / `healthConnect`), `name` | `HealthSource` |
+| `record_phone_health` (**healthIngest**) | write | healthSample/updated | `sourceId`, `batch: PhoneHealthBatch` | `HealthIngestReport` |
 | `import_apple_health` | write | healthSample/updated | `path`, `sourceId?` | `ImportStatus` |
 | `import_apple_health_file` | write | healthSample/updated | `file: FileId`, `sourceId?`, `trashAfter?` | `ImportStatus` |
 | `apple_import_status` | read | | | `ImportStatus` |
@@ -321,7 +364,6 @@ Shell commands (`jatayu-app/src/health.rs`): `health_push_setup
 
 ## Deliberately not here
 
-- Our own iOS app; Android (Health Connect has no cloud API).
 - Pull connectors (Oura, Withings, Dexcom, Fitbit) and FIT/GPX files: the
   connector interface is ready for them.
 - Drug interactions, dose advice, alarms.

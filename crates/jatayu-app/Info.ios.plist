@@ -11,6 +11,14 @@
   camera only when a file picker in the webview offers "Take Photo". iOS
   refuses the local network quietly, and kills an app that opens the camera,
   when the text for it is missing.
+
+  Health: the app reads HealthKit (docs/plans/phone.md, "Health") and sends
+  what it reads to that same computer's Health app, nowhere else. Reading
+  needs NSHealthShareUsageDescription -- asking without it crashes the app.
+  The app never writes to Health, so it has no NSHealthUpdateUsageDescription.
+  Screen Time (the focus guard, app usage) needs no text here: its prompt is
+  the system's own. The entitlements both need are in
+  gen/apple/jatayu-app_iOS/jatayu-app_iOS.entitlements.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -21,5 +29,7 @@
   <string>Jatayu uses the microphone when you talk to the assistant. What you say goes to the computer that holds your vault, which transcribes it.</string>
   <key>NSCameraUsageDescription</key>
   <string>Jatayu uses the camera only when you take a photo to add to an entry, a note or Files.</string>
+  <key>NSHealthShareUsageDescription</key>
+  <string>Jatayu reads your activity, heart, body measurements, sleep, nutrition, mindful minutes and workouts from Health, and sends them only to the computer that holds your vault, for its Health app.</string>
 </dict>
 </plist>

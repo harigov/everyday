@@ -253,6 +253,18 @@ async fn run_settled(svc: &Arc<Service>, h: &Arc<Harness>, name: &str, args: Val
     result
 }
 
+/// [`run`] as another caller than this window: for the commands only a
+/// paired device may call, such as a phone binding a health source to
+/// itself. Its changes carry that caller's origin, which is part of what is
+/// pinned.
+async fn run_as(svc: &Arc<Service>, h: &Arc<Harness>, ctx: Ctx, name: &str, args: Value) -> Value {
+    let result = svc.call(ctx, name, args).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+    let events = h.take();
+    h.executed.lock().unwrap().insert(name.to_string());
+    h.commands.lock().unwrap().push(json!({ "command": name, "events": events }));
+    result
+}
+
 /// Call a *read* command -- minting a blank record (`new_journal` and
 /// friends), or listing what already exists -- that this test only needs to
 /// get a real id to build a write's arguments from. Not logged and not
@@ -1026,7 +1038,9 @@ async fn every_offline_write_announces_what_was_written_down() {
     // ---- health -----------------------------------------------------------
     //
     // The phone's half first: a source for it to push to, and one push of one
-    // reading in Health Auto Export's own shape. Then a person's: the
+    // reading in Health Auto Export's own shape; then this app's own phone
+    // binding a source to itself and sending one reading in HealthKit's
+    // terms, as the phone, since only a paired device may. Then a person's: the
     // settings, the food-lookup key set and cleared, a reading typed in and
     // taken away, and one record of every kind written and deleted -- a
     // workout, a medication and a dose, an allergy, a condition from a
@@ -1081,6 +1095,41 @@ async fn every_offline_write_announces_what_was_written_down() {
                 "units": "count",
                 "data": [{ "date": steps_at, "qty": 120, "source": "Watch" }],
             }]}},
+        }),
+    )
+    .await;
+    let the_phone = Ctx {
+        caller: jatayu_service::ctx::Caller::Device("phone-for-the-snapshot".into()),
+        scopes: vec![jatayu_service::ctx::Scope::All],
+        proved_at: None,
+        request_id: None,
+        window: None,
+        user: None,
+    };
+    let own = run_as(
+        &svc,
+        &h,
+        the_phone.clone(),
+        "connect_phone_health",
+        json!({ "connector": "appleHealth", "name": "iPhone, for the snapshot" }),
+    )
+    .await;
+    let walked_at = health_now - hour * 3;
+    run_as(
+        &svc,
+        &h,
+        the_phone,
+        "record_phone_health",
+        json!({
+            "sourceId": own["id"],
+            "batch": { "platform": "ios", "records": [{
+                "kind": "HKQuantityTypeIdentifierStepCount",
+                "start": walked_at,
+                "end": walked_at + SignedDuration::from_mins(5),
+                "value": 80,
+                "unit": "count",
+                "source": "iPhone",
+            }]},
         }),
     )
     .await;

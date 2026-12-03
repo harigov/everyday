@@ -102,6 +102,13 @@ mod offers;
 mod overlay;
 #[cfg(desktop)]
 mod panel;
+// The phone's own half: its app usage, the focus guard, its health data. Its
+// pure parts -- the settings file, runs cut into heartbeats, the status's
+// shape -- are in the desktop's tests too, which is where they are tested,
+// and used by nothing else there.
+#[cfg(any(mobile, test))]
+#[cfg_attr(not(mobile), allow(dead_code))]
+mod phone;
 #[cfg(desktop)]
 mod player;
 #[cfg(target_os = "linux")]

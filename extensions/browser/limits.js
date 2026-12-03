@@ -696,9 +696,11 @@
   // What the blocked page says. `st` is `status`'s answer for `limit`,
   // `host` the page that was asked for (or null). Answers
   //   {title, detail, opens, startLabel}
-  // `opens` is a sentence about when it opens again, or "" when that cannot
-  // be said; `startLabel` is the session button's text, or "" when no
-  // session can be started now.
+  // `opens` is a sentence about when it opens again -- for a limit that
+  // never opens by itself, that it stays blocked until the limit is changed
+  // -- or "" when that cannot be said; `startLabel` is the session button's
+  // text, or "" when no session can be started now. The phone's block screen
+  // says the same in the same words (Limits.kt), so keep the two together.
   function words(limit, st, now, host) {
     const label = siteLabel(limit, host);
     let title = "";
@@ -759,7 +761,7 @@
       st.nextAt && !st.open
         ? "It opens again " + whenText(st.nextAt, now) + "."
         : !st.open && st.reason === "blocked"
-          ? "This limit has no end time."
+          ? "It stays blocked until you change this limit in Screen time."
           : "";
     return { title, detail, opens, startLabel: startLabel(st) };
   }

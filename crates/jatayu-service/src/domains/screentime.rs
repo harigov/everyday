@@ -17,6 +17,20 @@
 //! read the reports has no business posing as a collector, so `screentime`
 //! does not reach `record_screen_time` either.
 //!
+//! # Collectors, and what they are handed
+//!
+//! A collector is anything that sends heartbeats under a device name and a
+//! collector name of its own: the desktop app's (`x11`, `wlroots`,
+//! `windows`, ...), the GNOME Shell extension, the browser extension, and
+//! the phone app (`android`, `ios`), which sends the runs of apps in front
+//! that the phone itself recorded. `screen_time_collector` answers each the
+//! idle time, whether titles are kept, and every limit as the vault keeps
+//! it -- sites and apps alike -- for each to enforce what it can see: the
+//! browser extension a limit's sites, the Android phone its apps, an iPhone
+//! what was chosen for it there (`docs/plans/phone.md`). It is a poll, not
+//! somebody at the vault, so it does not defer the auto-lock (`IDLE` in
+//! `command.rs`); the heartbeats themselves are use, and do.
+//!
 //! # A collector is told `locked`, not something vaguer
 //!
 //! Both heartbeat commands want an unlocked vault and say so with the
@@ -40,7 +54,8 @@ use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
 use jatayu_core::screentime::{
     CollectorConfig, HeartbeatBatch, IngestReport, MAX_BEATS, ScreenApp, ScreenAppRow,
-    ScreenCategory, ScreenDevice, ScreenQuery, ScreenReport, ScreenTimeSettings, ScreenTimeline,
+    ScreenCategory, ScreenDevice, ScreenQuery, ScreenReport, ScreenTimeSave, ScreenTimeSettings,
+    ScreenTimeline,
 };
 use jatayu_core::{ScreenAppId, ScreenCategoryId};
 use jiff::Timestamp;
@@ -108,7 +123,9 @@ pub struct CategoryRef {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveSettings {
-    pub settings: ScreenTimeSettings,
+    /// [`ScreenTimeSettings`] on the wire, read so that a limit sent without
+    /// `apps` keeps the ones it has: see [`ScreenTimeSave`].
+    pub settings: ScreenTimeSave,
 }
 
 #[derive(Deserialize)]
@@ -154,7 +171,9 @@ async fn record_screen_time(
 }
 
 /// What a collector needs to know when it connects: how long without input
-/// counts as idle, and whether to send titles at all.
+/// counts as idle, whether to send titles at all, and the limits it is to
+/// enforce -- every one, with its sites and its apps, as the vault keeps
+/// them.
 async fn screen_time_collector(
     svc: Arc<Service>,
     _ctx: Ctx,
@@ -276,7 +295,7 @@ async fn save_screen_time_settings(
     _ctx: Ctx,
     args: SaveSettings,
 ) -> CommandResult<()> {
-    svc.on_vault(move |vault| vault.save_screen_settings(&args.settings)).await
+    svc.on_vault(move |vault| vault.save_screen_settings_as_sent(&args.settings)).await
 }
 
 // ---- forgetting ------------------------------------------------------------

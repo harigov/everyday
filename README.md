@@ -1403,10 +1403,10 @@ sent, or disconnect a bank. Everything leaves as CSV.
 
 ## Screen time
 
-Which app or website had your attention, on which computer, and for how
-long — recorded, never limited. Nothing is blocked and nothing nags; it is a
-record to look at, and a measure a goal can be held to ("under an hour of
-social a day").
+Which app or website had your attention, on which computer or phone, and
+for how long — recorded, and limited only where you set a limit. Nothing
+nags; it is a record to look at, and a measure a goal can be held to
+("under an hour of social a day").
 
 **Only what is in use counts.** An app counts while its window has focus
 and you have touched the keyboard or mouse in the last few minutes (three
@@ -1416,7 +1416,7 @@ one, a tab in the background, a video left playing in a browser you walked
 away from: none of them count. Each collector decides that for itself and
 only then says so, so the vault never has to guess.
 
-**Three collectors, one way in.** Every one sends the same small
+**Four collectors, one way in.** Every one sends the same small
 *heartbeat* — this app, or this site, from then until now — and the vault
 joins heartbeats into runs:
 
@@ -1433,6 +1433,11 @@ joins heartbeats into runs:
   to paste into it once; websites then count as apps of their own, grouped
   by domain (`mail.google.com` and `docs.google.com` are `google.com` unless
   you ask for them apart).
+- **Phones**, through Jatayu's own app on Android or an iPhone: Screen time
+  → settings → This phone sends the phone's app usage as a device of its
+  own, and the focus guard keeps the limits on the phone, covering an app
+  that is out of time as the extension does a site (on an iPhone, Screen
+  Time itself shields what was chosen there). See `docs/mobile.md`.
 
 The extensions post to the desktop app on `127.0.0.1:7399` — or, on a
 machine with no copy of the app, to a sharing server — with a token that can
@@ -1484,7 +1489,7 @@ Today, Activity, Sleep, Vitals, Nutrition, Medications, Conditions and
 Records are its panes.
 
 **Getting data in.** An Apple Watch's data lives in Apple Health on the
-iPhone, which only an iPhone app can read, so it arrives two ways:
+iPhone, which only an iPhone app can read, so it arrives three ways:
 
 - **History**, from Apple Health's own export (Health → your picture →
   Export All Health Data). Settings → Health → **Choose export.zip** reads
@@ -1498,13 +1503,17 @@ iPhone, which only an iPhone app can read, so it arrives two ways:
   to be on your tailnet). **Connect your iPhone** in Settings → Health makes
   a token that can add readings to that one source and do nothing else, and
   says exactly how to set up the automations. Summarize Data must be off.
+- **From Jatayu's own phone app**, which reads Apple Health on an iPhone and
+  Health Connect on Android and sends what is new each time it syncs, into a
+  source of the phone's own (Health → Sources → Connect Apple Health /
+  Connect Health Connect, on the phone). See `docs/mobile.md`.
 
-Both are connectors behind one door, so the same reading arriving from the
-export and from the phone is stored once, a re-import changes nothing, and
-Oura, Withings, Dexcom or FIT files would be a module each. When two devices
-count the same steps, only the one first on your list counts in each
-quarter hour (the Watch, unless you say otherwise). A reading you delete
-stays deleted when the phone sends the week again.
+All three are connectors behind one door, so the same reading arriving
+from the export and from the phone is stored once, a re-import changes
+nothing, and Oura, Withings, Dexcom or FIT files would be a module each.
+When two devices count the same steps, only the one first on your list
+counts in each quarter hour (the Watch, unless you say otherwise). A reading
+you delete stays deleted when the phone sends the week again.
 
 **Medications and conditions.** Medicines and supplements with their
 schedules, a dose log answered from Today or a notification, supply left,

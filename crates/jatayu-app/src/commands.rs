@@ -1224,7 +1224,7 @@ fn ctx_for(_label: &str) -> jatayu_service::Ctx {
 /// What the computer being paired with lists this device as: the phone's own
 /// maker and model, as its settings show them -- there is no hostname.
 #[cfg(target_os = "android")]
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     let prop = |name: &str| {
         std::process::Command::new("getprop")
             .arg(name)
@@ -1254,7 +1254,7 @@ fn device_name() -> String {
 /// nor /etc/hostname exists on a Mac or on Windows, so before the system's
 /// own host name was the last resort every one of them was "A computer".
 #[cfg(desktop)]
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     #[cfg(target_os = "macos")]
     if let Some(name) = std::process::Command::new("/usr/sbin/scutil")
         .args(["--get", "ComputerName"])
@@ -1288,7 +1288,7 @@ fn device_name() -> String {
 /// from the hardware's model identifier ("iPad13,4"), which needs no main
 /// thread; the simulator says which device it is pretending to be.
 #[cfg(target_os = "ios")]
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     let model = std::env::var("SIMULATOR_MODEL_IDENTIFIER").ok().or_else(hardware_model);
     if model.is_some_and(|m| m.starts_with("iPad")) {
         "An iPad".to_string()

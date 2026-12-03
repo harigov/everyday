@@ -24,12 +24,12 @@
 //!
 //! # Apps and sites
 //!
-//! A span is of an app ([`SpanKind::App`], reported by a desktop collector)
-//! or of a site ([`SpanKind::Site`], reported by a browser extension). While
-//! a browser has focus both kinds describe the same seconds; [`report`]
-//! gives them to the site and leaves the browser only the time no site
-//! claimed. Which apps are browsers is [`defaults::is_browser`] plus
-//! [`ScreenTimeSettings::browsers`].
+//! A span is of an app ([`SpanKind::App`], reported by a desktop collector
+//! or the phone app) or of a site ([`SpanKind::Site`], reported by a browser
+//! extension). While a browser has focus both kinds describe the same
+//! seconds; [`report`] gives them to the site and leaves the browser only the
+//! time no site claimed. Which apps are browsers is [`defaults::is_browser`]
+//! plus [`ScreenTimeSettings::browsers`].
 //!
 //! A site is stored as the *host* the browser saw (`mail.google.com`) and
 //! grouped at report time into its registrable domain (`google.com`, see
@@ -101,7 +101,8 @@ pub const MAX_TITLE: usize = 500;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum SpanKind {
-    /// A desktop application had focus.
+    /// An application had focus: a desktop's window, or the app in front
+    /// on a phone.
     App,
     /// A website was the active tab of the focused browser window.
     Site,
@@ -118,7 +119,9 @@ pub struct Heartbeat {
     pub kind: SpanKind,
     /// [`SpanKind::App`]: the application's id as the platform names it --
     /// a desktop file id (`org.gnome.Ptyxis`), an executable (`Code.exe`),
-    /// a bundle id (`com.apple.Safari`), an X11 class (`firefox`).
+    /// a bundle id (`com.apple.Safari`), an X11 class (`firefox`), or, from
+    /// the phone app, an Android package (`com.instagram.android`) or an iOS
+    /// bundle id (`com.burbn.instagram`).
     /// [`SpanKind::Site`]: the browser (`Firefox`, `Chrome`).
     pub app: String,
     /// A friendlier name for the app, when the collector knows one
@@ -322,9 +325,9 @@ pub struct ScreenTimeSettings {
     /// App ids, beyond [`defaults::is_browser`]'s, that are browsers.
     #[serde(default)]
     pub browsers: Vec<String>,
-    /// Limits on websites, which the browser extension enforces. See
-    /// [`SiteLimit`] and [`limits::clean_limits`], which every save goes
-    /// through.
+    /// Limits on websites and apps, which the browser extension and the
+    /// phone app enforce. See [`SiteLimit`] and [`limits::clean_limits`],
+    /// which every save goes through.
     ///
     /// `None` in a save means "not mine to say": what a client from before
     /// limits sends, since it knows nothing of them. The vault then keeps
@@ -336,36 +339,49 @@ pub struct ScreenTimeSettings {
     pub limits: Option<Vec<SiteLimit>>,
 }
 
-/// A limit on some websites: how long they may be used a day, how many
-/// sessions of how long, on which days and at which hours. The browser
-/// extension enforces it (`extensions/browser/limits.js`); the vault only
-/// keeps it and hands it to every collector that says hello. See
-/// `docs/plans/browser-extension.md`, "Limits".
+/// A limit on some websites and apps: how long they may be used a day, how
+/// many sessions of how long, on which days and at which hours. The vault
+/// only keeps it and hands it to every collector that says hello; three
+/// different things enforce it, each on its own device and each counting
+/// only that device's use:
+///
+/// - the browser extension enforces [`SiteLimit::sites`]
+///   (`extensions/browser/limits.js`, and `docs/plans/browser-extension.md`,
+///   "Limits"), and ignores a limit that names none;
+/// - the phone app on Android enforces [`SiteLimit::apps`], with a guard
+///   that covers an app out of time;
+/// - an iPhone applies a limit to the apps, categories and websites chosen
+///   for it on that iPhone, with Apple's picker. What was chosen there comes
+///   back as tokens only that iPhone can read, so the vault never sees it,
+///   and a limit kept for an iPhone alone may name no sites and no apps at
+///   all. See `docs/plans/phone.md`.
 ///
 /// What it means, exactly -- the extension implements this and nothing
-/// else:
+/// else, and the Android guard implements the same for its apps:
 ///
 /// - It covers a page whose host is one of [`SiteLimit::sites`] or ends in
-///   `.` followed by one (`youtube.com` covers `m.youtube.com`).
+///   `.` followed by one (`youtube.com` covers `m.youtube.com`), and an app
+///   whose id is one of [`SiteLimit::apps`].
 /// - It is *in force* on [`SiteLimit::days`] (every day when empty) and,
 ///   when [`SiteLimit::window_start`]/[`SiteLimit::window_end`] are set,
 ///   only between them, local time (an end before the start runs over
 ///   midnight, and the small hours belong to the day the window began on:
 ///   Fridays 22:00 to 06:00 is in force at 02:00 on Saturday). Outside
-///   that, the sites are not limited at all, and time spent there does not
-///   count.
-/// - [`SiteLimit::daily_minutes`]: minutes of use a day across all of its
-///   sites, counted as screen time counts (the focused tab, not idle).
-///   `Some(0)` blocks the sites outright while the limit is in force.
-/// - [`SiteLimit::session_minutes`]: the sites open only in sessions. A
-///   session is started on purpose (the extension asks first) and lasts
+///   that, what it covers is not limited at all, and time spent there does
+///   not count.
+/// - [`SiteLimit::daily_minutes`]: minutes of use a day across everything
+///   it covers on the device, counted as screen time counts (the focused
+///   tab or the app in front, not idle). `Some(0)` blocks it outright while
+///   the limit is in force.
+/// - [`SiteLimit::session_minutes`]: what it covers opens only in sessions.
+///   A session is started on purpose (the extension asks first) and lasts
 ///   this many minutes of the clock, used or not. With
 ///   [`SiteLimit::sessions_per_day`], at most that many a day; with
 ///   [`SiteLimit::cooldown_minutes`], at least that long between the end of
-///   one and the start of the next.
+///   one and the start of the next. An iPhone does not enforce sessions.
 /// - A day starts at local midnight.
-/// - Both kinds together: the sites are open only in a session *and* only
-///   until the day's minutes are used.
+/// - Both kinds together: it is open only in a session *and* only until the
+///   day's minutes are used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -374,12 +390,25 @@ pub struct SiteLimit {
     /// has counted today by it. 1 to [`limits::MAX_ID`] characters of
     /// `[A-Za-z0-9_-]`.
     pub id: String,
-    /// What the person calls it ("Social"). Empty: the sites, joined.
+    /// What the person calls it ("Social"). Empty: the sites and apps,
+    /// joined.
     #[serde(default)]
     pub name: String,
     /// Hosts, lower case, without scheme, `www.`, port or path, as
-    /// [`limits::clean_site`] leaves them. One to [`limits::MAX_SITES`].
+    /// [`limits::clean_site`] leaves them. None to [`limits::MAX_SITES`]:
+    /// a limit on apps alone names no websites. Defaulted so a limit sent
+    /// with only apps reads.
+    #[serde(default)]
     pub sites: Vec<String>,
+    /// App ids as the phone reports them -- an Android package
+    /// (`com.instagram.android`) or an iOS bundle id -- lower case, as
+    /// [`limits::clean_app`] leaves them. None to [`limits::MAX_APPS`].
+    /// Only the Android guard reads them: an iPhone cannot be told which
+    /// apps to limit by name, and a browser cannot see apps. Left out of
+    /// the JSON when empty, so a limit with no apps reads exactly as it did
+    /// before limits could name them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
     /// Off keeps the limit without enforcing it.
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -423,15 +452,77 @@ impl Default for ScreenTimeSettings {
     }
 }
 
+/// [`ScreenTimeSettings`] as a save sends them: the same JSON, read so that
+/// a limit sent with no `apps` key is told apart from one sent with
+/// `"apps": []`.
+///
+/// A client from before limits could name apps knows nothing of them, and
+/// its editor sends a limit back without them. Read as a [`SiteLimit`],
+/// that is a limit with no apps: somebody who changed a limit's hours on a
+/// desktop of the last release would leave the Android guard nothing of it
+/// to enforce, without a word -- the same skew `ScreenTimeSettings::limits`
+/// being optional guards against for limits as a whole. Read as this, a
+/// limit that does not say keeps the apps the stored limit with the same id
+/// has ([`limits::carry_apps`]); `"apps": []` is how a save clears them,
+/// and what this application's own editor sends for a limit with none.
+///
+/// Only the save tells the two apart. What is kept, and what every
+/// collector is handed, is [`ScreenTimeSettings`] itself, in which a limit
+/// with no apps leaves them out of the JSON, as before.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenTimeSave {
+    /// Everything but the limits, which are read into
+    /// [`ScreenTimeSave::limits`]: this one's own `limits` is always `None`.
+    #[serde(flatten)]
+    pub settings: ScreenTimeSettings,
+    /// As [`ScreenTimeSettings::limits`]: `None` says nothing of limits, and
+    /// keeps the ones there are.
+    #[serde(default)]
+    pub limits: Option<Vec<SiteLimitSave>>,
+}
+
+/// A [`SiteLimit`] in a save: see [`ScreenTimeSave`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteLimitSave {
+    /// Everything but the apps, which are read into [`SiteLimitSave::apps`]:
+    /// this one's own `apps` is always empty.
+    #[serde(flatten)]
+    pub limit: SiteLimit,
+    /// `None` when the save did not say: no `apps` key, or `null`.
+    #[serde(default)]
+    pub apps: Option<Vec<String>>,
+}
+
+impl From<ScreenTimeSettings> for ScreenTimeSave {
+    /// Settings whole, from code that holds them: every limit says what its
+    /// apps are, none included.
+    fn from(mut settings: ScreenTimeSettings) -> Self {
+        let limits: Option<Vec<SiteLimitSave>> =
+            settings.limits.take().map(|all| all.into_iter().map(Into::into).collect());
+        ScreenTimeSave { settings, limits }
+    }
+}
+
+impl From<SiteLimit> for SiteLimitSave {
+    /// A limit whole: its apps are what it says, none included.
+    fn from(mut limit: SiteLimit) -> Self {
+        let apps = std::mem::take(&mut limit.apps);
+        SiteLimitSave { limit, apps: Some(apps) }
+    }
+}
+
 /// What a collector needs to know, answered when it connects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectorConfig {
     pub idle_minutes: u32,
     pub keep_titles: bool,
-    /// Every limit, enabled or not: the extension enforces the enabled ones
-    /// and shows the rest. Defaulted so a collector config from before
-    /// limits still reads.
+    /// Every limit, enabled or not: the extension and the phone's guard
+    /// enforce the enabled ones (each what it can see: sites, or apps) and
+    /// show the rest. Defaulted so a collector config from before limits
+    /// still reads.
     #[serde(default)]
     pub limits: Vec<SiteLimit>,
 }

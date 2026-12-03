@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The plugin's words. Every name starts with jatayu_phone_ because library
+  resources are merged into the app's, where a plain name such as "close"
+  could clash with one of the app's own.
+
+  The sentences on the block screen that depend on the limit (what it is,
+  why the app is closed, when it opens) are made in Limits.kt, the same
+  sentences the browser extension's blocked page uses.
+-->
+<resources>
+    <!-- The focus guard's ongoing notification. -->
+    <string name="jatayu_phone_guard_channel">Focus guard</string>
+    <string name="jatayu_phone_guard_channel_about">Shown while the focus guard keeps your Screen time limits on this phone.</string>
+    <string name="jatayu_phone_guard_on">Focus guard is on</string>
+    <plurals name="jatayu_phone_guard_limits">
+        <item quantity="one">Keeping %d limit. Tap to open Jatayu.</item>
+        <item quantity="other">Keeping %d limits. Tap to open Jatayu.</item>
+    </plurals>
+
+    <!-- Out of time, when the guard may not cover the app. -->
+    <string name="jatayu_phone_blocked_channel">Out of time</string>
+    <string name="jatayu_phone_blocked_channel_about">When an app is out of time and Jatayu is not allowed to display over other apps, it says so here instead.</string>
+    <string name="jatayu_phone_blocked_tap">Tap for more, or to start a session.</string>
+
+    <!-- The block screen. -->
+    <string name="jatayu_phone_block_label">Out of time</string>
+    <string name="jatayu_phone_block_limit">Limit: %1$s</string>
+    <string name="jatayu_phone_close">Close</string>
+
+    <!-- Why Jatayu asks Health Connect for data. -->
+    <string name="jatayu_phone_health_title">Jatayu and Health Connect</string>
+    <string name="jatayu_phone_health_reads">Jatayu reads what Health Connect holds for you: steps, distance, energy, floors, heart rate and resting heart rate, VO₂ max, breathing rate, blood oxygen, weight, height, body fat, lean mass, body temperature, blood pressure, blood glucose, water, nutrition, sleep and workouts. It reads only the kinds you allow, and never writes anything.</string>
+    <string name="jatayu_phone_health_where">What it reads goes to one place: the computer this phone is paired with, where your Jatayu vault is, into its Health app. It travels over the pairing\'s encrypted connection and is kept there, sealed in your vault. Nobody else receives it, and it is never used for advertising.</string>
+    <string name="jatayu_phone_health_stop">To stop, turn the permissions off in Health Connect, or remove the source in Jatayu → Health → Sources. What was sent stays in the vault until you delete it there.</string>
+</resources>

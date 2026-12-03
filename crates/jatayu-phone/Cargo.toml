@@ -1,0 +1,26 @@
+[package]
+name = "jatayu-phone"
+description = "The phone's own half of Jatayu: app usage, the focus guard and health data, read on Android and iOS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+# A Tauri mobile plugin: tauri-build finds its Android library and Swift
+# package through this key (`DEP_TAURI_PLUGIN_JATAYU_PHONE_*`), and the plugin
+# is named `jatayu-phone` after it. See `build.rs`.
+links = "tauri-plugin-jatayu-phone"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# `register_ios_plugin` is behind tauri's `wry` feature, which the app turns
+# on anyway; named here so this crate says what it needs.
+tauri = { workspace = true, features = ["wry"] }

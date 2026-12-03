@@ -13,7 +13,7 @@
 import { DEFAULT_COLORS } from './colors'
 import { dateFormat, monthYear, timeOfDay } from './format'
 import { addDays, addMonths, isoDate, startOfDay, startOfWeek } from './time'
-import type { ScreenAppRow, ScreenCategory, ScreenItem, SpanKind } from './types'
+import type { ScreenAppRow, ScreenCategory, ScreenDevice, ScreenItem, SpanKind } from './types'
 
 /** How long a summary covers. */
 export type RangeKind = 'day' | 'week' | 'month'
@@ -147,6 +147,17 @@ export function keyKind(key: string): SpanKind {
  *  collector's. */
 export function rowName(row: ScreenAppRow): string {
   return row.label?.name || row.defaultName
+}
+
+/** The collectors a phone reports under: the phone app sends its usage as
+ *  `android` or `ios` (docs/plans/phone.md). */
+export const PHONE_COLLECTORS: readonly string[] = ['android', 'ios']
+
+/** Whether a device is a phone: one of its collectors is a phone's. A
+ *  computer's are its desktop's (`gnome`, `x11`, `windows`...) and its
+ *  browsers'. */
+export function isPhoneDevice(device: ScreenDevice): boolean {
+  return device.collectors.some((c) => PHONE_COLLECTORS.includes(c))
 }
 
 /** What a report item is called, with "(other)" for a browser's own time. */

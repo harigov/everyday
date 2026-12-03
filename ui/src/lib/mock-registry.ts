@@ -23,6 +23,7 @@ import { MOCK_CONNECTION_COMMANDS, mockConnections } from './mock-connections'
 import { MOCK_GROWTH_COMMANDS, mockGrowth } from './mock-growth'
 import { MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth } from './mock-health'
 import { MOCK_MONEY_COMMANDS, mockMoney } from './mock-money'
+import { MOCK_PHONE_SHELL_COMMANDS, mockPhone } from './mock-phone'
 import { MOCK_TRASH_COMMANDS, mockTrash } from './mock-trash'
 import { MOCK_SERVER_COMMANDS, MOCK_SERVER_SHELL_COMMANDS, mockServer } from './mock-server'
 import { MOCK_SETUP_COMMANDS, MOCK_SETUP_SHELL_COMMANDS, mockSetup } from './mock-setup'
@@ -68,6 +69,7 @@ export const MOCK_DOMAINS: readonly MockDomain[] = [
   domain(MOCK_SCREENTIME_COMMANDS, MOCK_SCREENTIME_SHELL_COMMANDS, mockScreenTime),
   domain(MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth),
   domain(NONE, MOCK_ADMIN_SHELL_COMMANDS, mockAdmin),
+  domain(NONE, MOCK_PHONE_SHELL_COMMANDS, mockPhone),
   domain(MOCK_SERVER_COMMANDS, MOCK_SERVER_SHELL_COMMANDS, mockServer),
 ]
 

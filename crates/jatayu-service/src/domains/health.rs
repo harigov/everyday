@@ -4,9 +4,11 @@
 //!
 //! Thin, as Money's and Screen time's are: the vault checks and files; this
 //! decides only what the edge can decide cheaply -- sizes, ranges -- and
-//! which scope reaches what. `record_health_push` is the one command under
+//! which scope reaches what. `record_health_push` and `record_phone_health`
+//! are the two commands under
 //! [`Scope::HealthIngest`](crate::ctx::Scope::HealthIngest); setting or
-//! clearing the food-lookup keys needs `all`; everything else wants
+//! clearing the food-lookup keys and binding a source to a minted token need
+//! `all`; everything else, `connect_phone_health` included, wants
 //! [`Scope::Health`](crate::ctx::Scope::Health).
 //!
 //! # Two scopes that do not imply each other
@@ -15,24 +17,38 @@
 //! is the token most likely to leak. It can push readings and nothing else:
 //! not one report, not one medication, not the list of sources. The other
 //! way round, a client allowed to read somebody's health has no business
-//! posing as their phone, so `health` does not reach `record_health_push`.
+//! posing as their phone, so `health` does not reach `record_health_push`
+//! or `record_phone_health`.
+//!
+//! # Two ways a phone sends
+//!
+//! Health Auto Export, an app of somebody else's, pushes its own JSON over
+//! web access with a token minted for one source on the computer
+//! (`set_health_source_token`, operator only). This app's own phone build
+//! reads HealthKit or Health Connect itself and sends what it read with
+//! `record_phone_health`, over the connection it paired with. It binds its
+//! source to itself with `connect_phone_health`, which only a paired device
+//! that is not an MCP client may call and which binds the caller's own
+//! device id, never one it was sent: a phone can bind nothing but itself, so
+//! the reason the other binding is the operator's does not arise.
 //!
 //! # A phone is told `locked`, not something vaguer
 //!
-//! The push wants an unlocked vault and says so with the `locked` code before
-//! the vault is asked anything: samples are sealed like everything else, so a
-//! locked vault could not take them, and a phone that hears `locked` knows
-//! its next "Previous 7 Days" run brings the same data again. The route in
-//! `jatayu-server` turns that code into `409`.
+//! Both pushes want an unlocked vault and say so with the `locked` code
+//! before the vault is asked anything: samples are sealed like everything
+//! else, so a locked vault could not take them, and a phone that hears
+//! `locked` knows its next "Previous 7 Days" run -- or, for this app's own,
+//! its next read from the cursor it has not moved -- brings the same data
+//! again. The route in `jatayu-server` turns that code into `409`.
 //!
 //! # What the edge refuses
 //!
 //! A range longer than [`MAX_RANGE_DAYS`], a few days of raw samples past
 //! three, more than [`MAX_METRICS`] metrics at once, a time zone past
 //! [`MAX_TZ`] characters, a search past [`MAX_QUERY`], a barcode that is not
-//! eight to fourteen digits: sizes no screen of this application sends, so
-//! anything past them is somebody else's client, and is told so before the
-//! vault reads it.
+//! eight to fourteen digits, a phone's batch past [`MAX_PHONE_BATCH`]: sizes
+//! no screen or phone of this application sends, so anything past them is
+//! somebody else's client, and is told so before the vault reads it.
 //!
 //! # Nothing answers a credential
 //!
@@ -63,10 +79,11 @@ use crate::service::{Service, blocking};
 use jatayu_core::Vault;
 use jatayu_core::error::Error;
 use jatayu_core::health::connect::hae;
+use jatayu_core::health::connect::phone::{self, PhoneHealthBatch};
 use jatayu_core::health::metric::{self, MetricEntry};
 use jatayu_core::health::{
-    ActivityDay, Adherence, Allergy, Condition, ConditionReport, DayTimeline, DocKind, Dose,
-    DueDose, Food, FoodHit, GlucoseReport, HealthDay, HealthDocument, HealthIngestReport,
+    ActivityDay, Adherence, Allergy, Condition, ConditionReport, Connector, DayTimeline, DocKind,
+    Dose, DueDose, Food, FoodHit, GlucoseReport, HealthDay, HealthDocument, HealthIngestReport,
     HealthKeys, HealthKeysInfo, HealthSettings, HealthSource, ImportStatus, LabResult, LabTrend,
     Latest, MAX_RANGE_DAYS, ManualReading, Meal, MealItem, MealResponse, Medication, Metric,
     NutritionDay, PushHeaders, RuleAlert, SamplePoint, SeriesQuery, SeriesResult, SleepNight,
@@ -120,6 +137,22 @@ pub const MAX_KEY: usize = 200;
 /// Longest file path taken. The platforms' own limit is about this.
 pub const MAX_PATH: usize = 4096;
 
+/// Most records, workouts and retracted readings, together, one
+/// `record_phone_health` takes. The phone reads about five thousand at a time,
+/// and the shell splits whatever one read holds -- a heart-rate series can
+/// hold far more -- into calls of at most twenty thousand, so this is room,
+/// and still a body well inside what the command route reads.
+pub const MAX_PHONE_BATCH: usize = 50_000;
+
+/// Longest name a phone gives its own connection, in characters: a phone's
+/// model ("Pixel 9 Pro XL") or what its owner calls it.
+pub const MAX_PHONE_NAME: usize = 100;
+
+/// What `record_phone_health` says, with `invalid`, to a phone whose source
+/// is paused: written for the person holding the phone, who may never have
+/// opened Health on the computer, rather than the vault's bare "paused".
+pub const PAUSED_PHONE_SOURCE: &str = "This phone's Health source is paused on the computer";
+
 // ---- arguments -------------------------------------------------------------
 
 /// A command whose only argument is the id of what it acts on.
@@ -156,6 +189,24 @@ pub struct SourceToken {
     pub source_id: HealthSourceId,
     /// The registry id of the token minted for the source; empty clears it.
     pub token_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectPhone {
+    /// `appleHealth` or `healthConnect`.
+    pub connector: Connector,
+    /// What the source is called until somebody renames it ("iPhone").
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhonePush {
+    pub source_id: HealthSourceId,
+    /// What the phone read, in its own platform's terms: see
+    /// `jatayu_core::health::connect::phone`.
+    pub batch: PhoneHealthBatch,
 }
 
 #[derive(Deserialize)]
@@ -556,6 +607,113 @@ fn push(
             Err(CommandError::new(codes::INVALID, message))
         }
     }
+}
+
+// ---- the phone app's own health ---------------------------------------------
+
+/// The source this app's own phone build sends its health data to, bound
+/// to that phone: the one of `connector` it bound before, or a new one. One
+/// found paused is resumed: the phone asks when Health is turned on there,
+/// and turning it off there is what paused it, if the person did not
+/// (`Vault::connect_phone_health_source`).
+///
+/// Only from a paired device, and not one minted for an MCP client: what is
+/// bound is the caller's own device id, taken from the token it came with,
+/// so a phone can bind a source to nothing but itself. That is why this,
+/// unlike `set_health_source_token`, needs no operator: the binding that
+/// command guards is a token of the caller's choosing, and here there is no
+/// choice to make. This computer's own window and socket, and a computer
+/// paired as a desk, have no phone to bind; an MCP client is not a phone. A
+/// computer paired as an ordinary remote client, and a browser on web access,
+/// reach here as paired devices too -- the service cannot tell them from a
+/// phone -- and what either could bind is a source only that one device may
+/// send to, which nothing on it fills, so nothing is opened.
+async fn connect_phone_health(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: ConnectPhone,
+) -> CommandResult<HealthSource> {
+    let device = match &ctx.caller {
+        Caller::Device(id) if !jatayu_core::agent::tools::is_mcp_device_id(id) => id.clone(),
+        _ => {
+            return Err(CommandError::new(
+                codes::FORBIDDEN,
+                "only the phone app connects a phone's health data, and only from the phone \
+                 itself",
+            ));
+        }
+    };
+    let ConnectPhone { connector, name } = args;
+    if !connector.is_phone() {
+        return Err(CommandError::new(
+            codes::INVALID,
+            "a phone connects Apple Health (appleHealth) or Health Connect (healthConnect)",
+        ));
+    }
+    let name = name.trim().to_string();
+    if name.is_empty() || name.chars().count() > MAX_PHONE_NAME {
+        return Err(CommandError::new(
+            codes::INVALID,
+            format!("a phone's connection needs a name of 1 to {MAX_PHONE_NAME} characters"),
+        ));
+    }
+    let vault = svc.require_unlocked()?;
+    blocking(move || Ok(vault.connect_phone_health_source(connector, &name, &device)?)).await
+}
+
+/// Take one read of the phone's health data from this app's own phone
+/// build: mapped from HealthKit's or Health Connect's terms
+/// (`phone::parse`), then filed as every connector's data is.
+///
+/// From the phone the source is bound to, as a Health Auto Export push is
+/// from its token ([`bound`]); and only into a phone's own source, so a
+/// batch read the phone's way is never filed under an export or under Health
+/// Auto Export, whose source a person set up for something else. The
+/// mapping never fails -- what it cannot place is counted in the report --
+/// so, unlike a push, there is no unreadable body to note on the source.
+///
+/// A paused source is refused with `invalid` and [`PAUSED_PHONE_SOURCE`],
+/// a sentence the phone can show as it is, before anything is parsed: the
+/// phone checks its source before it reads, and this is for one that was
+/// paused in between. Its read is not committed, so nothing is lost; it is
+/// sent again once the source is resumed.
+async fn record_phone_health(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: PhonePush,
+) -> CommandResult<HealthIngestReport> {
+    if args.batch.len() > MAX_PHONE_BATCH {
+        return Err(CommandError::new(
+            codes::TOO_LARGE,
+            format!(
+                "at most {MAX_PHONE_BATCH} records, workouts and readings taken back at a time; \
+                 send the rest in another"
+            ),
+        ));
+    }
+    let vault = svc.require_unlocked()?;
+    let PhonePush { source_id, batch } = args;
+    blocking(move || {
+        bound(&vault, source_id, &ctx.caller)?;
+        let held = vault.health_source(source_id)?;
+        if !held.connector.is_phone() {
+            return Err(CommandError::new(
+                codes::INVALID,
+                "that source is not a phone's own connection to Apple Health or Health Connect",
+            ));
+        }
+        let paused = || CommandError::new(codes::INVALID, PAUSED_PHONE_SOURCE);
+        if held.paused {
+            return Err(paused());
+        }
+        match vault.ingest_health(source_id, phone::parse(&batch), None) {
+            Ok(report) => Ok(report),
+            // Paused on the computer between the look above and the write.
+            Err(Error::Invalid(why)) if why == "paused" => Err(paused()),
+            Err(e) => Err(e.into()),
+        }
+    })
+    .await
 }
 
 // ---- the export import -----------------------------------------------------
@@ -1351,6 +1509,26 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: SourceToken, returns: "void",
         signature: &[("sourceId", "HealthSourceId", true), ("tokenId", "string", true)],
         run: set_health_source_token,
+    },
+    // ---- the phone app's own health ----
+    //
+    // A phone binds a source to itself, then sends what it read into it.
+    // Connecting announces the sources list without an id: the source it
+    // answers may be new, and its id is not known until it is made.
+    // Recording is as `record_health_push`: never with an id.
+    command! {
+        name: "connect_phone_health", scope: Health, effect: Write,
+        change: HealthSource / Updated,
+        args: ConnectPhone, returns: "HealthSource",
+        signature: &[("connector", "Connector", true), ("name", "string", true)],
+        run: connect_phone_health,
+    },
+    command! {
+        name: "record_phone_health", scope: HealthIngest, effect: Write,
+        change: HealthSample / Updated,
+        args: PhonePush, returns: "HealthIngestReport",
+        signature: &[("sourceId", "HealthSourceId", true), ("batch", "PhoneHealthBatch", true)],
+        run: record_phone_health,
     },
     // ---- the export import ----
     command! {

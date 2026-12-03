@@ -2253,6 +2253,20 @@ fn the_database_file_contains_no_readable_health_data() {
             updated_at: now,
         })
         .unwrap();
+    // A phone's own connection: which phone platform somebody's health
+    // comes from is theirs to keep, as much as the source's name.
+    store
+        .put_source(&HealthSource {
+            id: HealthSourceId::new(),
+            connector: Connector::HealthConnect,
+            name: "A phone nobody should see".into(),
+            paused: false,
+            status: SourceStatus::default(),
+            token_id: "a-phone-token-nobody-should-see".into(),
+            created_at: now,
+            updated_at: now,
+        })
+        .unwrap();
 
     let workout_key = "a3f0c9d28e7b4f5e9d0e2c7f8a6b5d4e";
     store
@@ -2446,6 +2460,7 @@ fn the_database_file_contains_no_readable_health_data() {
         // An activity, a connector, a flag and a severity, by name.
         b"running",
         b"healthAutoExport",
+        b"healthConnect",
         b"\"severe\"",
     ] {
         assert!(

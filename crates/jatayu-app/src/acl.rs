@@ -4,9 +4,11 @@
 //! that list is spread over four places that nothing at compile time ties
 //! together:
 //!
-//! * `invoke_handler` in `src/lib.rs`, which registers the commands;
+//! * `invoke_handler` in `src/lib.rs`, which registers the commands -- and
+//!   in `src/mobile.rs`, which registers the phone's, a few of them its own;
 //! * `APP_COMMANDS` in `build.rs`, which declares them to Tauri so its access
-//!   list applies to them at all;
+//!   list applies to them at all, and `PHONE_COMMANDS` beside it, which
+//!   declares the phone's own;
 //! * the capability files in `capabilities/`, which grant each declared
 //!   command to the windows that need it;
 //! * and `guard::NARROW_WINDOWS`, which says which *service* commands a narrow
@@ -33,6 +35,7 @@ use crate::guard::narrow_window_calls;
 
 const BUILD_RS: &str = include_str!("../build.rs");
 const LIB_RS: &str = include_str!("lib.rs");
+const MOBILE_RS: &str = include_str!("mobile.rs");
 
 const DEFAULT_CAPABILITY: &str = include_str!("../capabilities/default.json");
 const WRITING_CAPABILITY: &str = include_str!("../capabilities/writing.json");
@@ -80,18 +83,35 @@ fn declared() -> Vec<String> {
     quoted_lines(BUILD_RS, "const APP_COMMANDS: &[&str] = &[", "];")
 }
 
-/// What `invoke_handler` registers: the last path segment of each line of the
-/// `generate_handler!` list that is not a comment.
-fn registered() -> Vec<String> {
+/// What `build.rs` declares for the phone alone.
+fn declared_for_the_phone() -> Vec<String> {
+    quoted_lines(BUILD_RS, "const PHONE_COMMANDS: &[&str] = &[", "];")
+}
+
+/// What an `invoke_handler` registers: the last path segment of each line of
+/// the `generate_handler!` list in `source` that is not a comment.
+fn handler(source: &str, file: &str) -> Vec<String> {
     let after = "tauri::generate_handler![";
-    let start = LIB_RS.find(after).expect("lib.rs has no generate_handler!") + after.len();
-    let list = &LIB_RS[start..];
+    let found = source.find(after).unwrap_or_else(|| panic!("{file} has no generate_handler!"));
+    let list = &source[found + after.len()..];
     let list = &list[..list.find("])").expect("generate_handler! is not closed")];
     list.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .map(|line| line.trim_end_matches(',').rsplit("::").next().unwrap().to_string())
         .collect()
+}
+
+/// What the desktop's `invoke_handler`, in `lib.rs`, registers.
+fn registered() -> Vec<String> {
+    handler(LIB_RS, "lib.rs")
+}
+
+/// What the phone's `invoke_handler`, in `mobile.rs`, registers that the
+/// desktop's does not.
+fn registered_by_the_phone_alone() -> Vec<String> {
+    let desktop = set(registered());
+    handler(MOBILE_RS, "mobile.rs").into_iter().filter(|c| !desktop.contains(c)).collect()
 }
 
 /// A capability file's windows and the application commands it grants, as the
@@ -137,10 +157,30 @@ fn build_rs_declares_exactly_the_commands_lib_rs_registers() {
 }
 
 #[test]
+fn build_rs_declares_exactly_the_commands_only_the_phone_registers() {
+    let (declared, phone) = (declared_for_the_phone(), registered_by_the_phone_alone());
+    assert!(!phone.is_empty(), "read no command of the phone's own from mobile.rs");
+    for (what, names) in [("PHONE_COMMANDS", &declared), ("mobile.rs", &phone)] {
+        assert_eq!(set(names.clone()).len(), names.len(), "{what} names a command twice");
+    }
+    let (declared, phone) = (set(declared), set(phone));
+    let missing: Vec<_> = phone.difference(&declared).collect();
+    let extra: Vec<_> = declared.difference(&phone).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "registered in mobile.rs alone but not in PHONE_COMMANDS: {missing:?}; in PHONE_COMMANDS \
+         but not registered by the phone alone: {extra:?}"
+    );
+}
+
+#[test]
 fn the_main_window_and_the_app_windows_are_granted_every_command() {
     let (windows, granted) = capability(DEFAULT_CAPABILITY);
     assert_eq!(windows, [crate::windows::MAIN, "app-*"]);
-    let every: BTreeSet<_> = registered().iter().map(|c| allow(c)).collect();
+    // The phone's one window is the main window, so its own commands are
+    // granted here too.
+    let every: BTreeSet<_> =
+        registered().iter().chain(&declared_for_the_phone()).map(|c| allow(c)).collect();
     let missing: Vec<_> = every.difference(&granted).collect();
     let unknown: Vec<_> = granted.difference(&every).collect();
     assert!(

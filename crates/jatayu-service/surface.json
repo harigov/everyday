@@ -1618,6 +1618,31 @@
       "streams": false
     },
     {
+      "args": [
+        {
+          "name": "connector",
+          "required": true,
+          "type": "Connector"
+        },
+        {
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "healthSource",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "connect_phone_health",
+      "orScope": null,
+      "returns": "HealthSource",
+      "scope": "health",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [],
       "changes": null,
       "effect": "read",
@@ -7878,6 +7903,31 @@
       },
       "effect": "write",
       "name": "record_health_push",
+      "orScope": null,
+      "returns": "HealthIngestReport",
+      "scope": "healthIngest",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "sourceId",
+          "required": true,
+          "type": "HealthSourceId"
+        },
+        {
+          "name": "batch",
+          "required": true,
+          "type": "PhoneHealthBatch"
+        }
+      ],
+      "changes": {
+        "kind": "healthSample",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "record_phone_health",
       "orScope": null,
       "returns": "HealthIngestReport",
       "scope": "healthIngest",

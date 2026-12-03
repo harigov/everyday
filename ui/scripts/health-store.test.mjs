@@ -1031,6 +1031,68 @@ const calls = []
   assert.equal(health.sources.length, 0)
 
   await health.revokePush('nobody')
+
+  // The phone app's own source is bound to the phone's pairing, not to a token
+  // minted for it: its `tokenId` is the id the whole app on that phone uses,
+  // so deleting the source never revokes it -- that would unpair the phone.
+  const mine = await callCommand('connect_phone_health', {
+    connector: 'healthConnect',
+    name: ' Pixel ',
+  })
+  assert.equal(mine.connector, 'healthConnect')
+  assert.equal(mine.name, 'Pixel')
+  assert.notEqual(mine.tokenId, '', 'bound to the phone that asked')
+  const again = await callCommand('connect_phone_health', { connector: 'healthConnect', name: '' })
+  assert.equal(again.id, mine.id, 'a phone connecting again finds the source it has')
+  await assert.rejects(
+    callCommand('connect_phone_health', { connector: 'healthAutoExport', name: 'iPhone' }),
+    /Apple Health or Health Connect/,
+    'a phone connects only its own store',
+  )
+  const report = await callCommand('record_phone_health', {
+    sourceId: mine.id,
+    batch: { platform: 'android', records: [], workouts: [] },
+  })
+  assert.equal(report.samplesAdded, 0)
+  // Paused on the computer, it refuses what the phone sends, in words the
+  // phone can tell from any other refusal; the phone connecting again (Health
+  // turned back on there) resumes it.
+  await callCommand('save_health_source', { source: { ...mine, paused: true } })
+  await assert.rejects(
+    callCommand('record_phone_health', {
+      sourceId: mine.id,
+      batch: { platform: 'android', records: [], workouts: [] },
+    }),
+    /Health source is paused on the computer/,
+    'a paused source refuses the phone',
+  )
+  const resumed = await callCommand('connect_phone_health', {
+    connector: 'healthConnect',
+    name: '',
+  })
+  assert.equal(resumed.id, mine.id)
+  assert.equal(resumed.paused, false, 'connecting again resumes it')
+  const other = await health.createSource('healthAutoExport', 'Third phone')
+  await assert.rejects(
+    callCommand('record_phone_health', { sourceId: other.id, batch: { platform: 'ios' } }),
+    /not one the phone app connected/,
+    'only a source the phone app connected takes what it reads',
+  )
+  await callCommand('delete_health_source', { id: other.id })
+  await health.reloadSources()
+  const listed = health.sources.find((s) => s.id === mine.id)
+  assert.ok(listed?.status.lastReceivedAt, 'what the phone sent is when it was last heard from')
+  calls.length = 0
+  let afterwards = 0
+  health.deleteSource(listed, async () => {
+    afterwards++
+  })
+  assert.match(health.question.body, /stays paired/)
+  await health.question.run()
+  assert.deepEqual(calls, [`delete:${mine.id}`], 'never a revoke for the phone app’s source')
+  assert.equal(afterwards, 1, 'and what comes after runs once it is gone')
+  assert.equal(health.sources.length, 0)
+
   api.deleteHealthSource = drop
 }
 

@@ -7,6 +7,14 @@
   // machine answers for itself, so two computers on one vault each show
   // their own here.
   //
+  // On the phone app that half is "This phone" instead, answered by the
+  // phone shell (`phoneSync`, docs/plans/phone.md): whether the phone sends
+  // its app usage and under what name, the focus guard that keeps Screen
+  // time's limits on it, what either still needs the system to allow --
+  // each a button to the system's own dialog or page -- and when it last
+  // synced. A phone has no desktop collector, so nothing of "This computer"
+  // applies to it.
+  //
   // "For this vault" is the same on every machine: when to stop counting for
   // want of input, whether window titles are kept, how long the detail is
   // kept, and deleting what was recorded.
@@ -17,15 +25,25 @@
   // connecting the browser afresh.
 
   import { onDestroy } from 'svelte'
+  import { phoneSync } from '../lib/phonesync.svelte'
   import { screentime } from '../lib/screentime.svelte'
-  import { relativeTime } from '../lib/format'
+  import { plural, relativeTime } from '../lib/format'
   import { startOfDay, todayIso } from '../lib/time'
-  import type { BrowserConnection, ScreenTimeSettings } from '../lib/types'
+  import type {
+    BrowserConnection,
+    PhoneFeatureName,
+    PhonePermission,
+    ScreenTimeSettings,
+  } from '../lib/types'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
   import SiteLimitsEditor from './SiteLimitsEditor.svelte'
 
-  void screentime.refreshStatus()
+  // Where this device stands, asked whenever the page opens: a permission
+  // may have been taken away in the system's settings since, and nothing
+  // tells the app.
+  if (phoneSync.here) void phoneSync.load()
+  else void screentime.refreshStatus()
   // The vault's half comes with the app's first load; opened straight from
   // Settings, before the app ever was, it is loaded here.
   if (!screentime.loaded) void screentime.start()
@@ -119,6 +137,126 @@
     connection = null
   })
 
+  // ── this phone ────────────────────────────────────────────────────
+
+  const ps = $derived(phoneSync.status)
+  const ios = $derived(ps?.platform === 'ios')
+
+  /** Each thing the system may still have to allow: what the phone's own
+   *  settings call it, what it is for, and what the button says -- "Open
+   *  settings" where Android sends the person to a page of its settings,
+   *  "Allow" where the system asks there and then. */
+  const PERMISSIONS: Record<PhonePermission, { name: string; why: string; go: string }> = {
+    usageAccess: {
+      name: 'Usage access',
+      why: 'Lets Jatayu see which app is in front.',
+      go: 'Open settings',
+    },
+    overlay: {
+      name: 'Display over other apps',
+      why: 'Lets the guard cover an app that is out of time.',
+      go: 'Open settings',
+    },
+    notifications: {
+      name: 'Notifications',
+      why: 'For the guard’s ongoing notice, which keeps it running.',
+      go: 'Allow',
+    },
+    battery: {
+      name: 'Battery use',
+      why: 'Optional: leaves the guard out of battery saving, so Android does not stop it.',
+      go: 'Open settings',
+    },
+    familyControls: {
+      name: 'Screen Time access',
+      why: 'Lets Screen Time share your app usage with Jatayu and keep your limits on this iPhone.',
+      go: 'Allow',
+    },
+    health: {
+      name: 'Health data',
+      why: 'Lets Jatayu read what it sends to the Health app.',
+      go: 'Allow',
+    },
+  }
+
+  /** What app usage needs from the system on this kind of phone. */
+  const usageNeed = $derived<PhonePermission>(ios ? 'familyControls' : 'usageAccess')
+  /** Still missing, under the switch that needs it. Usage's comes first; the
+   *  guard's list leaves out what is already asked for above it, since the
+   *  two share usage access (and on an iPhone, Screen Time access). Battery
+   *  is never among them: the guard runs without it, so it is offered on
+   *  its own, below (`batteryOffer`). */
+  const usageNeeds = $derived<PhonePermission[]>(
+    ps?.usage.enabled && !ps.usage.permitted ? [usageNeed] : [],
+  )
+  const guardNeeds = $derived<PhonePermission[]>(
+    ps?.guard.enabled
+      ? ps.guard.missing.filter((p) => p !== 'battery' && !usageNeeds.includes(p))
+      : [],
+  )
+  /** Android's battery saving, switched off for the guard: a suggestion,
+   *  not a need. The guard runs without it, but a phone quick to stop work
+   *  in the background may stop the guard too. Offered only once the guard
+   *  has what it does need, so it never reads as one of those. */
+  const batteryOffer = $derived(
+    !!ps && ps.guard.enabled && ps.guard.permitted && ps.guard.missing.includes('battery'),
+  )
+  /** Android 15 and later keep these two off for an app installed from a
+   *  file until "restricted settings" are allowed for it. */
+  const restricted = $derived(
+    !ios && [...usageNeeds, ...guardNeeds].some((p) => p === 'usageAccess' || p === 'overlay'),
+  )
+  /** When the phone last synced anything Screen time uses: its usage, or
+   *  the limits handed to its guard. */
+  const lastSent = $derived(
+    [ps?.usage.lastAt, ps?.guard.lastAt]
+      .filter((at): at is string => !!at)
+      .sort()
+      .at(-1),
+  )
+  const sends = $derived(!!ps && (ps.usage.enabled || ps.guard.enabled))
+
+  /** What the guard is doing, in a sentence, and whether that is all well. */
+  const guardState = $derived.by((): { words: string; good: boolean } | null => {
+    if (!ps?.guard.enabled) return null
+    const g = ps.guard
+    // `permitted`, not an empty `missing`: the list holds battery too, which
+    // the guard runs without.
+    if (!g.permitted) {
+      return { words: 'Not on yet: it needs what is listed above.', good: false }
+    }
+    if (!g.running) return { words: 'Not running.', good: false }
+    if (g.limits === 0) {
+      return {
+        words: ios
+          ? 'On, but no limit has apps chosen on this iPhone yet. Choose them for a limit below.'
+          : 'On, but no limit names an app yet. Add apps to a limit below.',
+        good: false,
+      }
+    }
+    return { words: `Keeping ${plural(g.limits, 'limit')} on this phone.`, good: true }
+  })
+
+  /** Turn one of the two on or off. A refusal or a failure leaves it as it
+   *  was, so the box shows what is true rather than the tap. */
+  async function toggle(feature: PhoneFeatureName, input: HTMLInputElement) {
+    await phoneSync.enable(feature, input.checked)
+    input.checked = phoneSync.status?.[feature].enabled ?? false
+  }
+
+  /** Empty is allowed: the phone's own name, as the shell then files it. */
+  function renamePhone(input: HTMLInputElement) {
+    if (!ps) return
+    const next = input.value.trim()
+    if (next === ps.device) {
+      input.value = ps.device
+      return
+    }
+    void phoneSync.setDevice(next).then(() => {
+      input.value = phoneSync.status?.device ?? next
+    })
+  }
+
   // ── for this vault ────────────────────────────────────────────────
 
   function save(patch: Partial<ScreenTimeSettings>) {
@@ -165,11 +303,173 @@
   }
 </script>
 
+{#snippet need(kind: PhonePermission)}
+  {@const p = PERMISSIONS[kind]}
+  <div class="need">
+    <span class="need-words">
+      <b>{p.name}</b>
+      <small>{p.why}</small>
+    </span>
+    <!-- Named for the permission as well, so a screen reader can tell the
+         buttons apart; the words shown come first, as they must. -->
+    <button
+      class="btn btn-outline"
+      aria-label="{p.go}: {p.name}"
+      disabled={phoneSync.busy}
+      onclick={() => void phoneSync.permission(kind)}>{p.go}</button
+    >
+  </div>
+{/snippet}
+
 <div class="panes">
   <section aria-labelledby="st-here">
-    <span class="eyebrow" id="st-here">This computer</span>
+    <span class="eyebrow" id="st-here">{phoneSync.here ? 'This phone' : 'This computer'}</span>
 
-    {#if !status}
+    {#if phoneSync.here}
+      {#if !ps}
+        {#if phoneSync.error}
+          <p class="error" role="alert">{phoneSync.error}</p>
+          <div>
+            <button
+              class="btn btn-outline"
+              disabled={phoneSync.busy}
+              onclick={() => void phoneSync.load()}>Try again</button
+            >
+          </div>
+        {:else}
+          <Loading label="Asking this phone…" />
+        {/if}
+      {:else}
+        {#if ps.note}<p class="hint">{ps.note}</p>{/if}
+
+        <label class="check-row" class:disabled={!ps.usage.available}>
+          <input
+            type="checkbox"
+            checked={ps.usage.enabled}
+            disabled={!ps.usage.available || phoneSync.busy}
+            onchange={(e) => void toggle('usage', e.currentTarget)}
+          />
+          <span>
+            <b>Record this phone’s app usage</b>
+            <small>
+              {#if !ps.usage.available && ios}
+                This iPhone cannot share its app usage: that needs iOS 26.4 or later, and a build of
+                Jatayu allowed to read it.
+              {:else if !ps.usage.available}
+                This phone cannot share its app usage.
+              {:else if ios}
+                Screen Time’s record of the apps you used, hour by hour, sent to Screen time on the
+                computer that holds your vault. iOS shares it only once you allow Jatayu to read it.
+              {:else}
+                Which app is in front and for how long, sent to Screen time on the computer that
+                holds your vault. Android keeps about ten days of it, so a day with Jatayu closed is
+                sent the next time it opens.
+              {/if}
+            </small>
+          </span>
+        </label>
+        {#each usageNeeds as kind (kind)}{@render need(kind)}{/each}
+
+        <label class="setting">
+          <span>Called</span>
+          <input
+            value={ps.device}
+            placeholder={ios ? 'iPhone' : 'phone'}
+            maxlength="100"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            enterkeyhint="done"
+            onblur={(e) => renamePhone(e.currentTarget)}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+          />
+          <small class="hint">
+            How this phone is named in Screen time, beside your computers. Left empty, it is the
+            phone’s own name.
+          </small>
+        </label>
+
+        <label class="check-row" class:disabled={!ps.guard.available}>
+          <input
+            type="checkbox"
+            checked={ps.guard.enabled}
+            disabled={!ps.guard.available || phoneSync.busy}
+            onchange={(e) => void toggle('guard', e.currentTarget)}
+          />
+          <span>
+            <b>Focus guard</b>
+            <small>
+              {#if !ps.guard.available && ios}
+                This iPhone cannot keep your limits: that needs iOS 16 or later, and a build of
+                Jatayu with its Screen Time extensions.
+              {:else if !ps.guard.available}
+                This phone cannot keep your limits.
+              {:else if ios}
+                Screen Time shields the apps you choose for each limit, below, even while Jatayu is
+                closed. Sessions are not kept on an iPhone.
+              {:else}
+                Covers the apps your limits name, below: when one is out of time, a screen over it
+                says why and when it opens again. Websites are left to the browser extension.
+              {/if}
+            </small>
+          </span>
+        </label>
+        {#each guardNeeds as kind (kind)}{@render need(kind)}{/each}
+        {#if restricted}
+          <p class="hint small">
+            Installed Jatayu from a file rather than a store? Android 15 and later keep usage access
+            and display over other apps switched off for it until you allow restricted settings:
+            open Settings → Apps → Jatayu, tap ⋮ at the top, and choose Allow restricted settings.
+          </p>
+        {/if}
+        {#if guardState}
+          <p class="state" class:good={guardState.good}>
+            <Icon name={guardState.good ? 'tick' : 'info'} size={14} />
+            {guardState.words}
+          </p>
+        {/if}
+        {#if batteryOffer}{@render need('battery')}{/if}
+
+        <div class="fact">
+          <span class="fact-label">Sync</span>
+          <p class="hint">
+            {#if lastSent}
+              Last synced {relativeTime(lastSent)}.
+            {:else if sends}
+              Not synced yet.
+            {:else}
+              Nothing is synced until app usage or the focus guard is on.
+            {/if}
+            Jatayu syncs when it opens, when it comes back to the front, and every ten minutes while it
+            is open{#if !ios}, and with the focus guard on also while it waits behind other apps.
+              Swiped away or after a restart, it syncs nothing until it is opened again, though the
+              guard keeps your limits{/if}.
+          </p>
+          {#if ps.usage.lastError}
+            <p class="error">App usage: {ps.usage.lastError}</p>
+          {/if}
+          {#if ps.guard.lastError}
+            <p class="error">Focus guard: {ps.guard.lastError}</p>
+          {/if}
+          <div>
+            <button
+              class="btn btn-outline"
+              disabled={phoneSync.busy || !sends}
+              onclick={() => void phoneSync.sync()}
+            >
+              <Icon name="refresh" size={14} />
+              {phoneSync.syncing ? 'Syncing…' : 'Sync now'}
+            </button>
+          </div>
+        </div>
+
+        {#if phoneSync.error}
+          <p class="error" role="alert">{phoneSync.error}</p>
+        {/if}
+      {/if}
+    {:else if !status}
       {#if screentime.statusError}
         <!-- The ask failed: this device has no recorder to ask (a phone, or a
              browser over web access), which is an answer, not a wait. -->
@@ -433,7 +733,7 @@
       </label>
 
       <div class="fact">
-        <span class="fact-label" id="st-limits">Website limits</span>
+        <span class="fact-label" id="st-limits">Limits</span>
         <SiteLimitsEditor />
       </div>
 
@@ -647,5 +947,40 @@
     flex: 1;
     font-family: var(--font-mono);
     font-size: var(--text-xs);
+  }
+
+  /* Something the phone's system still has to allow: what it is and why,
+     and the button that goes to it, which drops under the words when the
+     screen is too narrow for both. */
+  .need {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2) var(--sp-4);
+    padding: var(--sp-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-sunken);
+    min-width: 0;
+  }
+  .need-words {
+    display: flex;
+    flex: 1 1 12rem;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .need-words b {
+    font-size: var(--text-base);
+    font-weight: 600;
+  }
+  .need-words small {
+    font-size: var(--text-sm);
+    line-height: var(--leading-normal);
+    color: var(--fg-subtle);
+  }
+  .need .btn {
+    flex: none;
   }
 </style>

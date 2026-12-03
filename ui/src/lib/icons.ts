@@ -121,6 +121,9 @@ export const ICONS = {
   monitor:
     '<rect x="2.5" y="4" width="19" height="12.5" rx="2"/>' +
     '<path d="M8.5 20.5h7"/><path d="M12 16.5v4"/>',
+  // A phone: a device in Screen time whose usage the phone app sends, and a
+  // Health source the phone app reads.
+  smartphone: '<rect x="5.5" y="2" width="13" height="20" rx="2.5"/><path d="M11 18.5h2"/>',
   share:
     '<path d="M12 3.5v11"/><path d="m8.5 7 3.5-3.5L15.5 7"/>' +
     '<path d="M5 13.5v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',

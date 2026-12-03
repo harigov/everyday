@@ -1129,6 +1129,20 @@ fn a_source_round_trips_every_field(health: &dyn HealthStore) {
     assert_eq!(health.list_sources().unwrap(), vec![full.clone()]);
     health.delete_source(full.id).unwrap();
     assert!(health.list_sources().unwrap().is_empty());
+
+    // Every connector reads back as itself, the phone's own two included.
+    for connector in [
+        Connector::AppleExport,
+        Connector::HealthAutoExport,
+        Connector::Manual,
+        Connector::AppleHealth,
+        Connector::HealthConnect,
+    ] {
+        let each = HealthSource { connector, token_id: "a-phone".into(), ..source("each", -5) };
+        health.put_source(&each).expect("put_source");
+        assert_eq!(health.get_source(each.id).unwrap(), each, "{connector:?}");
+        health.delete_source(each.id).unwrap();
+    }
 }
 
 /// `list` ordered by id, for the lists whose order the trait leaves open.

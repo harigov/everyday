@@ -32,6 +32,7 @@ const {
   METRICS,
   NO_NUTRIENTS,
   SLEEP_STAGE_COLORS,
+  SOURCE_NAMES,
   VITALS_METRICS,
   activityName,
   bucketFor,
@@ -46,6 +47,7 @@ const {
   glucoseBandName,
   gramsOf,
   isGlucoseCondition,
+  isPhoneApp,
   itemFor,
   labKey,
   labOutOfRange,
@@ -57,6 +59,7 @@ const {
   ruleText,
   scaleNutrients,
   scheduleText,
+  sendsOnItsOwn,
   slotAt,
   slotName,
   stageName,
@@ -678,6 +681,25 @@ assert.equal(
   false,
   'an A1c alone is not a CGM',
 )
+
+// ── sources ──────────────────────────────────────────────────────────
+
+// The phone app's two connectors are told from Health Auto Export by what
+// their token is: the phone's own pairing, which a delete must never revoke.
+const CONNECTORS = ['appleExport', 'healthAutoExport', 'manual', 'appleHealth', 'healthConnect']
+assert.deepEqual(
+  CONNECTORS.filter(isPhoneApp),
+  ['appleHealth', 'healthConnect'],
+  'only HealthKit and Health Connect read on a phone are the phone app',
+)
+assert.deepEqual(
+  CONNECTORS.filter(sendsOnItsOwn),
+  ['healthAutoExport', 'appleHealth', 'healthConnect'],
+  'what sends unasked can go quiet; an export or a typed reading cannot',
+)
+assert.deepEqual(Object.keys(SOURCE_NAMES).sort(), [...CONNECTORS].sort())
+assert.equal(SOURCE_NAMES.manual, 'Typed in here', 'typed readings are not Health Auto Export’s')
+assert.equal(SOURCE_NAMES.healthConnect, 'Health Connect')
 
 await close()
 console.log('health: all checks passed')

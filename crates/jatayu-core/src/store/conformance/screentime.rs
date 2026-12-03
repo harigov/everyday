@@ -599,6 +599,7 @@ fn settings_default_until_saved_and_round_trip(screen: &dyn ScreenTimeStore) {
             id: "social".into(),
             name: "Social".into(),
             sites: vec!["reddit.com".into(), "youtube.com".into()],
+            apps: vec!["com.reddit.frontpage".into(), "com.google.android.youtube".into()],
             enabled: true,
             daily_minutes: Some(30),
             session_minutes: Some(15),

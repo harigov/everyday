@@ -82,7 +82,10 @@ and draws analytics from it.
    - an in-process collector in the app shell for every other desktop
      (Windows, macOS, X11, wlroots, KDE),
    - a browser extension for Chrome and Firefox, where each website counts as
-     its own app.
+     its own app,
+   - the phone app (collector `android` or `ios`, device named after the
+     phone), which sends the runs of apps in front that the phone itself
+     recorded -- see `docs/plans/phone.md`.
 3. **An analytics screen**, plus usage as a source for goal trackers.
 
 ## The rule that matters: focused, not idle, not locked
@@ -215,10 +218,31 @@ time is split by the extension's spans, and what is left over shows as
 
 ## Deliberately not here
 
-- Blocking, limits, nudges.
-- Phones. Android's `UsageStatsManager` would fit the same endpoint later;
-  iOS offers nothing usable.
+- Nudges. (Limits arrived later: the browser extension enforces a limit's
+  sites -- `docs/plans/browser-extension.md`, "Limits" -- and the phone app
+  its apps, below.)
+- Phones were here once ("iOS offers nothing usable"). The phone app now
+  sends its own usage -- Android's `UsageStatsManager` events rebuilt into
+  runs, iOS 26.4's `DeviceActivityData` hour by hour where the person
+  granted data access -- as heartbeats under collector `android` or `ios`,
+  and keeps the limits with a focus guard of its own. `docs/plans/phone.md`
+  is that plan.
 - Screenshots or keystroke counts. Focus and idle state only.
+
+## Limits that name apps
+
+A `SiteLimit` names `sites` (hosts) and, since the phone plan, `apps`: the
+ids a phone reports apps under, an Android package (`com.instagram.android`)
+or an iOS bundle id, lower case (`limits::clean_app`; at most
+`limits::MAX_APPS`, 50). Either may be empty, and so may both: on an iPhone
+a limit covers what was chosen for it there with Apple's picker, which
+comes back as tokens only that iPhone can read, so the vault never sees
+it. `apps` is left out of the JSON when empty, so a limit without apps reads
+exactly as before. Each enforcer reads what it can see and counts only its
+own device's use: the browser extension a limit's sites (it passes over a
+limit with none), the Android guard its apps, an iPhone its own choices.
+`screen_time_collector` hands every collector every limit; it is a poll,
+not somebody at the vault, so it does not defer the auto-lock.
 
 ## The contract (laid down before the build)
 

@@ -136,6 +136,14 @@ hound = "3.5"
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-context = "0.1"
 
+# The phone's own half: app usage, the focus guard and health data, read and
+# applied natively (Kotlin on Android, Swift on iOS). A direct dependency, and
+# a phone's only: tauri-build finds a plugin's Android library and Swift
+# package through `DEP_*` variables, which Cargo passes to direct dependents
+# alone. See `src/phone` and `crates/jatayu-phone`.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+jatayu-phone = { path = "../jatayu-phone" }
+
 # What wry and tao do not do on Apple's platforms: an iPhone's WKWebView
 # laid out edge to edge (`mobile::edge_to_edge`), its audio session
 # (`audio::session`), and a Mac's floating windows made panels that show

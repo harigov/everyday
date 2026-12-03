@@ -18,6 +18,15 @@
 // Amazon has no suggestion and no label, so something is always
 // uncategorised.
 //
+// Where the mock plays the phone app (`?mobile`, an iPhone with `?ios`) a
+// third device has reported too: the phone itself, sending its app usage as
+// the phone app does (`docs/plans/phone.md`) -- Instagram, WhatsApp and
+// YouTube in the mornings, at lunch and in the evenings -- and the vault has
+// one limit naming apps, so the phone's settings, the limits editor's app
+// picker and the sidebar's phone have something to show. Nowhere else: the
+// desktop's screens and the store's tests are written against the two
+// machines alone.
+//
 // Deterministic: each day's spans come from a PRNG seeded by the machine
 // and the date, so the same day always looks the same, whatever today is.
 // Days are local days -- the `tz` a command is given is checked for being
@@ -28,6 +37,7 @@
 // loading this file cannot hold a test process open.
 
 import { CONNECTION_PREFIX, base64Url, keyText } from './screentime'
+import { MAX_APPS, cleanApp } from './site-limits'
 import { addDays, daysApart, isoDate, startOfDay, todayIso } from './time'
 import type {
   BrowserConnection,
@@ -108,6 +118,16 @@ function isDay(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && isoDate(startOfDay(value)) === value
 }
 
+/** Which phone the mock plays, if it plays one: `?mobile`, and `?ios` for
+ *  an iPhone -- what `mock-phone.ts` reads too. Read once, at load: the seed
+ *  is built then. */
+const PHONE: 'android' | 'ios' | null = (() => {
+  if (typeof location === 'undefined') return null
+  const query = new URLSearchParams(location.search)
+  if (!query.has('mobile')) return null
+  return query.has('ios') ? 'ios' : 'android'
+})()
+
 // ── What is known without being told ─────────────────────────────────────
 //
 // The mock's copy of `screentime::defaults`: the starter categories, which
@@ -168,6 +188,15 @@ const SUGGEST: Record<string, string> = {
   'app:zoom': 'communication',
   'app:spotify': 'entertainment',
   'app:steam': 'entertainment',
+  // The phone's, by Android package and by iOS bundle id, as `defaults.rs`
+  // lists them.
+  'app:com.instagram.android': 'social',
+  'app:com.burbn.instagram': 'social',
+  'app:com.whatsapp': 'communication',
+  'app:net.whatsapp.whatsapp': 'communication',
+  'app:com.google.android.youtube': 'entertainment',
+  'app:com.google.ios.youtube': 'entertainment',
+  'app:app.jatayu.jatayu': 'utilities',
   'site:github.com': 'work',
   'site:google.com': 'communication',
   'site:mail.google.com': 'communication',
@@ -250,12 +279,29 @@ const categories: ScreenCategory[] = []
 /** Set once the starter categories have been written, as `ensure_screen_defaults` does. */
 let seeded = false
 const labels: ScreenApp[] = []
+/** The phone's one limit: half an hour of Instagram a day, the site in a
+ *  browser and the app on an Android phone. */
+const PHONE_LIMIT: SiteLimit = {
+  id: 'mocksocial',
+  name: 'Social',
+  sites: ['instagram.com'],
+  apps: ['com.instagram.android'],
+  enabled: true,
+  dailyMinutes: 30,
+  sessionMinutes: null,
+  sessionsPerDay: null,
+  cooldownMinutes: null,
+  days: [],
+  windowStart: null,
+  windowEnd: null,
+}
+
 let settings: ScreenTimeSettings = {
   idleMinutes: 3,
   keepTitles: true,
   titleDays: 0,
   browsers: [],
-  limits: [],
+  limits: PHONE ? [PHONE_LIMIT] : [],
 }
 
 function categoryIdOf(builtin: string): ScreenCategoryId {
@@ -611,12 +657,111 @@ function seedDay(machine: Machine, date: string): void {
   }
 }
 
+// ── The phone ───────────────────────────────────────────────────────────
+//
+// Seeded only where the mock plays one (`PHONE`). The phone app reports an
+// Android app by its package and an iPhone app by its bundle id, each with
+// the name the phone shows for it, and no window titles: a phone has none
+// to give. Its runs are whole apps in front, one after another, as
+// `UsageStatsManager` rebuilds them.
+
+interface PhoneApp {
+  android: string
+  ios: string
+  name: string
+  /** Minutes a look lasts, low and high. */
+  min: number
+  max: number
+  weight: number
+}
+
+const PHONE_APPS: PhoneApp[] = [
+  {
+    android: 'com.instagram.android',
+    ios: 'com.burbn.instagram',
+    name: 'Instagram',
+    min: 2,
+    max: 18,
+    weight: 5,
+  },
+  {
+    android: 'com.whatsapp',
+    ios: 'net.whatsapp.WhatsApp',
+    name: 'WhatsApp',
+    min: 1,
+    max: 8,
+    weight: 6,
+  },
+  {
+    android: 'com.google.android.youtube',
+    ios: 'com.google.ios.youtube',
+    name: 'YouTube',
+    min: 4,
+    max: 25,
+    weight: 3,
+  },
+  {
+    android: 'app.jatayu.Jatayu',
+    ios: 'app.jatayu.Jatayu',
+    name: 'Jatayu',
+    min: 1,
+    max: 6,
+    weight: 2,
+  },
+]
+
+/** What the phone is called in Screen time: the phone app's own name for it
+ *  (`mock-phone.ts`, the shell's `device_name()`). */
+const PHONE_DEVICE = PHONE === 'ios' ? 'An iPhone' : 'Google Pixel 7'
+
+/** When the phone is picked up on `date`: minutes after midnight. */
+function phoneSessionsFor(date: string, rnd: () => number): [number, number][] {
+  const weekday = startOfDay(date).getDay()
+  const weekend = weekday === 0 || weekday === 6
+  const at = (h: number, m: number) => h * 60 + m + Math.round(rnd() * 20 - 10)
+  const out: [number, number][] = []
+  if (rnd() < 0.85) out.push([at(7, 10), at(7, 45)])
+  if (!weekend && rnd() < 0.6) out.push([at(12, 35), at(13, 5)])
+  if (weekend && rnd() < 0.6) out.push([at(15, 0), at(16, 20)])
+  if (rnd() < 0.9) out.push([at(21, 0), at(22, 35)])
+  return out
+}
+
+function seedPhoneDay(platform: 'android' | 'ios', date: string): void {
+  const rnd = prng(hash(`phone/${date}`))
+  const midnight = startOfDay(date).getTime()
+  for (const [from, to] of phoneSessionsFor(date, rnd)) {
+    const end = midnight + to * MINUTE
+    let at = midnight + from * MINUTE
+    while (at < end) {
+      const used = pick(PHONE_APPS, (a) => a.weight, rnd)
+      const len = Math.round((used.min + rnd() * (used.max - used.min)) * 60) * SECOND
+      pushSpan({
+        device: PHONE_DEVICE,
+        collector: platform,
+        kind: 'app',
+        app: platform === 'ios' ? used.ios : used.android,
+        name: used.name,
+        host: '',
+        title: '',
+        start: at,
+        end: Math.min(at + len, end),
+      })
+      // The next app straight after, or the phone put down for a while.
+      const pause =
+        rnd() < 0.8 ? Math.round(rnd() * 20) * SECOND : Math.round(2 + rnd() * 10) * MINUTE
+      at += len + pause
+    }
+  }
+}
+
 function seed(): void {
   const today = todayIso()
   for (let back = SEED_DAYS - 1; back >= 0; back--) {
     const date = addDays(today, -back)
     seedDay('laptop', date)
     seedDay('desktop', date)
+    if (PHONE) seedPhoneDay(PHONE, date)
   }
   spans.sort((a, b) => a.start - b.start)
 }
@@ -1074,29 +1219,69 @@ function deleteCategory(id: string): void {
   for (const l of labels) if (l.category === id) l.category = null
 }
 
-/** The vault's checks on limits, lightly: enough for the editor's refusals to be seen. */
-function cleanLimits(input: SiteLimit[]): SiteLimit[] {
+/** A site as a limit keeps it, or `null`: the core's `clean_site`, lightly
+ *  -- the scheme, `www.`, a path and a port dropped, then a host of dotted
+ *  labels (or `localhost`) or nothing. */
+function cleanSite(raw: string): string | null {
+  const host = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
+    .replace(/^www\.(?=.*\.)/, '')
+    .replace(/[/?#:].*$/, '')
+  if (host === 'localhost') return host
+  const label = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?'
+  return new RegExp(`^(?:${label}\\.)+${label}$`).test(host) ? host : null
+}
+
+/**
+ * The vault's checks on limits, lightly, in the core's words
+ * (`limits::clean_limits`): enough for the editor's refusals to be seen. A
+ * limit may name websites, apps, both or neither -- on an iPhone it covers
+ * what was chosen there, which the vault never sees -- and `apps` is left
+ * out when there are none, as the vault leaves it out.
+ *
+ * A limit sent with no `apps` at all comes from a client older than apps,
+ * which would otherwise take away every app its limits name: it keeps the
+ * apps `stored` has for the same id, as the vault does. `apps: []` clears
+ * them.
+ */
+function cleanLimits(input: SiteLimit[], stored: SiteLimit[]): SiteLimit[] {
   const seen = new Set<string>()
-  return input.map((l) => {
+  return input.map((l, index) => {
+    const name = str(l.name).trim()
+    const which = name ? `The limit "${name}"` : `Limit ${index + 1}`
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(l.id) || seen.has(l.id)) {
       throw new VaultError('invalid', 'A limit needs its own short id.')
     }
     seen.add(l.id)
-    const sites = [
-      ...new Set(
-        l.sites
-          .map((s) =>
-            s
-              .trim()
-              .toLowerCase()
-              .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
-              .replace(/^www\./, '')
-              .replace(/[/?#:].*$/, ''),
-          )
-          .filter(Boolean),
-      ),
-    ]
-    if (sites.length === 0) throw new VaultError('invalid', 'A limit needs at least one website.')
+    const sites: string[] = []
+    for (const raw of strArray(l.sites)) {
+      const site = cleanSite(raw)
+      if (site === null) {
+        throw new VaultError(
+          'invalid',
+          `${which} lists "${raw.trim()}", which is not a website address such as youtube.com`,
+        )
+      }
+      if (!sites.includes(site)) sites.push(site)
+    }
+    const rawApps =
+      l.apps == null ? (stored.find((k) => k.id === l.id)?.apps ?? []) : strArray(l.apps)
+    if (rawApps.length > MAX_APPS) {
+      throw new VaultError('invalid', `${which} has more than ${MAX_APPS} apps`)
+    }
+    const apps: string[] = []
+    for (const raw of rawApps) {
+      const app = cleanApp(raw)
+      if (app === null) {
+        throw new VaultError(
+          'invalid',
+          `${which} lists the app "${raw.trim()}", which is not an app id such as com.instagram.android`,
+        )
+      }
+      if (!apps.includes(app)) apps.push(app)
+    }
     const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/
     const one = (l.windowStart ?? null) === null ? 0 : 1
     const two = (l.windowEnd ?? null) === null ? 0 : 1
@@ -1106,10 +1291,12 @@ function cleanLimits(input: SiteLimit[]): SiteLimit[] {
     if (l.dailyMinutes == null && l.sessionMinutes == null) {
       throw new VaultError('invalid', 'A limit needs minutes a day or sessions.')
     }
+    const { apps: _sent, ...rest } = l
     return {
-      ...l,
-      name: l.name.trim().slice(0, 60),
+      ...rest,
+      name: name.slice(0, 60),
       sites,
+      ...(apps.length > 0 ? { apps } : {}),
       days: [...new Set(l.days)].sort(),
     }
   })
@@ -1132,7 +1319,10 @@ function saveSettings(input: ScreenTimeSettings): void {
       .map((b) => b.trim())
       .filter(Boolean),
     // Left out, the vault keeps what it has, as the real one does.
-    limits: input.limits == null ? (settings.limits ?? []) : cleanLimits(input.limits),
+    limits:
+      input.limits == null
+        ? (settings.limits ?? [])
+        : cleanLimits(input.limits, settings.limits ?? []),
   }
   if (!settings.keepTitles) for (const s of spans) s.title = ''
   // Old titles go; the time stays, as the vault keeps it.
@@ -1300,6 +1490,12 @@ function connectBrowser(browser: string, clip = true, ask = false): BrowserConne
 
 // ── For other mocks ──────────────────────────────────────────────────────
 
+/** The limits as the vault keeps them: what the phone's mock guard counts
+ *  as the limits it keeps (`mock-phone.ts`). */
+export function mockLimits(): SiteLimit[] {
+  return wire(settings.limits ?? [])
+}
+
 /**
  * Minutes of screen time per local day in `from..=to` (either open), in
  * `category` and of the item `key` (`site:youtube.com`) when given --
@@ -1363,7 +1559,14 @@ export function mockScreenTime(cmd: string, args: Record<string, unknown>): unkn
     case 'record_screen_time':
       return record(args)
     case 'screen_time_collector':
-      return { idleMinutes: settings.idleMinutes, keepTitles: settings.keepTitles }
+      // Every limit, enabled or not, as the vault hands them to a collector:
+      // the browser extension keeps to their sites, the phone's guard to
+      // their apps.
+      return wire({
+        idleMinutes: settings.idleMinutes,
+        keepTitles: settings.keepTitles,
+        limits: settings.limits ?? [],
+      })
     case 'screen_time_report':
       return wire(report(wire((args.query as ScreenQuery | undefined) ?? ({} as ScreenQuery))))
     case 'screen_time_timeline':

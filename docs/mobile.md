@@ -17,12 +17,15 @@ already did (`crates/jatayu-app/src/remote.rs`); the phone just never
 offers a vault of its own.
 
 What the phone has that the desktop's remote window does not: it reconnects
-to the last computer it paired with when it starts, and its interface is
-laid out for a phone (below). What it does not have: the tray, OS-wide keys,
-the small windows that work over other applications, windows of one app,
-serving a vault, screen time collectors, recording a meeting, wake word,
-voice typing into other apps. Talking to the assistant goes to the computer
-too: see "Voice" below.
+to the last computer it paired with when it starts, its interface is laid
+out for a phone (below), and it does three things only a phone can -- sends
+its own app usage to Screen time, enforces Screen time's limits on itself,
+and sends its health data to Health (see "App usage, the focus guard and
+health data" below). What it does not have: the tray, OS-wide keys, the
+small windows that work over other applications, windows of one app,
+serving a vault, the desktop's screen time collectors, recording a meeting,
+wake word, voice typing into other apps. Talking to the assistant goes to
+the computer too: see "Voice" below.
 
 ```text
 crates/jatayu-app/
@@ -32,8 +35,13 @@ crates/jatayu-app/
                     client needs, logcat
   src/remotes.rs    paired computers; on Android the token is in the app's
                     private storage (tokens.json), not a keychain
+  src/phone/        the phone's own half: phone.json, the sync with the
+                    computer, the phone_* commands of its settings page
   gen/android/      the Android project, committed: manifest, MainActivity
                     (the screen's edges and the keyboard, told to the page)
+crates/jatayu-phone   the plugin that reads and applies on the phone: app
+                      usage, the focus guard, health data (android/ Kotlin,
+                      ios/ Swift); called from Rust only
 crates/jatayu-vault   set_app_dirs: where a platform with no $HOME keeps
                       settings
 crates/jatayu-server  `speech` is a default feature the phone turns off
@@ -250,7 +258,15 @@ TLS with a test vault served from this machine:
   the phone; leaving the app and coming back reconnects;
 - scrolling at 48-60 fps on the emulator's software renderer, the journal
   included (it was 10 before its list stopped being virtualised on a phone);
-  first frame about 1.3-2 s, interface ready about 9-10 s, 200 MB.
+  first frame about 1.3-2 s, interface ready about 9-10 s, 200 MB;
+- the phone's own half (expected to be verified with the recipe in "Testing
+  it on the emulator" below): usage access granted, apps launched with adb
+  arrive in the test vault's Screen time under the emulator's name; a limit
+  naming Chrome's package covers Chrome within a second of it opening, with
+  the guard's notification showing and the service back after a reboot, and
+  after the app was swiped from Recents (the restarted guard still blocked
+  the app); the debug build's seeded day of Health Connect records arrives
+  in a source of its own in Health, and a second sync adds nothing.
 
 And in the browser check: all 579 scenarios at three phone sizes in Chromium
 and WebKit, with the desktop's screens compared before and after.
@@ -274,6 +290,15 @@ Not yet known, or not done:
 - **Landscape** was checked app by app on each app's first screen; a few
   deeper screens on their side are untested (the journal with its month
   unfolded leaves little room for the list).
+- **The guard on a real phone.** Phones whose makers stop background
+  services hard (the "battery" permission is what the settings page offers
+  against it) have not been tried, nor has Health Connect as the Play app on
+  Android 9 to 13.
+- **Syncing after the app is swiped away.** Swiping Jatayu out of Recents
+  ends its process (Tauri exits when its activity is destroyed). Android
+  restarts the guard's service by itself, and it goes on enforcing the
+  limits it was last given, but nothing is sent to the computer, and no new
+  limits arrive, until the app is opened again.
 
 ## Icons
 
@@ -431,3 +456,235 @@ Not yet: hardware (an Apple developer account to install it), a spoken turn
 (it needs a computer with speech models to pair with), a phone on the same
 Wi-Fi rather than this machine's loopback (which is when iOS asks about the
 local network), and signing for TestFlight.
+
+The phone's own half on an iPhone -- the plugin's Swift, the three Screen
+Time extensions, the entitlements -- is written but has never been built:
+it was written on Linux, where no Swift for iOS compiles. Its first build
+on a Mac is the first check it gets, and Screen Time's parts need a real
+iPhone besides (below).
+
+## App usage, the focus guard and health data
+
+Three things only the phone itself can see or do, which the vault on the
+computer then has like everything else:
+
+- **App usage** -- which apps were in front, from when to when -- sent to
+  Screen time as a device of its own: the phone's maker and model (or "An
+  iPhone"), or the name set under Screen time → settings → This phone.
+- **The focus guard** -- Screen time's limits enforced on the phone: an app
+  out of time is covered by a screen that says why, as the browser extension
+  does for websites.
+- **Health data** -- Health Connect's on Android, HealthKit's on an iPhone --
+  sent to Health as a source of the phone's own (Health → Sources → Connect
+  Health Connect / Connect Apple Health).
+
+`docs/plans/phone.md` is the contract. The plugin `crates/jatayu-phone`
+(Kotlin in `android/`, Swift in `ios/`) reads and applies, and never talks to
+the computer; the shell (`crates/jatayu-app/src/phone`) syncs over the
+connection the app already holds -- 20 seconds after it starts, every ten
+minutes while it runs, and whenever it comes back to the front. A closed app
+sends nothing and loses nothing: Android keeps about ten days of usage
+events, Health Connect's change tokens last 30 days, and HealthKit's anchors
+and an iPhone's activity data stay on the phone. What was turned on, and
+where usage and health reading had got to, is `phone.json` in the app's
+private settings. Pairing with another computer starts both over for that
+computer (a week of usage, 30 days of health data) -- once they are turned
+on again: a new pairing turns app usage and Health off, since the person
+agreed to send them somewhere else. If the computer deleted
+the phone's Health source (or bound it to another device), the phone stops
+sending, turns Health off and says so; turning Health on again binds a new
+source and sends the last 30 days. A source paused on the computer is sent
+nothing until it is resumed there, and the page says so (the next sync
+somebody asks for -- Sync now, coming back to the app -- notices it resumed); turning Health off
+on the phone pauses it there, so the computer does not report it as gone
+quiet, and turning it on again resumes it. A renamed phone's usage goes
+under the new name from the rename on; what was sent before stays under
+the old one, and an empty name is the phone's own again.
+
+### What each phone does
+
+| | Android | iPhone |
+|---|---|---|
+| **App usage** | Rebuilt from `UsageStatsManager`'s events into runs of each app in front (never the launcher, System UI, the keyboard or the installer), under the label the launcher shows. An app in front for hours is sent whole: each read hands the next the start of whatever was still open. | iOS 26.4's `DeviceActivityData`, which says how long each app was used in an hour, not when: only hours that are over are sent, each hour's apps laid end to end from the top of the hour in bundle-id order, so the hour's total is the sum of its apps. Only with the data-access entitlement and grant -- see below. |
+| **The guard** | A foreground service ("Focus guard is on") looks at the app in front once a second while the screen is on, counts this phone's use of each limit's **Apps**, and covers an app out of time with a screen saying what is limited and why, with "Start a 15-minute session" when the limit allows one. Starts again after a reboot, and after the app is swiped from Recents. Keeps the app's process from being frozen while the app is in the background (Home), so syncing goes on there; once the app is swiped away, the guard goes on but nothing syncs until the app is opened again. | Screen Time does it: each limit gets "Choose on this iPhone…" (Apple's picker; what is chosen is known to that iPhone only), and the system shields the choice at the limit's daily minutes, days and hours, through the `JatayuMonitor` extension, whether the app runs or not. Sessions are not enforced; at most 20 limits with a choice. |
+| **Health** | Health Connect (part of Android from 14; the Play app on 9-13), read with a change token per record type, the last 30 days the first time. A record changed on the phone takes back what was sent for it and is sent again; a ride's or swim's distance is filed as cycling or swimming, not walking. | HealthKit, with an anchored query per type, the last 30 days the first time. |
+
+A limit's **Apps** are package names on Android (`com.instagram.android`)
+and bundle ids on an iPhone; the limits editor offers the ones Screen time
+has seen. The browser extension enforces a limit's websites, Android its
+apps, an iPhone its own choice -- each counting its own device's use.
+
+### Permissions, and how they are granted
+
+Turning a feature on asks for what it needs; the settings page shows what is
+still missing, each a button to the system's page for it.
+
+Android:
+
+- **Usage access** (Settings → Apps → Special app access → Usage access):
+  app usage, and the guard, which counts from the same events.
+- **Display over other apps** (Special app access → Display over other
+  apps): lets the guard bring its screen up over another app. A foreground
+  service alone may not start an activity from the background; without this
+  the guard posts a notification instead.
+- **Notifications** (Android 13 and later, the system's dialog): the guard's
+  ongoing notification.
+- **Battery** (optional; the system's dialog, or App info → App battery
+  usage → Unrestricted): keeps phones that stop background services hard
+  from stopping the guard. From Android 12 it is also an exemption Android
+  may want before it lets the guard back into the foreground when it starts
+  it again by itself; refused, the guard stays off until the app is opened
+  or the phone restarts.
+- **Health Connect**: its own permission screen, opened when Health is
+  turned on. Any one type allowed is enough to sync; what is not allowed is
+  simply not read.
+- **Android 15 and later, an APK installed from a file** (downloaded, or
+  opened from Files) cannot be given usage access or display over other apps
+  until App info → ⋮ → **Allow restricted settings** has been tapped -- the
+  system's pages show the switch greyed out until then. An `adb install` is
+  not restricted.
+
+iPhone:
+
+- **Screen Time** (FamilyControls, asked once by the system): the guard,
+  and app usage. In a build with the data-access entitlement the same
+  question asks for access to the data as well -- all or nothing, as far as
+  anyone has reported -- and only one app on a phone can hold that at a
+  time: granting it to another takes it from this one.
+- **Health**: HealthKit's own sheet. iOS never tells an app what it was
+  allowed to read, only that it asked; types refused simply read as empty.
+  When a later version reads a kind of data the sheet has not offered yet,
+  syncing goes on with the rest, and Health → Sources says there is more to
+  choose.
+
+### The iPhone build: entitlements and extensions
+
+What an iPhone build needs beyond the app itself, all in `gen/apple`:
+
+- **Entitlements**, kept by hand in
+  `jatayu-app_iOS/jatayu-app_iOS.entitlements`:
+  `com.apple.developer.family-controls`,
+  `com.apple.developer.family-controls.app-and-website-usage` (reading app
+  usage), `com.apple.developer.healthkit` with an empty
+  `com.apple.developer.healthkit.access` (reading only), and the App Group
+  `group.app.jatayu.Jatayu` (`com.apple.security.application-groups`). Each
+  extension has family controls and the App Group in its own folder's
+  `.entitlements`: the group is how the app hands them the limits and what
+  was chosen.
+- **Three extension targets** in `project.yml`, embedded in the app:
+  `JatayuMonitor` (DeviceActivity's monitor: shields and clears the choices
+  on schedule), `JatayuShield` (draws the shield: "Time's up" and the
+  limit's name) and `JatayuShieldAction` (its button closes the app). None
+  has `_iOS` in its name: Tauri sets the app's bundle id and team on the
+  first build configuration list whose name holds `_iOS`, which could be an
+  extension's, and on that one only. So each has its own bundle id
+  (`app.jatayu.Jatayu.Monitor`, `.Shield`, `.ShieldAction`), and its team
+  comes from `APPLE_DEVELOPMENT_TEAM` in the build's environment -- which
+  the Tauri CLI reads for the app too -- or is set on each in Xcode. The
+  plugin offers the guard only when `JatayuMonitor.appex` is in the app.
+- **iOS 16** at least: `bundle.iOS.minimumSystemVersion` in
+  `tauri.conf.json` and `deploymentTarget` in `project.yml` (FamilyControls'
+  authorisation for oneself is iOS 16's).
+- **Health's privacy text**, `NSHealthShareUsageDescription`, in
+  `crates/jatayu-app/Info.ios.plist`, which the build merges in; asking for
+  Health without it crashes the app. Screen Time's prompt is the system's
+  own and needs none.
+
+`cargo tauri ios build` never runs XcodeGen, and the Xcode project
+(`jatayu-app.xcodeproj/project.pbxproj`) is generated from `project.yml`.
+So after pulling a change to `project.yml`, on the Mac:
+
+```sh
+cd crates/jatayu-app/gen/apple
+xcodegen generate          # rewrites the pbxproj from project.yml
+```
+
+and commit the regenerated project with it. A build from a stale project has
+no extensions, and an iPhone then runs no guard.
+
+**Signing.** Screen Time's entitlements need a paid developer account. A
+development build signed for registered devices needs no approval from
+Apple; TestFlight and the App Store need "Family Controls (Distribution)"
+granted for the app and for each extension, which can take weeks.
+
+**App usage on an iPhone is the exception, not the rule.** Apple gives the
+data-access entitlement's grant to App Store and TestFlight installs only on
+iPhones in the EU signed into an EU Apple Account; development builds work
+in every region "by using an Apple-provided provisioning profile" (whether
+an ordinary development profile counts is not confirmed). Without it, the
+settings page shows app usage as unavailable and the guard and health work
+as before. The simulator is no help with any of Screen Time: authorisation
+never completes there, the picker lists no apps, and the extensions never
+run. HealthKit works in the simulator; Screen Time needs a real iPhone.
+
+### Testing it on the emulator
+
+Pair with `scripts/phone-test-vault.sh`'s vault as above, then:
+
+```sh
+PKG=app.jatayu.Jatayu
+APK=gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+adb install -r $APK
+
+# What the settings pages would grant, without tapping through them:
+adb shell appops set $PKG GET_USAGE_STATS allow       # usage access
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow   # display over other apps
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+
+# A file install's restriction, to see it and lift it:
+adb push $APK /data/local/tmp/jatayu.apk
+adb shell pm install -r --package-source 4 /data/local/tmp/jatayu.apk
+adb shell appops set $PKG ACCESS_RESTRICTED_SETTINGS allow   # "Allow restricted settings"
+```
+
+**Usage.** Turn on Screen time → settings → This phone → app usage, then use
+some apps and come back:
+
+```sh
+adb shell monkey -p com.android.chrome -c android.intent.category.LAUNCHER 1
+adb shell am start -W -n com.android.settings/.Settings
+adb shell input keyevent KEYCODE_HOME
+adb shell dumpsys usagestats | grep -E 'MOVE_TO_FOREGROUND|ACTIVITY_RESUMED' | tail
+```
+
+"Sync now" on the settings page (or leaving the app and coming back) sends
+them; the test vault's Screen time then lists the emulator as a device with
+Chrome and Settings in it, and a second sync adds no time for what was
+already sent.
+
+**The guard.** In the test vault's Screen time, add a limit with
+`com.android.chrome` under Apps and no minutes a day (blocked); on the
+phone turn the guard on, then open Chrome (`adb shell monkey -p
+com.android.chrome -c android.intent.category.LAUNCHER 1`): within a second
+the guard's screen covers it, and Close goes home. `adb shell dumpsys
+activity services $PKG` shows the service running, `adb shell dumpsys
+notification | grep -i 'focus guard'` its notification; after `adb reboot`,
+or after swiping Jatayu out of Recents, both are back without the app being
+opened, and Chrome is still covered. The guard never covers Settings, the
+dialer and call screens, the emergency screens, the launchers, the
+keyboard, System UI, the permission controllers and installers, or Jatayu
+itself, whatever a limit says (`UsageReader.neverCovered`), so a limit on
+one of those does nothing on the phone.
+
+**Health Connect.** The Android 14 and later images have it built in. The
+debug build can write a day of sample records itself (yesterday: hourly
+steps, heart rate every five minutes, the night's sleep with stages, a
+weight and a run); release builds have no such receiver. Seeding the same
+day again replaces those records rather than adding copies, which is also
+how to see a changed record taken back and sent again:
+
+```sh
+for p in WRITE_STEPS WRITE_HEART_RATE WRITE_SLEEP WRITE_WEIGHT WRITE_EXERCISE; do
+  adb shell pm grant $PKG android.permission.health.$p
+done
+adb shell am broadcast -n $PKG/app.jatayu.phone.DebugSeedReceiver   # result data: inserted=N
+```
+
+(Google's Health Connect Toolbox works too: `adb install` its APK.) Then
+Health → Sources → Connect Health Connect on the phone, allow what it asks,
+and sync: a "Health Connect" source of the phone's own appears in the test
+vault's Health with the readings. `adb logcat -s Jatayu` says "health
+seed: N records written" for the seed.
+
+`adb logcat -s Jatayu` shows the sync's own lines (they begin `phone:`),
+among them each feature's failure as the settings page then words it.
