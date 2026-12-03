@@ -3012,6 +3012,10 @@ export const api = {
   documentsStatus: () => call('documentsStatus', {}),
   /** Empty the index and read every document into it again. */
   reindexDocuments: () => call('reindexDocuments', {}),
+  /** Where one file's words stand (transcript, description, text). */
+  fileContents: (id: FileId) => call('fileContents', { id }),
+  /** "Read now": transcribe, describe or parse this file first. */
+  extractFile: (id: FileId) => call('extractFile', { id }),
   /** Put a document on a shelf, filled from what the file says about itself. */
   createItemFromFile: (file: FileId, kindId?: KindId) =>
     call('createItemFromFile', { file, kindId }),

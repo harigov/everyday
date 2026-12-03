@@ -31,10 +31,17 @@
 //! it is, whatever the file said: that is the whole reason these do not
 //! pass a file's HTML on.
 
+pub mod csv;
+pub mod docx;
 pub mod epub;
 pub mod html;
+pub mod odf;
 pub mod pdf;
+pub mod pptx;
+pub mod rtf;
 pub mod text;
+pub mod xlsx;
+pub mod zipped;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -45,6 +52,10 @@ use jatayu_core::documents::{DocFormat, DocText};
 pub const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
 
 const TOO_LARGE: &str = "This document is too large to be read.";
+
+/// What the parser says when handed a recording, a film or a picture, whose
+/// words are got by listening or looking (`crate::extract`), never here.
+pub(crate) const NOT_PARSED: &str = "This is a recording, a film or a picture, not a document.";
 pub(crate) const UNREADABLE: &str = "This document could not be read.";
 
 /// What a document is said to be when the reader that was parsing it stopped
@@ -113,6 +124,18 @@ pub(crate) fn parse_within(
         DocFormat::Markdown => text::parse_markdown(bytes),
         DocFormat::Text => text::parse_text(bytes),
         DocFormat::Html => html::parse(bytes),
+        DocFormat::Docx => docx::parse(bytes),
+        DocFormat::Pptx => pptx::parse(bytes),
+        DocFormat::Xlsx => xlsx::parse(bytes),
+        DocFormat::Odt => odf::parse_text(bytes),
+        DocFormat::Odp => odf::parse_presentation(bytes),
+        DocFormat::Ods => odf::parse_spreadsheet(bytes),
+        DocFormat::Csv => csv::parse(bytes),
+        DocFormat::Rtf => rtf::parse(bytes),
+        // Listened to or looked at, never parsed: see `crate::extract`.
+        DocFormat::Audio | DocFormat::Video | DocFormat::Image => {
+            Err(ParseError(NOT_PARSED.into()))
+        }
     })
 }
 
@@ -278,6 +301,25 @@ mod tests {
         }
         assert!(parse(DocFormat::Pdf, b"%PDF-1.4\n1 0 obj << /Type /Catalog").is_err());
         assert!(parse(DocFormat::Epub, b"PK\x03\x04 not really a zip").is_err());
+        // The Office and OpenDocument formats are archives, and Rich Text
+        // starts with its own mark; noise is neither.
+        for format in [
+            DocFormat::Docx,
+            DocFormat::Pptx,
+            DocFormat::Xlsx,
+            DocFormat::Odt,
+            DocFormat::Odp,
+            DocFormat::Ods,
+            DocFormat::Rtf,
+        ] {
+            assert!(parse(format, &noise).is_err(), "{format:?}");
+            assert!(parse(format, b"").is_err(), "{format:?}");
+            assert!(parse(format, b"PK\x03\x04 not really a zip").is_err(), "{format:?}");
+        }
+        assert!(parse(DocFormat::Rtf, b"{\\rtf1 {{{{ \\u").is_ok());
+        // Delimited text takes anything too.
+        assert!(parse(DocFormat::Csv, &noise).is_ok());
+        assert!(parse(DocFormat::Csv, b"").is_ok());
     }
 
     #[test]

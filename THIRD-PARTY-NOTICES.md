@@ -77,6 +77,7 @@ Reproduced below in full:
   68. FiveFilters site rules (ftr-site-config) — FiveFilters.org and contributors, https://github.com/fivefilters/ftr-site-config
   69. openWakeWord's feature models and Google's speech embedding — © David Scripka, https://github.com/dscripka/openWakeWord, and © Google LLC, https://www.kaggle.com/models/google/speech-embedding
   70. matrixmultiply — © 2016 bluss, https://github.com/bluss/matrixmultiply
+  71. Symphonia — © 2019-2022 The Project Symphonia Developers, https://github.com/pdeljanov/Symphonia
 
 The interface icons in `ui/src/lib/icons.ts` are drawn for this project, but
 follow the geometry conventions of Lucide (https://lucide.dev), which is ISC
@@ -4230,3 +4231,18 @@ The wake word's network (`speech::spotter`) does its matrix products with
 `matrixmultiply` (https://github.com/bluss/matrixmultiply), © 2016 bluss,
 dual MIT/Apache-2.0 licensed; see entry 32 above for the Apache-2.0 text.
 
+---
+
+## 71. Symphonia
+
+Every recording and film's sound is read with Symphonia
+(https://github.com/pdeljanov/Symphonia) -- MP3, AAC and Apple Lossless in
+MP4 and M4A, Matroska and WebM, Ogg Vorbis, FLAC, WAV (ADPCM too), AIFF
+and CAF -- and its tags, covers and lengths are read the same way
+(`speech::decode`, `extract::media::probe`). Opus, which it cannot decode,
+goes through libopus (entry 56). Symphonia is Copyright (c) 2019-2022 The
+Project Symphonia Developers and licensed under the Mozilla Public License
+2.0, whose full text is at https://www.mozilla.org/MPL/2.0/. It is used
+unmodified, as the crates `symphonia` and `symphonia-*` from crates.io; the
+source of the exact versions in use is what `Cargo.lock` names there (0.5.5),
+which is how the licence asks for it to be made available.

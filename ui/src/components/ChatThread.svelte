@@ -38,6 +38,7 @@
   import { clipboardPicture, mayBePicture } from '../lib/clipboard-picture'
   import { lookOf } from '../lib/companion'
   import { isReadable } from '../lib/documents'
+  import { player } from '../lib/player.svelte'
   import { splitDigest } from '../lib/dream'
   import { lookupFiles, whyNotAdded } from '../lib/file-lookup'
   import { addFiles } from '../lib/files'
@@ -432,10 +433,17 @@
    *  the page or the block. Looked up afresh: what is wanted is the file as
    *  it is now, and it may have been trashed since it was named. A document
    *  opens in the reader, at the place cited; anything else in the viewer. */
-  async function openLinked(id: FileId, place: ReaderPlaceRequest = {}) {
+  async function openLinked(
+    id: FileId,
+    place: ReaderPlaceRequest = {},
+    atMs: number | null = null,
+  ) {
     try {
       const [file] = await lookupFiles([id], { fresh: true })
       if (!file) notify.warn('That file is no longer in Files.')
+      // A time in a recording (`#t=`) plays it from there; the player says
+      // so itself when the file is not one it can play.
+      else if (atMs !== null && (await player.playFileAt(file, atMs))) return
       else if (isReadable(file)) await reader.openFile(id, place)
       else viewer = { files: [file], index: 0 }
     } catch (e) {
@@ -459,7 +467,11 @@
       const block = Number(chip.dataset.block)
       if (page >= 1) place.page = page
       if (block >= 0) place.block = block
-      void openLinked(id, place)
+      // A time cited in a recording, in whole seconds as digits.
+      const seconds = chip.dataset.seconds
+      const atMs =
+        seconds !== undefined && /^\d{1,9}$/.test(seconds) ? Number(seconds) * 1000 : null
+      void openLinked(id, place, atMs)
     }
     node.addEventListener('click', onclick)
     return { destroy: () => node.removeEventListener('click', onclick) }

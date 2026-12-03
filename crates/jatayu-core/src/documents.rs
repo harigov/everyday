@@ -82,10 +82,18 @@ const SNIPPET_CHARS: usize = 200;
 /// has not made a better search of it.
 const MAX_QUERY_TERMS: usize = 24;
 
-/// The documents this reads.
+/// What this reads, and how.
 ///
-/// Office files are left out on purpose, as they are from the previews:
-/// reading one properly needs LibreOffice or a large third-party library.
+/// Three ways a file's words are got ([`Reading`]): a document is parsed
+/// (PDF, EPUB, Markdown, text, a web page, and the office formats --
+/// Word, PowerPoint, Excel, OpenDocument, CSV and RTF, every one read with
+/// the archive and XML readers already used for EPUB, so no office suite or
+/// large third-party library is involved); a recording or a film is
+/// listened to (transcribed, with times); a picture is looked at (described
+/// by a model, with any words in it). All three end as the same
+/// [`DocText`], so every reader of a document -- the reader, the search
+/// index, the assistant's tools -- reads a transcript or a description the
+/// same way. See `jatayu_service::extract`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -95,13 +103,68 @@ pub enum DocFormat {
     Markdown,
     Text,
     Html,
+    /// Word (`.docx`): Office Open XML.
+    Docx,
+    /// PowerPoint (`.pptx`): one page per slide.
+    Pptx,
+    /// Excel (`.xlsx`): one section per sheet.
+    Xlsx,
+    /// OpenDocument text (`.odt`).
+    Odt,
+    /// OpenDocument presentation (`.odp`): one page per slide.
+    Odp,
+    /// OpenDocument spreadsheet (`.ods`): one section per sheet.
+    Ods,
+    /// Comma- or tab-separated values (`.csv`, `.tsv`).
+    Csv,
+    /// Rich Text Format (`.rtf`).
+    Rtf,
+    /// A recording: music, a podcast, an audiobook, a voice memo. Its text
+    /// is a transcript, timed ([`DocBlock::at_ms`]), or for music its tags
+    /// and any lyrics the file carries.
+    Audio,
+    /// A film: its sound track, transcribed like a recording.
+    Video,
+    /// A picture: a model's description of it and the words in it.
+    Image,
+}
+
+/// How a [`DocFormat`]'s words are got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum Reading {
+    /// Parsed, in pure Rust, in the parse worker: cheap, and done on demand.
+    Parse,
+    /// Listened to by the transcriber chosen in Settings → Models.
+    Listen,
+    /// Looked at by a model that can see pictures.
+    Look,
 }
 
 impl DocFormat {
-    pub const ALL: [DocFormat; 5] =
-        [DocFormat::Pdf, DocFormat::Epub, DocFormat::Markdown, DocFormat::Text, DocFormat::Html];
+    pub const ALL: [DocFormat; 16] = [
+        DocFormat::Pdf,
+        DocFormat::Epub,
+        DocFormat::Markdown,
+        DocFormat::Text,
+        DocFormat::Html,
+        DocFormat::Docx,
+        DocFormat::Pptx,
+        DocFormat::Xlsx,
+        DocFormat::Odt,
+        DocFormat::Odp,
+        DocFormat::Ods,
+        DocFormat::Csv,
+        DocFormat::Rtf,
+        DocFormat::Audio,
+        DocFormat::Video,
+        DocFormat::Image,
+    ];
 
-    /// The format a file's name says, by its extension, any case.
+    /// The format a file's name says, by its extension, any case. Only
+    /// containers that can be read at all are named: an `.avi`, a `.wma` or a
+    /// legacy `.doc` is not one of these.
     pub fn of_name(name: &str) -> Option<DocFormat> {
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
         Some(match ext.as_str() {
@@ -110,19 +173,61 @@ impl DocFormat {
             "md" | "markdown" => DocFormat::Markdown,
             "txt" | "text" => DocFormat::Text,
             "html" | "htm" | "xhtml" => DocFormat::Html,
+            "docx" | "docm" => DocFormat::Docx,
+            "pptx" | "pptm" => DocFormat::Pptx,
+            "xlsx" | "xlsm" => DocFormat::Xlsx,
+            "odt" => DocFormat::Odt,
+            "odp" => DocFormat::Odp,
+            "ods" => DocFormat::Ods,
+            "csv" | "tsv" => DocFormat::Csv,
+            "rtf" => DocFormat::Rtf,
+            "mp3" | "m4a" | "m4b" | "aac" | "flac" | "wav" | "ogg" | "oga" | "opus" | "aiff"
+            | "aif" | "mka" | "weba" => DocFormat::Audio,
+            "mp4" | "m4v" | "mov" | "mkv" | "webm" | "3gp" => DocFormat::Video,
+            "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "heic" | "heif" => DocFormat::Image,
             _ => return None,
         })
     }
 
     /// The format of a catalogued file: its name first, then its type.
     pub fn of_file(file: &FileEntry) -> Option<DocFormat> {
-        DocFormat::of_name(&file.name).or(match file.mime.as_str() {
-            "application/pdf" => Some(DocFormat::Pdf),
-            "application/epub+zip" => Some(DocFormat::Epub),
-            "text/markdown" => Some(DocFormat::Markdown),
-            "text/plain" => Some(DocFormat::Text),
-            "text/html" | "application/xhtml+xml" => Some(DocFormat::Html),
-            _ => None,
+        DocFormat::of_name(&file.name).or_else(|| DocFormat::of_mime(&file.mime))
+    }
+
+    /// The format a declared type names, for a file whose name says nothing.
+    pub fn of_mime(mime: &str) -> Option<DocFormat> {
+        let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        Some(match mime.as_str() {
+            "application/pdf" => DocFormat::Pdf,
+            "application/epub+zip" => DocFormat::Epub,
+            "text/markdown" => DocFormat::Markdown,
+            "text/plain" => DocFormat::Text,
+            "text/html" | "application/xhtml+xml" => DocFormat::Html,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
+                DocFormat::Docx
+            }
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
+                DocFormat::Pptx
+            }
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => DocFormat::Xlsx,
+            "application/vnd.oasis.opendocument.text" => DocFormat::Odt,
+            "application/vnd.oasis.opendocument.presentation" => DocFormat::Odp,
+            "application/vnd.oasis.opendocument.spreadsheet" => DocFormat::Ods,
+            "text/csv" | "text/tab-separated-values" => DocFormat::Csv,
+            "application/rtf" | "text/rtf" => DocFormat::Rtf,
+            "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/bmp"
+            | "image/heic" | "image/heif" => DocFormat::Image,
+            // Only what can be decoded, as `of_name` names only those: an
+            // `.avi`, a `.wma` or an `.mts` is no recording this reads, and
+            // queuing one would only record a failure nobody can mend.
+            "audio/mpeg" | "audio/mp3" | "audio/mp4" | "audio/x-m4a" | "audio/x-m4b"
+            | "audio/m4a" | "audio/aac" | "audio/flac" | "audio/x-flac" | "audio/wav"
+            | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" | "audio/ogg" | "audio/opus"
+            | "audio/vorbis" | "audio/webm" | "audio/x-matroska" | "audio/aiff"
+            | "audio/x-aiff" => DocFormat::Audio,
+            "video/mp4" | "video/x-m4v" | "video/quicktime" | "video/webm" | "video/x-matroska"
+            | "video/3gpp" => DocFormat::Video,
+            _ => return None,
         })
     }
 
@@ -134,12 +239,39 @@ impl DocFormat {
             DocFormat::Markdown => "a Markdown document",
             DocFormat::Text => "a text file",
             DocFormat::Html => "a web page",
+            DocFormat::Docx => "a Word document",
+            DocFormat::Pptx => "a PowerPoint presentation",
+            DocFormat::Xlsx => "an Excel spreadsheet",
+            DocFormat::Odt => "an OpenDocument text",
+            DocFormat::Odp => "an OpenDocument presentation",
+            DocFormat::Ods => "an OpenDocument spreadsheet",
+            DocFormat::Csv => "a table of values (CSV)",
+            DocFormat::Rtf => "a Rich Text document",
+            DocFormat::Audio => "a recording",
+            DocFormat::Video => "a film",
+            DocFormat::Image => "a picture",
         }
     }
 
-    /// Whether its pages are its own (a PDF's) rather than made up.
+    /// Whether its pages are its own (a PDF's, a presentation's slides)
+    /// rather than made up.
     pub fn has_own_pages(self) -> bool {
-        self == DocFormat::Pdf
+        matches!(self, DocFormat::Pdf | DocFormat::Pptx | DocFormat::Odp)
+    }
+
+    /// How its words are got.
+    pub fn reading(self) -> Reading {
+        match self {
+            DocFormat::Audio | DocFormat::Video => Reading::Listen,
+            DocFormat::Image => Reading::Look,
+            _ => Reading::Parse,
+        }
+    }
+
+    /// Whether its words take a model to get (a transcriber or a model that
+    /// sees): never done in the parse worker, and kept for good once made.
+    pub fn is_media(self) -> bool {
+        self.reading() != Reading::Parse
     }
 }
 
@@ -191,6 +323,11 @@ pub struct DocBlock {
     /// `OEBPS/images/map.jpg`). Empty for anything else.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub src: String,
+    /// Where in a recording or a film the block's words begin, in
+    /// milliseconds from the start: every block of a transcript has one, and
+    /// nothing else does. A citation names it as `files:<id>#t=<seconds>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 fn is_zero_u8(n: &u8) -> bool {
@@ -214,6 +351,10 @@ pub struct DocSection {
     /// The section it is inside, by index; `None` at the top level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<u32>,
+    /// Where a recording's chapter begins, in milliseconds; `None` for a
+    /// document's sections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 /// One file of an EPUB's reading order (a spine item), or the whole of a
@@ -284,6 +425,83 @@ pub struct DocText {
     /// "Pages 3–40 have no text in them; they may be scanned pictures."
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// About a recording, a film or a picture: what it is and how its words
+    /// were got. `None` for a document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaFacts>,
+}
+
+/// What a recording, a film or a picture is, as far as its file and its
+/// listening say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ContentKind {
+    /// Songs: not transcribed unless asked for
+    /// ([`crate::files::FilesSettings::transcribe_music`]); its text is its
+    /// tags and any lyrics the file carries.
+    Music,
+    Podcast,
+    Audiobook,
+    /// Speech that is none of the above: a voice memo, a lecture, a call.
+    #[default]
+    Recording,
+    Video,
+    Picture,
+}
+
+impl ContentKind {
+    /// What a person calls one.
+    pub fn word(self) -> &'static str {
+        match self {
+            ContentKind::Music => "music",
+            ContentKind::Podcast => "a podcast",
+            ContentKind::Audiobook => "an audiobook",
+            ContentKind::Recording => "a recording",
+            ContentKind::Video => "a film",
+            ContentKind::Picture => "a picture",
+        }
+    }
+}
+
+/// About a recording, a film or a picture -- [`DocText::media`]. The file's
+/// own tags are somebody else's words, like a document's title.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MediaFacts {
+    pub kind: ContentKind,
+    /// How long, for a recording or a film.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// The album, or the show, or the book a part belongs to, as tagged.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub album: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub genre: String,
+    /// How the words were got, for the person and the model: "Transcribed by
+    /// Parakeet V3", "The lyrics in the file", "Described by gpt-5-mini".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// Whether these words are final. False only for a transcription saved
+    /// partway (see [`MediaFacts::done_ms`]), which is carried on from. True
+    /// for music left untranscribed and for a listening stopped early because
+    /// it was music after all: a warning says so, and nothing resumes it.
+    #[serde(default)]
+    pub complete: bool,
+    /// How far into a recording a transcription has listened, in
+    /// milliseconds: where one saved partway carries on from.
+    #[serde(default)]
+    pub done_ms: u64,
+    /// What a picture is, in one word as the model saw it: "photo",
+    /// "screenshot", "document", "receipt", "diagram", "artwork", "other".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub picture: String,
+    /// How many people a picture shows, as the model counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<u32>,
 }
 
 /// A stretch of a document as the assistant reads it: see
@@ -315,6 +533,9 @@ pub struct DocHit {
     /// The words around the match, cut from the block, on one line.
     pub snippet: String,
     pub score: f32,
+    /// [`DocBlock::at_ms`] of the block: where in a recording it was said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 impl DocText {
@@ -330,6 +551,7 @@ impl DocText {
             chapters: Vec::new(),
             blocks: Vec::new(),
             warnings: Vec::new(),
+            media: None,
         }
     }
 
@@ -385,6 +607,7 @@ impl DocText {
                     page: block.page,
                     block: at as u32,
                     parent: None,
+                    at_ms: block.at_ms,
                 })
             })
             .collect();
@@ -525,16 +748,27 @@ impl DocText {
         let mut page = None;
         let mut truncated = false;
         let mut next_block = None;
+        // A transcript says where each paragraph was said, which is a finer
+        // address than a made-up page: a stretch that is all timed has no
+        // `[Page N]` lines to get in the way of the times.
+        let all_timed = {
+            let mut spoken = self.blocks[start..end].iter().filter(|b| !render_block(b).is_empty());
+            let first = spoken.next();
+            first.is_some_and(|b| b.at_ms.is_some()) && spoken.all(|b| b.at_ms.is_some())
+        };
 
         for (at, block) in self.blocks.iter().enumerate().take(end).skip(start) {
-            let body = render_block(block);
+            let mut body = render_block(block);
+            if let (Some(ms), false) = (block.at_ms, body.is_empty()) {
+                body = format!("[{}] {body}", media_clock(ms));
+            }
             if body.is_empty() {
                 // Nothing to say, but the stretch still covers it.
                 covered = at + 1;
                 continue;
             }
             let mut piece = String::new();
-            if page != Some(block.page) {
+            if !all_timed && page != Some(block.page) {
                 piece.push_str(&format!("[Page {}]\n\n", block.page));
             }
             piece.push_str(&body);
@@ -680,6 +914,7 @@ impl DocText {
                     section: block.section,
                     snippet: snippet(&block.text, &query),
                     score: score as f32,
+                    at_ms: block.at_ms,
                 }
             })
             .collect()
@@ -774,6 +1009,18 @@ fn render_block(block: &DocBlock) -> String {
             let fence = "`".repeat((longest + 1).max(3));
             format!("{fence}\n{}\n{fence}", block.text.trim_matches('\n').trim_end())
         }
+    }
+}
+
+/// A time in a recording as it is read out: `[m:ss]` under an hour, `h:mm:ss`
+/// from one hour on. Whole seconds, rounded down.
+pub fn media_clock(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     }
 }
 
@@ -1141,6 +1388,9 @@ pub struct DocOutline {
     pub position: Option<ReaderPlace>,
     /// Whether it is in the search index now.
     pub indexed: bool,
+    /// [`DocText::media`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaFacts>,
 }
 
 /// One chapter's blocks, as the reader draws them.
@@ -1168,6 +1418,10 @@ pub struct DocBlockView {
     /// anything else, and for a picture too large or of a type not drawn.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub src: String,
+    /// [`DocBlock::at_ms`]: where in a recording the block begins, which the
+    /// reader shows as a time to play from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 // ---- the service, as the core sees it -------------------------------------
@@ -1186,6 +1440,17 @@ pub trait Documents: Send + Sync {
     /// -- and cached. Blocking. Refuses a file that is not a document, one
     /// that is missing or in the trash, and one Health keeps.
     fn text(&self, file: &FileEntry) -> Result<Arc<DocText>>;
+
+    /// The text of bytes that are in no catalog -- a mail attachment --
+    /// read as a file of that `name` and `mime` would be: parsed, listened
+    /// to or looked at. Blocking, and for a recording it can wait a while
+    /// for the transcriber before saying it is still at work. Kept by the
+    /// bytes' hash, so asking again, or saving the same file to Files later,
+    /// does not read it twice.
+    fn text_of_bytes(&self, name: &str, mime: &str, bytes: &[u8]) -> Result<Arc<DocText>> {
+        let _ = (name, mime, bytes);
+        Err(crate::error::Error::Unsupported("reading an attachment"))
+    }
 
     /// Search every indexed document. Hits for files that are gone, trashed
     /// or no longer indexed are left out.
@@ -1222,6 +1487,9 @@ pub struct DocSearchHit {
     pub section: String,
     pub snippet: String,
     pub score: f32,
+    /// Where in a recording the passage was said, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 /// A page of [`DocSearchHit`]s.
@@ -1259,6 +1527,117 @@ pub struct DocIndexStatus {
     pub running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_pass: Option<Timestamp>,
+    /// Recordings, films and pictures: how their listening and looking
+    /// stand.
+    #[serde(default)]
+    pub media: MediaIndexStatus,
+}
+
+/// How the transcribing of recordings and films and the describing of
+/// pictures stand -- [`DocIndexStatus::media`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MediaIndexStatus {
+    /// Recordings and films whose words are kept.
+    pub transcribed: u64,
+    /// Pictures described.
+    pub described: u64,
+    /// Recordings and films waiting to be listened to.
+    pub waiting_recordings: u64,
+    /// How long the waiting recordings and films are, together, as far as
+    /// their files say.
+    pub waiting_ms: u64,
+    /// Pictures waiting to be looked at.
+    pub waiting_pictures: u64,
+    /// Recordings, films and pictures that could not be read, with why
+    /// (also in [`DocIndexStatus::failed`]).
+    pub failed: u64,
+    /// What is being listened to or looked at now.
+    #[serde(default)]
+    pub working: Vec<MediaWork>,
+    /// Why recordings are not being transcribed just now, when they cannot
+    /// be ("Choose a transcriber in Settings → Models to transcribe
+    /// recordings."); `None` when they can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_blocked: Option<String>,
+    /// Why pictures are not being described just now, when they cannot be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_blocked: Option<String>,
+}
+
+/// One recording, film or picture being read now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MediaWork {
+    /// The file, when it is one in the catalog (not a mail attachment).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileId>,
+    /// Its name, as the catalog has it.
+    pub name: String,
+    pub reading: Reading,
+    /// How far, for a recording.
+    pub done_ms: u64,
+    pub total_ms: u64,
+}
+
+/// Where one file's words stand, for its inspector: what Files shows
+/// under "Contents" and offers to start.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FileContents {
+    pub file: FileId,
+    /// `None` for a file nothing reads (an archive, a legacy `.doc`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<DocFormat>,
+    pub state: ContentsState,
+    /// Why it is off, refused or failed, in words for the person.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaFacts>,
+    /// The first words of its text -- a picture's description, the start
+    /// of a transcript -- up to about 800 characters, on lines as they
+    /// fall. Somebody else's words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub excerpt: String,
+    /// The words a picture shows, as the model read them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text_in_picture: String,
+    /// A recording's chapters or a document's top sections, at most 200.
+    #[serde(default)]
+    pub sections: Vec<DocSection>,
+    pub words: u64,
+    /// How far a transcription has got, while one is at work.
+    #[serde(default)]
+    pub done_ms: u64,
+    #[serde(default)]
+    pub total_ms: u64,
+    /// Whether it is in the search index now.
+    pub indexed: bool,
+}
+
+/// [`FileContents::state`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ContentsState {
+    /// Nothing reads a file like this.
+    Unsupported,
+    /// Its words are there to read.
+    Ready,
+    /// Not read yet, and nothing will read it unasked: a switch in Settings
+    /// → Files is off, it is outside the indexed folders, or it is sealed.
+    /// "Read now" starts it.
+    NotYet,
+    /// In the queue to be listened to or looked at.
+    Waiting,
+    /// Being listened to or looked at now.
+    Working,
+    /// Tried, and could not be read; see `reason`.
+    Failed,
 }
 
 /// A document the index could not read.
@@ -1303,7 +1682,7 @@ mod tests {
     }
 
     fn section(title: &str, level: u8, block: u32) -> DocSection {
-        DocSection { title: title.to_string(), level, page: 0, block, parent: None }
+        DocSection { title: title.to_string(), level, page: 0, block, parent: None, at_ms: None }
     }
 
     /// A book with two parts of two chapters and one:
@@ -1610,6 +1989,27 @@ mod tests {
         assert_eq!(rendered.text, "[Page 1]\n\n- one\n\n- two\n  lines");
         assert_eq!(rendered.blocks, 2..4);
         assert_eq!(rendered.pages, (1, 1));
+    }
+
+    #[test]
+    fn a_timed_block_starts_with_its_time_and_a_timed_stretch_has_no_page_lines() {
+        let mut talk = DocText::new(DocFormat::Audio);
+        for (text, at) in [("hello", 1_000), ("an hour in", 3_723_000)] {
+            talk.blocks.push(DocBlock { at_ms: Some(at), ..para(text) });
+        }
+        talk.assign_synthetic_pages();
+        let out = talk.render(0..2, 1000);
+        assert_eq!(out.text, "[0:01] hello\n\n[1:02:03] an hour in");
+
+        // One untimed block among them and the pages are what orient again.
+        talk.blocks.push(para("a note"));
+        talk.assign_synthetic_pages();
+        let out = talk.render(0..3, 1000);
+        assert!(out.text.starts_with("[Page 1]\n\n[0:01] hello"), "{}", out.text);
+        assert!(out.text.ends_with("a note"), "{}", out.text);
+
+        assert_eq!(media_clock(723_000), "12:03");
+        assert_eq!(media_clock(59_999), "0:59");
     }
 
     #[test]

@@ -544,6 +544,7 @@ fn sections_of(entries: &[Entry], walk: &Walk<'_>) -> Vec<DocSection> {
         .filter_map(|entry| {
             let block = walk.resolve(&entry.path, &entry.fragment)?;
             Some(DocSection {
+                at_ms: None,
                 title: entry.title.clone(),
                 level: entry.level,
                 page: 0,

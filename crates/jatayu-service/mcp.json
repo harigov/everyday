@@ -3933,6 +3933,40 @@
       "title": "Prepare task"
     },
     {
+      "domain": "mail",
+      "effect": "read",
+      "name": "read_attachment",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "description": "The message the attachment came with, from read_thread.",
+            "type": "string"
+          },
+          "pages": {
+            "description": "Pages to read, like \"2\" or \"2-4\", as in read_document.",
+            "type": "string"
+          },
+          "part": {
+            "description": "Which attachment: the `part` number read_thread gives it.",
+            "type": "integer"
+          },
+          "start": {
+            "description": "A block to start at, to carry on after a read that was `truncated`: pass its `nextBlock`.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id",
+          "part"
+        ],
+        "type": "object"
+      },
+      "scope": "mail",
+      "sensitivity": "ordinary",
+      "title": "Read attachment"
+    },
+    {
       "domain": "agent",
       "effect": "read",
       "name": "read_conversation",

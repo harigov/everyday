@@ -22,6 +22,13 @@
 //!
 //! # Reading a document
 //!
+//! A recording, a film or a picture has no parse: its words took a model to
+//! make and are kept for good beside the vault ([`crate::extract::kept`]),
+//! keyed by the catalog's content hash. [`DocumentsState::text`] reads them
+//! from there, or says they are "not yet" -- which the index task and the
+//! tools tell apart from a failure. [`crate::extract::text_of_file`] is the
+//! door that goes on to get them made.
+//!
 //! [`DocumentsState::text`] answers from, in order, a few documents kept in
 //! memory (the reader asks for the same one again and again: its outline, then
 //! a chapter, then the next), the sealed cache, and then a parse of the file's
@@ -63,6 +70,8 @@ use jiff::Timestamp;
 
 use crate::error::{CommandError, CommandResult};
 use crate::service::Service;
+
+use crate::extract::kept::Kept;
 
 use self::cache::DocCache;
 
@@ -121,6 +130,17 @@ pub(crate) struct Progress {
     /// and why. A version that failed is not tried again.
     pub failed: BTreeMap<FileId, (String, String)>,
     pub last_pass: Option<Timestamp>,
+    /// How many recordings, films and pictures are in the index, and how
+    /// many could not be read: counted by each pass.
+    pub media: MediaCounts,
+}
+
+/// What the last pass found of the files whose words took a model to make.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct MediaCounts {
+    pub transcribed: u64,
+    pub described: u64,
+    pub failed: u64,
 }
 
 /// One vault's parsed documents and search index.
@@ -128,6 +148,9 @@ pub struct DocumentsState {
     /// The vault this was opened for, so a different vault gets its own.
     vault_path: PathBuf,
     cache: DocCache,
+    /// What took a model to make: transcripts and descriptions, kept for
+    /// good. See [`crate::extract::kept`].
+    kept: Kept,
     /// `None` when the index would not open: see the module docs.
     index: Option<DocIndex>,
     /// The documents read lately, newest first.
@@ -147,7 +170,7 @@ pub struct DocumentsState {
 }
 
 /// Why a document could not be loaded, by whose doing.
-enum LoadError {
+pub(crate) enum LoadError {
     /// It is not something to read at all: see [`readable`].
     Refused(Error),
     /// The file could not be got at -- the folder is away, the vault locked.
@@ -155,15 +178,24 @@ enum LoadError {
     Unreadable(Error),
     /// The file is what is wrong with it: too large, or not a document inside.
     Unparsable(String),
+    /// A recording, film or picture nobody has listened to or looked at yet:
+    /// not a failure, and not the file's doing. The sentence says so.
+    NotYet(String),
 }
 
 impl LoadError {
-    fn into_error(self) -> Error {
+    pub(crate) fn into_error(self) -> Error {
         match self {
             LoadError::Refused(e) | LoadError::Unreadable(e) => e,
-            LoadError::Unparsable(why) => Error::Invalid(why),
+            LoadError::Unparsable(why) | LoadError::NotYet(why) => Error::Invalid(why),
         }
     }
+}
+
+/// Whether a kept text is music read by its tags, not transcribed: what
+/// "Music too" asks to be heard again. [`crate::extract::is_tags_only`].
+pub(crate) fn read_by_tags(text: &DocText) -> bool {
+    crate::extract::is_tags_only(text)
 }
 
 /// One parse at a time of each document: see the module docs.
@@ -200,8 +232,9 @@ pub fn readable(file: &FileEntry) -> CoreResult<DocFormat> {
     }
     let Some(format) = DocFormat::of_file(file) else {
         return Err(Error::Invalid(format!(
-            "{} is not a document that can be read here: PDF, EPUB, Markdown, plain text and \
-             web page files are",
+            "{} is not a document that can be read here: PDF, EPUB, Word, PowerPoint, Excel, \
+             OpenDocument, CSV, RTF, Markdown, plain text and web page files are, and so are \
+             recordings, films and pictures",
             file.name
         )));
     };
@@ -223,6 +256,7 @@ impl DocumentsState {
     /// need not.
     pub(crate) fn open(vault: &Vault, wake: Arc<tokio::sync::Notify>) -> CoreResult<Self> {
         let cache = DocCache::open(vault)?;
+        let kept = Kept::open(vault)?;
         let index = match DocIndex::open(cache.index_dir(), cache.index_cipher(), INDEX_CACHE_BYTES)
         {
             Ok(index) => Some(index),
@@ -237,6 +271,7 @@ impl DocumentsState {
         Ok(Self {
             vault_path: vault.path().to_path_buf(),
             cache,
+            kept,
             index,
             recent: Mutex::new(VecDeque::new()),
             flights: Flights::default(),
@@ -249,6 +284,17 @@ impl DocumentsState {
 
     pub(crate) fn cache(&self) -> &DocCache {
         &self.cache
+    }
+
+    /// What took a model to make.
+    pub(crate) fn kept(&self) -> &Kept {
+        &self.kept
+    }
+
+    /// The counts of recordings, films and pictures the last pass found
+    /// kept and failed, as the status shows them.
+    pub(crate) fn media_counts(&self) -> jatayu_core::documents::MediaIndexStatus {
+        self.media_counts_locked(&self.progress())
     }
 
     pub(crate) fn index(&self) -> Option<&DocIndex> {
@@ -266,7 +312,18 @@ impl DocumentsState {
 
     /// What the index records a file at when it is indexed as the catalog has
     /// it: the cache's name for its contents.
+    ///
+    /// For a recording, a film or a picture, the name its kept text has,
+    /// from the hash alone: they are never parsed, so what the index holds
+    /// is as of when they were read.
     pub(crate) fn version_of(&self, file: &FileEntry) -> String {
+        if !file.hash.is_empty() && DocFormat::of_file(file).is_some_and(|f| f.is_media()) {
+            let version = self.kept.version(&file.hash);
+            // Music's tags are indexed while its words are waited for, so the
+            // words, when they land, are a new version of what the index holds.
+            let tags = self.kept.get(&file.hash).is_some_and(|text| read_by_tags(&text));
+            return if tags { format!("{version}:tags") } else { version };
+        }
         self.cache.name(&DocCache::identity(file))
     }
 
@@ -281,13 +338,16 @@ impl DocumentsState {
     /// could not be reached. `keep` says whether a document read now is kept
     /// in memory for the next caller; the indexer says no, so a pass over a
     /// library does not push out the book that is open in the reader.
-    fn load_as(
+    pub(crate) fn load_as(
         &self,
         vault: &Vault,
         file: &FileEntry,
         keep: bool,
     ) -> Result<Arc<DocText>, LoadError> {
         let format = readable(file).map_err(LoadError::Refused)?;
+        if format.is_media() {
+            return self.load_media(vault, file, format);
+        }
         let (name, mut bytes) = self.name_of(vault, file)?;
         if let Some(text) = self.recent_text(&name) {
             return Ok(text);
@@ -304,6 +364,69 @@ impl DocumentsState {
         };
         self.flights.done(&name, gate);
         loaded
+    }
+
+    /// What is already known of a recording, a film or a picture's words:
+    /// the transcript the Feed wrote for it if it has one, else the text
+    /// kept for its content hash -- partway, if it was saved partway -- else
+    /// the reason it could not be read, else "not yet".
+    ///
+    /// Never hashes the file: a big recording is never read through here.
+    /// A file the catalog has no hash for yet is "not yet" too.
+    fn load_media(
+        &self,
+        vault: &Vault,
+        file: &FileEntry,
+        format: DocFormat,
+    ) -> Result<Arc<DocText>, LoadError> {
+        if format.reading() == jatayu_core::documents::Reading::Listen
+            && let Some(text) = self.feed_transcript(vault, file)
+        {
+            return Ok(Arc::new(text));
+        }
+        if file.hash.is_empty() {
+            return Err(LoadError::NotYet(format!(
+                "{} is new, and Files has not finished reading it yet; try again in a minute",
+                file.name
+            )));
+        }
+        let kept = self.kept.get(&file.hash);
+        // A failure after a partway text is the end of it: nothing will ask
+        // again, so the words are not offered as if more were coming.
+        if kept.as_ref().is_none_or(|text| !crate::extract::is_final(text))
+            && let Some(reason) = self.kept.failure(&file.hash)
+        {
+            return Err(LoadError::Unparsable(reason));
+        }
+        if let Some(text) = kept {
+            return Ok(Arc::new(text));
+        }
+        let what = if format.reading() == jatayu_core::documents::Reading::Listen {
+            "listened to"
+        } else {
+            "looked at"
+        };
+        Err(LoadError::NotYet(format!("{} has not been {what} yet", file.name)))
+    }
+
+    /// The Feed's own transcript of a recording, when it has one: read from
+    /// the Markdown file it linked, not transcribed again.
+    fn feed_transcript(&self, vault: &Vault, file: &FileEntry) -> Option<DocText> {
+        /// A transcript of a very long recording is a few megabytes.
+        const MAX_TRANSCRIPT_BYTES: usize = 16 * 1024 * 1024;
+        let Some(PropValue::Text(id)) =
+            file.properties.get(jatayu_core::news::transcript::TRANSCRIPT_PROPERTY)
+        else {
+            return None;
+        };
+        let transcript = vault.file(FileId::parse(id).ok()?).ok()?;
+        if transcript.origin == FileOrigin::Health
+            || !matches!(transcript.status, FileStatus::Present)
+        {
+            return None;
+        }
+        let markdown = vault.read_file_text(transcript.id, MAX_TRANSCRIPT_BYTES).ok()?;
+        Some(crate::extract::media::transcribe::from_transcript_markdown(&markdown, None))
     }
 
     /// The cache's name for `file`'s contents, and the bytes if working it
@@ -384,6 +507,7 @@ impl DocumentsState {
             .and_then(|index| index.version(file.id).ok().flatten())
             .is_some_and(|version| version == self.version_of(file));
         Ok(DocOutline {
+            media: text.media.clone(),
             file: file.id,
             format: text.format,
             pages: text.pages,
@@ -475,6 +599,7 @@ impl DocumentsState {
                         section: hit.section,
                         snippet: hit.snippet,
                         score: hit.score,
+                        at_ms: hit.at_ms,
                     });
                 }
             }
@@ -506,6 +631,7 @@ impl DocumentsState {
         });
         let progress = self.progress();
         DocIndexStatus {
+            media: self.media_counts_locked(&progress),
             enabled,
             indexed,
             pending: progress.pending,
@@ -516,6 +642,15 @@ impl DocumentsState {
                 .collect(),
             running: progress.running,
             last_pass: progress.last_pass,
+        }
+    }
+
+    fn media_counts_locked(&self, progress: &Progress) -> jatayu_core::documents::MediaIndexStatus {
+        jatayu_core::documents::MediaIndexStatus {
+            transcribed: progress.media.transcribed,
+            described: progress.media.described,
+            failed: progress.media.failed,
+            ..Default::default()
         }
     }
 
@@ -617,6 +752,7 @@ fn view_of(
             src = format!("data:{};base64,{encoded}", pic.mime);
         }
         blocks.push(DocBlockView {
+            at_ms: block.at_ms,
             index: u32::try_from(first + offset).unwrap_or(u32::MAX),
             kind: block.kind,
             level: block.level,
@@ -661,13 +797,37 @@ impl Service {
 
 /// The core's [`Documents`], over one vault's state.
 pub struct ToolDocuments {
+    pub svc: Arc<Service>,
     pub state: Arc<DocumentsState>,
     pub vault: Arc<Vault>,
 }
 
+impl ToolDocuments {
+    pub fn new(svc: &Arc<Service>, state: Arc<DocumentsState>, vault: Arc<Vault>) -> Self {
+        Self { svc: svc.clone(), state, vault }
+    }
+}
+
 impl Documents for ToolDocuments {
+    /// A document is parsed as ever; a recording, a film or a picture is
+    /// listened to or looked at if it has not been, waiting a while for it
+    /// (see [`crate::extract::text_of_file`]).
     fn text(&self, file: &FileEntry) -> CoreResult<Arc<DocText>> {
-        self.state.text(&self.vault, file)
+        crate::extract::text_of_file(
+            &self.svc,
+            &self.vault,
+            file,
+            crate::extract::Spend::Wait(crate::extract::TOOL_WAIT),
+        )
+    }
+
+    fn text_of_bytes(&self, name: &str, mime: &str, bytes: &[u8]) -> CoreResult<Arc<DocText>> {
+        crate::extract::text_of_bytes(
+            &self.svc,
+            &self.vault,
+            crate::extract::Bytes { name, mime, bytes },
+            crate::extract::Spend::Wait(crate::extract::TOOL_WAIT),
+        )
     }
 
     fn search(&self, query: &DocSearch) -> CoreResult<DocSearchPage> {
@@ -675,7 +835,9 @@ impl Documents for ToolDocuments {
     }
 
     fn index_status(&self) -> DocIndexStatus {
-        self.state.status(&self.vault)
+        let mut status = self.state.status(&self.vault);
+        status.media = crate::extract::queue::status(&self.svc, &self.vault);
+        status
     }
 }
 
@@ -716,6 +878,24 @@ mod tests {
     }
 
     #[test]
+    fn a_partway_text_with_a_failure_is_the_failure() {
+        let (_home, _folder, svc, vault) = with_folder();
+        let state = svc.documents().unwrap();
+        let talk = plain(&vault, "talk.mp3", b"some sound");
+        let mut text = DocText::new(DocFormat::Audio);
+        text.media = Some(jatayu_core::documents::MediaFacts::default());
+        state.kept().put(&talk.hash, &text).unwrap();
+        assert!(state.load_as(&vault, &talk, false).is_ok(), "partway, and nothing wrong");
+
+        state.kept().remember_failure(&talk.hash, "The sound stops.").unwrap();
+        match state.load_as(&vault, &talk, false) {
+            Err(LoadError::Unparsable(why)) => assert_eq!(why, "The sound stops."),
+            Ok(_) => panic!("expected the failure"),
+            Err(_) => panic!("expected the unparsable kind"),
+        }
+    }
+
+    #[test]
     fn the_state_is_opened_once_for_the_open_vault_and_dropped_at_lock() {
         let (_home, _folder, svc, _vault) = with_folder();
         let first = svc.documents().unwrap();
@@ -744,9 +924,9 @@ mod tests {
         let (_home, _folder, svc, vault) = with_folder();
         let state = svc.documents().unwrap();
 
-        let picture = plain(&vault, "holiday.png", b"\x89PNG\r\n\x1a\n");
-        let refused = state.text(&vault, &picture).unwrap_err().to_string();
-        assert!(refused.contains("holiday.png") && refused.contains("not a document"), "{refused}");
+        let archive = plain(&vault, "holiday.zip", b"PK\x03\x04");
+        let refused = state.text(&vault, &archive).unwrap_err().to_string();
+        assert!(refused.contains("holiday.zip") && refused.contains("not a document"), "{refused}");
 
         let health = sealed(&vault, "labs.txt", b"results", FileOrigin::Health);
         let refused = state.text(&vault, &health).unwrap_err().to_string();
@@ -966,6 +1146,7 @@ mod tests {
         let index = state.index().unwrap();
         for (file, word) in [(&kept, "alpha"), (&trashed, "alpha"), (&health, "alpha")] {
             let passage = jatayu_docindex::Passage {
+                at_ms: None,
                 block: 0,
                 page: 1,
                 section: String::new(),
@@ -982,6 +1163,7 @@ mod tests {
                 "v",
                 "ghost",
                 &[jatayu_docindex::Passage {
+                    at_ms: None,
                     block: 0,
                     page: 1,
                     section: String::new(),
@@ -1008,7 +1190,13 @@ mod tests {
     }
 
     fn passage(block: u32, text: &str) -> jatayu_docindex::Passage {
-        jatayu_docindex::Passage { block, page: 1, section: String::new(), text: text.into() }
+        jatayu_docindex::Passage {
+            at_ms: None,
+            block,
+            page: 1,
+            section: String::new(),
+            text: text.into(),
+        }
     }
 
     #[test]

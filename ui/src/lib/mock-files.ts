@@ -876,6 +876,13 @@ const DOCS: Doc[] = [
     caption: 'Read it on the train',
     tags: ['books'],
   },
+  // And the one file of its kind that is no document, picture or recording --
+  // what "this cannot be read" is tried against.
+  {
+    path: 'Documents/Home/router-backup.bin',
+    size: 6_400,
+    at: '2026-08-02T09:00:00Z',
+  },
 ]
 
 /** Which of the seed's files something refers to, and what. The rest of the
@@ -1179,6 +1186,9 @@ function build(): Store {
       indexDocuments: true,
       indexFolders: [],
       skipFolders: [],
+      transcribeRecordings: true,
+      transcribeMusic: false,
+      describePictures: true,
     },
     folder,
     legacy: { entries: 9, notes: 3, messages: 4, files: 17, bytes: 96 * MB },

@@ -103,6 +103,15 @@ const UNREADABLE: &str = "That picture could not be read. JPEG, PNG, WebP, GIF a
 /// again is a good part of a second. [`store`] runs it on the blocking pool;
 /// so must anything else that calls it.
 pub fn prepare(bytes: &[u8]) -> CommandResult<Prepared> {
+    prepare_within(bytes, MAX_SIDE)
+}
+
+/// [`prepare`] with the longer side held to `max_side` pixels instead of
+/// [`MAX_SIDE`]: a model asked to describe a picture needs far less of it
+/// than one asked a question about it (see `extract::picture`). Everything
+/// else is as [`prepare`] -- turned upright, encoded again, nothing of where
+/// it was taken left in it.
+pub fn prepare_within(bytes: &[u8], max_side: u32) -> CommandResult<Prepared> {
     if bytes.len() > MAX_BYTES {
         return Err(CommandError::new(
             codes::TOO_LARGE,
@@ -112,8 +121,8 @@ pub fn prepare(bytes: &[u8]) -> CommandResult<Prepared> {
     let Some((image, _)) = covers::decoded_upright(bytes) else {
         return Err(CommandError::new(codes::NOT_AN_IMAGE, UNREADABLE));
     };
-    let fits = image.width().max(image.height()) <= MAX_SIDE;
-    let image = if fits { image } else { covers::scaled_down(&image, MAX_SIDE) };
+    let fits = image.width().max(image.height()) <= max_side;
+    let image = if fits { image } else { covers::scaled_down(&image, max_side) };
     let (width, height) = (image.width(), image.height());
 
     let unreadable = || CommandError::new(codes::NOT_AN_IMAGE, UNREADABLE);

@@ -20,7 +20,9 @@
 //!   picture or an unrecognised file is refused with words, and so is one of
 //!   Health's: a clinical document or a meal's photograph is reached only
 //!   through the health tools and their gates.
-//! * An **item** is something to read, through its link or its first file.
+//! * An **item** is something to read, through its link or its first file --
+//!   or to hear or watch, when that first file is a recording or a film, as an
+//!   audiobook's is.
 //!
 //! # An episode counts as downloaded only if its file is there
 //!
@@ -185,10 +187,24 @@ fn file_facts(file: &FileEntry) -> Result<ContentFacts> {
     })
 }
 
-/// An item's facts, given the name of its shelf. An article on the Articles
-/// shelf keeps its address as a fact, not a link; anything else may have been
-/// given a link.
-fn item_facts(item: &Item, shelf: &str) -> ContentFacts {
+/// An item's facts, given the name of its shelf and its first file, if the
+/// catalog has it. An article on the Articles shelf keeps its address as a
+/// fact, not a link; anything else may have been given a link.
+///
+/// An item whose first file is a present recording or film -- an audiobook --
+/// is heard or watched, with that file as its media and its length, so Up Next
+/// and the player can play it. Any other item is read.
+fn item_facts(item: &Item, shelf: &str, first: Option<&FileEntry>) -> ContentFacts {
+    let played = first.filter(|f| {
+        matches!(f.status, FileStatus::Present)
+            && f.origin != FileOrigin::Health
+            && matches!(f.kind, FileKind::Audio | FileKind::Video)
+    });
+    let mode = match played.map(|f| f.kind) {
+        Some(FileKind::Audio) => ConsumeMode::Listen,
+        Some(FileKind::Video) => ConsumeMode::Watch,
+        _ => ConsumeMode::Read,
+    };
     let url = item
         .links
         .first()
@@ -200,9 +216,9 @@ fn item_facts(item: &Item, shelf: &str) -> ContentFacts {
         title: item.title.trim().to_string(),
         source: shelf.trim().to_string(),
         url,
-        mode: ConsumeMode::Read,
-        duration_ms: None,
-        media_file: None,
+        mode,
+        duration_ms: played.and_then(|f| f.media.duration_ms),
+        media_file: played.map(|f| f.id),
         text_file: None,
         download: None,
         story: None,
@@ -241,7 +257,11 @@ impl Vault {
             ContentRef::Item(id) => {
                 let item = self.item(id)?;
                 let shelf = self.kind(item.kind_id).map(|k| k.name).unwrap_or_default();
-                Ok(item_facts(&item, &shelf))
+                let first = match item.files.first() {
+                    Some(file) => self.present_file(*file)?,
+                    None => None,
+                };
+                Ok(item_facts(&item, &shelf, first.as_ref()))
             }
         }
     }
@@ -458,16 +478,45 @@ mod tests {
     #[test]
     fn an_item_is_read_from_its_shelf_by_its_link_or_its_address_fact() {
         let mut item = Item::new(KindId::new(), "  Piranesi ");
-        let plain = item_facts(&item, " Books ");
+        let plain = item_facts(&item, " Books ", None);
         assert_eq!((plain.title.as_str(), plain.source.as_str()), ("Piranesi", "Books"));
         assert_eq!(plain.mode, ConsumeMode::Read);
         assert_eq!(plain.url, "");
 
         item.facts.insert("url".into(), "https://example.com/essay".into());
-        assert_eq!(item_facts(&item, "Articles").url, "https://example.com/essay");
+        assert_eq!(item_facts(&item, "Articles", None).url, "https://example.com/essay");
         item.links.push(Link { label: "Site".into(), url: "https://example.com/home".into() });
-        assert_eq!(item_facts(&item, "Articles").url, "https://example.com/home", "a link wins");
-        assert_eq!(item_facts(&item, "Articles").what, ContentRef::Item(item.id));
+        assert_eq!(
+            item_facts(&item, "Articles", None).url,
+            "https://example.com/home",
+            "a link wins"
+        );
+        assert_eq!(item_facts(&item, "Articles", None).what, ContentRef::Item(item.id));
+    }
+
+    #[test]
+    fn an_item_whose_first_file_is_a_recording_is_heard_from_it() {
+        let item = Item::new(KindId::new(), "A Christmas Carol");
+        let part = file("carol.m4b", "Audiobooks", FileKind::Audio, Some(3_600_000));
+        let heard = item_facts(&item, "Audiobooks", Some(&part));
+        assert_eq!(heard.mode, ConsumeMode::Listen);
+        assert_eq!(heard.media_file, Some(part.id));
+        assert_eq!(heard.duration_ms, Some(3_600_000));
+        assert_eq!(heard.what, ContentRef::Item(item.id));
+
+        let film = file("talk.mp4", "", FileKind::Video, None);
+        assert_eq!(item_facts(&item, "Films", Some(&film)).mode, ConsumeMode::Watch);
+
+        // A document, a missing recording and one of Health's are read.
+        let book = file("carol.epub", "", FileKind::Document, None);
+        assert_eq!(item_facts(&item, "Books", Some(&book)).mode, ConsumeMode::Read);
+        let mut gone = part.clone();
+        gone.status = FileStatus::Missing { since: Timestamp::from_second(1_790_000_000).unwrap() };
+        let unplayable = item_facts(&item, "Audiobooks", Some(&gone));
+        assert_eq!((unplayable.mode, unplayable.media_file), (ConsumeMode::Read, None));
+        let mut health = part;
+        health.origin = FileOrigin::Health;
+        assert_eq!(item_facts(&item, "Audiobooks", Some(&health)).media_file, None);
     }
 
     #[test]

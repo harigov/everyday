@@ -571,7 +571,7 @@ impl Errand {
             Errand::Web
         } else if CHANGING.contains(&words[0]) {
             Errand::Changing
-        } else if has(&["mail", "thread", "inbox", "message", "email"]) {
+        } else if has(&["mail", "thread", "inbox", "message", "email", "attachment"]) {
             Errand::Mail
         } else if has(&["event", "calendar", "invite"]) {
             Errand::Calendar
@@ -1224,7 +1224,16 @@ mod tests {
                     "start_research",
                 ],
             ),
-            (Errand::Mail, &["search_mail", "list_threads", "read_thread", "summarize_thread"]),
+            (
+                Errand::Mail,
+                &[
+                    "search_mail",
+                    "list_threads",
+                    "read_thread",
+                    "summarize_thread",
+                    "read_attachment",
+                ],
+            ),
             (Errand::Calendar, &["list_events", "list_calendars", "get_event"]),
             (Errand::Tasks, &["list_tasks", "list_projects"]),
             (
@@ -1236,6 +1245,7 @@ mod tests {
                     "search_conversations",
                     "read_own_journal",
                     "search_documents",
+                    "read_document",
                     "read_file",
                 ],
             ),

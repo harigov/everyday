@@ -101,9 +101,10 @@ futures = "0.3.34"
 # see `delivery::html_of`. Already in the tree through the Matrix SDK.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # A podcast episode, a recording or a film's sound read as samples, to be
-# transcribed -- see `speech::decode`. Pure Rust; MP3, AAC in MP4/M4A, Ogg
+# transcribed -- see `speech::decode`. Pure Rust; MP3, AAC and ALAC in MP4/M4A,
+# Matroska/WebM, AIFF, CAF, ADPCM WAV, Ogg
 # Vorbis, FLAC and WAV, which is what podcasts are published as.
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "flac", "wav", "pcm"] }
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "flac", "wav", "pcm", "mkv", "alac", "adpcm", "aiff", "caf"] }
 # What `speech::render` writes an article or the daily podcast out as: Opus
 # in an Ogg file, a few megabytes for a quarter of an hour of speech. libopus
 # (BSD) is built from the source the crate bundles, as it already is for
@@ -199,6 +200,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tower-http = { version = "0.6", features = ["auth"] }
 tower-service = "0.3"
 roxmltree = "0.21"
+# A spreadsheet's sheets (`.xlsx`, `.ods`) read as a stream: a sheet's XML can
+# run to hundreds of megabytes, which `roxmltree` would hold whole. The same
+# release `jatayu-core` reads Apple Health's export with. See
+# `documents::parse::xlsx`.
+quick-xml = "0.41"
 # The Feed: RSS 0.9x/1.0/2.0, Atom and JSON Feed through one lenient parser,
 # and a Readability port for "fetch the full article". See
 # `src/news/mod.rs`. feed-rs's own `sanitize` feature stays off: every body

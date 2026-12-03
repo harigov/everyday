@@ -776,6 +776,13 @@ impl Service {
             })?;
             files.push(kept);
         }
+        // What was handed over is in Files, but the catalog has not read it:
+        // its type, duration and thumbnail come from the background probe,
+        // as for every file that arrives. Then the recordings, films and
+        // pictures among them are read at once, so their words are ready, or
+        // nearly, when the model reaches for them.
+        crate::files::probe_later(self, &vault, files.clone());
+        crate::extract::queue::prefetch_later(self, &vault, files.clone());
 
         let turned = crate::agent::run_turn_routed(Turn {
             caller_withheld: Vec::new(),

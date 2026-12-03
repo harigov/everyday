@@ -159,7 +159,10 @@ impl Kit {
                 "followed sites, newsletters and podcasts, Up Next, and what they read, heard \
                  and watched"
             }
-            Kit::Files => "their files, photos and documents (PDF, EPUB, Markdown)",
+            Kit::Files => {
+                "their files, photos and documents (PDF, EPUB, Word, PowerPoint, Excel), and the words \
+                 in their recordings, films and pictures"
+            }
             Kit::Library => "books, films, recipes, drinks and contacts, with their history",
             Kit::Trackers => "habits and measurements, and their targets",
             Kit::Goals => "areas, goals, and where their time went, by area and on screen",
@@ -328,6 +331,18 @@ impl Kit {
                 "album",
                 "spreadsheet",
                 "docx",
+                "pptx",
+                "xlsx",
+                "slides",
+                "presentation",
+                "word document",
+                "recording",
+                "audio",
+                "video",
+                "podcast",
+                "audiobook",
+                "transcript",
+                "picture",
             ],
             Kit::Library => &[
                 "book",
@@ -1019,7 +1034,9 @@ mod tests {
         assert_eq!(kits("what's my A1C trend"), vec![Kit::Health]);
         assert_eq!(kits("I ate two eggs for breakfast"), vec![Kit::Health]);
         assert_eq!(kits("How much did I spend on food last month?"), vec![Kit::Money]);
-        assert_eq!(kits("What was in that podcast episode?"), vec![Kit::Feed]);
+        // A podcast's words are searched like any recording's, which is Files'.
+        assert_eq!(kits("What was in that podcast episode?"), vec![Kit::Feed, Kit::Files]);
+        assert_eq!(kits("What is on slide 3 of the pptx?"), vec![Kit::Files]);
         assert_eq!(kits("Open the PDF I saved"), vec![Kit::Files]);
         assert_eq!(kits("keep an eye on the price of the flights"), vec![Kit::Background]);
         assert_eq!(kits("Is there a good restaurant nearby?"), vec![Kit::Places]);

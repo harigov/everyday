@@ -3517,6 +3517,23 @@
         {
           "name": "id",
           "required": true,
+          "type": "FileId"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "extract_file",
+      "orScope": null,
+      "returns": "FileContents",
+      "scope": "files",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
           "type": "HealthDocumentId"
         },
         {
@@ -3604,6 +3621,23 @@
       "orScope": null,
       "returns": "string",
       "scope": "web",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "FileId"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "file_contents",
+      "orScope": null,
+      "returns": "FileContents",
+      "scope": "files",
       "sensitive": false,
       "streams": false
     },

@@ -208,7 +208,8 @@ fn the_assistant_keeps_files_with_an_item_and_reads_back_what_they_are() {
     assert_eq!(files[0]["name"], "dune.epub");
     assert_eq!(files[0]["format"], "epub");
     assert_eq!(files[1]["format"], "pdf");
-    assert!(files[2].get("format").is_none(), "a picture is not a document");
+    // A picture reads too, as its description.
+    assert_eq!(files[2]["format"], "image");
     assert!(item.get("has_files").is_none());
     assert!(item.get("filled_from").is_none(), "typed in, not filled in");
 
@@ -318,4 +319,41 @@ fn a_file_that_is_gone_or_healths_is_not_shown_on_an_item_that_names_it() {
     vault.save_item(&item).unwrap();
     let shown = call(&vault, "get_item", serde_json::json!({ "item_id": item.id.to_string() }));
     assert!(shown.get("files").is_none() && shown.get("has_files").is_none(), "{shown}");
+}
+
+#[test]
+fn an_audiobook_seeded_on_its_shelf_is_heard_in_up_next_and_a_book_is_read() {
+    use jatayu_core::news::{ConsumeMode, ContentRef};
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    vault.seed_library().unwrap();
+    let shelf = vault.kinds().unwrap().into_iter().find(|k| k.slug == "audiobook").unwrap();
+    assert_eq!(shelf.name, "Audiobooks");
+    assert!(shelf.builtin);
+
+    let part = sealed(&vault, "carol.m4b", FileOrigin::Files);
+    let mut carol = Item::new(shelf.id, "A Christmas Carol");
+    carol.files = vec![part];
+    vault.save_item(&carol).unwrap();
+
+    let facts = vault.describe_content(ContentRef::Item(carol.id)).unwrap();
+    assert_eq!(facts.mode, ConsumeMode::Listen);
+    assert_eq!(facts.media_file, Some(part));
+    assert_eq!(facts.source, "Audiobooks");
+
+    // A book whose file is a document is read, as before.
+    let books = book_shelf(&vault);
+    let epub = sealed(&vault, "dune.epub", FileOrigin::Files);
+    let mut dune = Item::new(books.id, "Dune");
+    dune.files = vec![epub];
+    vault.save_item(&dune).unwrap();
+    let facts = vault.describe_content(ContentRef::Item(dune.id)).unwrap();
+    assert_eq!((facts.mode, facts.media_file), (ConsumeMode::Read, None));
+
+    // Gone from the folder, the audiobook is something to read again, not a
+    // recording that will not play.
+    vault.trash_files(&[part]).unwrap();
+    let facts = vault.describe_content(ContentRef::Item(carol.id)).unwrap();
+    assert_eq!((facts.mode, facts.media_file), (ConsumeMode::Read, None));
 }

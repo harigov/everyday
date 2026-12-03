@@ -52,6 +52,7 @@ import type {
   AlbumView,
   DocIndexStatus,
   DocSearchHit,
+  FileContents,
   FileDetail,
   FileEntry,
   FileId,
@@ -144,6 +145,10 @@ export const PAGE_SIZE = 200
 
 /** The most a reload asks for at once to keep a scrolled list where it was. */
 const MAX_KEPT = 1000
+
+/** How often an open inspector asks again while its file's words are being
+ *  made -- a transcript or a description under way, or waiting its turn. */
+export const CONTENTS_POLL_MS = 3_000
 
 /** Passages the search inside documents lists at a time. */
 const DOCUMENT_HITS = 20
@@ -352,8 +357,24 @@ class FilesState {
   /** The index is still being built, so more may match later. */
   documentIndexing = $state(false)
   documentSearching = $state(false)
-  /** How the documents' index stands; null until `refreshIndexStatus` asks. */
+  /** How the documents' index stands; null until `refreshIndexStatus` asks.
+   *  `indexStatus.media` is how transcribing recordings and describing
+   *  pictures stand. */
   indexStatus = $state.raw<DocIndexStatus | null>(null)
+  /** Where each file's words stand, for the inspector: parsed, transcribed
+   *  or described, waiting or at work. Only files somebody has asked about
+   *  are here; read through `contentsOf`. */
+  contents = $state.raw<ReadonlyMap<FileId, FileContents>>(new Map())
+
+  /** The newest `file_contents` ask per file: an older answer arriving late
+   *  is dropped. */
+  #contentsAsks = new Map<FileId, number>()
+  /** Inspectors watching a file's contents, and the timer that asks again. */
+  #contentsWatch = new Map<
+    FileId,
+    { watchers: number; timer: ReturnType<typeof setTimeout> | null }
+  >()
+  #indexWatch: { watchers: number; timer: ReturnType<typeof setTimeout> | null } | null = null
 
   /** Which load is the current one, per thing loaded. */
   #statusGen = latest()
@@ -701,6 +722,9 @@ class FilesState {
     this.documentIndexing = false
     this.documentSearching = false
     this.indexStatus = null
+    this.#stopWatching()
+    this.contents = new Map()
+    this.#contentsAsks.clear()
     this.#epoch += 1
     this.#cancelled.clear()
     this.#tickets.clear()
@@ -911,6 +935,140 @@ class FilesState {
     } catch (e) {
       await this.#fail(e, 'The documents could not be read again.')
     }
+  }
+
+  /** Where `id`'s words stand, as last asked; `undefined` before. */
+  contentsOf(id: FileId): FileContents | undefined {
+    return this.contents.get(id)
+  }
+
+  /** Ask where a file's words stand -- no work is started. Newest answer
+   *  wins; a failure is quiet, since an inspector without contents is just
+   *  an inspector without the group. */
+  async loadContents(id: FileId): Promise<FileContents | null> {
+    if (!this.supported) return null
+    const ask = (this.#contentsAsks.get(id) ?? 0) + 1
+    this.#contentsAsks.set(id, ask)
+    const epoch = this.#epoch
+    try {
+      const now = await api.fileContents(id)
+      if (epoch !== this.#epoch || this.#contentsAsks.get(id) !== ask)
+        return this.contentsOf(id) ?? null
+      this.#keepContents(now)
+      return now
+    } catch (e) {
+      await quietly(e)
+      return null
+    }
+  }
+
+  /** "Read now": put the file at the front of the queue -- a recording
+   *  transcribed (music too), a picture described, a failure forgotten --
+   *  and show the answer, which is usually "working". The inspector's poll
+   *  carries on from there. */
+  async extractNow(id: FileId): Promise<void> {
+    if (!this.supported) return
+    const ask = (this.#contentsAsks.get(id) ?? 0) + 1
+    this.#contentsAsks.set(id, ask)
+    const epoch = this.#epoch
+    try {
+      const now = await this.#track(api.extractFile(id))
+      if (epoch !== this.#epoch) return
+      // A poll begun while this was asked would answer from before it;
+      // moving the counter on from wherever it now stands drops it.
+      this.#contentsAsks.set(id, (this.#contentsAsks.get(id) ?? 0) + 1)
+      this.#keepContents(now)
+      this.#pollAgain(id)
+      if (this.indexStatus !== null) void this.refreshIndexStatus()
+    } catch (e) {
+      await this.#fail(e, 'The file could not be read.')
+    }
+  }
+
+  /**
+   * Show `id`'s contents and keep them fresh while an inspector is open on
+   * it: asked now, then every `CONTENTS_POLL_MS` for as long as the words
+   * are waiting or being made. Returns the function that stops watching --
+   * for an effect's cleanup. Two watchers of one file share a timer.
+   */
+  watchContents(id: FileId): () => void {
+    const have = this.#contentsWatch.get(id)
+    if (have) have.watchers += 1
+    else this.#contentsWatch.set(id, { watchers: 1, timer: null })
+    void this.loadContents(id).then(() => this.#pollAgain(id))
+    let stopped = false
+    return () => {
+      if (stopped) return
+      stopped = true
+      const watch = this.#contentsWatch.get(id)
+      if (!watch) return
+      watch.watchers -= 1
+      if (watch.watchers > 0) return
+      if (watch.timer !== null) clearTimeout(watch.timer)
+      this.#contentsWatch.delete(id)
+    }
+  }
+
+  /** Keep the media counts fresh while Settings → Files is open: asked now,
+   *  then every `CONTENTS_POLL_MS` while something is being read. Returns
+   *  the function that stops. */
+  watchIndexStatus(): () => void {
+    if (this.#indexWatch) this.#indexWatch.watchers += 1
+    else this.#indexWatch = { watchers: 1, timer: null }
+    void this.refreshIndexStatus().then(() => this.#pollIndexAgain())
+    let stopped = false
+    return () => {
+      if (stopped) return
+      stopped = true
+      const watch = this.#indexWatch
+      if (!watch) return
+      watch.watchers -= 1
+      if (watch.watchers > 0) return
+      if (watch.timer !== null) clearTimeout(watch.timer)
+      this.#indexWatch = null
+    }
+  }
+
+  #keepContents(now: FileContents): void {
+    const next = new Map(this.contents)
+    next.set(now.file, now)
+    this.contents = next
+  }
+
+  /** Ask a watched file again in a few seconds, if its words are still on
+   *  the way. */
+  #pollAgain(id: FileId): void {
+    const watch = this.#contentsWatch.get(id)
+    if (!watch || watch.timer !== null) return
+    const state = this.contentsOf(id)?.state
+    if (state !== 'waiting' && state !== 'working') return
+    watch.timer = setTimeout(() => {
+      watch.timer = null
+      if (this.#contentsWatch.get(id) !== watch) return
+      void this.loadContents(id).then(() => this.#pollAgain(id))
+    }, CONTENTS_POLL_MS)
+  }
+
+  #pollIndexAgain(): void {
+    const watch = this.#indexWatch
+    if (!watch || watch.timer !== null) return
+    const media = this.indexStatus?.media
+    if (!media || media.working.length === 0) return
+    watch.timer = setTimeout(() => {
+      watch.timer = null
+      if (this.#indexWatch !== watch) return
+      void this.refreshIndexStatus().then(() => this.#pollIndexAgain())
+    }, CONTENTS_POLL_MS)
+  }
+
+  /** Stop every poll: the vault locked, or the store was reset. */
+  #stopWatching(): void {
+    for (const watch of this.#contentsWatch.values()) {
+      if (watch.timer !== null) clearTimeout(watch.timer)
+      watch.timer = null
+    }
+    if (this.#indexWatch?.timer != null) clearTimeout(this.#indexWatch.timer)
+    if (this.#indexWatch) this.#indexWatch.timer = null
   }
 
   /** Whether what is typed can be looked for inside documents now. */

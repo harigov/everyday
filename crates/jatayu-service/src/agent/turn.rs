@@ -81,11 +81,10 @@ pub(super) async fn run_tool(
         // a reference, and the `Arc` has to outlive `ctx`.
         let mail_index = meta.service.mail_index();
         // Likewise the documents' cache and index, for the document tools.
-        let documents = meta
-            .service
-            .documents()
-            .ok()
-            .map(|state| crate::documents::ToolDocuments { state, vault: vault.clone() });
+        let documents =
+            meta.service.documents().ok().map(|state| {
+                crate::documents::ToolDocuments::new(&meta.service, state, vault.clone())
+            });
         // Cloned out ahead of the closures below, which otherwise move the
         // whole of `meta` and leave nothing for `ctx` to read afterwards.
         let service = meta.service.clone();
@@ -1035,9 +1034,8 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
             // read since it changed, a parse of the whole file.
             tokio::task::spawn_blocking(move || {
                 let documents = screen.reader.as_ref().and_then(|_| {
-                    service.documents().ok().map(|state| crate::documents::ToolDocuments {
-                        state,
-                        vault: vault.clone(),
+                    service.documents().ok().map(|state| {
+                        crate::documents::ToolDocuments::new(&service, state, vault.clone())
                     })
                 });
                 let ctx = ToolContext::new(&vault, today, &zone)

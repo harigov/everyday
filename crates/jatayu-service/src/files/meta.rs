@@ -74,13 +74,18 @@ const UNIX_FROM_1904: u64 = 2_082_844_800;
 /// written with no offset is read in `zone`, which is the person's own: see
 /// [`moment`].
 pub fn probe_in(path: &Path, mime: &str, zone: &TimeZone) -> MediaInfo {
-    guarded(|| {
+    let mut info = guarded(|| {
         let file = File::open(path).ok()?;
         let size = file.metadata().ok()?.len();
         Some(read(&mut BufReader::new(file), size, mime, zone))
     })
     .flatten()
-    .unwrap_or_default()
+    .unwrap_or_default();
+    if info.duration_ms.is_none() && Family::of(mime).sounds(mime) {
+        // Headers only: how long Settings says the waiting recordings are.
+        info.duration_ms = guarded(|| crate::speech::decode::duration_of(path)).flatten();
+    }
+    info
 }
 
 /// The same, from bytes in memory: a sealed file, opened.
@@ -218,7 +223,7 @@ fn mpeg_audio(head: &[u8]) -> Option<&'static str> {
 /// Run `work`, answering `None` if it panics. Release builds unwind, so this
 /// turns a bug in a parser of somebody else's bytes into a file with no
 /// metadata. Shared with [`super::thumb`].
-pub(super) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work))
         .inspect_err(|_| tracing::warn!("reading a file panicked; carrying on without it"))
         .ok()
@@ -248,6 +253,19 @@ enum Family {
 }
 
 impl Family {
+    /// Whether `mime` is a recording `symphonia` may know the length of, and
+    /// the ISO reader above did not already: MP3, Ogg, FLAC, WAV and the
+    /// like, and the Matroska family (a film's length from its header).
+    fn sounds(&self, mime: &str) -> bool {
+        let essence = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        matches!(self, Family::Other)
+            && (essence.starts_with("audio/")
+                || matches!(
+                    essence.as_str(),
+                    "video/webm" | "video/x-matroska" | "video/ogg" | "application/ogg"
+                ))
+    }
+
     fn of(mime: &str) -> Self {
         let essence = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
         match essence.as_str() {
@@ -622,7 +640,7 @@ fn from_crate<R: BufRead + Seek>(reader: &mut R, size: u64) -> Option<Film> {
 /// it without reading them -- a film's pictures are in the `mdat` beside it
 /// and may be gigabytes. `None` when there is no `moov`, it is absurdly
 /// large, or the file does not begin with boxes at all.
-fn read_moov<R: Read + Seek>(reader: &mut R, size: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_moov<R: Read + Seek>(reader: &mut R, size: u64) -> Option<Vec<u8>> {
     let mut at = 0u64;
     for _ in 0..TOP_LEVEL_BOXES {
         if at.checked_add(8)? > size {
@@ -662,7 +680,7 @@ fn read_moov<R: Read + Seek>(reader: &mut R, size: u64) -> Option<Vec<u8>> {
 
 /// The boxes inside `buf`: each one's four-letter name and what is in it.
 /// Ends at the first that is cut short or lies about its size.
-fn boxes(buf: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+pub(crate) fn boxes(buf: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     let mut rest = buf;
     std::iter::from_fn(move || {
         let small = u32::from_be_bytes(rest.get(0..4)?.try_into().ok()?);
@@ -680,19 +698,19 @@ fn boxes(buf: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
 }
 
 /// What is inside the first box of this kind in `buf`.
-fn find<'a>(buf: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn find<'a>(buf: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     boxes(buf).find(|(name, _)| name == kind).map(|(_, inside)| inside)
 }
 
-fn be16(buf: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn be16(buf: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(buf.get(at..at.checked_add(2)?)?.try_into().ok()?))
 }
 
-fn be32(buf: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be32(buf: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(buf.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-fn be64(buf: &[u8], at: usize) -> Option<u64> {
+pub(crate) fn be64(buf: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(buf.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 
@@ -1444,5 +1462,21 @@ mod tests {
         window.seek(SeekFrom::Start(50)).unwrap();
         assert_eq!(window.read(&mut [0u8; 8]).unwrap(), 0, "nothing past the end");
         assert!(window.seek(SeekFrom::Current(-100)).is_err());
+    }
+
+    #[test]
+    fn a_recording_says_how_long_it_is_from_its_header_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let samples = vec![0i16; 16_000 * 3];
+        let path = dir.path().join("memo.wav");
+        std::fs::write(&path, crate::speech::wav::encode(&samples, 16_000)).unwrap();
+        for mime in ["audio/wav", "audio/x-wav"] {
+            assert_eq!(probe(&path, mime).duration_ms, Some(3_000), "{mime}");
+        }
+        // What is not a recording says nothing, and nothing is made up.
+        let words = dir.path().join("words.mp3");
+        std::fs::write(&words, b"not sound at all").unwrap();
+        assert_eq!(probe(&words, "audio/mpeg").duration_ms, None);
+        assert_eq!(probe(&path, "text/plain").duration_ms, None);
     }
 }

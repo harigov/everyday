@@ -163,9 +163,8 @@ impl FileKind {
             "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "3gp" | "mts" | "m2ts" => {
                 FileKind::Video
             }
-            "mp3" | "m4a" | "aac" | "flac" | "wav" | "ogg" | "oga" | "opus" | "aiff" | "aif" => {
-                FileKind::Audio
-            }
+            "mp3" | "m4a" | "m4b" | "aac" | "flac" | "wav" | "ogg" | "oga" | "opus" | "aiff"
+            | "aif" | "mka" | "weba" => FileKind::Audio,
             "pdf" | "txt" | "md" | "markdown" | "csv" | "tsv" | "json" | "html" | "htm" | "rtf"
             | "doc" | "docx" | "odt" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" | "epub"
             | "pages" | "numbers" | "key" | "log" | "xml" | "yaml" | "yml" | "toml" => {
@@ -615,8 +614,12 @@ pub struct FilesSettings {
     #[serde(default)]
     pub name_places: bool,
     /// Whether the documents in the files folder -- PDFs, EPUBs, Markdown,
-    /// text and web pages -- are read into the search index, so the
+    /// text, web pages and the office formats (Word, PowerPoint, Excel,
+    /// OpenDocument, CSV, RTF) -- are read into the search index, so the
     /// assistant can find what any of them says without being told which.
+    /// Recordings, films and pictures join them when
+    /// [`FilesSettings::transcribe_recordings`] and
+    /// [`FilesSettings::describe_pictures`] say so.
     /// On unless switched off. Only plain files in the folder are indexed:
     /// a sealed file has no folder for the two lists below to name, and the
     /// folder is the one place the app owns. Any document can still be read
@@ -632,6 +635,27 @@ pub struct FilesSettings {
     /// [`FilesSettings::index_folders`].
     #[serde(default)]
     pub skip_folders: Vec<String>,
+    /// Whether recordings and films in the indexed folders -- podcasts,
+    /// audiobooks, voice memos, lectures, videos -- are transcribed by the
+    /// transcriber chosen in Settings → Models, so the assistant can find
+    /// and quote what was said. On unless switched off; only while
+    /// [`FilesSettings::index_documents`] is on. A transcript is kept for
+    /// good once made, beside the vault and sealed, never in the folder.
+    #[serde(default = "yes")]
+    pub transcribe_recordings: bool,
+    /// Whether music is transcribed as well. Off unless switched on: a
+    /// song's words are rarely what anybody asks about, and transcribing a
+    /// music library costs hours. Music's tags and any lyrics the file
+    /// carries are indexed either way.
+    #[serde(default)]
+    pub transcribe_music: bool,
+    /// Whether pictures in the indexed folders are described by a model
+    /// that can see -- the Small model, else the Medium one -- with any
+    /// words they show, so they can be found by what is in them. On unless
+    /// switched off; only while [`FilesSettings::index_documents`] is on.
+    /// Each picture is made small and stripped of its location first.
+    #[serde(default = "yes")]
+    pub describe_pictures: bool,
     /// Folders the person made that hold no file yet, kept only on a server
     /// holding several people's vaults. There a folder is just a field of the
     /// sealed files in it, and a folder name is the person's own content, so
@@ -662,6 +686,9 @@ impl Default for FilesSettings {
             index_documents: true,
             index_folders: Vec::new(),
             skip_folders: Vec::new(),
+            transcribe_recordings: true,
+            transcribe_music: false,
+            describe_pictures: true,
             empty_folders: Vec::new(),
         }
     }
@@ -673,13 +700,39 @@ impl FilesSettings {
     /// Health's, with indexing on, under one of
     /// [`FilesSettings::index_folders`] (or anywhere, when there are none)
     /// and under none of [`FilesSettings::skip_folders`].
+    ///
+    /// A recording or a film needs [`FilesSettings::transcribe_recordings`]
+    /// as well, and a picture [`FilesSettings::describe_pictures`]. A
+    /// recording that already has a transcript file (the Feed's, linked by
+    /// [`crate::news::transcript::TRANSCRIPT_PROPERTY`]) is left to that file,
+    /// which is indexed as the document it is, so its words are not found
+    /// twice; and a Feed episode without one is left to the Feed's own
+    /// transcribing policy. Whether music is transcribed is the listener's
+    /// call ([`FilesSettings::transcribe_music`]): it is still indexed, by its
+    /// tags.
     pub fn indexes(&self, file: &FileEntry) -> bool {
         if !self.index_documents
             || file.origin == FileOrigin::Health
             || !matches!(file.status, FileStatus::Present)
-            || crate::documents::DocFormat::of_file(file).is_none()
         {
             return false;
+        }
+        let Some(format) = crate::documents::DocFormat::of_file(file) else { return false };
+        match format.reading() {
+            crate::documents::Reading::Parse => {}
+            crate::documents::Reading::Listen => {
+                if !self.transcribe_recordings
+                    || file.origin == FileOrigin::Feed
+                    || file.properties.contains_key(crate::news::transcript::TRANSCRIPT_PROPERTY)
+                {
+                    return false;
+                }
+            }
+            crate::documents::Reading::Look => {
+                if !self.describe_pictures {
+                    return false;
+                }
+            }
         }
         let Some(path) = file.path() else { return false };
         let under = |folder: &String| {

@@ -21,6 +21,18 @@
 //! documents, so what is found is searchable as the pass goes and a pass cut
 //! short keeps what it did.
 //!
+//! # Recordings, films and pictures
+//!
+//! They are listed with the documents, and the settings decide which are
+//! indexed ([`FilesSettings::indexes`](jatayu_core::files::FilesSettings::indexes)).
+//! A pass never listens to or looks at anything itself: one with a complete
+//! kept text ([`crate::extract::kept`]) is indexed like any document, its
+//! passages carrying where they were said; one without is asked for from the
+//! extraction queue ([`crate::extract::queue`], newest first, behind what a
+//! person asked for) and counted as waiting, not pending -- it may be hours
+//! away. A kept failure counts as a failure and is not asked for again until
+//! a person asks by name. When the queue keeps something it wakes this task.
+//!
 //! # When
 //!
 //! Shortly after unlock, then every few minutes, and soon after something
@@ -219,6 +231,14 @@ struct Plan {
     unavailable: bool,
     /// Indexing is switched off.
     off: bool,
+    /// Recordings, films and pictures the index wants and has no complete
+    /// kept words for, to be asked of the queue, newest first.
+    asks: Vec<FileEntry>,
+    /// The content hashes of every recording, film and picture the catalog
+    /// holds, whatever its state: what a sweep of the kept texts spares.
+    hashes: HashSet<String>,
+    /// The ones the settings index: for the counts of what is read.
+    media: Vec<(FileId, DocFormat, String)>,
 }
 
 /// Marks a pass as running for as long as it lives, and says so no longer
@@ -280,7 +300,8 @@ async fn pass(
     let epoch = state.epoch();
 
     let planning = (state.clone(), vault.clone());
-    let plan = match blocking(move || Ok(plan(&planning.0, &planning.1)?)).await {
+    let planning = (svc.clone(), planning.0, planning.1);
+    let plan = match blocking(move || Ok(plan(&planning.0, &planning.1, &planning.2)?)).await {
         Ok(plan) => plan,
         Err(e) => {
             tracing::debug!(error = %e, "documents: could not plan an indexing pass");
@@ -336,7 +357,7 @@ async fn pass(
         return End::Again;
     }
 
-    let (finishing, names) = (state.clone(), plan.names);
+    let (finishing, names, hashes, media) = (state.clone(), plan.names, plan.hashes, plan.media);
     let done = blocking(move || {
         if let Some(index) = finishing.index() {
             if let Err(e) = index.commit() {
@@ -346,12 +367,17 @@ async fn pass(
             // sum of what this pass thought it did.
             if let Ok(all) = index.indexed() {
                 finishing.progress().indexed = Some(all.len() as u64);
+                count_media(&finishing, &media, &all);
             }
         }
         if sweep {
             let removed = finishing.cache().sweep(&names);
             if removed > 0 {
                 tracing::debug!(removed, "documents: swept the cache of documents nothing maps to");
+            }
+            let removed = finishing.kept().sweep(&hashes);
+            if removed > 0 {
+                tracing::debug!(removed, "documents: swept the kept texts nothing maps to");
             }
         }
         Ok(())
@@ -363,6 +389,28 @@ async fn pass(
     End::Done { swept: sweep && done.is_ok() }
 }
 
+/// What the status says of recordings, films and pictures: how many of those
+/// the settings index are in the index as they are now, and how many failed.
+fn count_media(
+    state: &DocumentsState,
+    media: &[(FileId, DocFormat, String)],
+    indexed: &HashMap<FileId, String>,
+) {
+    let mut counts = super::MediaCounts::default();
+    let mut progress = state.progress();
+    for (id, format, version) in media {
+        if indexed.get(id) == Some(version) {
+            match format {
+                DocFormat::Image => counts.described += 1,
+                _ => counts.transcribed += 1,
+            }
+        } else if progress.failed.contains_key(id) {
+            counts.failed += 1;
+        }
+    }
+    progress.media = counts;
+}
+
 /// Read one document and put it into the index; commit after it when
 /// `commit`. Blocking.
 fn index_one(state: &DocumentsState, vault: &Vault, file: &FileEntry, commit: bool) -> Step {
@@ -371,6 +419,8 @@ fn index_one(state: &DocumentsState, vault: &Vault, file: &FileEntry, commit: bo
     // Not kept in memory: a pass over a library would push out the book that
     // is open in the reader.
     let step = match state.load_as(vault, file, false) {
+        // Listened to partway: indexed when it is all there, not before.
+        Ok(text) if !crate::extract::is_final(&text) => Step::Skipped,
         Ok(text) => {
             let passages = passages_of(&text);
             match index.put(file.id, &version, &title_of(&text, file), &passages) {
@@ -384,6 +434,8 @@ fn index_one(state: &DocumentsState, vault: &Vault, file: &FileEntry, commit: bo
                 }
             }
         }
+        // Not listened to or looked at yet: the queue has it.
+        Err(LoadError::NotYet(_)) => Step::Skipped,
         // The reader was not ready to look: not the file's fault.
         Err(LoadError::Unparsable(reason)) if super::parse::is_temporary(&reason) => Step::Skipped,
         Err(LoadError::Unparsable(reason)) => {
@@ -426,6 +478,7 @@ fn failure_name(state: &DocumentsState, version: &str) -> String {
 /// recorded.
 fn remember_failure(state: &DocumentsState, version: &str, reason: &str) {
     let record = DocText {
+        media: None,
         version: DOC_TEXT_VERSION,
         format: DocFormat::Text,
         pages: 0,
@@ -449,7 +502,7 @@ fn recalled_failure(state: &DocumentsState, version: &str) -> Option<String> {
 }
 
 /// Work out what a pass has to do. Blocking.
-fn plan(state: &DocumentsState, vault: &Vault) -> CoreResult<Plan> {
+fn plan(svc: &Arc<Service>, state: &DocumentsState, vault: &Vault) -> CoreResult<Plan> {
     // A reindex that could not empty the index when it was asked to.
     state.apply_pending_clear();
     let settings = vault.files_settings()?;
@@ -477,6 +530,11 @@ fn plan(state: &DocumentsState, vault: &Vault) -> CoreResult<Plan> {
     let mut wanted: HashMap<FileId, String> = HashMap::new();
     let failed = state.progress().failed.clone();
     each_document(vault, |file| {
+        let format = DocFormat::of_file(&file);
+        if let Some(format) = format.filter(|f| f.is_media()) {
+            plan_media(state, &settings, &indexed, &failed, &mut wanted, &mut plan, file, format);
+            return;
+        }
         let version = state.version_of(&file);
         plan.names.insert(version.clone());
         // What was recorded as unreadable is kept as long as its file's
@@ -502,11 +560,92 @@ fn plan(state: &DocumentsState, vault: &Vault) -> CoreResult<Plan> {
     })?;
     plan.remove = indexed.keys().filter(|id| !wanted.contains_key(*id)).copied().collect();
 
+    // Newest first, behind anything a person asked for.
+    plan.asks.sort_by_key(|file| std::cmp::Reverse(file.added_at));
+    for file in &plan.asks {
+        crate::extract::queue::ask_file(svc, file, crate::extract::queue::Priority::Index, false);
+    }
+
     let mut progress = state.progress();
     // A document that has changed or is no longer wanted is not given up on.
     progress.failed.retain(|id, failure| wanted.get(id) == Some(&failure.0));
     progress.indexed = Some((indexed.len() - plan.remove.len()) as u64);
     Ok(plan)
+}
+
+/// Sort one recording, film or picture into the plan: indexed as it is, to
+/// be indexed (its kept words are all there), given up on (a kept failure),
+/// or to be asked of the queue.
+#[allow(clippy::too_many_arguments)]
+fn plan_media(
+    state: &DocumentsState,
+    settings: &jatayu_core::files::FilesSettings,
+    indexed: &HashMap<FileId, String>,
+    failed: &std::collections::BTreeMap<FileId, (String, String)>,
+    wanted: &mut HashMap<FileId, String>,
+    plan: &mut Plan,
+    file: FileEntry,
+    format: DocFormat,
+) {
+    // Not read by the catalog yet: nothing to name its words by.
+    if file.hash.is_empty() {
+        return;
+    }
+    plan.hashes.insert(file.hash.clone());
+    if !settings.indexes(&file) {
+        return;
+    }
+    let version = state.version_of(&file);
+    plan.media.push((file.id, format, version.clone()));
+    if indexed.get(&file.id) == Some(&version) {
+        // Music indexed by its tags, since asked to be transcribed too.
+        if settings.transcribe_music
+            && version.ends_with(":tags")
+            && state.kept().failure(&file.hash).is_none()
+        {
+            plan.asks.push(file.clone());
+        }
+        wanted.insert(file.id, version);
+        return;
+    }
+    // An older version of this file is in the index. Until the new one has
+    // words to put there, the old words would answer for it, so the file is
+    // not wanted and the sweep takes the old entry out.
+    let older = indexed.contains_key(&file.id);
+    let want = |wanted: &mut HashMap<FileId, String>, version: &String| {
+        if !older {
+            wanted.insert(file.id, version.clone());
+        }
+    };
+    if failed.get(&file.id).is_some_and(|(was, _)| *was == version) {
+        want(wanted, &version);
+        return;
+    }
+    if let Some(reason) = state.kept().failure(&file.hash) {
+        want(wanted, &version);
+        state.progress().failed.insert(file.id, (version, reason));
+        return;
+    }
+    match state.kept().get(&file.hash) {
+        Some(text)
+            if crate::extract::is_final(&text)
+                && !(settings.transcribe_music && super::read_by_tags(&text)) =>
+        {
+            wanted.insert(file.id, version);
+            plan.work.push(file);
+        }
+        // Music read by its tags, with "Music too" on since: the tags are
+        // indexed now, and the queue is asked for the words as well.
+        Some(text) if crate::extract::is_final(&text) => {
+            wanted.insert(file.id, version);
+            plan.work.push(file.clone());
+            plan.asks.push(file);
+        }
+        _ => {
+            want(wanted, &version);
+            plan.asks.push(file);
+        }
+    }
 }
 
 /// Every document of the catalog -- any state, any storage, Health's left
@@ -516,7 +655,7 @@ fn each_document(vault: &Vault, mut each: impl FnMut(FileEntry)) -> CoreResult<(
     loop {
         let page = vault.files(&FileQuery {
             filter: FileFilter {
-                kinds: vec![FileKind::Document],
+                kinds: vec![FileKind::Document, FileKind::Audio, FileKind::Video, FileKind::Image],
                 status: StatusFilter::All,
                 exclude_origins: vec![FileOrigin::Health],
                 include_hidden: true,
@@ -564,6 +703,7 @@ struct Open {
     section: String,
     text: String,
     chars: usize,
+    at_ms: Option<u64>,
 }
 
 /// A document as the passages the index holds: consecutive blocks of the
@@ -592,6 +732,7 @@ pub(crate) fn passages_of(doc: &DocText) -> Vec<Passage> {
                 page: done.page,
                 section: done.section,
                 text: done.text,
+                at_ms: done.at_ms,
             });
         }
     };
@@ -619,6 +760,7 @@ pub(crate) fn passages_of(doc: &DocText) -> Vec<Passage> {
                     page: block.page,
                     section: section.clone(),
                     text: piece,
+                    at_ms: block.at_ms,
                 });
             }
             continue;
@@ -637,6 +779,7 @@ pub(crate) fn passages_of(doc: &DocText) -> Vec<Passage> {
                     section,
                     text: words.to_string(),
                     chars,
+                    at_ms: block.at_ms,
                 });
             }
         }
@@ -700,7 +843,14 @@ mod tests {
     }
 
     fn section(title: &str, at_block: u32) -> DocSection {
-        DocSection { title: title.into(), level: 1, page: 1, block: at_block, parent: None }
+        DocSection {
+            at_ms: None,
+            title: title.into(),
+            level: 1,
+            page: 1,
+            block: at_block,
+            parent: None,
+        }
     }
 
     // ---- passages ------------------------------------------------------------
@@ -971,7 +1121,7 @@ mod tests {
         assert_eq!(indexed.keys().copied().collect::<Vec<_>>(), vec![good.id]);
 
         // The same version again: the plan has no work for it.
-        let planned = plan(&state, &vault).unwrap();
+        let planned = plan(&svc, &state, &vault).unwrap();
         assert!(planned.work.iter().all(|f| f.id != bad.id));
         assert!(planned.work.is_empty());
 
@@ -979,13 +1129,13 @@ mod tests {
         let changed = b"still not a pdf, but different";
         std::fs::write(folder.path().join("broken.pdf"), changed).unwrap();
         crate::files::task::scan_now(&svc, &vault);
-        let planned = plan(&state, &vault).unwrap();
+        let planned = plan(&svc, &state, &vault).unwrap();
         assert_eq!(planned.work.iter().map(|f| f.id).collect::<Vec<_>>(), vec![bad.id]);
 
         // A reindex forgets what failed, and asks for everything.
         state.reindex();
         assert!(state.status(&vault).failed.is_empty());
-        let planned = plan(&state, &vault).unwrap();
+        let planned = plan(&svc, &state, &vault).unwrap();
         assert_eq!(planned.work.len(), 2);
     }
 
@@ -999,7 +1149,7 @@ mod tests {
 
         // A restart: what was in memory is gone.
         state.progress().failed.clear();
-        let planned = plan(&state, &vault).unwrap();
+        let planned = plan(&svc, &state, &vault).unwrap();
         assert!(planned.work.is_empty(), "the sealed record says it was tried");
         let status = state.status(&vault);
         assert_eq!(status.failed.len(), 1);
@@ -1011,7 +1161,7 @@ mod tests {
 
         // A reindex asks for everything again, the record notwithstanding.
         state.reindex();
-        assert_eq!(plan(&state, &vault).unwrap().work.len(), 1);
+        assert_eq!(plan(&svc, &state, &vault).unwrap().work.len(), 1);
     }
 
     #[tokio::test]
@@ -1061,5 +1211,175 @@ mod tests {
         drop(old);
         assert_eq!(run_pass(&svc, &vault).await, End::Done { swept: true });
         assert_eq!(hits(&state, &vault, "words"), vec![file.id], "emptied, then read again");
+    }
+
+    // ---- recordings, films and pictures -----------------------------------------
+
+    /// A transcript as a listener would leave it: one paragraph said ninety
+    /// seconds in.
+    fn transcript(words: &str, complete: bool) -> DocText {
+        let mut text = DocText::new(DocFormat::Audio);
+        text.blocks.push(DocBlock {
+            text: words.into(),
+            at_ms: Some(90_000),
+            ..DocBlock::default()
+        });
+        text.media = Some(jatayu_core::documents::MediaFacts { complete, ..Default::default() });
+        text
+    }
+
+    #[tokio::test]
+    async fn a_pass_indexes_a_kept_transcript_with_its_time_and_asks_for_what_has_none() {
+        let (_home, _folder, svc, vault) = with_folder();
+        let state = svc.documents().unwrap();
+        let heard = plain(&vault, "talk.mp3", b"the first sound");
+        let unheard = plain(&vault, "later.mp3", b"the second sound");
+        let partway = plain(&vault, "long.mp3", b"the third sound");
+        let picture = plain(&vault, "view.png", b"\x89PNG\r\n\x1a\n a picture");
+        assert!(!heard.hash.is_empty(), "the catalog hashes what it imports");
+        state.kept().put(&heard.hash, &transcript("the quokka crossed the road", true)).unwrap();
+        state.kept().put(&partway.hash, &transcript("a quokka again", false)).unwrap();
+
+        assert_eq!(run_pass(&svc, &vault).await, End::Done { swept: true });
+        let indexed = state.index().unwrap().indexed().unwrap();
+        assert_eq!(indexed.get(&heard.id), Some(&state.version_of(&heard)));
+        assert!(!indexed.contains_key(&unheard.id), "nothing to index until it is heard");
+        assert!(!indexed.contains_key(&partway.id), "saved partway is not indexed");
+
+        let search = jatayu_core::documents::DocSearch {
+            text: "quokka".into(),
+            limit: 20,
+            ..Default::default()
+        };
+        let found = state.search(&vault, &search).unwrap().hits;
+        assert!(found.iter().all(|hit| hit.file == heard.id), "{found:?}");
+        assert!(found.iter().any(|hit| hit.at_ms == Some(90_000)), "{found:?}");
+
+        // What has no words is in the queue, not counted as pending, and the
+        // status says how many wait and how many are done.
+        let status = crate::extract::queue::status(&svc, &vault);
+        assert_eq!((status.transcribed, status.described), (1, 0));
+        assert_eq!((status.waiting_recordings, status.waiting_pictures), (2, 1));
+        for id in [unheard.id, partway.id, picture.id] {
+            assert_eq!(
+                crate::extract::queue::state_of(&svc, id).map(|s| s.0),
+                Some(jatayu_core::documents::ContentsState::Waiting)
+            );
+        }
+        assert_eq!(state.status(&vault).pending, 0);
+    }
+
+    #[tokio::test]
+    async fn music_read_by_its_tags_is_indexed_and_asked_for_again_when_music_is_on() {
+        let (_home, _folder, svc, vault) = with_folder();
+        let state = svc.documents().unwrap();
+        let song = plain(&vault, "song.mp3", b"a song");
+        let mut tags = transcript("Title: Waltzing Matilda", true);
+        if let Some(media) = tags.media.as_mut() {
+            media.kind = jatayu_core::documents::ContentKind::Music;
+            // As `extract::media::transcribe::music_text` writes it.
+            media.source = "The tags and lyrics in the file".into();
+        }
+        state.kept().put(&song.hash, &tags).unwrap();
+        assert_eq!(run_pass(&svc, &vault).await, End::Done { swept: true });
+        let indexed = state.index().unwrap().indexed().unwrap();
+        assert_eq!(indexed.get(&song.id), Some(&state.version_of(&song)));
+        assert!(crate::extract::queue::state_of(&svc, song.id).is_none(), "music is off");
+
+        let mut settings = vault.files_settings().unwrap();
+        settings.transcribe_music = true;
+        vault.save_files_settings(&settings).unwrap();
+        assert_eq!(run_pass(&svc, &vault).await, End::Done { swept: true });
+        assert!(
+            crate::extract::queue::state_of(&svc, song.id).is_some(),
+            "tags are not the last word once music is on"
+        );
+
+        // Its words landing is a new version of what the index holds.
+        let before = state.version_of(&song);
+        let mut words = transcript("Once a jolly swagman", true);
+        if let Some(media) = words.media.as_mut() {
+            media.kind = jatayu_core::documents::ContentKind::Music;
+            media.source = "Transcribed by Test".into();
+        }
+        state.kept().put(&song.hash, &words).unwrap();
+        assert_ne!(state.version_of(&song), before);
+    }
+
+    #[tokio::test]
+    async fn a_kept_failure_is_a_failure_and_is_not_asked_for_again() {
+        let (_home, _folder, svc, vault) = with_folder();
+        let state = svc.documents().unwrap();
+        let broken = plain(&vault, "broken.mp3", b"not sound at all");
+        state.kept().remember_failure(&broken.hash, "It has no sound track.").unwrap();
+
+        assert_eq!(run_pass(&svc, &vault).await, End::Done { swept: true });
+        let status = state.status(&vault);
+        assert_eq!(status.failed.len(), 1);
+        assert_eq!(status.failed[0].reason, "It has no sound track.");
+        assert_eq!(status.media.failed, 1);
+        assert!(crate::extract::queue::state_of(&svc, broken.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn media_the_settings_do_not_index_are_not_asked_for_and_leave_the_index() {
+        let (_home, _folder, svc, vault) = with_folder();
+        let state = svc.documents().unwrap();
+        let talk = plain(&vault, "talk.mp3", b"some sound");
+        state.kept().put(&talk.hash, &transcript("a wombat spoke", true)).unwrap();
+        assert_eq!(run_pass(&svc, &vault).await, End::Done { swept: true });
+        assert!(state.index().unwrap().indexed().unwrap().contains_key(&talk.id));
+
+        let mut settings = vault.files_settings().unwrap();
+        settings.transcribe_recordings = false;
+        settings.describe_pictures = false;
+        vault.save_files_settings(&settings).unwrap();
+        assert_eq!(run_pass(&svc, &vault).await, End::Done { swept: true });
+        assert!(!state.index().unwrap().indexed().unwrap().contains_key(&talk.id));
+    }
+
+    #[tokio::test]
+    async fn a_recording_changed_in_place_leaves_its_old_words_until_new_ones_exist() {
+        let (_home, _folder, svc, vault) = with_folder();
+        let state = svc.documents().unwrap();
+        let talk = plain(&vault, "talk.mp3", b"some sound");
+        let settings = vault.files_settings().unwrap();
+        let format = DocFormat::of_file(&talk).unwrap();
+        let indexed = HashMap::from([(talk.id, "an older version".to_string())]);
+        let failed = std::collections::BTreeMap::new();
+
+        // The new version has no words yet: it is asked for, and not wanted,
+        // so the sweep takes the old words out of the index.
+        let mut wanted = HashMap::new();
+        let mut plan = Plan::default();
+        plan_media(
+            &state,
+            &settings,
+            &indexed,
+            &failed,
+            &mut wanted,
+            &mut plan,
+            talk.clone(),
+            format,
+        );
+        assert_eq!(plan.asks.len(), 1);
+        assert!(!wanted.contains_key(&talk.id));
+
+        // Once its words are all there it is indexed over the old ones.
+        state.kept().put(&talk.hash, &transcript("a numbat spoke", true)).unwrap();
+        let mut wanted = HashMap::new();
+        let mut plan = Plan::default();
+        plan_media(
+            &state,
+            &settings,
+            &indexed,
+            &failed,
+            &mut wanted,
+            &mut plan,
+            talk.clone(),
+            format,
+        );
+        assert_eq!(plan.work.len(), 1);
+        assert!(wanted.contains_key(&talk.id));
     }
 }

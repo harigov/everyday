@@ -70,7 +70,7 @@
 //! an item from one, filled in from what the file says about itself, and
 //! [`shelf_for_document`] picks the shelf it goes on.
 
-use crate::documents::{DocFormat, DocMeta};
+use crate::documents::{ContentKind, DocFormat, DocMeta, MediaFacts};
 use crate::id::{BlobId, EntryId, EventId, FileId, ItemId, KindId, LogId, TaskId, ThreadId};
 use crate::purpose::Purpose;
 use crate::timestamped::Timestamped;
@@ -487,6 +487,7 @@ pub fn default_kinds() -> Vec<Kind> {
                 FieldDef::new("show", "Show", FieldType::Text),
                 FieldDef::new("url", "Address", FieldType::Url),
             ]),
+        audiobooks_kind(),
         Kind::new("restaurant", "Restaurants", "Restaurant")
             .with_icon("\u{1f37d}\u{fe0f}")
             .with_verbs(Verbs::new("To try", "Booked", "Been", "ate at"))
@@ -517,6 +518,23 @@ pub fn default_kinds() -> Vec<Kind> {
         kind.color = DEFAULT_KIND_COLORS[i % DEFAULT_KIND_COLORS.len()].to_string();
     }
     kinds
+}
+
+/// Books to hear. A file of a recording put on a shelf by hand or by the
+/// assistant lands here when its tags or its folder say it is a book read
+/// aloud; its words are its transcript, read like a book's (see
+/// [`shelf_for_media`]). Progress is in minutes, which is what a player
+/// reports.
+fn audiobooks_kind() -> Kind {
+    Kind::new(AUDIOBOOK_SLUG, "Audiobooks", "Audiobook")
+        .with_icon("\u{1f3a7}")
+        .with_verbs(Verbs::new("To hear", "Listening", "Heard", "listened to"))
+        .with_source("openLibrary")
+        .with_progress("minute")
+        .with_fields(vec![
+            FieldDef::new("author", "Author", FieldType::Text),
+            FieldDef::new("narrator", "Narrator", FieldType::Text),
+        ])
 }
 
 /// What sort of place it is. First on the Places shelf, because it is the
@@ -704,6 +722,14 @@ pub const ARTICLE_SLUG: &str = "article";
 /// The slug of the shelf of books: where a document of no other kind is put.
 pub const BOOK_SLUG: &str = "book";
 
+/// The slug of the shelf of audiobooks: where a recording that is a book read
+/// aloud is put.
+pub const AUDIOBOOK_SLUG: &str = "audiobook";
+
+/// The slug of the shelf of podcasts, and of music.
+const PODCAST_SLUG: &str = "podcast";
+const MUSIC_SLUG: &str = "music";
+
 /// [`Item::source`] for an item made from a file in the files folder, whose
 /// title, authors and blurb are what the file says about itself. Not a
 /// [`Source`](crate::websearch::Source): nothing was looked up, and it is not
@@ -776,7 +802,8 @@ fn contacts_kind() -> Kind {
 ///    if not the circle's, other names, what they celebrate, and dates of theirs.
 /// 4. Articles gained what a journal article is cited by: its DOI, volume,
 ///    issue and pages.
-pub const LIBRARY_REVISION: u32 = 4;
+/// 5. An Audiobooks shelf was added, for recordings of books read aloud.
+pub const LIBRARY_REVISION: u32 = 5;
 
 /// Bring an existing library's shelves up to [`LIBRARY_REVISION`]. Returns
 /// the shelves to write — every one, stamped — or nothing when the library
@@ -877,6 +904,19 @@ pub fn upgrade_kinds(mut kinds: Vec<Kind>) -> Vec<Kind> {
                     kind.fields.push(field);
                 }
             }
+        }
+    }
+
+    if revision < 5 {
+        // A shelf somebody already made for audiobooks -- made in the
+        // sidebar it would be called `audiobooks` -- is the shelf; a second
+        // one beside it would be the application arguing.
+        let has_audiobooks = kinds.iter().any(|k| {
+            matches!(k.slug.as_str(), "audiobook" | "audiobooks")
+                || k.name.eq_ignore_ascii_case("audiobooks")
+        });
+        if !has_audiobooks {
+            push_shelf(&mut kinds, audiobooks_kind());
         }
     }
 
@@ -1303,6 +1343,37 @@ pub fn shelf_for_document<'a>(
         .or_else(|| kinds.first())
 }
 
+/// Which shelf a recording or a film goes on when nobody said: Audiobooks for
+/// an audiobook, Podcasts for a podcast, Music for songs, and for a film or a
+/// recording of no kind in particular the first of Audiobooks, Podcasts and
+/// Music that the library has -- the shelves of things to hear -- else its first
+/// visible shelf, for the reason [`shelf_for_document`] gives. A film is the
+/// Movies shelf's, found by its slug.
+///
+/// `kinds` is in sidebar order.
+pub fn shelf_for_media<'a>(kinds: &'a [Kind], facts: &MediaFacts) -> Option<&'a Kind> {
+    let wanted: &[(&str, &str)] = match facts.kind {
+        ContentKind::Audiobook => {
+            &[(AUDIOBOOK_SLUG, "audiobooks"), (PODCAST_SLUG, "podcasts"), (BOOK_SLUG, "books")]
+        }
+        ContentKind::Podcast => &[(PODCAST_SLUG, "podcasts"), (AUDIOBOOK_SLUG, "audiobooks")],
+        ContentKind::Music => &[(MUSIC_SLUG, "music")],
+        ContentKind::Video => &[("film", "movies"), ("series", "tv shows")],
+        ContentKind::Recording | ContentKind::Picture => {
+            &[(PODCAST_SLUG, "podcasts"), (AUDIOBOOK_SLUG, "audiobooks"), (MUSIC_SLUG, "music")]
+        }
+    };
+    wanted
+        .iter()
+        .find_map(|(slug, plural)| {
+            kinds.iter().find(|k| {
+                k.slug == *slug || k.slug == *plural || k.name.eq_ignore_ascii_case(plural)
+            })
+        })
+        .or_else(|| kinds.iter().find(|k| k.visible))
+        .or_else(|| kinds.first())
+}
+
 /// An identifier of `scheme` in what a file says about itself: `isbn` in
 /// `isbn:9780141439518`, without the scheme.
 fn identifier<'a>(meta: &'a DocMeta, scheme: &str) -> Option<&'a str> {
@@ -1386,6 +1457,66 @@ pub fn item_from_document(kind: &Kind, file: FileId, file_name: &str, meta: &Doc
     ] {
         let Some(value) = value.filter(|v| !v.trim().is_empty()) else { continue };
         if kind.fields.iter().any(|f| f.key == key) {
+            item.facts.insert(key.to_string(), value);
+        }
+    }
+    item
+}
+
+/// A new item for a recording or a film in the files folder, filled in from
+/// its tags: not saved, and without a cover (the caller has the file and its
+/// picture). The title is the album when the file is a part of an audiobook
+/// and the album is tagged -- "Chapter 3" is no title for a book -- else the
+/// file's own title, else its name without the extension. The creator is the
+/// tagged author or artist; the summary its description; the year its date.
+/// Only the facts `kind` has a field for are kept.
+///
+/// Its [`source`](Item::source) is [`FILE_SOURCE`]: tags are somebody else's
+/// words, like a document's title.
+pub fn item_from_media(
+    kind: &Kind,
+    file: FileId,
+    file_name: &str,
+    meta: &DocMeta,
+    facts: &MediaFacts,
+) -> Item {
+    let album = plain_text(&facts.album);
+    let own = plain_text(&meta.title);
+    let named = if facts.kind == ContentKind::Audiobook && !album.is_empty() {
+        album
+    } else if !is_placeholder_title(&own) {
+        own
+    } else {
+        String::new()
+    };
+    let title: String = if named.is_empty() {
+        let stem = match file_name.rsplit_once('.') {
+            Some((stem, _)) if !stem.trim().is_empty() => stem,
+            _ => file_name,
+        };
+        match stem.trim() {
+            "" => "Untitled recording".to_string(),
+            stem => stem.chars().take(MAX_FILE_TITLE_CHARS).collect(),
+        }
+    } else {
+        named.chars().take(MAX_FILE_TITLE_CHARS).collect()
+    };
+
+    let mut item = Item::new(kind.id, title);
+    let authors: Vec<String> =
+        meta.authors.iter().map(|a| plain_text(a)).filter(|a| !a.is_empty()).collect();
+    item.creator = join_authors(&authors);
+    item.year = year_from_text(&meta.published);
+    item.summary = trim_summary(&plain_text(&meta.description));
+    item.files = vec![file];
+    item.source = FILE_SOURCE.to_string();
+
+    for (key, value) in [
+        ("author", item.creator.clone()),
+        ("artist", item.creator.clone()),
+        ("genre", plain_text(&facts.genre)),
+    ] {
+        if !value.trim().is_empty() && kind.fields.iter().any(|f| f.key == key) {
             item.facts.insert(key.to_string(), value);
         }
     }
@@ -1707,8 +1838,10 @@ mod tests {
     /// that was a name, a source, a size and a time, and Articles that
     /// were only a web page's three facts.
     fn revision_one() -> Vec<Kind> {
-        let mut kinds: Vec<Kind> =
-            default_kinds().into_iter().filter(|k| k.slug != "drink").collect();
+        let mut kinds: Vec<Kind> = default_kinds()
+            .into_iter()
+            .filter(|k| !matches!(k.slug.as_str(), "drink" | AUDIOBOOK_SLUG))
+            .collect();
         for kind in &mut kinds {
             kind.revision = 1;
             if kind.slug == ARTICLE_SLUG {
@@ -1873,10 +2006,14 @@ mod tests {
         assert!(keys(by_slug(&upgraded, ARTICLE_SLUG)).contains(&"doi"));
         // Added at the foot of the sidebar, not on top of Books, and in the
         // order the steps added them.
-        let added = ["contact", "drink"];
+        let added = ["contact", "drink", AUDIOBOOK_SLUG];
         let foot = upgraded.iter().filter(|k| !added.contains(&k.slug.as_str()));
         assert!(foot.clone().all(|k| k.sort_order < contacts.sort_order));
         assert!(contacts.sort_order < by_slug(&upgraded, "drink").sort_order);
+        assert!(
+            by_slug(&upgraded, "drink").sort_order < by_slug(&upgraded, AUDIOBOOK_SLUG).sort_order
+        );
+        assert!(by_slug(&upgraded, AUDIOBOOK_SLUG).builtin);
 
         assert!(upgraded.iter().all(|k| k.revision == LIBRARY_REVISION));
         assert!(upgrade_kinds(upgraded.clone()).is_empty(), "a second run should do nothing");
@@ -1890,14 +2027,16 @@ mod tests {
     #[test]
     fn a_library_at_revision_one_gains_drinks_and_recipes_to_cook_from() {
         let upgraded = upgrade_kinds(revision_one());
-        assert_eq!(upgraded.len(), revision_one().len() + 1, "one shelf added, none lost");
+        assert_eq!(upgraded.len(), revision_one().len() + 2, "two shelves added, none lost");
 
         let drinks = by_slug(&upgraded, "drink");
         assert_eq!(drinks.name, "Drinks");
         assert_eq!(drinks.fields[0].key, "type");
         assert!(drinks.fields[0].suggestions.iter().any(|s| s == "Mocktail"));
         assert_eq!(drinks.revision, LIBRARY_REVISION);
-        assert!(upgraded.iter().all(|k| k.slug == "drink" || k.sort_order < drinks.sort_order));
+        assert!(upgraded.iter().all(|k| {
+            matches!(k.slug.as_str(), "drink" | AUDIOBOOK_SLUG) || k.sort_order < drinks.sort_order
+        }));
 
         // The two short fields at the head, the old ones where they were,
         // and the two lists at the foot.
@@ -1990,6 +2129,109 @@ mod tests {
         assert_eq!(place.field_label("type"), "Sort");
         assert_eq!(upgraded.iter().filter(|k| k.slug == "contact").count(), 1);
         assert_eq!(by_slug(&upgraded, "contact").name, "Friends");
+    }
+
+    #[test]
+    fn audiobooks_are_a_shelf_of_a_new_library_and_added_once_to_an_old_one() {
+        let kinds = default_kinds();
+        let shelf = by_slug(&kinds, AUDIOBOOK_SLUG);
+        assert_eq!((shelf.name.as_str(), shelf.singular.as_str()), ("Audiobooks", "Audiobook"));
+        assert_eq!(shelf.verbs.done, "Heard");
+        assert_eq!(shelf.progress_unit, "minute");
+        assert_eq!(keys(shelf), ["author", "narrator"]);
+
+        let mut old: Vec<Kind> = kinds.into_iter().filter(|k| k.slug != AUDIOBOOK_SLUG).collect();
+        for kind in &mut old {
+            kind.revision = 4;
+        }
+        let upgraded = upgrade_kinds(old.clone());
+        assert_eq!(upgraded.len(), old.len() + 1);
+        let added = by_slug(&upgraded, AUDIOBOOK_SLUG);
+        assert!(added.builtin);
+        assert!(
+            upgraded.iter().all(|k| k.slug == AUDIOBOOK_SLUG || k.sort_order < added.sort_order)
+        );
+        assert!(upgraded.iter().all(|k| k.revision == LIBRARY_REVISION));
+        // Deleted afterwards, it stays deleted.
+        let without: Vec<Kind> =
+            upgraded.into_iter().filter(|k| k.slug != AUDIOBOOK_SLUG).collect();
+        assert!(upgrade_kinds(without).is_empty());
+
+        // A shelf somebody made by hand is the shelf.
+        let mut mine = old;
+        mine.push(Kind::new("listening", "Audiobooks", "Audiobook"));
+        let upgraded = upgrade_kinds(mine);
+        assert!(upgraded.iter().all(|k| k.slug != AUDIOBOOK_SLUG));
+    }
+
+    fn facts(kind: ContentKind) -> MediaFacts {
+        MediaFacts { kind, ..Default::default() }
+    }
+
+    #[test]
+    fn a_recording_goes_on_the_shelf_of_what_it_is() {
+        let kinds = default_kinds();
+        let slug = |k| shelf_for_media(&kinds, &facts(k)).map(|k| k.slug.as_str());
+        assert_eq!(slug(ContentKind::Audiobook), Some("audiobook"));
+        assert_eq!(slug(ContentKind::Podcast), Some("podcast"));
+        assert_eq!(slug(ContentKind::Music), Some("music"));
+        assert_eq!(slug(ContentKind::Video), Some("film"));
+        assert_eq!(slug(ContentKind::Recording), Some("podcast"));
+
+        // No Audiobooks shelf: a book read aloud is a podcast to hear, not
+        // an error; with nothing of the kind at all, the first shelf showing.
+        let no_audio: Vec<Kind> =
+            kinds.iter().filter(|k| k.slug != AUDIOBOOK_SLUG).cloned().collect();
+        assert_eq!(
+            shelf_for_media(&no_audio, &facts(ContentKind::Audiobook)).unwrap().slug,
+            "podcast"
+        );
+        let only = vec![Kind::new("games", "Games", "Game")];
+        assert_eq!(shelf_for_media(&only, &facts(ContentKind::Music)).unwrap().slug, "games");
+        assert!(shelf_for_media(&[], &facts(ContentKind::Music)).is_none());
+    }
+
+    #[test]
+    fn an_audiobook_part_is_titled_by_its_book_and_made_from_its_tags() {
+        let kinds = default_kinds();
+        let shelf = by_slug(&kinds, AUDIOBOOK_SLUG);
+        let file = FileId::new();
+        let about = DocMeta {
+            title: "Chapter 3".into(),
+            authors: vec!["Charles Dickens".into(), " ".into()],
+            published: "2019-05-01".into(),
+            description: "<b>A Christmas Carol</b>, read by Tim Curry".into(),
+            ..Default::default()
+        };
+        let tagged = MediaFacts {
+            kind: ContentKind::Audiobook,
+            album: "A Christmas Carol".into(),
+            ..Default::default()
+        };
+        let item = item_from_media(shelf, file, "03 - Chapter 3.m4b", &about, &tagged);
+        assert_eq!(item.title, "A Christmas Carol");
+        assert_eq!(item.creator, "Charles Dickens");
+        assert_eq!(item.year, Some(2019));
+        assert!(!item.summary.contains('<'), "{}", item.summary);
+        assert_eq!(item.files, vec![file]);
+        assert_eq!(item.source, FILE_SOURCE);
+        assert_eq!(item.facts.get("author").map(String::as_str), Some("Charles Dickens"));
+        assert!(!item.facts.contains_key("artist"), "the shelf has no such field");
+
+        // Untagged album: the file's own title; and with none, its name.
+        let plain = MediaFacts { kind: ContentKind::Audiobook, ..Default::default() };
+        assert_eq!(item_from_media(shelf, file, "x.m4b", &about, &plain).title, "Chapter 3");
+        let bare = DocMeta::default();
+        assert_eq!(item_from_media(shelf, file, "Dune.m4b", &bare, &plain).title, "Dune");
+        assert_eq!(item_from_media(shelf, file, "", &bare, &plain).title, "Untitled recording");
+
+        // A podcast episode keeps its own title even when it has an album.
+        let episode = MediaFacts {
+            kind: ContentKind::Podcast,
+            album: "The Show".into(),
+            ..Default::default()
+        };
+        assert_eq!(item_from_media(shelf, file, "e.mp3", &about, &episode).title, "Chapter 3");
     }
 
     #[test]

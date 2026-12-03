@@ -40,6 +40,8 @@
 
   import { tick, untrack } from 'svelte'
   import { openExternal } from '../lib/open-external'
+  import { player } from '../lib/player.svelte'
+  import { clockOf } from '../lib/documents'
   import { reader } from '../lib/reader.svelte'
   import type { DocBlockView, DocChapterView, ReaderSelection } from '../lib/types'
 
@@ -533,6 +535,12 @@
     return holder.content.textContent ?? ''
   }
 
+  /** Play the open recording from where a block was said. */
+  function playFrom(ms: number): void {
+    const file = reader.file
+    if (file) void player.playFileAt(file, ms)
+  }
+
   /** The heading element for a level, kept within `h1`..`h6`. */
   function tag(level: number | undefined): string {
     return `h${Math.min(6, Math.max(1, Math.round(level ?? 2)))}`
@@ -575,6 +583,16 @@
                file's own text escaped: safe to put in the page as it is. -->
           <!-- eslint-disable svelte/no-at-html-tags -->
           {#each blocksIn(i) as b (b.index)}
+            {#if b.atMs != null}
+              <button
+                class="stamp"
+                title="Play from here"
+                aria-label={`Play from ${clockOf(b.atMs)}`}
+                onclick={() => playFrom(b.atMs ?? 0)}
+              >
+                {clockOf(b.atMs)}
+              </button>
+            {/if}
             {#if b.kind === 'heading'}
               <svelte:element this={tag(b.level)} data-block={b.index} data-page={b.page}>
                 {@html b.html}
@@ -694,6 +712,20 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     tab-size: 4;
+  }
+  /* The time a block of a recording was said at: a small button above it
+     that plays the recording from there. */
+  .stamp {
+    display: block;
+    margin: 0 0 0.15em;
+    padding: 0;
+    font-family: var(--font-ui);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+  }
+  .stamp:hover {
+    text-decoration: underline;
   }
   hr {
     width: 30%;

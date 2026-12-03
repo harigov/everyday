@@ -29,9 +29,14 @@ const {
   clampPage,
   docFormatOf,
   docFormatOfName,
+  docFormatOfType,
   documentTitle,
+  clockOf,
   fileLink,
+  fileLinkTarget,
+  hasContents,
   isReadable,
+  readingOf,
   pageLabel,
   pageOfBlock,
   parseFileLink,
@@ -65,7 +70,43 @@ check('a web page has three', ['a.html', 'a.htm', 'a.xhtml'].map(docFormatOfName
   'html',
 ])
 check('no extension, no format', docFormatOfName('README'), null)
-check('Office is left out on purpose', docFormatOfName('letter.docx'), null)
+check(
+  'Office is read, and its macro-enabled twins',
+  ['a.docx', 'a.docm', 'a.pptx', 'a.xlsm', 'a.odt', 'a.odp', 'a.ods'].map(docFormatOfName),
+  ['docx', 'docx', 'pptx', 'xlsx', 'odt', 'odp', 'ods'],
+)
+check('legacy binary Office is not', ['a.doc', 'a.xls', 'a.ppt'].map(docFormatOfName), [
+  null,
+  null,
+  null,
+])
+check('tables and rich text', ['a.csv', 'a.tsv', 'a.rtf'].map(docFormatOfName), [
+  'csv',
+  'csv',
+  'rtf',
+])
+check('recordings', ['a.mp3', 'b.M4B', 'c.flac', 'd.opus', 'e.weba'].map(docFormatOfName), [
+  'audio',
+  'audio',
+  'audio',
+  'audio',
+  'audio',
+])
+check('films', ['a.mp4', 'a.MOV', 'a.mkv', 'a.webm', 'a.3gp'].map(docFormatOfName), [
+  'video',
+  'video',
+  'video',
+  'video',
+  'video',
+])
+check('pictures', ['a.jpg', 'a.JPEG', 'a.png', 'a.heic', 'a.gif'].map(docFormatOfName), [
+  'image',
+  'image',
+  'image',
+  'image',
+  'image',
+])
+check('a camera raw is not named here', docFormatOfName('a.arw'), null)
 check('a name that is all extension is still one', docFormatOfName('.pdf'), 'pdf')
 check('only the last extension counts', docFormatOfName('book.pdf.zip'), null)
 
@@ -73,20 +114,36 @@ check('the name comes first', docFormatOf(named('a.pdf', 'text/plain')), 'pdf')
 check('then the type', docFormatOf(named('a', 'application/epub+zip')), 'epub')
 check('a type that names a format', docFormatOf(named('notes', 'text/markdown')), 'markdown')
 check(
-  'a type with a charset is not one the core knows',
+  'a type with a charset is the type',
   docFormatOf(named('n', 'text/plain; charset=utf-8')),
-  null,
+  'text',
 )
+check('and any case', docFormatOf(named('n', 'Application/PDF')), 'pdf')
 check(
   'a name the core does not know falls through to the type',
-  docFormatOf(named('a.docx', 'application/pdf')),
+  docFormatOf(named('a.bin', 'application/pdf')),
   'pdf',
 )
 check(
-  'and a Word file that says so is not read',
-  docFormatOf(named('a.docx', 'application/msword')),
-  null,
+  'the name beats a type that disagrees',
+  docFormatOf(named('a.docx', 'application/pdf')),
+  'docx',
 )
+check(
+  'a Word file named by its type',
+  docFormatOf(
+    named('a', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+  ),
+  'docx',
+)
+check('old Word is not read', docFormatOf(named('a.doc', 'application/msword')), null)
+check('an audio type that decodes is a recording', docFormatOfType('audio/x-m4a'), 'audio')
+check('a video type that decodes is a film', docFormatOfType('Video/QuickTime'), 'video')
+check('an audio type with parameters', docFormatOfType('audio/ogg; codecs=opus'), 'audio')
+check('a Windows Media recording is no format', docFormatOfType('audio/x-ms-wma'), null)
+check('an AVI film is no format', docFormatOfType('video/x-msvideo'), null)
+check('an image type', docFormatOfType('image/png'), 'image')
+check('an image type the core does not name', docFormatOfType('image/x-sony-arw'), null)
 check('an unknown name and type', docFormatOf(named('a.bin')), null)
 
 ok('present and a document is readable', isReadable(named('a.pdf')))
@@ -98,7 +155,28 @@ ok(
   'nor a missing one',
   !isReadable({ ...named('a.pdf'), status: { state: 'missing', since: 'x' } }),
 )
-ok('nor a spreadsheet', !isReadable(named('budget.csv', 'text/csv')))
+ok('a table is parsed, so readable', isReadable(named('budget.csv', 'text/csv')))
+ok('and a Word document', isReadable(named('lease.docx')))
+ok(
+  'a recording is not "Read" but has contents',
+  !isReadable(named('a.mp3')) && hasContents(named('a.mp3')),
+)
+ok('nor a film', !isReadable(named('a.mp4')) && hasContents(named('a.mp4')))
+ok('nor a picture', !isReadable(named('a.jpg')) && hasContents(named('a.jpg')))
+ok('a document has contents too', hasContents(named('a.pdf')))
+ok('an archive has none', !hasContents(named('a.zip', 'application/zip')))
+ok(
+  'a trashed recording has none',
+  !hasContents({ ...named('a.mp3'), status: { state: 'trashed', at: 'x', from: '' } }),
+)
+check('how each is read', ['pdf', 'docx', 'csv', 'audio', 'video', 'image'].map(readingOf), [
+  'parse',
+  'parse',
+  'parse',
+  'listen',
+  'listen',
+  'look',
+])
 
 // ── links to a place ────────────────────────────────────────────────────
 
@@ -107,6 +185,9 @@ const ID = '0f3a9c1e-7b24-4d5e-8a61-2c9b5d7e4f10'
 check('a file', fileLink(ID), `files:${ID}`)
 check('a page', fileLink(ID, { page: 47 }), `files:${ID}#p=47`)
 check('a block', fileLink(ID, { block: 812 }), `files:${ID}#b=812`)
+check('a second', fileLink(ID, { seconds: 754 }), `files:${ID}#t=754`)
+check('second zero is the start', fileLink(ID, { seconds: 0 }), `files:${ID}#t=0`)
+check('no negative second', fileLink(ID, { seconds: -3 }), `files:${ID}`)
 check('block zero is a block', fileLink(ID, { block: 0 }), `files:${ID}#b=0`)
 check('both, when both are known', fileLink(ID, { page: 47, block: 812 }), `files:${ID}#p=47&b=812`)
 check('a page that is not one is left out', fileLink(ID, { page: 0 }), `files:${ID}`)
@@ -126,6 +207,39 @@ check(
   parseFileLink(`files:${ID.replaceAll('-', '').toUpperCase()}`),
   { file: ID },
 )
+check('reads a second', parseFileLink(`files:${ID}#t=754`), { file: ID, seconds: 754 })
+check('a second with a page', parseFileLink(`files:${ID}#p=2&t=9`), {
+  file: ID,
+  page: 2,
+  seconds: 9,
+})
+check('a made link with a second reads back', parseFileLink(fileLink(ID, { seconds: 61 })), {
+  file: ID,
+  seconds: 61,
+})
+check('a second that is not digits', parseFileLink(`files:${ID}#t=1:02`), null)
+check('a second that is markup', parseFileLink(`files:${ID}#t="><b>`), null)
+check('a fraction of a second is not one', parseFileLink(`files:${ID}#t=1.5`), null)
+check('a target for a page', fileLinkTarget(`files:${ID}#p=47&b=812`), {
+  file: ID,
+  place: { page: 47, block: 812 },
+  atMs: null,
+})
+check('a target for a time, in ms', fileLinkTarget(`files:${ID}#t=754`), {
+  file: ID,
+  place: {},
+  atMs: 754000,
+})
+check('a target for a link that is not one', fileLinkTarget('https://example.com'), null)
+check('clocks', [0, 4_000, 247_000, 3_600_000, 3_729_000, -5, Number.NaN].map(clockOf), [
+  '0:00',
+  '0:04',
+  '4:07',
+  '1:00:00',
+  '1:02:09',
+  '0:00',
+  '0:00',
+])
 check('page 0 names nothing', parseFileLink(`files:${ID}#p=0`), { file: ID })
 check('a link made by `fileLink` reads back', parseFileLink(fileLink(ID, { page: 3, block: 9 })), {
   file: ID,
@@ -162,6 +276,11 @@ check(
   'and both',
   chip(`[there](files:${ID}#p=47&b=812)`),
   `<p><button type="button" class="file-chip" data-file="${ID}" data-page="47" data-block="812">there</button></p>`,
+)
+check(
+  'a time',
+  chip(`[at](files:${ID}#t=754)`),
+  `<p><button type="button" class="file-chip" data-file="${ID}" data-seconds="754">at</button></p>`,
 )
 ok(
   'a place that is not digits is not a chip',

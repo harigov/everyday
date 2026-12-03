@@ -433,9 +433,43 @@ fn a_document_is_left_out_on_the_terms_the_document_tools_refuse_on() {
     let (_dir, v, file) = with_a_file("labs.pdf", health);
     assert!(left_out(&v, file.id), "Health's files are for the health tools");
 
-    // Not a document at all.
-    let (_dir, v, file) = with_a_file("photo.jpg", ImportOptions::new(FileOrigin::Files));
+    // Not a document at all: nothing reads an archive.
+    let (_dir, v, file) = with_a_file("backup.zip", ImportOptions::new(FileOrigin::Files));
     assert!(left_out(&v, file.id));
+}
+
+/// A documents service that must not be asked: what a recording's words take a
+/// model to make, and a description of the screen does not wait for one.
+struct NotAsked;
+
+impl Documents for NotAsked {
+    fn text(&self, file: &FileEntry) -> jatayu_core::Result<Arc<DocText>> {
+        panic!("the screen asked for the words of {}", file.name)
+    }
+
+    fn search(&self, _query: &DocSearch) -> jatayu_core::Result<DocSearchPage> {
+        Ok(DocSearchPage::default())
+    }
+
+    fn index_status(&self) -> DocIndexStatus {
+        DocIndexStatus::default()
+    }
+}
+
+#[test]
+fn a_reader_on_a_recordings_transcript_is_said_without_waiting_for_the_words() {
+    let (_dir, v, file) = with_a_file("standup.m4a", ImportOptions::new(FileOrigin::Files));
+    let said =
+        describe(&assistant(&v).with_documents(Some(&NotAsked)), &reading(at(file.id, 2))).text;
+    assert!(said.contains("the transcript of the recording \"standup.m4a\""), "{said}");
+    assert!(said.contains("a recording"), "{said}");
+    assert!(said.contains("They are on page 2."), "{said}");
+    assert!(said.contains("read_document with pages \"2\""), "{said}");
+
+    let (_dir, v, photo) = with_a_file("photo.jpg", ImportOptions::new(FileOrigin::Files));
+    let said =
+        describe(&assistant(&v).with_documents(Some(&NotAsked)), &reading(at(photo.id, 1))).text;
+    assert!(said.contains("the description of the picture"), "{said}");
 }
 
 // ---- what the player is playing -----------------------------------------------
@@ -633,6 +667,10 @@ fn a_recording_in_files_is_described_on_the_terms_a_file_on_screen_is() {
     assert!(
         said.contains(&format!("what_was_said with file_id {} and at_ms 60000", file.id)),
         "{said}"
+    );
+    assert!(
+        said.contains(&format!("read_document or search_document with id {}", file.id)),
+        "the whole transcript can be read or searched too: {said}"
     );
     assert!(!quotes_mail, "a file's name is the person's, as the file tools have it");
 

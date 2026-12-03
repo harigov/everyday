@@ -234,8 +234,9 @@ pub(super) fn files_line(vault: &Vault, ids: &[FileId]) -> Option<String> {
     let what = if named.len() == 1 { "a file" } else { "files" };
     Some(format!(
         "[They attached {what} to this message: {}. A picture is shown to you with the \
-         message; to read a text file, call read_file with its id. When you mention a file in \
-         your reply, write it as a Markdown link whose target is its files: address, like \
+         message; to read a document's text, a recording's or film's transcript or a picture's \
+         description, call read_document with its id; a plain text file, read_file. When you mention \
+         a file in your reply, write it as a Markdown link whose target is its files: address, like \
          [name](files:id).]",
         named.join(", ")
     ))

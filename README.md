@@ -902,8 +902,36 @@ Only files in the folder you chose in Settings → Files are read, and only that
 folder is indexed — the whole of it, or the folders you name there. Each
 document is parsed once and kept, sealed, in the cache directory, keyed by its
 contents, so a moved or renamed file is not read again. Sealed files open and
-can be asked about, but are not indexed: they have no folder to choose. Office
-documents are not read, as they are not previewed. See `docs/plans/reading.md`.
+can be asked about, but are not indexed: they have no folder to choose. See
+`docs/plans/reading.md`.
+
+### Office files, recordings, films and pictures
+
+The same reader and the same questions work for **Word, PowerPoint, Excel,
+OpenDocument, CSV and RTF** files, read by our own code over the archives and
+XML they are made of (no office suite): a deck's slides are its pages, with
+their speaker notes; a spreadsheet's sheets are its sections.
+
+**Recordings and films are transcribed** by the transcriber chosen in Settings
+→ Models — podcasts, audiobooks, voice memos, lectures, videos — into
+paragraphs that know when they were said, with the file's own chapters (an
+M4B's, an MP3's) as headings. The assistant quotes the time, and the citation
+plays the file from there; while one plays, "what did she just say?" reads the
+paragraph at the playhead. Music is left alone, found by its tags and any
+lyrics it carries, unless you ask. **Pictures are described** by the Small
+model (else Medium), made small and stripped of where they were taken first,
+with any words they show read out, so "the receipt from the bakery" finds
+the photo. A transcript or a description is made once and kept beside the
+vault, sealed — never in your folder — and a long transcription carries on
+from where it stopped after a restart.
+
+Three switches under Settings → Files decide what is read unasked (recordings
+and films, music, pictures), within the folders you index; anything can be
+read on demand from its inspector, or by asking about it. A file you hand the
+assistant in a chat is started the moment it arrives, and an attachment in
+your mail — a deck, a PDF, a voice note — can be read the same way. An
+**Audiobooks** shelf in the library takes a recording, filled from its tags
+and cover. See `docs/plans/extraction.md`.
 
 ## Accounts
 

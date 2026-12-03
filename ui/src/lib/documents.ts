@@ -20,7 +20,8 @@
 // A page, and for anything but a PDF a block: the index of a paragraph, a
 // heading or a picture in the document's reading order. Written as a link
 // they are `files:<id>#p=47` and `files:<id>#b=812`; the assistant cites
-// with them and the reader opens on them.
+// with them and the reader opens on them. A recording or a film is cited by
+// the second it was said, `files:<id>#t=754`, which plays it from there.
 
 import type {
   DocChapterView,
@@ -30,6 +31,7 @@ import type {
   DocSection,
   FileEntry,
   FileId,
+  ReadingMode,
 } from './types'
 
 /** The extensions the reader opens, as the service reads them. */
@@ -43,9 +45,50 @@ export const DOC_EXTENSIONS: Readonly<Record<string, DocFormat>> = {
   html: 'html',
   htm: 'html',
   xhtml: 'html',
+  docx: 'docx',
+  docm: 'docx',
+  pptx: 'pptx',
+  pptm: 'pptx',
+  xlsx: 'xlsx',
+  xlsm: 'xlsx',
+  odt: 'odt',
+  odp: 'odp',
+  ods: 'ods',
+  csv: 'csv',
+  tsv: 'csv',
+  rtf: 'rtf',
+  mp3: 'audio',
+  m4a: 'audio',
+  m4b: 'audio',
+  aac: 'audio',
+  flac: 'audio',
+  wav: 'audio',
+  ogg: 'audio',
+  oga: 'audio',
+  opus: 'audio',
+  aiff: 'audio',
+  aif: 'audio',
+  mka: 'audio',
+  weba: 'audio',
+  mp4: 'video',
+  m4v: 'video',
+  mov: 'video',
+  mkv: 'video',
+  webm: 'video',
+  '3gp': 'video',
+  jpg: 'image',
+  jpeg: 'image',
+  png: 'image',
+  webp: 'image',
+  gif: 'image',
+  bmp: 'image',
+  heic: 'image',
+  heif: 'image',
 }
 
-/** The types that say a document is one when its name does not. */
+/** The types that say what a file is when its name does not, as
+ *  `DocFormat::of_mime` has them. Only recordings and films that can be
+ *  decoded: an `.avi`, a `.wma` or an `.mts` is no recording this reads. */
 const DOC_TYPES: Readonly<Record<string, DocFormat>> = {
   'application/pdf': 'pdf',
   'application/epub+zip': 'epub',
@@ -53,6 +96,49 @@ const DOC_TYPES: Readonly<Record<string, DocFormat>> = {
   'text/plain': 'text',
   'text/html': 'html',
   'application/xhtml+xml': 'html',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.oasis.opendocument.text': 'odt',
+  'application/vnd.oasis.opendocument.presentation': 'odp',
+  'application/vnd.oasis.opendocument.spreadsheet': 'ods',
+  'text/csv': 'csv',
+  'text/tab-separated-values': 'csv',
+  'application/rtf': 'rtf',
+  'text/rtf': 'rtf',
+  'image/jpeg': 'image',
+  'image/png': 'image',
+  'image/webp': 'image',
+  'image/gif': 'image',
+  'image/bmp': 'image',
+  'image/heic': 'image',
+  'image/heif': 'image',
+  'audio/mpeg': 'audio',
+  'audio/mp3': 'audio',
+  'audio/mp4': 'audio',
+  'audio/x-m4a': 'audio',
+  'audio/x-m4b': 'audio',
+  'audio/m4a': 'audio',
+  'audio/aac': 'audio',
+  'audio/flac': 'audio',
+  'audio/x-flac': 'audio',
+  'audio/wav': 'audio',
+  'audio/x-wav': 'audio',
+  'audio/wave': 'audio',
+  'audio/vnd.wave': 'audio',
+  'audio/ogg': 'audio',
+  'audio/opus': 'audio',
+  'audio/vorbis': 'audio',
+  'audio/webm': 'audio',
+  'audio/x-matroska': 'audio',
+  'audio/aiff': 'audio',
+  'audio/x-aiff': 'audio',
+  'video/mp4': 'video',
+  'video/x-m4v': 'video',
+  'video/quicktime': 'video',
+  'video/webm': 'video',
+  'video/x-matroska': 'video',
+  'video/3gpp': 'video',
 }
 
 /** What a person calls each format, as `DocFormat::phrase` does. */
@@ -62,6 +148,17 @@ export const DOC_FORMAT_PHRASES: Readonly<Record<DocFormat, string>> = {
   markdown: 'a Markdown document',
   text: 'a text file',
   html: 'a web page',
+  docx: 'a Word document',
+  pptx: 'a PowerPoint presentation',
+  xlsx: 'an Excel spreadsheet',
+  odt: 'an OpenDocument text',
+  odp: 'an OpenDocument presentation',
+  ods: 'an OpenDocument spreadsheet',
+  csv: 'a table of values (CSV)',
+  rtf: 'a Rich Text document',
+  audio: 'a recording',
+  video: 'a film',
+  image: 'a picture',
 }
 
 /** What a document is called in a line: `PDF`, `EPUB`, `Web page`. */
@@ -71,6 +168,17 @@ const FORMAT_NAMES: Readonly<Record<DocFormat, string>> = {
   markdown: 'Markdown',
   text: 'Text',
   html: 'Web page',
+  docx: 'Word',
+  pptx: 'PowerPoint',
+  xlsx: 'Excel',
+  odt: 'OpenDocument text',
+  odp: 'OpenDocument presentation',
+  ods: 'OpenDocument spreadsheet',
+  csv: 'CSV',
+  rtf: 'Rich Text',
+  audio: 'Recording',
+  video: 'Film',
+  image: 'Picture',
 }
 
 /** The steps a PDF is zoomed through, shared by `PdfView` and the reader's
@@ -85,18 +193,45 @@ export function docFormatOfName(name: string): DocFormat | null {
   return DOC_EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null
 }
 
+/** The format a declared type names: `DocFormat::of_mime`. Parameters
+ *  (`; charset=utf-8`) and case do not matter. */
+export function docFormatOfType(mime: string): DocFormat | null {
+  const type = (mime.split(';')[0] ?? '').trim().toLowerCase()
+  return DOC_TYPES[type] ?? null
+}
+
 /** The format of a catalogued file: its name first, then its type. */
 export function docFormatOf(file: Pick<FileEntry, 'name' | 'mime'>): DocFormat | null {
-  return docFormatOfName(file.name) ?? DOC_TYPES[file.mime] ?? null
+  return docFormatOfName(file.name) ?? docFormatOfType(file.mime)
+}
+
+/** How a format's words are got: parsed out of the file, listened to (a
+ *  recording or a film) or looked at (a picture). */
+export type HowRead = ReadingMode
+
+/** How a format's words are got, as `DocFormat::reading` has it: parsed out
+ *  of the file, listened to (a recording or a film) or looked at (a picture). */
+export function readingOf(format: DocFormat): ReadingMode {
+  if (format === 'audio' || format === 'video') return 'listen'
+  return format === 'image' ? 'look' : 'parse'
 }
 
 /**
- * Whether the reader can open this file now: it is a document the service
- * reads, and it is in the folder -- a trashed or missing file has nothing to
- * read from. A sealed file is readable like any other; it is only left out
- * of the search index.
+ * Whether the reader's "Read" is offered for this file now: it is a document
+ * the service parses, and it is in the folder -- a trashed or missing file
+ * has nothing to read from. A recording or a picture is not one of these: its
+ * words are made by a model and are shown as "Contents" (`hasContents`),
+ * though the reader opens a transcript too once there is one. A sealed file
+ * is readable like any other; it is only left out of the search index.
  */
 export function isReadable(file: Pick<FileEntry, 'name' | 'mime' | 'status'>): boolean {
+  const format = docFormatOf(file)
+  return file.status.state === 'present' && format !== null && readingOf(format) === 'parse'
+}
+
+/** Whether the file has words of any kind -- parsed, transcribed or
+ *  described -- to show under "Contents" in Files. */
+export function hasContents(file: Pick<FileEntry, 'name' | 'mime' | 'status'>): boolean {
   return file.status.state === 'present' && docFormatOf(file) !== null
 }
 
@@ -106,6 +241,8 @@ export function isReadable(file: Pick<FileEntry, 'name' | 'mime' | 'status'>): b
 export interface FilePlace {
   page?: number
   block?: number
+  /** Where in a recording or a film, in whole seconds. */
+  seconds?: number
 }
 
 /** What `parseFileLink` finds in a `files:` link. */
@@ -117,9 +254,13 @@ export interface FileLink extends FilePlace {
 /** A UUID with or without its hyphens: the only thing a `files:` link names. */
 const FILE_ID = '[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}'
 
-/** `files:<id>`, then optionally `#p=47`, `#b=812` or both, joined by `&`.
- *  Digits only, and not many of them: nothing here can be more than that. */
-const FILE_LINK = new RegExp(`^files:(${FILE_ID})(?:#([pb]=\\d{1,9}(?:&[pb]=\\d{1,9})?))?$`, 'i')
+/** `files:<id>`, then optionally `#p=47`, `#b=812` or `#t=754`, up to one of
+ *  each, joined by `&`. Digits only, and not many of them: nothing here can
+ *  be more than that. */
+const FILE_LINK = new RegExp(
+  `^files:(${FILE_ID})(?:#([pbt]=\\d{1,9}(?:&[pbt]=\\d{1,9}){0,2}))?$`,
+  'i',
+)
 
 /** An id written the way the catalog writes ids. */
 function hyphenated(id: string): string {
@@ -141,11 +282,14 @@ export function fileLink(id: FileId, place: FilePlace = {}): string {
   if (place.block !== undefined && Number.isInteger(place.block) && place.block >= 0) {
     parts.push(`b=${place.block}`)
   }
+  if (place.seconds !== undefined && Number.isInteger(place.seconds) && place.seconds >= 0) {
+    parts.push(`t=${place.seconds}`)
+  }
   return parts.length > 0 ? `files:${id}#${parts.join('&')}` : `files:${id}`
 }
 
 /** Read a `files:` link; `null` for anything else, including a link whose
- *  place is not plain digits. */
+ *  place is not plain digits. A place named twice keeps the last. */
 export function parseFileLink(href: string): FileLink | null {
   const m = FILE_LINK.exec(href.trim())
   if (!m) return null
@@ -153,14 +297,47 @@ export function parseFileLink(href: string): FileLink | null {
   for (const pair of (m[2] ?? '').split('&')) {
     if (pair === '') continue
     const value = Number(pair.slice(2))
-    if (pair[0]!.toLowerCase() === 'p') {
+    const key = pair[0]!.toLowerCase()
+    if (key === 'p') {
       // Pages count from 1; a citation of page 0 names nothing.
       if (value >= 1) link.page = value
-    } else {
+    } else if (key === 'b') {
       link.block = value
+    } else {
+      link.seconds = value
     }
   }
   return link
+}
+
+/** Where a `files:` link points, for whatever opens it: the file, the place
+ *  in a document to open the reader on, and the millisecond to play a
+ *  recording from. `null` for anything that is not a `files:` link. */
+export interface FileTarget {
+  file: FileId
+  place: { page?: number; block?: number }
+  atMs: number | null
+}
+
+/** Read `href` as a place to go: `files:<id>#p=`, `#b=` or `#t=<seconds>`. */
+export function fileLinkTarget(href: string): FileTarget | null {
+  const link = parseFileLink(href)
+  if (!link) return null
+  const place: FileTarget['place'] = {}
+  if (link.page !== undefined) place.page = link.page
+  if (link.block !== undefined) place.block = link.block
+  return { file: link.file, place, atMs: link.seconds === undefined ? null : link.seconds * 1000 }
+}
+
+/** The time a block of a recording is said at, as a clock: `4:07`, and
+ *  `1:02:09` past the hour. For the reader's timed blocks and chapter lists. */
+export function clockOf(ms: number): string {
+  const total = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const ss = String(s).padStart(2, '0')
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
 }
 
 // ── Reading the outline ───────────────────────────────────────────────────

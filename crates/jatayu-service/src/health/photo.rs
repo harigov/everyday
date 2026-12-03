@@ -19,30 +19,21 @@
 //!
 //! # What this file lends the others
 //!
-//! [`ask_with_pictures`] and [`model`]: the one-shot structured request
-//! [`crate::quick::run_prompt_within`] makes, for a message that carries
-//! pictures, which that function's text-only signature cannot. Lab extraction
+//! [`ask_with_pictures`] and [`model`]: the model a tier runs on, and the
+//! one-shot structured request about pictures
+//! ([`crate::quick::run_prompt_with_pictures`]). Lab extraction
 //! from a scanned page ([`super::extract`]) is the other caller.
 
 use crate::error::{CommandError, CommandResult, codes};
 use crate::pictures::{self, Prepared};
 use crate::service::{Service, blocking};
-use base64::Engine as _;
 use jatayu_core::Vault;
 use jatayu_core::health::{MealItem, Nutrients};
 use jatayu_core::id::FileId;
 use jatayu_core::llm::{ModelAccess, ModelTier};
-use rig_agent::AgentBuilder;
-use rig_agent::agent::OutputMode;
-use rig_agent::completion::Message;
-use rig_agent::completion::message::{ImageMediaType, UserContent};
-use rig_agent::core::client::completion::CompletionClient;
-use rig_agent::core::message::ToolChoice;
-use rig_agent::core::tool::{PortableDynamicTool, ToolOutput};
-use rig_agent::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long a photo may be thought about: a picture in, a short list out.
@@ -334,17 +325,10 @@ pub(super) async fn model(vault: &Arc<Vault>, tier: ModelTier) -> CommandResult<
     .await
 }
 
-/// How many turns one ask may take: one to call `submit`, and one spare for a
-/// model that opens with a sentence first. As [`crate::quick`] has it.
-const MAX_TURNS: usize = 2;
-
 /// One request, no tools but `submit`, tool choice forced -- what
 /// [`crate::quick::run_prompt_within`] does, for a message that has `pictures`
-/// after its `text`. The answer is the arguments of the `submit` call, which
-/// `schema` describes.
-///
-/// A model that cannot see says so in its own words, and that is turned into
-/// the sentence [`crate::llm::refused_pictures`] has for it.
+/// after its `text`: [`crate::quick::run_prompt_with_pictures`] against the
+/// model `access` names.
 pub(super) async fn ask_with_pictures(
     access: &ModelAccess,
     system: &str,
@@ -353,74 +337,18 @@ pub(super) async fn ask_with_pictures(
     schema: Value,
     within: Duration,
 ) -> CommandResult<Value> {
-    let model = &access.config.model;
     let client = crate::llm::client_for(access)
         .map_err(|e| CommandError::new(codes::QUICK, format!("could not reach the model: {e}")))?;
-
-    let answer: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
-    let sink = answer.clone();
-    let submit = PortableDynamicTool::new(
-        "submit",
-        "Submit the answer. Call this exactly once.",
+    crate::quick::run_prompt_with_pictures(
+        client,
+        &access.config.model,
+        system,
+        text,
+        pictures,
         schema,
-        move |arguments: Value| {
-            let sink = sink.clone();
-            Box::pin(async move {
-                // First call wins, as in `quick`.
-                let mut slot = sink.lock().expect("the answer slot is never poisoned");
-                if slot.is_none() {
-                    *slot = Some(arguments);
-                }
-                Ok(ToolOutput::from(json!({ "ok": true })))
-            })
-        },
-    );
-    let builder = AgentBuilder::new(client.completion_model(&model.model))
-        .preamble(&format!("{system}\n\nCall the `submit` function with your answer."))
-        .default_max_turns(MAX_TURNS)
-        .tool_choice(ToolChoice::Required)
-        .output_mode(OutputMode::Tool);
-    let builder = crate::llm::configure(builder, model);
-    let agent = builder.portable_dynamic_tool(submit).build();
-
-    let timeout = within.max(crate::quick::timeout_for(model));
-    let asked = agent.prompt(message(text, pictures)).max_turns(MAX_TURNS);
-    match tokio::time::timeout(timeout, asked).await {
-        Ok(Ok(_)) => {}
-        // A model that ran out of turns may still have submitted.
-        Ok(Err(e)) => {
-            if answer.lock().expect("not poisoned").is_none() {
-                let raw = e.to_string();
-                let said = crate::llm::refused_pictures(&raw, model)
-                    .filter(|_| !pictures.is_empty())
-                    .unwrap_or_else(|| crate::llm::friendly_for(&raw, model));
-                return Err(CommandError::new(codes::QUICK, said));
-            }
-        }
-        Err(_) => {
-            return Err(CommandError::new(
-                codes::QUICK,
-                format!("the model took longer than {}s", timeout.as_secs()),
-            ));
-        }
-    }
-    answer
-        .lock()
-        .expect("the answer slot is never poisoned")
-        .take()
-        .ok_or_else(|| CommandError::new(codes::QUICK, "the model did not answer"))
-}
-
-/// `text`, then each picture, as the one message a model is asked.
-fn message(text: &str, pictures: &[Prepared]) -> Message {
-    let mut content = vec![UserContent::text(text)];
-    for picture in pictures {
-        let media =
-            if picture.mime == "image/png" { ImageMediaType::PNG } else { ImageMediaType::JPEG };
-        let data = base64::engine::general_purpose::STANDARD.encode(&picture.bytes);
-        content.push(UserContent::image_base64(data, Some(media), None));
-    }
-    Message::User { content }
+        within,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -611,19 +539,5 @@ mod tests {
         assert!(item["properties"]["doubt"].is_object());
         let required = item["required"].as_array().unwrap();
         assert!(!required.iter().any(|r| r == "doubt"), "a doubt is only for what is doubtful");
-    }
-
-    #[test]
-    fn a_message_carries_its_words_then_each_picture() {
-        let pictures = [
-            Prepared { bytes: vec![1, 2, 3], mime: "image/jpeg", width: 1, height: 1 },
-            Prepared { bytes: vec![4, 5], mime: "image/png", width: 1, height: 1 },
-        ];
-        let Message::User { content } = message("Estimate this meal.", &pictures) else {
-            panic!("a message from the user");
-        };
-        assert_eq!(content.len(), 3);
-        assert!(matches!(content[0], UserContent::Text(_)));
-        assert!(content[1..].iter().all(|c| matches!(c, UserContent::Image(_))));
     }
 }

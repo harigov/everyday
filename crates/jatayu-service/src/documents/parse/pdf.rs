@@ -419,6 +419,7 @@ fn sections(doc: &Document, blocks: &[DocBlock]) -> Vec<DocSection> {
         let at = at.unwrap_or(first);
         last = Some((page, at));
         sections.push(DocSection {
+            at_ms: None,
             title: entry.title,
             level: entry.level,
             page: 0,

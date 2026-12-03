@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use jatayu_core::agent::tools::{self, ToolContext};
 use jatayu_core::documents::{
     DocBlock, DocBlockKind, DocFormat, DocIndexStatus, DocSearch, DocSearchHit, DocSearchPage,
-    DocText, Documents,
+    DocText, Documents, MediaFacts,
 };
 use jatayu_core::files::{FileOrigin, ImportOptions};
 use jatayu_core::{FileEntry, FileId, Vault};
@@ -33,6 +33,19 @@ impl Documents for Library {
         self.texts.get(&file.id).cloned().ok_or_else(|| {
             jatayu_core::Error::Invalid(format!("the fake has no text for {}", file.name))
         })
+    }
+
+    /// A mail attachment: the talk's slides, when that is what it is called.
+    fn text_of_bytes(
+        &self,
+        name: &str,
+        _mime: &str,
+        bytes: &[u8],
+    ) -> jatayu_core::Result<Arc<DocText>> {
+        match (name, bytes) {
+            ("deck.pptx", b"slides") => Ok(Arc::new(a_talk())),
+            _ => Err(jatayu_core::Error::Invalid(format!("the fake cannot read {name}"))),
+        }
     }
 
     fn search(&self, query: &DocSearch) -> jatayu_core::Result<DocSearchPage> {
@@ -99,6 +112,57 @@ fn a_long_book() -> DocText {
 }
 
 /// A page of notes in Markdown.
+/// A voice memo's transcript: a chapter heading and three paragraphs, each with
+/// the time it was said, as the listening makes one. `complete` false makes it
+/// one saved partway.
+fn a_recording(complete: bool) -> DocText {
+    let mut memo = DocText::new(DocFormat::Audio);
+    let timed = |kind, level, text: &str, at_ms| DocBlock {
+        kind,
+        level,
+        text: text.into(),
+        at_ms: Some(at_ms),
+        ..Default::default()
+    };
+    memo.blocks = vec![
+        timed(DocBlockKind::Heading, 1, "Opening", 0),
+        timed(DocBlockKind::Paragraph, 0, "Welcome to the memo.", 1_000),
+        timed(DocBlockKind::Paragraph, 0, "Mortimer rode out at dawn.", 723_000),
+        timed(DocBlockKind::Paragraph, 0, "Then it rained for an hour.", 3_723_000),
+    ];
+    memo.assign_synthetic_pages();
+    memo.sections_from_headings();
+    memo.link_sections();
+    memo.sections[0].at_ms = Some(0);
+    memo.media = Some(MediaFacts {
+        duration_ms: Some(4_000_000),
+        source: "Transcribed by Parakeet".into(),
+        album: format!("Field notes{}", '\u{e0041}'),
+        complete,
+        done_ms: 3_800_000,
+        ..Default::default()
+    });
+    memo
+}
+
+/// A talk in PowerPoint: a page and a section a slide.
+fn a_talk() -> DocText {
+    let mut talk = DocText::new(DocFormat::Pptx);
+    talk.blocks = vec![
+        heading(1, "Slide 1: Mortimer"),
+        para("Who he was.".into()),
+        heading(1, "Slide 2"),
+        para("Where he went.".into()),
+    ];
+    for (block, page) in talk.blocks.iter_mut().zip([1, 1, 2, 2]) {
+        block.page = page;
+    }
+    talk.pages = 2;
+    talk.sections_from_headings();
+    talk.link_sections();
+    talk
+}
+
 fn some_notes() -> DocText {
     let mut notes = DocText::new(DocFormat::Markdown);
     notes.blocks = vec![heading(1, "Notes"), para("Mortimer called.".into())];
@@ -114,7 +178,9 @@ struct World {
     novel: FileEntry,
     notes: FileEntry,
     labs: FileEntry,
-    csv: FileEntry,
+    json: FileEntry,
+    slides: FileEntry,
+    memo: FileEntry,
     /// Last, so that it goes after the vault that is open inside it.
     _dir: tempfile::TempDir,
 }
@@ -158,7 +224,9 @@ fn world() -> World {
     };
     let novel = vault.import_bytes(b"epub", "novel.epub", &into("Books")).unwrap();
     let notes = vault.import_bytes(b"# Notes", "notes.md", &into("Papers")).unwrap();
-    let csv = vault.import_bytes(b"a,b", "data.csv", &into("Books")).unwrap();
+    let json = vault.import_bytes(b"{}", "data.json", &into("Books")).unwrap();
+    let slides = vault.import_bytes(b"pptx", "talk.pptx", &into("Papers")).unwrap();
+    let memo = vault.import_bytes(b"m4a", "memo.m4a", &into("Books")).unwrap();
     let sealed = ImportOptions { encrypted: Some(true), ..ImportOptions::new(FileOrigin::Health) };
     let labs = vault.import_bytes(b"TSH 5.6", "labs.md", &sealed).unwrap();
 
@@ -166,8 +234,10 @@ fn world() -> World {
     texts.insert(novel.id, Arc::new(a_long_book()));
     texts.insert(notes.id, Arc::new(some_notes()));
     texts.insert(labs.id, Arc::new(some_notes()));
+    texts.insert(memo.id, Arc::new(a_recording(true)));
+    texts.insert(slides.id, Arc::new(a_talk()));
     let docs = Library { texts, found: DocSearchPage::default(), asked: Mutex::new(Vec::new()) };
-    World { vault, docs, novel, notes, labs, csv, _dir: dir }
+    World { vault, docs, novel, notes, labs, json, slides, memo, _dir: dir }
 }
 
 fn id(file: &FileEntry) -> String {
@@ -393,15 +463,84 @@ fn every_tool_says_so_when_there_are_no_documents_to_read() {
 fn a_file_that_is_not_a_document_is_sent_to_the_tools_that_read_it() {
     let w = world();
     for tool in ["document_outline", "read_document"] {
-        let err = w.refused(tool, json!({ "id": id(&w.csv) }));
+        let err = w.refused(tool, json!({ "id": id(&w.json) }));
         assert!(err.contains("not a document") && err.contains("read_file"), "{tool}: {err}");
+        assert!(err.contains("PowerPoint") && err.contains("recordings"), "{tool}: {err}");
     }
-    let err = w.refused("search_document", json!({ "id": id(&w.csv), "query": "a" }));
+    let err = w.refused("search_document", json!({ "id": id(&w.json), "query": "a" }));
     assert!(err.contains("read_file"), "{err}");
 
-    // And read_file sends a book the other way.
+    // And read_file sends a book, an Office file and a recording the other way.
     let epub = w.refused("read_file", json!({ "id": id(&w.novel) }));
     assert!(epub.contains("read_document") && epub.contains("an EPUB book"), "{epub}");
+    let talk = w.refused("read_file", json!({ "id": id(&w.slides) }));
+    assert!(talk.contains("read_document") && talk.contains("a PowerPoint"), "{talk}");
+    let memo = w.refused("read_file", json!({ "id": id(&w.memo) }));
+    assert!(memo.contains("read_document") && memo.contains("transcript"), "{memo}");
+}
+
+#[test]
+fn a_presentation_is_read_by_its_slides() {
+    let w = world();
+    let out = w.call("document_outline", json!({ "id": id(&w.slides) }));
+    assert_eq!(out["format"], "pptx");
+    assert_eq!(out["ownPages"], true, "a slide is a page");
+    assert_eq!(out["untrusted_text"]["sections"][0]["title"], "Slide 1: Mortimer");
+    let read = w.call("read_document", json!({ "id": id(&w.slides), "pages": "2" }));
+    assert!(text_of(&read).contains("Where he went."), "{read}");
+}
+
+#[test]
+fn a_recording_is_read_with_its_times_and_cited_by_the_second() {
+    let w = world();
+    let out = w.call("document_outline", json!({ "id": id(&w.memo) }));
+    assert_eq!(out["format"], "audio");
+    assert_eq!(out["kind"], "a recording");
+    assert_eq!(out["duration"], "1:06:40");
+    assert_eq!(out["source"], "Transcribed by Parakeet");
+    assert!(out.get("partial").is_none(), "{out}");
+    // The tags are the file's own words: hidden characters out, under untrusted_text.
+    assert_eq!(out["untrusted_text"]["album"], "Field notes");
+    let chapter = &out["untrusted_text"]["sections"][0];
+    assert_eq!(chapter["at"], "0:00");
+    assert_eq!(chapter["link"], format!("files:{}#t=0", id(&w.memo)));
+
+    // Every paragraph starts with the time it was said, and no page lines
+    // come between them.
+    let read = w.call("read_document", json!({ "id": id(&w.memo) }));
+    let said = text_of(&read);
+    assert!(said.contains("[12:03] Mortimer rode out at dawn."), "{said}");
+    assert!(said.contains("[1:02:03] Then it rained"), "{said}");
+    assert!(!said.contains("[Page"), "{said}");
+    assert_eq!(read["fromAt"], format!("files:{}#t=0", id(&w.memo)));
+}
+
+#[test]
+fn a_transcript_saved_partway_says_so() {
+    let mut w = world();
+    w.docs.texts.insert(w.memo.id, Arc::new(a_recording(false)));
+    let out = w.call("document_outline", json!({ "id": id(&w.memo) }));
+    assert_eq!(out["partial"], true);
+    assert_eq!(out["heardTo"], "1:03:20");
+    assert!(out["partialNote"].as_str().unwrap().contains("only partway"), "{out}");
+    let read = w.call("read_document", json!({ "id": id(&w.memo) }));
+    assert_eq!(read["partial"], true);
+}
+
+#[test]
+fn a_hit_in_a_recording_carries_its_time_and_a_link_that_plays_it() {
+    let mut w = world();
+    let mut found = hit(&w.memo, 2, 1, "Opening", "Mortimer rode out at dawn.");
+    found.at_ms = Some(723_000);
+    w.docs.found = DocSearchPage { hits: vec![found], total: 1, indexing: false, next_offset: 1 };
+    let out = w.call("search_documents", json!({ "query": "mortimer" }));
+    let first = &out["hits"][0];
+    assert_eq!(first["at"], "12:03");
+    assert_eq!(first["link"], format!("files:{}#t=723", id(&w.memo)));
+
+    let one = w.call("search_document", json!({ "id": id(&w.memo), "query": "mortimer" }));
+    assert_eq!(one["hits"][0]["at"], "12:03");
+    assert_eq!(one["hits"][0]["link"], format!("files:{}#t=723", id(&w.memo)));
 }
 
 #[test]
@@ -441,6 +580,7 @@ fn with_the_assistant_shut_out_of_their_files_nothing_is_read_or_searched() {
 
 fn hit(file: &FileEntry, block: u32, page: u32, section: &str, snippet: &str) -> DocSearchHit {
     DocSearchHit {
+        at_ms: None,
         file: file.id,
         block,
         page,
@@ -550,4 +690,145 @@ fn nothing_found_across_documents_says_what_to_try_and_whether_it_is_still_index
     w.docs.found.indexing = false;
     let out = w.call("search_documents", json!({ "query": "zeppelin" }));
     assert!(out["note"].as_str().unwrap().contains("Try other words"), "{out}");
+    assert!(out["note"].as_str().unwrap().contains("still being transcribed"), "{out}");
+}
+
+#[test]
+fn a_search_of_a_partway_transcript_says_what_it_has_not_heard() {
+    let mut w = world();
+    w.docs.texts.insert(w.memo.id, Arc::new(a_recording(false)));
+    let out = w.call("search_document", json!({ "id": id(&w.memo), "query": "zeppelin" }));
+    assert_eq!(out["hits"], json!([]));
+    assert_eq!(out["partial"], true);
+    assert_eq!(out["heardTo"], "1:03:20");
+    assert!(out["note"].as_str().unwrap().contains("not yet heard"), "{out}");
+
+    // A whole one carries no such marker.
+    w.docs.texts.insert(w.memo.id, Arc::new(a_recording(true)));
+    let out = w.call("search_document", json!({ "id": id(&w.memo), "query": "zeppelin" }));
+    assert!(out.get("partial").is_none(), "{out}");
+    assert!(!out["note"].as_str().unwrap().contains("not yet heard"), "{out}");
+}
+
+// ---- read_attachment --------------------------------------------------------
+
+/// A message with three attachments: slides that were downloaded, a recording
+/// that was not (over the account's size limit), and a zip nothing reads.
+fn a_message_with_attachments(
+    w: &World,
+) -> (jatayu_core::id::ThreadId, jatayu_core::id::MailMessageId) {
+    use jatayu_core::account::{Account, Provider};
+    use jatayu_core::id::{MailMessageId, PackId, ThreadId};
+    use jatayu_core::mail::{
+        Address, Body, CategorySource, Mailbox, MailboxRole, Message, MessageFlags, PartRef,
+    };
+    use jatayu_core::packstore::PackRef;
+    use jatayu_core::store::mail::IngestMessage;
+
+    let mut account = Account::new(Provider::Custom, "me@example.com");
+    account.services.mail = true;
+    w.vault.save_account(&account).unwrap();
+    let mailbox = Mailbox::new(account.id, "inbox", MailboxRole::Inbox);
+    w.vault.save_mailbox(&mailbox).unwrap();
+
+    let (id, thread) = (MailMessageId::new(), ThreadId::new());
+    let message = Message {
+        id,
+        account_id: account.id,
+        thread_id: thread,
+        message_id_header: "<deck@example.com>".into(),
+        date: "2026-09-08T09:00:00Z".parse().unwrap(),
+        from: Address::new("Ann", "ann@example.org"),
+        to: vec![Address::bare("me@example.com")],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: Vec::new(),
+        subject: "The deck".into(),
+        snippet: "Attached.".into(),
+        flags: MessageFlags::default(),
+        labels: Vec::new(),
+        has_attachments: true,
+        size: 100,
+        category: None,
+        category_source: CategorySource::Rules,
+        pack: PackRef { account: account.id.to_string(), pack: PackId::new(), offset: 0, len: 0 },
+        gmail: None,
+        invite: None,
+        unsubscribe: None,
+    };
+    w.vault
+        .ingest_mail(account.id, vec![IngestMessage { message, mailbox: mailbox.id, uid: 1 }])
+        .unwrap();
+
+    let blob = w.vault.put_blob(b"slides").unwrap();
+    let part = |name: &str, mime: &str, size: u64, blob| PartRef {
+        cid: None,
+        filename: Some(name.into()),
+        mime_type: mime.into(),
+        size,
+        blob,
+        attached: true,
+    };
+    let body = Body {
+        message_id: id,
+        html_sanitised: String::new(),
+        text: "Attached.".into(),
+        quoted_ranges: Vec::new(),
+        signature_range: None,
+        parts: vec![
+            part("deck.pptx", "application/octet-stream", 6, Some(blob)),
+            part("talk.m4a", "audio/mp4", 900_000_000, None),
+            part("backup.zip", "application/zip", 6, Some(blob)),
+        ],
+        remote_images: Vec::new(),
+    };
+    w.vault.save_body(&body).unwrap();
+    (thread, id)
+}
+
+#[test]
+fn an_attachment_is_listed_by_part_and_read_like_a_document() {
+    let w = world();
+    let (thread, message) = a_message_with_attachments(&w);
+
+    let thread = w.call("read_thread", json!({ "thread_id": thread.to_string() }));
+    let parts = thread["messages"][0]["attachments"].as_array().unwrap();
+    assert_eq!(parts.len(), 3);
+    assert_eq!((parts[0]["part"].as_u64(), parts[0]["readable"].as_bool()), (Some(0), Some(true)));
+    assert_eq!(parts[0]["type"], "application/octet-stream");
+    assert_eq!(parts[1]["readable"], false, "not downloaded: {thread}");
+    assert_eq!(parts[2]["readable"], false, "nothing reads a zip");
+
+    let read = w.call("read_attachment", json!({ "message_id": message.to_string(), "part": 0 }));
+    assert_eq!(read["name"], "deck.pptx");
+    assert_eq!(read["format"], "a PowerPoint presentation");
+    assert_eq!(read["totalPages"], 2);
+    // The sender's words are under untrusted_text, page lines and all.
+    assert!(
+        text_of(&read).contains("[Page 2]") && text_of(&read).contains("Where he went."),
+        "{read}"
+    );
+    let carried = w.call(
+        "read_attachment",
+        json!({ "message_id": message.to_string(), "part": 0, "pages": "2" }),
+    );
+    assert!(!text_of(&carried).contains("Who he was."), "{carried}");
+}
+
+#[test]
+fn an_attachment_that_cannot_be_read_says_why_and_what_to_do() {
+    let w = world();
+    let (_thread, message) = a_message_with_attachments(&w);
+    let ask = |part: u32| json!({ "message_id": message.to_string(), "part": part });
+
+    let err = w.refused("read_attachment", ask(1));
+    assert!(err.contains("not downloaded yet") && err.contains("opened in Mail"), "{err}");
+    let err = w.refused("read_attachment", ask(2));
+    assert!(err.contains("not a kind of file") && err.contains("opened in Mail"), "{err}");
+    let err = w.refused("read_attachment", ask(7));
+    assert!(err.contains("3 attachment parts"), "{err}");
+
+    let bare = ToolContext { documents: None, ..ctx(&w.vault) };
+    let err = tools::dispatch(&bare, "read_attachment", &ask(0)).unwrap_err().to_string();
+    assert!(err.contains("not available right now"), "{err}");
 }

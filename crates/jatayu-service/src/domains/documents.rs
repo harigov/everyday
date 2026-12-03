@@ -11,7 +11,7 @@ use std::sync::Arc;
 use jatayu_core::Vault;
 use jatayu_core::documents::{
     DocChapterView, DocFormat, DocHit, DocIndexStatus, DocOutline, DocSearch, DocSearchPage,
-    READER_BLOCK_KEY, READER_PAGE_KEY,
+    FileContents, READER_BLOCK_KEY, READER_PAGE_KEY,
 };
 use jatayu_core::files::{FileEntry, FileUpdate, PropValue};
 use jatayu_core::id::FileId;
@@ -266,6 +266,11 @@ fn save_place(
     if was_page == Some(page) {
         return Ok(false);
     }
+    // An audiobook's transcript has pages of its own, but the item is in
+    // minutes: the reader's page is not where the listener has got to.
+    if DocFormat::of_file(&file).is_some_and(DocFormat::is_media) {
+        return Ok(false);
+    }
     match move_items(vault, state, &file, page, now) {
         Ok(moved) => Ok(moved > 0),
         Err(e) => {
@@ -301,6 +306,16 @@ fn move_items(
     // runs on every page somebody turns.
     let mut owners = vault.items_with_file(file.id)?;
     owners.retain(counts_in_pages);
+    // A shelf that counts in minutes or episodes is not the reader's to move,
+    // even for an item that has no progress yet.
+    owners.retain(|item| {
+        vault.kind(item.kind_id).map_or(true, |kind| {
+            let unit = kind.progress_unit.trim();
+            unit.is_empty()
+                || unit.eq_ignore_ascii_case("page")
+                || unit.eq_ignore_ascii_case("pages")
+        })
+    });
     if owners.is_empty() {
         return Ok(0);
     }
@@ -325,7 +340,14 @@ async fn documents_status(
     _args: Nothing,
 ) -> CommandResult<DocIndexStatus> {
     let vault = svc.require()?;
-    blocking(move || Ok(svc.documents()?.status(&vault))).await
+    blocking(move || status_of(&svc, &vault)).await
+}
+
+/// The index's status with how listening and looking stand laid over it.
+fn status_of(svc: &Arc<Service>, vault: &Arc<Vault>) -> CommandResult<DocIndexStatus> {
+    let mut status = svc.documents()?.status(vault);
+    status.media = crate::extract::queue::status(svc, vault);
+    Ok(status)
 }
 
 async fn reindex_documents(
@@ -335,9 +357,43 @@ async fn reindex_documents(
 ) -> CommandResult<DocIndexStatus> {
     let vault = svc.require()?;
     blocking(move || {
-        let state = svc.documents()?;
-        state.reindex();
-        Ok(state.status(&vault))
+        svc.documents()?.reindex();
+        status_of(&svc, &vault)
+    })
+    .await
+}
+
+/// Where one file's words stand, for its inspector: ready (with the first
+/// of them), waiting, at work, failed, or not read and why. See
+/// [`crate::extract::contents`].
+async fn file_contents(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: DocumentRef,
+) -> CommandResult<FileContents> {
+    let vault = svc.require()?;
+    blocking(move || {
+        let file = file_for(&ctx, &vault, args.id)?;
+        Ok(crate::extract::contents(&svc, &vault, &file)?)
+    })
+    .await
+}
+
+/// "Read now": put a recording, a film or a picture at the front of the
+/// queue to be listened to or looked at, whatever the switches in Settings
+/// → Files say and whether or not it is in an indexed folder (a person asked
+/// for this one), forgetting an earlier failure; a document is parsed now.
+/// Answers with where it then stands. Session work, not a record: listed in
+/// `command::INVISIBLE`.
+async fn extract_file(
+    svc: Arc<Service>,
+    ctx: Ctx,
+    args: DocumentRef,
+) -> CommandResult<FileContents> {
+    let vault = svc.require()?;
+    blocking(move || {
+        let file = file_for(&ctx, &vault, args.id)?;
+        Ok(crate::extract::read_now(&svc, &vault, &file)?)
     })
     .await
 }
@@ -386,6 +442,18 @@ pub static COMMANDS: &[crate::command::Command] = &[
         name: "reindex_documents", scope: Files, effect: Write,
         args: Nothing, returns: "DocIndexStatus", signature: &[],
         run: reindex_documents,
+    },
+    command! {
+        name: "file_contents", scope: Files, effect: Read,
+        args: DocumentRef, returns: "FileContents",
+        signature: &[("id", "FileId", true)],
+        run: file_contents,
+    },
+    command! {
+        name: "extract_file", scope: Files, effect: Write,
+        args: DocumentRef, returns: "FileContents",
+        signature: &[("id", "FileId", true)],
+        run: extract_file,
     },
 ];
 
@@ -480,12 +548,12 @@ mod tests {
     #[tokio::test]
     async fn what_is_not_a_document_or_is_in_the_trash_is_refused_with_words() {
         let (_home, _folder, svc, vault) = open();
-        let picture = plain(&vault, "holiday.png", b"\x89PNG\r\n\x1a\n");
+        let picture = plain(&vault, "holiday.zip", b"PK\x03\x04");
         let e = document_outline(svc.clone(), Ctx::local(), DocumentRef { id: picture.id })
             .await
             .unwrap_err();
         assert_eq!(e.code, codes::INVALID);
-        assert!(e.message.contains("holiday.png"), "{e}");
+        assert!(e.message.contains("holiday.zip"), "{e}");
         let e = save_reader_position(
             svc.clone(),
             Ctx::local(),
@@ -634,6 +702,40 @@ mod tests {
         for moved in [capitals, fresh] {
             let moved = progress(moved).expect("in pages, so moved");
             assert_eq!((moved.position, moved.unit.as_str()), (4, "page"));
+        }
+    }
+    #[tokio::test]
+    async fn a_recording_or_a_minutes_shelf_does_not_take_the_readers_page() {
+        let (_home, _folder, svc, vault) = open();
+        vault.seed_library().unwrap();
+        let kinds = vault.kinds().unwrap();
+        let pages = kinds.iter().find(|k| k.progress_unit.eq_ignore_ascii_case("page")).unwrap();
+        let minutes = kinds.iter().find(|k| k.progress_unit.eq_ignore_ascii_case("minute"));
+
+        // An audiobook's transcript read in the reader: the item is in minutes.
+        let audio = plain(&vault, "book.mp3", b"some sound");
+        let mut book = Item::new(pages.id, "Audiobook");
+        book.files = vec![audio.id];
+        vault.save_item(&book).unwrap();
+        let mut text =
+            jatayu_core::documents::DocText::new(jatayu_core::documents::DocFormat::Audio);
+        text.blocks
+            .push(jatayu_core::documents::DocBlock { text: "words".into(), ..Default::default() });
+        svc.documents().unwrap().kept().put(&audio.hash, &text).unwrap();
+        let args = SaveReaderPosition { id: audio.id, page: 5, block: None };
+        save_reader_position(svc.clone(), Ctx::local(), args).await.unwrap();
+        assert!(vault.item(book.id).unwrap().progress.is_none());
+        assert!(vault.file(audio.id).unwrap().properties.contains_key(READER_PAGE_KEY));
+
+        // A document on a shelf that counts in minutes, with no progress yet.
+        if let Some(minutes) = minutes {
+            let file = plain(&vault, "script.txt", b"one two three");
+            let mut film = Item::new(minutes.id, "Film");
+            film.files = vec![file.id];
+            vault.save_item(&film).unwrap();
+            let args = SaveReaderPosition { id: file.id, page: 2, block: None };
+            save_reader_position(svc.clone(), Ctx::local(), args).await.unwrap();
+            assert!(vault.item(film.id).unwrap().progress.is_none());
         }
     }
 }
