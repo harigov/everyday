@@ -991,10 +991,11 @@ pub fn refused_pictures(raw: &str, model: &LLMModelConfig) -> Option<String> {
         "supports image",
         "multimodal",
         "multi-modal",
-        "vision",
     ]
     .iter()
-    .any(|phrase| lower.contains(phrase));
+    .any(|phrase| lower.contains(phrase))
+        // A whole word only: "provisioned throughput exceeded" holds "vision".
+        || lower.split(|c: char| !c.is_alphanumeric()).any(|word| word == "vision");
     refused.then(|| {
         format!(
             "The model the assistant runs on ({}) cannot look at pictures. Choose one that can \
@@ -1527,6 +1528,9 @@ mod tests {
             assert!(said.contains("llama3:8b") && said.contains("pictures"), "{said}");
         }
         assert_eq!(refused_pictures("401 invalid_api_key", &model), None);
+        // "vision" inside another word is not a refusal.
+        assert_eq!(refused_pictures("429 provisioned throughput exceeded", &model), None);
+        assert!(refused_pictures("400 this model has no vision.", &model).is_some());
     }
 
     #[test]

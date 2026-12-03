@@ -18,6 +18,10 @@
   // the wrong machine's folders. A browser or a paired desktop sets the
   // suggested place up and leaves the rest to the vault's own computer.
   //
+  // Recordings and pictures: the same index also reads films and recordings
+  // (a transcript) and pictures (a description), each with its own switch, and
+  // says what it has done, what is waiting and why anything cannot be read.
+  //
   // Documents: whether the assistant can search inside the PDFs, EPUBs,
   // Markdown, text and web pages in the folder, and which folders that covers.
   // Only the files folder is ever read for it, so the two lists are paths
@@ -33,6 +37,7 @@
   import { crumbsOf } from '../lib/files-ui.svelte'
   import { formatSize } from '../lib/files'
   import { plural, relativeTime } from '../lib/format'
+  import { formatSpan } from '../lib/podcast'
   import { app, quietly } from '../lib/state.svelte'
   import { latest } from '../lib/store/latest'
   import type {
@@ -42,6 +47,7 @@
     FileOrigin,
     FilesSettings,
     FolderInfo,
+    MediaIndexStatus,
     ScanReport,
   } from '../lib/types'
   import Icon from './Icon.svelte'
@@ -135,7 +141,8 @@
   if (files.supported) void loadIndex()
 
   // Polled only while a pass is running, and not while the window is hidden.
-  const running = $derived(index?.running === true)
+  const working = $derived((index?.media.working.length ?? 0) > 0)
+  const running = $derived(index?.running === true || working)
   $effect(() => {
     if (!running) return
     const timer = setInterval(() => {
@@ -201,6 +208,33 @@
     ]
       .filter(Boolean)
       .join(', ')
+  }
+
+  /** Recordings and pictures in a line: how many are read, and what waits. */
+  function mediaLine(m: MediaIndexStatus): string {
+    return [
+      m.transcribed > 0 ? `${plural(m.transcribed, 'recording')} transcribed` : '',
+      m.described > 0 ? `${plural(m.described, 'picture')} described` : '',
+      m.waitingRecordings > 0
+        ? `${plural(m.waitingRecordings, 'recording')} waiting` +
+          (m.waitingMs > 0 ? ` (${formatSpan(m.waitingMs)} of sound)` : '')
+        : '',
+      m.waitingPictures > 0 ? `${plural(m.waitingPictures, 'picture')} waiting` : '',
+      m.failed > 0 ? `${m.failed.toLocaleString()} could not be read` : '',
+    ]
+      .filter(Boolean)
+      .join(', ')
+  }
+
+  /** What is being read now, with how far it has got for a recording. The
+   *  name is the file's own. */
+  function workLine(w: MediaIndexStatus['working'][number]): string {
+    const verb = w.reading === 'look' ? 'Describing' : 'Transcribing'
+    const pct =
+      w.reading === 'listen' && w.totalMs > 0
+        ? `, ${Math.min(100, Math.floor((w.doneMs / w.totalMs) * 100))}%`
+        : ''
+    return `${verb} ${w.name}${pct}`
   }
 
   // The two lists of folders, and the one box that adds to either.
@@ -628,6 +662,52 @@
           'None',
         )}
 
+        <label class="check-row">
+          <input
+            type="checkbox"
+            checked={settings.transcribeRecordings}
+            onchange={(e) => void saveDocuments({ transcribeRecordings: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Transcribe recordings and films</b>
+            <small>
+              Podcasts, audiobooks, voice memos and videos in the indexed folders are listened to
+              with the transcriber chosen in Settings → Models, and the words kept so they can be
+              searched and asked about. A transcript is kept beside the vault, not in your folder.
+            </small>
+          </span>
+        </label>
+        <label class="check-row nested">
+          <input
+            type="checkbox"
+            checked={settings.transcribeMusic}
+            disabled={!settings.transcribeRecordings}
+            onchange={(e) => void saveDocuments({ transcribeMusic: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Music too</b>
+            <small>
+              Songs are otherwise found by their tags and any lyrics the file carries. Listening to
+              a song takes as long as the song.
+            </small>
+          </span>
+        </label>
+        <label class="check-row">
+          <input
+            type="checkbox"
+            checked={settings.describePictures}
+            onchange={(e) => void saveDocuments({ describePictures: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Describe pictures</b>
+            <small>
+              A picture is shown to the Small model, or the Medium one if that cannot see, made
+              small first and with its location and camera details left out, so what is in it can be
+              found. The description is kept beside the vault.
+            </small>
+          </span>
+        </label>
+
         <div class="fact">
           <span class="fact-label">The index</span>
           {#if !index}
@@ -639,6 +719,18 @@
               {#if index.running}<Icon name="refresh" size={14} /> Reading documents…{/if}
               {indexLine(index)}
             </p>
+            {#if mediaLine(index.media) || index.media.working.length > 0}
+              <p class="state">{mediaLine(index.media)}</p>
+              {#each index.media.working.slice(0, 3) as w (w.file ?? w.name)}
+                <p class="hint working"><Icon name="refresh" size={14} /> {workLine(w)}</p>
+              {/each}
+            {/if}
+            {#if index.media.listenBlocked && settings.transcribeRecordings}
+              <p class="hint">Recordings wait: {index.media.listenBlocked}</p>
+            {/if}
+            {#if index.media.lookBlocked && settings.describePictures}
+              <p class="hint">Pictures wait: {index.media.lookBlocked}</p>
+            {/if}
             {#if index.lastPass && !index.running}
               <p class="hint">Last pass {relativeTime(index.lastPass)}.</p>
             {/if}
@@ -778,6 +870,11 @@
     line-height: var(--leading-normal);
     color: var(--fg-subtle);
     overflow-wrap: anywhere;
+  }
+  .hint.working {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
   }
   .error {
     margin: 0;
@@ -985,6 +1082,10 @@
     font-weight: 550;
   }
 
+  /* "Music too" sits under the switch it depends on. */
+  .check-row.nested {
+    margin-left: 28px;
+  }
   .problems {
     font-size: var(--text-sm);
     color: var(--fg-subtle);

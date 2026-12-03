@@ -1061,6 +1061,9 @@ pub(super) const DOCUMENT_OUTLINE: &str = "document_outline";
 pub(super) const READ_DOCUMENT: &str = "read_document";
 pub(super) const SEARCH_DOCUMENT: &str = "search_document";
 pub(super) const SEARCH_DOCUMENTS: &str = "search_documents";
+/// Mail's `read_attachment` reads an attachment as `read_document` reads a file, so
+/// its card says the same things.
+pub(super) const READ_ATTACHMENT: &str = "read_attachment";
 
 /// How much of a page a research job is shown when the quick model cannot
 /// read it for the job -- no quick model, `research.extract` switched off, or

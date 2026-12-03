@@ -18,8 +18,19 @@
 //     builds -- so it has one page here too, and the two lines on it as its
 //     blocks. Nothing is drawn from them: a PDF's pages are pdf.js's.
 //
-// Anything else the files mock holds -- a spreadsheet, a picture -- is not a
-// document, and is refused as the service refuses it.
+//   - a Word lease and a CSV table, parsed the way the service parses them
+//     (a table row is one paragraph, its cells joined by ` | `);
+//   - recordings and pictures, whose words took a model to make: a voice memo
+//     transcribed with chapters and a time on every paragraph, a film being
+//     transcribed (partway, so marked), a photographed sign and a screenshot
+//     described with the words they show, and music not read until asked.
+//     What state each file is in comes from its name (`planOf`); asking for
+//     one with `extract_file` sends it through "working" to "ready" over the
+//     next few `file_contents` answers, so a screen polling for it has
+//     something to watch.
+//
+// Anything else the files mock holds -- an archive -- is not a document, and
+// is refused as the service refuses it.
 //
 // The search is a small stand-in for the service's BM25: every word of the
 // query counts, a word matches the front of a word, and a block holding all of
@@ -34,6 +45,8 @@
 // test process open.
 
 import type {
+  ContentKind,
+  ContentsState,
   DocBlockKind,
   DocBlockView,
   DocChapter,
@@ -46,11 +59,16 @@ import type {
   DocSearchHit,
   DocSearchPage,
   DocSection,
+  FileContents,
   FileEntry,
   FilesStatus,
+  MediaFacts,
+  MediaIndexStatus,
+  MediaWork,
   ReaderPlace,
 } from './types'
 import { VaultError } from './types'
+import { docFormatOf, readingOf } from './documents'
 import { mockFileUrl, mockFilesInvoke } from './mock-files'
 
 // ── The commands this file answers ───────────────────────────────────────
@@ -63,6 +81,8 @@ const COMMANDS = new Set([
   'save_reader_position',
   'documents_status',
   'reindex_documents',
+  'file_contents',
+  'extract_file',
 ])
 
 /** Is `cmd` one of the documents commands this file answers? `create_item_from_file`
@@ -88,6 +108,8 @@ interface Source {
   key?: string
   /** A picture, as a `data:` address. */
   src?: string
+  /** Where in a recording it was said, in ms. */
+  at?: number
 }
 
 /** One block, laid out. */
@@ -98,11 +120,14 @@ interface Block {
   text: string
   html: string
   src: string
+  at: number | null
 }
 
 /** A document, read. */
 interface Parsed {
   format: DocFormat
+  /** About a recording, a film or a picture. */
+  media?: MediaFacts
   pages: number
   meta: DocMeta
   sections: DocSection[]
@@ -167,7 +192,15 @@ function lay(format: DocFormat, meta: DocMeta, chapters: Source[][], hrefs: stri
   const blocks: Block[] = flat.map((s) => {
     const text = s.kind === 'rule' ? '' : s.kind === 'code' ? s.raw : plain(s.raw)
     const html = s.kind === 'code' || s.kind === 'image' ? escapeHtml(text) : toHtml(s.raw, at)
-    return { kind: s.kind, level: s.level ?? 0, page: 1, text, html, src: s.src ?? '' }
+    return {
+      kind: s.kind,
+      level: s.level ?? 0,
+      page: 1,
+      text,
+      html,
+      src: s.src ?? '',
+      at: s.at ?? null,
+    }
   })
 
   // Pages: about `PAGE_CHARS` of text each, never splitting a block, and a
@@ -191,6 +224,7 @@ function lay(format: DocFormat, meta: DocMeta, chapters: Source[][], hrefs: stri
     if (b.kind !== 'heading') return
     while (open.length > 0 && sections[open.at(-1)!]!.level >= b.level) open.pop()
     const section: DocSection = { title: b.text, level: b.level, page: b.page, block: index }
+    if (b.at !== null) section.atMs = b.at
     const parent = open.at(-1)
     if (parent !== undefined) section.parent = parent
     open.push(sections.length)
@@ -482,33 +516,348 @@ function pdf(file: FileEntry): Parsed {
   return parsed
 }
 
+// ── Office and tables ────────────────────────────────────────────────────
+
+/** The lease in the files mock, as the service reads a Word document: its
+ *  headings and paragraphs, and a table row as one paragraph. */
+function lease(): Parsed {
+  const meta: DocMeta = {
+    ...NO_META,
+    title: 'Residential lease agreement',
+    authors: ['Hollis Property Management'],
+    language: 'en',
+    published: '2026-01-04',
+  }
+  return lay(
+    'docx',
+    meta,
+    [
+      [
+        h(1, 'Residential lease agreement'),
+        p(
+          'This lease is made on 4 January 2026 between Hollis Property Management (the ' +
+            'landlord) and the tenant named below, for the flat at 14 Alder Row.',
+        ),
+        h(2, 'Term'),
+        p('The term is twelve months, from 1 February 2026 to 31 January 2027.'),
+        h(2, 'Rent and deposit'),
+        p('Item | Amount | Due'),
+        p('Rent | $2,100 | the first of each month'),
+        p('Deposit | $2,100 | on signing'),
+        p(
+          'Rent paid more than five days late carries a charge of $50. The deposit is returned ' +
+            'within thirty days of the tenant leaving, less any damage beyond fair wear.',
+        ),
+        h(2, 'Notice'),
+        li('The tenant gives sixty days’ notice in writing before leaving.'),
+        li('The landlord gives ninety days’ notice before ending the lease.'),
+      ],
+    ],
+    [''],
+  )
+}
+
+/** A CSV table as the service reads it: a row is one paragraph, its cells
+ *  joined by ` | `. */
+function csv(text: string, name: string): Parsed {
+  const rows = text
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => p(line.split(',').join(' | ')))
+  return lay('csv', { ...NO_META, title: name.replace(/\.[^.]*$/, '') }, [rows], [''])
+}
+
+// ── Recordings and pictures ──────────────────────────────────────────────
+
+const at = (ms: number, source: Source): Source => ({ ...source, at: ms })
+
+/** What a transcript looks like in the mock: chapters from the file's own
+ *  markers as headings with a time, a paragraph for about each minute. */
+function transcript(
+  file: FileEntry,
+  kind: ContentKind,
+  chapters: Source[],
+  durationMs: number,
+  doneMs: number,
+): Parsed {
+  const complete = doneMs >= durationMs
+  const stem = file.name.replace(/\.[^.]*$/, '')
+  const meta: DocMeta = {
+    ...NO_META,
+    title: stem,
+    language: 'en',
+    description: chapters.find((c) => c.kind === 'paragraph')?.raw ?? '',
+  }
+  const parsed = lay(kind === 'video' ? 'video' : 'audio', meta, [chapters], [''])
+  parsed.media = {
+    kind,
+    durationMs,
+    complete,
+    doneMs: Math.min(doneMs, durationMs),
+    source: 'Transcribed by Parakeet V3',
+  }
+  if (!complete) parsed.warnings = ['The transcript stops where the listening has got to.']
+  return parsed
+}
+
+/** A voice memo, transcribed: chapters, and a time on every paragraph. */
+function memo(file: FileEntry): Parsed {
+  return transcript(
+    file,
+    'recording',
+    [
+      at(0, h(1, 'Morning walk')),
+      at(
+        2_000,
+        p(
+          'Okay, recording this on the walk. Three things I keep circling. First, the garden ' +
+            'shed roof, which Mira says has to be done before the rain in November.',
+        ),
+      ),
+      at(
+        21_000,
+        p(
+          'Second, the idea for the family calendar: one page, one colour per person, nothing ' +
+            'you have to tap to see. If it takes a tap it will not get looked at.',
+        ),
+      ),
+      at(41_000, h(1, 'The garden shed')),
+      at(
+        43_000,
+        p(
+          'Back to the shed. The quote was nine hundred for the felt, and the neighbour offered ' +
+            'to lend a ladder. I should ask whether the old boards can stay.',
+        ),
+      ),
+      at(70_000, h(1, 'Things to ask Mira')),
+      at(
+        72_000,
+        p(
+          'Ask Mira about the calendar, about the shed quote, and whether the third week of ' +
+            'December is clear for the trip to see her parents.',
+        ),
+      ),
+    ],
+    94_000,
+    94_000,
+  )
+}
+
+/** A film being transcribed: the start of it, marked as partway. */
+function filmPartway(file: FileEntry, done: number, total: number): Parsed {
+  return transcript(
+    file,
+    'video',
+    [
+      at(
+        1_000,
+        p('Okay, this is the top of Vernal Fall. Listen to it. You can hear it from here.'),
+      ),
+      at(14_000, p('The mist is coming up the steps, so it is slippery. Hold on to the rail.')),
+    ],
+    total,
+    done,
+  )
+}
+
+/** A recording with no words of its own worth showing: a generic read. */
+function plainTranscript(file: FileEntry, kind: ContentKind): Parsed {
+  const total = file.media.durationMs ?? 60_000
+  return transcript(
+    file,
+    kind,
+    [
+      at(0, p(`The start of ${file.name}, as the mock transcribes it: a few plain sentences.`)),
+      at(
+        Math.floor(total / 2),
+        p('And a little further in, a second paragraph with a time on it.'),
+      ),
+    ],
+    total,
+    total,
+  )
+}
+
+/** Music read when asked: its tags, and the lyrics the file carries. */
+function music(file: FileEntry): Parsed {
+  const stem = file.name.replace(/\.[^.]*$/, '')
+  const parsed = lay(
+    'audio',
+    { ...NO_META, title: stem, authors: ['The Marlow Quartet'], published: '2019' },
+    [
+      [
+        h(1, stem),
+        p('The Marlow Quartet · Late Light · 2019 · Folk'),
+        p('Lamps along the river, one by one they go, and the water keeps the count.'),
+      ],
+    ],
+    [''],
+  )
+  parsed.media = {
+    kind: 'music',
+    durationMs: file.media.durationMs ?? 215_000,
+    album: 'Late Light',
+    track: 4,
+    genre: 'Folk',
+    source: 'Lyrics from the file',
+    complete: true,
+    doneMs: file.media.durationMs ?? 215_000,
+  }
+  return parsed
+}
+
+/** A picture, described: the description, and the words it shows. */
+function described(file: FileEntry): Parsed {
+  const named: Record<string, { picture: string; text: string; words?: string }> = {
+    'IMG_7741.jpg': {
+      picture: 'photo',
+      text:
+        'A hand-painted sign on a brick wall beside a green door, with a bicycle leaning ' +
+        'under it. Morning light falls across the bricks from the left.',
+      words: 'BAKERY\nOpen Tuesday to Saturday\n8 till 4\nCash only',
+    },
+    'screenshot-trail-map.png': {
+      picture: 'screenshot',
+      text:
+        'A screenshot of a trail map: a loop around a lake with three marked viewpoints ' +
+        'and a car park at the bottom left.',
+      words: 'Heron Lake Loop\n6.2 km\nViewpoint 1\nViewpoint 2\nViewpoint 3\nCar park',
+    },
+  }
+  const known = named[file.name]
+  const text =
+    known?.text ??
+    (file.caption
+      ? `A photo: ${file.caption}.`
+      : 'A photo, described in a sentence or two by the mock.')
+  const sources: Source[] = [p(text)]
+  if (known?.words) {
+    sources.push(h(2, 'Words in the picture'), { kind: 'code', raw: known.words })
+  }
+  const parsed = lay(
+    'image',
+    {
+      ...NO_META,
+      title: file.name.replace(/\.[^.]*$/, ''),
+      description: text,
+      subjects: ['photo'],
+    },
+    [sources],
+    [''],
+  )
+  parsed.media = {
+    kind: 'picture',
+    complete: true,
+    doneMs: 0,
+    picture: known?.picture ?? 'photo',
+    people: known ? 0 : null,
+    source: 'Described by Claude Haiku',
+  }
+  return parsed
+}
+
+// ── Where each file's words stand ────────────────────────────────────────
+
+/** The settings that decide whether the index reads recordings and pictures
+ *  unasked. */
+function mediaSettings(): { index: boolean; listen: boolean; look: boolean } {
+  const settings = (mockFilesInvoke('files_status', {}) as FilesStatus).settings
+  return {
+    index: settings.indexDocuments,
+    listen: settings.transcribeRecordings !== false,
+    look: settings.describePictures !== false,
+  }
+}
+
+/** How far each file asked for with `extract_file` has got, in answers: one
+ *  more every time `file_contents` is asked, until it is ready. */
+const asked = new Map<string, number>()
+
+/** What a file's contents are, before anything was asked. */
+interface Plan {
+  state: ContentsState
+  reason?: string
+  kind: ContentKind
+  totalMs: number
+  doneMs: number
+}
+
+/** The kind a recording or film is: music by its extension or name, else a
+ *  recording or a film. */
+function kindOfMedia(file: FileEntry, format: DocFormat): ContentKind {
+  if (format === 'image') return 'picture'
+  if (format === 'video') return 'video'
+  return /\.(mp3|flac)$/i.test(file.name) || /music/i.test(file.name) ? 'music' : 'recording'
+}
+
+/** Where a recording's or picture's words stand: fixed for the files the
+ *  mock seeds (so every state is on screen), by the settings for the rest. */
+function planOf(file: FileEntry, format: DocFormat): Plan {
+  const kind = kindOfMedia(file, format)
+  const total = format === 'image' ? 0 : (file.media.durationMs ?? 60_000)
+  const plan = (state: ContentsState, extra: Partial<Plan> = {}): Plan => ({
+    state,
+    kind,
+    totalMs: total,
+    doneMs: state === 'ready' ? total : 0,
+    ...extra,
+  })
+  if (
+    file.name === '2026-10-21 ideas.m4a' ||
+    file.name === 'IMG_7741.jpg' ||
+    file.name === 'screenshot-trail-map.png'
+  ) {
+    return plan('ready')
+  }
+  if (file.name === 'MVI_0231.MP4') return plan('working', { doneMs: 17_000 })
+  const { index, listen, look } = mediaSettings()
+  if (kind === 'music') return plan('notYet')
+  if (file.storage.kind === 'sealed') {
+    return plan('notYet', { reason: 'Encrypted files are read only when asked for.' })
+  }
+  if (!index) return plan('notYet', { reason: 'Reading files for the index is off in Settings.' })
+  if (format === 'image') {
+    return look
+      ? plan('waiting')
+      : plan('notYet', { reason: 'Describing pictures is off in Settings.' })
+  }
+  return listen
+    ? plan('waiting')
+    : plan('notYet', { reason: 'Transcribing recordings is off in Settings.' })
+}
+
+/** The plan with whatever was asked of it laid over. */
+function stateOf(file: FileEntry, format: DocFormat): Plan {
+  const plan = planOf(file, format)
+  const ticks = asked.get(file.id)
+  if (ticks === undefined || plan.state === 'ready') return plan
+  if (plan.kind === 'picture') {
+    return ticks >= 2
+      ? { ...plan, state: 'ready' }
+      : { ...plan, state: 'working', reason: undefined }
+  }
+  const done = Math.min(plan.totalMs, Math.round(plan.totalMs * 0.4 * ticks))
+  return {
+    ...plan,
+    state: done >= plan.totalMs ? 'ready' : 'working',
+    reason: undefined,
+    doneMs: done,
+  }
+}
+
+/** Whether the index holds this file: a parsed document, or a recording or
+ *  picture that has been read. */
+function readInto(file: FileEntry, format: DocFormat): boolean {
+  if (readingOf(format) === 'parse') return true
+  return stateOf(file, format).state === 'ready'
+}
+
 // ── Finding and keeping them ─────────────────────────────────────────────
 
-/** `DocFormat::of_file`, as the service has it. */
+/** `DocFormat::of_file`, as the service has it -- `documents.ts` writes it out
+ *  for the interface, and the mock reads the same list. */
 function formatOf(file: FileEntry): DocFormat | null {
-  const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.') + 1) : ''
-  const byName: Record<string, DocFormat> = {
-    pdf: 'pdf',
-    epub: 'epub',
-    md: 'markdown',
-    markdown: 'markdown',
-    txt: 'text',
-    text: 'text',
-    html: 'html',
-    htm: 'html',
-    xhtml: 'html',
-  }
-  const named = byName[ext.toLowerCase()]
-  if (named) return named
-  const byType: Record<string, DocFormat> = {
-    'application/pdf': 'pdf',
-    'application/epub+zip': 'epub',
-    'text/markdown': 'markdown',
-    'text/plain': 'text',
-    'text/html': 'html',
-    'application/xhtml+xml': 'html',
-  }
-  return byType[file.mime] ?? null
+  return docFormatOf(file)
 }
 
 /** The text the files mock keeps for a file, which it draws from a `data:`
@@ -525,6 +874,7 @@ const positions = new Map<string, ReaderPlace>()
 /** Forget where everybody left off and every document read. For tests. */
 export function mockDocumentsReset(): void {
   parsed.clear()
+  asked.clear()
   positions.clear()
 }
 
@@ -544,16 +894,33 @@ function documentOf(file: FileEntry): Parsed {
   }
   const have = parsed.get(file.id)
   if (have) return have
+  if (readingOf(format) !== 'parse') return mediaDocumentOf(file, format)
   let made: Parsed
   if (format === 'epub' && file.name.startsWith('The Hound of the Baskervilles')) made = hound()
   else if (format === 'pdf') made = pdf(file)
   else if (format === 'epub') made = lay('epub', NO_META, [[]], [''])
+  else if (format === 'docx' && file.name === 'lease-2026.docx') made = lease()
+  else if (format === 'csv') made = csv(textOf(file) ?? '', file.name)
   else made = { ...markdown(textOf(file) ?? ''), format }
   if (made.blocks.length === 0 && format !== 'pdf') {
     made.warnings = ['The mock has no text for this file.']
   }
   parsed.set(file.id, made)
   return made
+}
+
+/** A recording or a picture's words, as far as they have been made. Not
+ *  kept: a transcript under way grows between asks. */
+function mediaDocumentOf(file: FileEntry, format: DocFormat): Parsed {
+  const now = stateOf(file, format)
+  if (now.state !== 'ready' && now.state !== 'working') {
+    throw new VaultError('invalid', `${file.name} has not been read yet.`)
+  }
+  if (format === 'image') return described(file)
+  if (now.kind === 'music') return music(file)
+  if (file.name === '2026-10-21 ideas.m4a') return memo(file)
+  if (file.name === 'MVI_0231.MP4') return filmPartway(file, now.doneMs, now.totalMs)
+  return plainTranscript(file, now.kind)
 }
 
 /** Whether the files mock's settings have the index on. */
@@ -569,9 +936,16 @@ function indexed(file: FileEntry): boolean {
 /** Every file the mock can read and index. */
 function indexable(): FileEntry[] {
   const page = mockFilesInvoke('list_files', {
-    query: { status: 'present', kinds: ['document'], includeHidden: true },
+    query: {
+      status: 'present',
+      kinds: ['document', 'audio', 'video', 'image'],
+      includeHidden: true,
+    },
   }) as { files: FileEntry[] }
-  return page.files.filter((f) => formatOf(f) !== null && indexed(f))
+  return page.files.filter((f) => {
+    const format = formatOf(f)
+    return format !== null && indexed(f) && readInto(f, format)
+  })
 }
 
 // ── Searching ────────────────────────────────────────────────────────────
@@ -630,6 +1004,7 @@ function search(doc: Parsed, query: string): DocHit[] {
       snippet: snippet(block.text, wanted),
       score: Math.round(score * 1000) / 1000,
     }
+    if (block.at !== null) hit.atMs = block.at
     if (section !== null) hit.section = section
     hits.push(hit)
   })
@@ -657,8 +1032,9 @@ function outline(file: FileEntry): DocOutline {
     blocks: doc.blocks.length,
     words: doc.blocks.reduce((n, b) => n + b.text.split(/\s+/).filter(Boolean).length, 0),
     warnings: doc.warnings,
-    indexed: indexed(file),
+    indexed: indexed(file) && readInto(file, doc.format),
   }
+  if (doc.media) out.media = doc.media
   const place = positions.get(file.id)
   if (place) out.position = place
   return out
@@ -681,9 +1057,55 @@ function chapter(file: FileEntry, index: number): DocChapterView {
       }
       if (b.level > 0) view.level = b.level
       if (b.src) view.src = b.src
+      if (b.at !== null) view.atMs = b.at
       return view
     })
   return { file: file.id, chapter: index, firstBlock: c.firstBlock, blocks }
+}
+
+/** How transcribing and describing stand, from the state of every file the
+ *  mock holds that is a recording, a film or a picture. */
+function mediaStatus(): MediaIndexStatus {
+  const out: MediaIndexStatus = {
+    transcribed: 0,
+    described: 0,
+    waitingRecordings: 0,
+    waitingMs: 0,
+    waitingPictures: 0,
+    failed: 0,
+    working: [],
+  }
+  const page = mockFilesInvoke('list_files', {
+    query: { status: 'present', kinds: ['audio', 'video', 'image'], includeHidden: true },
+  }) as { files: FileEntry[] }
+  for (const file of page.files) {
+    const format = formatOf(file)
+    if (format === null || readingOf(format) === 'parse' || file.storage.kind !== 'plain') continue
+    const now = stateOf(file, format)
+    const picture = format === 'image'
+    if (now.state === 'ready' && now.kind !== 'music') {
+      if (picture) out.described += 1
+      else out.transcribed += 1
+    } else if (now.state === 'waiting') {
+      if (picture) out.waitingPictures += 1
+      else {
+        out.waitingRecordings += 1
+        out.waitingMs += now.totalMs
+      }
+    } else if (now.state === 'working') {
+      const work: MediaWork = {
+        file: file.id,
+        name: file.name,
+        reading: picture ? 'look' : 'listen',
+        doneMs: now.doneMs,
+        totalMs: now.totalMs,
+      }
+      out.working.push(work)
+    } else if (now.state === 'failed') {
+      out.failed += 1
+    }
+  }
+  return out
 }
 
 function status(): DocIndexStatus {
@@ -695,7 +1117,91 @@ function status(): DocIndexStatus {
     failed: [],
     running: false,
     lastPass: '2026-11-20T07:30:00Z',
+    media: mediaStatus(),
   }
+}
+
+/** The top of a document's words, for a line under "Contents", a block to a
+ *  line as the service writes it. A picture's words and their heading are
+ *  shown apart, so its excerpt is its description alone. */
+function excerptOf(doc: Parsed): string {
+  const lines: string[] = []
+  let length = 0
+  for (const b of doc.blocks) {
+    if (b.kind === 'rule' || b.kind === 'image' || b.kind === 'code' || b.text === '') continue
+    if (doc.format === 'image' && b.kind === 'heading') continue
+    lines.push(b.text.replace(/\s+/g, ' ').trim())
+    length += b.text.length
+    if (length >= 280) break
+  }
+  const joined = lines.join('\n')
+  return joined.length > 300 ? `${joined.slice(0, 297)}…` : joined
+}
+
+/** `file_contents`: where a file's words stand, with a first look at them
+ *  when there are some. Asking after a file that was asked for moves it one
+ *  step on. */
+function contents(file: FileEntry, advance: boolean): FileContents {
+  const format = formatOf(file)
+  const base = { file: file.id, sections: [] as DocSection[], words: 0, doneMs: 0, totalMs: 0 }
+  if (format === null || file.status.state !== 'present') {
+    return {
+      ...base,
+      format,
+      state: 'unsupported',
+      reason:
+        format === null
+          ? 'This kind of file has no words to read.'
+          : 'This file is not in the files folder.',
+      indexed: false,
+    }
+  }
+  if (readingOf(format) === 'parse') {
+    const doc = documentOf(file)
+    return {
+      ...base,
+      format,
+      state: 'ready',
+      excerpt: excerptOf(doc),
+      sections: doc.sections.filter((x) => x.level <= 2).slice(0, 12),
+      words: doc.blocks.reduce((n, b) => n + b.text.split(/\s+/).filter(Boolean).length, 0),
+      indexed: indexed(file),
+    }
+  }
+  if (advance && asked.has(file.id) && stateOf(file, format).state !== 'ready') {
+    asked.set(file.id, (asked.get(file.id) ?? 0) + 1)
+  }
+  const now = stateOf(file, format)
+  const out: FileContents = {
+    ...base,
+    format,
+    state: now.state,
+    indexed: false,
+    doneMs: now.doneMs,
+    totalMs: now.totalMs,
+  }
+  if (now.reason) out.reason = now.reason
+  if (now.state === 'ready' || now.state === 'working') {
+    const doc = documentOf(file)
+    out.media = doc.media ?? null
+    out.excerpt = excerptOf(doc)
+    out.sections = doc.sections.filter((x) => x.level <= 2).slice(0, 12)
+    out.words = doc.blocks.reduce((n, b) => n + b.text.split(/\s+/).filter(Boolean).length, 0)
+    const code = doc.blocks.find((b) => b.kind === 'code')
+    if (code) out.textInPicture = code.text
+    out.indexed = now.state === 'ready' && indexed(file)
+  }
+  return out
+}
+
+/** `extract_file`: the front of the queue. A file not yet read goes to
+ *  "working" at once; one already read is answered as it is. */
+function extract(file: FileEntry): FileContents {
+  const format = formatOf(file)
+  if (format !== null && file.status.state === 'present' && readingOf(format) !== 'parse') {
+    if (!asked.has(file.id) && planOf(file, format).state !== 'ready') asked.set(file.id, 1)
+  }
+  return contents(file, false)
 }
 
 function searchAll(query: string, limit: number, offset: number): DocSearchPage {
@@ -712,6 +1218,7 @@ function searchAll(query: string, limit: number, offset: number): DocSearchPage 
         section: section === null ? '' : (doc.sections[section]?.title ?? ''),
         snippet: hit.snippet,
         score: hit.score,
+        ...(hit.atMs === undefined ? {} : { atMs: hit.atMs }),
       })
     }
   }
@@ -778,6 +1285,10 @@ export function mockDocumentsInvoke(cmd: string, args: Record<string, unknown>):
     case 'documents_status':
     case 'reindex_documents':
       return wire(status())
+    case 'file_contents':
+      return wire(contents(fileOf(str(args.id)), true))
+    case 'extract_file':
+      return wire(extract(fileOf(str(args.id))))
     default:
       return undefined
   }

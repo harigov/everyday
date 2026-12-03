@@ -40,10 +40,13 @@ pub mod live;
 #[cfg(feature = "speech")]
 pub mod local;
 pub mod narrate;
+#[cfg(feature = "speech")]
+pub mod opus;
 pub mod owner;
 pub mod pcm;
 pub mod qwen;
 pub mod ready;
+pub mod recording;
 pub mod render;
 pub mod resample;
 pub mod script;

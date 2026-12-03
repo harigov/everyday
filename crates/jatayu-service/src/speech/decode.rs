@@ -2,10 +2,11 @@
 //! a podcast episode, a voice memo or a film is turned into to be
 //! transcribed. See `docs/plans/podcasts.md` (phase 2).
 //!
-//! Through `symphonia`, in pure Rust: MP3, AAC in MP4 and M4A (a video's
-//! sound track included), Ogg Vorbis, FLAC and WAV. Opus is not among them;
-//! nothing the Feed transcribes is published as Opus, and what it renders as
-//! Opus it wrote from text in the first place.
+//! Through `symphonia`, in pure Rust: MP3, AAC and Apple Lossless in MP4 and
+//! M4A (a video's sound track included), Matroska and WebM, Ogg Vorbis, FLAC,
+//! WAV (ADPCM too), AIFF and CAF. Opus, which symphonia demuxes and cannot
+//! decode, goes through libopus with the `speech` feature
+//! ([`crate::speech::opus`]): a voice memo or a WhatsApp note is Opus.
 //!
 //! Streamed, never whole: two hours of 16 kHz samples is a quarter of a
 //! gigabyte, and the transcriber only ever wants a stretch at a time.
@@ -30,8 +31,9 @@ use super::resample::StreamResampler;
 use crate::error::{CommandError, CommandResult, codes};
 use std::ops::ControlFlow;
 use std::path::Path;
+use std::sync::OnceLock;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, Decoder, DecoderOptions};
+use symphonia::core::codecs::{CODEC_TYPE_NULL, CodecRegistry, CodecType, Decoder, DecoderOptions};
 use symphonia::core::errors::Error as DecodeFault;
 use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
@@ -41,6 +43,24 @@ use symphonia::core::probe::Hint;
 /// How many packets in a row may fail to decode before the recording is given
 /// up on. A few bad frames are a bad patch; this many is not an audio file.
 const MAX_BAD_PACKETS: u32 = 200;
+
+/// Every codec this build can decode: symphonia's own, and Opus with the
+/// `speech` feature.
+pub(crate) fn codecs() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        #[cfg(feature = "speech")]
+        super::opus::register(&mut registry);
+        registry
+    })
+}
+
+/// Whether a track of this codec can be turned into samples.
+pub(crate) fn can_decode(codec: CodecType) -> bool {
+    codecs().get_codec(codec).is_some()
+}
 
 /// What reading a recording found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,9 +85,28 @@ pub fn decode_file(
     chunk_ms: u32,
     each: &mut dyn FnMut(&[i16]) -> ControlFlow<()>,
 ) -> CommandResult<Decoded> {
+    decode_file_from(path, 0, chunk_ms, each)
+}
+
+/// [`decode_file`] from `from_ms` into the recording: the first chunk handed
+/// over starts exactly there, and every chunk is `chunk_ms` after it. What
+/// comes before is decoded and dropped, not skipped to: a seek lands on a
+/// frame, not a millisecond, and the transcript's times are only right if
+/// the stream is counted from its start. (That costs the time it takes to
+/// decode what is dropped, which is a fraction of what listening takes.)
+///
+/// `duration_ms` is where reading ended, counted from the start of the
+/// recording, so a `from_ms` past its end answers the recording's length and
+/// hands over nothing.
+pub fn decode_file_from(
+    path: &Path,
+    from_ms: u64,
+    chunk_ms: u32,
+    each: &mut dyn FnMut(&[i16]) -> ControlFlow<()>,
+) -> CommandResult<Decoded> {
     let mut opened = open(path)?;
     let chunk = pcm::sample_count(u64::from(chunk_ms.max(1))).max(1);
-    let mut sound = Sound::new(chunk);
+    let mut sound = Sound::new(chunk, pcm::sample_count(from_ms));
     let mut bad_in_a_row = 0u32;
     let mut frames: Option<SampleBuffer<f32>> = None;
 
@@ -126,9 +165,20 @@ pub fn decode_file(
 pub fn duration_of(path: &Path) -> Option<u64> {
     let opened = open(path).ok()?;
     let params = opened.format.tracks().iter().find(|t| t.id == opened.track)?.codec_params.clone();
+    track_millis(&params)
+}
+
+/// How long a track is, in milliseconds, from the frame count and time base
+/// its header gives. `None` when it gives neither, or a time base of zero
+/// (which a hostile file can, and which symphonia answers with a panic).
+pub(crate) fn track_millis(params: &symphonia::core::codecs::CodecParameters) -> Option<u64> {
     let frames = params.n_frames?;
-    let time = params.time_base?.calc_time(frames);
-    Some(time.seconds * 1000 + (time.frac * 1000.0) as u64)
+    let base = params.time_base?;
+    if base.numer == 0 || base.denom == 0 {
+        return None;
+    }
+    let time = base.calc_time(frames);
+    Some(time.seconds.saturating_mul(1000).saturating_add((time.frac * 1000.0) as u64))
 }
 
 /// A recording opened and ready to be read from.
@@ -157,14 +207,19 @@ fn open(path: &Path) -> CommandResult<Opened> {
         .format(&hint, source, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(|e| unreadable(&e))?;
     let format = probed.format;
-    // A film has a picture track too, which has no codec symphonia knows.
+    // A film has a picture track too, which has no codec symphonia knows. Of
+    // the sound tracks, the first this build can decode: a film may carry a
+    // second language, or Dolby, ahead of one it can read.
+    let is_sound = |t: &&symphonia::core::formats::Track| {
+        t.codec_params.codec != CODEC_TYPE_NULL
+            && (t.codec_params.sample_rate.is_some() || t.codec_params.channels.is_some())
+    };
     let track = format
         .tracks()
         .iter()
-        .find(|t| {
-            t.codec_params.codec != CODEC_TYPE_NULL
-                && (t.codec_params.sample_rate.is_some() || t.codec_params.channels.is_some())
-        })
+        .filter(is_sound)
+        .find(|t| can_decode(t.codec_params.codec))
+        .or_else(|| format.tracks().iter().find(is_sound))
         .ok_or_else(|| {
             CommandError::new(
                 codes::UNREADABLE,
@@ -172,17 +227,17 @@ fn open(path: &Path) -> CommandResult<Opened> {
             )
         })?;
     let id = track.id;
-    let decoder = symphonia::default::get_codecs()
+    let decoder = codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| unreadable(&e))?;
     Ok(Opened { format, decoder, track: id })
 }
 
 /// What symphonia said, as the sentence a person is told.
-fn unreadable(fault: &DecodeFault) -> CommandError {
+pub(crate) fn unreadable(fault: &DecodeFault) -> CommandError {
     let why = match fault {
         DecodeFault::Unsupported(_) => "its format is not one this app can read. It reads MP3, \
-             M4A and MP4, Ogg Vorbis, FLAC and WAV"
+             M4A and MP4, Matroska and WebM, Ogg (Vorbis and Opus), FLAC, WAV, AIFF and CAF"
             .to_string(),
         DecodeFault::IoError(e) => e.to_string(),
         DecodeFault::DecodeError(why) => format!("it is damaged ({why})"),
@@ -211,13 +266,16 @@ struct Sound {
     resampler: Option<(StreamResampler, u32)>,
     /// What the converter still has to throw away of its start-up delay.
     skip: usize,
-    /// Everything handed over or waiting.
+    /// Everything read, dropped, handed over or waiting.
     total: usize,
+    /// How many samples from the start are still to be dropped, to begin
+    /// the first chunk where the caller asked.
+    dropping: usize,
 }
 
 impl Sound {
-    fn new(chunk: usize) -> Self {
-        Self { chunk, waiting: Vec::new(), resampler: None, skip: 0, total: 0 }
+    fn new(chunk: usize, dropping: usize) -> Self {
+        Self { chunk, waiting: Vec::new(), resampler: None, skip: 0, total: 0, dropping }
     }
 
     fn duration_ms(&self) -> u64 {
@@ -295,7 +353,9 @@ impl Sound {
         self.skip -= skipped;
         let samples = pcm::to_i16(&converted[skipped..]);
         self.total += samples.len();
-        self.waiting.extend_from_slice(&samples);
+        let dropped = self.dropping.min(samples.len());
+        self.dropping -= dropped;
+        self.waiting.extend_from_slice(&samples[dropped..]);
         while self.waiting.len() >= self.chunk {
             let rest = self.waiting.split_off(self.chunk);
             let chunk = std::mem::replace(&mut self.waiting, rest);
@@ -450,6 +510,44 @@ mod tests {
     }
 
     #[test]
+    fn reading_from_a_point_starts_the_first_chunk_exactly_there() {
+        let dir = tempfile::tempdir().unwrap();
+        // Quiet for two seconds, then a tone, at a rate that has to be
+        // converted: where the tone is must not move with where we begin.
+        let wave = |_: u16, t: f32| if t < 2.0 { 0.0 } else { (2.0 * PI * 440.0 * t).sin() * 0.5 };
+        let path = file(&dir, "show.wav", &wav(44_100, 1, 4.0, wave));
+        let (whole, _, _) = read(&path, 1_000);
+        let began = whole.iter().position(|s| s.abs() > 3_000).unwrap();
+
+        let (mut all, mut sizes) = (Vec::new(), Vec::new());
+        let decoded = decode_file_from(&path, 1_500, 700, &mut |chunk| {
+            all.extend_from_slice(chunk);
+            sizes.push(chunk.len());
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert_eq!(sizes[0], 11_200, "{sizes:?}");
+        assert_eq!(all, whole[24_000..], "the same samples, from 1.5 s on");
+        let from_here = all.iter().position(|s| s.abs() > 3_000).unwrap();
+        assert_eq!(from_here + 24_000, began);
+        assert_eq!(decoded.duration_ms, pcm::duration_ms(whole.len()));
+    }
+
+    #[test]
+    fn reading_from_past_the_end_hands_over_nothing_and_says_how_long_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(&dir, "a.wav", &wav(16_000, 1, 2.0, tone(200.0)));
+        let mut calls = 0;
+        let decoded = decode_file_from(&path, 9_000, 1_000, &mut |_| {
+            calls += 1;
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert_eq!(calls, 0);
+        assert_eq!(decoded.duration_ms, 2_000);
+    }
+
+    #[test]
     fn stopping_early_stops_reading_and_says_how_far_it_got() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "long.wav", &wav(16_000, 1, 10.0, tone(200.0)));
@@ -528,7 +626,7 @@ mod tests {
                 .collect()
         };
         let mut handed = 0usize;
-        let mut sound = Sound::new(pcm::sample_count(1_000));
+        let mut sound = Sound::new(pcm::sample_count(1_000), 0);
         let mut each = |chunk: &[i16]| {
             handed += chunk.len();
             ControlFlow::Continue(())

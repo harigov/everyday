@@ -436,7 +436,7 @@ async fn run_tool(svc: Arc<Service>, ctx: Ctx, args: RunTool) -> CommandResult<V
         let documents = svc
             .documents()
             .ok()
-            .map(|state| crate::documents::ToolDocuments { state, vault: vault.clone() });
+            .map(|state| crate::documents::ToolDocuments::new(&svc, state, vault.clone()));
         let svc_for_rl = svc.clone();
         // Every call through this command is its own "turn" for
         // rate-limiting purposes -- there is no multi-call model turn here,

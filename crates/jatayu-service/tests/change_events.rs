@@ -1640,6 +1640,10 @@ async fn every_offline_write_announces_what_was_written_down() {
         // which this test never starts.
         run(&svc, &h, "create_item_from_file", json!({ "file": notes_id })).await;
         run(&svc, &h, "reindex_documents", json!({})).await;
+        // "Read now" on a text file: a document is simply read, which writes
+        // nothing and announces nothing (a recording or a picture would be
+        // queued for a model).
+        run(&svc, &h, "extract_file", json!({ "id": notes_id })).await;
         run(
             &svc,
             &h,

@@ -15,7 +15,7 @@
 
   import { tick } from 'svelte'
   import { api } from '../lib/api'
-  import { formatName, isReadable } from '../lib/documents'
+  import { formatName, hasContents, isReadable } from '../lib/documents'
   import { lookupFiles } from '../lib/file-lookup'
   import { formatSize } from '../lib/files'
   import { files } from '../lib/files.svelte'
@@ -24,6 +24,8 @@
   import { focusOnMount } from '../lib/focus'
   import { coverRatio, library } from '../lib/library.svelte'
   import { phone } from '../lib/phone.svelte'
+  import { player } from '../lib/player.svelte'
+  import { playRequestForFile } from '../lib/podcast'
   import { proposals, recordAs } from '../lib/proposals.svelte'
   import { mergeTags } from '../lib/tags'
   import { ratingLabel } from '../lib/rating'
@@ -183,12 +185,37 @@
 
   const readableFile = (id: FileId): boolean => {
     const file = held[id]
-    return file !== undefined && isReadable(file)
+    return file !== undefined && (isReadable(file) || hasContents(file))
   }
   /** The file Read opens: the reading copy, or -- if that is not something
-   *  the reader can open -- the first that is. Until the catalog has said,
-   *  the reading copy, which is what it will be nearly always. */
-  const readingFile = $derived(heldReady ? item.files.find(readableFile) : item.files[0])
+   *  the reader can open -- the first that is. A file with only contents
+   *  (a picture, a recording) is the last resort, so a cover listed before
+   *  the book is not what Read opens. Until the catalog has said, the
+   *  reading copy, which is what it will be nearly always. */
+  const readingFile = $derived(
+    heldReady
+      ? (item.files.find((id) => held[id] !== undefined && isReadable(held[id])) ??
+          item.files.find(readableFile))
+      : item.files[0],
+  )
+
+  /** The recording Play plays: an audiobook's, or a film's -- the first held
+   *  file the player can take. Absent for an item that is a book. */
+  const playingFile = $derived.by(() => {
+    for (const id of item.files) {
+      const file = held[id]
+      if (file && playRequestForFile(file) !== null) return file
+    }
+    return undefined
+  })
+
+  /** Play it from where the listener left off: the player asks the server. */
+  function playIt() {
+    const request = playingFile ? playRequestForFile(playingFile) : null
+    if (!request) return
+    if (player.isCurrent(request.what)) player.toggle()
+    else void player.play(request)
+  }
 
   /** Where the reader left off, in the shelf's own unit: "Page 47 of 312". */
   const readerProgress = $derived.by(() => {
@@ -681,9 +708,19 @@
              ask about it; and putting it in Up Next, whatever it is --
              then where the reader left off. -->
         <div class="reading">
+          {#if playingFile}
+            <button class="btn btn-sm btn-primary" title="Listen to it" onclick={playIt}>
+              <Icon
+                name={player.isPlaying({ type: 'file', id: playingFile.id }) ? 'pause' : 'play'}
+                size={14}
+                filled
+              />
+              {player.isPlaying({ type: 'file', id: playingFile.id }) ? 'Pause' : 'Play'}
+            </button>
+          {/if}
           {#if readingFile}
             <button
-              class="btn btn-sm btn-primary"
+              class="btn btn-sm {playingFile ? 'btn-outline' : 'btn-primary'}"
               title="Read it, with its contents beside it"
               onclick={() => read()}
             >

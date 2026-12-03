@@ -853,6 +853,7 @@ impl Service {
                 None => jatayu_core::files::disk::scratch_base(vault.path()),
             };
             crate::scratch::clear_decrypted(&root);
+            crate::extract::queue::clear_scratch(&root);
         }
         self.transfers.clear();
         self.sign_ins.clear();
@@ -909,6 +910,7 @@ impl Service {
             crate::backup::task::ensure_task(self, &vault);
             crate::files::task::ensure_task(self, &vault);
             crate::documents::task::ensure_task(self, &vault);
+            crate::extract::queue::ensure_task(self, &vault);
             // Karma's book: started on the first of these, and the days old
             // enough to settle settled -- the only writes Karma makes, kept
             // out of the report, which is a read. Off the caller's thread,
@@ -1749,6 +1751,9 @@ impl Service {
         // interface already sent one under the same name.
         let (pictures, files) =
             crate::pictures::with_files(&vault, args.attachments, args.files).await?;
+        // Recordings, films and pictures handed over are read at once, so
+        // their words are ready when the model reaches for them.
+        crate::extract::queue::prefetch_later(self, &vault, files.clone());
         let turned = crate::agent::run_turn_routed(crate::agent::Turn {
             caller_withheld,
             service: self.clone(),

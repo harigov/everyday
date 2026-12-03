@@ -880,6 +880,9 @@ fn read_tool(tool: &str) -> (String, ToolIcon) {
     if tool == "rewrite_selection" {
         return said("Rewriting what you selected…", ToolIcon::Typing);
     }
+    if tool == "read_attachment" {
+        return said("Reading the attachment\u{2026}", ToolIcon::Mail);
+    }
     if tool == "write_message" {
         return said("Writing it…", ToolIcon::Typing);
     }
@@ -1856,6 +1859,8 @@ mod tests {
         assert_eq!(tool_line("list_events"), "Looking through your calendar…");
         assert_eq!(tool_line("create_task"), "Updating your tasks…");
         assert_eq!(tool_line("read_thread"), "Looking through your mail…");
+        assert_eq!(tool_line("read_attachment"), "Reading the attachment…");
+        assert_eq!(tool_icon("read_attachment"), ToolIcon::Mail);
         assert_eq!(tool_line("search_documents"), "Searching your files…");
         assert_eq!(tool_line("mark_stories_read"), "Updating the news…");
         assert_eq!(tool_line("web_search"), "Searching the web…");

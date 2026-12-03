@@ -43,11 +43,13 @@ import { feed } from './feed.svelte'
 import { library } from './library.svelte'
 import { listening } from './listen.svelte'
 import { notify } from './notify.svelte'
+import { playRequestForFile } from './podcast'
 import { reader } from './reader.svelte'
 import { app, errorMessage } from './state.svelte'
 import type {
   ContentRef,
   EnclosureKind,
+  FileEntry,
   FileId,
   ListenSource,
   PlayingAt,
@@ -364,6 +366,21 @@ class Player {
       if (!(await app.goTo('library'))) return
       await library.open(what.id)
     }
+  }
+
+  /**
+   * Play a recording or a film from Files at `ms`, or jump there when it is
+   * the one already loaded -- a transcript's time, a chapter, a `#t=` link.
+   * `false` for a file with nothing to play (not a recording, or gone).
+   * `play` does the seeking for the loaded file, so a click on a time in
+   * what is playing does not start it over.
+   */
+  async playFileAt(file: FileEntry, ms: number): Promise<boolean> {
+    const request = playRequestForFile(file)
+    if (!request) return false
+    const start = Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : 0
+    await this.play({ ...request, startMs: start })
+    return true
   }
 
   /** Play what comes after the current thing in Up Next. */

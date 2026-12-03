@@ -19,16 +19,18 @@ use crate::ctx::{Ctx, Scope};
 use crate::documents::parse::{Resource, read_resource};
 use crate::documents::{DocumentsState, readable};
 use crate::error::{CommandError, CommandResult, codes};
+use crate::extract::media::probe::{Placed, Probed, probe};
+use crate::extract::queue::{Priority, Subject, ask};
 use crate::service::{Service, blocking};
 use crate::websearch;
 use jatayu_core::Vault;
-use jatayu_core::documents::{DocFormat, DocMeta, DocText};
+use jatayu_core::documents::{ContentKind, DocFormat, DocMeta, DocText, MediaFacts, Reading};
 use jatayu_core::files::{FileEntry, FileOrigin, FileStatus};
 use jatayu_core::id::{BlobId, FileId};
 use jatayu_core::keepintouch::{KeepInTouchSettings, PassReport, PersonDue, note_from_journal};
 use jatayu_core::library::{
     Item, ItemStatus, Kind, LibraryStats, LogEntry, LogEvent, doi_in, item_from_document,
-    shelf_for_document,
+    item_from_media, shelf_for_document, shelf_for_media,
 };
 use jatayu_core::store::library::{ItemQuery, LogQuery};
 use jatayu_core::{ItemId, KindId, LogId};
@@ -544,6 +546,9 @@ struct Made {
     kind: Kind,
     doi: Option<String>,
     cover: Option<Vec<u8>>,
+    /// Whether the file is a recording or a film, whose words are still to be
+    /// got: the transcription is asked for once the item is kept.
+    listen: bool,
 }
 
 /// What reading a file for an item settled, before anything is fetched.
@@ -575,11 +580,13 @@ fn document_file(vault: &Vault, id: FileId) -> CommandResult<(FileEntry, DocForm
         ));
     }
     match DocFormat::of_file(&file) {
-        Some(format) => Ok((file, format)),
-        None => Err(CommandError::new(
+        // A picture is understood, but it is not a thing for a shelf.
+        Some(format) if format.reading() != Reading::Look => Ok((file, format)),
+        _ => Err(CommandError::new(
             codes::UNSUPPORTED,
-            "that file is not a document this app reads -- a PDF, an EPUB, Markdown, text or a \
-             web page -- so there is nothing to make an item from",
+            "that file is not a document or a recording this app reads -- a PDF, an EPUB, an \
+             Office file, Markdown, text, a web page, or sound or film -- so there is nothing to \
+             make an item from",
         )),
     }
 }
@@ -659,7 +666,67 @@ fn read_for_item(
     let cover = (format == DocFormat::Epub && !meta.cover.trim().is_empty())
         .then(|| epub_cover(vault, file, &meta.cover))
         .flatten();
-    Ok(FromFile::Made(Box::new(Made { item, kind, doi: doi_in(meta), cover })))
+    Ok(FromFile::Made(Box::new(Made { item, kind, doi: doi_in(meta), cover, listen: false })))
+}
+
+/// What a recording or a film says about itself -- its tags, its cover, how
+/// long it is -- and the item that makes. Blocking: the file is opened, and a
+/// sealed one is first decrypted into a private copy.
+///
+/// A file that could be got at and not read as a recording is made from its
+/// name alone, as a document that cannot be parsed is: a person who pressed the
+/// button wants it on a shelf. A file that cannot be got at is the failure it
+/// was.
+fn read_for_media_item(
+    vault: &Vault,
+    file: &FileEntry,
+    wanted: Option<KindId>,
+) -> CommandResult<FromFile> {
+    // A private scratch copy that goes when this is done, not the shared
+    // "open in another program" copy: that one would stay on disk in the
+    // clear, and making it empties the folder a person may have open.
+    let copy = crate::speech::recording::PlainCopy::of(vault, file)?;
+    let film = format_is_film(file);
+    let folder = file.dir().unwrap_or("");
+    let placed = Placed { name: &file.name, folder, film };
+    let probed = match probe(&copy.path, placed) {
+        Ok(probed) => probed,
+        Err(e) => {
+            tracing::info!(error = %e, "making an item from a recording's name: it could not be read");
+            let kind = if film { ContentKind::Video } else { ContentKind::Recording };
+            Probed { facts: MediaFacts { kind, ..Default::default() }, ..Default::default() }
+        }
+    };
+    // Nothing below reads the file, so a sealed one's plaintext goes now.
+    drop(copy);
+    let kind = match wanted {
+        Some(id) => vault.kind(id)?,
+        None => {
+            let kinds = vault.kinds()?;
+            shelf_for_media(&kinds, &probed.facts).cloned().ok_or_else(|| {
+                CommandError::new(
+                    codes::NOT_FOUND,
+                    "there is no shelf to put it on; make one in the library first",
+                )
+            })?
+        }
+    };
+    if let Some(held) = held_on(vault, kind.id, file.id)? {
+        return Ok(FromFile::Held(Box::new(held)));
+    }
+    let item = item_from_media(&kind, file.id, &file.name, &probed.meta, &probed.facts);
+    let cover = probed.cover.filter(|bytes| {
+        bytes.len() as u64 <= MAX_COVER_SOURCE_BYTES
+            && matches!(
+                jatayu_core::media::sniff_mime(bytes),
+                "image/jpeg" | "image/png" | "image/gif" | "image/webp"
+            )
+    });
+    Ok(FromFile::Made(Box::new(Made { item, kind, doi: None, cover, listen: true })))
+}
+
+fn format_is_film(file: &FileEntry) -> bool {
+    file.kind == jatayu_core::files::FileKind::Video
 }
 
 /// An EPUB's cover picture, as the bytes of a picture this app can make a
@@ -711,13 +778,17 @@ async fn create_item_from_file(
         let (vault, id) = (vault.clone(), args.file);
         blocking(move || document_file(&vault, id)).await?
     };
-    let documents = svc.documents()?;
     let prepared = {
         let vault = vault.clone();
         let (file, wanted) = (file.clone(), args.kind_id);
-        blocking(move || read_for_item(&vault, &documents, &file, format, wanted)).await?
+        if format.reading() == Reading::Listen {
+            blocking(move || read_for_media_item(&vault, &file, wanted)).await?
+        } else {
+            let documents = svc.documents()?;
+            blocking(move || read_for_item(&vault, &documents, &file, format, wanted)).await?
+        }
     };
-    let Made { mut item, kind, doi, cover } = match prepared {
+    let Made { mut item, kind, doi, cover, listen } = match prepared {
         FromFile::Held(item) => return Ok(*item),
         FromFile::Made(made) => *made,
     };
@@ -743,7 +814,7 @@ async fn create_item_from_file(
     }
 
     let (kind_id, file_id) = (kind.id, file.id);
-    blocking(move || {
+    let kept = blocking(move || {
         // Looked at again where the write is: a second press that began
         // while the first was fetching has not seen the first's item.
         if let Some(held) = held_on(&vault, kind_id, file_id)? {
@@ -752,7 +823,13 @@ async fn create_item_from_file(
         vault.save_item(&item)?;
         Ok(item)
     })
-    .await
+    .await?;
+    if listen {
+        // Its words are the item's words to the assistant: made now, at the
+        // front of the queue, so that asking about the book finds them.
+        ask(&svc, Subject::File(file_id), Priority::Asked);
+    }
+    Ok(kept)
 }
 
 pub static COMMANDS: &[crate::command::Command] = &[
@@ -980,11 +1057,11 @@ mod tests {
         let scan = sealed(&vault, "scan.pdf", b"not a pdf at all", FileOrigin::Files);
         assert!(failed_on_its_contents(&vault, &scan));
 
-        // A refusal stays one: Health's, not a document, in the trash.
+        // A refusal stays one: Health's, nothing anything reads, in the trash.
         let labs = sealed(&vault, "labs.pdf", b"%PDF-1.4 labs", FileOrigin::Health);
         assert!(!failed_on_its_contents(&vault, &labs));
-        let boat = sealed(&vault, "boat.png", b"\x89PNG\r\n\x1a\nnot really", FileOrigin::Files);
-        assert!(!failed_on_its_contents(&vault, &boat));
+        let archive = sealed(&vault, "photos.zip", b"PK\x03\x04not really", FileOrigin::Files);
+        assert!(!failed_on_its_contents(&vault, &archive));
         let old = sealed(&vault, "old.md", b"# Old", FileOrigin::Files);
         let trashed = vault.trash_files(&[old.id]).unwrap().remove(0);
         assert!(!failed_on_its_contents(&vault, &trashed));

@@ -43,6 +43,9 @@ pub(crate) struct UserState {
     pub files_wake: Arc<tokio::sync::Notify>,
     /// Wakes the documents indexer.
     pub documents_wake: Arc<tokio::sync::Notify>,
+    /// What waits to be listened to or looked at, and what is at work. See
+    /// [`crate::extract::queue`].
+    pub extract: crate::extract::queue::QueueState,
     /// The backup running for this person, its wake and what was said.
     pub backup: Arc<crate::backup::BackupSlot>,
     /// Decrypted, scaled copies of pictures. See [`crate::covers::Covers`].
@@ -69,5 +72,6 @@ impl UserState {
         self.browser.close_all();
         self.hub.close_all();
         self.backup.cancel();
+        self.extract.clear();
     }
 }

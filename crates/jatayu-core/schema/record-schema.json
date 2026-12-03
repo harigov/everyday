@@ -3549,6 +3549,11 @@
         "description": "Whether the assistant may find and read files it was not handed.\nWhat somebody hands it in the composer it always sees.",
         "type": "boolean"
       },
+      "describePictures": {
+        "default": true,
+        "description": "Whether pictures in the indexed folders are described by a model\nthat can see -- the Small model, else the Medium one -- with any\nwords they show, so they can be found by what is in them. On unless\nswitched off; only while [`FilesSettings::index_documents`] is on.\nEach picture is made small and stripped of its location first.",
+        "type": "boolean"
+      },
       "emptyFolders": {
         "description": "Folders the person made that hold no file yet, kept only on a server\nholding several people's vaults. There a folder is just a field of the\nsealed files in it, and a folder name is the person's own content, so\nit may not become a directory on the server's disk; an empty folder\nwould otherwise vanish from the listing. The settings are sealed with\nthe rest of the vault. Never set by a client: saving settings keeps\nwhat is stored.",
         "items": {
@@ -3573,7 +3578,7 @@
       },
       "indexDocuments": {
         "default": true,
-        "description": "Whether the documents in the files folder -- PDFs, EPUBs, Markdown,\ntext and web pages -- are read into the search index, so the\nassistant can find what any of them says without being told which.\nOn unless switched off. Only plain files in the folder are indexed:\na sealed file has no folder for the two lists below to name, and the\nfolder is the one place the app owns. Any document can still be read\nand searched on its own, indexed or not.",
+        "description": "Whether the documents in the files folder -- PDFs, EPUBs, Markdown,\ntext, web pages and the office formats (Word, PowerPoint, Excel,\nOpenDocument, CSV, RTF) -- are read into the search index, so the\nassistant can find what any of them says without being told which.\nRecordings, films and pictures join them when\n[`FilesSettings::transcribe_recordings`] and\n[`FilesSettings::describe_pictures`] say so.\nOn unless switched off. Only plain files in the folder are indexed:\na sealed file has no folder for the two lists below to name, and the\nfolder is the one place the app owns. Any document can still be read\nand searched on its own, indexed or not.",
         "type": "boolean"
       },
       "indexFolders": {
@@ -3596,6 +3601,16 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "transcribeMusic": {
+        "default": false,
+        "description": "Whether music is transcribed as well. Off unless switched on: a\nsong's words are rarely what anybody asks about, and transcribing a\nmusic library costs hours. Music's tags and any lyrics the file\ncarries are indexed either way.",
+        "type": "boolean"
+      },
+      "transcribeRecordings": {
+        "default": true,
+        "description": "Whether recordings and films in the indexed folders -- podcasts,\naudiobooks, voice memos, lectures, videos -- are transcribed by the\ntranscriber chosen in Settings → Models, so the assistant can find\nand quote what was said. On unless switched off; only while\n[`FilesSettings::index_documents`] is on. A transcript is kept for\ngood once made, beside the vault and sealed, never in the folder.",
+        "type": "boolean"
       },
       "trashDays": {
         "default": 30,

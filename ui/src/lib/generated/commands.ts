@@ -110,6 +110,7 @@ import type {
   ExportHandle,
   FeedHit,
   FeedSettings,
+  FileContents,
   FileDetail,
   FileEntry,
   FileId,
@@ -677,6 +678,7 @@ export interface Commands {
   enrolVoice: { args: { pcm: string }; result: VoiceprintInfo }
   estimateMealPhoto: { args: { photo: FileId }; result: MealItem[] }
   exportOpml: { args: Record<string, never>; result: string }
+  extractFile: { args: { id: FileId }; result: FileContents }
   extractHealthDocument: {
     args: { id: HealthDocumentId; text?: string | null }
     result: HealthDocument
@@ -685,6 +687,7 @@ export interface Commands {
   fetchAttachment: { args: { messageId: MailMessageId; index: number }; result: MailAttachment }
   fetchFullArticle: { args: { id: StoryId }; result: Story }
   fetchImage: { args: { url: string }; result: string }
+  fileContents: { args: { id: FileId }; result: FileContents }
   filesFacets: { args: Record<string, never>; result: FilesFacets }
   filesStatus: { args: Record<string, never>; result: FilesStatus }
   finishRecording: { args: { id: RecordingId }; result: Recording }
@@ -1531,11 +1534,13 @@ export const COMMAND_NAMES = {
   enrolVoice: 'enrol_voice',
   estimateMealPhoto: 'estimate_meal_photo',
   exportOpml: 'export_opml',
+  extractFile: 'extract_file',
   extractHealthDocument: 'extract_health_document',
   feedSettings: 'feed_settings',
   fetchAttachment: 'fetch_attachment',
   fetchFullArticle: 'fetch_full_article',
   fetchImage: 'fetch_image',
+  fileContents: 'file_contents',
   filesFacets: 'files_facets',
   filesStatus: 'files_status',
   finishRecording: 'finish_recording',
@@ -2171,11 +2176,13 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'enrol_voice',
   'estimate_meal_photo',
   'export_opml',
+  'extract_file',
   'extract_health_document',
   'feed_settings',
   'fetch_attachment',
   'fetch_full_article',
   'fetch_image',
+  'file_contents',
   'files_facets',
   'files_status',
   'finish_recording',
@@ -2771,6 +2778,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'empty_mailbox',
   'empty_trash',
   'enrol_voice',
+  'extract_file',
   'extract_health_document',
   'fetch_attachment',
   'fetch_full_article',

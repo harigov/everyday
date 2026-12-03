@@ -276,6 +276,10 @@ const IDLE: &[&str] = &[
     "badge_count",
     "tray_summary",
     "list_file_index",
+    // Polled by a file's inspector while its recording is transcribed.
+    "file_contents",
+    // Polled by Settings → Files while the index or the queue is at work.
+    "documents_status",
 ];
 
 impl Command {
@@ -733,6 +737,11 @@ mod tests {
             // again by the background pass; nothing drawn changes, and
             // Settings asks `documents_status` how the pass is going.
             "reindex_documents",
+            // Puts a file at the front of the listening or looking queue,
+            // which is this process's memory; what it makes is kept beside
+            // the vault (derived, like the index), and the inspector asks
+            // `file_contents` how it is going.
+            "extract_file",
             // Stops an episode's download, which is a note in this process's
             // memory until it lands; `list_downloads` is polled while any is
             // under way, and a finished one announces its story.

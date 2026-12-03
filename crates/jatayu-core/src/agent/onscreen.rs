@@ -484,12 +484,26 @@ fn reading(ctx: &ToolContext<'_>, reader: &ReaderAt) -> Option<Said> {
     // The document's own structure is what puts a block in a section and a
     // selected passage on blocks. Without it -- no documents handed down, or
     // one that cannot be read now -- the page is still worth saying.
-    let doc = ctx.documents.and_then(|documents| documents.text(&file).ok());
+    //
+    // Not for a recording, a film or a picture: its words are made on demand
+    // by a model, and a description of the screen must not wait for one. Its
+    // pages are the made-up ones the transcript is read by anyway.
+    let doc = ctx
+        .documents
+        .filter(|_| !format.is_media())
+        .and_then(|documents| documents.text(&file).ok());
     let doc = doc.as_deref();
 
     let page = reader.page.max(1);
+    // A recording's transcript is what the reader shows of it, so that is
+    // what is said to be open.
+    let what = match format.reading() {
+        crate::documents::Reading::Parse => "document",
+        crate::documents::Reading::Listen => "transcript of the recording",
+        crate::documents::Reading::Look => "description of the picture",
+    };
     let mut said = format!(
-        "the document {} (id {id}), {}, which they have open in the reader. They are on page \
+        "the {what} {} (id {id}), {}, which they have open in the reader. They are on page \
          {page}",
         q(&file.name),
         format.phrase()
@@ -692,11 +706,17 @@ fn playing(ctx: &ToolContext<'_>, now: &PlayingAt) -> Option<Said> {
                             text.push_str(&where_they_are(now, at));
                             text.push_str(&format!(
                                 " what_was_said with file_id {id} and at_ms {at} reads what \
-                                 was said around there."
+                                 was said around there; read_document or search_document with \
+                                 id {id} reads or searches the whole transcript."
                             ));
                         }
                         None if now.paused => text.push_str(" It is paused."),
                         None => {}
+                    }
+                    if position.is_none() {
+                        text.push_str(&format!(
+                            " read_document with id {id} reads its transcript."
+                        ));
                     }
                     text
                 }

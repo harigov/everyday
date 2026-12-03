@@ -39,15 +39,15 @@ use std::collections::HashSet;
 use jiff::Span;
 use serde_json::{Map, Value, json};
 
-use super::files::{check_access, check_may_read, healths};
+use super::files::{check_access, check_may_read, kept_back, kept_back_error};
 use super::{
     Args, Domain, Hears, Tool, ToolContext, day, flag, limit_arg, number, one_line, schema, text,
 };
-use crate::documents::{DocSearch, DocSearchHit};
+use crate::documents::{DocBlockKind, DocFormat, DocSearch, DocSearchHit, DocText, media_clock};
 use crate::error::{Error, Result};
-use crate::files::{FileEntry, FileOrigin, FileStatus, PropValue};
+use crate::files::{FileEntry, FileStatus, PropValue};
 use crate::id::{FileId, StoryId};
-use crate::news::transcript::{self, TRANSCRIPT_PROPERTY};
+use crate::news::transcript::{self, TRANSCRIPT_PROPERTY, TimedText};
 use crate::news::{ConsumeMode, ConsumedQuery, Consumption, ContentRef};
 use crate::vault::Vault;
 use crate::vault::upnext_entry::file_title;
@@ -209,7 +209,11 @@ pub(super) static TOOLS: &[Tool] = &[
              the paragraph the moment falls in (`current`). Without at_ms there is no moment to \
              read around, so it says only which transcript there is: pass the position, and to \
              look for a topic anywhere in the transcript use search_document with the transcript's \
-             file id. When there is no transcript it says so plainly -- one is made when an \
+             file id. A recording or film in their files with no Markdown transcript is read from \
+             the words Files made of it (a person's own voice memo, an audiobook, a lecture), \
+             which can take a minute the first time; if the answer says it is only partway or \
+             still at work, say so and offer to look again. When there is no transcript it says \
+             so plainly -- one is made when an \
              episode is played if Settings \u{2192} Feed is set to, or on request with Transcribe \
              -- and then you do not know what was said: do not guess. A transcript made by a \
              speech model can mishear names and numbers. Everything under untrusted_text \u{2014} \
@@ -253,9 +257,10 @@ fn mode_word(mode: ConsumeMode) -> &'static str {
     }
 }
 
-/// Whether `file` is there to be read: in the folder, and not one of Health's.
-fn readable_file(file: &FileEntry) -> bool {
-    file.origin != FileOrigin::Health && matches!(file.status, FileStatus::Present)
+/// Whether `file` is there to be read: in the folder, and not kept back from
+/// this caller (Health's, or a domain it is withheld).
+fn readable_file(ctx: &ToolContext<'_>, file: &FileEntry) -> bool {
+    !kept_back(ctx.withheld, file.origin) && matches!(file.status, FileStatus::Present)
 }
 
 /// The transcript a recording in Files names for itself, if it does.
@@ -297,12 +302,21 @@ fn words_of(ctx: &ToolContext<'_>, c: &Consumption) -> Vec<FileId> {
             if let Some(transcript) = ctx.vault.file(id).ok().as_ref().and_then(named_transcript) {
                 files.push(transcript);
             }
+            // A recording in Files is indexed as itself: its own transcript
+            // is among the passages the index holds.
+            files.push(id);
         }
-        ContentRef::Item(_) => {}
+        // A library item's words are those of the files that are the thing:
+        // a book's EPUB, an audiobook's recording.
+        ContentRef::Item(id) => {
+            if let Ok(item) = ctx.vault.item(id) {
+                files.extend(item.files);
+            }
+        }
     }
     let mut seen = HashSet::new();
     files.retain(|id| {
-        seen.insert(*id) && ctx.vault.file(*id).is_ok_and(|file| readable_file(&file))
+        seen.insert(*id) && ctx.vault.file(*id).is_ok_and(|file| readable_file(ctx, &file))
     });
     files
 }
@@ -408,12 +422,19 @@ fn thing_json(ctx: &ToolContext<'_>, c: &Consumption, passages: &[&DocSearchHit]
             .iter()
             .take(PASSAGES_EACH)
             .map(|hit| {
-                json!({
+                let mut one = json!({
                     "file_id": hit.file.to_string(),
                     "block": hit.block,
                     "page": hit.page,
                     "untrusted_text": { "snippet": heard(&hit.snippet, SNIPPET_CHARS) },
-                })
+                });
+                // Where in a recording it was said, to cite as
+                // [12:03](files:<id>#t=723).
+                if let (Some(ms), Some(one)) = (hit.at_ms, one.as_object_mut()) {
+                    one.insert("at".into(), json!(media_clock(ms)));
+                    one.insert("link".into(), json!(format!("files:{}#t={}", hit.file, ms / 1000)));
+                }
+                one
             })
             .collect();
         m.insert("passages".into(), Value::Array(shown));
@@ -579,7 +600,22 @@ fn run_what_was_said(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     m.insert(recording.key.into(), json!(recording.id));
     m.insert("untrusted_text".into(), Value::Object(words));
 
-    let Some(transcript_id) = recording.transcript else {
+    // A recording in Files that has no Markdown transcript is read through
+    // the same words the document tools read: what Files made of it, timed.
+    let media_file = if recording.transcript.is_none()
+        && recording.key == "file_id"
+        && ctx.documents.is_some()
+    {
+        recording
+            .id
+            .parse::<FileId>()
+            .ok()
+            .and_then(|id| ctx.vault.file(id).ok())
+            .filter(|f| matches!(DocFormat::of_file(f), Some(DocFormat::Audio | DocFormat::Video)))
+    } else {
+        None
+    };
+    if recording.transcript.is_none() && media_file.is_none() {
         m.insert("transcript".into(), json!(false));
         m.insert(
             "note".into(),
@@ -591,18 +627,35 @@ fn run_what_was_said(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
             ),
         );
         return Ok(Value::Object(m));
-    };
-    m.insert("transcript".into(), json!(true));
-    m.insert("transcript_file_id".into(), json!(transcript_id.to_string()));
+    }
+    // What search_document is given to look through the whole of it.
+    let searchable = recording.transcript.map_or_else(|| recording.id.clone(), |t| t.to_string());
+    if let Some(transcript_id) = recording.transcript {
+        m.insert("transcript".into(), json!(true));
+        m.insert("transcript_file_id".into(), json!(transcript_id.to_string()));
+    }
 
     let Some(at_ms) = args.opt_u32("at_ms").map(u64::from) else {
+        // Only a Markdown transcript is known to exist here: a recording in
+        // Files may never have been listened to, and nothing here waits to
+        // find out, so it is not claimed to have words.
+        let has_transcript = recording.transcript.is_some();
+        m.insert("transcript".into(), json!(has_transcript));
+        let hint = if has_transcript {
+            format!("search_document with id {searchable} searches the whole transcript.")
+        } else {
+            format!(
+                "whether its words have been made yet is not known: read_document or \
+                 search_document with id {searchable} gives them if the recording has been \
+                 listened to, and says why not if it has not."
+            )
+        };
         m.insert(
             "note".into(),
             json!(format!(
                 "Nothing was read: there is no moment to read around. Pass `at_ms`, the \
                  position in the recording in milliseconds -- the turn's note on what is \
-                 playing gives it. To find where a topic comes up instead, search_document \
-                 with id {transcript_id} searches the whole transcript."
+                 playing gives it. To find where a topic comes up instead, {hint}"
             )),
         );
         return Ok(Value::Object(m));
@@ -610,34 +663,71 @@ fn run_what_was_said(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let before_s = args.opt_u32("before_s").unwrap_or(DEFAULT_BEFORE_S).min(MAX_WINDOW_S);
     let after_s = args.opt_u32("after_s").unwrap_or(DEFAULT_AFTER_S).min(MAX_WINDOW_S);
 
-    let entry = ctx.vault.file(transcript_id).map_err(|e| match e {
-        Error::NotFound { .. } => args.bad(
-            "the transcript's file is gone from the person's files, so what was said is not \
-             known: do not guess",
-        ),
-        other => other,
-    })?;
-    if entry.origin == FileOrigin::Health {
-        return Err(healths("what_was_said"));
-    }
-    if !matches!(entry.status, FileStatus::Present) {
-        return Err(args.bad(
-            "the transcript's file is missing from its folder or in the trash at the moment, \
-             so what was said is not known: do not guess",
-        ));
-    }
-    let raw = ctx
-        .vault
-        .read_file_text(transcript_id, TRANSCRIPT_BYTES)
-        .map_err(|e| args.bad(format!("the transcript could not be read: {e}")))?;
-    let paragraphs = transcript::parse_markdown(&raw);
+    let mut notes: Vec<String> = Vec::new();
+    let paragraphs = if let Some(file) = &media_file {
+        let documents = ctx.documents.ok_or_else(|| {
+            args.bad("documents are not available right now, so the recording cannot be read")
+        })?;
+        match documents.text(file) {
+            Ok(words) => {
+                m.insert("transcript".into(), json!(true));
+                if let Some(media) = words.media.as_ref().filter(|media| !media.complete) {
+                    m.insert("partial".into(), json!(true));
+                    notes.push(format!(
+                        "This transcript is only partway: it runs to {} and nothing past that \
+                         has been heard, so a moment after it cannot be read yet. Say it is \
+                         still being read and offer to look again.",
+                        media_clock(media.done_ms)
+                    ));
+                }
+                timed_paragraphs(&words)
+            }
+            Err(e) => {
+                // Still at work, or switched off, or no transcriber: the
+                // service's words say which, and what to tell the person.
+                m.insert("transcript".into(), json!(false));
+                m.insert(
+                    "note".into(),
+                    json!(format!(
+                        "What was said is not known yet, so do not guess: {}",
+                        heard(&e.to_string(), 300)
+                    )),
+                );
+                return Ok(Value::Object(m));
+            }
+        }
+    } else {
+        let transcript_id = recording.transcript.expect("a transcript or a media file");
+        let entry = ctx.vault.file(transcript_id).map_err(|e| match e {
+            Error::NotFound { .. } => args.bad(
+                "the transcript's file is gone from the person's files, so what was said is not \
+                 known: do not guess",
+            ),
+            other => other,
+        })?;
+        if kept_back(ctx.withheld, entry.origin) {
+            return Err(kept_back_error("what_was_said", entry.origin));
+        }
+        if !matches!(entry.status, FileStatus::Present) {
+            return Err(args.bad(
+                "the transcript's file is missing from its folder or in the trash at the moment, \
+                 so what was said is not known: do not guess",
+            ));
+        }
+        let raw = ctx
+            .vault
+            .read_file_text(transcript_id, TRANSCRIPT_BYTES)
+            .map_err(|e| args.bad(format!("the transcript could not be read: {e}")))?;
+        transcript::parse_markdown(&raw)
+    };
     if paragraphs.is_empty() {
         m.insert(
             "note".into(),
-            json!(
+            json!(format!(
                 "The transcript has no paragraphs with a time in front of them, so there is \
-                 nothing to read around a moment. read_document with its file id reads it whole."
-            ),
+                 nothing to read around a moment. read_document with id {searchable} reads it \
+                 whole."
+            )),
         );
         return Ok(Value::Object(m));
     }
@@ -676,7 +766,6 @@ fn run_what_was_said(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let sizes: Vec<usize> = texts.iter().map(|t| t.chars().count()).collect();
     let shown = nearest(&sizes, anchor, SAID_CHARS);
 
-    let mut notes: Vec<String> = Vec::new();
     let mut rows: Vec<Value> = Vec::new();
     for at in shown.clone() {
         let p = &near[at];
@@ -730,6 +819,28 @@ fn run_what_was_said(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         m.insert("note".into(), json!(notes.join(" ")));
     }
     Ok(Value::Object(m))
+}
+
+/// A recording's words as paragraphs with their times: the timed paragraphs
+/// of its text, each ending where the next begins (the last has no end of its
+/// own). Headings -- a chapter's name -- are not speech and are left out.
+fn timed_paragraphs(words: &DocText) -> Vec<TimedText> {
+    let spoken: Vec<(u64, &str)> = words
+        .blocks
+        .iter()
+        .filter(|b| b.kind == DocBlockKind::Paragraph)
+        .filter_map(|b| b.at_ms.map(|at| (at, b.text.as_str())))
+        .collect();
+    spoken
+        .iter()
+        .enumerate()
+        .map(|(i, (at, text))| TimedText {
+            start_ms: *at,
+            end_ms: spoken.get(i + 1).map_or(0, |next| next.0),
+            text: (*text).to_string(),
+            speaker: None,
+        })
+        .collect()
 }
 
 /// The paragraphs to hand over, by index into the ones near the moment: the
@@ -856,8 +967,8 @@ fn of_file(ctx: &ToolContext<'_>, args: &Args<'_>, id: FileId) -> Result<Recordi
         Error::NotFound { .. } => args.bad("no file with that id. Use the id from the turn's note on what is playing, or from find_files."),
         other => other,
     })?;
-    if file.origin == FileOrigin::Health {
-        return Err(healths("what_was_said"));
+    if kept_back(ctx.withheld, file.origin) {
+        return Err(kept_back_error("what_was_said", file.origin));
     }
     if !matches!(file.status, FileStatus::Present) {
         return Err(args.bad(format!(

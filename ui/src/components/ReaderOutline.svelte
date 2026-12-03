@@ -3,9 +3,13 @@
   // headings, as an indented list with the page each starts on. The section
   // being read is marked, and kept in sight as the reading moves down it.
   //
+  // A recording's chapters carry the time they begin at, shown where a
+  // document shows its page.
+  //
   // A section's title is the document's own words, so it is drawn as text and
   // never as markup.
 
+  import { clockOf } from '../lib/documents'
   import { reader } from '../lib/reader.svelte'
 
   /** How far each level in is set, and the most it is set: a contents with
@@ -61,7 +65,8 @@
         onclick={() => reader.goTo({ section: i })}
       >
         <span class="side-text">{section.title || 'Untitled'}</span>
-        <span class="side-count">{section.page}</span>
+        <span class="side-count">{section.atMs != null ? clockOf(section.atMs) : section.page}</span
+        >
       </button>
     {/each}
   </nav>

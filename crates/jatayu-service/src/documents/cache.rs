@@ -244,10 +244,17 @@ impl DocCache {
     /// file a write left behind, sparing what is under an hour old. Answers
     /// how many entries went.
     pub fn sweep(&self, keep: &HashSet<String>) -> usize {
+        self.sweep_sparing(keep, SPARED)
+    }
+
+    /// [`DocCache::sweep`], sparing what is younger than `spared` instead of
+    /// an hour: what a model took hours to make (`extract::kept`) is spared
+    /// for weeks.
+    pub fn sweep_sparing(&self, keep: &HashSet<String>, spared: Duration) -> usize {
         let old = |path: &Path| {
             std::fs::metadata(path)
                 .and_then(|m| m.modified())
-                .map(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age >= SPARED))
+                .map(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age >= spared))
                 .unwrap_or(false)
         };
         let mut removed = 0;

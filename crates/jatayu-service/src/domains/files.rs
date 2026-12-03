@@ -403,6 +403,9 @@ async fn save_files_settings(
     // And what is indexed -- on or off, which folders -- is in these settings:
     // the documents' index has a pass to make now, not in five minutes.
     crate::documents::task::wake(&svc);
+    // The same settings say whether recordings and pictures are read, and a
+    // lane that was held for want of a transcriber or a model may go on.
+    crate::extract::queue::wake(&svc);
     Ok(status)
 }
 

@@ -468,8 +468,9 @@ const SAFE_SCHEME = /^(https?:\/\/|mailto:)/i
 // to name one it has found or saved: `[plan.pdf](files:<id>)`. The id is a
 // UUID and nothing else is accepted, so what follows the scheme can never
 // be more than hex digits and hyphens. A place in a document may follow it
-// -- `files:<id>#p=47` for a page, `files:<id>#b=812` for a block -- and is
-// accepted only as plain digits. `documents.ts` reads the link; this file
+// -- `files:<id>#p=47` for a page, `files:<id>#b=812` for a block,
+// `files:<id>#t=754` for a second in a recording -- and is accepted only as
+// plain digits. `documents.ts` reads the link; this file
 // only draws what it found.
 //
 // It is not an address, so it is not drawn as one. An `<a href="files:…">`
@@ -581,10 +582,11 @@ function anchor(url: string): string {
  *  specially, and comes back written the way the catalog writes ids --
  *  lower-case, with hyphens -- so that it finds the file whichever way the
  *  model wrote it. A page or a block is a run of digits, nothing else. */
-function fileChip({ file, page, block }: FileLink): string {
+function fileChip({ file, page, block, seconds }: FileLink): string {
   const at =
     (page !== undefined ? ` data-page="${page}"` : '') +
-    (block !== undefined ? ` data-block="${block}"` : '')
+    (block !== undefined ? ` data-block="${block}"` : '') +
+    (seconds !== undefined ? ` data-seconds="${seconds}"` : '')
   return `<button type="button" class="file-chip" data-file="${file}"${at}>`
 }
 

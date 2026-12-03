@@ -195,7 +195,7 @@ assert.equal(files.listing.files.length, 0, 'a sealed file is in no folder')
 assert.equal(files.visibleFiles.length, 0)
 assert.equal(files.albums.length, 2)
 const usage = files.status.usage
-assert.equal(usage.files, 57)
+assert.equal(usage.files, 58)
 assert.equal(usage.sealedFiles, 1)
 assert.equal(usage.trashedFiles, 2)
 assert.equal(usage.missingFiles, 1)
@@ -327,7 +327,7 @@ files.clearSelection()
 files.setView('recent')
 await loaded()
 assert.equal(files.view, 'recent')
-assert.equal(files.page.total, 55, 'present, not hidden, not in the trash')
+assert.equal(files.page.total, 56, 'present, not hidden, not in the trash')
 assert.equal(files.visibleFiles[0].name, 'IMG_7741.jpg', 'newest added first')
 for (let i = 1; i < files.visibleFiles.length; i++) {
   assert.ok(files.visibleFiles[i - 1].addedAt >= files.visibleFiles[i].addedAt, 'in order added')
@@ -917,6 +917,76 @@ app.section = 'files'
   assert.equal(toast('health-import-started').title, 'Importing into Health.')
   assert.match(toast('health-import-started').body, /Settings → Health/)
   health.reset()
+}
+
+// ── what a file's words are ─────────────────────────────────────────────
+//
+// A recording, a film and a picture have words a model makes; the store asks
+// where they stand, starts the work on request and watches while it runs.
+
+{
+  const find = async (name) => {
+    const page = await api.listFiles({ text: name, includeHidden: true })
+    const file = page.files.find((f) => f.name === name)
+    assert.ok(file, `${name} is in the mock`)
+    return file
+  }
+  const memo = await find('2026-10-21 ideas.m4a')
+  const film = await find('MVI_0231.MP4')
+  const sign = await find('IMG_7741.jpg')
+  const lease = await find('lease-2026.docx')
+  const other = await find('IMG_3310.jpg')
+
+  assert.equal(files.contentsOf(memo.id), undefined, 'nothing is asked until somebody does')
+  const got = await files.loadContents(memo.id)
+  assert.equal(got.state, 'ready')
+  assert.equal(files.contentsOf(memo.id).state, 'ready', 'kept for the inspector')
+  assert.equal(got.media.kind, 'recording')
+  assert.match(got.excerpt, /Okay, recording this on the walk/)
+  assert.deepEqual(
+    got.sections.map((x) => [x.title, x.atMs]),
+    [
+      ['Morning walk', 0],
+      ['The garden shed', 41_000],
+      ['Things to ask Mira', 70_000],
+    ],
+    'the chapters carry their times',
+  )
+
+  const words = await files.loadContents(sign.id)
+  assert.equal(words.media.kind, 'picture')
+  assert.match(words.textInPicture, /^BAKERY\n/, 'the words in a picture, line breaks kept')
+
+  const docx = await files.loadContents(lease.id)
+  assert.equal(docx.state, 'ready')
+  assert.equal(docx.format, 'docx')
+  assert.ok(docx.words > 20)
+
+  const working = await files.loadContents(film.id)
+  assert.equal(working.state, 'working')
+  assert.equal(working.media.complete, false, 'a partway transcript says so')
+  assert.ok(working.doneMs > 0 && working.doneMs < working.totalMs)
+
+  // Asking for a file that is waiting starts it, and watching follows it home.
+  assert.equal((await files.loadContents(other.id)).state, 'waiting')
+  await files.extractNow(other.id)
+  assert.equal(files.contentsOf(other.id).state, 'working', 'at once, at the front')
+  const stop = files.watchContents(other.id)
+  await until('the description lands', () => files.contentsOf(other.id).state === 'ready')
+  stop()
+  assert.match(files.contentsOf(other.id).excerpt, /A photo/)
+
+  // The counts the settings panel shows.
+  await files.refreshIndexStatus()
+  const media = files.indexStatus.media
+  assert.ok(media.transcribed >= 1 && media.described >= 3)
+  assert.equal(media.working.length, 1)
+  assert.equal(media.working[0].name, 'MVI_0231.MP4')
+
+  // The store forgets with the lock.
+  files.reset()
+  assert.equal(files.contentsOf(memo.id), undefined)
+  await files.start()
 }
 
 // ── a lock ───────────────────────────────────────────────────────────

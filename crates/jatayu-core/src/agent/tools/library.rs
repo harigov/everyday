@@ -87,7 +87,9 @@ pub(super) static TOOLS: &[Tool] = &[
              with it -- a book's EPUB, an article's PDF -- each with its `id`, its `name` and, \
              when it is a document that can be read, its `format`. To answer from the book or \
              the article itself, read that file with document_outline, search_document and \
-             read_document, giving that id; the first file is the one the person reads.",
+             read_document, giving that id; the first file is the one the person reads. An \
+             audiobook's first file is its recording: its transcript, with times, reads the \
+             same way, and what_was_said reads around a moment of it while it plays.",
             run_get_item
         )
     },

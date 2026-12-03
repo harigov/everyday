@@ -33,14 +33,18 @@
   // copy. A file that a library item already holds says so under "Used in",
   // and the line opens the item.
   //
-  // A recording or a film can be transcribed: written down by the service in
-  // the background, with the progress said where the button was, and then
-  // opened in the reader like any document. The transcript is a file beside
-  // it, and the recording's own record points at it (`feed.transcript`).
+  // Contents: any file with words in it -- a document, a recording, a film, a
+  // picture -- says where its words stand (read, waiting, being read with how
+  // far, failed and why), shows the first of them, the words a picture shows
+  // and a recording's chapters (a chapter's time plays the file from there),
+  // and offers the reader and "read it now". The words are kept by the service
+  // beside the vault, not in the folder. They are somebody else's: shown as
+  // text, never as markup. A recording the Feed already transcribed keeps
+  // "Open transcript", the file the Feed wrote.
 
   import { untrack } from 'svelte'
   import { focusOnMount } from '../lib/focus'
-  import { docFormatOf, isReadable } from '../lib/documents'
+  import { docFormatOf, hasContents, isReadable, readingOf } from '../lib/documents'
   import { formatSize } from '../lib/files'
   import { files } from '../lib/files.svelte'
   import {
@@ -67,7 +71,7 @@
   import { openExternal } from '../lib/open-external'
   import { panels } from '../lib/panels.svelte'
   import { player } from '../lib/player.svelte'
-  import { canTranscribeFile, playRequestForFile, transcriptOfFile, workLine } from '../lib/podcast'
+  import { formatSpan, playRequestForFile, transcriptOfFile } from '../lib/podcast'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { app } from '../lib/state.svelte'
   import { upnext } from '../lib/upnext.svelte'
@@ -375,22 +379,73 @@
     void files.read(f.id)
   }
 
-  // ── Transcripts ────────────────────────────────────────────────────
+  // ── Contents ───────────────────────────────────────────────────────
 
   // The work is looked at once, so a recording being transcribed says so.
   void upnext.ensureWork()
 
-  /** A recording or a film that is there to be written down. */
-  const transcribable = $derived(file !== undefined && canTranscribeFile(file))
-  /**
-   * The transcript the recording has, once it has one and while it is in Files:
-   * the recording's property names the file, and the file may have been put in
-   * the trash since. Looked up as the recording is inspected; a transcript that
-   * is gone is shown as none, which offers to write it down again.
-   */
+  /** A file with words in it, whether or not they have been read yet. */
+  const wordy = $derived(file !== undefined && hasContents(file))
+  /** Where its words stand, as the store last heard; absent until asked. */
+  const contents = $derived(file ? files.contentsOf(file.id) : undefined)
+  const busy = $derived(contents?.state === 'waiting' || contents?.state === 'working')
+  /** How far a recording has been listened to, as a share. */
+  const done = $derived(
+    contents && contents.totalMs > 0
+      ? Math.min(100, Math.floor((contents.doneMs / contents.totalMs) * 100))
+      : null,
+  )
+  /** The reader opens it as it is, when it has words to open: not the
+   *  parsed documents, whose "Read" is the one below. */
+  const readContents = $derived(
+    !readable && contents !== undefined && (contents.state === 'ready' || contents.words > 0),
+  )
+  /** The recording's chapters, which a time plays from. */
+  const chapters = $derived(contents?.sections.filter((c) => c.atMs != null) ?? [])
+
+  /** A ready file whose words are not the whole of it: music kept from its
+   *  tags or lyrics (not heard), or a recording heard only partway. */
+  const another = $derived.by(() => {
+    const m = contents?.media
+    if (contents?.state !== 'ready' || !m) return null
+    if (m.kind === 'music' && !m.source?.startsWith('Transcribed')) return 'Transcribe now'
+    if (m.kind !== 'picture' && m.complete === false) return 'Carry on'
+    return null
+  })
+
+  /** What the button that reads it now is called, by how it is read. */
+  function nowLabel(): string {
+    const reading = contents?.format ? readingOf(contents.format) : 'parse'
+    if (reading === 'listen') return 'Transcribe now'
+    if (reading === 'look') return 'Describe now'
+    return 'Read now'
+  }
+
+  /** What the Read button is called for what it opens. */
+  function readLabel(): string {
+    const reading = contents?.format ? readingOf(contents.format) : 'parse'
+    if (reading === 'listen') return 'Read transcript'
+    if (reading === 'look') return 'Read description'
+    return 'Read'
+  }
+
+  // Asked as the file is inspected, and again every few seconds while its
+  // words are waiting or being made; the store stops when this goes.
+  $effect(() => {
+    const id = file?.id
+    if (id && untrack(() => wordy)) return files.watchContents(id)
+  })
+
+  /** Play a recording from a chapter's time. */
+  function playAt(f: FileEntry, ms: number): void {
+    void player.playFileAt(f, ms)
+  }
+
+  /** The transcript the Feed wrote for a recording, once it has one and while
+   *  it is in Files: the recording's property names the file, and the file
+   *  may have been put in the trash since. A transcript that is gone is shown
+   *  as none. */
   const transcriptId = $derived(file ? upnext.linkedFile(transcriptOfFile(file)) : null)
-  const transcribing = $derived(file ? upnext.workFor({ file: file.id }, 'transcript') : undefined)
-  const transcribeBusy = $derived(!!transcribing && transcribing.state !== 'failed')
   /** The transcript was asked for and found gone, so the panel says so. */
   let transcriptLost = $state(false)
 
@@ -993,6 +1048,102 @@
           </section>
         {/if}
 
+        {#if wordy}
+          <section aria-label="Contents">
+            <span class="field-label">Contents</span>
+            {#if !contents}
+              <p class="hint">Looking…</p>
+            {:else if contents.state === 'unsupported'}
+              <p class="hint">{contents.reason ?? 'This file has no words to read.'}</p>
+            {:else}
+              <p class="state" role="status">
+                {#if contents.state === 'ready'}
+                  {contents.words.toLocaleString()} words{contents.media?.complete === false
+                    ? ', partway'
+                    : ''}{contents.media?.source ? ` · ${contents.media.source}` : ''}
+                {:else if contents.state === 'waiting'}
+                  Waiting its turn{contents.totalMs > 0
+                    ? ` (${formatSpan(contents.totalMs)} of sound)`
+                    : ''}
+                {:else if contents.state === 'working'}
+                  {readingOf(contents.format ?? 'pdf') === 'look'
+                    ? 'Describing'
+                    : 'Reading'}{done !== null ? `, ${done}%` : '…'}
+                {:else if contents.state === 'failed'}
+                  Could not be read
+                {:else}
+                  Not read yet
+                {/if}
+              </p>
+              {#if contents.state === 'working' && done !== null}
+                <div
+                  class="meter"
+                  role="progressbar"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow={done}
+                >
+                  <span style:width="{done}%"></span>
+                </div>
+              {/if}
+              {#if contents.reason && (contents.state === 'failed' || contents.state === 'notYet' || contents.state === 'waiting')}
+                <p class="note" class:bad={contents.state === 'failed'}>{contents.reason}</p>
+              {/if}
+              {#if contents.excerpt}
+                <p class="excerpt">{contents.excerpt}</p>
+              {/if}
+              {#if contents.textInPicture}
+                <span class="field-label">Words in the picture</span>
+                <pre class="in-picture">{contents.textInPicture}</pre>
+              {/if}
+              {#if chapters.length > 0}
+                <span class="field-label">Chapters</span>
+                <ul class="chapters">
+                  {#each chapters.slice(0, 40) as chapter, i (i)}
+                    <li>
+                      <button
+                        class="chapter"
+                        title="Play from here"
+                        onclick={() => playAt(f, chapter.atMs ?? 0)}
+                      >
+                        <span class="chapter-at">{formatDuration(chapter.atMs ?? 0)}</span>
+                        <span class="chapter-title">{chapter.title}</span>
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+              <div class="contents-actions">
+                {#if readContents}
+                  <button class="btn btn-sm btn-outline" onclick={() => read(f)}>
+                    <Icon name="book" size={14} />
+                    {readLabel()}
+                  </button>
+                {/if}
+                {#if contents.state === 'notYet' || contents.state === 'failed'}
+                  <button
+                    class="btn btn-sm btn-outline"
+                    disabled={busy}
+                    onclick={() => void files.extractNow(f.id)}
+                  >
+                    <Icon name="refresh" size={14} />
+                    {contents.state === 'failed' ? 'Try again' : nowLabel()}
+                  </button>
+                {:else if another}
+                  <button
+                    class="btn btn-sm btn-outline"
+                    disabled={busy}
+                    onclick={() => void files.extractNow(f.id)}
+                  >
+                    <Icon name="refresh" size={14} />
+                    {another}
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </section>
+        {/if}
+
         <section class="actions">
           {#if request}
             <button class="btn btn-sm btn-primary" onclick={play}>
@@ -1005,31 +1156,15 @@
               <Icon name="book" size={14} /> Read
             </button>
           {/if}
-          {#if transcribable}
-            {#if transcriptId}
-              <button
-                class="btn btn-sm btn-outline"
-                onclick={() => void readTranscript(transcriptId)}
-              >
-                <Icon name="quote" size={14} /> Open transcript
-              </button>
-            {:else if transcribeBusy}
-              <span class="note" role="status">{workLine(transcribing)}</span>
-            {:else}
-              {#if transcriptLost}
-                <span class="note" role="status">
-                  The transcript is no longer in Files. It can be written down again.
-                </span>
-              {/if}
-              <button
-                class="btn btn-sm btn-outline"
-                title={transcribing?.error ?? 'Write down what is said in it'}
-                onclick={() => void upnext.transcribeFile(f.id)}
-              >
-                <Icon name="quote" size={14} />
-                {transcribing ? 'Transcription failed, try again' : 'Transcribe'}
-              </button>
-            {/if}
+          {#if transcriptId}
+            <button
+              class="btn btn-sm btn-outline"
+              onclick={() => void readTranscript(transcriptId)}
+            >
+              <Icon name="quote" size={14} /> Open transcript
+            </button>
+          {:else if transcriptLost}
+            <span class="note" role="status">The transcript is no longer in Files.</span>
           {/if}
           {#if queueable}
             <button
@@ -1227,6 +1362,80 @@
     font-size: var(--text-sm);
     line-height: var(--leading-snug);
     color: var(--fg-muted);
+  }
+  .state {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .excerpt {
+    margin: var(--sp-2) 0 0;
+    padding-left: var(--sp-3);
+    border-left: 2px solid var(--border);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+    /* A transcript's paragraphs and a heading arrive on lines of their own. */
+    white-space: pre-line;
+  }
+  .in-picture {
+    margin: 0;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--radius-sm);
+    background: var(--bg-sunken);
+    font-size: var(--text-xs);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 160px;
+    overflow: auto;
+  }
+  .meter {
+    height: 4px;
+    margin-top: var(--sp-1);
+    border-radius: 2px;
+    background: var(--bg-sunken);
+    overflow: hidden;
+  }
+  .meter span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+  .chapters {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: 200px;
+    overflow: auto;
+  }
+  .chapter {
+    display: flex;
+    gap: var(--sp-2);
+    width: 100%;
+    padding: 2px 0;
+    text-align: left;
+    font-size: var(--text-sm);
+    color: var(--fg);
+  }
+  .chapter:hover .chapter-title {
+    text-decoration: underline;
+  }
+  .chapter-at {
+    flex: none;
+    min-width: 4.5ch;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+  }
+  .chapter-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .contents-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
   }
   .note.bad {
     color: var(--danger);

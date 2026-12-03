@@ -52,6 +52,10 @@ pub struct Fields {
     pub page: Field,
     pub section: Field,
     pub text: Field,
+    /// Where in a recording a passage was said, in milliseconds; absent for
+    /// a document's passages. Adding it changed the schema, so an index
+    /// built before it is wiped and rebuilt on open (see `DocIndex::open`).
+    pub at: Field,
 }
 
 /// The schema and its handles, built together so they cannot drift apart.
@@ -71,9 +75,10 @@ pub fn build() -> (Schema, Fields) {
         version: b.add_text_field("version", TextOptions::default().set_stored()),
         title: b.add_text_field("title", words.clone()),
         block: b.add_u64_field("block", number.clone()),
-        page: b.add_u64_field("page", number),
+        page: b.add_u64_field("page", number.clone()),
         section: b.add_text_field("section", TextOptions::default().set_stored()),
         text: b.add_text_field("text", words),
+        at: b.add_u64_field("at", number),
     };
     (b.build(), fields)
 }
@@ -94,7 +99,7 @@ mod tests {
     #[test]
     fn schema_and_fields_agree_on_field_count() {
         let (schema, _) = build();
-        assert_eq!(schema.fields().count(), 8);
+        assert_eq!(schema.fields().count(), 9);
     }
 
     #[test]

@@ -198,7 +198,7 @@ pub(super) fn summarise(tool: &str, output: &ToolOutput) -> String {
         }
         FILE_INFO => return str_of("name").to_string(),
         DOCUMENT_OUTLINE => return str_of("name").to_string(),
-        READ_DOCUMENT => {
+        READ_DOCUMENT | READ_ATTACHMENT => {
             let page = |key: &str| result.get(key).and_then(Value::as_u64).unwrap_or(0);
             let (from, to) = (page("fromPage"), page("toPage"));
             return match (from, to) {

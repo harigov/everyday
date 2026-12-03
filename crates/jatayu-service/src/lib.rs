@@ -62,6 +62,7 @@ pub mod documents;
 pub mod domains;
 pub mod error;
 pub mod events;
+pub mod extract;
 pub(crate) mod feeds;
 pub mod files;
 pub mod filing;

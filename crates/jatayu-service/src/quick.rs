@@ -46,6 +46,8 @@ use jatayu_core::llm::{LLMModelConfig, ReasoningEffort};
 use jatayu_core::quick::Prompt as QuickPrompt;
 use rig_agent::AgentBuilder;
 use rig_agent::agent::OutputMode;
+use rig_agent::completion::Message;
+use rig_agent::completion::message::{ImageMediaType, UserContent};
 use rig_agent::core::client::completion::CompletionClient;
 use rig_agent::core::message::ToolChoice;
 use rig_agent::core::tool::{PortableDynamicTool, ToolOutput};
@@ -257,6 +259,107 @@ pub async fn run_prompt_within(
         .ok_or_else(|| CommandError::new(codes::QUICK, NO_ANSWER))
 }
 
+/// What a refused picture's sentence says ([`crate::llm::refused_pictures`]),
+/// for a caller that must tell a model that cannot see from one that is down
+/// ([`refused_pictures`]).
+const CANNOT_SEE: &str = "cannot look at pictures";
+
+/// Whether `e`, from [`run_prompt_with_pictures`], is the model saying it
+/// cannot look at pictures, and not a model that failed or took too long.
+pub fn refused_pictures(e: &CommandError) -> bool {
+    e.code == codes::QUICK && e.message.contains(CANNOT_SEE)
+}
+
+/// [`run_prompt_within`] for a message that carries `pictures` after its
+/// `text`: one request, no tools but `submit`, tool choice forced, the answer
+/// the arguments of the `submit` call that `schema` describes.
+///
+/// A model that cannot see says so in its own words, and that is turned into
+/// the sentence [`crate::llm::refused_pictures`] has for it (and
+/// [`refused_pictures`] recognises). Health's meal photos and scanned lab
+/// pages and the Files index's picture descriptions all ask this way.
+pub async fn run_prompt_with_pictures(
+    client: crate::llm::Client,
+    model: &LLMModelConfig,
+    system: &str,
+    text: &str,
+    pictures: &[crate::pictures::Prepared],
+    schema: Value,
+    within: Duration,
+) -> CommandResult<Value> {
+    let answer: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+    let sink = answer.clone();
+    let submit = PortableDynamicTool::new(
+        SUBMIT,
+        "Submit the answer. Call this exactly once.",
+        schema,
+        move |arguments: Value| {
+            let sink = sink.clone();
+            Box::pin(async move {
+                // First call wins, as in `run_prompt_within`.
+                let mut slot = sink.lock().expect("the answer slot is never poisoned");
+                if slot.is_none() {
+                    *slot = Some(arguments);
+                }
+                Ok(ToolOutput::from(json!({ "ok": true })))
+            })
+        },
+    );
+    let builder = AgentBuilder::new(client.completion_model(&model.model))
+        .preamble(&format!("{system}\n\nCall the `submit` function with your answer."))
+        .default_max_turns(MAX_TURNS)
+        .tool_choice(ToolChoice::Required)
+        .output_mode(OutputMode::Tool);
+    let builder = crate::llm::configure(builder, model);
+    let agent = builder.portable_dynamic_tool(submit).build();
+
+    let timeout = within.max(timeout_for(model));
+    let asked = agent.prompt(message_with_pictures(text, pictures)).max_turns(MAX_TURNS);
+    match tokio::time::timeout(timeout, asked).await {
+        Ok(Ok(_)) => {}
+        // A model that ran out of turns may still have submitted.
+        Ok(Err(e)) => {
+            if answer.lock().expect("not poisoned").is_none() {
+                let raw = e.to_string();
+                // A month's share used up is its own case, with its own
+                // code, so a caller can wait for next month rather than
+                // count it against the picture.
+                if let Some(plain) = jatayu_core::usage::plain_from_text(&raw) {
+                    return Err(CommandError::new(codes::QUOTA_REACHED, plain.to_string()));
+                }
+                let said = crate::llm::refused_pictures(&raw, model)
+                    .filter(|_| !pictures.is_empty())
+                    .unwrap_or_else(|| crate::llm::friendly_for(&raw, model));
+                return Err(CommandError::new(codes::QUICK, said));
+            }
+        }
+        Err(_) => {
+            return Err(CommandError::new(
+                codes::QUICK,
+                format!("the model took longer than {}s", timeout.as_secs()),
+            ));
+        }
+    }
+    answer
+        .lock()
+        .expect("the answer slot is never poisoned")
+        .take()
+        .ok_or_else(|| CommandError::new(codes::QUICK, NO_ANSWER))
+}
+
+/// `text`, then each picture, as the one message a model is asked.
+fn message_with_pictures(text: &str, pictures: &[crate::pictures::Prepared]) -> Message {
+    use base64::Engine as _;
+    let mut content = vec![UserContent::text(text)];
+    for picture in pictures {
+        let media =
+            if picture.mime == "image/png" { ImageMediaType::PNG } else { ImageMediaType::JPEG };
+        let data = base64::engine::general_purpose::STANDARD.encode(&picture.bytes);
+        content.push(UserContent::image_base64(data, Some(media), None));
+    }
+    Message::User { content }
+}
+
 /// The answer in a reply written as text: the outermost `{…}`, once any
 /// reasoning before it is taken out, when it parses as an object holding
 /// every key `schema` requires (or, for a schema that requires none, any
@@ -290,6 +393,31 @@ mod tests {
         assert_eq!(json_in_text("} backwards {", &schema), None);
         let open = json!({ "type": "object" });
         assert_eq!(json_in_text("{\"a\": 1}", &open), Some(json!({ "a": 1 })));
+    }
+
+    #[test]
+    fn a_refusal_of_pictures_is_told_from_a_failure() {
+        let model = LLMModelConfig::quick();
+        let said = crate::llm::refused_pictures("this model does not support image input", &model)
+            .expect("a refusal");
+        assert!(refused_pictures(&CommandError::new(codes::QUICK, said)));
+        assert!(!refused_pictures(&CommandError::new(codes::QUICK, "the model took longer")));
+    }
+
+    #[test]
+    fn a_message_carries_its_words_then_each_picture() {
+        use crate::pictures::Prepared;
+        let pictures = [
+            Prepared { bytes: vec![1, 2, 3], mime: "image/jpeg", width: 1, height: 1 },
+            Prepared { bytes: vec![4, 5], mime: "image/png", width: 1, height: 1 },
+        ];
+        let Message::User { content } = message_with_pictures("Estimate this meal.", &pictures)
+        else {
+            panic!("a message from the user");
+        };
+        assert_eq!(content.len(), 3);
+        assert!(matches!(content[0], UserContent::Text(_)));
+        assert!(content[1..].iter().all(|c| matches!(c, UserContent::Image(_))));
     }
 
     #[test]

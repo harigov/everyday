@@ -1570,6 +1570,9 @@ fn settings_default_until_saved_and_round_trip(files: &dyn FilesStore) {
         index_documents: false,
         index_folders: vec!["Books".into()],
         skip_folders: vec!["Books/Old".into()],
+        transcribe_recordings: false,
+        transcribe_music: true,
+        describe_pictures: false,
         empty_folders: vec!["Trips/2027".into()],
     };
     files.put_files_settings(&custom).unwrap();

@@ -102,9 +102,10 @@ const hound = await find('Hound of the Baskervilles')
 const note = await find('kyoto-itinerary')
 const pdf = await find('dishwasher-manual')
 const sheet = await find('budget-2026')
+const blob = await find('router-backup')
 ok(
-  'the mock catalog holds the book, a note, a PDF and a spreadsheet',
-  hound && note && pdf && sheet,
+  'the mock catalog holds the book, a note, a PDF, a spreadsheet and a file nothing reads',
+  hound && note && pdf && sheet && blob,
 )
 check(
   'the book is an EPUB the catalog calls a document',
@@ -461,7 +462,14 @@ check('and the search is over', reader.searching, false)
 
 await reader.openFile(sheet.id)
 check(
-  'a spreadsheet is open, with its name, and the reason it is not read',
+  'a spreadsheet of values is read like any document',
+  [reader.open, reader.file.name, reader.outline?.format, reader.error],
+  [true, sheet.name, 'csv', null],
+)
+
+await reader.openFile(blob.id)
+check(
+  'a file nothing reads is open, with its name, and the reason it is not read',
   [
     reader.open,
     reader.file.name,
@@ -469,7 +477,7 @@ check(
     reader.loading,
     /cannot be read|can be read/.test(reader.error ?? ''),
   ],
-  [true, sheet.name, null, false, true],
+  [true, blob.name, null, false, true],
 )
 check('there is nothing to tell the assistant about it', reader.at, null)
 check(
@@ -617,7 +625,7 @@ check(
 check('made again, it is the same item', (await library.createFromFile(hound.id)).id, made.id)
 const article = await library.createFromFile(pdf.id)
 ok('a PDF goes on Articles', library.kindOf(article)?.slug === 'article')
-check('a file that is no document makes nothing', await library.createFromFile(sheet.id), null)
+check('a file that is no document makes nothing', await library.createFromFile(blob.id), null)
 
 // An item that is not on the shelf on screen is read, changed and written.
 library.items = library.items.filter((i) => i.id !== 'i-pnin')

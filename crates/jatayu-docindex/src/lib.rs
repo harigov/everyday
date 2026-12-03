@@ -86,6 +86,8 @@ pub struct Passage {
     /// The innermost section it is in, as the document names it.
     pub section: String,
     pub text: String,
+    /// Where in a recording it was said, in milliseconds.
+    pub at_ms: Option<u64>,
 }
 
 /// One passage found.
@@ -98,6 +100,8 @@ pub struct IndexHit {
     /// The words around the match, on one line.
     pub snippet: String,
     pub score: f32,
+    /// [`Passage::at_ms`] of the passage found.
+    pub at_ms: Option<u64>,
 }
 
 /// The index, open.
@@ -324,6 +328,9 @@ impl DocIndex {
             doc.add_u64(f.page, u64::from(passage.page));
             doc.add_text(f.section, &passage.section);
             doc.add_text(f.text, &passage.text);
+            if let Some(at) = passage.at_ms {
+                doc.add_u64(f.at, at);
+            }
             writer.add_document(doc).map_err(wrap_tantivy)?;
         }
         Ok(())
@@ -469,6 +476,7 @@ impl DocIndex {
                 section: text_of(&doc, f.section).unwrap_or_default(),
                 snippet: one_line(&snippet),
                 score,
+                at_ms: doc.get_first(f.at).and_then(|v| Value::as_u64(&v)),
             });
         }
         Ok((hits, total))
@@ -556,7 +564,7 @@ mod tests {
     }
 
     fn passage(block: u32, page: u32, section: &str, text: &str) -> Passage {
-        Passage { block, page, section: section.into(), text: text.into() }
+        Passage { block, page, section: section.into(), text: text.into(), at_ms: None }
     }
 
     fn book() -> Vec<Passage> {

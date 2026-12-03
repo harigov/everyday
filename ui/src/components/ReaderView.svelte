@@ -37,6 +37,7 @@
   import { isTyping, keysLabel } from '../lib/keys'
   import { menu } from '../lib/menu.svelte'
   import { closesOnBack, phone } from '../lib/phone.svelte'
+  import { formatSpan } from '../lib/podcast'
   import { reader } from '../lib/reader.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -64,6 +65,23 @@
   )
   const title = $derived(outline?.meta.title.trim() || file?.name || 'Document')
   const authors = $derived(outline?.meta.authors.join(', ') ?? '')
+  /** What a recording, a film or a picture says about itself, in a line under
+   *  the title: its length, how its words were got and whether they are all
+   *  there. The tags and the model's name are somebody else's words, shown as
+   *  text. */
+  const mediaLine = $derived.by(() => {
+    const m = outline?.media
+    if (!m) return ''
+    return [
+      m.kind === 'picture' ? m.picture : '',
+      m.durationMs ? formatSpan(m.durationMs) : '',
+      m.source,
+      m.kind !== 'picture' && !m.complete ? 'partway' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  })
+  const subline = $derived([authors, mediaLine].filter(Boolean).join(' · '))
   const pages = $derived(outline?.pages ?? 0)
 
   let root = $state<HTMLElement | null>(null)
@@ -316,7 +334,7 @@
 
     <div class="pane-titles">
       <span class="pane-title" {title}>{title}</span>
-      {#if authors}<span class="pane-sub">{authors}</span>{/if}
+      {#if subline}<span class="pane-sub">{subline}</span>{/if}
     </div>
 
     {#if outline}
