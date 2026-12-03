@@ -211,11 +211,23 @@
 
   /** Play it from where the listener left off: the player asks the server. */
   function playIt() {
-    const request = playingFile ? playRequestForFile(playingFile) : null
+    if (playingFile) playFile(playingFile)
+  }
+
+  /** Play or pause one held file: a show's episode, an album's track. */
+  function playFile(file: FileEntry) {
+    const request = playRequestForFile(file)
     if (!request) return
     if (player.isCurrent(request.what)) player.toggle()
     else void player.play(request)
   }
+
+  /** The first file is something to play, not to read: an album, a show, an
+   *  audiobook, a film. */
+  const playsFirst = $derived.by(() => {
+    const first = item.files[0] ? held[item.files[0]] : undefined
+    return first !== undefined && playRequestForFile(first) !== null
+  })
 
   /** Where the reader left off, in the shelf's own unit: "Page 47 of 312". */
   const readerProgress = $derived.by(() => {
@@ -888,16 +900,31 @@
                     </span>
                   {/if}
                   <span class="held-facts">
-                    {#if i === 0}<span class="copy">Reading copy</span>{/if}
+                    {#if i === 0}<span class="copy"
+                        >{playsFirst ? 'Plays first' : 'Reading copy'}</span
+                      >{/if}
                     {file ? factsOf(file) : ''}
                   </span>
                 </span>
                 <span class="held-acts">
+                  {#if file && playRequestForFile(file) !== null}
+                    {@const playing = player.isPlaying({ type: 'file', id })}
+                    <button
+                      class="held-act"
+                      title={playing ? 'Pause it' : 'Play it'}
+                      aria-label="{playing ? 'Pause' : 'Play'} {file.name}"
+                      onclick={() => playFile(file)}
+                    >
+                      <Icon name={playing ? 'pause' : 'play'} size={12} filled />
+                    </button>
+                  {/if}
                   {#if i > 0}
                     <button
                       class="held-act"
-                      title="Make it the reading copy"
-                      aria-label="Make {file?.name ?? 'this file'} the reading copy"
+                      title={playsFirst ? 'Make it play first' : 'Make it the reading copy'}
+                      aria-label="Make {file?.name ?? 'this file'} {playsFirst
+                        ? 'play first'
+                        : 'the reading copy'}"
                       onclick={() => makeReadingCopy(id)}
                     >
                       <Icon name="book" size={12} />

@@ -3549,6 +3549,11 @@
         "description": "Whether the assistant may find and read files it was not handed.\nWhat somebody hands it in the composer it always sees.",
         "type": "boolean"
       },
+      "catalogueFiles": {
+        "default": true,
+        "description": "Whether books, journal articles, audiobooks, films, TV shows'\nepisodes, podcasts' episodes and albums found in the folder are put\non the Library's shelves by themselves, filled in from what each file\nsays about itself (see [`crate::library::catalogue`]). On unless\nswitched off. Independent of [`FilesSettings::index_documents`], and\nlimited to the same folders: [`FilesSettings::index_folders`] and\n[`FilesSettings::skip_folders`].",
+        "type": "boolean"
+      },
       "describePictures": {
         "default": true,
         "description": "Whether pictures in the indexed folders are described by a model\nthat can see -- the Small model, else the Medium one -- with any\nwords they show, so they can be found by what is in them. On unless\nswitched off; only while [`FilesSettings::index_documents`] is on.\nEach picture is made small and stripped of its location first.",

@@ -1189,6 +1189,7 @@ function build(): Store {
       transcribeRecordings: true,
       transcribeMusic: false,
       describePictures: true,
+      catalogueFiles: true,
     },
     folder,
     legacy: { entries: 9, notes: 3, messages: 4, files: 17, bytes: 96 * MB },

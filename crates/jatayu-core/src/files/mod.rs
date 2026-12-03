@@ -656,6 +656,15 @@ pub struct FilesSettings {
     /// Each picture is made small and stripped of its location first.
     #[serde(default = "yes")]
     pub describe_pictures: bool,
+    /// Whether books, journal articles, audiobooks, films, TV shows'
+    /// episodes, podcasts' episodes and albums found in the folder are put
+    /// on the Library's shelves by themselves, filled in from what each file
+    /// says about itself (see [`crate::library::catalogue`]). On unless
+    /// switched off. Independent of [`FilesSettings::index_documents`], and
+    /// limited to the same folders: [`FilesSettings::index_folders`] and
+    /// [`FilesSettings::skip_folders`].
+    #[serde(default = "yes")]
+    pub catalogue_files: bool,
     /// Folders the person made that hold no file yet, kept only on a server
     /// holding several people's vaults. There a folder is just a field of the
     /// sealed files in it, and a folder name is the person's own content, so
@@ -689,6 +698,7 @@ impl Default for FilesSettings {
             transcribe_recordings: true,
             transcribe_music: false,
             describe_pictures: true,
+            catalogue_files: true,
             empty_folders: Vec::new(),
         }
     }

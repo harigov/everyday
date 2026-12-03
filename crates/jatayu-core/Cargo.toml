@@ -20,6 +20,9 @@ schema = ["dep:schemars"]
 
 [dependencies]
 serde.workspace = true
+# Already in the tree through other crates: the catalogue folds accents so
+# that a name a Mac decomposed matches the same name in a tag.
+unicode-normalization = "0.1"
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

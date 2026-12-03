@@ -164,6 +164,7 @@ pub const CHANGED_BY_VOICE: &[&str] = &[
     "update_item",
     "delete_item",
     "log_item",
+    "shelve_file",
     "create_note",
     "update_note",
 ];

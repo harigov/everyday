@@ -49,6 +49,19 @@ pub struct Probed {
     pub cover: Option<Vec<u8>>,
     /// Whether it has a sound track this build can decode.
     pub audible: bool,
+    /// The album artist alone, which [`DocMeta::authors`] folds in after
+    /// the track's artists: who an album is by.
+    pub album_artist: String,
+    /// The disc a track is on, from 1.
+    pub disc: Option<u32>,
+    /// What a TV show's episode says of itself, as an MP4 tags it: the
+    /// show's name, its season and episode, the episode's own title and the
+    /// network.
+    pub show: String,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    pub episode_title: String,
+    pub network: String,
 }
 
 /// Where a file sits, for [`probe`]'s guess: its name and the folder path
@@ -130,13 +143,22 @@ fn read(path: &Path, placed: Placed<'_>) -> CommandResult<Probed> {
     }
 
     let mut audible = false;
-    let mut duration_ms: Option<u64> = None;
+    // How long it is: its sound's length when it has sound, else the longest
+    // track's. An MP4's chapter track is a track too, and one written badly
+    // claims hours for a three-minute clip -- which would make the clip a
+    // feature film to the catalogue and a long book to the queue.
+    let (mut sound_ms, mut any_ms): (Option<u64>, Option<u64>) = (None, None);
     for track in probed.format.tracks() {
         let params = &track.codec_params;
-        duration_ms = duration_ms.max(decode::track_millis(params));
+        let ms = decode::track_millis(params);
+        any_ms = any_ms.max(ms);
         let sound = params.sample_rate.is_some() || params.channels.is_some();
+        if sound {
+            sound_ms = sound_ms.max(ms);
+        }
         audible |= params.codec != CODEC_TYPE_NULL && sound && decode::can_decode(params.codec);
     }
+    let duration_ms = sound_ms.or(any_ms);
 
     // What symphonia drops: MP4's `stik` and chapters, ID3's `CHAP` and
     // `PCST`, Vorbis comments' `CHAPTERnnn`.
@@ -195,6 +217,13 @@ fn read(path: &Path, placed: Placed<'_>) -> CommandResult<Probed> {
         lyrics: tags.lyrics,
         cover: tags.cover,
         audible,
+        album_artist: tags.album_artist,
+        disc: tags.disc,
+        show: tags.show,
+        season: tags.season,
+        episode: tags.episode,
+        episode_title: tags.episode_title,
+        network: tags.network,
     })
 }
 
@@ -207,6 +236,13 @@ struct Tags {
     album: String,
     genre: String,
     track: Option<u32>,
+    album_artist: String,
+    disc: Option<u32>,
+    show: String,
+    season: Option<u32>,
+    episode: Option<u32>,
+    episode_title: String,
+    network: String,
     published: String,
     description: String,
     language: String,
@@ -244,6 +280,20 @@ impl Tags {
                 Some(StandardTagKey::TrackNumber) => {
                     self.track = leading_number(&text).or(self.track);
                 }
+                Some(StandardTagKey::DiscNumber) => {
+                    self.disc = leading_number(&text).or(self.disc);
+                }
+                Some(StandardTagKey::TvShowTitle) => set(&mut self.show, &text, MAX_TAG),
+                Some(StandardTagKey::TvSeason) => {
+                    self.season = leading_number(&text).or(self.season);
+                }
+                Some(StandardTagKey::TvEpisode) => {
+                    self.episode = leading_number(&text).or(self.episode);
+                }
+                Some(StandardTagKey::TvEpisodeTitle) => {
+                    set(&mut self.episode_title, &text, MAX_TAG);
+                }
+                Some(StandardTagKey::TvNetwork) => set(&mut self.network, &text, MAX_TAG),
                 Some(StandardTagKey::Description) => set(&mut describe, &text, MAX_DESCRIPTION),
                 Some(StandardTagKey::Comment) => set(&mut comment, &text, MAX_DESCRIPTION),
                 Some(StandardTagKey::Language) => set(&mut self.language, &text, 35),
@@ -253,6 +303,7 @@ impl Tags {
         }
         // Artist first, then the album artist: a book's narrator and its
         // author, a track's performer and the act the album is under.
+        let album_artist = album_artists.iter().find(|a| !a.is_empty()).cloned();
         let people: Vec<String> = artists.into_iter().chain(album_artists).collect();
         let mut authors: Vec<String> = Vec::new();
         for person in people.into_iter().filter(|p| !p.is_empty()) {
@@ -262,6 +313,9 @@ impl Tags {
         }
         if !authors.is_empty() {
             self.authors = authors;
+        }
+        if let Some(by) = album_artist {
+            self.album_artist = by;
         }
         for date in [date, release, original] {
             if !date.is_empty() {
@@ -681,6 +735,26 @@ mod tests {
         assert_eq!(probed.facts.duration_ms, Some(2_000));
         let film = probe(&path, Placed { film: true, ..placed("note.wav", "") }).unwrap();
         assert_eq!(film.facts.kind, ContentKind::Video);
+    }
+
+    #[test]
+    fn disc_season_and_episode_numbers_are_read_as_tagged() {
+        // "2/3" is disc two of three; "0" and words are no number at all.
+        assert_eq!(leading_number("2/3"), Some(2));
+        assert_eq!(leading_number(" 07 "), Some(7));
+        assert_eq!(leading_number("0"), None);
+        assert_eq!(leading_number("Season 1"), None);
+    }
+
+    #[test]
+    fn a_file_without_those_tags_leaves_the_new_fields_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        std::fs::write(&path, tagged_wav(1, &[(b"INAM", "Song")])).unwrap();
+        let probed = probe(&path, placed("track.wav", "")).unwrap();
+        assert!(probed.album_artist.is_empty() && probed.show.is_empty());
+        assert!(probed.disc.is_none() && probed.season.is_none() && probed.episode.is_none());
+        assert!(probed.episode_title.is_empty() && probed.network.is_empty());
     }
 
     #[test]

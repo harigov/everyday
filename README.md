@@ -933,6 +933,16 @@ your mail — a deck, a PDF, a voice note — can be read the same way. An
 **Audiobooks** shelf in the library takes a recording, filled from its tags
 and cover. See `docs/plans/extraction.md`.
 
+**Files put themselves on Library shelves.** With "Put books, films and shows
+in the Library" on (Settings → Files → Library, on by default), an EPUB or a
+book in PDF goes to Books, a PDF with a DOI or arXiv number to Articles, and
+audiobooks, films, TV episodes (under one item for their show), podcast
+episodes and albums (one item for all the tracks) to their shelves, filled in
+from what each file says about itself. It reads the folders chosen under
+Documents, and an item you delete is not added again. "Add to library" on a
+file follows the same rules, and the assistant has a `shelve_file` tool. See
+`docs/plans/catalogue.md`.
+
 ## Accounts
 
 An **account** is a vault-level record for a mailbox provider you sign in

@@ -648,10 +648,10 @@
         {/if}
       </p>
 
-      {#if settings.indexDocuments}
+      {#if settings.indexDocuments || settings.catalogueFiles}
         {@render folderList(
           'indexFolders',
-          'Folders to index',
+          'Folders to read',
           'Each with everything under it. None on the list means the whole folder.',
           'The whole folder',
         )}
@@ -661,7 +661,9 @@
           'Left out even when they are inside a folder above.',
           'None',
         )}
+      {/if}
 
+      {#if settings.indexDocuments}
         <label class="check-row">
           <input
             type="checkbox"
@@ -763,6 +765,28 @@
           </button>
         </div>
       {/if}
+    </section>
+
+    <section aria-labelledby="fs-library">
+      <span class="eyebrow" id="fs-library">Library</span>
+
+      <label class="check-row">
+        <input
+          type="checkbox"
+          checked={settings.catalogueFiles}
+          onchange={(e) => void saveDocuments({ catalogueFiles: e.currentTarget.checked })}
+        />
+        <span>
+          <b>Put books, films and shows in the Library</b>
+          <small>
+            EPUBs and books in PDF, journal articles, audiobooks, films, TV episodes under their
+            show, podcast episodes and albums are put on their shelves by themselves, filled in from
+            what each file says about itself. Several files of one album, show or book become one
+            item. It reads the folders chosen under Documents, and an item you delete is not added
+            again.
+          </small>
+        </span>
+      </label>
     </section>
 
     <section aria-labelledby="fs-old">
