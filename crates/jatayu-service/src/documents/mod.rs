@@ -830,6 +830,42 @@ impl Documents for ToolDocuments {
         )
     }
 
+    /// Through the catalogue's rules, as "Add to library" is, without the DOI
+    /// lookup (that is the network, which the command does). A recording or a
+    /// film that makes or joins an item is asked of the extraction queue at the
+    /// front, so that asking about it finds its words.
+    fn shelve(
+        &self,
+        file: &FileEntry,
+        kind: Option<jatayu_core::id::KindId>,
+    ) -> CoreResult<jatayu_core::library::catalogue::Shelved> {
+        // A locked vault stays one; anything else is said in its own words.
+        let into_core = |e: CommandError| {
+            if e.code == crate::error::codes::LOCKED {
+                Error::Locked
+            } else {
+                Error::Invalid(e.message)
+            }
+        };
+        crate::catalogue::check_shelvable(file).map_err(into_core)?;
+        let shelved = crate::catalogue::shelve_now(&self.vault, Some(&self.state), file, kind)
+            .map_err(into_core)?;
+        let listens = matches!(
+            file.kind,
+            jatayu_core::files::FileKind::Audio | jatayu_core::files::FileKind::Video
+        );
+        // Added as well as made: a track that joined an album has no words
+        // yet either.
+        if listens && shelved.how != jatayu_core::library::catalogue::Shelving::Held {
+            crate::extract::queue::ask(
+                &self.svc,
+                crate::extract::queue::Subject::File(file.id),
+                crate::extract::queue::Priority::Asked,
+            );
+        }
+        Ok(shelved)
+    }
+
     fn search(&self, query: &DocSearch) -> CoreResult<DocSearchPage> {
         self.state.search(&self.vault, query)
     }

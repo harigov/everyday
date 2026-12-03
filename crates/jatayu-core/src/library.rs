@@ -66,9 +66,14 @@
 //! "Nothing here stores a book" has one exception, and it is a reference: an
 //! item can name the files that *are* the thing -- a book's EPUB, an article's
 //! PDF -- in [`Item::files`], and the files app keeps them. The first is the
-//! one the reader opens and the assistant reads. [`item_from_document`] makes
-//! an item from one, filled in from what the file says about itself, and
-//! [`shelf_for_document`] picks the shelf it goes on.
+//! one the reader opens and the assistant reads. [`catalogue`] says what a
+//! file is -- a book, an article, an audiobook, a film, a show's episode, an
+//! album's track -- and makes or finds the item for it, for every door that
+//! puts files on shelves: the pass over new files, "Add to library" and the
+//! assistant. [`item_from_document`] and [`shelf_for_document`] are what "Add
+//! to library" falls back on for a file the catalogue has no shelf for.
+
+pub mod catalogue;
 
 use crate::documents::{ContentKind, DocFormat, DocMeta, MediaFacts};
 use crate::id::{BlobId, EntryId, EventId, FileId, ItemId, KindId, LogId, TaskId, ThreadId};
@@ -727,8 +732,8 @@ pub const BOOK_SLUG: &str = "book";
 pub const AUDIOBOOK_SLUG: &str = "audiobook";
 
 /// The slug of the shelf of podcasts, and of music.
-const PODCAST_SLUG: &str = "podcast";
-const MUSIC_SLUG: &str = "music";
+pub const PODCAST_SLUG: &str = "podcast";
+pub const MUSIC_SLUG: &str = "music";
 
 /// [`Item::source`] for an item made from a file in the files folder, whose
 /// title, authors and blurb are what the file says about itself. Not a

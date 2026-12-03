@@ -1573,6 +1573,7 @@ fn settings_default_until_saved_and_round_trip(files: &dyn FilesStore) {
         transcribe_recordings: false,
         transcribe_music: true,
         describe_pictures: false,
+        catalogue_files: false,
         empty_folders: vec!["Trips/2027".into()],
     };
     files.put_files_settings(&custom).unwrap();

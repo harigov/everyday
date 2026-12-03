@@ -1452,6 +1452,21 @@ pub trait Documents: Send + Sync {
         Err(crate::error::Error::Unsupported("reading an attachment"))
     }
 
+    /// Put `file` on the Library shelf it belongs on -- a book on Books, an
+    /// episode under its show, a track on its album -- or on `kind` when one
+    /// is named, as "Add to library" does: see
+    /// [`crate::library::catalogue`]. The item that holds it now, found or
+    /// made. Blocking. Refuses what `create_item_from_file` refuses: one of
+    /// Health's, a missing file, a picture.
+    fn shelve(
+        &self,
+        file: &FileEntry,
+        kind: Option<crate::id::KindId>,
+    ) -> Result<crate::library::catalogue::Shelved> {
+        let _ = (file, kind);
+        Err(crate::error::Error::Unsupported("putting a file on a shelf"))
+    }
+
     /// Search every indexed document. Hits for files that are gone, trashed
     /// or no longer indexed are left out.
     fn search(&self, query: &DocSearch) -> Result<DocSearchPage>;

@@ -3,8 +3,9 @@
 
 use serde_json::{Value, json};
 
+use super::files::{check_may_read, kept_back, kept_back_error};
 use super::{
-    Args, Hears, Keeps, Recoverable, Tool, ToolContext, day, decimal, describe_by_id, done,
+    Args, Domain, Hears, Keeps, Recoverable, Tool, ToolContext, day, decimal, describe_by_id, done,
     empty_schema, flag, limit_arg, list, load_by_id, number, one_of, run_delete, schema, text,
 };
 use crate::documents::DocFormat;
@@ -12,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::files::{FileOrigin, FileStatus};
 use crate::id::{FileId, ItemId, LogId};
 use crate::keepintouch::note_from_journal;
+use crate::library::catalogue::Shelving;
 use crate::library::{FILE_SOURCE, Item, ItemStatus, Kind, LogEntry, LogEvent, Via};
 use crate::store::library::{ItemQuery, LogQuery};
 use crate::timestamped::Timestamped;
@@ -113,7 +115,8 @@ pub(super) static TOOLS: &[Tool] = &[
                     files_arg(
                         "Files from the files folder to keep with it, by id: the book's EPUB, \
                          the article's PDF. The first is the one that opens when it is read. \
-                         From find_files, or a file handed over in the conversation."
+                         From find_files, or a file handed over in the conversation. To put a \
+                         file on its shelf, prefer shelve_file."
                     ),
                     image_arg(
                         "A picture for its cover: the image_url of a look_up_item or \
@@ -125,8 +128,39 @@ pub(super) static TOOLS: &[Tool] = &[
             ),
             "Put something on a shelf. Does not look anything up online \u{2014} it records \
              what you tell it, downloads the picture at image_url if you give one, and keeps \
-             the files you name with it.",
+             the files you name with it. For a file from Files, shelve_file does it better.",
             run_create_item
+        )
+    },
+    Tool {
+        keeps: Some(Keeps::No),
+        // It reads a file -- its metadata, its first pages, its cover -- into
+        // an item: a caller kept from Files, which is not offered the
+        // document tools, is not offered this either.
+        draws_from: &[Domain::Files, Domain::Library],
+        ..tool!(
+            "shelve_file",
+            Write,
+            Library,
+            schema(
+                vec![
+                    ("file_id", text("Id of the file, from find_files or the conversation.")),
+                    (
+                        "shelf_id",
+                        text(
+                            "Put it on this shelf instead of the one it belongs on. From \
+                             list_shelves. Leave out to let the file say."
+                        )
+                    ),
+                ],
+                &["file_id"]
+            ),
+            "Put a file from Files on the Library shelf it belongs on, filled in from what the \
+             file says about itself: a book on Books, an article with a DOI on Articles, an \
+             audiobook, a film, a show's episode added to the show, a track added to its album. \
+             Returns the item that already holds the file, if there is one. `shelf_id` puts it \
+             on that shelf instead.",
+            run_shelve_file
         )
     },
     Tool {
@@ -707,6 +741,46 @@ fn run_create_item(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     )
 }
 
+/// How putting a file on a shelf came out, in words a model can repeat.
+fn how_shelved(how: Shelving) -> &'static str {
+    match how {
+        Shelving::Held => "already on a shelf",
+        Shelving::Added => "added to its work",
+        Shelving::Made => "new item",
+    }
+}
+
+fn run_shelve_file(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
+    const TOOL: &str = "shelve_file";
+    let id: FileId = args.id("file_id", "file")?;
+    if ctx.withholds(Domain::Files) {
+        return Err(Error::Invalid(format!(
+            "{TOOL}: this conversation may not read files, so it cannot put one on a shelf."
+        )));
+    }
+    check_may_read(ctx, TOOL, id)?;
+    let documents = ctx.documents.ok_or_else(|| {
+        Error::Invalid(format!(
+            "{TOOL}: files cannot be put on a shelf right now. Try again in a little while."
+        ))
+    })?;
+    let file = ctx.vault.file(id)?;
+    if kept_back(ctx.withheld, file.origin) {
+        return Err(kept_back_error(TOOL, file.origin));
+    }
+    let shelf = args.opt_id("shelf_id", "shelf")?;
+    if let Some(kind_id) = shelf {
+        ctx.vault.kind(kind_id)?;
+    }
+    let shelved = documents.shelve(&file, shelf)?;
+    let kind = ctx.vault.kind(shelved.item.kind_id)?;
+    Ok(json!({
+        "item": item_json(&shelved.item),
+        "shelf": kind.name,
+        "how": how_shelved(shelved.how),
+    }))
+}
+
 fn run_update_item(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let mut item: Item = load_by_id(args, "item_id", "item", |id| ctx.vault.item(id))?;
     let was = item.status;
@@ -917,4 +991,23 @@ fn run_delete_log(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         |id| ctx.vault.delete_log(id),
         |log| format!("{} on {}", log.event.as_str(), log.date),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_way_a_file_is_shelved_has_its_own_words() {
+        let said = [Shelving::Held, Shelving::Added, Shelving::Made].map(how_shelved);
+        assert_eq!(said, ["already on a shelf", "added to its work", "new item"]);
+    }
+
+    #[test]
+    fn shelve_file_is_a_library_write_that_asks_for_a_file() {
+        let tool = TOOLS.iter().find(|t| t.name == "shelve_file").expect("registered");
+        let schema = (tool.schema)().to_string();
+        assert!(schema.contains("file_id") && schema.contains("shelf_id"), "{schema}");
+        assert!(schema.contains("\"required\":[\"file_id\"]"), "{schema}");
+    }
 }

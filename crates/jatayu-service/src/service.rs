@@ -911,6 +911,7 @@ impl Service {
             crate::files::task::ensure_task(self, &vault);
             crate::documents::task::ensure_task(self, &vault);
             crate::extract::queue::ensure_task(self, &vault);
+            crate::catalogue::task::ensure_task(self, &vault);
             // Karma's book: started on the first of these, and the days old
             // enough to settle settled -- the only writes Karma makes, kept
             // out of the report, which is a read. Off the caller's thread,

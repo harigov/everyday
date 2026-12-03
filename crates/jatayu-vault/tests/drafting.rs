@@ -261,6 +261,7 @@ const REFUSED_WHILE_DRAFTING: &[&str] = &[
     "update_item",
     "delete_item",
     "log_item",
+    "shelve_file",
     "delete_log",
     "log_reading",
     "create_tracker",

@@ -284,6 +284,8 @@ pub fn scan_now(svc: &Arc<Service>, vault: &Arc<Vault>) -> ScanReport {
     // make. A pass that found nothing new does not ring it.
     if report.added + report.changed + report.moved + report.missing + report.returned > 0 {
         crate::documents::task::wake(svc);
+        // And what the Library's shelves are filled from.
+        crate::catalogue::task::wake(svc);
     }
     report
 }

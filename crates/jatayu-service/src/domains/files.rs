@@ -406,6 +406,8 @@ async fn save_files_settings(
     // The same settings say whether recordings and pictures are read, and a
     // lane that was held for want of a transcriber or a model may go on.
     crate::extract::queue::wake(&svc);
+    // And whether, and from which folders, the Library's shelves are filled.
+    crate::catalogue::task::wake(&svc);
     Ok(status)
 }
 

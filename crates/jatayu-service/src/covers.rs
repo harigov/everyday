@@ -123,6 +123,14 @@ pub(crate) fn decoded_upright(bytes: &[u8]) -> Option<(DynamicImage, bool)> {
     Some((image, orientation == Orientation::NoTransforms))
 }
 
+/// [`store`], for a caller already off the runtime's threads: the
+/// catalogue's pass, which keeps a file's own cover as it makes the item.
+/// Blocking.
+pub fn store_now(vault: &Vault, bytes: Vec<u8>) -> CommandResult<BlobId> {
+    let kept = shrink(&bytes).unwrap_or(bytes);
+    Ok(vault.put_blob(&kept)?)
+}
+
 /// Make `bytes` a cover and put it in the vault's blob store: [`shrink`],
 /// then `put_blob`, both on the blocking pool.
 pub async fn store(vault: &Arc<Vault>, bytes: Vec<u8>) -> CommandResult<BlobId> {

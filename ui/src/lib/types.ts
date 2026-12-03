@@ -7513,6 +7513,11 @@ export interface FilesSettings {
    *  (Small, else Medium), so they can be found by what is in them. On by
    *  default; only while `indexDocuments` is on. */
   describePictures: boolean
+  /** Put books, journal articles, audiobooks, films, TV shows' episodes,
+   *  podcasts' episodes and albums found in the folder on the Library's
+   *  shelves by themselves. On by default; independent of `indexDocuments`,
+   *  and limited to the same folders (`indexFolders`, `skipFolders`). */
+  catalogueFiles: boolean
   /** On a server of several people, folders made but still empty: kept in
    *  the sealed settings, since no directory is made for them. Read-only. */
   emptyFolders?: string[]

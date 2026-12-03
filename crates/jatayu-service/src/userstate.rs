@@ -43,6 +43,8 @@ pub(crate) struct UserState {
     pub files_wake: Arc<tokio::sync::Notify>,
     /// Wakes the documents indexer.
     pub documents_wake: Arc<tokio::sync::Notify>,
+    /// Wakes the catalogue's pass. See [`crate::catalogue::task`].
+    pub catalogue_wake: Arc<tokio::sync::Notify>,
     /// What waits to be listened to or looked at, and what is at work. See
     /// [`crate::extract::queue`].
     pub extract: crate::extract::queue::QueueState,

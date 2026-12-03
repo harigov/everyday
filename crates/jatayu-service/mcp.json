@@ -506,7 +506,7 @@
             "type": "object"
           },
           "files": {
-            "description": "Files from the files folder to keep with it, by id: the book's EPUB, the article's PDF. The first is the one that opens when it is read. From find_files, or a file handed over in the conversation.",
+            "description": "Files from the files folder to keep with it, by id: the book's EPUB, the article's PDF. The first is the one that opens when it is read. From find_files, or a file handed over in the conversation. To put a file on its shelf, prefer shelve_file.",
             "items": {
               "type": "string"
             },
@@ -5017,6 +5017,31 @@
       "scope": "agent",
       "sensitivity": "ordinary",
       "title": "Settle feedback"
+    },
+    {
+      "domain": "library",
+      "effect": "write",
+      "name": "shelve_file",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "description": "Id of the file, from find_files or the conversation.",
+            "type": "string"
+          },
+          "shelf_id": {
+            "description": "Put it on this shelf instead of the one it belongs on. From list_shelves. Leave out to let the file say.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "type": "object"
+      },
+      "scope": "library",
+      "sensitivity": "ordinary",
+      "title": "Shelve file"
     },
     {
       "domain": "health",

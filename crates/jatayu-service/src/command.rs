@@ -359,6 +359,7 @@ impl Command {
             // on disk by itself.
             if kind == crate::events::Kind::File {
                 crate::documents::task::wake(&svc);
+                crate::catalogue::task::wake(&svc);
             }
         }
         Ok(out.value)
