@@ -121,6 +121,7 @@ pub mod model;
 pub mod money;
 pub mod news;
 pub mod note;
+pub mod notice;
 pub mod packstore;
 pub mod profile;
 pub mod prompt;
@@ -177,10 +178,10 @@ pub use id::{
     ChatLinkId, ConditionId, ConnectionId, ConsumptionId, ConversationId, DoseId, DraftId, EntryId,
     EventId, FileId, FoodId, GoalId, HealthDocumentId, HealthSourceId, ItemId, JobId, JournalId,
     KindId, LabResultId, LogId, MailMessageId, MailboxId, MealId, MedicationId, MemoryId,
-    MessageId, MoneyCategoryId, MoneyRuleId, NewsSourceId, NoteId, OpId, PackId, ProjectId,
-    ProposalId, QueueEntryId, ReadingId, RecordingId, RoutineId, RoutineRunId, ScreenAppId,
-    ScreenCategoryId, ScreenSpanId, SkillId, StoryId, TaskId, TemplateId, ThreadId, TrackerId,
-    TranscriptId, TrashId, TxnId, VoiceprintId, WorkoutId, WritingId,
+    MessageId, MoneyCategoryId, MoneyRuleId, NewsSourceId, NoteId, NoticeId, OpId, PackId,
+    ProjectId, ProposalId, QueueEntryId, ReadingId, RecordingId, RoutineId, RoutineRunId,
+    ScreenAppId, ScreenCategoryId, ScreenSpanId, SkillId, StoryId, TaskId, TemplateId, ThreadId,
+    TrackerId, TranscriptId, TrashId, TxnId, VoiceprintId, WorkoutId, WritingId,
 };
 pub use job::{Job, JobKind, JobOutput, JobRules, JobStatus, JobUpdate, Observed, Probe};
 pub use library::{
@@ -211,6 +212,10 @@ pub use news::{
     SourceSummary, Story, StoryBody, StoryFiles,
 };
 pub use note::{Note, NoteOrigin, NoteSummary};
+pub use notice::{
+    Channel as NoticeChannel, Notice, NoticeLog, NoticeSettings, NoticeState, StandingRequest,
+    Until, Urgency,
+};
 pub use profile::Profile;
 pub use proposal::{
     Payload, Proposal, ProposalKind, ProposalPolicy, ProposalSource, ProposalState, ProposedRecord,

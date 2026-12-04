@@ -357,6 +357,12 @@ pub struct Turn {
     /// builds its [`ToolContext`], its catalogue and its system prompt (which
     /// then carries no memories or profile).
     pub caller_withheld: Vec<jatayu_core::agent::tools::Domain>,
+    /// How sure the recogniser was of `prompt`, for a spoken turn whose
+    /// recogniser says (a probability, 0 to 1). `None`: typed, or a
+    /// recogniser that gives no confidence. Read by the gate's heard-right
+    /// check before the person's words are passed on to a helper without a
+    /// yes -- see `crate::notices::relay`.
+    pub spoken_confidence: Option<f32>,
 }
 
 /// What a job's own turn needs to know about the job.
@@ -597,6 +603,89 @@ pub(super) fn words_that_approve(
     }
 }
 
+/// What the person said this turn, when the heard-right rule may let their
+/// own words go on to a helper they follow without a question -- see
+/// [`ConfirmGate::relay_call`], the one place it is read. The person's own
+/// turn (`person_is_here`: not a routine, a job or a follow-up) and not a
+/// conversation the wake word opened (`woken`: whatever said the name may
+/// not be them); and then typed in a chat, or spoken and heard clear
+/// (`spoken && voice_approves`, at this computer) -- or spoken through a chat
+/// (`from_chat`), on a call or in a voice note.
+///
+/// That last is wider than [`words_that_approve`], where a call's words
+/// approve nothing, and is for this rule only: what it lets through is the
+/// person's own words to a helper they already follow, and only once the
+/// check has found them in what was said, heard surely enough and making
+/// sense. Typed at the desk is not here: the card is a click away there, as
+/// for every other question.
+pub(super) fn relay_request(
+    prompt: &str,
+    person_is_here: bool,
+    from_chat: bool,
+    spoken: bool,
+    voice_approves: bool,
+    woken: bool,
+) -> Option<String> {
+    let theirs = person_is_here && !woken;
+    let heard_or_typed = from_chat || (spoken && voice_approves);
+    (theirs && heard_or_typed).then(|| prompt.to_string())
+}
+
+/// What a plain "yes" this turn agrees to, as the gate holds it
+/// ([`ConfirmGate::earlier_reply`]): the assistant's last message with words
+/// in it (`reply_before`), for a typed chat message that may approve a call
+/// by agreeing (`typed_chat`, [`WordsThatApprove::earlier_reply`]) or a turn
+/// whose words may go on to a helper (`relays`, [`relay_request`]) -- where a
+/// plain yes answers a helper's notice only if that message put the notice
+/// and its recommended answer to them
+/// ([`crate::notices::relay::reply_put`]). `None` for any other turn.
+///
+/// Wider than [`words_that_approve`] for the relay alone: a call, a voice
+/// note and a spoken turn have no `chat_request`, beside which alone
+/// [`ConfirmGate::approved_by_words`] reads this, so it approves nothing else
+/// for them.
+pub(super) fn yes_agrees_to(
+    typed_chat: Option<String>,
+    relays: bool,
+    reply_before: Option<String>,
+) -> Option<String> {
+    typed_chat.or_else(|| relays.then_some(reply_before).flatten())
+}
+
+/// Where a turn's own confirmation card reaches the person, for the notice a
+/// question is recorded as ([`ConfirmGate::card_reaches`]): their chat for a
+/// turn through one, the window otherwise, and a voice session besides when
+/// the turn is talked -- the session asks aloud what it may.
+pub(super) fn card_reaches(from_chat: bool, spoken: bool) -> Vec<jatayu_core::notice::Channel> {
+    use jatayu_core::notice::Channel;
+    let mut out = vec![if from_chat { Channel::Chat } else { Channel::Desktop }];
+    if spoken {
+        out.push(Channel::Voice);
+    }
+    out
+}
+
+/// Who the person sees asking, when a question of this turn's is recorded as
+/// a notice: a job by its title, a routine's run by its routine's name, and
+/// anything else as the assistant. A record that cannot be read is named by
+/// what it is.
+pub(super) fn asks_as(vault: &Vault, job: Option<&JobTurn>, run: Option<RoutineRunId>) -> String {
+    let named = |name: String| Some(name).filter(|n| !n.trim().is_empty());
+    match (job, run) {
+        (Some(job), _) => vault
+            .job(job.id)
+            .ok()
+            .and_then(|j| named(j.title()))
+            .unwrap_or_else(|| "Background work".to_string()),
+        (None, Some(run)) => vault
+            .run(run)
+            .ok()
+            .and_then(|r| named(r.routine_name))
+            .unwrap_or_else(|| "A routine".to_string()),
+        (None, None) => "Jatayu".to_string(),
+    }
+}
+
 /// The assistant's last message with words in it, before `current`. A plain
 /// "yes" in the chat agrees to that, and to nothing else. An empty turn that
 /// only called tools is not a reply, and nor is a tool result.
@@ -738,6 +827,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         tier,
         read_only,
         effort,
+        spoken_confidence,
     } = turn;
     // A turn that carries a page only reads, whatever its caller asked for:
     // the page is a stranger's words, and nothing it says may be acted on.
@@ -767,6 +857,19 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         reach
     } else {
         Reach { typist: reach.typist, desk: reach.desk, ..Reach::default() }
+    };
+    // Who the person sees asking when a question is recorded as a notice.
+    let asks_as = asks_as(&vault, job.as_ref(), unattended);
+    // The asker, where there is one, records each question `ask_owner` puts
+    // as a notice and asks exactly as before: see `RecordingAsker`. Only
+    // wrapped, never added -- whether a turn has an asker decides a great
+    // deal (see `put_to_person`), and that must not change.
+    let reach = Reach {
+        asker: reach.asker.map(|inner| {
+            Arc::new(RecordingAsker { inner, service: service.clone(), asks_as: asks_as.clone() })
+                as Arc<dyn Asker>
+        }),
+        ..reach
     };
     // Counted in for the whole of this function, including every early
     // return below -- see [`Service::turn_in_flight`] and its doc. Except a job's own
@@ -1068,6 +1171,9 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // A routine, a job and the turn that comes back with a job's answer are
     // not the person talking. Their words must not approve a save or a delete.
     let person_is_here = follow_up.is_none() && !nobody_watching;
+    // Somebody is having this turn: not a routine's run, a job's or a dream.
+    // What the background note tells of notices is for them alone.
+    let attended = !nobody_watching && drafting.is_none();
     let meta = TurnMeta {
         service: service.clone(),
         conversation,
@@ -1127,14 +1233,35 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // session is where somebody most often says "stop watching that" without
     // being able to point at anything.
     //
-    // It does not arm the fetch check (`mail_read_this_turn`), though what it
-    // quotes was written from pages and services: it is in every turn of
-    // every conversation while anything is going, and a check armed by it
-    // would put back the confirmations on the person's own questions that
-    // were taken out. What it quotes is quoted, and labelled as information;
-    // the check is armed if the model goes on to read the job with
-    // `job_status` (see `Hears::Saved`).
-    let background = background_note(&vault, &settings, conversation, about_job, job.is_some());
+    // Its jobs half does not arm the fetch check (`mail_read_this_turn`),
+    // though what it quotes was written from pages and services: it is in
+    // every turn of every conversation while anything is going, and a check
+    // armed by it would put back the confirmations on the person's own
+    // questions that were taken out. What it quotes is quoted, and labelled
+    // as information; the check is armed if the model goes on to read the job
+    // with `job_status` (see `Hears::Saved`).
+    // The notices it tells of come from the router's live log, and only for
+    // a turn that may be told them: see `notices_in_note`.
+    let live_notices = notices_in_note(attended, read_only, &withheld)
+        .then(|| jatayu_core::notice::NoticeLog { notices: service.notices_now() });
+    // The notices half does arm it, when it quotes a helper: a permission
+    // request's own words, a question's options, a retelling of what a coding
+    // agent wrote are that agent speaking, exactly as `list_notices` would
+    // hand them over (`notices_hear_strangers`) -- and a helper's request can
+    // ask for anything. Only then: a note of nothing but Jatayu's own lines
+    // and the person's own requests leaves the turn as it was. See
+    // `notices_note_quotes_strangers`.
+    if live_notices.as_ref().is_some_and(notices_note_quotes_strangers) {
+        mail_read.store(true, Ordering::Release);
+    }
+    let background = background_note(
+        &vault,
+        &settings,
+        conversation,
+        about_job,
+        job.is_some(),
+        live_notices.as_ref(),
+    );
     // The files that came with the message: the application's words, so they
     // are in its note like the rest. A message of nothing but files has no
     // words for the note to come before, and there the line is the message,
@@ -1158,8 +1285,14 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         .flatten()
         .collect(),
     };
-    let note = if spoken {
+    // A voice message through a chat is spoken, but no session is open to
+    // end: it is not offered the tool that ends one, so its note does not
+    // tell it to call that tool, and says the reply goes back as a voice
+    // message instead.
+    let note = if meta.in_voice_session() {
         jatayu_core::agent::spoken_turn_note(&settings.now(), &parts)
+    } else if spoken {
+        jatayu_core::agent::voice_message_turn_note(&settings.now(), &parts)
     } else {
         jatayu_core::agent::turn_note(&settings.now(), &parts)
     };
@@ -1193,12 +1326,18 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // The desk is not a chat, so it has no `chat_request`.
     let said = words_that_approve(
         &prompt,
-        reply_before,
+        reply_before.clone(),
         person_is_here,
         via.is_some(),
         spoken,
         asked_aloud,
     );
+    // The person's own words, when they may go to a helper they follow
+    // without a question: the heard-right rule, `ConfirmGate::relay_call`.
+    let relay_request =
+        relay_request(&prompt, person_is_here, via.is_some(), spoken, voice_approves, woken);
+    // What a plain yes this turn agrees to: see `yes_agrees_to`.
+    let earlier_reply = yes_agrees_to(said.earlier_reply, relay_request.is_some(), reply_before);
     let gate = ConfirmGate {
         pending: pending.clone(),
         issued: issued.clone(),
@@ -1219,7 +1358,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         watched: !nobody_watching && follow_up.is_none(),
         spoken_request: said.spoken_request,
         chat_request: said.chat_request,
-        earlier_reply: said.earlier_reply,
+        earlier_reply,
         woken,
         unattended: nobody_watching,
         job: job.is_some(),
@@ -1246,6 +1385,11 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         note_budget,
         reads_only: read_only,
         kits: meta.kits.clone(),
+        service: service.clone(),
+        relay_request,
+        spoken_confidence,
+        asks_as,
+        card_reaches: card_reaches(via.is_some(), spoken),
     };
 
     // What the model is sent as this turn's input. The follow-up's line is

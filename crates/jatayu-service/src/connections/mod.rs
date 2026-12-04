@@ -28,6 +28,7 @@
 //! access and by a small task that ticks while anything is open, so a
 //! program nobody is using does not stay running until the vault locks.
 
+pub mod helpers;
 pub mod signin;
 pub mod tools;
 

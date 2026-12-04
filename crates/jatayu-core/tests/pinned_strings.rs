@@ -764,3 +764,9 @@ fn quota_refusal_mark_and_code_are_pinned() {
         1
     );
 }
+
+#[test]
+fn notice_aad_labels_are_pinned() {
+    assert_eq!(jatayu_core::notice::settings_aad(), b"jatayu.notice-settings.v1".to_vec());
+    assert_eq!(jatayu_core::notice::log_aad(), b"jatayu.notice-log.v1".to_vec());
+}

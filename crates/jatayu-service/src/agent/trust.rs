@@ -327,6 +327,31 @@ pub(super) fn names_strangers_words(name: &str) -> bool {
         )
         || crate::browser::is_tool(name)
         || crate::connections::tools::is_tool(name)
+        || notices_hear_strangers(name)
+}
+
+/// Whether a successful call to `name`, one of the notices tools, hands the
+/// model somebody else's words, as a connection's reads do -- and so arms the
+/// taint for the rest of the turn (`ConfirmGate::tool_result`) and, by name,
+/// for the conversation's later turns ([`names_strangers_words`]).
+///
+/// `list_notices`: every notice's line was written by its source -- a mail's
+/// sender, a feed, a helper's own report or the Small model's retelling of
+/// it. `list_helpers`: a helper's title and status are what its service and
+/// whoever gave it work wrote. `answer_notice` and `tell_helper`: what comes
+/// back is what the helper's service answered, which may quote the helper.
+/// Everything a helper's service returns is a stranger's writing
+/// (`docs/plans/notices.md`).
+///
+/// The person's own settings -- standing requests, being away -- and starting
+/// to follow a connection hand back nothing of the kind, and arm nothing.
+///
+/// The turn's background note tells of the notices waiting on the person
+/// without a call, and arms the taint the same way when what it shows quotes
+/// a helper: see `notices_note_quotes_strangers`.
+pub(super) fn notices_hear_strangers(name: &str) -> bool {
+    use crate::notices::tools::{ANSWER_NOTICE, HELPERS, NOTICES, TELL_HELPER};
+    matches!(name, NOTICES | HELPERS | ANSWER_NOTICE | TELL_HELPER)
 }
 
 /// Whether anything earlier in this thread put a stranger's words in front

@@ -25,7 +25,7 @@ use crate::dialect::Dialect;
 use jatayu_core::error::{Error, Result};
 
 /// Schema the code in this crate expects. Bumped by adding a step below.
-pub const SCHEMA_VERSION: i64 = 39;
+pub const SCHEMA_VERSION: i64 = 40;
 
 /// How a driver remembers which step a database has reached.
 ///
@@ -128,7 +128,25 @@ pub fn steps(d: Dialect) -> Vec<Vec<String>> {
         v37(d),
         v38(d),
         v39(d),
+        v40(d),
     ]
+}
+
+/// Version 40: notices -- `jatayu_core::notice`: everything the assistant
+/// tells the person, through one router. One singleton with two sealed
+/// halves, on `connections`' pattern: `settings`, the person's standing
+/// requests and choices, and `log`, what the router saw and where it went.
+/// Written by different hands, so neither may carry a stale copy of the
+/// other over it. Nothing in the clear. Additive.
+fn v40(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS notices (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             settings    {blob},
+             log         {blob}
+         )"
+    )]
 }
 
 /// Version 39: Recently deleted -- `jatayu_core::trash`: what a delete

@@ -1149,6 +1149,8 @@ const STALE_AFTER: Readonly<Record<string, readonly Need[]>> = {
   backgroundTask: [],
   // The assistant's own writes (a priority said, a pause kept) move one card.
   assistantBook: ['assistantDay'],
+  // Notices settings: nothing on the Overview draws them.
+  notice: [],
 }
 
 /**

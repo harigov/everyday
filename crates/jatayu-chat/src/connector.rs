@@ -19,6 +19,7 @@ use jatayu_service::chat::{ChatDevices, ChatState, ChatTrust, ChatUntrustedDevic
 use jiff::Timestamp;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
 /// One chat on a service, as that service names it: a Matrix room id.
@@ -189,6 +190,38 @@ impl std::fmt::Debug for Shown {
     }
 }
 
+/// The assistant's reply said aloud, on its way to the owner as a voice
+/// message: what it is called, what it is, how long it plays, and the shape a
+/// chat app draws it with.
+///
+/// Sent after the written reply, and only for a turn that came from a voice
+/// note: the owner who recorded one may well be listening rather than
+/// reading.
+#[derive(Clone, PartialEq)]
+pub struct Voiced {
+    pub filename: String,
+    /// `audio/ogg` (Opus) or `audio/wav`.
+    pub mime: String,
+    pub bytes: Vec<u8>,
+    pub duration: Duration,
+    /// How loud it is along its length, each value between 0 and 1: the bars
+    /// a chat app draws a voice message as. May be empty.
+    pub waveform: Vec<f32>,
+}
+
+impl std::fmt::Debug for Voiced {
+    /// The name, the type and the length, not the bytes, for the reason
+    /// [`Picture`] gives.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Voiced")
+            .field("filename", &self.filename)
+            .field("mime", &self.mime)
+            .field("bytes", &self.bytes.len())
+            .field("duration", &self.duration)
+            .finish()
+    }
+}
+
 /// One thing the owner sent beside their words, in the order they sent it: a
 /// picture the assistant is shown, or a file it is told about. What the relay
 /// holds for what is said next, and hands the service with the turn.
@@ -298,6 +331,21 @@ pub enum Incoming {
     /// next, never an answer to a question. Within the service's size limit:
     /// a connector refuses one over it, and says so, before it gets here.
     Handed { chat: ChatId, document: Document, caption: String, at: Timestamp },
+    /// They recorded a voice note: speech to be heard and answered, not a
+    /// file to be handed over. `clip` is the recording as it came, `duration`
+    /// how long the sender said it plays, and `reply_to` the message of this
+    /// side's they recorded it as a reply to, as for [`Incoming::Said`].
+    ///
+    /// Never held for words to go with it, as a picture is: it is the words.
+    /// Whether it answers a waiting question is only known once it has been
+    /// heard. Within the service's size limit, as a file is.
+    Spoke {
+        chat: ChatId,
+        clip: Document,
+        duration: Option<Duration>,
+        reply_to: Option<MessageRef>,
+        at: Timestamp,
+    },
     /// They picked an answer to a [`Question`] this side asked.
     Chose { chat: ChatId, question: MessageRef, choice: Choice, at: Timestamp },
     /// They sent something this side could not read -- an encrypted message
@@ -324,6 +372,7 @@ impl Incoming {
             Incoming::Said { chat, .. }
             | Incoming::Showed { chat, .. }
             | Incoming::Handed { chat, .. }
+            | Incoming::Spoke { chat, .. }
             | Incoming::Chose { chat, .. }
             | Incoming::Unreadable { chat, .. }
             | Incoming::Called { chat, .. }
@@ -337,6 +386,7 @@ impl Incoming {
             Incoming::Said { at, .. }
             | Incoming::Showed { at, .. }
             | Incoming::Handed { at, .. }
+            | Incoming::Spoke { at, .. }
             | Incoming::Chose { at, .. }
             | Incoming::Unreadable { at, .. }
             | Incoming::Called { at, .. }
@@ -428,6 +478,17 @@ pub trait Connector: Send + Sync + 'static {
     async fn show(&self, chat: &ChatId, picture: &Shown) -> Result<MessageRef, ChatError> {
         let _ = (chat, picture);
         Err(ChatError::Transient("This chat service cannot send pictures.".into()))
+    }
+
+    /// Send the assistant's reply, said aloud, to `chat` as a voice message:
+    /// after the written reply, for a turn the owner started with a voice
+    /// note.
+    ///
+    /// A service that cannot send voice messages says so; the written reply
+    /// has already gone, and is the whole answer.
+    async fn speak(&self, chat: &ChatId, clip: &Voiced) -> Result<MessageRef, ChatError> {
+        let _ = (chat, clip);
+        Err(ChatError::Transient("This chat service cannot send voice messages.".into()))
     }
 
     /// The owner's private chat with the bot, where something that is not a
@@ -540,5 +601,47 @@ mod tests {
         assert_eq!(Choice::from_emoji("🔓"), Some(Choice::Always));
         assert_eq!(Choice::from_emoji("🔓\u{fe0f}"), Some(Choice::Always));
         assert_eq!(Choice::from_emoji("🎉"), None);
+    }
+
+    /// A connector that does only what every one must.
+    struct Plain;
+
+    #[async_trait]
+    impl Connector for Plain {
+        async fn listen(
+            &self,
+            _inbox: mpsc::Sender<Incoming>,
+            _stop: watch::Receiver<bool>,
+        ) -> Result<(), ChatError> {
+            Ok(())
+        }
+        async fn send(&self, _chat: &ChatId, _markdown: &str) -> Result<MessageRef, ChatError> {
+            Ok(MessageRef("$sent".into()))
+        }
+        async fn ask(&self, _chat: &ChatId, _question: &Question) -> Result<MessageRef, ChatError> {
+            Ok(MessageRef("$asked".into()))
+        }
+        async fn home(&self) -> Option<ChatId> {
+            None
+        }
+        async fn typing(&self, _chat: &ChatId, _on: bool) -> Result<(), ChatError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_that_cannot_send_voice_messages_says_so() {
+        let clip = Voiced {
+            filename: "Reply.ogg".into(),
+            mime: "audio/ogg".into(),
+            bytes: vec![1, 2, 3],
+            duration: Duration::from_secs(2),
+            waveform: vec![0.5],
+        };
+        let refused = Plain.speak(&ChatId("!room:test".into()), &clip).await;
+        match refused {
+            Err(ChatError::Transient(why)) => assert!(why.contains("voice messages"), "{why}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 }

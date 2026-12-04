@@ -86,6 +86,7 @@ pub mod meeting;
 pub mod modellist;
 pub mod money;
 pub mod news;
+pub mod notices;
 pub mod pictures;
 pub mod quick;
 pub(crate) mod reach;

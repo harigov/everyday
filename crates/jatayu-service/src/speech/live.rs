@@ -16,7 +16,9 @@
 //!    caller can react without waiting for any words.
 //! 2. [`LiveEvent::Ended`] at once when they stop, with where it began and
 //!    ended.
-//! 3. [`LiveEvent::Transcribed`] when the words are ready.
+//! 3. [`LiveEvent::Transcribed`] when the words are ready, with how sure the
+//!    recogniser was of them when it says
+//!    ([`UtteranceTranscriber::hear_scored`]).
 //!
 //! Transcription is one utterance at a time, in the order they ended, so
 //! `Transcribed` events arrive in utterance order however long each took: a
@@ -53,7 +55,7 @@
 
 use super::detect::{self, Detected, DetectorMode, Heard, ListenerInput, SpeechDetector};
 use super::pcm;
-use super::utterance::UtteranceTranscriber;
+use super::utterance::{HeardWords, UtteranceTranscriber};
 use crate::error::{CommandError, CommandResult, codes};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -69,7 +71,16 @@ pub enum LiveEvent {
     /// They have stopped; their words are being worked out.
     Ended { utterance: u64, start_ms: u64, end_ms: u64 },
     /// What they said. Empty when it turned out to be nothing.
-    Transcribed { utterance: u64, start_ms: u64, end_ms: u64, result: CommandResult<String> },
+    Transcribed {
+        utterance: u64,
+        start_ms: u64,
+        end_ms: u64,
+        result: CommandResult<String>,
+        /// How sure the recogniser was of the words, from 0 to 1, when it
+        /// says (see [`HeardWords::confidence`]). `None` -- not known -- for
+        /// a recogniser that does not, for nothing heard and for a failure.
+        confidence: Option<f32>,
+    },
 }
 
 /// The sending side, which can be cloned and handed to whatever has the audio.
@@ -131,7 +142,7 @@ struct Job {
 /// the recogniser is a result here rather than the end of everything.
 struct Running {
     job: Job,
-    task: JoinHandle<CommandResult<String>>,
+    task: JoinHandle<CommandResult<HeardWords>>,
 }
 
 impl Drop for Running {
@@ -142,7 +153,9 @@ impl Drop for Running {
 }
 
 /// Wait for the running job, or for ever if there is none.
-async fn running_result(running: &mut Option<Running>) -> Result<CommandResult<String>, JoinError> {
+async fn running_result(
+    running: &mut Option<Running>,
+) -> Result<CommandResult<HeardWords>, JoinError> {
     match running {
         Some(running) => (&mut running.task).await,
         None => std::future::pending().await,
@@ -178,7 +191,7 @@ async fn work(
         while running.is_none() {
             let Some(job) = waiting.pop_front() else { break };
             if job.samples.is_empty() {
-                if !send_transcribed(&events, &job, Ok(String::new())) {
+                if !send_transcribed(&events, &job, Ok(HeardWords::default())) {
                     return;
                 }
                 continue;
@@ -186,7 +199,7 @@ async fn work(
             let transcriber = transcriber.clone();
             let mut job = job;
             let samples = std::mem::take(&mut job.samples);
-            let task = tokio::spawn(async move { transcriber.hear(&samples).await });
+            let task = tokio::spawn(async move { transcriber.hear_scored(&samples).await });
             running = Some(Running { job, task });
         }
         if audio_over && running.is_none() {
@@ -266,13 +279,18 @@ async fn work(
 fn send_transcribed(
     events: &mpsc::UnboundedSender<LiveEvent>,
     job: &Job,
-    result: CommandResult<String>,
+    heard: CommandResult<HeardWords>,
 ) -> bool {
+    let (result, confidence) = match heard {
+        Ok(heard) => (Ok(heard.text), heard.confidence),
+        Err(e) => (Err(e), None),
+    };
     let event = LiveEvent::Transcribed {
         utterance: job.utterance,
         start_ms: job.start_ms,
         end_ms: job.end_ms,
         result,
+        confidence,
     };
     events.send(event).is_ok()
 }
@@ -391,7 +409,7 @@ mod tests {
             LiveEvent::Ended { utterance, start_ms, end_ms } => {
                 format!("E{utterance} {start_ms}-{end_ms}")
             }
-            LiveEvent::Transcribed { utterance, start_ms, end_ms, result } => {
+            LiveEvent::Transcribed { utterance, start_ms, end_ms, result, .. } => {
                 let said = match result {
                     Ok(text) => format!("said {text:?}"),
                     Err(e) => format!("failed {}", e.message),
@@ -541,6 +559,63 @@ mod tests {
         drop(second);
         assert_eq!(take(&mut events, 3).await, ["S1", "E1 0-100", r#"T1 0-100 said "said 5""#]);
         assert!(next(&mut events).await.is_none());
+    }
+
+    /// Hears "yes", and was this sure of it.
+    struct Sure(f32);
+
+    impl UtteranceTranscriber for Sure {
+        fn hear<'a>(&'a self, _samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
+            Box::pin(async { Ok("yes".to_string()) })
+        }
+
+        fn hear_scored<'a>(
+            &'a self,
+            _samples: &'a [i16],
+        ) -> BoxFuture<'a, CommandResult<HeardWords>> {
+            let confidence = Some(self.0);
+            Box::pin(async move { Ok(HeardWords { text: "yes".into(), confidence }) })
+        }
+    }
+
+    /// How sure each `Transcribed` among the next `n` events says the
+    /// recogniser was, in order.
+    async fn confidences(
+        events: &mut mpsc::UnboundedReceiver<LiveEvent>,
+        n: usize,
+    ) -> Vec<Option<f32>> {
+        let mut found = Vec::new();
+        for _ in 0..n {
+            if let Some(LiveEvent::Transcribed { confidence, .. }) = next(events).await {
+                found.push(confidence);
+            }
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn the_words_come_with_how_sure_the_recogniser_was() {
+        let steps = vec![
+            vec![Detected::Started, ended(3, 1_600, 0)],
+            vec![Detected::Started, ended(0, 0, 500)],
+        ];
+        let (listening, _) = detector(steps);
+        let live = LiveTranscription::start(listening, Arc::new(Sure(0.7)));
+        let LiveTranscription { control, mut events } = live;
+        feed_n(&control, 2);
+        // Nothing heard is not known, not unsure.
+        assert_eq!(confidences(&mut events, 6).await, [Some(0.7), None]);
+
+        // A recogniser that cannot say, and one that failed, say nothing.
+        let steps = vec![
+            vec![Detected::Started, ended(4, 1_600, 0)],
+            vec![Detected::Started, ended(98, 1_600, 1_000)],
+        ];
+        let (listening, _) = detector(steps);
+        let live = LiveTranscription::start(listening, Fake::new());
+        let LiveTranscription { control, mut events } = live;
+        feed_n(&control, 2);
+        assert_eq!(confidences(&mut events, 6).await, [None, None]);
     }
 
     #[tokio::test]

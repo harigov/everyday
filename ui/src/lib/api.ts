@@ -243,6 +243,11 @@ import type {
   ConnectionSecretsPatch,
   ConnectionTransport,
   ToolPolicy,
+  SourcePref,
+  NoticeChannel,
+  NoticeUrgency,
+  NoticeUntil,
+  NoticeId,
 } from './types'
 import { VaultError } from './types'
 import type { AdminOp, AdminStatus, AdminWhoami } from './admin'
@@ -1726,6 +1731,32 @@ export const api = {
   deleteTrash: (id: TrashId) => call('deleteTrash', { id }),
   /** Delete everything in Recently deleted for good. Returns how many. */
   emptyTrash: () => call('emptyTrash', {}),
+  /** What the notices router told the person, newest first; `open` for only
+   *  those still open. See `notices.svelte.ts` and docs/plans/notices.md. */
+  listNotices: (open = false, limit?: number) => call('listNotices', { open, limit }),
+  /** Standing requests, choices per source, being away. */
+  noticeSettings: () => call('noticeSettings', {}),
+  /** Every source of notices, in the order to list them. */
+  noticeSources: () => call('noticeSources', {}),
+  saveNoticePrefs: (prefs: SourcePref[], limitPerHour: number) =>
+    call('saveNoticePrefs', { prefs, limitPerHour }),
+  addStandingRequest: (request: {
+    source: string
+    about?: string
+    channel?: NoticeChannel
+    urgency?: NoticeUrgency
+    until: NoticeUntil
+    said?: string
+  }) => call('addStandingRequest', request),
+  endStandingRequest: (id: string) => call('endStandingRequest', { id }),
+  setAway: (until?: string, said = '') => call('setAway', { until, said }),
+  endAway: () => call('endAway', {}),
+  /** Answer a notice with one of its answers (a label or a value). */
+  answerNotice: (id: NoticeId, answer: string) => call('answerNotice', { id, answer }),
+  markNoticesSeen: (ids: NoticeId[]) => call('markNoticesSeen', { ids }),
+  /** Start following the helpers (coding agents) on a connection. */
+  followHelpers: (connection: ConnectionId) => call('followHelpers', { connection }),
+  listHelpers: () => call('listHelpers', {}),
   /** Confirm an inferred memory, or strike it out as rejected. */
   setMemoryOrigin: (id: MemoryId, origin: MemoryOrigin) => call('setMemoryOrigin', { id, origin }),
 

@@ -153,6 +153,17 @@ pub enum JobKind {
         #[serde(default)]
         brief: String,
     },
+    /// Follow the helpers on a connection -- the coding agents a Paseo
+    /// daemon runs -- and tell the person, through the notices router, when
+    /// one finishes, fails, asks something or needs permission, and when the
+    /// service goes down and comes back. The long-running job of
+    /// `docs/plans/notices.md`: it has no end of its own; it stops when it
+    /// is cancelled. Steps like a watch ([`JobStatus::Waiting`] between
+    /// looks), with no model unless something changed.
+    Follow {
+        /// The connection's name, as Settings → Connections shows it.
+        connection: String,
+    },
 }
 
 /// How a watch looks at what it is watching.
@@ -219,6 +230,11 @@ impl Probe {
     }
 }
 
+/// What opens a watch's draft reply in an update's text: the update, a blank
+/// line, then `Draft reply: "..."`. Written by the watch loop and found again
+/// by `job_status`, which hands the draft back whole.
+pub const DRAFT_MARK: &str = "\n\nDraft reply: \"";
+
 /// How a job that runs in steps behaves, which the person may change while it
 /// runs -- "only tell me if it fails" -- from any conversation, through the
 /// assistant's `update_job`. Empty for research and tasks, which have none.
@@ -242,6 +258,12 @@ pub struct JobRules {
     /// are not already talking to the assistant -- the routine's "call me
     /// with it".
     pub call_me: bool,
+    /// Draft a reply on their behalf when there is something to tell, in
+    /// their words: "draft my answer to whoever asked". Others' words can
+    /// start a draft, never an action: the draft goes with the update, and
+    /// sending it waits for the person. Empty: no draft.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub draft: String,
 }
 
 impl JobRules {
@@ -286,7 +308,11 @@ impl JobRules {
                 )));
             }
         }
-        for (name, rule) in [("when to tell them", &self.notify_when), ("what to do", &self.act)] {
+        for (name, rule) in [
+            ("when to tell them", &self.notify_when),
+            ("what to do", &self.act),
+            ("how to draft a reply", &self.draft),
+        ] {
             if rule.len() > MAX_RULE_BYTES {
                 return Err(Error::Invalid(format!(
                     "{name} is {} bytes; the limit is {MAX_RULE_BYTES}",
@@ -344,6 +370,12 @@ impl JobRules {
         }
         if self.call_me {
             parts.push("rings them with it when they are not already talking to you".to_string());
+        }
+        if !self.draft.trim().is_empty() {
+            parts.push(format!(
+                "drafts a reply for them to send when it has something to tell: {}",
+                self.draft.trim()
+            ));
         }
         parts.join("; ")
     }
@@ -410,6 +442,7 @@ impl JobKind {
             JobKind::Task { .. } => "task",
             JobKind::Watch { .. } => "watch",
             JobKind::Project { .. } => "project",
+            JobKind::Follow { .. } => "follow",
         }
     }
 
@@ -420,6 +453,7 @@ impl JobKind {
             JobKind::Task { .. } => "Task",
             JobKind::Watch { .. } => "Watch",
             JobKind::Project { .. } => "Project",
+            JobKind::Follow { .. } => "Following",
         }
     }
 
@@ -431,6 +465,7 @@ impl JobKind {
             JobKind::Task { title, .. } => title.trim().to_string(),
             JobKind::Watch { what, .. } => what.trim().to_string(),
             JobKind::Project { goal, .. } => goal.trim().to_string(),
+            JobKind::Follow { connection } => format!("Following {}", connection.trim()),
         }
     }
 
@@ -453,7 +488,15 @@ impl JobKind {
     /// Whether this kind runs in steps, sleeping as [`JobStatus::Waiting`]
     /// in between -- a watch -- rather than as one long turn.
     pub fn is_stepped(&self) -> bool {
-        matches!(self, JobKind::Watch { .. })
+        matches!(self, JobKind::Watch { .. } | JobKind::Follow { .. })
+    }
+
+    /// The connection a follow job follows, if this is one.
+    pub fn followed(&self) -> Option<&str> {
+        match self {
+            JobKind::Follow { connection } => Some(connection.as_str()),
+            _ => None,
+        }
     }
 
     /// Whether this kind has [`JobRules`] the person may change while it runs.
@@ -652,6 +695,22 @@ impl Job {
         job
     }
 
+    /// Following the helpers on `connection`, asleep until its first look,
+    /// which is due at once. It has no end of its own.
+    pub fn follow(
+        connection: impl Into<String>,
+        asked_in: Option<ConversationId>,
+        now: Timestamp,
+    ) -> Self {
+        let mut job = Self::new(JobKind::Follow { connection: connection.into() }, asked_in);
+        job.created_at = now;
+        job.status = JobStatus::Waiting;
+        job.started_at = Some(now);
+        job.wake_at = Some(now);
+        job.observed = Some(Observed::default());
+        job
+    }
+
     /// A project, queued.
     pub fn project(
         goal: impl Into<String>,
@@ -765,6 +824,19 @@ impl Job {
                     }
                 }
                 self.rules.validate_since(Some(probe), self.created_at)?;
+            }
+            JobKind::Follow { connection } => {
+                if connection.trim().is_empty() {
+                    return Err(Error::Invalid(
+                        "following needs the connection's name, as Settings shows it".into(),
+                    ));
+                }
+                if connection.len() > MAX_WHAT_BYTES {
+                    return Err(Error::Invalid(format!(
+                        "the connection's name is {} bytes; the limit is {MAX_WHAT_BYTES}",
+                        connection.len()
+                    )));
+                }
             }
             JobKind::Project { goal, brief } => {
                 if goal.trim().is_empty() {
@@ -1636,6 +1708,7 @@ mod tests {
             every_minutes: 2,
             until: Some(until),
             call_me: true,
+            draft: String::new(),
         };
         assert_eq!(
             full.in_words(Some(&ci()), &utc),
@@ -1894,6 +1967,7 @@ mod tests {
             every_minutes: 2,
             until: Some(t(3600)),
             call_me: true,
+            draft: String::new(),
         };
         let mut job = Job::watch("CI on pull request 412", ci(), rules, Some(asked_in), t(0));
         job.observed = Some(Observed {
@@ -2015,6 +2089,58 @@ mod tests {
         }
         let back: Job = serde_json::from_value(wire).unwrap();
         assert_eq!(back, job);
+    }
+
+    #[test]
+    fn following_a_connection_sleeps_between_looks_and_never_ends_by_itself() {
+        let asked_in = ConversationId::new();
+        let job = Job::follow("Paseo", Some(asked_in), t(0));
+
+        assert_eq!(job.status, JobStatus::Waiting);
+        assert_eq!(job.asked_in, Some(asked_in));
+        assert_eq!(job.wake_at, Some(t(0)));
+        assert!(job.is_due(t(0)), "the first look is due at once");
+        assert_eq!((job.created_at, job.started_at), (t(0), Some(t(0))));
+        assert_eq!(job.attempts, 0, "following is not a run that has been started");
+        assert_eq!(job.observed, Some(Observed::default()), "nothing seen, but a place for it");
+        assert!(job.validate().is_ok());
+
+        assert_eq!(job.kind.as_str(), "follow");
+        assert_eq!(job.kind.label(), "Following");
+        assert_eq!(job.title(), "Following Paseo");
+        assert_eq!(job.kind.followed(), Some("Paseo"));
+        assert!(job.kind.is_stepped(), "it sleeps between looks, like a watch");
+        assert!(!job.kind.has_rules() && job.kind.probe().is_none());
+        assert!(!job.has_expired(t(1_000_000_000)), "it stops only when it is cancelled");
+        assert!(!job.owes_answer());
+        assert_eq!(research().kind.followed(), None);
+    }
+
+    #[test]
+    fn following_needs_the_connections_name_and_nothing_longer() {
+        for blank in ["", "   "] {
+            let why = invalid(Job::follow(blank, None, t(0)).validate());
+            assert!(why.contains("connection"), "{blank:?}: {why}");
+        }
+        assert!(Job::follow("c".repeat(MAX_WHAT_BYTES), None, t(0)).validate().is_ok());
+        let why = invalid(Job::follow("c".repeat(MAX_WHAT_BYTES + 1), None, t(0)).validate());
+        assert!(why.contains(&MAX_WHAT_BYTES.to_string()), "should state the limit: {why}");
+    }
+
+    #[test]
+    fn a_follow_job_is_written_with_its_connection_and_reads_back() {
+        let mut job = Job::follow("Paseo", None, t(0));
+        let wire = serde_json::to_value(&job).unwrap();
+        assert_eq!(wire["kind"], json!({ "type": "follow", "connection": "Paseo" }));
+        assert_eq!(wire["status"], "waiting");
+        assert!(wire.get("rules").is_none(), "following has no rules: {wire}");
+        let back: Job = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, job);
+
+        job.cancel("enough").unwrap();
+        let back: Job = serde_json::from_value(serde_json::to_value(&job).unwrap()).unwrap();
+        assert_eq!(back, job);
+        assert_eq!(back.status, JobStatus::Cancelled);
     }
 
     #[test]

@@ -43,9 +43,37 @@ use std::sync::Arc;
 /// Shorter than this, in milliseconds, is a click, not words: nobody is asked.
 const MIN_UTTERANCE_MS: u64 = 200;
 
+/// What was said in one utterance, and how sure the recogniser was of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HeardWords {
+    /// The words, as [`UtteranceTranscriber::hear`] gives them. Empty when
+    /// nothing was said.
+    pub text: String,
+    /// How sure the recogniser was of `text`, as a probability from 0 to 1,
+    /// when it says: Parakeet on this computer, and a Whisper-compatible
+    /// server that sends its `avg_logprob`. `None` is not known -- every other
+    /// recogniser, and no words -- and never means "unsure". Each recogniser
+    /// has its own scale.
+    pub confidence: Option<f32>,
+}
+
 /// Turns one finished utterance into text. Empty when nothing was said.
 pub trait UtteranceTranscriber: Send + Sync {
     fn hear<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>>;
+
+    /// [`Self::hear`], with how sure the recogniser was of the words: for a
+    /// caller that weighs them before passing them on (a spoken turn, see
+    /// `Turn::spoken_confidence`). The words are the ones `hear` gives.
+    ///
+    /// By default `hear`'s words with no figure, so that a transcriber that
+    /// cannot say -- and every test fake -- needs nothing more: not knowing is
+    /// not being unsure.
+    fn hear_scored<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<HeardWords>> {
+        Box::pin(async move {
+            let text = self.hear(samples).await?;
+            Ok(HeardWords { text, confidence: None })
+        })
+    }
 
     /// Start getting ready to hear, in the background, for a caller that is
     /// about to listen: the words to expect are gathered, and a recogniser on
@@ -122,10 +150,45 @@ fn faint(samples: &[i16]) -> bool {
 /// recogniser that was only told words to boost (Parakeet) cannot read
 /// anything back at all.
 fn words(segments: &[RawSegment], prompt: &str, read_prompt: bool, quiet: bool) -> String {
-    let prompt = if read_prompt && quiet { prompt } else { "" };
     let lines: Vec<String> =
-        segments.iter().filter_map(|segment| segment.cleaned(prompt, quiet)).collect();
+        kept(segments, prompt, read_prompt, quiet).map(|(_, line)| line).collect();
     lines.join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Each of `segments` that survives [`RawSegment::cleaned`], with the line it
+/// became, in order. The prompt is cleaned against as [`words`] says.
+fn kept<'a>(
+    segments: &'a [RawSegment],
+    prompt: &'a str,
+    read_prompt: bool,
+    quiet: bool,
+) -> impl Iterator<Item = (&'a RawSegment, String)> + 'a {
+    let prompt = if read_prompt && quiet { prompt } else { "" };
+    segments.iter().filter_map(move |segment| Some((segment, segment.cleaned(prompt, quiet)?)))
+}
+
+/// How sure a server was of what [`words`] keeps of `segments`, from 0 to 1:
+/// each kept segment's `avg_logprob` (Whisper's own figure, which a
+/// Whisper-compatible server sends with `verbose_json`) made a probability,
+/// weighted by how long the segment is. A segment that was dropped -- a
+/// noise tag, a line made up over silence -- says nothing about the words
+/// that stayed, and nor does one without the figure. `None` when no kept
+/// segment has it: Gemini, the `gpt-4o` models, and nothing heard.
+fn sureness(segments: &[RawSegment], prompt: &str, read_prompt: bool, quiet: bool) -> Option<f32> {
+    let mut weighted = 0.0_f64;
+    let mut total = 0.0_f64;
+    for (segment, _) in kept(segments, prompt, read_prompt, quiet) {
+        let Some(logprob) = segment.avg_logprob.filter(|l| !l.is_nan()) else { continue };
+        // A segment without a length (a server that sent no times) still
+        // counts, as the shortest there could be.
+        let weight = segment.end_ms.saturating_sub(segment.start_ms).max(1) as f64;
+        weighted += weight * f64::from(logprob).exp().clamp(0.0, 1.0);
+        total += weight;
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    Some((weighted / total) as f32)
 }
 
 /// What to do with what a recogniser that read its prompt wrote for an
@@ -169,9 +232,9 @@ struct RemoteUtterances {
 }
 
 impl RemoteUtterances {
-    async fn hear_remote(&self, samples: &[i16]) -> CommandResult<String> {
+    async fn hear_remote(&self, samples: &[i16]) -> CommandResult<HeardWords> {
         if too_short(samples) {
-            return Ok(String::new());
+            return Ok(HeardWords::default());
         }
         let expected = expecting(&self.words).await?;
         let quiet = faint(samples);
@@ -194,12 +257,19 @@ impl RemoteUtterances {
                 }
             }
         }
-        Ok(words(&segments, &hints.prompt, true, quiet))
+        let text = words(&segments, &hints.prompt, true, quiet);
+        let confidence =
+            if text.is_empty() { None } else { sureness(&segments, &hints.prompt, true, quiet) };
+        Ok(HeardWords { text, confidence })
     }
 }
 
 impl UtteranceTranscriber for RemoteUtterances {
     fn hear<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
+        Box::pin(async move { Ok(self.hear_remote(samples).await?.text) })
+    }
+
+    fn hear_scored<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<HeardWords>> {
         Box::pin(async move { self.hear_remote(samples).await })
     }
 
@@ -227,9 +297,9 @@ type Warming = tokio::task::JoinHandle<CommandResult<Arc<crate::speech::local::R
 
 #[cfg(feature = "speech")]
 impl LocalUtterances {
-    async fn hear_local(&self, samples: &[i16]) -> CommandResult<String> {
+    async fn hear_local(&self, samples: &[i16]) -> CommandResult<HeardWords> {
         if too_short(samples) {
-            return Ok(String::new());
+            return Ok(HeardWords::default());
         }
         // Loading takes seconds the first time, and recognising is real work:
         // neither belongs on the runtime.
@@ -247,41 +317,50 @@ impl LocalUtterances {
         let expecting = self.words.clone();
         let quiet = faint(samples);
         let reads_prompt = self.model.reads_prompt();
-        let (text, prompt) = crate::service::blocking(move || {
+        let (written, prompt) = crate::service::blocking(move || {
             let expected = expecting.current();
-            let text =
-                recogniser.transcribe_utterance(&heard, language.as_deref(), &expected)?.text;
+            let written =
+                recogniser.transcribe_utterance(&heard, language.as_deref(), &expected)?;
             // Parakeet was told words to boost, and cannot write a prompt back.
             if !reads_prompt {
-                return Ok((text, expected.prompt.clone()));
+                return Ok((written, expected.prompt.clone()));
             }
-            if judge(&text, &expected, quiet) == Heard::Again {
+            if judge(&written.text, &expected, quiet) == Heard::Again {
                 let told_nothing = Expected::default();
                 match recogniser.transcribe_utterance(&heard, language.as_deref(), &told_nothing) {
-                    Ok(again) => return Ok((again.text, String::new())),
+                    Ok(again) => return Ok((again, String::new())),
                     Err(e) => {
                         tracing::debug!(error = %e.message, "an utterance was not heard again");
                     }
                 }
             }
-            Ok((text, expected.prompt.clone()))
+            Ok((written, expected.prompt.clone()))
         })
         .await?;
+        // The recogniser's own figure goes beside the words, never into
+        // `avg_logprob`, which is Whisper's and read with `no_speech_prob`
+        // by the cleaning (`hallucination::clean_line`).
         let segment = RawSegment {
             start_ms: 0,
             end_ms: 0,
-            text,
+            text: written.text,
             speaker_hint: None,
             no_speech_prob: None,
             avg_logprob: None,
         };
-        Ok(words(&[segment], &prompt, reads_prompt, quiet))
+        let text = words(&[segment], &prompt, reads_prompt, quiet);
+        let confidence = if text.is_empty() { None } else { written.confidence };
+        Ok(HeardWords { text, confidence })
     }
 }
 
 #[cfg(feature = "speech")]
 impl UtteranceTranscriber for LocalUtterances {
     fn hear<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
+        Box::pin(async move { Ok(self.hear_local(samples).await?.text) })
+    }
+
+    fn hear_scored<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<HeardWords>> {
         Box::pin(async move { self.hear_local(samples).await })
     }
 
@@ -601,6 +680,74 @@ mod tests {
         // Parakeet was told words to boost, not this prompt: what it wrote
         // over the same quiet is its own.
         assert_eq!(words(&line, &prompt, false, true), "People: Priya Shah.");
+    }
+
+    /// A segment from `start_ms` to `end_ms` that the server was `sure` of,
+    /// sent as Whisper's `avg_logprob`.
+    fn sure_of(text: &str, start_ms: u64, end_ms: u64, sure: f32) -> RawSegment {
+        RawSegment { end_ms, avg_logprob: Some(sure.ln()), ..segment(text, start_ms) }
+    }
+
+    fn close(a: Option<f32>, b: f32) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-5)
+    }
+
+    #[tokio::test]
+    async fn a_whisper_server_says_how_sure_it_was_by_the_length_of_each_segment() {
+        let script = Scripted::new(vec![
+            sure_of("tomorrow", 1_000, 1_500, 0.6),
+            sure_of("add milk", 0, 1_000, 0.9),
+        ]);
+        let heard = hearing(&script, None).hear_scored(&loud(2_000)).await.unwrap();
+        assert_eq!(heard.text, "add milk tomorrow");
+        // (1000 * 0.9 + 500 * 0.6) / 1500
+        assert!(close(heard.confidence, 0.8), "{:?}", heard.confidence);
+        // `hear` gives the same words.
+        assert_eq!(hearing(&script, None).hear(&loud(2_000)).await.unwrap(), heard.text);
+    }
+
+    #[tokio::test]
+    async fn only_what_was_kept_counts_towards_how_sure_it_was() {
+        let script = Scripted::new(vec![
+            sure_of("[Music]", 0, 500, 0.1),
+            sure_of("play it", 500, 1_000, 0.9),
+        ]);
+        let heard = hearing(&script, None).hear_scored(&loud(1_000)).await.unwrap();
+        assert_eq!(heard.text, "play it");
+        assert!(close(heard.confidence, 0.9), "{:?}", heard.confidence);
+        // A segment without the figure says nothing either way.
+        let script = Scripted::new(vec![segment("add", 0), sure_of("milk", 500, 1_000, 0.7)]);
+        let heard = hearing(&script, None).hear_scored(&loud(1_000)).await.unwrap();
+        assert!(close(heard.confidence, 0.7), "{:?}", heard.confidence);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_does_not_say_and_nothing_heard_are_not_known() {
+        let script = Scripted::new(vec![segment("add milk", 0)]);
+        let heard = hearing(&script, None).hear_scored(&loud(1_000)).await.unwrap();
+        assert_eq!(heard, HeardWords { text: "add milk".into(), confidence: None });
+        // Made up over silence, and dropped: no words, so no figure.
+        let script = Scripted::new(vec![sure_of("Thank you.", 0, 1_000, 0.9)]);
+        let heard = hearing(&script, None).hear_scored(&silent(1_000)).await.unwrap();
+        assert_eq!(heard, HeardWords::default());
+        // Too short to ask anybody.
+        let heard = hearing(&script, None).hear_scored(&loud(150)).await.unwrap();
+        assert_eq!(heard, HeardWords::default());
+    }
+
+    /// Hears the same words every time, and cannot say how sure it was.
+    struct Plain;
+
+    impl UtteranceTranscriber for Plain {
+        fn hear<'a>(&'a self, _samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
+            Box::pin(async { Ok("call mum".to_string()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transcriber_that_cannot_say_how_sure_it_was_gives_its_words_and_no_figure() {
+        let heard = Plain.hear_scored(&loud(1_000)).await.unwrap();
+        assert_eq!(heard, HeardWords { text: "call mum".into(), confidence: None });
     }
 
     #[cfg(not(feature = "speech"))]

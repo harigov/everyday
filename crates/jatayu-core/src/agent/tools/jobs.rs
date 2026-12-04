@@ -49,7 +49,9 @@ use super::{Args, Caller, Hears, Keeps, Tool, ToolContext, done, flag, number, s
 use crate::connection::ToolPolicy;
 use crate::error::{Error, Result};
 use crate::id::{ConversationId, JobId};
-use crate::job::{DEFAULT_WATCH_HOURS, Job, JobKind, JobRules, JobStatus, MAX_WATCH_HOURS, Probe};
+use crate::job::{
+    DEFAULT_WATCH_HOURS, DRAFT_MARK, Job, JobKind, JobRules, JobStatus, MAX_WATCH_HOURS, Probe,
+};
 use crate::store::jobs::JobQuery;
 
 /// Jobs `job_status` lists when it is not asked for one and not told how many.
@@ -81,6 +83,13 @@ const OBSERVATION_CHARS: usize = 1_500;
 /// of each.
 const UPDATES_SHOWN: usize = 5;
 const UPDATE_CHARS: usize = 500;
+
+/// How much of the newest update `job_status` hands back when it carries a
+/// draft reply. "Send it" is answered from wherever the person reads the
+/// update -- their phone's chat, whose conversation holds no copy of it --
+/// so this is where the turn that sends it reads the draft, and a draft cut
+/// short is one it can only send cut or rewrite.
+const DRAFT_UPDATE_CHARS: usize = 3_000;
 
 pub(super) static TOOLS: &[Tool] = &[
     Tool {
@@ -224,6 +233,15 @@ pub(super) static TOOLS: &[Tool] = &[
                              not already talking to you. Only when they asked to be called."
                         )
                     ),
+                    (
+                        "draft",
+                        text(
+                            "Only when they ask for it: draft a reply on their behalf whenever \
+                             there is something to tell, in their words -- \"draft my answer to \
+                             whoever asked\". The draft comes with the update; sending it always \
+                             waits for them. Leave out for no draft."
+                        )
+                    ),
                 ],
                 &["what", "notify_when"]
             ),
@@ -354,6 +372,14 @@ pub(super) static TOOLS: &[Tool] = &[
                              to you; false to stop ringing."
                         )
                     ),
+                    (
+                        "draft",
+                        text(
+                            "Draft a reply on their behalf when there is something to tell, in \
+                             their words; sending it always waits for them. An empty string \
+                             stops drafting. Leave out to keep what it was."
+                        )
+                    ),
                     ("look_now", flag("true to look straight away rather than at the next look.")),
                 ],
                 &["id"]
@@ -422,7 +448,8 @@ pub(super) static TOOLS: &[Tool] = &[
                 &[]
             ),
             "How your background work is going: the job asked about, or the most recent ones, \
-             newest first. Each has its id, its kind (research, project, watch or task), what it \
+             newest first. Each has its id, its kind (research, project, watch, task, or follow: \
+             \"Following Paseo\", following the helpers on a connection until stopped), what it \
              is about, whether it is queued, running, waiting (a watch asleep between looks), \
              done, failed or cancelled, a line on what it is doing now, how many steps it has \
              taken, why it stopped if it did, and the id of its note once it has made one \
@@ -468,8 +495,9 @@ pub(super) static TOOLS: &[Tool] = &[
              one is stopped within moments by the worker, and whatever it had already written to \
              its note is kept; a watch simply does not look again. A cancelled job does not come \
              back to the conversation with an answer, and a watch does not report again, so say \
-             that it will not. Needs no confirmation. Refused for a job that has already \
-             finished. To change a watch rather than stop it, use update_job.",
+             that it will not. Cancelling a follow job stops following that connection's helpers. \
+             Needs no confirmation. Refused for a job that has already finished. To change a \
+             watch rather than stop it, use update_job.",
             run_cancel_job,
             Some(describe_cancel_job)
         )
@@ -525,6 +553,7 @@ fn title_key(kind: &JobKind) -> &'static str {
         JobKind::Task { .. } => "title",
         JobKind::Watch { .. } => "what",
         JobKind::Project { .. } => "goal",
+        JobKind::Follow { .. } => "connection",
     }
 }
 
@@ -716,6 +745,7 @@ fn run_start_watch(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         every_minutes: args.opt_u32("every_minutes").unwrap_or(0),
         until: Some(now + SignedDuration::from_hours(hours)),
         call_me: args.bool_or("call_me", false),
+        draft: args.opt_str("draft").unwrap_or_default().trim().to_string(),
     };
     let job = Job::watch(what, probe, rules, asked_in, now);
     ctx.vault.save_job(&job)?;
@@ -728,12 +758,19 @@ fn run_start_watch(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     } else {
         ""
     };
+    // Others' words can start a draft, never an action: say that sending
+    // waits for them, so nobody is surprised by what the watch did not do.
+    let draft = if job.rules.draft.is_empty() {
+        ""
+    } else {
+        " Say too that each update brings a draft reply, which waits for them to send it."
+    };
     out["note"] = json!(format!(
         "Started. Tell them, in this same reply, what you will watch, how you will tell \
          them \u{2014} an update comes to their chat and to this thread{ring}, and is \
-         spoken if they are on a call \u{2014} and until when ({until}). Then end your turn: \
-         do not wait for it, do not look yourself as well, and do not guess at what it will \
-         find. They can change it by asking (update_job) or stop it (cancel_job)."
+         spoken if they are on a call \u{2014} and until when ({until}).{draft} Then end your \
+         turn: do not wait for it, do not look yourself as well, and do not guess at what it \
+         will find. They can change it by asking (update_job) or stop it (cancel_job)."
     ));
     Ok(out)
 }
@@ -942,6 +979,10 @@ fn run_update_job(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         rules.call_me = call_me;
         changed.push("call_me");
     }
+    if let Some(draft) = given_text(args, "draft")? {
+        rules.draft = draft;
+        changed.push("draft");
+    }
     let look_now = args.bool_or("look_now", false);
     if look_now {
         changed.push("look_now");
@@ -949,7 +990,7 @@ fn run_update_job(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     if changed.is_empty() {
         return Err(args.bad(
             "nothing to change: send at least one of `notify_when`, `act`, `every_minutes`, \
-             `hours`, `call_me` or `look_now`",
+             `hours`, `call_me`, `draft` or `look_now`",
         ));
     }
     // Held to what its own probe allows, and to a week from now, before
@@ -1140,6 +1181,9 @@ fn job_json(ctx: &ToolContext<'_>, job: &Job, detail: bool) -> Value {
                 map.insert("probe".into(), probe_json(probe));
                 map.insert("rules".into(), json!(job.rules.in_words(Some(probe), &ctx.zone())));
             }
+            JobKind::Follow { connection } => {
+                map.insert("connection".into(), json!(connection));
+            }
         }
         // What the job's own model wrote at the end, and what a watch saw and
         // told them, from pages and services strangers wrote: kept apart from
@@ -1231,12 +1275,19 @@ fn untrusted_text(ctx: &ToolContext<'_>, job: &Job, withheld: bool) -> Map<Strin
     if !job.updates.is_empty() {
         let zone = ctx.zone();
         let first = job.updates.len().saturating_sub(UPDATES_SHOWN);
+        let newest = job.updates.len() - 1;
         let recent: Vec<Value> = job.updates[first..]
             .iter()
-            .map(|u| {
+            .enumerate()
+            .map(|(i, u)| {
+                let text = if first + i == newest {
+                    newest_update_text(&u.text)
+                } else {
+                    cut(&u.text, UPDATE_CHARS)
+                };
                 json!({
                     "at": stamp(u.at, &zone),
-                    "text": cut(&u.text, UPDATE_CHARS),
+                    "text": text,
                     "sent": u.delivered,
                 })
             })
@@ -1244,6 +1295,18 @@ fn untrusted_text(ctx: &ToolContext<'_>, job: &Job, withheld: bool) -> Map<Strin
         out.insert("recent_updates".into(), json!(recent));
     }
     out
+}
+
+/// The newest update as `job_status` hands it back: cut like the rest,
+/// unless it carries a draft reply ([`DRAFT_MARK`]). Then the draft and how
+/// to send it are kept whole, and only what comes before them is cut, so
+/// that all of it fits in [`DRAFT_UPDATE_CHARS`].
+fn newest_update_text(text: &str) -> String {
+    let text = text.trim();
+    let Some(at) = text.rfind(DRAFT_MARK) else { return cut(text, UPDATE_CHARS) };
+    let (update, draft) = text.split_at(at);
+    let room = DRAFT_UPDATE_CHARS.saturating_sub(draft.chars().count()).max(UPDATE_CHARS);
+    format!("{}{draft}", cut(update, room))
 }
 
 fn run_job_status(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
@@ -1284,6 +1347,16 @@ fn run_cancel_job(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     out[title_key(&job.kind)] = json!(title);
     if let Some(note) = job.note_id() {
         out["note_id"] = json!(note.to_string());
+    }
+    // A follow job has no end of its own: cancelling it is how following
+    // stops, and that is what to tell them.
+    if let JobKind::Follow { connection } = &job.kind {
+        out["note"] = json!(format!(
+            "Stopped following the helpers on {}. You will not tell them about those helpers \
+             any more, so say so; they can ask you to follow them again.",
+            connection.trim()
+        ));
+        return Ok(out);
     }
     let note = if was_watch {
         "Stopped watching. It will not look again and it will not report again, so tell them \
@@ -1509,6 +1582,38 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_may_draft_a_reply_and_sending_it_waits_for_them() {
+        for name in ["start_watch", "update_job"] {
+            let schema = find(name).unwrap().parameters();
+            let draft = &schema["properties"]["draft"];
+            assert_eq!(draft["type"], "string", "{name}");
+            let said = draft["description"].as_str().unwrap();
+            assert!(said.to_lowercase().contains("draft a reply"), "{name}: {said}");
+            assert!(said.contains("waits for them"), "{name}: {said}");
+            let required = schema["required"].as_array().unwrap();
+            assert!(!required.iter().any(|r| r == "draft"), "{name}: draft is never required");
+        }
+    }
+
+    #[test]
+    fn a_follow_job_is_named_as_following_and_stopping_it_stops_following() {
+        let status = find("job_status").unwrap().description;
+        assert!(status.contains("follow") && status.contains("Following Paseo"), "{status}");
+        let cancel = find("cancel_job").unwrap().description;
+        assert!(cancel.contains("stops following"), "{cancel}");
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = nothing(dir.path());
+        let ctx = ToolContext::new(&vault, Date::constant(2026, 9, 16), "UTC");
+        let job = Job::follow("Paseo", None, t(0));
+        let row = job_json(&ctx, &job, false);
+        assert_eq!(row["kind"], "follow");
+        assert_eq!(row["title"], "Following Paseo");
+        let one = job_json(&ctx, &job, true);
+        assert_eq!(one["connection"], "Paseo");
+    }
+
+    #[test]
     fn the_description_says_when_to_reach_for_it_and_when_not_to() {
         let said = find("start_research").unwrap().description;
         assert!(said.contains("more than a few searches"), "{said}");
@@ -1682,6 +1787,34 @@ mod tests {
         assert!(recent[0]["text"].as_str().unwrap().starts_with("update 5"));
         assert_eq!(recent[0]["text"].as_str().unwrap().chars().count(), UPDATE_CHARS + 1);
         assert_eq!(out["updates"], 12, "the count is of all of them");
+    }
+
+    /// "Send it" is said from the phone, whose conversation never held the
+    /// update: the draft in the newest update is handed back whole, so the
+    /// turn that sends it sends what the person read.
+    #[test]
+    fn a_draft_in_the_newest_update_is_handed_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = nothing(dir.path());
+        let ctx = ToolContext::new(&vault, Date::constant(2026, 9, 16), "UTC");
+        let mut job = a_watch();
+        let draft = format!("Hi Sam, {} Thanks, Hari", "word ".repeat(150));
+        let update = format!("Sam asked about Friday. {}", "x".repeat(400));
+        let told = format!("{update}{DRAFT_MARK}{draft}\"\n\nSay \"send it\" to send it.");
+        job.add_update(told.clone(), t(300), true);
+
+        let out = job_json(&ctx, &job, true);
+        let recent = out["untrusted_text"]["recent_updates"].as_array().unwrap();
+        let text = recent.last().unwrap()["text"].as_str().unwrap();
+        assert!(told.chars().count() > UPDATE_CHARS, "longer than an update is cut to");
+        assert_eq!(text, told.trim(), "short enough to be whole");
+
+        // A longer one keeps the draft whole and cuts what came before it.
+        let long = format!("{}{DRAFT_MARK}{draft}\"\n\nSay \"send it\".", "y".repeat(5_000));
+        assert!(newest_update_text(&long).ends_with(&format!("{draft}\"\n\nSay \"send it\".")));
+        assert!(newest_update_text(&long).chars().count() <= DRAFT_UPDATE_CHARS + 1);
+        // Without a draft, it is cut like any other.
+        assert_eq!(newest_update_text(&"z".repeat(900)).chars().count(), UPDATE_CHARS + 1);
     }
 
     #[test]

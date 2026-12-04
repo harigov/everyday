@@ -6,12 +6,17 @@ use jatayu_core::agent::proactive::{
     AssistantBook, Channel, Contact, ContactOutcome, ContactRequest, DayThread, Floor,
     PHONE_REPLY_HOURS, Place, Situation,
 };
+use jatayu_core::notice::{
+    Channel as NoticeChannel, MAX_TEXT_CHARS, Notice, NoticeAnswer, NoticeState, Reply, Urgency,
+    plain,
+};
 use jatayu_core::{Conversation, ConversationId, Message, Vault};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::asking::{DeskAsk, DeskAsker};
 use crate::chat::{CallDelivered, FromRun};
+use crate::ctx::Scope;
 use crate::events::{Change, Kind, Op};
 use crate::service::{Service, blocking};
 
@@ -41,9 +46,10 @@ const DESK_RECENT_SECONDS: i64 = 10 * 60;
 ///
 /// Every contact is written to the day's thread (made on the first contact
 /// of the day), to the book, and as a line in the assistant's own journal
-/// with its why-now. What comes back -- an answer on the panel, a reply in
-/// the chat, a call picked up -- settles it; a panel answer then runs a turn
-/// in the thread and puts its reply back on the panel.
+/// with its why-now; and recorded with the notices router, with where it
+/// went, which changes none of that. What comes back -- an answer on the
+/// panel, a reply in the chat, a call picked up -- settles it; a panel answer
+/// then runs a turn in the thread and puts its reply back on the panel.
 pub async fn reach(
     service: &Arc<Service>,
     vault: &Arc<Vault>,
@@ -62,6 +68,7 @@ pub async fn reach(
     // The hours the thread and the book were written, said once.
     service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
     let Some(thread) = thread.filter(|_| send) else {
+        record_unsent(service, &contact);
         return Ok(contact);
     };
     announce(service, thread);
@@ -70,6 +77,10 @@ pub async fn reach(
             // Waits for an answer, which may be half an hour away: beside
             // the look, not in it.
             if let Some(asker) = asker {
+                // Recorded before the card goes up: a panel that turns it
+                // down at once sends it to the phone, and that record must
+                // be the newer one.
+                record_contact(service, &contact, thread, ContactOutcome::Sent);
                 let (service, vault, contact) = (service.clone(), vault.clone(), contact.clone());
                 tokio::spawn(desk_conversation(service, vault, asker, contact, thread, name));
             }
@@ -87,6 +98,7 @@ pub async fn reach(
         Channel::Call => Some(ring(service, &contact, thread, &name).await),
         Channel::Silent => None,
     };
+    let came_of_it = outcome.as_ref().map(|(outcome, _)| *outcome);
     let mut contact = contact;
     if let Some((outcome, answer)) = outcome
         && outcome != ContactOutcome::Sent
@@ -106,7 +118,112 @@ pub async fn reach(
         contact.settled_at = Some(now);
         service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
     }
+    // The phone, a voice or a call: recorded once it is known how it went.
+    // A card on the panel was recorded as it went up.
+    if let Some(outcome) = came_of_it {
+        record_contact(service, &contact, thread, outcome);
+    }
     Ok(contact)
+}
+
+// ---- recorded as notices -----------------------------------------------------
+//
+// Every contact is also recorded with the notices router (`crate::notices`),
+// as the assistant's source, beside the book, the journal and the thread and
+// changing none of them. A notice that went nowhere is closed as it is
+// recorded, so the router never takes it as something it should send.
+
+/// The router's key for contact `id`: a newer record of the same contact --
+/// the card that went to the phone instead -- replaces the older, and
+/// settling the contact finds it. Read back as the `assistant` source.
+fn notice_key(id: &str) -> String {
+    format!("contact:{id}")
+}
+
+/// `contact` as the router records it: from the assistant, in the day's
+/// thread, with the answers it offered when it waits for one. An answer
+/// given through the router is the person's next message in that thread,
+/// which is what a reply on the phone is.
+fn contact_notice(contact: &Contact, thread: Option<ConversationId>, now: Timestamp) -> Notice {
+    let text = plain(&contact.text);
+    let clipped = text.chars().count() > MAX_TEXT_CHARS;
+    let name = jatayu_core::agent::ASSISTANT_NAME;
+    let mut notice = Notice::new("assistant", name, text, Urgency::Normal, now)
+        .with_key(notice_key(&contact.id))
+        .with_conversation(thread)
+        .with_domain(Some(Scope::Agent.as_str()));
+    if let Some(about) = contact.about.as_deref() {
+        notice = notice.with_about(about);
+    }
+    if clipped {
+        // The line is cut to fit; "tell me more" has the whole of it.
+        notice = notice.with_detail(contact.text.clone());
+    }
+    if contact.expects_reply {
+        let answers =
+            contact.choices.iter().map(|c| NoticeAnswer::new(c.trim(), c.trim())).collect();
+        notice = notice.with_answers(answers, None);
+        if let Some(conversation) = thread {
+            notice = notice.with_reply(Reply::Conversation { conversation });
+        }
+    }
+    notice
+}
+
+/// The router's channel for where a contact went: a card is the panel, and
+/// a call nobody picked up was written to the chat instead.
+fn notice_channel(channel: Channel, outcome: ContactOutcome) -> Option<NoticeChannel> {
+    match channel {
+        Channel::Desktop => Some(NoticeChannel::Panel),
+        Channel::Phone => Some(NoticeChannel::Chat),
+        Channel::Voice => Some(NoticeChannel::Voice),
+        Channel::Call if outcome == ContactOutcome::Sent => Some(NoticeChannel::Chat),
+        Channel::Call => Some(NoticeChannel::Call),
+        Channel::Silent => None,
+    }
+}
+
+/// Record a contact that went out, or tried to. Sent: delivered where it
+/// went. Picked up: delivered and over, since the call was the conversation.
+/// Failed: the attempt written down and closed, as the book settles it.
+fn record_contact(
+    service: &Arc<Service>,
+    contact: &Contact,
+    thread: ConversationId,
+    outcome: ContactOutcome,
+) {
+    let Some(channel) = notice_channel(contact.channel, outcome) else { return };
+    let now = service.now();
+    let mut notice = contact_notice(contact, Some(thread), now);
+    match outcome {
+        ContactOutcome::Sent => {
+            service.notice_delivered(notice, &[channel]);
+        }
+        ContactOutcome::Answered => {
+            notice.state = NoticeState::Resolved;
+            service.notice_delivered(notice, &[channel]);
+        }
+        _ => {
+            notice.delivered(channel, false, "it did not go through", now);
+            notice.state = NoticeState::Withdrawn;
+            service.notice_delivered(notice, &[]);
+        }
+    }
+}
+
+/// Record a contact that was not sent: held while reaching out is off, or
+/// silent. Nobody saw it, so nothing waits on an answer to it.
+fn record_unsent(service: &Arc<Service>, contact: &Contact) {
+    let now = service.now();
+    let why = if contact.outcome == ContactOutcome::Held {
+        "held: reaching out is off, so nothing was sent"
+    } else {
+        "silent: nothing was sent"
+    };
+    let mut notice = contact_notice(contact, None, now);
+    notice.delivered(NoticeChannel::Thread, false, why, now);
+    notice.state = NoticeState::Withdrawn;
+    service.notice_delivered(notice, &[]);
 }
 
 /// What [`prepare`] decided and wrote.
@@ -467,11 +584,21 @@ async fn desk_conversation(
             }
             Some(None) => {
                 settle(&service, &vault, &card.id, ContactOutcome::Ignored, None).await;
+                service.settle_notice(
+                    &notice_key(&card.id),
+                    NoticeState::Withdrawn,
+                    "no answer on the panel",
+                );
                 return;
             }
             Some(Some(answer)) => answer,
         };
         settle(&service, &vault, &card.id, ContactOutcome::Answered, Some(cut(&answer))).await;
+        service.settle_notice(
+            &notice_key(&card.id),
+            NoticeState::Resolved,
+            "answered on the panel",
+        );
         service.saw_owner(Place::Desk);
         service
             .proactive
@@ -523,6 +650,8 @@ async fn desk_conversation(
             return;
         }
         service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
+        // Recorded before it goes up, as the first card was.
+        record_contact(&service, &follow, thread, ContactOutcome::Sent);
         card = follow;
     }
 }
@@ -553,6 +682,10 @@ async fn move_to_phone(
     })
     .await;
     service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
+    // Recorded again as the phone contact it became; under the same key, so
+    // this replaces the card's record.
+    let moved = Contact { channel: Channel::Phone, ..card.clone() };
+    record_contact(service, &moved, thread, outcome);
 }
 
 async fn settle(
@@ -594,6 +727,7 @@ async fn answer_turn(
     });
     let turned = crate::agent::run_turn_routed(crate::agent::Turn {
         caller_withheld: Vec::new(),
+        spoken_confidence: None,
         service: service.clone(),
         vault: vault.clone(),
         pending: service.pending(),
@@ -737,6 +871,13 @@ pub fn settle_replies(service: &Arc<Service>, vault: &Vault) {
                 "the assistant heard what came of its contacts"
             );
             service.events().changed(Change::new(Kind::AssistantBook, Op::Updated));
+            for (id, outcome, _) in &decided {
+                let (state, why) = match outcome {
+                    ContactOutcome::Answered => (NoticeState::Resolved, "answered in the thread"),
+                    _ => (NoticeState::Expired, "no answer came"),
+                };
+                service.settle_notice(&notice_key(id), state, why);
+            }
         }
         Err(e) => tracing::warn!(error = %e, "could not settle the assistant's contacts"),
     }
@@ -978,5 +1119,158 @@ mod tests {
             decided,
             vec![("p".into(), ContactOutcome::Answered, Some("Lovely, thanks".into()))]
         );
+    }
+
+    // ---- recorded as notices ------------------------------------------------
+
+    /// The owner's chat, taking every message.
+    #[derive(Default)]
+    struct FakeOutlet {
+        posts: std::sync::Mutex<Vec<(FromRun, String)>>,
+    }
+
+    impl crate::chat::ChatOutlet for FakeOutlet {
+        fn post(
+            &self,
+            from: FromRun,
+            markdown: String,
+        ) -> futures::future::BoxFuture<'static, Result<(), String>> {
+            self.posts.lock().unwrap().push((from, markdown));
+            Box::pin(async { Ok(()) })
+        }
+        fn confirm(
+            &self,
+            _from: FromRun,
+            _kind: String,
+            _subject: String,
+            _can_park: bool,
+            _site: Option<String>,
+        ) -> futures::future::BoxFuture<'static, crate::agent::ConfirmAnswer> {
+            Box::pin(async { crate::agent::ConfirmAnswer::Decline })
+        }
+        fn ask(
+            &self,
+            _from: FromRun,
+            _question: String,
+            _choices: Vec<String>,
+        ) -> futures::future::BoxFuture<'static, Option<String>> {
+            Box::pin(async { None })
+        }
+    }
+
+    /// A service with a vault whose assistant may reach out (or not), at any
+    /// hour: quiet hours that cover no time leave no night to be in.
+    fn reaching(reach_out: bool) -> (Arc<Service>, Arc<Vault>, tempfile::TempDir) {
+        let svc = Arc::new(Service::new());
+        let dir = tempfile::tempdir().unwrap();
+        let vault = jatayu_vault::create(
+            dir.path(),
+            jatayu_core::VaultConfig {
+                password: Some("correct horse battery staple".into()),
+                kdf: jatayu_core::crypto::KdfParams::insecure_fast(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let vault = svc.set(vault);
+        let mut settings = jatayu_core::AgentSettings { enabled: true, ..Default::default() };
+        settings.timezone = Some("UTC".into());
+        settings.reach_out = reach_out;
+        settings.max_contacts = 8;
+        settings.quiet_hours = jatayu_core::agent::QuietHours {
+            enabled: true,
+            start: "04:00".into(),
+            end: "04:00".into(),
+        };
+        vault.save_agent_settings(&settings).unwrap();
+        (svc, vault, dir)
+    }
+
+    fn asking(text: &str, choices: &[&str]) -> ContactRequest {
+        ContactRequest {
+            channel: Some(Channel::Phone),
+            text: text.into(),
+            spoken: None,
+            choices: choices.iter().map(|c| c.to_string()).collect(),
+            why_now: "a test asked".into(),
+            expects_reply: true,
+            about: Some("the proposal".into()),
+            floor: None,
+        }
+    }
+
+    #[test]
+    fn a_contact_reaches_the_router_by_the_channel_it_went_by() {
+        use NoticeChannel as N;
+        assert_eq!(notice_channel(Channel::Desktop, ContactOutcome::Sent), Some(N::Panel));
+        assert_eq!(notice_channel(Channel::Phone, ContactOutcome::Sent), Some(N::Chat));
+        assert_eq!(notice_channel(Channel::Voice, ContactOutcome::Sent), Some(N::Voice));
+        assert_eq!(notice_channel(Channel::Call, ContactOutcome::Answered), Some(N::Call));
+        assert_eq!(
+            notice_channel(Channel::Call, ContactOutcome::Sent),
+            Some(N::Chat),
+            "nobody picked up: it was written instead"
+        );
+        assert_eq!(notice_channel(Channel::Silent, ContactOutcome::Sent), None);
+    }
+
+    #[tokio::test]
+    async fn a_contact_sent_to_the_phone_is_recorded_as_the_assistants_notice_in_the_chat() {
+        let (svc, vault, _dir) = reaching(true);
+        let outlet = Arc::new(FakeOutlet::default());
+        svc.open_chat_outlet(jatayu_core::ChatLinkId::new(), outlet.clone());
+
+        let made =
+            reach(&svc, &vault, asking("**Lunch** or a walk?", &["Lunch", "Walk"])).await.unwrap();
+        assert_eq!(made.outcome, ContactOutcome::Sent);
+        assert_eq!(outlet.posts.lock().unwrap().len(), 1, "sent as before");
+        let thread = vault.assistant_book().unwrap().thread.unwrap().conversation;
+
+        let notices = svc.notices_now();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let notice = &notices[0];
+        assert_eq!(notice.source, "assistant");
+        assert_eq!(notice.title, jatayu_core::agent::ASSISTANT_NAME);
+        assert_eq!(notice.text, "Lunch or a walk?");
+        assert_eq!(notice.about, "the proposal");
+        assert_eq!(notice.key, Some(format!("contact:{}", made.id)));
+        assert_eq!(notice.conversation, Some(thread));
+        assert_eq!(notice.reply, Reply::Conversation { conversation: thread });
+        assert_eq!(notice.domain.as_deref(), Some("agent"));
+        let labels: Vec<_> = notice.answers.iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(labels, ["Lunch", "Walk"]);
+        assert!(notice.legacy && notice.is_open());
+        let went: Vec<_> = notice.deliveries.iter().map(|d| (d.channel, d.ok)).collect();
+        assert_eq!(went, [(NoticeChannel::Chat, true)]);
+
+        // The owner answers in the thread: the contact settles, and its
+        // notice with it.
+        vault.save_message(&Message::user(thread, "Walk")).unwrap();
+        settle_replies(&svc, &vault);
+        let notice = svc.notices_now().pop().unwrap();
+        assert_eq!(notice.state, NoticeState::Resolved);
+    }
+
+    #[tokio::test]
+    async fn a_held_contact_is_recorded_as_sent_nowhere_and_waits_for_nothing() {
+        let (svc, vault, _dir) = reaching(false);
+        let outlet = Arc::new(FakeOutlet::default());
+        svc.open_chat_outlet(jatayu_core::ChatLinkId::new(), outlet.clone());
+
+        let made = reach(&svc, &vault, asking("How did it go?", &["Well", "Badly"])).await.unwrap();
+        assert_eq!(made.outcome, ContactOutcome::Held);
+        assert!(outlet.posts.lock().unwrap().is_empty(), "nothing leaves while held");
+
+        let notices = svc.notices_now();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let notice = &notices[0];
+        assert_eq!(notice.source, "assistant");
+        assert_eq!(notice.conversation, None, "a held contact makes no thread");
+        assert_eq!(notice.state, NoticeState::Withdrawn);
+        assert!(!notice.needs_answer(), "nobody saw it, so it asks nobody");
+        assert!(!notice.reached());
+        assert_eq!(notice.deliveries.len(), 1);
+        assert!(!notice.deliveries[0].ok);
+        assert!(notice.deliveries[0].detail.contains("reaching out is off"));
     }
 }

@@ -414,6 +414,11 @@ pub enum Kind {
     /// Something went into, came out of, or left Recently deleted -- see
     /// `jatayu_core::trash`. Raised beside the restored record's own change.
     Trash,
+    /// The person's notices settings changed: a standing request made or
+    /// ended, a source's choice, being away -- see `jatayu_core::notice`.
+    /// Never raised by the router's own log, which is bookkeeping beside
+    /// whatever raised a notice and is read by polling.
+    Notice,
 }
 
 impl Kind {
@@ -451,7 +456,8 @@ impl Kind {
             | Kind::Proposal
             | Kind::Memory
             | Kind::Skill
-            | Kind::AssistantBook => Some(Scope::Agent),
+            | Kind::AssistantBook
+            | Kind::Notice => Some(Scope::Agent),
             Kind::Recording | Kind::Transcript | Kind::Voiceprint => Some(Scope::Meetings),
             Kind::NewsSource | Kind::Story | Kind::Queue | Kind::Consumption => Some(Scope::News),
             Kind::BankLink
@@ -555,6 +561,8 @@ impl TryFrom<Kind> for RecordKind {
             // Not a record: a supervisor task's status.
             Kind::BackgroundTask => Err(()),
             Kind::Trash => Err(()),
+            // Not a record: the notices row is one sealed singleton.
+            Kind::Notice => Err(()),
         }
     }
 }
@@ -796,6 +804,16 @@ pub trait EventSink: Send + Sync {
     /// desktop shell puts it on the meeting card; nothing else listens.
     fn meeting_brief(&self, brief: jatayu_core::meeting::brief::MeetingBrief) {
         let _ = brief;
+    }
+
+    /// The notices router this sink records for, by its address, when the
+    /// sink is that router's own wrapper: a shell that hands back the sink
+    /// it read from `Service::events` must not have it wrapped a second
+    /// time, which would record every notification twice (see
+    /// `crate::notices::NoticeRouter::wrap`). A sink that hands on to
+    /// others answers `None`: what it wraps is not what it is.
+    fn notice_router(&self) -> Option<usize> {
+        None
     }
 }
 

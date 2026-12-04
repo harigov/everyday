@@ -40,6 +40,33 @@ pub(crate) fn final_reply(
     Some(NO_REPLY.to_string())
 }
 
+/// What a voice note's reply is said as, if it is said at all: the written
+/// `reply`, as [`final_reply`] chose it, but with the `{word|respelling}`
+/// marks the model wrote for the voice, which the written reply has had taken
+/// out. `last_step` is what the turn streamed after its last tool call; when
+/// it shows as the reply does, it is the reply with its marks, and is said
+/// instead. Anything else -- a step asked for again, a reply that was not
+/// streamed -- is said as written.
+///
+/// Nothing is said for a turn that failed or was stopped, or that said
+/// nothing: the written message says so, and a voice message of "(no reply)"
+/// would be noise.
+pub(crate) fn voice_reply(
+    result: &CommandResult<Turned>,
+    reply: &str,
+    last_step: &str,
+) -> Option<String> {
+    let turned = result.as_ref().ok()?;
+    let reply = reply.trim();
+    if turned.stopped || reply.is_empty() || reply == NO_REPLY {
+        return None;
+    }
+    let last_step = last_step.trim();
+    let marked =
+        !last_step.is_empty() && jatayu_service::speech::script::shown(last_step).trim() == reply;
+    Some(if marked { last_step } else { reply }.to_string())
+}
+
 /// What the bot says about itself: what it is, what to type.
 pub(crate) fn help_text() -> String {
     format!(
@@ -167,6 +194,11 @@ pub(crate) fn confirmation_question(
         "connection" => {
             with_quote("**Use this in a connected service?** It acts there as you.", subject)
         }
+        // The person's words, read back before they go to a helper (a
+        // coding agent) Jatayu follows: the subject's first line is `To
+        // <helper>: "<words>"`, and a second, when there is one, says why it
+        // is being asked.
+        "relay" => with_quote("**Pass this on?** These are the words I'd send.", subject),
         _ => with_quote("**Go ahead with this?**", subject),
     };
     markdown.push_str("\n\n");

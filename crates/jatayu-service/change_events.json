@@ -2306,6 +2306,70 @@
       ]
     },
     {
+      "command": "add_standing_request",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "notice",
+          "op": "created",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "end_standing_request",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "notice",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_notice_prefs",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "notice",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "set_away",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "notice",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "end_away",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "notice",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "mark_notices_seen",
+      "events": []
+    },
+    {
       "command": "set_up_files_folder",
       "events": [
         {
@@ -3655,6 +3719,10 @@
       "reason": "spawns the follow-up turn in the background, which needs a model"
     },
     {
+      "name": "answer_notice",
+      "reason": "completes only for a helper's notice, whose answer goes to the helper's server; see tests/notices_commands.rs"
+    },
+    {
       "name": "attach_oauth_sign_in",
       "reason": "OAuth: attaches a real sign-in's tokens to an account"
     },
@@ -3749,6 +3817,10 @@
     {
       "name": "finish_recording",
       "reason": "moves the recording into the transcription pipeline: background work"
+    },
+    {
+      "name": "follow_helpers",
+      "reason": "needs a connection whose server said it runs helpers, which only a check of a live server learns; see tests/notices_commands.rs"
     },
     {
       "name": "import_apple_health",

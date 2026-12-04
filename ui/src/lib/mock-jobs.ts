@@ -183,16 +183,20 @@ function snapshot(job: Job): Job {
   }
 }
 
+/** How often a follow job looks at the helpers it follows, as `jobs::follow` does. */
+const FOLLOW_EVERY_MS = 15_000
+
 /**
- * A watch asleep past its time has looked again since, so the mock takes the
- * looks it missed when the job is read. There is no worker here, and a timer
+ * A watch (or a follow job) asleep past its time has looked again since, so
+ * the mock takes the looks it missed when the job is read. There is no worker here, and a timer
  * at load would keep a Node process alive (see the top of this file); this
  * makes the card's countdown start over, as a real one's does, without either.
  * Nothing changes hands: the looks saw what the last one did.
  */
 function lookIfDue(job: Job): void {
-  if (job.kind.type !== 'watch' || job.status !== 'waiting' || !job.wakeAt) return
-  const every = (job.rules?.everyMinutes || 5) * 60_000
+  const kind = job.kind.type
+  if ((kind !== 'watch' && kind !== 'follow') || job.status !== 'waiting' || !job.wakeAt) return
+  const every = kind === 'follow' ? FOLLOW_EVERY_MS : (job.rules?.everyMinutes || 5) * 60_000
   const due = Date.parse(job.wakeAt)
   const at = Date.now()
   if (Number.isNaN(due) || due > at) return
@@ -241,6 +245,8 @@ function asked(job: Job): { question: string; brief: string } {
       return { question: job.kind.what, brief: '' }
     case 'project':
       return { question: job.kind.goal, brief: job.kind.brief }
+    case 'follow':
+      return { question: `Following ${job.kind.connection}`, brief: '' }
   }
 }
 
@@ -1051,6 +1057,53 @@ export function mockStartResearch(
   if (holdAnswer) held.add(job.id)
   emit('job', 'created', job.id)
   pump()
+  return snapshot(job)
+}
+
+/**
+ * Follow the helpers on the connection named `connection` -- what "Follow its
+ * agents" and the notices' `follow_helpers` start -- or answer the follow job
+ * already doing it, since `helpers::start_following` makes one only once.
+ * Asleep between looks from the first, as `Job::follow` makes it, and never
+ * scripted: there are no helpers here to look at, so it only has to read
+ * "Following Paseo" on its card and stop when it is cancelled.
+ */
+export function mockFollowHelpers(connection: string, askedIn: ConversationId | null = null): Job {
+  const name = connection.trim()
+  if (!name) {
+    throw new VaultError('invalid', "following needs the connection's name, as Settings shows it")
+  }
+  const live = jobs.find(
+    (j) =>
+      j.kind.type === 'follow' &&
+      j.kind.connection === name &&
+      (j.status === 'queued' || j.status === 'running' || j.status === 'waiting'),
+  )
+  if (live) return snapshot(live)
+  jobCounter += 1
+  const at = now()
+  const job: Job = {
+    id: `job-${jobCounter}`,
+    kind: { type: 'follow', connection: name },
+    askedIn,
+    status: 'waiting',
+    reason: '',
+    progress: '',
+    steps: 0,
+    outputs: [],
+    summary: '',
+    conversationId: null,
+    answered: false,
+    attempts: 0,
+    seen: false,
+    createdAt: at,
+    startedAt: at,
+    finishedAt: null,
+    wakeAt: at,
+    observed: { fingerprint: '', last: '', checkedAt: null, checks: 0, failures: 0, trouble: '' },
+  }
+  jobs.push(job)
+  emit('job', 'created', job.id)
   return snapshot(job)
 }
 

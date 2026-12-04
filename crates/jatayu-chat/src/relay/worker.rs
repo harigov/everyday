@@ -79,9 +79,9 @@ pub(super) enum Gathered {
 /// Fold `item` into what is `held`, or run it.
 ///
 /// A picture or a file with nothing written beside it is held. Anything the
-/// owner says -- a caption included -- takes everything held with it.
-/// Anything else (a command, a routine's message) finds what is held sent on
-/// its own first.
+/// owner says -- a caption included, and a voice note, which is them saying
+/// it -- takes everything held with it. Anything else (a command, a routine's
+/// message) finds what is held sent on its own first.
 pub(super) fn gather(held: &mut Vec<Sent>, item: Job) -> Gathered {
     match item {
         Job::Owner(Work::Show { picture, caption }) => {
@@ -92,7 +92,9 @@ pub(super) fn gather(held: &mut Vec<Sent>, item: Job) -> Gathered {
         }
         // Whatever words come take what is held with them, and the message
         // they replied to, if any, goes on with them.
-        Job::Owner(say @ Work::Say { .. }) => Gathered::Run(Job::Owner(say), std::mem::take(held)),
+        Job::Owner(say @ (Work::Say { .. } | Work::Speak { .. })) => {
+            Gathered::Run(Job::Owner(say), std::mem::take(held))
+        }
         other if held.is_empty() => Gathered::Run(other, Vec::new()),
         other => Gathered::First(std::mem::take(held), other),
     }
@@ -185,16 +187,78 @@ async fn do_work(
             // the server named it, which is long before the owner's reply
             // could reach the front of the queue.
             let about = context.posts.about(reply_to.as_ref());
-            converse(context, chat, shared, memory, text, sent, about).await
+            converse(context, chat, shared, memory, Said::Typed(text), sent, about).await
+        }
+        Work::Speak { clip, reply_to, listened } => {
+            let about = context.posts.about(reply_to.as_ref());
+            converse(context, chat, shared, memory, Said::Voice { clip, listened }, sent, about)
+                .await
         }
         Work::Show { picture, caption } => {
             let sent = sent.into_iter().chain([Sent::Picture(picture)]).collect();
-            converse(context, chat, shared, memory, caption, sent, None).await
+            converse(context, chat, shared, memory, Said::Typed(caption), sent, None).await
         }
         Work::Hand { document, caption } => {
             let sent = sent.into_iter().chain([Sent::Document(document)]).collect();
-            converse(context, chat, shared, memory, caption, sent, None).await
+            converse(context, chat, shared, memory, Said::Typed(caption), sent, None).await
         }
+    }
+}
+
+/// What the owner started a turn with.
+pub(super) enum Said {
+    /// Words they typed, or a caption.
+    Typed(String),
+    /// A voice note, and whatever the dispatcher already heard of it.
+    Voice { clip: Document, listened: Listened },
+}
+
+/// The longest the voice message answering a voice note may take to make
+/// and send. A voice on this computer says a long reply in well under this;
+/// one that takes longer is stuck, and the chat's next message is waiting.
+const VOICE_REPLY_FOR: Duration = Duration::from_secs(180);
+
+/// Say `text` into a voice message and send it, after the written reply to a
+/// voice note. Best effort, as [`Context::tell`] is: the written reply has
+/// gone and is the whole answer, so a voice that is not set up, a server that
+/// will not take audio or a service with no voice messages is a log line,
+/// never something the owner is told.
+async fn speak_reply(context: &Context, chat: &ChatId, text: &str) {
+    let spoken = async {
+        let said = jatayu_service::speech::render::say_to_clip(&context.service, text)
+            .await
+            .map_err(|e| e.message)?;
+        let filename = said.filename();
+        let mime = said.clip.mime().to_string();
+        let clip = Voiced {
+            filename,
+            mime,
+            duration: Duration::from_millis(said.clip.duration_ms),
+            bytes: said.clip.bytes,
+            waveform: said.waveform,
+        };
+        context.connector.speak(chat, &clip).await.map(drop).map_err(|e| e.to_string())
+    };
+    match tokio::time::timeout(VOICE_REPLY_FOR, spoken).await {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => {
+            tracing::warn!(chat = %chat.0, error = %why, "could not answer a voice note with a voice message");
+        }
+        Err(_) => tracing::warn!(chat = %chat.0, "gave up making a voice message of a reply"),
+    }
+}
+
+/// Where the text a turn's last step said begins in what it streamed: moved
+/// on by each tool call it makes, since what comes after the last one is the
+/// reply. A voice note's reply is said from there, marks and all.
+fn note_step(event: &AgentEvent, told: &str, step: &mut usize) {
+    if matches!(
+        event,
+        AgentEvent::ToolPreparing { .. }
+            | AgentEvent::ToolStarted { .. }
+            | AgentEvent::ConfirmationRequired { .. }
+    ) {
+        *step = told.len();
     }
 }
 
@@ -320,6 +384,11 @@ async fn no_longer_wanted(context: &Context, chat: &ChatId, shared: &Mutex<Share
 /// events read as it goes so a question can be put to the owner while the
 /// turn waits; typing off; one message.
 ///
+/// A voice note is heard as the turn begins (the service does it, unless the
+/// dispatcher already did) and its reply goes back twice: written, as every
+/// reply does, and then said, as a voice message ([`speak_reply`]). A typed
+/// message's turn sends exactly what it always did.
+///
 /// `about_job` is the background job the message is a reply to an update of,
 /// when it is one. It changes what the turn is told and nothing else: the
 /// conversation is the chat's own, chosen as for any message, because a
@@ -330,7 +399,7 @@ async fn converse(
     chat: &ChatId,
     shared: &Mutex<Shared>,
     memory: &mut Memory,
-    text: String,
+    said: Said,
     sent: Vec<Sent>,
     about_job: Option<JobId>,
 ) {
@@ -384,12 +453,32 @@ async fn converse(
             Sent::Document(document) => documents.push((document.bytes, document.filename)),
         }
     }
-    let input = ChatTurnInput { via, conversation, prompt: text, pictures, documents, about_job };
-    let mut turn = Box::pin(context.service.chat_turn_input(input, sink));
+    let voice = matches!(said, Said::Voice { .. });
+    let mut turn: Pin<Box<dyn Future<Output = CommandResult<Turned>> + Send + '_>> = match said {
+        Said::Typed(prompt) => {
+            let input = ChatTurnInput { via, conversation, prompt, pictures, documents, about_job };
+            Box::pin(context.service.chat_turn_input(input, sink))
+        }
+        Said::Voice { clip, listened } => {
+            let input = ChatVoiceInput {
+                via,
+                conversation,
+                clip: (clip.bytes, clip.filename),
+                listened,
+                pictures,
+                documents,
+                about_job,
+            };
+            Box::pin(context.service.chat_voice_turn(input, sink))
+        }
+    };
+    // Where the last step's words begin in `told`: see [`note_step`].
+    let mut step = 0;
     let result = loop {
         tokio::select! {
             biased;
             Some(event) = events.recv() => {
+                note_step(&event, &told, &mut step);
                 on_event(context, chat, shared, conversation, &mut told, &to_show, event).await;
             }
             result = &mut turn => break result,
@@ -398,6 +487,7 @@ async fn converse(
     drop(turn);
     // Whatever the turn said in its last breath is in the channel still.
     while let Ok(event) = events.try_recv() {
+        note_step(&event, &told, &mut step);
         match event {
             AgentEvent::Delta { text } => told.push_str(&text),
             AgentEvent::Retrying { text } => told = text,
@@ -427,6 +517,12 @@ async fn converse(
     }
     if let Some(reply) = final_reply(&result, &told, owner_said_stopped) {
         context.tell(chat, &reply).await;
+        if voice
+            && !context.stopping()
+            && let Some(spoken) = voice_reply(&result, &reply, told.get(step..).unwrap_or(""))
+        {
+            speak_reply(context, chat, &spoken).await;
+        }
     }
 }
 
@@ -545,6 +641,7 @@ pub(super) async fn ask(
                 early: Vec::new(),
                 answer: Answer::Confirm { can_park, can_trust, tx: answer },
             });
+            shared.questions += 1;
         }
         shared.closed
     };
@@ -618,6 +715,7 @@ async fn ask_free(
                 early: Vec::new(),
                 answer: Answer::Free { tx: answer },
             });
+            shared.questions += 1;
         }
         shared.closed
     };

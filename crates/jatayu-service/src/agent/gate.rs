@@ -83,6 +83,14 @@ impl AgentHook for ConfirmGate {
             return self.connection_call(call_id, name, arguments).await;
         }
 
+        // Passing words or an answer on to a helper is judged by the
+        // heard-right rule -- see `relay_call` -- and asked alone, never
+        // together with other calls: what is agreed to is these words, to
+        // this helper.
+        if crate::notices::tools::relays(&name) {
+            return self.relay_call(call_id, name, arguments).await;
+        }
+
         // Already answered, as one of several asked about together.
         if let Some(together) = self.answered_together(&name, &arguments) {
             return self.as_answered(together, call_id, name, arguments);
@@ -194,10 +202,20 @@ impl ConfirmGate {
         }
         let kind = if kinds.contains(&"outward") { "outward" } else { "destructive" };
         let subject = together_subject(kind, &asked);
+        let call_id = format!("together-{}", MessageId::new());
+        // Recorded as one open question while it waits, as a call asked alone
+        // is -- see `put_to_person`.
+        let question = OpenQuestion::raise(
+            &self.service,
+            &self.asks_as,
+            &subject,
+            "",
+            &call_id,
+            &self.question_reaches(),
+        );
         let answer = match &self.asker {
             Some(asker) => asker.confirm(kind, &subject, false, None).await,
             None => {
-                let call_id = format!("together-{}", MessageId::new());
                 let waiter = self.pending.register(&call_id);
                 self.issued.lock().unwrap().push(call_id.clone());
                 (self.channel)(AgentEvent::ConfirmationRequired {
@@ -230,6 +248,7 @@ impl ConfirmGate {
                 answer
             }
         };
+        question.settle_on(Some(answer));
         let mut together = self.together.lock().unwrap();
         for (name, arguments, shown) in asked {
             together.push(Together { name, arguments, shown, answer });
@@ -293,8 +312,10 @@ impl ConfirmGate {
         // registering a waiter would park a scheduled run on a question nobody
         // will ever see, every night, until its own timeout. See
         // `decline_unattended`, which also says when a call is parked instead.
+        // A relay is never parked either: what would be decided later is the
+        // person's own words to a helper, and only they can say them.
         let has_proposal_form =
-            !matches!(kind, "search" | "fetch" | "type" | "click" | "connection")
+            !matches!(kind, "search" | "fetch" | "type" | "click" | "connection" | "relay")
                 && tools::find(&name).is_some_and(tools::Tool::can_propose);
         // With nobody to ask -- a routine that does not ask in a chat, or a
         // background job that was not given anybody: every kind but a
@@ -327,6 +348,18 @@ impl ConfirmGate {
         // Nothing else offers it: it is the one question whose answer, once
         // given, is about a place rather than about this call.
         let site = self.offered_site(kind, &name, &subject);
+        // The question is recorded with the notices router while it waits --
+        // the person's standing requests and "what needs me?" see it -- and
+        // settled on its answer, or withdrawn if the turn goes away first.
+        // Nothing about how it is asked changes.
+        let question = OpenQuestion::raise(
+            &self.service,
+            &self.asks_as,
+            &question_text(&subject, &name),
+            "",
+            &call_id,
+            &self.question_reaches(),
+        );
         let answer = match &self.asker {
             // A scheduled run's person is somewhere else: the question goes to
             // them there, and comes back answered one way or another.
@@ -349,6 +382,7 @@ impl ConfirmGate {
                 waiter.await.ok()
             }
         };
+        question.settle_on(answer);
         // "Always allow" is a yes to this page, and the site is saved first:
         // what follows is exactly what a plain yes would do. On a question
         // that offered no site it is only the yes -- a card that never
@@ -535,6 +569,198 @@ impl ConfirmGate {
         }
     }
 
+    /// The gate for the two tools that pass something on to a helper the
+    /// person follows -- `tell_helper` (their words) and `answer_notice` (their
+    /// answer to a helper's question or permission request): see
+    /// [`crate::notices::tools::relays`] and `docs/plans/notices.md`, "Heard
+    /// right".
+    ///
+    /// Neither ever runs unasked but by this rule. It runs without a question
+    /// only when all of these hold:
+    ///
+    /// - the turn is the person's own ([`Self::relay_request`]): typed in a
+    ///   chat, spoken and heard clear at this computer, or spoken on a call or
+    ///   in a voice note through a chat -- and not a conversation the wake
+    ///   word opened;
+    /// - it goes to a helper on a connection Jatayu follows
+    ///   ([`crate::connections::helpers::followed`]) -- for `answer_notice`,
+    ///   an open notice whose answer goes back to a helper (a `Helper` or
+    ///   `Recover` reply);
+    /// - [`crate::notices::relay::check`] says send: the words, or the
+    ///   answer, are the person's own, the recogniser was sure enough of them,
+    ///   and a quick model agrees they make sense for that helper. A plain
+    ///   "yes" is an answer of theirs only when the assistant's last message
+    ///   ([`Self::earlier_reply`], the one a typed yes agrees to in
+    ///   [`Self::approved_by_words`]) put that notice and the answer it
+    ///   recommends to them ([`crate::notices::relay::reply_put`]); with no
+    ///   such message, or one about something else, it is read back.
+    ///
+    /// Otherwise it is put to the person as a `relay` question, `To <helper>:
+    /// "<words>"` with why on the next line when the check said, which a tap,
+    /// a "yes" in the chat or -- short and one line -- a spoken yes answers.
+    /// With nobody there (a routine, a job) it is refused: nobody's own words
+    /// are in such a turn.
+    ///
+    /// **The one sanctioned exception to "nothing is approved by words once a
+    /// stranger's words are in the turn"** (see
+    /// [`ConfirmGate::approved_by_words`]): a turn that has read a helper's
+    /// notices, a mail or a page may still pass the person's own words on.
+    /// What goes is theirs -- the check finds every word of it in what they
+    /// said, un-negated -- and it goes only to a helper they follow, never to
+    /// anybody else and never as any other kind of act. A stranger's words
+    /// can at most choose *which* of the person's own words are passed on, to
+    /// a helper they already talk to; the sense check sees what they said, and
+    /// reads the words back when they do not fit.
+    pub(super) async fn relay_call(
+        &self,
+        call_id: String,
+        name: String,
+        arguments: Value,
+    ) -> ToolCallAction {
+        use crate::notices::relay::{self, RelayAsk, RelayVerdict};
+        // A routine's or a job's words are a model's: there is nothing of the
+        // person's to pass on, and nobody to read anything back to.
+        if self.unattended {
+            return self.decline_unattended("relay", call_id, name, &arguments, false);
+        }
+        // An answer that could not go once agreed -- to a question on a card,
+        // a contact that carries on in its conversation, a notice already
+        // answered or not there -- is refused at once, in the words the tool
+        // would have used, rather than put to the person first.
+        if name == crate::notices::tools::ANSWER_NOTICE {
+            let named = arguments.get("notice_id").and_then(Value::as_str).unwrap_or("");
+            let held = self.service.notices_now();
+            if let Some(why) = crate::notices::tools::cannot_answer(&held, named, &self.withheld) {
+                (self.channel)(AgentEvent::ToolFinished {
+                    call_id,
+                    name,
+                    ok: false,
+                    summary: format!("not answered: {why}"),
+                    mail_link: None,
+                    files: Vec::new(),
+                });
+                return ToolCallAction::Skip(why);
+            }
+        }
+        let (ask, covered) = self.relay_ask(&name, &arguments).await;
+        // What the card shows as the words: the answer's own label for one of
+        // a notice's answers, the words as given otherwise.
+        let shown = ask.choice.as_ref().map_or_else(|| ask.words.clone(), |c| c.label.clone());
+        let verdict = match &self.relay_request {
+            Some(said) if covered => {
+                let ask = RelayAsk {
+                    said: said.clone(),
+                    confidence: self.spoken_confidence,
+                    ..ask.clone()
+                };
+                Some(relay::check(&self.service, &ask).await)
+            }
+            _ => None,
+        };
+        let why = match verdict {
+            Some(RelayVerdict::Send) => {
+                (self.channel)(AgentEvent::ToolStarted { call_id, name, arguments });
+                return ToolCallAction::Run;
+            }
+            Some(RelayVerdict::ReadBack { why }) => Some(why),
+            None => None,
+        };
+        let subject = relay::subject(&ask.helper, &shown, why.as_deref());
+        self.put_to_person("relay", subject, call_id, name, arguments).await
+    }
+
+    /// What a relay call would pass on and to whom, as the heard-right check
+    /// is handed it -- but for what the person said, which the caller adds --
+    /// and whether the rule covers it at all: a helper on a followed
+    /// connection, or an open notice whose answer goes back to one. Read from
+    /// the call's own arguments, as the tools read them (`helper` and
+    /// `words`; `notice_id` -- a full id or a short one -- and `answer`).
+    pub(super) async fn relay_ask(
+        &self,
+        name: &str,
+        arguments: &Value,
+    ) -> (crate::notices::relay::RelayAsk, bool) {
+        use crate::notices::relay::{self, RelayAsk};
+        use jatayu_core::notice::Reply;
+        let text = |key: &str| {
+            arguments.get(key).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string()
+        };
+        // What Jatayu said just before the person's words: the same last
+        // message a typed "yes" agrees to in `approved_by_words`, set for
+        // every turn whose words may go to a helper. None known is nothing
+        // put to them, so a plain yes is read back.
+        let jatayu_said = self.earlier_reply.clone().unwrap_or_default();
+        if name == crate::notices::tools::TELL_HELPER {
+            let (named, words, connection) = (text("helper"), text("words"), text("connection"));
+            let connection = Some(connection.as_str()).filter(|c| !c.is_empty());
+            return match relay::followed_helper(&self.service, &self.vault, &named, connection)
+                .await
+            {
+                Some(helper) => {
+                    let last_word = relay::last_word_of(&self.service.notices_now(), &helper.name);
+                    (
+                        RelayAsk {
+                            helper: helper.name,
+                            words,
+                            last_word,
+                            jatayu_said,
+                            ..RelayAsk::default()
+                        },
+                        true,
+                    )
+                }
+                None => (RelayAsk { helper: named, words, ..RelayAsk::default() }, false),
+            };
+        }
+        let answer = text("answer");
+        let held = self.service.notices_now();
+        let Some(notice) = relay::notice_named(&held, &text("notice_id")) else {
+            return (RelayAsk { words: answer, ..RelayAsk::default() }, false);
+        };
+        let helper = if notice.about.trim().is_empty() {
+            notice.title.clone()
+        } else {
+            notice.about.clone()
+        };
+        let connection = match &notice.reply {
+            Reply::Helper { connection, .. } | Reply::Recover { connection, .. } => {
+                Some(connection)
+            }
+            _ => None,
+        };
+        let covered =
+            notice.is_open() && connection.is_some_and(|c| relay::is_followed(&self.vault, c));
+        // The answer that would go, found as the router finds it: "ok" or
+        // "yes" is the recommended answer, so it is judged -- and read back --
+        // as that answer, by the rule for a plain yes over all they said:
+        // theirs only when what Jatayu said just before put this notice and
+        // that answer to them (`relay::reply_put`).
+        let choice = relay::resolve_answer(notice, &answer).cloned();
+        let ask = RelayAsk {
+            helper,
+            recommended: notice.recommended_answer().map(|a| a.value.clone()),
+            put_just_before: relay::reply_put(&held, notice, &jatayu_said),
+            jatayu_said,
+            last_word: relay::notice_words(notice),
+            words: choice.as_ref().map_or(answer, |c| c.label.clone()),
+            choice,
+            ..RelayAsk::default()
+        };
+        (ask, covered)
+    }
+
+    /// Where a question this turn puts reaches the person, for the notice it
+    /// is recorded as: their chat or this computer's panel for a run's asker
+    /// (as it says it asks), otherwise wherever the turn's own card shows.
+    pub(super) fn question_reaches(&self) -> Vec<jatayu_core::notice::Channel> {
+        use jatayu_core::notice::Channel;
+        match &self.asker {
+            Some(asker) if asker.asks_in_chat() => vec![Channel::Chat],
+            Some(_) => vec![Channel::Panel],
+            None => self.card_reaches.clone(),
+        }
+    }
+
     /// [`AgentHook::on_tool_result`]'s body.
     pub(super) async fn tool_result(&self, event: ToolResultEvent<'_>) -> ToolResultAction {
         let ok = event.raw_result.is_success();
@@ -584,6 +810,12 @@ impl ConfirmGate {
             // hands back. Its addresses are not learned, as a mail's are not:
             // nothing a stranger linked to is one the person gave.
             let is_connection_read = crate::connections::tools::is_tool(event.tool_name);
+            // And so do the notices the router holds and the helpers Jatayu
+            // follows: a notice's line is a mail's sender, a helper's own
+            // report, a translation of what a coding agent wrote; and what a
+            // helper's service answers when it is told something or answered
+            // is that service speaking. See `notices_hear_strangers`.
+            let is_helpers_read = notices_hear_strangers(event.tool_name);
             // And so do a summary of somebody's mail and the name of what is
             // read aloud: both are written from what a stranger wrote.
             let is_mail_retold = matches!(
@@ -608,6 +840,7 @@ impl ConfirmGate {
                 || is_filled_item
                 || is_own_page
                 || is_connection_read
+                || is_helpers_read
                 || is_mail_retold
                 || is_saved_words
             {
@@ -932,6 +1165,15 @@ impl ConfirmGate {
     /// call -- or `None` to run it straight away. Its own method so the rules
     /// can be tested without the `HookContext` only rig can build.
     pub(super) fn confirmation(&self, name: &str, arguments: &Value) -> Option<&'static str> {
+        // Passing something on to a helper always stops here: `on_tool_call`
+        // takes it to `relay_call` before this is asked, which runs it unasked
+        // only by the heard-right rule. Said here as well so that nothing
+        // else that asks this -- `ask_together`, a test -- reads it as a call
+        // that may simply run: neither tool is in the core's catalogue, and
+        // would otherwise have no effect to stop on.
+        if crate::notices::tools::relays(name) {
+            return Some("relay");
+        }
         // `web_search` and `read_web_page` are not in the core catalogue --
         // `tools::find` answers `None` for both -- so they reach this hook
         // exactly like every other tool and are singled out here rather than
@@ -1102,6 +1344,13 @@ impl ConfirmGate {
     ///
     /// A `keep` is never approved by words: that question only exists once a
     /// stranger has been heard.
+    ///
+    /// **One exception, and only one, lives elsewhere:** the heard-right
+    /// rule for `tell_helper` and `answer_notice` ([`ConfirmGate::relay_call`]),
+    /// which lets the person's own words go to a helper they follow whatever
+    /// has been read this turn. It is not reached through here, and nothing
+    /// here is loosened by it: it covers those two tools alone, only words
+    /// found in what the person said, and only a followed helper.
     pub(super) fn approved_by_words(&self, name: &str, arguments: &Value, kind: &str) -> bool {
         use crate::voice::confirm::{
             CHANGED_BY_VOICE, agrees, proposal_asks_for, request_asks_for,
@@ -1258,6 +1507,16 @@ impl ConfirmGate {
             "create_tracker" | "update_tracker" | "set_target" => {
                 "a tracker and its target, read into every conversation"
             }
+            crate::notices::tools::KEEP_INFORMED => {
+                "a standing request: how you are reached from now on"
+            }
+            crate::notices::tools::SET_AWAY => {
+                "that you are away: what needs you goes to your phone until you are back"
+            }
+            crate::notices::tools::STOP_STANDING_REQUEST => "an end to how you asked to be reached",
+            crate::notices::tools::FOLLOW_HELPERS => {
+                "following a connection's helpers until you stop it"
+            }
             _ => "something to keep",
         };
         let mut out = vec![head.to_string()];
@@ -1288,6 +1547,13 @@ impl ConfirmGate {
                     out.push(reveal_hidden(
                         &serde_json::to_string_pretty(&entry.payload).unwrap_or_default(),
                     ));
+                }
+            }
+            crate::notices::tools::STOP_STANDING_REQUEST => {
+                // What would end, in words, chosen as the tool chooses: an
+                // id says nothing to a person.
+                for ended in self.requests_ending(arguments) {
+                    out.push(reveal_hidden(&ended));
                 }
             }
             ACCEPT_PROPOSAL => {
@@ -1331,6 +1597,32 @@ impl ConfirmGate {
             ));
         }
         out.join("\n")
+    }
+
+    /// The standing requests a `stop_standing_request` call would end, in
+    /// words: the one with its `id`, every one for its `source`, or with
+    /// neither the only one there is -- as the tool picks them.
+    fn requests_ending(&self, arguments: &Value) -> Vec<String> {
+        let text = |key: &str| {
+            arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty())
+        };
+        let Ok(settings) = self.vault.notice_settings() else { return Vec::new() };
+        let active = settings.active();
+        let chosen: Vec<_> = match (text("id"), text("source")) {
+            (Some(id), _) => active.into_iter().filter(|r| r.id == id).collect(),
+            (None, Some(named)) => match crate::notices::tools::source_named(named) {
+                Some(source) => {
+                    active.into_iter().filter(|r| source == "*" || r.source == source).collect()
+                }
+                None => Vec::new(),
+            },
+            (None, None) if active.len() == 1 => active,
+            (None, None) => Vec::new(),
+        };
+        // An end time on the person's clock, in the zone the turn reckons in.
+        let zone = jiff::tz::TimeZone::get(&self.tz).unwrap_or(jiff::tz::TimeZone::UTC);
+        let now = self.service.now();
+        chosen.into_iter().map(|r| r.in_words_for(&zone, now)).collect()
     }
 
     /// For `create_routine` and `update_routine` with new instructions, the

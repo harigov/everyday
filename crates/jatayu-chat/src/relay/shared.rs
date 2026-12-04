@@ -20,6 +20,12 @@ pub(super) struct Shared {
     /// The worker is ringing the owner, and their picking up -- which arrives
     /// as a call like any other -- goes to it rather than being queued.
     pub(super) ringing: Option<oneshot::Sender<CallOffer>>,
+    /// How many questions have been put in this chat: which one is waiting,
+    /// for a voice note heard while it waited. Its words answer only the
+    /// question that was waiting when it arrived -- never one put while it
+    /// was being heard, which the owner had not seen when they spoke. The
+    /// same holds for what they sent after it, held until it was heard.
+    pub(super) questions: u64,
 }
 
 /// The turn a worker has in hand.

@@ -1744,6 +1744,7 @@ async fn resume(
     service.set_running_routine(Some(routine.name.clone()));
     let turn = Turn {
         caller_withheld: Vec::new(),
+        spoken_confidence: None,
         service: service.clone(),
         vault: vault.clone(),
         pending: service.pending(),
@@ -2331,21 +2332,21 @@ fn is_news(service: &Arc<Service>, routine: &Routine, run: &RoutineRun) -> bool 
 /// alone, because a routine that cannot reach its model fails once per subject
 /// for the same single reason, and saying so ten times is the noise the key
 /// exists to prevent.
+///
+/// Then the result is recorded with the notices router ([`record_result`]),
+/// after the notification so that the record replaces the one the router's
+/// sink made of it.
 fn announce(service: &Arc<Service>, routine: &Routine, run: &RoutineRun) {
-    let routine_key = format!("routine:{}", routine.id);
     // A daytime run of the nightly dream goes by its own name.
     let name = if is_daytime_run(routine, run) { &run.routine_name } else { &routine.name };
+    let key = announce_key(routine, run);
     match run.outcome {
         Outcome::Done => {
-            let key = match &run.subject {
-                Some(subject) => format!("{routine_key}:{subject}"),
-                None => routine_key,
-            };
             service.events().notify(
                 Notification::new(crate::events::Level::Info, format!("{name} is ready"))
                     .domain(Scope::Agent)
                     .for_user()
-                    .key(key),
+                    .key(key.clone()),
             );
         }
         Outcome::Failed => {
@@ -2354,11 +2355,68 @@ fn announce(service: &Arc<Service>, routine: &Routine, run: &RoutineRun) {
                     .body(run.reason.clone())
                     .domain(Scope::Agent)
                     .for_user()
-                    .key(routine_key),
+                    .key(key.clone()),
             );
         }
-        Outcome::Skipped | Outcome::Queued | Outcome::Running => {}
+        Outcome::Skipped | Outcome::Queued | Outcome::Running => return,
     }
+    record_result(service, run, name, key);
+}
+
+/// The key [`announce`]'s notification goes by: the routine, and for a run
+/// that worked its subject as well -- see [`announce`] for why a failure
+/// leaves the subject out.
+fn announce_key(routine: &Routine, run: &RoutineRun) -> String {
+    let routine_key = format!("routine:{}", routine.id);
+    match (run.outcome, &run.subject) {
+        (Outcome::Done, Some(subject)) => format!("{routine_key}:{subject}"),
+        _ => routine_key,
+    }
+}
+
+/// Record a result [`announce`] has just told of with the notices router:
+/// source `routines`, about the routine, under the notification's own key,
+/// with every place it went -- the chat, a call or the email as
+/// [`crate::delivery::deliver`] wrote them down, and the desktop for the
+/// notification. Only a record: each of those has already happened, exactly
+/// as before notices existed. A place it did not get to is written down
+/// with why, as the run's log has it.
+fn record_result(service: &Arc<Service>, run: &RoutineRun, name: &str, key: String) {
+    use jatayu_core::notice::{Channel, Notice, Urgency, plain};
+    let now = service.now();
+    let (text, detail) = match run.outcome {
+        Outcome::Failed => {
+            let why = plain(&run.reason);
+            let text = if why.is_empty() {
+                format!("{name} could not run.")
+            } else {
+                format!("{name} could not run: {why}")
+            };
+            (text, run.reason.clone())
+        }
+        // The first thing it said; a brief's is its headline.
+        _ => {
+            let first = run.summary.lines().map(plain).find(|line| !line.is_empty());
+            (first.unwrap_or_else(|| format!("{name} is ready.")), run.summary.clone())
+        }
+    };
+    let mut notice = Notice::new("routines", name, text, Urgency::Normal, now)
+        .with_about(name)
+        .with_key(key)
+        .with_detail(detail)
+        .with_conversation(run.conversation_id)
+        .with_domain(Some(Scope::Agent.as_str()));
+    let mut channels = Vec::new();
+    for delivered in &run.delivered {
+        let channel = crate::delivery::channel_of(delivered);
+        if delivered.ok {
+            channels.push(channel);
+        } else {
+            notice.delivered(channel, false, delivered.detail.clone(), now);
+        }
+    }
+    channels.push(Channel::Desktop);
+    service.notice_delivered(notice, &channels);
 }
 
 /// Answers the skipped run's id, for the change that says so.
@@ -2980,5 +3038,69 @@ mod tests {
             Duration::from_secs(1_200),
             "ten minutes more, not counted as work"
         );
+    }
+
+    // ---- a result recorded as a notice -------------------------------------
+
+    /// The notifications the service raised, as a window would get them.
+    #[derive(Default)]
+    struct Banners(std::sync::Mutex<Vec<Notification>>);
+
+    impl crate::events::EventSink for Banners {
+        fn notify(&self, notification: Notification) {
+            self.0.lock().unwrap().push(notification);
+        }
+    }
+
+    #[test]
+    fn an_announced_result_is_recorded_as_a_routines_notice_with_where_it_went() {
+        use jatayu_core::notice::Channel;
+        use jatayu_core::routine::{Delivered, DeliveredTo};
+        let banners = Arc::new(Banners::default());
+        let service = Arc::new(Service::new());
+        service.set_events(banners.clone());
+        let routine = Routine::new("Morning brief", "Say what is due.", Trigger::Manual);
+        let mut run = RoutineRun::new(&routine, None);
+        run.steps = 3;
+        run.finish(Outcome::Done, "# A light day\n\nTwo meetings, both after lunch.");
+        run.delivered = vec![
+            Delivered { to: DeliveredTo::Chat, ok: true, detail: "Matrix".into() },
+            Delivered { to: DeliveredTo::Email, ok: false, detail: "mail is switched off".into() },
+        ];
+        announce(&service, &routine, &run);
+
+        let key = format!("routine:{}", routine.id);
+        {
+            let banners = banners.0.lock().unwrap();
+            assert_eq!(banners.len(), 1, "one notification, as before");
+            assert_eq!(banners[0].title, "Morning brief is ready");
+            assert_eq!(banners[0].key.as_deref(), Some(key.as_str()));
+        }
+        let open: Vec<_> = service.notices_now().into_iter().filter(|n| n.is_open()).collect();
+        assert_eq!(open.len(), 1, "the record replaced the notification's own: {open:?}");
+        let notice = &open[0];
+        assert_eq!(notice.source, "routines");
+        assert_eq!(notice.title, "Morning brief");
+        assert_eq!(notice.about, "Morning brief");
+        assert_eq!(notice.text, "A light day", "the first thing it said");
+        assert_eq!(notice.key.as_deref(), Some(key.as_str()));
+        assert_eq!(notice.domain.as_deref(), Some("agent"));
+        assert!(notice.legacy);
+        let went: Vec<_> = notice.deliveries.iter().map(|d| (d.channel, d.ok)).collect();
+        assert_eq!(
+            went,
+            [(Channel::Email, false), (Channel::Chat, true), (Channel::Desktop, true)]
+        );
+        assert_eq!(notice.deliveries[0].detail, "mail is switched off");
+
+        // A failure says so, under the routine's key alone.
+        let mut failed = RoutineRun::new(&routine, None);
+        failed.subject = Some("standup".into());
+        failed.fail("the model could not be reached");
+        announce(&service, &routine, &failed);
+        let open: Vec<_> = service.notices_now().into_iter().filter(|n| n.is_open()).collect();
+        assert_eq!(open.len(), 1, "a newer word on the routine replaces the older");
+        assert_eq!(open[0].text, "Morning brief could not run: the model could not be reached");
+        assert_eq!(open[0].key.as_deref(), Some(key.as_str()));
     }
 }

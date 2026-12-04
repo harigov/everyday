@@ -397,7 +397,10 @@ pub enum Req {
     /// `{"handle": u64, "gpu": string|null}`.
     RecOpen { model: LocalModel },
     /// Run a held recogniser over the `i16` payload. Answers
-    /// `{"text": string, "token_timestamps_ms": [u64]|null}`.
+    /// `{"text": string, "token_timestamps_ms": [u64]|null,
+    /// "confidence": number|null}` -- `confidence` how sure the recogniser
+    /// was, from 0 to 1, when it says (a worker from before it was sent
+    /// leaves it out, which reads as not known).
     RecTranscribe {
         handle: u64,
         #[serde(default)]

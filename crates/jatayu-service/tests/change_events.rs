@@ -93,6 +93,14 @@
 //!   (`start_research`, `cancel_job`, `delete_job` and `mark_jobs_seen` are
 //!   *not* skipped: they only write records, and the worker that would pick
 //!   a queued job up is not running in a test.)
+//! - **Helpers on a connection**: `follow_helpers` follows a connection
+//!   whose server said it runs helpers (a Paseo daemon), which only checking
+//!   a live server learns, and `answer_notice` completes only for a helper's
+//!   notice, whose answer goes to that server -- every other notice is
+//!   answered where it was asked, and refuses. `tests/notices_commands.rs`
+//!   runs both as far as an offline vault lets them. (`mark_notices_seen` is
+//!   *not* skipped: it runs against a notice recorded in the router's log,
+//!   and announces nothing.)
 //! - **`send_message`**: `streams: true`, and therefore unreachable through
 //!   `Service::call` at all -- see `tests/call.rs`'s
 //!   `a_streaming_command_cannot_be_called_for_a_value`. The assistant's own
@@ -358,6 +366,16 @@ const SKIPPED_COMMANDS: &[(&str, &str)] = &[
     ("retry_recording", "resumes the same background pipeline finish_recording does"),
     ("run_backup", "copies the vault in the background; see backup::tests for what it does"),
     ("check_connection", "connects to an MCP server; see tests/connections_commands.rs"),
+    (
+        "follow_helpers",
+        "needs a connection whose server said it runs helpers, which only a check of a live \
+         server learns; see tests/notices_commands.rs",
+    ),
+    (
+        "answer_notice",
+        "completes only for a helper's notice, whose answer goes to the helper's server; see \
+         tests/notices_commands.rs",
+    ),
     ("begin_connection_sign_in", "OAuth: discovers a real server and opens a loopback"),
     ("await_connection_sign_in", "OAuth: waits for a browser to come back"),
     ("save_mail_part_to_files", "needs a message whose attachment is in a real synced pack"),
@@ -1577,6 +1595,54 @@ async fn every_offline_write_announces_what_was_written_down() {
         run(&svc, &h, "sign_out_connection", json!({ "id": id })).await;
         run(&svc, &h, "cancel_connection_sign_in", json!({ "signInId": "nothing-pending" })).await;
         run(&svc, &h, "remove_connection", json!({ "id": id })).await;
+    }
+
+    // ---- notices ---------------------------------------------------------------
+    //
+    // The person's half -- standing requests, choices per source, being away
+    // -- announces `notice`. Marking notices seen writes only the router's
+    // log, which announces nothing (INVISIBLE in `command.rs`); it runs here
+    // against a notice recorded the way today's paths record one, through
+    // `notice_delivered`, which itself raises nothing. Answering one is
+    // skipped above: only a helper's notice takes an answer, and that answer
+    // goes to the helper's server.
+    {
+        let made = run(
+            &svc,
+            &h,
+            "add_standing_request",
+            json!({
+                "source": "helpers",
+                "channel": "voice",
+                "until": { "type": "endOfDay" },
+                "said": "keep me posted on the agents by voice",
+            }),
+        )
+        .await;
+        run(&svc, &h, "end_standing_request", json!({ "id": made["id"] })).await;
+        run(
+            &svc,
+            &h,
+            "save_notice_prefs",
+            json!({ "prefs": [{ "source": "feed", "muted": true }], "limitPerHour": 6 }),
+        )
+        .await;
+        run(&svc, &h, "set_away", json!({ "said": "out on a hike" })).await;
+        run(&svc, &h, "end_away", json!({})).await;
+
+        let notice = jatayu_core::notice::Notice::new(
+            "routines",
+            "Evening review",
+            "Your evening review is ready",
+            jatayu_core::notice::Urgency::Normal,
+            Timestamp::now(),
+        )
+        .with_domain(Some("agent"));
+        let recorded =
+            svc.notice_delivered(notice, &[jatayu_core::notice::Channel::Desktop]).to_string();
+        let leftover = h.take();
+        assert!(leftover.is_empty(), "recording a notice announced a change: {leftover:?}");
+        run(&svc, &h, "mark_notices_seen", json!({ "ids": [recorded] })).await;
     }
 
     // ---- files -----------------------------------------------------------------

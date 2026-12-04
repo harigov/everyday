@@ -27,12 +27,13 @@
 //! busy with a message already (it queues), and joining a room, which can
 //! retry for a minute, runs as a task of its own.
 //!
-//! With one exception: a picture or a file is downloaded where it is heard,
-//! within [`DOWNLOAD_TIMEOUT`] -- longer for a big file, see
+//! With one exception: a picture, a file or a voice note is downloaded where
+//! it is heard, within [`DOWNLOAD_TIMEOUT`] -- longer for a big file, see
 //! [`download_patience`]. The order the owner's messages arrive in is part of
 //! what they mean -- a photo, then "what is this?" -- and a download left to
 //! a task of its own could hand the relay the question before the picture
-//! it is about. The price is that the bot hears nothing else while a large
+//! it is about. A voice note is only downloaded here: hearing it is the
+//! relay's, on a task of its own, never the sync's. The price is that the bot hears nothing else while a large
 //! file comes down, which is why [`MAX_FILE_BYTES`] is what it is.
 
 use super::devices::Trust;
@@ -86,6 +87,10 @@ const DOWNLOAD_FAILED: &str = "I couldn't download that picture. Try sending it 
 
 /// What the owner is told when a file they sent could not be fetched.
 const FILE_DOWNLOAD_FAILED: &str = "I couldn't download that file. Try sending it again.";
+
+/// What the owner is told when a voice note they recorded could not be
+/// fetched.
+const VOICE_DOWNLOAD_FAILED: &str = "I couldn't download that voice message. Try sending it again.";
 
 /// How long to wait for a download of `size` bytes, when the sender said
 /// what size it was: [`DOWNLOAD_TIMEOUT`], and a second more for every
@@ -275,6 +280,24 @@ impl Hearing {
                 }
                 Incoming::Handed { chat, document: Document { filename, bytes }, caption, at }
             }
+            // Fetched as a file is, under the same limits: it is one, until
+            // it has been heard.
+            Heard::Voice { source, filename, size, duration, reply_to } => {
+                if size.is_some_and(|size| size > MAX_FILE_BYTES) {
+                    tell(&room, &too_large_notice(&filename)).await;
+                    return;
+                }
+                let Some(bytes) = download(&room, source, download_patience(size)).await else {
+                    tell(&room, VOICE_DOWNLOAD_FAILED).await;
+                    return;
+                };
+                if bytes.len() as u64 > MAX_FILE_BYTES {
+                    tell(&room, &too_large_notice(&filename)).await;
+                    return;
+                }
+                let clip = Document { filename, bytes };
+                Incoming::Spoke { chat, clip, duration, reply_to, at }
+            }
         };
         self.deliver(incoming).await;
     }
@@ -414,15 +437,30 @@ enum Heard {
     /// Any other file: a document, a film, a recording. The same, and the
     /// size the sender declared for it, if they did.
     File { source: MediaSource, filename: String, caption: String, size: Option<u64> },
+    /// A voice note: a recording its sender's app marked as one, to be heard
+    /// as what the owner said. Where to fetch it, what it is called, the size
+    /// and length the sender declared, and the message it replies to, if it
+    /// does. Nothing is written with a voice note: its body is a label
+    /// ("Voice message"), never words of the owner's.
+    Voice {
+        source: MediaSource,
+        filename: String,
+        size: Option<u64>,
+        duration: Option<Duration>,
+        reply_to: Option<MessageRef>,
+    },
 }
 
 /// What the owner sent, if it is something to answer: [`said_text`]'s
-/// words, a picture, or a file.
+/// words, a picture, a file, or a voice note.
 ///
 /// A picture is an image message, or a file whose type says it is an image
 /// -- what a client sends when asked to send a photo "as a file" to spare it
-/// being recompressed. Any other file, a video or an audio message is a file:
-/// it is kept in Files whole, and the assistant is handed its id. The
+/// being recompressed. An audio message its app marked as a voice note --
+/// `org.matrix.msc3245.voice`, which Element and FluffyChat send with every
+/// recording made with their microphone button -- is a voice note. Any other
+/// file, a video or an audio message is a file: it is kept in Files whole,
+/// and the assistant is handed its id. The
 /// caption of each is what Matrix calls one: the body, when the message names
 /// its file separately (`caption()` reads that rule), so a client that only
 /// ever writes the filename into the body sends a file with nothing said. An
@@ -467,6 +505,22 @@ fn heard_of(content: &RoomMessageEventContent) -> Option<Heard> {
         }
         MessageType::Audio(audio) => {
             let size = audio.info.as_ref().and_then(|info| info.size);
+            if audio.voice.is_some() {
+                // The length is in the message's info, and again in the
+                // extensible block a voice note carries; either will do.
+                let duration = audio
+                    .info
+                    .as_ref()
+                    .and_then(|info| info.duration)
+                    .or_else(|| audio.audio.as_ref().map(|details| details.duration));
+                return Some(Heard::Voice {
+                    source: audio.source.clone(),
+                    filename: audio.filename().to_owned(),
+                    size: size.map(u64::from),
+                    duration,
+                    reply_to: replied_to(content),
+                });
+            }
             Some(file(&audio.source, audio.filename(), audio.caption(), size))
         }
         _ => said_text(content).map(|text| Heard::Text { text, reply_to: replied_to(content) }),
@@ -825,6 +879,48 @@ mod tests {
             "url": "mxc://example.org/mno",
         }));
         assert_eq!(file_of(heard_of(&voice)), ("voice message.ogg".into(), String::new(), None));
+    }
+
+    #[test]
+    fn a_recording_marked_as_a_voice_note_is_heard_as_one_with_its_length() {
+        // What Element sends from its microphone button: the voice block,
+        // and the length in the info and again in the extensible block.
+        let voice = content(json!({
+            "msgtype": "m.audio",
+            "body": "Voice message",
+            "filename": "Voice message.ogg",
+            "url": "mxc://example.org/pqr",
+            "info": { "mimetype": "audio/ogg", "size": 18_204, "duration": 4_200 },
+            "org.matrix.msc1767.audio": { "duration": 4_200, "waveform": [0, 512, 1024] },
+            "org.matrix.msc3245.voice": {},
+        }));
+        match heard_of(&voice) {
+            Some(Heard::Voice { filename, size, duration, reply_to, .. }) => {
+                assert_eq!(filename, "Voice message.ogg");
+                assert_eq!(size, Some(18_204));
+                assert_eq!(duration, Some(Duration::from_millis(4_200)));
+                assert_eq!(reply_to, None);
+            }
+            other => panic!("expected a voice note, heard {other:?}"),
+        }
+
+        // One recorded as a reply to an update, with its length only in the
+        // extensible block.
+        let reply = content(json!({
+            "msgtype": "m.audio",
+            "body": "Voice message",
+            "url": "mxc://example.org/stu",
+            "org.matrix.msc1767.audio": { "duration": 2_500 },
+            "org.matrix.msc3245.voice": {},
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$update:example.org" } },
+        }));
+        match heard_of(&reply) {
+            Some(Heard::Voice { duration, reply_to, .. }) => {
+                assert_eq!(duration, Some(Duration::from_millis(2_500)));
+                assert_eq!(reply_to, Some(MessageRef("$update:example.org".into())));
+            }
+            other => panic!("expected a voice note, heard {other:?}"),
+        }
     }
 
     #[test]

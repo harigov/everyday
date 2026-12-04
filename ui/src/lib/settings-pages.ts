@@ -27,6 +27,7 @@ import MailWritingPanel from '../components/MailWritingPanel.svelte'
 import MeetingsPanel from '../components/MeetingsPanel.svelte'
 import ModelsPanel from '../components/ModelsPanel.svelte'
 import MoneySettingsPanel from '../components/MoneySettingsPanel.svelte'
+import NoticesPanel from '../components/NoticesPanel.svelte'
 import ProfilePanel from '../components/ProfilePanel.svelte'
 import RecentlyDeleted from '../components/RecentlyDeleted.svelte'
 import ScreenTimeSettingsPanel from '../components/ScreenTimeSettingsPanel.svelte'
@@ -54,6 +55,7 @@ export const SETTINGS_PAGES: { id: SettingsTab; component: Component }[] = [
   { id: 'sorting', component: MailSortingPanel },
   { id: 'writing', component: MailWritingPanel },
   { id: 'connections', component: ConnectionsPanel },
+  { id: 'notices', component: NoticesPanel },
   { id: 'backup', component: BackupPanel },
   { id: 'data', component: DataPanel },
   { id: 'trash', component: RecentlyDeleted },

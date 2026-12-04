@@ -1006,6 +1006,32 @@ pub trait JournalStore: Send + Sync {
         Err(Error::Unsupported("storing connections"))
     }
 
+    /// The person's half of the notices row -- standing requests, choices per
+    /// source, being away -- or `None` if never saved. See
+    /// [`crate::notice`].
+    ///
+    /// One singleton with two sealed halves, as connections are: the person
+    /// saving a standing request and the router writing its log never
+    /// overwrite one another.
+    fn notice_settings(&self) -> Result<Option<crate::notice::NoticeSettings>> {
+        Ok(None)
+    }
+
+    fn put_notice_settings(&self, settings: &crate::notice::NoticeSettings) -> Result<()> {
+        let _ = settings;
+        Err(Error::Unsupported("storing notices"))
+    }
+
+    /// The router's half: every notice it has seen lately.
+    fn notice_log(&self) -> Result<Option<crate::notice::NoticeLog>> {
+        Ok(None)
+    }
+
+    fn put_notice_log(&self, log: &crate::notice::NoticeLog) -> Result<()> {
+        let _ = log;
+        Err(Error::Unsupported("storing notices"))
+    }
+
     /// What a backup needs from this store, as a job to run *outside* the
     /// vault's lock -- see [`crate::backup::BackupJob`].
     ///

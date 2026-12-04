@@ -123,6 +123,75 @@ pub struct ChatTurnInput {
     pub about_job: Option<jatayu_core::JobId>,
 }
 
+/// What a voice note said, as the conversation recogniser heard it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeardNote {
+    /// The words, in order. Empty when nothing was made out.
+    pub words: String,
+    /// How sure the recogniser was of them, 0 to 1, when it says: the least
+    /// sure stretch of a note heard in several. `None` is not known, never
+    /// "unsure". See [`crate::agent::Turn::spoken_confidence`].
+    pub confidence: Option<f32>,
+}
+
+/// What became of listening to a voice note before its turn.
+///
+/// The relay listens first when a question was waiting on the owner -- a
+/// voice note that says "yes" answers it -- and hands what it heard on, so
+/// the turn does not listen a second time.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Listened {
+    /// Not listened to yet: [`Service::chat_voice_turn`] does.
+    #[default]
+    NotYet,
+    /// Listened to, and these words made out.
+    Heard(HeardNote),
+    /// Listened to, and nothing came of it -- no recogniser, a recording
+    /// that could not be read, no words in it: the turn takes it as the file
+    /// it is, as every recording was before.
+    Failed,
+}
+
+/// A voice note from the owner's chat, as [`Service::chat_voice_turn`] runs
+/// it: [`ChatTurnInput`], with the recording in place of the typed words.
+pub struct ChatVoiceInput {
+    pub via: Via,
+    pub conversation: ConversationId,
+    /// The recording as it came, with its name.
+    pub clip: (Vec<u8>, String),
+    pub listened: Listened,
+    /// Pictures sent just before it, each with its name.
+    pub pictures: Vec<(Vec<u8>, String)>,
+    /// Other files sent just before it, each with its name.
+    pub documents: Vec<(Vec<u8>, String)>,
+    /// As [`ChatTurnInput::about_job`]: the owner recorded it as a reply to
+    /// one of a job's updates.
+    pub about_job: Option<jatayu_core::JobId>,
+}
+
+/// The longest voice note heard as something said, in milliseconds. A
+/// recording longer than this is a recording -- a meeting, a lecture -- and
+/// goes to the assistant as the file it is, for the reader that takes a
+/// recording a stretch at a time and carries on where it stopped.
+const LONGEST_NOTE_MS: u64 = 10 * 60 * 1000;
+
+/// The most bytes of a voice note that are listened to. Ten minutes of Opus
+/// is a few megabytes and of 48 kHz WAV under sixty; anything bigger is not
+/// a note.
+const LARGEST_NOTE_BYTES: usize = 64 * 1000 * 1000;
+
+/// The longest stretch of a voice note the recogniser is handed at once, in
+/// milliseconds: what one utterance can be, for a recogniser on this computer
+/// and a server alike.
+const PIECE_MS: u64 = 25_000;
+
+/// How far back from the end of a stretch the place to cut it is looked for,
+/// in milliseconds: the quietest moment in it, so a word is not cut in two.
+const CUT_LOOK_MS: u64 = 5_000;
+
+/// The length of the moments compared to find the quietest, in milliseconds.
+const CUT_FRAME_MS: u64 = 50;
+
 /// The routine run a message to the owner comes from -- or the background job,
 /// whose finished answer is sent to the chat it was asked in the same way.
 ///
@@ -730,6 +799,132 @@ impl Service {
         input: ChatTurnInput,
         sink: Sink,
     ) -> CommandResult<Turned> {
+        self.chat_turn_as(input, None, sink).await
+    }
+
+    /// A voice note from the owner's chat, run as what they said.
+    ///
+    /// It is heard with the conversation recogniser (Settings → Models), as
+    /// voice mode hears an utterance -- unless the relay already listened, see
+    /// [`Listened`] -- and its words run as a spoken turn: the model is told
+    /// it is being talked to and writes for the ear, since the reply goes back
+    /// as a voice message too, and the recogniser's confidence goes with the
+    /// words ([`crate::agent::Turn::spoken_confidence`]). Nothing a voice
+    /// note says approves a change by itself: as for every chat turn, a
+    /// destructive call asks in the chat.
+    ///
+    /// The recording is kept in Files, origin `Chat`, as every recording sent
+    /// over a chat was, but it is not handed to the turn as a file nor queued
+    /// to be read: its words are the message, and reading it again would hear
+    /// it twice.
+    ///
+    /// When it cannot be heard -- no recogniser chosen or downloaded, a build
+    /// without the codec it is in, a recording longer than a note, nothing in
+    /// it to make out -- it goes to the assistant exactly as a recording
+    /// always went: kept in Files, handed over with no words, read by the
+    /// background reader.
+    pub async fn chat_voice_turn(
+        self: &Arc<Self>,
+        input: ChatVoiceInput,
+        sink: Sink,
+    ) -> CommandResult<Turned> {
+        let ChatVoiceInput {
+            via,
+            conversation,
+            clip,
+            listened,
+            pictures,
+            mut documents,
+            about_job,
+        } = input;
+        let heard = match listened {
+            Listened::NotYet => match self.hear_voice_note(&clip.0, &clip.1).await {
+                Ok(heard) => Some(heard),
+                Err(e) => {
+                    tracing::info!(error = %e.message, "a voice note could not be heard; it goes to the assistant as a file");
+                    None
+                }
+            },
+            Listened::Heard(heard) => Some(heard),
+            Listened::Failed => None,
+        };
+        let Some(heard) = heard.filter(|heard| !heard.words.trim().is_empty()) else {
+            documents.push(clip);
+            let input = ChatTurnInput {
+                via,
+                conversation,
+                prompt: String::new(),
+                pictures,
+                documents,
+                about_job,
+            };
+            return self.chat_turn_as(input, None, sink).await;
+        };
+        let input = ChatTurnInput {
+            via,
+            conversation,
+            prompt: heard.words.trim().to_string(),
+            pictures,
+            documents,
+            about_job,
+        };
+        let voice = Voice { clip, confidence: heard.confidence };
+        self.chat_turn_as(input, Some(voice), sink).await
+    }
+
+    /// Hear a voice note: decode it to the 16 kHz a recogniser takes and hand
+    /// it to the conversation recogniser, a stretch of at most
+    /// [`PIECE_MS`] at a time, cut where it is quietest. Refuses, in a
+    /// sentence, a recogniser that is not set up, a recording that cannot be
+    /// read in this build, and one too long to be a note
+    /// ([`LONGEST_NOTE_MS`]). Words that are empty mean nothing was made out.
+    pub async fn hear_voice_note(
+        self: &Arc<Self>,
+        clip: &[u8],
+        filename: &str,
+    ) -> CommandResult<HeardNote> {
+        let vault = self.require_unlocked()?;
+        if clip.len() > LARGEST_NOTE_BYTES {
+            return Err(crate::error::CommandError::new(
+                crate::error::codes::INVALID,
+                "That recording is too long to hear as a message.",
+            ));
+        }
+        // Asked first, so a recogniser that is not set up says so before a
+        // recording is decoded for nothing; and told to get ready, since one
+        // on this computer takes seconds to load.
+        let ears =
+            self.utterance_transcriber(crate::speech::expect::Occasion::Conversation).await?;
+        ears.warm();
+        let (bytes, name) = (clip.to_vec(), filename.to_string());
+        let samples = crate::service::blocking(move || decode_note(&vault, &bytes, &name)).await?;
+        let mut words: Vec<String> = Vec::new();
+        let mut confidence: Option<f32> = None;
+        for piece in pieces(&samples) {
+            let heard = ears.hear_scored(piece).await?;
+            let said = heard.text.trim();
+            if said.is_empty() {
+                continue;
+            }
+            words.push(said.to_string());
+            // The least sure stretch speaks for the note: one misheard word
+            // is enough to pass on the wrong thing.
+            if let Some(sure) = heard.confidence.filter(|c| c.is_finite()) {
+                confidence = Some(confidence.map_or(sure, |least: f32| least.min(sure)));
+            }
+        }
+        Ok(HeardNote { words: words.join(" "), confidence })
+    }
+
+    /// [`Service::chat_turn_input`], or the turn a heard voice note runs:
+    /// `voice` makes it spoken, carries the recogniser's confidence, and has
+    /// the recording kept in Files without it being handed to the turn.
+    async fn chat_turn_as(
+        self: &Arc<Self>,
+        input: ChatTurnInput,
+        voice: Option<Voice>,
+        sink: Sink,
+    ) -> CommandResult<Turned> {
         let ChatTurnInput { via, conversation, prompt, pictures, documents, about_job } = input;
         let vault = self.require()?;
         if pictures.len() > crate::pictures::MAX_PER_MESSAGE {
@@ -783,9 +978,27 @@ impl Service {
         // nearly, when the model reaches for them.
         crate::files::probe_later(self, &vault, files.clone());
         crate::extract::queue::prefetch_later(self, &vault, files.clone());
+        // A voice note is kept as any recording sent over a chat is, and
+        // probed so Files shows how long it is -- but not queued to be read,
+        // nor handed to the turn: what it says is the prompt. Not worth
+        // failing the turn for: the words were heard.
+        let (spoken, spoken_confidence) = match voice {
+            Some(Voice { clip: (bytes, filename), confidence }) => {
+                match keep_in_files(&vault, bytes, filename).await {
+                    Ok(id) => crate::files::probe_later(self, &vault, vec![id]),
+                    Err(e) => tracing::warn!(
+                        error = %e.message,
+                        "could not keep a voice note from a chat in Files; its words were heard"
+                    ),
+                }
+                (true, confidence)
+            }
+            None => (false, None),
+        };
 
         let turned = crate::agent::run_turn_routed(Turn {
             caller_withheld: Vec::new(),
+            spoken_confidence,
             service: self.clone(),
             vault,
             pending: self.pending(),
@@ -804,7 +1017,10 @@ impl Service {
             // Only a dream drafts.
             drafting: None,
             via: Some(via),
-            spoken: false,
+            // A voice note's words are talked, and its reply is said back:
+            // the model writes for the ear. What was said approves nothing
+            // by itself, as on a call through a chat.
+            spoken,
             voice_approves: false,
             woken: false,
             // The owner is right there in the chat; a scheduled run's ways of
@@ -825,6 +1041,71 @@ impl Service {
         self.announce_turn(&turned, conversation, Some("chat".to_string()));
         Ok(turned)
     }
+}
+
+/// A heard voice note's half of [`Service::chat_turn_as`]: the recording, to
+/// keep, and how sure the recogniser was of its words.
+struct Voice {
+    clip: (Vec<u8>, String),
+    confidence: Option<f32>,
+}
+
+/// A voice note's sound, 16 kHz mono, read from a private scratch copy (the
+/// decoder reads files) that is removed again however the reading ended.
+/// Refuses one longer than [`LONGEST_NOTE_MS`]. Blocking.
+fn decode_note(vault: &Vault, bytes: &[u8], name: &str) -> CommandResult<Vec<i16>> {
+    use std::ops::ControlFlow;
+    let path = crate::extract::queue::write_scratch(vault, name, bytes)?;
+    let limit = crate::speech::pcm::sample_count(LONGEST_NOTE_MS);
+    let mut samples: Vec<i16> = Vec::new();
+    let mut too_long = false;
+    let read = crate::speech::decode::decode_file(&path, 1_000, &mut |chunk: &[i16]| {
+        if samples.len() + chunk.len() > limit {
+            too_long = true;
+            return ControlFlow::Break(());
+        }
+        samples.extend_from_slice(chunk);
+        ControlFlow::Continue(())
+    });
+    let _ = std::fs::remove_file(&path);
+    read?;
+    if too_long {
+        return Err(crate::error::CommandError::new(
+            crate::error::codes::INVALID,
+            "That recording is too long to hear as a message.",
+        ));
+    }
+    Ok(samples)
+}
+
+/// A voice note's samples in the stretches a recogniser is handed: none
+/// longer than [`PIECE_MS`], each long one cut at the quietest
+/// [`CUT_FRAME_MS`] in its last [`CUT_LOOK_MS`], so a pause is where the cut
+/// falls rather than the middle of a word. A short note is one stretch.
+fn pieces(samples: &[i16]) -> Vec<&[i16]> {
+    let longest = crate::speech::pcm::sample_count(PIECE_MS);
+    let look = crate::speech::pcm::sample_count(CUT_LOOK_MS).min(longest);
+    let frame = crate::speech::pcm::sample_count(CUT_FRAME_MS).max(1);
+    let mut out = Vec::new();
+    let mut rest = samples;
+    while rest.len() > longest {
+        let start = longest - look;
+        let loudness = |frame: &[i16]| -> u64 {
+            frame.iter().map(|&s| (i64::from(s) * i64::from(s)) as u64).sum()
+        };
+        let quietest = rest[start..longest]
+            .chunks(frame)
+            .enumerate()
+            .min_by_key(|(_, frame)| loudness(frame))
+            .map_or(0, |(at, _)| at);
+        let cut = (start + quietest * frame + frame / 2).clamp(1, longest);
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    if !rest.is_empty() {
+        out.push(rest);
+    }
+    out
 }
 
 /// Save what the owner sent into Files as it came, origin `Chat`, and answer
@@ -1215,5 +1496,36 @@ mod tests {
         assert_eq!(file_name("", b"%PDF-1.7"), "file.pdf");
         assert_eq!(file_name("", b"OggS...."), "recording.ogg");
         assert_eq!(file_name("", b"nothing it knows"), "file.bin");
+    }
+
+    #[test]
+    fn a_short_voice_note_is_heard_in_one_go() {
+        let note = vec![1000i16; crate::speech::pcm::sample_count(8_000)];
+        let heard = pieces(&note);
+        assert_eq!(heard.len(), 1);
+        assert_eq!(heard[0].len(), note.len());
+        assert!(pieces(&[]).is_empty(), "nothing is nothing to hear");
+    }
+
+    #[test]
+    fn a_long_voice_note_is_cut_where_it_goes_quiet_and_nothing_is_lost() {
+        let ms = crate::speech::pcm::sample_count;
+        // Talking throughout, but for a pause two seconds before the first
+        // stretch would have to end.
+        let mut note = vec![8000i16; ms(60_000)];
+        let pause = ms(PIECE_MS - 2_000)..ms(PIECE_MS - 1_800);
+        for sample in &mut note[pause.clone()] {
+            *sample = 0;
+        }
+        let heard = pieces(&note);
+        assert!(heard.len() >= 3, "{} stretches", heard.len());
+        assert!(heard.iter().all(|piece| piece.len() <= ms(PIECE_MS)), "none too long");
+        assert_eq!(heard.iter().map(|piece| piece.len()).sum::<usize>(), note.len());
+        assert!(
+            pause.contains(&heard[0].len()),
+            "the first cut falls in the pause: at {} of {:?}",
+            heard[0].len(),
+            pause
+        );
     }
 }

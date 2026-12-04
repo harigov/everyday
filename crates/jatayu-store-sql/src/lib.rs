@@ -187,6 +187,7 @@ mod models;
 mod money;
 mod news;
 mod notes;
+mod notices;
 pub mod packs;
 mod pool;
 mod profile;

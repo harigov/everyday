@@ -67,6 +67,7 @@
 //! the browser the plan describes would be another.
 
 pub mod answer;
+pub mod follow;
 pub mod project;
 pub mod research;
 pub mod task;
@@ -132,6 +133,11 @@ pub struct JobRuntime {
     /// waits on it between passes, so a watch just started or told to look
     /// now is not left for the fallback.
     pub(crate) wake_watches: tokio::sync::Notify,
+    /// Rung by [`Service::wake_jobs`] and [`Service::wake_follows`]: the
+    /// follow loop ([`follow::run`]) waits on it between passes. A signal of
+    /// its own, because a `Notify` rung once wakes one waiter, and sharing
+    /// `wake_watches` would leave a watch somebody started for the fallback.
+    pub(crate) wake_follows: tokio::sync::Notify,
     /// The jobs this process is carrying out right now -- a job's turn, or a
     /// watch's look -- each held by a [`Working`]. What the sweep tells a
     /// job of ours from one a dead process left.
@@ -155,12 +161,19 @@ impl JobRuntime {
 }
 
 impl Service {
-    /// Tell the worker there may be a job to pick up, and the watch loop
-    /// there may be a watch to look at. Cheap, and harmless when there is
-    /// none.
+    /// Tell the worker there may be a job to pick up, and the watch loop and
+    /// the follow loop there may be a watch or a follow job to look at.
+    /// Cheap, and harmless when there is none.
     pub fn wake_jobs(&self) {
         self.jobs.wake.notify_one();
         self.jobs.wake_watches.notify_one();
+        self.jobs.wake_follows.notify_one();
+    }
+
+    /// Tell the follow loop there may be a follow job to look at now: one
+    /// just started, or told to look now.
+    pub fn wake_follows(&self) {
+        self.jobs.wake_follows.notify_one();
     }
 
     /// A job this process is carrying out right now, if any. With several
@@ -245,6 +258,10 @@ fn executor_for(kind: &JobKind) -> &'static dyn Executor {
         // in the queue by hand, and the act turn's settings are as fitting as
         // any for it. See `watch`.
         JobKind::Watch { .. } => &watch::WatchAct,
+        // Nor is following: the follow loop carries it out. Reached only by
+        // a follow job somebody queued by hand, for which the watch's act
+        // settings are as fitting as any.
+        JobKind::Follow { .. } => &watch::WatchAct,
     }
 }
 
@@ -254,7 +271,11 @@ pub async fn run(service: Arc<Service>, stop: signal::Receiver<bool>) {
     // The watch loop beside the worker, on the same stop signal, so neither
     // shell has to know there are two.
     let watches = self::watch::run(service.clone(), stop.clone());
-    tokio::join!(work(service, stop), watches);
+    // And the follow loop, and the notices router, which every shell that
+    // runs the worker therefore runs too.
+    let follows = self::follow::run(service.clone(), stop.clone());
+    let notices = crate::notices::run(service.clone(), stop.clone());
+    tokio::join!(work(service, stop), watches, follows, notices);
 }
 
 /// The worker's own loop: everything [`run`] did before there were watches.
@@ -740,6 +761,7 @@ async fn execute(
     let pending = service.pending();
     let turn = Turn {
         caller_withheld: Vec::new(),
+        spoken_confidence: None,
         service: service.clone(),
         vault: vault.clone(),
         pending: pending.clone(),

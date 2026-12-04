@@ -28,6 +28,14 @@
 //! written from somebody else's words, and a `{word|respelling}` in it is
 //! only text. The person's own pronunciations apply as they do everywhere.
 //!
+//! # A reply said into a voice message
+//!
+//! [`say_to_clip`] says the assistant's own reply the same way, into a clip
+//! for a chat's voice message rather than a file in the folder: a voice note
+//! from the owner is answered with one. It is the assistant's own writing, so
+//! its `{word|respelling}` marks are how it asked for a word to be said and
+//! are kept, as voice mode keeps them.
+//!
 //! # Encoding
 //!
 //! A [`Recorder`] takes samples as they are made and keeps only what has been
@@ -88,6 +96,121 @@ pub async fn render_script(
     let voices = Voices::for_script(svc, script).await?;
     let recorded = record(&voices, script, progress).await?;
     store(svc, recorded, dir, name).await
+}
+
+// ---- a reply, said -------------------------------------------------------------
+
+/// How many bars a voice message's waveform is drawn with: about what a chat
+/// app shows across a phone's screen.
+const WAVEFORM_BARS: usize = 64;
+
+/// How long a stretch each loudness reading covers, before they are gathered
+/// into [`WAVEFORM_BARS`].
+const LEVEL_MS: u64 = 100;
+
+/// A reply said into a voice message: the clip, and how loud it is along its
+/// length for a chat app to draw.
+pub struct SaidClip {
+    pub clip: Encoded,
+    /// [`WAVEFORM_BARS`] values (fewer for a short clip), each from 0 to 1,
+    /// the loudest 1.
+    pub waveform: Vec<f32>,
+}
+
+impl SaidClip {
+    /// What the clip is called when it is sent: `Reply.ogg` for Opus, which
+    /// is the name a chat app's own voice messages have, `Reply.wav` for WAV.
+    pub fn filename(&self) -> String {
+        match self.clip.extension {
+            "opus" => "Reply.ogg".to_string(),
+            other => format!("Reply.{other}"),
+        }
+    }
+}
+
+/// Say `text` -- the assistant's own reply -- in the configured voice (Settings
+/// → Models), into a clip for a voice message: Opus in an Ogg file with the
+/// `speech` feature, WAV without it. Kept nowhere: the caller sends it.
+///
+/// Unlike a script, its `{word|respelling}` marks are kept: they are how the
+/// assistant asked for a word to be said, as voice mode takes them. Refuses,
+/// in a sentence, a voice that is not set up or not downloaded, and a reply
+/// with nothing in it to say.
+pub async fn say_to_clip(svc: &Arc<Service>, text: &str) -> CommandResult<SaidClip> {
+    let voice = svc.speech_synthesiser().await?;
+    say_with(voice.as_ref(), text).await
+}
+
+/// [`say_to_clip`], in `voice`.
+async fn say_with(voice: &dyn Synthesiser, text: &str) -> CommandResult<SaidClip> {
+    let said = reply_sentences(text);
+    let mut recorder: Option<Recorder> = None;
+    let mut levels: Vec<f32> = Vec::new();
+    for clip in clips(&said) {
+        for speech in say_clip(voice, clip).await? {
+            let recorder = match &mut recorder {
+                Some(recorder) => recorder,
+                None => {
+                    recorder.insert(Recorder::new(recording_rate(speech.sample_rate), "Reply")?)
+                }
+            };
+            let samples = at_rate(speech, recorder.rate())?;
+            levels.extend(loudness(&samples, recorder.rate()));
+            recorder.push(&samples)?;
+        }
+    }
+    let clip = recorder
+        .ok_or_else(|| CommandError::new(codes::INVALID, "there is nothing in it to say"))?
+        .finish()?;
+    Ok(SaidClip { clip, waveform: waveform(&levels, WAVEFORM_BARS) })
+}
+
+/// A reply as the sentences a voice is handed: cut and made speakable as
+/// voice mode's are, its marks kept, the last marked as ending a line so the
+/// clip ends on the pause a paragraph ends on.
+fn reply_sentences(text: &str) -> Vec<String> {
+    let mut said = sentences(text);
+    if let Some(last) = said.last_mut()
+        && !last.trim_end().ends_with(LINE_END)
+    {
+        last.push(LINE_END);
+    }
+    said
+}
+
+/// How loud `samples` are, a reading every [`LEVEL_MS`]: the RMS of each
+/// stretch, on the 0 to 1 scale.
+fn loudness(samples: &[i16], rate: u32) -> Vec<f32> {
+    let stretch = ((u64::from(rate) * LEVEL_MS / 1000) as usize).max(1);
+    samples
+        .chunks(stretch)
+        .map(|part| {
+            let sum: f64 = part.iter().map(|&s| (f64::from(s) / 32768.0).powi(2)).sum();
+            (sum / part.len() as f64).sqrt() as f32
+        })
+        .collect()
+}
+
+/// `levels` gathered into at most `bars` bars -- each the loudest reading it
+/// covers -- and scaled so the loudest bar is 1. All zeros for silence, and
+/// nothing for nothing.
+fn waveform(levels: &[f32], bars: usize) -> Vec<f32> {
+    if levels.is_empty() || bars == 0 {
+        return Vec::new();
+    }
+    let count = bars.min(levels.len());
+    let gathered: Vec<f32> = (0..count)
+        .map(|bar| {
+            let from = bar * levels.len() / count;
+            let to = ((bar + 1) * levels.len() / count).max(from + 1);
+            levels[from..to].iter().copied().fold(0.0, f32::max)
+        })
+        .collect();
+    let loudest = gathered.iter().copied().fold(0.0, f32::max);
+    if loudest <= 0.0 || !loudest.is_finite() {
+        return vec![0.0; gathered.len()];
+    }
+    gathered.iter().map(|level| (level / loudest).clamp(0.0, 1.0)).collect()
 }
 
 // ---- the voices ---------------------------------------------------------------
@@ -304,6 +427,18 @@ pub struct Encoded {
     /// What the file is called after its name: `opus` or `wav`.
     pub extension: &'static str,
     pub duration_ms: u64,
+}
+
+impl Encoded {
+    /// What the file is, for a chat app or a player to be told:
+    /// `audio/ogg` for Opus, `audio/wav` for WAV.
+    pub fn mime(&self) -> &'static str {
+        match self.extension {
+            "opus" => "audio/ogg",
+            "wav" => "audio/wav",
+            _ => "application/octet-stream",
+        }
+    }
 }
 
 /// Put `recorded` in the files folder as `<dir>/<name>.<extension>`.
@@ -886,6 +1021,43 @@ mod tests {
         let err =
             record(&voices(Tone::new(220.0, 24_000)), &script, &no_progress()).await.err().unwrap();
         assert_eq!(err.code, codes::INVALID);
+    }
+
+    // ---- a reply, said -----------------------------------------------------------
+
+    #[tokio::test]
+    async fn a_reply_is_said_into_one_clip_with_its_marks_kept_and_a_waveform() {
+        let voice = Tone::new(220.0, 24_000);
+        let said =
+            say_with(voice.as_ref(), "Call {Siobhan|shiv-AWN} at five. She is expecting it.")
+                .await
+                .unwrap();
+        let heard = voice.heard().join(" ");
+        assert!(heard.contains("{Siobhan|shiv-AWN}"), "the assistant's own mark is kept: {heard}");
+        assert!(heard.trim_end().ends_with(LINE_END), "it ends as a paragraph does: {heard}");
+        assert!(said.clip.duration_ms > 0 && !said.clip.bytes.is_empty());
+        #[cfg(feature = "speech")]
+        assert_eq!((said.clip.mime(), said.filename().as_str()), ("audio/ogg", "Reply.ogg"));
+        #[cfg(not(feature = "speech"))]
+        assert_eq!((said.clip.mime(), said.filename().as_str()), ("audio/wav", "Reply.wav"));
+        assert!(!said.waveform.is_empty() && said.waveform.len() <= WAVEFORM_BARS);
+        assert!(said.waveform.iter().all(|bar| (0.0..=1.0).contains(bar)), "{:?}", said.waveform);
+        assert!(said.waveform.contains(&1.0), "the loudest bar is full height");
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_nothing_to_say_is_refused() {
+        let err = say_with(Tone::new(220.0, 24_000).as_ref(), "  ").await.err().unwrap();
+        assert_eq!(err.code, codes::INVALID);
+    }
+
+    #[test]
+    fn a_waveform_is_the_loudest_of_each_stretch_scaled_to_the_loudest() {
+        assert_eq!(waveform(&[0.1, 0.4, 0.2, 0.2], 2), vec![1.0, 0.5]);
+        assert_eq!(waveform(&[0.2, 0.1], 8), vec![1.0, 0.5], "a short clip has fewer bars");
+        assert_eq!(waveform(&[0.0, 0.0], 4), vec![0.0, 0.0], "silence is flat");
+        assert!(waveform(&[], 4).is_empty());
+        assert_eq!(waveform(&vec![0.3; 1_000], WAVEFORM_BARS).len(), WAVEFORM_BARS);
     }
 
     // ---- encoding ---------------------------------------------------------------

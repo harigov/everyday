@@ -8,7 +8,7 @@
 
 use async_trait::async_trait;
 use jatayu_chat::connector::{
-    ChatError, ChatId, Choice, Connector, Incoming, MessageRef, Question, Shown,
+    ChatError, ChatId, Choice, Connector, Document, Incoming, MessageRef, Question, Shown, Voiced,
 };
 use jatayu_chat::relay::{self, Timing};
 use jatayu_core::chat::{ChatLink, ChatService, MatrixLink};
@@ -24,13 +24,15 @@ use tokio::task::JoinHandle;
 // ---- a connector that writes things down ------------------------------------
 
 /// One thing the relay asked the connector to do. A picture is written down
-/// as "name type width×height", not its bytes.
+/// as "name type width×height", and a voice message as "name type", not
+/// their bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Sent { chat: ChatId, text: String },
     Asked { chat: ChatId, question: Question, reference: MessageRef },
     Typing { chat: ChatId, on: bool },
     Showed { chat: ChatId, shown: String },
+    Spoke { chat: ChatId, spoken: String },
 }
 
 /// A [`Connector`] that records everything it is asked to do, in order, and
@@ -255,6 +257,15 @@ impl Connector for FakeConnector {
         Ok(self.next_reference("$picture"))
     }
 
+    async fn speak(&self, chat: &ChatId, clip: &Voiced) -> Result<MessageRef, ChatError> {
+        assert!(!clip.bytes.is_empty(), "a voice message with nothing in it");
+        assert!(!clip.duration.is_zero(), "a voice message that does not play");
+        assert!(clip.waveform.iter().all(|bar| (0.0..=1.0).contains(bar)), "{:?}", clip.waveform);
+        let spoken = format!("{} {}", clip.filename, clip.mime);
+        self.record(Event::Spoke { chat: chat.clone(), spoken });
+        Ok(self.next_reference("$voice"))
+    }
+
     async fn ask(&self, chat: &ChatId, question: &Question) -> Result<MessageRef, ChatError> {
         let reference = self.next_reference("$question");
         self.record(Event::Asked {
@@ -409,6 +420,190 @@ fn reply(text: &str, call: Option<(&str, &str)>) -> String {
     out
 }
 
+// ---- a speech model that hears what it is told -------------------------------
+
+/// A speech server on loopback, the shape of OpenAI's `/audio/transcriptions`
+/// and `/audio/speech`: whatever it is sent to hear, it hears the words it was
+/// made with, and whatever it is asked to say, it says as half a second of a
+/// tone. Dropping it stops it.
+pub struct FakeSpeech {
+    pub endpoint: String,
+    heard: Arc<AtomicUsize>,
+    /// Whether what it hears is answered yet: see [`fake_speech_held`].
+    open: watch::Sender<bool>,
+    _shutdown: watch::Sender<bool>,
+}
+
+impl FakeSpeech {
+    /// How many recordings it was asked to hear, answered or not.
+    pub fn times_heard(&self) -> usize {
+        self.heard.load(Ordering::SeqCst)
+    }
+
+    /// Wait until it has been asked to hear `n` recordings. Fails the test
+    /// rather than hanging it.
+    pub async fn until_heard(&self, n: usize) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while self.times_heard() < n {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {n} recording(s) to be heard; {} were",
+                self.times_heard()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Answer what it has been holding, and everything from now on.
+    pub fn release(&self) {
+        self.open.send_replace(true);
+    }
+}
+
+pub async fn fake_speech(words: &str) -> FakeSpeech {
+    speech_server(&[words], true, None).await
+}
+
+/// A speech server that hears `words` but is only `sure` of them, from 0 to
+/// 1: sent as Whisper's own `avg_logprob`, as a compatible server sends it.
+pub async fn fake_speech_unsure(words: &str, sure: f32) -> FakeSpeech {
+    speech_server(&[words], true, Some(sure)).await
+}
+
+/// A speech server that hears each recording it is sent as the next of
+/// `words` -- the last again once they run out -- and answers none of them
+/// until [`FakeSpeech::release`]: a recogniser slow enough for the owner to
+/// send something else while it works.
+pub async fn fake_speech_held(words: &[&str]) -> FakeSpeech {
+    speech_server(words, false, None).await
+}
+
+async fn speech_server(words: &[&str], open: bool, sure: Option<f32>) -> FakeSpeech {
+    assert!(!words.is_empty(), "a speech server with nothing to hear");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, mut rx) = watch::channel(false);
+    let (open, opened) = watch::channel(open);
+    let heard = Arc::new(AtomicUsize::new(0));
+    let words: Arc<Vec<String>> = Arc::new(words.iter().map(|w| w.to_string()).collect());
+    let counted = heard.clone();
+    tokio::spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                r = listener.accept() => r,
+                _ = rx.changed() => break,
+            };
+            let Ok((socket, _)) = accepted else { break };
+            tokio::spawn(serve_speech(
+                socket,
+                words.clone(),
+                sure,
+                counted.clone(),
+                opened.clone(),
+            ));
+        }
+    });
+    FakeSpeech { endpoint: format!("http://127.0.0.1:{port}/v1"), heard, open, _shutdown: tx }
+}
+
+/// One request to [`fake_speech`], read whole -- a server that answered
+/// before the upload was in would have the client see the connection reset --
+/// and answered, once `open` says so.
+async fn serve_speech(
+    mut socket: tokio::net::TcpStream,
+    words: Arc<Vec<String>>,
+    sure: Option<f32>,
+    heard: Arc<AtomicUsize>,
+    mut open: watch::Receiver<bool>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut request = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let head_end = loop {
+        let Ok(n) = socket.read(&mut buf).await else { return };
+        if n == 0 {
+            return;
+        }
+        request.extend_from_slice(&buf[..n]);
+        if let Some(at) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+            break at + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&request[..head_end]).to_lowercase();
+    let length = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .and_then(|n| n.trim().parse::<usize>().ok());
+    let chunked = head.contains("transfer-encoding: chunked");
+    loop {
+        let body = &request[head_end..];
+        let whole = match length {
+            Some(length) => body.len() >= length,
+            None if chunked => body.ends_with(b"0\r\n\r\n"),
+            None => true,
+        };
+        if whole {
+            break;
+        }
+        let Ok(n) = socket.read(&mut buf).await else { return };
+        if n == 0 {
+            break;
+        }
+        request.extend_from_slice(&buf[..n]);
+    }
+    let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+    let (status, kind, body) = if path.ends_with("/audio/transcriptions") {
+        let nth = heard.fetch_add(1, Ordering::SeqCst);
+        let words = &words[nth.min(words.len() - 1)];
+        // A sender gone is a server being dropped: answer and be done.
+        let _ = open.wait_for(|open| *open).await;
+        let mut segment = serde_json::json!({ "start": 0.0, "end": 1.0, "text": words });
+        if let Some(sure) = sure {
+            segment["avg_logprob"] = serde_json::json!(sure.ln());
+        }
+        let answer = serde_json::json!({ "text": words, "segments": [segment] });
+        ("200 OK", "application/json", answer.to_string().into_bytes())
+    } else if path.ends_with("/audio/speech") {
+        let rate = 24_000;
+        let tone = sine(rate, 0.5);
+        ("200 OK", "audio/wav", jatayu_service::speech::wav::encode(&tone, rate))
+    } else {
+        ("404 Not Found", "text/plain", b"nothing here".to_vec())
+    };
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = socket.write_all(head.as_bytes()).await;
+    let _ = socket.write_all(&body).await;
+    let _ = socket.flush().await;
+}
+
+/// `seconds` of a 220 Hz tone at `rate`, loud enough to be heard as speech.
+fn sine(rate: u32, seconds: f32) -> Vec<i16> {
+    let count = (rate as f32 * seconds) as usize;
+    (0..count)
+        .map(|i| {
+            let t = i as f32 / rate as f32;
+            (8000.0 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()) as i16
+        })
+        .collect()
+}
+
+/// A voice note as a phone would send one, but in WAV, which every build
+/// can read: a moment's quiet, a second of sound, a moment's quiet.
+pub fn voice_note() -> Document {
+    let rate = 16_000;
+    let quiet = vec![0i16; rate as usize * 3 / 10];
+    let mut samples = quiet.clone();
+    samples.extend(sine(rate, 1.0));
+    samples.extend(quiet);
+    Document {
+        filename: "Voice message.wav".into(),
+        bytes: jatayu_service::speech::wav::encode(&samples, rate),
+    }
+}
+
 // ---- a vault and a service to run a turn against ----------------------------
 
 /// A vault in a temporary directory with a journal and an assistant pointed at
@@ -548,6 +743,37 @@ impl Harness {
             text: text.into(),
             at: Timestamp::now(),
             reply_to: Some(to.clone()),
+        })
+        .await;
+    }
+
+    /// Hear and speak through `speech`: Settings → Models' speech model and
+    /// voice, both the fake.
+    pub fn hear_through(&self, speech: &FakeSpeech) {
+        use jatayu_core::speech::{
+            SpeechConfig, SynthesiserConfig, TranscriberConfig, VoiceConfig,
+        };
+        let mut models = self.vault.model_settings().unwrap();
+        models.speech = Some(SpeechConfig::new(TranscriberConfig::Compatible {
+            base_url: speech.endpoint.clone(),
+            model: "whisper-1".into(),
+        }));
+        models.voice = Some(VoiceConfig::new(SynthesiserConfig::Compatible {
+            base_url: speech.endpoint.clone(),
+            model: "tts-1".into(),
+            voice: "alloy".into(),
+        }));
+        self.vault.save_model_settings(&models).unwrap();
+    }
+
+    /// The owner records a voice note, now.
+    pub async fn speak_note(&self) {
+        self.deliver(Incoming::Spoke {
+            chat: room(),
+            clip: voice_note(),
+            duration: Some(Duration::from_millis(1_600)),
+            reply_to: None,
+            at: Timestamp::now(),
         })
         .await;
     }

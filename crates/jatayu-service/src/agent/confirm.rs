@@ -309,8 +309,11 @@ pub(super) struct ConfirmGate {
     /// turn they did not start. See [`ConfirmGate::approved_by_words`].
     pub(super) chat_request: Option<String>,
     /// The assistant's previous reply, as text, when [`Self::chat_request`]
-    /// may be a plain agreement. A "yes" binds that reply and nothing later.
-    /// Not a parked [`jatayu_core::proposal::Proposal`].
+    /// may be a plain agreement, or [`Self::relay_request`] a plain yes to a
+    /// helper's notice (`turn::yes_agrees_to`, `notices::relay::reply_put`).
+    /// A "yes" binds that reply and nothing later; `approved_by_words` reads
+    /// it only beside a `chat_request`. Not a parked
+    /// [`jatayu_core::proposal::Proposal`].
     pub(super) earlier_reply: Option<String>,
     /// The conversation was opened by the wake word: see [`Turn::woken`].
     pub(super) woken: bool,
@@ -430,6 +433,115 @@ pub(super) struct ConfirmGate {
     /// not can load it rather than end the turn: see
     /// [`ConfirmGate::on_invalid_tool_call`].
     pub(super) kits: kits::Loads,
+    /// The service this turn runs in: the notices router a question is
+    /// recorded with ([`OpenQuestion`]), the notice an `answer_notice` call
+    /// names, and the heard-right check's models
+    /// ([`crate::notices::relay::check`]).
+    pub(super) service: Arc<Service>,
+    /// What the person said this turn, when it may let their own words go to
+    /// a helper they follow without a question -- the heard-right rule, which
+    /// only `tell_helper` and `answer_notice` are held to (see
+    /// [`ConfirmGate::relay_call`]). Typed in a chat, spoken and heard clear
+    /// at this computer, or spoken on a call or in a voice note through a
+    /// chat -- by the person, in a conversation the wake word did not open.
+    /// See [`relay_request`].
+    /// `None` for anything else: typed at the desk, where the card is a click
+    /// away; a routine, a job, a follow-up.
+    pub(super) relay_request: Option<String>,
+    /// How sure the recogniser was of what was said, when it said:
+    /// [`Turn::spoken_confidence`]. Read by the heard-right check.
+    pub(super) spoken_confidence: Option<f32>,
+    /// Who the person sees asking when a question of this turn's is recorded
+    /// as a notice: the routine's name, the job's title, or "Jatayu".
+    pub(super) asks_as: String,
+    /// Where this turn's own confirmation card reaches the person, when it
+    /// has no [`asker`](Self::asker): the window, their chat, a voice
+    /// session. What a question recorded as a notice says it was put through.
+    pub(super) card_reaches: Vec<jatayu_core::notice::Channel>,
+}
+
+/// A question put to the person, recorded with the notices router as an open
+/// notice from the `questions` source, so that "what needs me?" and the
+/// person's standing requests see it, and settled when it is answered.
+/// Dropped unsettled -- the turn was stopped, or went away, while it waited --
+/// it is withdrawn, so no question that can no longer be answered is left
+/// open in the log.
+///
+/// Recording only: how the question is asked, and what its answer does, are
+/// exactly as before. See `docs/plans/notices.md`, "Legacy paths".
+pub(super) struct OpenQuestion {
+    service: Arc<Service>,
+    key: String,
+    settled: bool,
+}
+
+impl OpenQuestion {
+    /// Record `text`, asked by `asks_as` and put through `sent`, as the open
+    /// question `id`. `detail` is more of it, for "tell me more"; empty for
+    /// none.
+    pub(super) fn raise(
+        service: &Arc<Service>,
+        asks_as: &str,
+        text: &str,
+        detail: &str,
+        id: &str,
+        sent: &[jatayu_core::notice::Channel],
+    ) -> Self {
+        use jatayu_core::notice::{Notice, Reply, Urgency};
+        let key = format!("question:{id}");
+        let notice = Notice::new("questions", asks_as, text, Urgency::High, service.now())
+            .with_detail(detail)
+            .with_reply(Reply::Question { id: id.to_string() })
+            .with_key(key.clone())
+            // Only a reader holding every scope: what is asked about may be
+            // a mail's words, a page's address, a file's name.
+            .with_domain(Some("all"));
+        service.notice_delivered(notice, sent);
+        Self { service: service.clone(), key, settled: false }
+    }
+
+    /// Settle it: answered, or withdrawn, with why in a few words.
+    pub(super) fn settle(mut self, state: jatayu_core::notice::NoticeState, why: &str) {
+        self.service.settle_notice(&self.key, state, why);
+        self.settled = true;
+    }
+
+    /// Settle it on a confirmation's answer: any answer is an answer, and
+    /// none -- the turn went away -- withdraws it.
+    pub(super) fn settle_on(self, answer: Option<ConfirmAnswer>) {
+        use jatayu_core::notice::NoticeState;
+        let (state, why) = match answer {
+            Some(ConfirmAnswer::Confirm | ConfirmAnswer::TrustSite) => {
+                (NoticeState::Answered, "yes")
+            }
+            Some(ConfirmAnswer::Decline) => (NoticeState::Answered, "no"),
+            Some(ConfirmAnswer::Later) => (NoticeState::Answered, "later"),
+            None => (NoticeState::Withdrawn, QUESTION_DROPPED),
+        };
+        self.settle(state, why);
+    }
+}
+
+impl Drop for OpenQuestion {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.service.settle_notice(
+                &self.key,
+                jatayu_core::notice::NoticeState::Withdrawn,
+                QUESTION_DROPPED,
+            );
+        }
+    }
+}
+
+/// Why a question recorded as a notice was withdrawn without an answer.
+pub(super) const QUESTION_DROPPED: &str = "the conversation ended before an answer came";
+
+/// What a question recorded as a notice says: what the card asks about (its
+/// subject), or -- for a card with no subject -- the tool in words.
+pub(super) fn question_text(subject: &str, name: &str) -> String {
+    let subject = subject.trim();
+    if subject.is_empty() { name.replace('_', " ") } else { subject.to_string() }
 }
 
 /// One tool call and what it returned, kept for the record.
@@ -886,6 +998,21 @@ pub(super) fn unattended_refusal(kind: &str, job: bool) -> &'static str {
              is a background job with nobody watching to confirm it, so it was not saved. \
              Do not try it again or work around it; say in your report what you would have \
              saved."
+        }
+        // Passing words or an answer on to a helper is the person's own to
+        // do: a routine's or a job's words are a model's, never theirs, so
+        // the heard-right rule has nothing to go on and nobody can be asked.
+        ("relay", false) => {
+            "This passes words or an answer on to one of their helpers, which only the \
+             person may do, and this is a scheduled run with nobody watching, so it was not \
+             sent. Do not try it again or work around it. Say in your reply what you would \
+             have told the helper, and leave it to them."
+        }
+        ("relay", true) => {
+            "This passes words or an answer on to one of their helpers, which only the \
+             person may do, and this is a background job with nobody watching, so it was not \
+             sent. Do not try it again or work around it; say in your report what you would \
+             have told the helper."
         }
         (_, false) => {
             "This deletes something, and this is a scheduled run with nobody watching, \

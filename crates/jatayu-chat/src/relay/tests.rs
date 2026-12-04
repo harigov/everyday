@@ -195,6 +195,215 @@ fn pictures_and_files_wait_together_and_go_in_the_order_they_were_sent() {
     assert!(held.is_empty());
 }
 
+// ---- voice notes ----
+
+fn clip() -> Document {
+    document("Voice message.ogg")
+}
+
+fn spoke_at(at: Timestamp) -> Incoming {
+    Incoming::Spoke {
+        chat: chat(),
+        clip: clip(),
+        duration: Some(Duration::from_secs(3)),
+        reply_to: None,
+        at,
+    }
+}
+
+fn heard(words: &str, confidence: Option<f32>) -> Listened {
+    Listened::Heard(jatayu_service::chat::HeardNote { words: words.into(), confidence })
+}
+
+fn speak(listened: Listened) -> Work {
+    Work::Speak { clip: clip(), reply_to: None, listened }
+}
+
+#[test]
+fn a_voice_note_with_nothing_waiting_is_queued_to_be_heard_in_turn() {
+    assert_eq!(routed(&spoke_at(now()), Asked::Nothing), Route::Queue(speak(Listened::NotYet)));
+}
+
+#[test]
+fn a_voice_note_while_a_question_waits_is_heard_before_anything_is_decided() {
+    let question = MessageRef("$q".into());
+    for asked in [Asked::Unsent, Asked::Sent(&question), Asked::Open] {
+        assert_eq!(
+            routed(&spoke_at(now()), asked),
+            Route::Listen { clip: clip(), reply_to: None },
+            "{asked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_voice_note_from_last_night_is_not_heard() {
+    assert!(matches!(routed(&spoke_at(ago(13)), Asked::Nothing), Route::Queue(Work::Reply(_))));
+}
+
+#[test]
+fn a_spoken_yes_or_no_answers_the_question_it_was_recorded_for() {
+    let question = MessageRef("$q".into());
+    for asked in [Asked::Unsent, Asked::Sent(&question)] {
+        assert_eq!(
+            route_heard(clip(), None, heard("Yes.", None), asked),
+            Route::Answer(Choice::Yes)
+        );
+        assert_eq!(
+            route_heard(clip(), None, heard("no thanks", Some(0.9)), asked),
+            Route::Answer(Choice::No)
+        );
+    }
+    // A routine's own question takes the words themselves.
+    assert_eq!(
+        route_heard(clip(), None, heard(" Yes please. ", None), Asked::Open),
+        Route::AnswerText("Yes please.".into())
+    );
+}
+
+#[test]
+fn anything_else_a_voice_note_says_declines_the_question_and_runs_with_what_was_heard() {
+    let question = MessageRef("$q".into());
+    let asked = Asked::Sent(&question);
+    let other = heard("and book a table for two", None);
+    assert_eq!(
+        route_heard(clip(), None, other.clone(), asked),
+        Route::DeclineThen(speak(other)),
+        "heard once, not again"
+    );
+    // A yes the recogniser was not sure of is not taken for one.
+    let unsure = heard("yes", Some(0.2));
+    assert_eq!(route_heard(clip(), None, unsure.clone(), asked), Route::DeclineThen(speak(unsure)));
+    // Nor is "later" or "always" said aloud: the second would trust a site.
+    for word in ["later", "always"] {
+        assert!(matches!(
+            route_heard(clip(), None, heard(word, None), asked),
+            Route::DeclineThen(Work::Speak { .. })
+        ));
+    }
+    // Nothing heard at all is a recording, and the owner moving on.
+    assert_eq!(
+        route_heard(clip(), None, Listened::Failed, Asked::Open),
+        Route::DeclineThen(speak(Listened::Failed))
+    );
+}
+
+#[test]
+fn a_routines_own_question_takes_whatever_a_clearly_heard_voice_note_says() {
+    assert_eq!(
+        route_heard(clip(), None, heard(" Thursday at two, please. ", None), Asked::Open),
+        Route::AnswerText("Thursday at two, please.".into()),
+        "as typed words would, trimmed"
+    );
+    assert_eq!(
+        route_heard(clip(), None, heard("Book the later one", Some(0.9)), Asked::Open),
+        Route::AnswerText("Book the later one".into())
+    );
+    // A yes-or-no question still takes only a yes or a no.
+    let question = MessageRef("$q".into());
+    let other = heard("Book the later one", Some(0.9));
+    assert_eq!(
+        route_heard(clip(), None, other.clone(), Asked::Sent(&question)),
+        Route::DeclineThen(speak(other))
+    );
+}
+
+#[test]
+fn words_the_recogniser_was_not_sure_of_answer_no_routines_question() {
+    for unsure in [heard("Thursday at two", Some(0.2)), heard("yes", Some(0.2))] {
+        assert_eq!(
+            route_heard(clip(), None, unsure.clone(), Asked::Open),
+            Route::DeclineThen(speak(unsure.clone())),
+            "declined and run with what was heard, never taken blind: {unsure:?}"
+        );
+    }
+    let blank = heard("   ", None);
+    assert_eq!(
+        route_heard(clip(), None, blank.clone(), Asked::Open),
+        Route::DeclineThen(speak(blank)),
+        "nothing said is no answer"
+    );
+}
+
+#[test]
+fn a_voice_note_whose_question_has_gone_is_simply_run() {
+    assert_eq!(
+        route_heard(clip(), None, heard("yes", None), Asked::Nothing),
+        Route::Queue(speak(heard("yes", None)))
+    );
+}
+
+#[test]
+fn only_stop_and_a_calls_comings_and_goings_overtake_a_voice_note_being_heard() {
+    let at_once = |item: &Incoming| acts_at_once(item, now(), STALE_AFTER);
+    // These keep their place behind the note, which may answer the question
+    // they would otherwise decline.
+    for item in [
+        said("and add the dentist for Monday"),
+        said("yes"),
+        said("!new"),
+        said("!help"),
+        chose("$q", Choice::Yes),
+        spoke_at(now()),
+        showed_at("", now()),
+        handed_at("", now()),
+        Incoming::Unreadable { chat: chat(), at: now() },
+    ] {
+        assert!(!at_once(&item), "{item:?}");
+    }
+    // A `!stop` from last night is a catch-up reply, which waits its turn.
+    assert!(!at_once(&said_at("!stop", ago(13))));
+
+    assert!(at_once(&said(" !STOP ")));
+    assert!(at_once(&called("c1")));
+    assert!(at_once(&Incoming::CallKeys {
+        chat: chat(),
+        call: call_id("c1"),
+        keys: vec![key(1)],
+        at: now()
+    }));
+    assert!(at_once(&Incoming::CallEnded { chat: chat(), call: call_id("c1"), at: now() }));
+}
+
+#[test]
+fn a_voice_note_takes_the_pictures_waiting_for_words_with_it() {
+    let mut held = Vec::new();
+    assert!(matches!(gather(&mut held, show("one.jpg", "")), Gathered::Hold));
+    match gather(&mut held, owner(speak(Listened::NotYet))) {
+        Gathered::Run(Job::Owner(Work::Speak { .. }), sent) => {
+            assert_eq!(names(&sent), ["one.jpg"]);
+        }
+        _ => panic!("the voice note runs at once, with the picture"),
+    }
+    assert!(held.is_empty());
+    // And alone, it is never held.
+    assert!(matches!(gather(&mut held, owner(speak(Listened::NotYet))), Gathered::Run(..)));
+}
+
+#[test]
+fn a_voice_notes_reply_is_said_with_the_marks_the_written_one_lost() {
+    let reply = "Call Siobhan at five.";
+    assert_eq!(
+        voice_reply(&turned(reply, false), reply, " Call {Siobhan|shiv-AWN} at five. "),
+        Some("Call {Siobhan|shiv-AWN} at five.".to_string())
+    );
+    // What was streamed is not the reply (a step asked for again): the
+    // reply as written.
+    assert_eq!(
+        voice_reply(&turned(reply, false), reply, "Let me look. Call Siobhan"),
+        Some(reply.to_string())
+    );
+    assert_eq!(voice_reply(&turned(reply, false), reply, ""), Some(reply.to_string()));
+}
+
+#[test]
+fn nothing_is_said_for_a_turn_that_failed_stopped_or_said_nothing() {
+    let failed: CommandResult<Turned> = Err(CommandError::new("internal", "the model is down"));
+    assert_eq!(voice_reply(&failed, "Something went wrong: the model is down", ""), None);
+    assert_eq!(voice_reply(&turned("Half a", true), "Half a", ""), None);
+    assert_eq!(voice_reply(&turned("", false), NO_REPLY, ""), None);
+}
+
 // ---- commands ----
 
 #[test]

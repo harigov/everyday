@@ -64,7 +64,8 @@
       card.confirmKind === 'connection' ||
       card.confirmKind === 'keep' ||
       card.confirmKind === 'desktop' ||
-      card.confirmKind === 'copy',
+      card.confirmKind === 'copy' ||
+      card.confirmKind === 'relay',
   )
 
   /** The question, and the button that says yes to it, per kind. */
@@ -124,6 +125,11 @@
       ask: 'Somebody else’s words were read in this conversation. This goes on the clipboard, to be pasted wherever you paste next — check it is what you want there.',
       yes: 'Copy',
       icon: 'copy',
+    },
+    relay: {
+      ask: 'These are the words I would pass on — check they are what you meant.',
+      yes: 'Send',
+      icon: 'mail',
     },
   } as const satisfies Record<string, { ask: string; yes: string; icon: IconName }>
   /**

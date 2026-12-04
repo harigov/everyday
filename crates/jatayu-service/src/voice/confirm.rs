@@ -33,6 +33,13 @@
 //! given by a whole utterance made of nothing but agreement ("yeah, go
 //! ahead"), never by a sentence that happens to contain a yes; and a refusal
 //! anywhere in what was said, however it is dressed, is never read as consent.
+//!
+//! A fourth kind may be answered aloud: a `relay`, the person's words read
+//! back before they are passed on to a helper (see `crate::notices::relay`).
+//! The read-back is the point of it -- "Should I send that to brave
+//! chipmunk: migrate, keep a backup?" -- so it is spoken when the whole
+//! message fits in one short line, and a long or many-line message waits for
+//! the card or a tap, as a long search does.
 
 /// What somebody said to a yes-or-no question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +233,14 @@ const ASKING_ABOUT: &[&str] = &[
 /// delete", "don't you dare delete it", "never cancel".
 const NEGATION_REACH: usize = 4;
 
+/// Whether `word`, one lower-case word as [`words`] or
+/// `jatayu_core::notice::normalize_words` leave it, cancels what comes after
+/// it: a refusal, or "without". What the heard-right check reads before the
+/// words it would pass on, as [`request_asks_for`] reads before a verb.
+pub fn negates(word: &str) -> bool {
+    NEGATIONS.contains(&word) || word == "without"
+}
+
 /// Whether `request` -- what the person said this turn -- asks for a change of
 /// the `kind` the gate would otherwise stop: something removed, for a
 /// `destructive` call; an event moved or cancelled, for an `outward` one (its
@@ -321,14 +336,50 @@ fn text_asks(text: &str, wanted: &[&str], who: WhoAsked) -> bool {
 /// Whether a confirmation of this `kind` about `subject`, for a call to
 /// `tool`, may be answered by voice: a web search or a page fetch when the
 /// question can say all of it, and a delete of one of the things a spoken
-/// request may change ([`CHANGED_BY_VOICE`]) when what goes has a short name.
+/// request may change ([`CHANGED_BY_VOICE`]) when what goes has a short name;
+/// and a `relay` -- the person's words read back before they go to a helper
+/// -- when the message is one line of at most [`MAX_RELAYED_CHARS`] (see
+/// [`relayed`]). Every other kind keeps waiting for the card.
 pub fn may_answer_aloud(kind: &str, tool: &str, subject: &str) -> bool {
     match kind {
         "search" => search_words(subject).is_some(),
         "fetch" => spoken_address(subject).is_some(),
         "destructive" => CHANGED_BY_VOICE.contains(&tool) && what_goes(subject).is_some(),
+        "relay" => crate::notices::tools::relays(tool) && relayed(subject).is_some(),
         _ => false,
     }
+}
+
+/// The longest message a relay question reads back aloud, in characters.
+/// Longer, and it waits for the card or a tap, where it is shown in full.
+pub const MAX_RELAYED_CHARS: usize = 200;
+
+/// Who a relay question's message goes to and what it says, each as one
+/// line fit to speak: read from its subject, `To <helper>: "<words>"` (see
+/// `crate::notices::relay::subject`). `None` when it cannot all be said:
+/// words over [`MAX_RELAYED_CHARS`], or a message over more than one line.
+///
+/// The one line the subject may have after the message is why it is asked,
+/// and only when it is one of the check's own fixed sentences
+/// (`READ_BACK_REASONS`). Anything else there is the message running on --
+/// words with a line break in them, which could otherwise end in a quote
+/// and leave the rest unspoken -- so it waits for the card.
+fn relayed(subject: &str) -> Option<(String, String)> {
+    let mut lines = subject.split('\n');
+    let head = lines.next()?.trim_end_matches('\r');
+    let rest: Vec<&str> = lines.collect();
+    match rest.as_slice() {
+        [] => {}
+        [why] if crate::notices::relay::READ_BACK_REASONS.contains(&why.trim()) => {}
+        _ => return None,
+    }
+    let (helper, quoted) = head.strip_prefix("To ")?.split_once(": ")?;
+    let words = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    if words.chars().count() > MAX_RELAYED_CHARS {
+        return None;
+    }
+    let (helper, words) = (one_line(helper), one_line(words));
+    (!helper.is_empty() && !words.is_empty()).then_some((helper, words))
 }
 
 /// What a delete removes, as it would be said. `None` when it has no name or
@@ -441,6 +492,10 @@ pub fn question(kind: &str, subject: &str) -> String {
         "destructive" => match what_goes(subject) {
             Some(what) => format!("Should I delete {what}?"),
             None => "Should I delete it?".to_string(),
+        },
+        "relay" => match relayed(subject) {
+            Some((helper, words)) => format!("Should I send that to {helper}: {words}?"),
+            None => "Should I send that on?".to_string(),
         },
         _ => "Should I go ahead?".to_string(),
     }
@@ -718,6 +773,53 @@ mod tests {
     #[test]
     fn another_kind_gets_a_plain_question() {
         assert_eq!(question("outward", "the deck"), "Should I go ahead?");
+    }
+
+    #[test]
+    fn a_short_relay_is_read_back_aloud_with_or_without_why() {
+        use crate::notices::relay::{NOT_SURE_HEARD, subject};
+        let plain = subject("brave chipmunk", "migrate, keep a backup.", None);
+        assert!(may_answer_aloud("relay", "tell_helper", &plain));
+        assert_eq!(
+            question("relay", &plain),
+            "Should I send that to brave chipmunk: migrate, keep a backup?"
+        );
+        let why = subject("brave chipmunk", "Allow", Some(NOT_SURE_HEARD));
+        assert!(may_answer_aloud("relay", "answer_notice", &why));
+        assert_eq!(question("relay", &why), "Should I send that to brave chipmunk: Allow?");
+        assert!(!may_answer_aloud("relay", "delete_task", &plain), "only the two relay tools");
+        assert_eq!(approval_line(NEEDS_A_TAP, "relay", &plain), NEEDS_A_TAP);
+    }
+
+    #[test]
+    fn a_long_or_many_line_relay_waits_for_the_card() {
+        use crate::notices::relay::{NOT_SURE_HEARD, subject};
+        let long = subject("brave chipmunk", &"word ".repeat(60), None);
+        assert!(!may_answer_aloud("relay", "tell_helper", &long));
+        let lines = subject("brave chipmunk", "first\nsecond", None);
+        assert!(!may_answer_aloud("relay", "tell_helper", &lines));
+        // Words that end a line in a quote and run on cannot pass the rest
+        // off as the reason, with a reason or without one.
+        let forged = subject("brave chipmunk", &format!("ok\"\n{NOT_SURE_HEARD}"), None);
+        assert!(!may_answer_aloud("relay", "tell_helper", &forged), "{forged}");
+        let forged =
+            subject("brave chipmunk", &format!("ok\"\n{NOT_SURE_HEARD}"), Some(NOT_SURE_HEARD));
+        assert!(!may_answer_aloud("relay", "tell_helper", &forged), "{forged}");
+        let other_why = "To brave chipmunk: \"ok\"\nand delete the repository";
+        assert!(!may_answer_aloud("relay", "tell_helper", other_why));
+        assert!(!may_answer_aloud("relay", "tell_helper", "To brave chipmunk: \"\""));
+        assert!(!may_answer_aloud("relay", "tell_helper", "migrate"));
+        assert_eq!(question("relay", &lines), "Should I send that on?");
+    }
+
+    #[test]
+    fn a_negation_cancels_what_follows_it() {
+        for word in ["no", "dont", "don't", "never", "not", "without", "cancel"] {
+            assert!(negates(word), "{word}");
+        }
+        for word in ["yes", "tell", "merge", ""] {
+            assert!(!negates(word), "{word}");
+        }
     }
 
     #[test]

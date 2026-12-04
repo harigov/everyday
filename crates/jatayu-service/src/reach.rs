@@ -59,8 +59,11 @@
 //!   questions the person asks on it are about what they were just told. The
 //!   chat posts (everything but a call) carry no conversation, which is what
 //!   makes the relay send them at once.
+//! - **Every update is recorded as a notice** once it has gone, with where it
+//!   went ([`Service::notice_delivered`]). The record changes nothing above:
+//!   the router adds a channel only when the person asked for one.
 //!
-//! See `docs/plans/watches.md`, "Reaching you".
+//! See `docs/plans/watches.md`, "Reaching you", and `docs/plans/notices.md`.
 //!
 //! [`VoiceInput::Update`]: crate::voice::VoiceInput::Update
 
@@ -74,6 +77,7 @@ use crate::service::{Service, blocking};
 use crate::voice::VoiceInput;
 use futures::future::BoxFuture;
 use jatayu_core::chat::Via;
+use jatayu_core::notice::{Channel, MAX_TEXT_CHARS, Notice, Urgency, plain};
 use jatayu_core::{AgentSettings, ConversationId, Error, JobId, Message};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::{UnboundedSender, WeakUnboundedSender};
@@ -186,8 +190,8 @@ impl Service {
         let (chat, call) = reach_chat(outlets, &update, ring, &markdown, &spoken).await;
         // 5. A notification, when nobody was told in words.
         let notification = !(chat || call || voice);
+        let whose = update.job.map_or_else(|| update.from.clone(), |job| job.to_string());
         if notification {
-            let whose = update.job.map_or_else(|| update.from.clone(), |job| job.to_string());
             self.events().notify(
                 Notification::new(Level::Info, update.from.clone())
                     .domain(Scope::Agent)
@@ -209,7 +213,48 @@ impl Service {
                 sent_to.push(way.to_string());
             }
         }
+        // Only a record, made after everything above has gone and changing
+        // none of it: see `crate::notices`.
+        self.record_update(&update, &whose, &sent_to);
         Delivered { sent_to }
+    }
+
+    /// Record a delivered update with the notices router: source `jobs`,
+    /// about the job's title, keyed as its notification is (`update:<job>`)
+    /// so the router takes the two for one notice, with where it went.
+    ///
+    /// What reached the person was decided in [`Service::deliver_update`],
+    /// exactly as before notices existed; the router is only told. Asking to
+    /// be rung makes it urgent, since that is the job saying it needs them.
+    fn record_update(&self, update: &Update, whose: &str, sent_to: &[String]) {
+        let now = self.now();
+        let urgency = if update.call_me { Urgency::High } else { Urgency::Normal };
+        let text = plain(&update.text);
+        let clipped = text.chars().count() > MAX_TEXT_CHARS;
+        let mut notice = Notice::new("jobs", update.from.clone(), text, urgency, now)
+            .with_key(format!("update:{whose}"))
+            .with_job(update.job)
+            .with_conversation(update.conversation)
+            .with_about(update_about(&update.from))
+            .with_domain(Some(Scope::Agent.as_str()));
+        if clipped {
+            // The line is cut to fit; "tell me more" has the whole of it.
+            notice = notice.with_detail(update.text.clone());
+        }
+        let mut channels = Vec::new();
+        for way in sent_to {
+            match update_channel(way) {
+                // Nothing has been said yet: the sessions hear it when quiet
+                // hours end. Written down here, with why, rather than passed
+                // on as delivered with nothing to say about it.
+                Some(Channel::Brief) => {
+                    notice.delivered(Channel::Brief, true, "held for quiet hours", now);
+                }
+                Some(channel) => channels.push(channel),
+                None => {}
+            }
+        }
+        self.notice_delivered(notice, &channels);
     }
 
     /// Put the update in the thread: a system line in the conversation the job
@@ -376,6 +421,15 @@ impl Service {
         voices.retain(|v| v.sender().is_some());
         voices.push(OpenVoice { id, conversation, via, input: input.downgrade() });
         id
+    }
+
+    /// Whether a voice session is open now in `conversation`: a call through
+    /// a chat carries on in its own, so a turn there is talked in a session,
+    /// where a voice note sent in the same chat is not.
+    pub(crate) fn voice_open_in(&self, conversation: ConversationId) -> bool {
+        let mut voices = self.reach.voices.lock().unwrap();
+        voices.retain(|v| v.sender().is_some());
+        voices.iter().any(|v| v.conversation == conversation)
     }
 
     /// Whether a voice session is open now, at this computer or on a call.
@@ -640,6 +694,34 @@ pub(crate) fn chat_markdown(from: &str, text: &str) -> String {
 /// is from and nothing else.
 pub(crate) fn thread_line(from: &str, text: &str) -> String {
     format!("{from}: {}", text.trim())
+}
+
+/// The notices router's channel for one of [`Delivered::sent_to`]'s ways:
+/// the notification is the desktop, and an update held for quiet hours is
+/// kept for later, which the router calls the brief.
+pub(crate) fn update_channel(way: &str) -> Option<Channel> {
+    match way {
+        "thread" => Some(Channel::Thread),
+        "chat" => Some(Channel::Chat),
+        "voice" => Some(Channel::Voice),
+        "held" => Some(Channel::Brief),
+        "call" => Some(Channel::Call),
+        "notification" => Some(Channel::Desktop),
+        _ => None,
+    }
+}
+
+/// What an update is about, for a standing request that names it: who it is
+/// from without the kind of job in front, so "keep me posted on the CI
+/// watch" matches "Watch: CI on PR 412". The kinds are the words of
+/// [`jatayu_core::JobKind::label`], which is how a job's updates are signed.
+fn update_about(from: &str) -> &str {
+    for kind in ["Watch", "Project", "Research", "Task", "Following"] {
+        if let Some(rest) = from.strip_prefix(kind).and_then(|rest| rest.strip_prefix(':')) {
+            return rest.trim();
+        }
+    }
+    from.trim()
 }
 
 /// Whether `now` is in the quiet hours of `settings`. No settings: not.
@@ -1329,5 +1411,109 @@ mod tests {
         assert_eq!(asker.confirm("outward", "to bob", false, None).await, ConfirmAnswer::Confirm);
         assert_eq!(asker.ask("Which hotel?".into(), vec![]).await.as_deref(), Some("the red one"));
         assert_eq!(chat.confirms.lock().unwrap().len(), 1);
+    }
+
+    // ---- recorded as notices ------------------------------------------------
+
+    /// What a notice's deliveries say: where, whether it got there, and why.
+    fn went(notice: &Notice) -> Vec<(Channel, bool, String)> {
+        notice.deliveries.iter().map(|d| (d.channel, d.ok, d.detail.clone())).collect()
+    }
+
+    /// The notices still open: what the router holds as current.
+    fn open_notices(svc: &Arc<Service>) -> Vec<Notice> {
+        svc.notices_now().into_iter().filter(|n| n.is_open()).collect()
+    }
+
+    #[test]
+    fn an_update_is_about_its_jobs_title_without_the_kind_in_front() {
+        assert_eq!(update_about("Watch: CI on PR 412"), "CI on PR 412");
+        assert_eq!(update_about("Project: Lisbon in May"), "Lisbon in May");
+        assert_eq!(update_about("Research: heat pumps"), "heat pumps");
+        assert_eq!(update_about("A reminder"), "A reminder", "nothing to take off");
+        assert_eq!(update_about("Watchtower: down"), "Watchtower: down", "only the whole word");
+    }
+
+    #[tokio::test]
+    async fn an_update_the_chat_took_is_recorded_as_a_jobs_notice_sent_there() {
+        let (svc, told) = service();
+        open_chat(&svc, FakeOutlet::default());
+        let conversation = ConversationId::new();
+        let mut said =
+            update("Watch: CI on PR 412", "**It passed**, see [the run](https://x.dev).");
+        said.conversation = Some(conversation);
+        let job = said.job.unwrap();
+        let delivered = svc.deliver_update(said).await;
+
+        assert_eq!(delivered.sent_to, ["chat"], "delivered as before");
+        assert!(told.notifications.lock().unwrap().is_empty(), "and still no banner");
+        let notices = svc.notices_now();
+        assert_eq!(notices.len(), 1);
+        let notice = &notices[0];
+        assert_eq!(notice.source, "jobs");
+        assert_eq!(notice.title, "Watch: CI on PR 412");
+        assert_eq!(notice.about, "CI on PR 412");
+        assert_eq!(notice.text, "It passed, see the run.", "one plain line");
+        assert_eq!(notice.urgency, Urgency::Normal);
+        assert_eq!(notice.key, Some(format!("update:{job}")));
+        assert_eq!(notice.job, Some(job));
+        assert_eq!(notice.conversation, Some(conversation));
+        assert_eq!(notice.domain.as_deref(), Some("agent"));
+        assert!(notice.legacy, "today's path delivered it: the router only records it");
+        assert_eq!(went(notice), [(Channel::Chat, true, String::new())]);
+    }
+
+    #[tokio::test]
+    async fn an_update_that_became_a_notification_is_one_open_notice_on_the_desktop() {
+        let (svc, told) = service();
+        let said = update("Watch: CI", "It passed.");
+        let job = said.job.unwrap();
+        let delivered = svc.deliver_update(said).await;
+
+        assert_eq!(delivered.sent_to, ["notification"]);
+        assert_eq!(told.notifications.lock().unwrap().len(), 1, "one banner, as before");
+        // The banner passed the router's sink under the same key, and the
+        // update's own record replaced it.
+        let open = open_notices(&svc);
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!(open[0].source, "jobs");
+        assert_eq!(open[0].key, Some(format!("update:{job}")));
+        assert_eq!(open[0].text, "It passed.");
+        assert_eq!(went(&open[0]), [(Channel::Desktop, true, String::new())]);
+    }
+
+    #[tokio::test]
+    async fn an_update_held_for_quiet_hours_says_so_and_a_call_asked_for_is_urgent() {
+        let (svc, vault, _told, _dir) = with_vault();
+        set_quiet_hours(&vault, true);
+        let _heard = open_voice(&svc, ConversationId::new());
+        let mut said = update("Watch: CI", "It passed.");
+        said.call_me = true;
+        let delivered = svc.deliver_update(said).await;
+
+        assert_eq!(delivered.sent_to, ["held", "notification"]);
+        let open = open_notices(&svc);
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!(open[0].urgency, Urgency::High, "the job asked to ring them");
+        assert_eq!(
+            went(&open[0]),
+            [
+                (Channel::Brief, true, "held for quiet hours".to_string()),
+                (Channel::Desktop, true, String::new()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_picked_up_is_recorded_as_a_call() {
+        let (svc, _told) = service();
+        open_chat(&svc, FakeOutlet { picks_up: true, ..FakeOutlet::default() });
+        let mut ring = update("Watch: CI", "It passed.");
+        ring.call_me = true;
+        assert_eq!(svc.deliver_update(ring).await.sent_to, ["call"]);
+        let notices = svc.notices_now();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].urgency, Urgency::High);
+        assert_eq!(went(&notices[0]), [(Channel::Call, true, String::new())]);
     }
 }
