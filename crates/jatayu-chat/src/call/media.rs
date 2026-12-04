@@ -66,10 +66,22 @@ const FRAME_EVERY: Duration = Duration::from_millis(20);
 const PING_EVERY: Duration = Duration::from_secs(5);
 const SERVER_SILENT_FOR: Duration = Duration::from_secs(15);
 
-/// How long after the caller's connection is up this side rejoins, when it
-/// waits for them ([`CallJoin::wait_for_caller`]): their app has finished
-/// connecting by then, so this side's arrival is one it hears of.
-const CALLER_SETTLED: Duration = Duration::from_secs(2);
+/// How long after the caller's microphone is published this side rejoins,
+/// when it waits for them ([`CallJoin::wait_for_caller`]): their app has
+/// finished connecting by then, so this side's arrival is one it hears of.
+///
+/// Counted from the microphone, not from their connection being up: FluffyChat
+/// publishes it inside its `connect()`, and only after that returns -- and, on
+/// a phone, after CallKit has been told of the call -- does it start the
+/// waiting sound that only a later arrival stops. Seen on an iPhone (Dec 2026):
+/// up at 0 s, microphone at 1.9 s, and a rejoin at 3.9 s still came too soon,
+/// so the waiting sound played under the whole call.
+const CALLER_SETTLED: Duration = Duration::from_secs(3);
+
+/// How long after the caller's connection is up this side rejoins when they
+/// publish no microphone at all (they called muted): longer than a phone
+/// takes to publish one, which is what [`CALLER_SETTLED`] counts from.
+const CALLER_SETTLED_UNHEARD: Duration = Duration::from_secs(8);
 
 /// How long before this side the caller must have joined, by the server's
 /// clock, to be taken as settled already when this side arrives -- with no
@@ -142,6 +154,7 @@ struct Limits {
     connect_within: Duration,
     lost_after: Duration,
     caller_settled: Duration,
+    caller_settled_unheard: Duration,
 }
 
 impl Default for Limits {
@@ -150,6 +163,7 @@ impl Default for Limits {
             connect_within: CONNECT_WITHIN,
             lost_after: LOST_AFTER,
             caller_settled: CALLER_SETTLED,
+            caller_settled_unheard: CALLER_SETTLED_UNHEARD,
         }
     }
 }
@@ -346,9 +360,11 @@ impl Call {
     ///
     /// Unless the caller was settled in the room well before this side came
     /// ([`settled_on_arrival`]), this side stays in the room as it is, saying
-    /// nothing, until it sees the caller's connection up; [`Limits::caller_settled`]
-    /// after that it leaves and joins again, once, and that arrival is the
-    /// one their app hears as the call being answered. Meanwhile the owner
+    /// nothing, until it sees the caller's connection up with their
+    /// microphone published; [`Limits::caller_settled`] after that (or
+    /// [`Limits::caller_settled_unheard`] after their connection came up, if
+    /// no microphone comes) it leaves and joins again, once, and that arrival
+    /// is the one their app hears as the call being answered. Meanwhile the owner
     /// hanging up, the relay ending the call, or the caller leaving ends it
     /// at once, and the caller's keys are kept for after. A caller who never
     /// comes up is given up on as unreachable after `connect_within`.
@@ -374,12 +390,24 @@ impl Call {
             .map(|p| p.sid.clone())
             .collect();
         let mut seen = !sessions.is_empty();
+        // When the caller's connection was first seen up, and when it was
+        // first seen up with their microphone published.
+        let has_microphone = |p: &ParticipantInfo| {
+            p.state == active && p.tracks.iter().any(|t| t.r#type == TrackType::Audio as i32)
+        };
         let mut up_since = self
             .welcome
             .other_participants
             .iter()
             .filter(is_caller)
             .any(|p| p.state == active)
+            .then(Instant::now);
+        let mut heard_since = self
+            .welcome
+            .other_participants
+            .iter()
+            .filter(is_caller)
+            .any(has_microphone)
             .then(Instant::now);
         let give_up = Instant::now() + self.limits.connect_within;
         let ping_every = u64::try_from(self.welcome.ping_interval)
@@ -390,7 +418,11 @@ impl Call {
         ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
         loop {
-            let settle_at = up_since.map(|since| since + self.limits.caller_settled);
+            let settle_at = match (heard_since, up_since) {
+                (Some(since), _) => Some(since + self.limits.caller_settled),
+                (None, Some(since)) => Some(since + self.limits.caller_settled_unheard),
+                (None, None) => None,
+            };
             tokio::select! {
                 heard = self.receiver.next() => match heard {
                     Heard::Said(Response::Update(update)) => {
@@ -402,6 +434,9 @@ impl Call {
                                 sessions.insert(p.sid.clone());
                                 if p.state == active && up_since.is_none() {
                                     up_since = Some(Instant::now());
+                                }
+                                if has_microphone(p) && heard_since.is_none() {
+                                    heard_since = Some(Instant::now());
                                 }
                             }
                         }
@@ -1449,7 +1484,9 @@ fn interface_addresses() -> Result<Vec<IpAddr>, CallError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::signal::{self, LeaveRequest, ParticipantUpdate, TrackPublishedResponse};
+    use super::super::signal::{
+        self, LeaveRequest, ParticipantUpdate, TrackInfo, TrackPublishedResponse,
+    };
     use super::*;
     use futures::{SinkExt, StreamExt};
     use std::net::Ipv4Addr;
@@ -1868,7 +1905,52 @@ mod tests {
     }
 
     fn quick() -> Limits {
-        Limits { caller_settled: Duration::from_millis(200), ..Limits::default() }
+        Limits {
+            caller_settled: Duration::from_millis(200),
+            caller_settled_unheard: Duration::from_millis(200),
+            ..Limits::default()
+        }
+    }
+
+    /// The caller with their microphone published.
+    fn caller_heard() -> ParticipantInfo {
+        ParticipantInfo {
+            tracks: vec![TrackInfo {
+                sid: "TR_mic".into(),
+                r#type: TrackType::Audio as i32,
+                source: TrackSource::Microphone as i32,
+                ..Default::default()
+            }],
+            ..caller_info(ParticipantState::Active)
+        }
+    }
+
+    #[tokio::test]
+    async fn waiting_for_the_caller_it_counts_from_their_microphone_not_their_connection() {
+        // FluffyChat starts its waiting sound only after its connect(), which
+        // publishes the microphone: up without one is too soon to answer.
+        let limits = Limits {
+            caller_settled: Duration::from_millis(200),
+            caller_settled_unheard: Duration::from_secs(60),
+            ..Limits::default()
+        };
+        let server = Server::start_with(vec![JoinResponse::default(), caller_there()]).await;
+        let mut harness = Harness::on(server, true, limits).await;
+        let (_task, _to_call, _events) = harness.run();
+        let up = ParticipantUpdate { participants: vec![caller_info(ParticipantState::Active)] };
+        harness.server.say.send(Response::Update(up)).expect("server up");
+
+        let early = timeout(Duration::from_millis(600), harness.server.next_from()).await;
+        assert!(early.is_err(), "not answered while their app is still connecting: {early:?}");
+
+        let heard = ParticipantUpdate { participants: vec![caller_heard()] };
+        harness.server.say.send(Response::Update(heard)).expect("server up");
+        let (first, said) = harness.server.next_from().await;
+        assert_eq!(first, 0);
+        assert!(matches!(said, signal::Request::Leave(_)), "out: {said:?}");
+        let (second, said) = harness.server.next_from().await;
+        assert_eq!(second, 1, "and in again");
+        assert!(matches!(said, signal::Request::AddTrack(_)), "{said:?}");
     }
 
     #[tokio::test]

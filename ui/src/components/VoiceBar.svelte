@@ -52,7 +52,7 @@
   </span>
   {#if voice.error}
     <!-- The session carries on, so this is a remark and not an ending. -->
-    <span class="trouble" role="alert" title={voice.error}>{voice.error}</span>
+    <span class="trouble" role="alert">{voice.error}</span>
   {/if}
 
   <button
@@ -83,6 +83,8 @@
     flex: 1;
     align-items: center;
     gap: var(--sp-2);
+    /* An error takes a line of its own below. */
+    flex-wrap: wrap;
     min-width: 0;
     /* One button's height, so the bar is no shorter than the box it replaced
        on the page; the composer holds the rest. */
@@ -284,32 +286,22 @@
     opacity: 0.6;
   }
 
+  /* The whole of an error, on a line of its own under the label and the
+     buttons, rather than a few words and an ellipsis squeezed between them. */
   .trouble {
-    flex: 1;
+    order: 9;
+    flex: 1 0 100%;
     min-width: 0;
-    overflow: hidden;
     color: var(--danger);
     font-size: var(--text-xs);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   /* A phone: the two buttons a thumb's size, in a bar no shorter than the
      composer's own. */
   :global([data-phone]) .voice {
     min-height: 44px;
-  }
-  /* The whole of an error, on a line of its own, rather than a few words and
-     an ellipsis beside the label. */
-  :global([data-phone]) .voice {
-    flex-wrap: wrap;
-  }
-  :global([data-phone]) .trouble {
-    order: 9;
-    flex: 1 0 100%;
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
   }
   :global([data-phone]) .tool {
     width: 44px;

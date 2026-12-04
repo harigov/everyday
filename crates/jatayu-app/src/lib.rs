@@ -492,8 +492,12 @@ pub fn run() {
 
     let log = tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("JATAYU_LOG")
-                .unwrap_or_else(|_| "jatayu_app=info,jatayu_core=info".into()),
+            // The service's warnings and the chat's events too: voice, calls
+            // and the assistant run there, and without them a failure on a
+            // call or in voice mode left nothing behind to read.
+            tracing_subscriber::EnvFilter::try_from_env("JATAYU_LOG").unwrap_or_else(|_| {
+                "jatayu_app=info,jatayu_core=info,jatayu_service=warn,jatayu_chat=info".into()
+            }),
         )
         .with_target(false);
     // An app's standard output goes nowhere on Android. See `mobile::Logcat`.
