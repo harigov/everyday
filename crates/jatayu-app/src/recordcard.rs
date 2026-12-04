@@ -11,11 +11,15 @@
 //! meeting so far ("what did Priya say the date was?"), answered from what has
 //! been transcribed. The last few lines written and the last two questions are
 //! on the card, so a person can see their note went in and read the answer.
-//! "Stop and write notes" stops it as the tray does.
+//! "Stop and write notes" stops it as the tray does. Mute silences this
+//! computer's microphone, which is what the meeting hears, and leaves the
+//! call's own audio -- the loopback -- recording. A mute this card turned on
+//! is turned off again when the recording ends, so the microphone is not
+//! left silent for whatever comes next.
 //!
 //! The card is kept small while nobody types in it -- it sits over the call
 //! for the whole of it: the title, the meter and the clock in its head, and
-//! along its foot "Note" and "Ask" beside the stop button. The box opens
+//! along its foot "Note" and "Ask" beside Mute and the stop button. The box opens
 //! only when one of those is pressed (`Input::tucked`), and the notes and
 //! answers that follow are what make it taller. Its close button puts the
 //! card away and leaves the recording running; the tray still stops it.
@@ -133,6 +137,16 @@ pub(crate) struct Live {
     trouble: Option<String>,
     /// "Separate note" was pressed and the service has not answered.
     separating: bool,
+    /// The microphone is muted, so the meeting cannot hear the person.
+    muted: bool,
+    /// This card muted the microphone, and has to unmute it when the
+    /// recording ends. A microphone that was already muted is left alone.
+    held_mute: bool,
+    /// A press on Mute has settled, so a late reading of the microphone
+    /// does not overwrite it.
+    mute_set: bool,
+    /// Why Mute could not be done, said on the card.
+    mute_error: Option<String>,
     /// Numbers the notes and questions sent, so an answer finds its own.
     next: u64,
 }
@@ -169,6 +183,10 @@ impl Live {
             follows: false,
             trouble: None,
             separating: false,
+            muted: false,
+            held_mute: false,
+            mute_set: false,
+            mute_error: None,
             next: 0,
         }
     }
@@ -272,9 +290,16 @@ pub(crate) fn card(live: &Live) -> Panel {
     panel.tone = Tone::Listening;
     panel.meter = true;
     panel.busy = live.stopping || live.separating;
-    panel.body = live.trouble.clone().or_else(|| {
+    panel.body = live.mute_error.clone().or_else(|| live.trouble.clone()).or_else(|| {
         live.continues.then(|| "Added to the notes taken earlier in this meeting".to_string())
     });
+    if live.muted {
+        panel.blocks.push(Block::Activity {
+            mode: Mode::Muted,
+            label: Some("Muted in the meeting".to_string()),
+            tool: None,
+        });
+    }
     if live.mic_only {
         panel.blocks.push(Block::Activity {
             mode: Mode::Recording,
@@ -341,6 +366,11 @@ pub(crate) fn card(live: &Live) -> Panel {
         error: live.error.clone(),
     }));
     panel.actions.push(Action::new("stop", "Stop").primary().icon("stop"));
+    panel.actions.push(if live.muted {
+        Action::new("mute", "Unmute").icon("mic")
+    } else {
+        Action::new("mute", "Mute").icon("micOff")
+    });
     // Not while it is being stopped -- the stop answers for both -- nor while
     // it is being kept apart, which is pressed once.
     if !live.stopping && !live.separating {
@@ -444,9 +474,34 @@ fn take_stopped_down(app: &AppHandle, book: &mut Book) {
 /// Take the card down, if it is up, remembering which recording it was.
 fn take_down(app: &AppHandle, book: &mut Book) {
     if let Some(live) = book.live.take() {
+        if live.held_mute {
+            restore_microphone();
+        }
         book.ended = Some(live.recording_id);
         crate::panel::dismiss(app, &card_id(live.recording_id));
     }
+}
+
+/// The microphone this card muted, open again. The recording is over, and a
+/// mute left on would silence every other call and recording on this computer.
+fn restore_microphone() {
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = crate::desk::off_thread(|| crate::desk::set_microphone_muted(false)).await {
+            tracing::warn!(error = %e, "the microphone stayed muted after the notes");
+        }
+    });
+}
+
+/// Read whether the microphone is muted, once, so the button starts out true.
+/// A press that lands first is kept: `mute_set`.
+fn watch_mute(app: &AppHandle, id: RecordingId) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(muted) = crate::desk::off_thread(crate::desk::microphone_muted).await else {
+            return;
+        };
+        edit(&app, id, |live| hear_mute(live, muted));
+    });
 }
 
 /// A recording began (`meeting::begin_headless_as`).
@@ -481,6 +536,7 @@ pub fn on_started(app: &AppHandle, recording: &Recording) {
         live.continues = recording.continues.is_some();
         live.follows = recording.follows.is_some();
         book.live = Some(live);
+        watch_mute(app, recording.id);
     }
     if let Some(live) = &book.live {
         draw(app, live);
@@ -521,6 +577,7 @@ pub fn on_status(app: &AppHandle, status: &crate::capture::CaptureStatus) {
             live.mic_only = mic_only;
             crate::panel::show(app, card(&live));
             book.live = Some(live);
+            watch_mute(app, id);
         } else {
             return;
         }
@@ -658,8 +715,59 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
             });
         }
         "separate" => separate(app, recording),
+        "mute" => toggle_mute(app, recording),
         _ => tracing::debug!(id, action, "a press on a recording card that means nothing"),
     }
+}
+
+/// A press settled. `want` is the mute the button asked for, `changed` whether
+/// the microphone was not already there. Only a mute this card turned on is
+/// put back when the recording ends; one that was already on belongs to
+/// whoever turned it on.
+fn settle_mute(live: &mut Live, want: bool, changed: bool) {
+    live.mute_set = true;
+    live.mute_error = None;
+    if want && changed {
+        live.held_mute = true;
+    }
+    if !want {
+        live.held_mute = false;
+    }
+    live.muted = want;
+}
+
+/// What the microphone was, read once as the card came up. A press that
+/// landed first is kept.
+fn hear_mute(live: &mut Live, muted: bool) {
+    if !live.mute_set {
+        live.muted = muted;
+    }
+}
+
+/// Mute or unmute the microphone the meeting hears. The button says which,
+/// and a microphone this card muted is remembered so the recording's end can
+/// turn it back on.
+fn toggle_mute(app: &AppHandle, recording: RecordingId) {
+    let want = book().live.as_ref().filter(|l| l.recording_id == recording).map(|l| !l.muted);
+    let Some(want) = want else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let changed = crate::desk::off_thread(move || {
+            let before = crate::desk::microphone_muted()?;
+            if before != want {
+                crate::desk::set_microphone_muted(want)?;
+            }
+            Ok::<bool, String>(before != want)
+        })
+        .await;
+        match changed {
+            Ok(changed) => edit(&app, recording, |live| settle_mute(live, want, changed)),
+            Err(why) => edit(&app, recording, |live| {
+                live.mute_set = true;
+                live.mute_error = Some(why);
+            }),
+        }
+    });
 }
 
 /// "Separate note": the recording stops carrying on the earlier note, and its
@@ -953,9 +1061,56 @@ mod tests {
         assert_eq!((stop.id.as_str(), stop.label.as_str()), ("stop", "Stop"));
         assert!(stop.primary);
         assert_eq!(stop.icon.as_deref(), Some("stop"));
-        let renew = &panel.actions[1];
+        let mute = &panel.actions[1];
+        assert_eq!((mute.id.as_str(), mute.label.as_str()), ("mute", "Mute"));
+        assert_eq!(mute.icon.as_deref(), Some("micOff"));
+        assert!(!mute.primary);
+        let renew = &panel.actions[2];
         assert_eq!((renew.id.as_str(), renew.label.as_str()), ("renew", "New note"));
         assert!(!renew.primary && panel.body.is_none());
+    }
+
+    #[test]
+    fn muting_says_so_and_the_button_turns_around() {
+        let mut live = live();
+        live.muted = true;
+        let panel = card(&live);
+        let mute = panel.actions.iter().find(|a| a.id == "mute").expect("a mute button");
+        assert_eq!((mute.label.as_str(), mute.icon.as_deref()), ("Unmute", Some("mic")));
+        assert!(panel.blocks.iter().any(|b| matches!(
+            b,
+            Block::Activity { mode: Mode::Muted, label: Some(text), .. } if text == "Muted in the meeting"
+        )));
+        live.mute_error = Some("There's no microphone on this computer to mute.".into());
+        assert_eq!(
+            card(&live).body.as_deref(),
+            Some("There's no microphone on this computer to mute.")
+        );
+    }
+
+    #[test]
+    fn a_mute_this_card_turned_on_is_the_one_it_puts_back() {
+        let mut already = live();
+        hear_mute(&mut already, true);
+        assert!(already.muted && !already.held_mute, "already muted: not ours to undo");
+
+        let mut pressed = live();
+        settle_mute(&mut pressed, true, false);
+        assert!(
+            pressed.muted && !pressed.held_mute,
+            "pressing mute on one already muted changes nothing"
+        );
+
+        let mut ours = live();
+        settle_mute(&mut ours, true, true);
+        assert!(ours.muted && ours.held_mute, "we turned it on");
+        hear_mute(&mut ours, false);
+        assert!(ours.muted, "a late reading does not undo the press");
+        settle_mute(&mut ours, false, true);
+        assert!(
+            !ours.muted && !ours.held_mute,
+            "we turned it off, so the recording's end leaves it"
+        );
     }
 
     #[test]
@@ -965,14 +1120,15 @@ mod tests {
         let panel = card(&live);
         assert_eq!(panel.body.as_deref(), Some("Added to the notes taken earlier in this meeting"));
         let ids: Vec<&str> = panel.actions.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["stop", "separate"]);
+        assert_eq!(ids, ["stop", "mute", "separate"]);
         // What went wrong keeping it apart is said in its place.
         live.trouble = Some("The recording has stopped.".into());
         assert_eq!(card(&live).body.as_deref(), Some("The recording has stopped."));
-        // While it stops, Stop alone: it answers for both.
+        // While it stops, Stop answers for New note and Separate note. Mute
+        // stays: the meeting is still on until the stop finishes.
         live.stopping = true;
         let ids: Vec<String> = card(&live).actions.iter().map(|a| a.id.clone()).collect();
-        assert_eq!(ids, ["stop"]);
+        assert_eq!(ids, ["stop", "mute"]);
     }
 
     #[test]

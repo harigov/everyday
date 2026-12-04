@@ -296,6 +296,40 @@ fn ring_words(timer: &Timer) -> (String, String) {
     words::timer_done(timer.label.as_deref(), seconds, set_at)
 }
 
+/// Mute or unmute this computer's microphone, so a meeting using it stops
+/// hearing the person. Blocking: it waits on the sound server.
+pub(crate) fn set_microphone_muted(muted: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::volume::set_input_muted(muted)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::volume::set_input_muted(muted)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = muted;
+        Err("Muting the microphone isn't available on this computer yet.".into())
+    }
+}
+
+/// Whether the microphone is muted now. Blocking, as [`set_microphone_muted`].
+pub(crate) fn microphone_muted() -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::volume::input_muted()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::volume::input_muted()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        Err("Muting the microphone isn't available on this computer yet.".into())
+    }
+}
+
 /// Run `work` on a thread that may block, and say what it answered.
 ///
 /// For the calls here that wait on something outside this process -- a tool

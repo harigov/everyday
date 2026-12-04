@@ -1047,6 +1047,53 @@ export function isBlankDraft(draft: Pick<Draft, 'subject' | 'bodyHtml' | 'to'>):
 }
 
 /**
+ * Whether `header` is an upload of `draftId`.
+ *
+ * Every copy this app saves to the server names its draft in the
+ * `Message-ID`, after the upload's own random hex and before the `@`
+ * (`.draft-` plus the id with no hyphens). A copy synced back before the
+ * draft's card has claimed it, or filed somewhere that is not Drafts, is
+ * still that draft.
+ */
+export function messageIsDraftCopy(header: string, draftId: string): boolean {
+  const bare = header.trim().replace(/^<|>$/g, '').toLowerCase()
+  const at = bare.lastIndexOf('@')
+  const local = at === -1 ? bare : bare.slice(0, at)
+  const mark = `.draft-${draftId.replace(/-/g, '').toLowerCase()}`
+  return local.length > mark.length && local.endsWith(mark)
+}
+
+/**
+ * Draft cards to draw under a thread while `composingId` is open in the
+ * composer. That draft is the composer, never also a card: its own card, and
+ * an autosaved copy that arrived as a card of its own, which used to sit
+ * above the editor and shove it down on every sync.
+ */
+export function draftsShownInThread<
+  T extends { draft: { id: string } | null; copies: { messageIdHeader: string }[] },
+>(drafts: readonly T[], composingId: string | null | undefined): T[] {
+  if (!composingId) return [...drafts]
+  return drafts.filter(
+    (card) =>
+      card.draft?.id !== composingId &&
+      !card.copies.some((copy) => messageIsDraftCopy(copy.messageIdHeader, composingId)),
+  )
+}
+
+/**
+ * Messages to draw in a thread while `composingId` is open. An autosaved
+ * copy filed outside Drafts, so it is not a draft card, is still that draft
+ * and does not belong in the thread beside the editor.
+ */
+export function messagesShownInThread<T extends { messageIdHeader: string }>(
+  messages: readonly T[],
+  composingId: string | null | undefined,
+): T[] {
+  if (!composingId) return [...messages]
+  return messages.filter((message) => !messageIsDraftCopy(message.messageIdHeader, composingId))
+}
+
+/**
  * An address typed into To/Cc/Bcc and committed without picking a
  * suggestion: a bare `ann@example.com`, or the `Ann Lee <ann@example.com>`
  * a pasted header line carries, with any quotes round the name dropped.

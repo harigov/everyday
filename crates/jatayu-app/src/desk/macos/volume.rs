@@ -128,6 +128,62 @@ fn parse(text: &str) -> Option<Volume> {
     Some(Volume { percent: percent.min(CEILING), muted })
 }
 
+/// The input level `get volume settings` reported, 0 to 100. `None` when it
+/// is missing or not a number -- an input with no level of its own.
+fn input_level(text: &str) -> Option<u32> {
+    let raw = text.split(',').find_map(|part| {
+        let part = part.trim();
+        part.strip_prefix("input volume")?.strip_prefix(':')
+    })?;
+    raw.trim().parse().ok()
+}
+
+/// The level to put back when a mute this process applied is lifted. A Mac
+/// has no input mute of its own: silence is input volume 0, and the level
+/// it replaced is what unmute restores.
+fn remembered_input() -> &'static std::sync::Mutex<Option<u32>> {
+    static LEVEL: std::sync::OnceLock<std::sync::Mutex<Option<u32>>> = std::sync::OnceLock::new();
+    LEVEL.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Mute or unmute the microphone. A Mac mutes an input by setting its volume
+/// to nothing; unmute puts back the level from before that, or an ordinary
+/// speaking level when there was none to remember.
+pub(in crate::desk) fn set_input_muted(muted: bool) -> Result<(), String> {
+    if muted {
+        if let Some(level) = read_input_level()?
+            && level > 0
+        {
+            *remembered_input().lock().unwrap_or_else(|e| e.into_inner()) = Some(level);
+        }
+        write("set volume input volume 0")
+    } else {
+        let level =
+            remembered_input().lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or(75);
+        write(&format!("set volume input volume {level}"))
+    }
+}
+
+/// Whether the microphone is silent. A level of nothing is as muted as this
+/// computer can say. An input with no level of its own is not a mute to read.
+pub(in crate::desk) fn input_muted() -> Result<bool, String> {
+    read_input_level()?
+        .map(|level| level == 0)
+        .ok_or_else(|| "I couldn't tell whether the microphone is muted.".to_string())
+}
+
+fn read_input_level() -> Result<Option<u32>, String> {
+    let ran = super::script("get volume settings").map_err(|e| {
+        tracing::warn!(error = %e, "the microphone mute could not be read");
+        "The sound settings didn't answer.".to_string()
+    })?;
+    if !ran.success {
+        tracing::warn!(stderr = %ran.stderr.trim(), "the microphone mute could not be read");
+        return Err("I couldn't tell whether the microphone is muted.".to_string());
+    }
+    Ok(input_level(&ran.stdout))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +198,17 @@ mod tests {
         assert_eq!(parse(said), Some(volume(81, false)));
         let muted = "output volume:0, input volume:69, alert volume:100, output muted:true";
         assert_eq!(parse(muted), Some(volume(0, true)));
+    }
+
+    #[test]
+    fn the_input_level_is_read_beside_the_output() {
+        let said = "output volume:81, input volume:69, alert volume:100, output muted:false\n";
+        assert_eq!(input_level(said), Some(69));
+        assert_eq!(input_level("output volume:0, input volume:0, output muted:true"), Some(0));
+        let missing =
+            "output volume:missing value, input volume:missing value, output muted:missing value";
+        assert_eq!(input_level(missing), None);
+        assert_eq!(input_level(""), None);
     }
 
     #[test]

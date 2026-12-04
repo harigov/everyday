@@ -182,13 +182,26 @@
           <button class="btn btn-primary" onclick={() => panels.openSettings('meetings')}>
             Set up meeting notes
           </button>
-        {:else if offer.autoRecord}
+        {:else if offer.autoRecord && offer.joinUrl}
+          <!-- Already in the call, or joining it yourself: record without
+               opening the link again. Or open it and record. -->
+          <button class="btn" disabled={meetings.starting} onclick={() => void answer('take')}>
+            Start recording
+          </button>
           <button
             class="btn btn-primary"
             disabled={meetings.starting}
             onclick={() => void answer('join')}
           >
-            {offer.joinUrl ? 'Join and start recording' : 'Start recording'}
+            {meetings.starting ? 'Starting…' : 'Join & start recording'}
+          </button>
+        {:else if offer.autoRecord}
+          <button
+            class="btn btn-primary"
+            disabled={meetings.starting}
+            onclick={() => void answer('take')}
+          >
+            {meetings.starting ? 'Starting…' : 'Start recording'}
           </button>
         {:else if offer.continues}
           <button class="btn" disabled={meetings.starting} onclick={() => void answer('fresh')}>

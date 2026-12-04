@@ -57,6 +57,9 @@ const {
   neighbourThread,
   openOnArrival,
   isBlankDraft,
+  messageIsDraftCopy,
+  draftsShownInThread,
+  messagesShownInThread,
   threadRange,
   categoryTabCount,
   parseTypedAddress,
@@ -1636,6 +1639,56 @@ assert.equal(followUpScope(null), null)
     'all of them held back, for reasons of their own: one sentence for All inboxes',
   )
 }
+
+// ── A draft being edited is the composer, not also a card in the thread ──
+
+const draftId = '0190ab12-cd34-7000-8000-000000000001'
+const simple = draftId.replace(/-/g, '')
+const copyHeader = `<aabbccddeeff00112233445566778899.draft-${simple}@example.com>`
+const otherDraft = '0190ab12-cd34-7000-8000-000000000002'
+
+assert.equal(messageIsDraftCopy(copyHeader, draftId), true)
+assert.equal(
+  messageIsDraftCopy(copyHeader.toUpperCase(), draftId),
+  true,
+  'headers arrive in either case',
+)
+assert.equal(messageIsDraftCopy(`<note.draft-${simple}@example.com>`, draftId), true)
+assert.equal(
+  messageIsDraftCopy(`<.draft-${simple}@example.com>`, draftId),
+  false,
+  'nothing before the mark',
+)
+assert.equal(messageIsDraftCopy(`<${simple}@example.com>`, draftId), false)
+assert.equal(messageIsDraftCopy(copyHeader, otherDraft), false, "somebody else's draft")
+assert.equal(messageIsDraftCopy('<ordinary@example.com>', draftId), false)
+
+const editing = {
+  draft: { id: draftId },
+  copies: [{ messageIdHeader: copyHeader }],
+}
+const unclaimed = {
+  draft: null,
+  copies: [{ messageIdHeader: copyHeader }],
+}
+const theirs = {
+  draft: { id: otherDraft },
+  copies: [{ messageIdHeader: `<ff.draft-${otherDraft.replace(/-/g, '')}@example.com>` }],
+}
+const shown = draftsShownInThread([editing, unclaimed, theirs], draftId)
+assert.deepEqual(
+  shown.map((card) => card.draft?.id ?? null),
+  [otherDraft],
+  'the open draft and an autosaved copy of it stay out of the thread',
+)
+assert.equal(draftsShownInThread([editing, theirs], null).length, 2, 'nothing open: every card')
+
+const messages = [{ messageIdHeader: '<ordinary@example.com>' }, { messageIdHeader: copyHeader }]
+assert.deepEqual(
+  messagesShownInThread(messages, draftId).map((message) => message.messageIdHeader),
+  ['<ordinary@example.com>'],
+)
+assert.equal(messagesShownInThread(messages, undefined).length, 2)
 
 await close()
 console.log('mail: all checks passed')

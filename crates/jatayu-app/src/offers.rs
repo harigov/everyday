@@ -1238,13 +1238,21 @@ fn meeting_panel(
         blocks,
         expires: None,
         actions: match phase {
+            // Before the call is joined. With a link, both: start recording
+            // (already in the meeting, or joining it yourself) and open the
+            // link and record. Without one, there is nothing to join.
             CardPhase::Join => {
-                let first = if payload.join_url.is_some() {
-                    "Join and start recording"
+                let start = Action::new("take", "Start recording").icon("mic");
+                let mut actions = if payload.join_url.is_some() {
+                    vec![
+                        start,
+                        Action::new("join", "Join & start recording").primary().icon("join"),
+                    ]
                 } else {
-                    "Start recording"
+                    vec![start.primary()]
                 };
-                vec![Action::new("join", first).primary().icon("join"), not_now("Not now")]
+                actions.push(not_now("Not now"));
+                actions
             }
             // An offer to carry on an earlier note: carrying it on, or a
             // new note -- the call that looked like a rejoin may be the next
@@ -3429,16 +3437,21 @@ mod tests {
         assert_eq!((shown.place.as_deref(), shown.join.as_deref()), (None, None));
         assert!(shown.people.is_empty() && shown.rsvp.is_none());
         assert_eq!(named(&shape(&card)), [("event", false)], "no brief, nothing more");
-        assert_eq!(ids(&card), [("join", "Start recording", true), ("notNow", "Not now", false)]);
-        assert_eq!(icons(&card), [Some("join"), Some("close")]);
+        assert_eq!(ids(&card), [("take", "Start recording", true), ("notNow", "Not now", false)]);
+        assert_eq!(icons(&card), [Some("mic"), Some("close")]);
 
         p.join_url = Some("https://us02web.zoom.us/j/123".into());
         let card = draw(CardPhase::Join, &p, None);
         assert_eq!(event(&card).unwrap().join.as_deref(), Some("Zoom"));
         assert_eq!(
             ids(&card),
-            [("join", "Join and start recording", true), ("notNow", "Not now", false)]
+            [
+                ("take", "Start recording", false),
+                ("join", "Join & start recording", true),
+                ("notNow", "Not now", false),
+            ]
         );
+        assert_eq!(icons(&card), [Some("mic"), Some("join"), Some("close")]);
     }
 
     #[test]
@@ -3761,7 +3774,7 @@ mod tests {
         assert_eq!(json["blocks"][0]["type"], "event");
         assert_eq!(json["blocks"][0]["when"], "16:21\u{2013}17:21");
         assert_eq!(json["blocks"][1]["type"], "list");
-        assert_eq!(json["actions"][0]["icon"], "join");
+        assert_eq!(json["actions"][0]["icon"], "mic");
         assert!(json.get("body").is_none(), "absent, not null");
     }
 

@@ -31,6 +31,8 @@
     threadRowDate,
     unifiedMailboxId,
     weekdayAndTime,
+    draftsShownInThread,
+    messagesShownInThread,
     searchPlace,
     withDateSections,
     withFollowUpSections,
@@ -402,9 +404,13 @@
       )
   }
   /** The open thread's drafts, but the one being written below, which is the
-   *  composer itself rather than a card. */
+   *  composer itself rather than a card -- including an autosaved copy that
+   *  came back as a card, or as a message, of its own. */
   const draftCards = $derived(
-    (mail.openThread?.drafts ?? []).filter((d) => !d.draft || d.draft.id !== mail.composing?.id),
+    draftsShownInThread(mail.openThread?.drafts ?? [], mail.composing?.id),
+  )
+  const threadMessages = $derived(
+    messagesShownInThread(mail.openThread?.messages ?? [], mail.composing?.id),
   )
 
   function categoryMoveItems(ids: ThreadId[], current: MailCategory | null): MenuItem[] {
@@ -2013,7 +2019,7 @@
           {#if phone.on}
             {@render subjectBlock(open)}
           {/if}
-          <MailThread messages={open.messages} expanded={mail.expanded} sending={open.sending} />
+          <MailThread messages={threadMessages} expanded={mail.expanded} sending={open.sending} />
           {#if draftCards.length > 0}
             <MailThreadDrafts drafts={draftCards} />
           {/if}

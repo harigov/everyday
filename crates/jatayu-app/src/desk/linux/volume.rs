@@ -121,6 +121,66 @@ fn write_mute(tool: Tool, mute: bool) -> Result<(), String> {
     }
 }
 
+/// Mute or unmute the default microphone.
+///
+/// A meeting app records from that microphone, so muting it is muting
+/// yourself in the call. The notes' loopback is the speakers, a different
+/// device, and keeps what the others say.
+pub(in crate::desk) fn set_input_muted(muted: bool) -> Result<(), String> {
+    let tool = input_tool()?;
+    let flag = if muted { "1" } else { "0" };
+    match tool {
+        Tool::Wpctl => run_input(tool, &["set-mute", "@DEFAULT_AUDIO_SOURCE@", flag]).map(drop),
+        Tool::Pactl => run_input(tool, &["set-source-mute", "@DEFAULT_SOURCE@", flag]).map(drop),
+    }
+}
+
+/// Whether the default microphone is muted now.
+pub(in crate::desk) fn input_muted() -> Result<bool, String> {
+    let tool = input_tool()?;
+    match tool {
+        Tool::Wpctl => {
+            let text = run_input(tool, &["get-volume", "@DEFAULT_AUDIO_SOURCE@"])?;
+            parse_wpctl(&text).map(|v| v.muted).ok_or_else(|| unreadable_input(tool, &text))
+        }
+        Tool::Pactl => {
+            let text = run_input(tool, &["get-source-mute", "@DEFAULT_SOURCE@"])?;
+            pactl_muted(&text).ok_or_else(|| unreadable_input(tool, &text))
+        }
+    }
+}
+
+fn input_tool() -> Result<Tool, String> {
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    Tool::found(&search).ok_or_else(|| "I can't mute the microphone on this computer.".to_string())
+}
+
+fn run_input(tool: Tool, args: &[&str]) -> Result<String, String> {
+    let ran = super::run(tool.program(), args).map_err(|e| {
+        tracing::warn!(error = %e, "the microphone mute could not be changed");
+        "The sound system didn't answer.".to_string()
+    })?;
+    if ran.success {
+        return Ok(ran.stdout);
+    }
+    tracing::warn!(tool = tool.program(), ?args, stderr = %ran.stderr.trim(), "microphone mute failed");
+    Err("There's no microphone on this computer to mute.".to_string())
+}
+
+fn unreadable_input(tool: Tool, text: &str) -> String {
+    tracing::warn!(tool = tool.program(), text, "could not read the microphone mute");
+    "I couldn't tell whether the microphone is muted.".to_string()
+}
+
+/// `pactl get-source-mute`'s answer: `Mute: yes` or `Mute: no`.
+fn pactl_muted(text: &str) -> Option<bool> {
+    match text.lines().find_map(|line| line.trim().strip_prefix("Mute:"))?.trim() {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
 /// Run the tool and give back what it printed, or the words to say that it
 /// would not.
 fn ask(tool: Tool, args: &[&str]) -> Result<String, String> {
@@ -250,6 +310,14 @@ mod tests {
         let over =
             "Volume: front-left: 78643 / 120% / 4.66 dB,   front-right: 78643 / 120% / 4.66 dB";
         assert_eq!(parse_pactl(over, "Mute: no"), Some(volume(120, false)));
+    }
+
+    #[test]
+    fn pactl_says_whether_a_microphone_is_muted() {
+        assert_eq!(pactl_muted("Mute: yes\n"), Some(true));
+        assert_eq!(pactl_muted("Mute: no\n"), Some(false));
+        assert_eq!(pactl_muted("Mute: maybe"), None);
+        assert_eq!(pactl_muted(""), None);
     }
 
     #[test]

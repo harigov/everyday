@@ -35,6 +35,7 @@
   import { agent } from '../lib/agent.svelte'
   import { api, fileUrl, fileVersion, mediaUrl, thumbnailUrl } from '../lib/api'
   import { APPS } from '../lib/apps'
+  import { growingBoxHeight } from '../lib/boxsize'
   import { clipboardPicture, mayBePicture } from '../lib/clipboard-picture'
   import { lookOf } from '../lib/companion'
   import { isReadable } from '../lib/documents'
@@ -501,21 +502,32 @@
     target?.focus()
   })
 
-  /** What the box was last sized for. */
-  let sized: { box: HTMLTextAreaElement | null; draft: string; width: number; rows: number } = {
+  /** What the box was last sized for. `height` is what it was pinned to. */
+  let sized: {
+    box: HTMLTextAreaElement | null
+    draft: string
+    width: number
+    rows: number
+    height: number
+  } = {
     box: null,
     draft: '',
     width: 0,
     rows: 0,
+    height: 0,
   }
+  /** The resting height, from `rows`, before a keystroke can collapse it. */
+  let floor = 0
 
   /**
    * Grow with what is typed, up to a limit, rather than scroll a slit.
    *
-   * Text added at the end can only add lines, so the box is let go to measure
-   * its own height only when something was taken out or changed, or the box
-   * itself is new or another width: doing it on every key laid the composer
-   * out twice per key for a height that had not changed.
+   * The resting height is the floor: the box only gets taller from there.
+   * Text added at the end can only add lines, so a measurement is trusted to
+   * shrink the box only when something was taken out or the box itself is new
+   * or another width. Letting it go to `auto` on every key, inside this flex
+   * row, reported the collapsed height, and pinning that made the sidebar's
+   * box shorter with every character.
    */
   function fit() {
     if (!box) return
@@ -523,16 +535,24 @@
     const width = box.clientWidth
     const rows = box.rows
     const was = sized
-    sized = { box, draft, width, rows }
-    if (
-      box !== was.box ||
-      width !== was.width ||
-      rows !== was.rows ||
-      !draft.startsWith(was.draft)
-    ) {
-      box.style.height = 'auto'
+    if (floor === 0 || box !== was.box || rows !== was.rows) {
+      const styled = box.style.height
+      box.style.height = ''
+      if (box.offsetHeight > 0) floor = box.offsetHeight
+      box.style.height = styled
     }
-    const height = `${Math.min(box.scrollHeight, max)}px`
+    const appended = draft.startsWith(was.draft)
+    const sameBox = box === was.box && width === was.width && rows === was.rows
+    // A wider or narrower box wraps differently, so its last height is not a
+    // floor. Only text added in the same box is: that can only add lines.
+    const grew = appended && sameBox
+    // Measure against the floor, not `auto`: in this flex row `auto` collapses
+    // and `scrollHeight` then reports the collapse.
+    if (!grew) box.style.height = `${Math.max(floor, 1)}px`
+    const next = growingBoxHeight(box.scrollHeight, floor, max, was.height, grew)
+    sized = { box, draft, width, rows, height: next }
+    box.style.overflowY = next >= max ? 'auto' : 'hidden'
+    const height = `${next}px`
     if (box.style.height !== height) box.style.height = height
   }
   $effect(() => {
@@ -2332,6 +2352,10 @@
   textarea {
     flex: 1;
     resize: none;
+    /* The rail starts at two lines. A keystroke used to measure the box while
+       it was collapsing and pin it shorter, then shorter again. */
+    min-height: calc(2lh + 2 * var(--sp-2) + 2px);
+    overflow-y: hidden;
     user-select: text;
     padding: var(--sp-2);
     border: 1px solid var(--border);
@@ -2347,6 +2371,7 @@
     border-color: var(--accent);
   }
   .page textarea {
+    min-height: calc(1lh + 12px);
     padding: 6px 0;
     border: 0;
     background: none;
