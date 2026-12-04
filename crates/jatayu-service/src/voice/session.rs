@@ -767,8 +767,12 @@ impl Session {
         self.send(VoiceOutput::Event(event));
     }
 
+    /// Told to the interface, and written to the log too: on screen it is one
+    /// line that goes as soon as the person speaks again.
     fn trouble(&self, message: impl Into<String>) {
-        self.emit(VoiceEvent::Trouble { message: message.into() });
+        let message = message.into();
+        tracing::warn!("voice: {message}");
+        self.emit(VoiceEvent::Trouble { message });
     }
 
     /// Tell the detector how much it takes, and the interface what the
