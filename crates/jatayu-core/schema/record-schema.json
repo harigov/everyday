@@ -5181,6 +5181,24 @@
               "goal"
             ],
             "type": "object"
+          },
+          {
+            "description": "Follow the helpers on a connection -- the coding agents a Paseo\ndaemon runs -- and tell the person, through the notices router, when\none finishes, fails, asks something or needs permission, and when the\nservice goes down and comes back. The long-running job of\n`docs/plans/notices.md`: it has no end of its own; it stops when it\nis cancelled. Steps like a watch ([`JobStatus::Waiting`] between\nlooks), with no model unless something changed.",
+            "properties": {
+              "connection": {
+                "description": "The connection's name, as Settings → Connections shows it.",
+                "type": "string"
+              },
+              "type": {
+                "const": "follow",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "connection"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -5219,6 +5237,10 @@
             "default": false,
             "description": "Ring them on a call with an update rather than writing it, when they\nare not already talking to the assistant -- the routine's \"call me\nwith it\".",
             "type": "boolean"
+          },
+          "draft": {
+            "description": "Draft a reply on their behalf when there is something to tell, in\ntheir words: \"draft my answer to whoever asked\". Others' words can\nstart a draft, never an action: the draft goes with the update, and\nsending it waits for the person. Empty: no draft.",
+            "type": "string"
           },
           "everyMinutes": {
             "default": 0,

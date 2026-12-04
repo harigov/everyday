@@ -58,6 +58,8 @@ const SETTINGS_PAGES: Record<SettingsTab, string> = {
   writing: 'the Mail writing tab, how they want mail written for them to sound',
   models: 'the Models tab, which model each kind of work runs on',
   ai: 'the AI features tab, what the models are used for: mail sorting and drafting, the quick asks in each app, writing help and voice typing',
+  notices:
+    'the Notices tab, what needs their answer, what they were told lately, their standing requests and how each source reaches them',
   assistant:
     "the Assistant tab, the assistant's own settings, including dreaming and whether, when and how hard it reaches out to them",
   runs: "the list of what the assistant did on its own, with today's contacts and its next look",

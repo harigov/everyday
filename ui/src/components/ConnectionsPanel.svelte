@@ -16,13 +16,23 @@
   // written once below under `.conn`, as `:global` rules, so five files do
   // not each carry a copy that drifts. Switches, the segmented choice and the
   // spinner are the shared ones in app.css.
+  //
+  // A connection to a service that runs helpers -- Paseo's coding agents --
+  // offers to follow them under its row: a background job that watches them
+  // and says, through the notices router, when one finishes, fails or needs
+  // the person. See `docs/plans/notices.md`, "Following helpers".
 
   import { onMount } from 'svelte'
+  import { api } from '../lib/api'
   import { connections } from '../lib/connections.svelte'
+  import { quietly } from '../lib/errors'
+  import { isLive, jobs } from '../lib/jobs.svelte'
+  import { notices } from '../lib/notices.svelte'
+  import { panels } from '../lib/panels.svelte'
   import { closesOnBack } from '../lib/phone.svelte'
   import { statusLabel, transportSummary } from '../lib/connections'
   import { plural } from '../lib/format'
-  import type { ConnectionId, ConnectionView } from '../lib/types'
+  import type { ConnectionId, ConnectionView, Job } from '../lib/types'
   import ConnectionAdd from './ConnectionAdd.svelte'
   import ConnectionDetail from './ConnectionDetail.svelte'
   import EmptyState from './EmptyState.svelte'
@@ -30,7 +40,31 @@
   import Loading from './Loading.svelte'
 
   // Loading, and reloading while this is open, last as long as the pane.
-  onMount(() => connections.watch())
+  // The jobs are read too, for which connections' helpers are followed.
+  onMount(() => {
+    void jobs.start()
+    void readFollows()
+    return connections.watch()
+  })
+
+  /**
+   * The follow jobs still going, read on their own. The jobs list holds
+   * only the newest hundred, and a follow job never ends by itself, so an
+   * old one falls off that list while it still follows -- and the row would
+   * offer to follow again what is being followed.
+   */
+  let liveFollows = $state<Job[]>([])
+
+  async function readFollows() {
+    if (!jobs.enabled) return
+    try {
+      const live = await api.jobs({ statuses: ['queued', 'running', 'waiting'] })
+      liveFollows = live.filter((j) => j.kind.type === 'follow')
+    } catch (e) {
+      // Only the "Following" line rests on it; the jobs list still answers.
+      await quietly(e)
+    }
+  }
 
   type Screen =
     { kind: 'list' } | { kind: 'add' } | { kind: 'detail'; id: ConnectionId; fresh: boolean }
@@ -44,6 +78,60 @@
 
   function added(v: ConnectionView) {
     screen = { kind: 'detail', id: v.connection.id, fresh: true }
+  }
+
+  /**
+   * Whether a connection's server is a service with helpers to follow.
+   *
+   * The same test as `helper_spec` in `jatayu_core::connection`: the name
+   * the server gave itself when it was reached -- never the preset, which a
+   * person may change -- and the two tools following needs, listing helpers
+   * and passing words on. Paseo's agent daemon is the one service so far.
+   */
+  function hasHelpers(v: ConnectionView): boolean {
+    const tools = new Set(v.state.tools.map((t) => t.name))
+    return (
+      v.state.server?.name === 'agent-mcp' &&
+      tools.has('list_agents') &&
+      tools.has('send_agent_prompt')
+    )
+  }
+
+  /**
+   * Whether a follow job that has not stopped follows this connection. A
+   * follow job names its connection as Settings shows it, which the service
+   * matches without minding case or spaces at the ends -- so this does too.
+   *
+   * The jobs list's copy of a job is the newer one when it has it -- a stop
+   * pressed under What it did lands there -- and the follow jobs read on
+   * their own fill in the ones too old for the list.
+   */
+  function following(v: ConnectionView): boolean {
+    const name = v.connection.name.trim().toLowerCase()
+    const listed = new Set(jobs.jobs.map((j) => j.id))
+    return [...jobs.jobs, ...liveFollows.filter((j) => !listed.has(j.id))].some(
+      (j) =>
+        j.kind.type === 'follow' &&
+        isLive(j) &&
+        (j.kind.connection.trim().toLowerCase() === name || j.kind.connection === v.connection.id),
+    )
+  }
+
+  /** Connections whose Follow is under way, so a double press does nothing. */
+  let starting = $state(new Set<ConnectionId>())
+
+  async function follow(v: ConnectionView) {
+    const id = v.connection.id
+    if (starting.has(id)) return
+    starting = new Set(starting).add(id)
+    try {
+      // Puts the job in the jobs store too, so "Following" shows at once
+      // rather than when its change comes round.
+      await notices.follow(id)
+    } finally {
+      starting.delete(id)
+      starting = new Set(starting)
+    }
   }
 
   /** What the list says under a name: the service it is, and where it goes. */
@@ -122,6 +210,35 @@
                   <span class="dot"></span>{statusLabel(v.status)}
                 </span>
               </button>
+              <!-- Beside the row rather than in it: the row is a button that
+                   opens the connection, and a button cannot hold another. -->
+              {#if hasHelpers(v) && jobs.enabled && (v.connection.enabled || following(v))}
+                <div class="follow">
+                  {#if following(v)}
+                    <span class="following">Following</span>
+                    <span class="why">
+                      You are told when one of its agents finishes, fails or needs you. Stop it
+                      under
+                      <button class="link" onclick={() => panels.openSettings('runs')}>
+                        What it did</button
+                      >.
+                    </span>
+                  {:else}
+                    <span class="why">
+                      Jatayu can watch its agents and tell you when one finishes, fails or needs
+                      you, wherever you are.
+                    </span>
+                    <button
+                      class="btn btn-outline btn-sm"
+                      disabled={starting.has(v.connection.id)}
+                      aria-label="Follow the agents on {v.connection.name}"
+                      onclick={() => void follow(v)}
+                    >
+                      Follow its agents
+                    </button>
+                  {/if}
+                </div>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -208,6 +325,32 @@
     white-space: nowrap;
     font-size: var(--text-xs);
     color: var(--fg-faint);
+  }
+
+  /* Following a connection's helpers: one line under its row, set in to
+     where the row's own text starts. */
+  .follow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-1) var(--sp-3);
+    padding: 0 var(--sp-3) var(--sp-2);
+  }
+  .follow .why {
+    flex: 1;
+    min-width: 12rem;
+    font-size: var(--text-xs);
+    color: var(--fg-subtle);
+    line-height: var(--leading-normal);
+  }
+  .follow .btn {
+    flex: none;
+  }
+  .following {
+    flex: none;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: color-mix(in oklab, var(--success) 80%, var(--fg));
   }
 
   /* ── Shared by this tab's other files ──────────────────────────────── */

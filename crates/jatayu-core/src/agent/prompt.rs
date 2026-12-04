@@ -749,14 +749,22 @@ pub fn system_prompt(
 /// note quotes job updates written from web pages. Each part is cleaned of the
 /// tag's name, so nothing quoted in one can close the note early.
 pub fn turn_note(now: &jiff::Zoned, parts: &NoteParts<'_>) -> String {
-    note_with(now, parts, false)
+    note_with(now, parts, None)
 }
 
 /// [`turn_note`] for a turn that is being talked: what is written is read
 /// aloud. With this turn's message rather than in the preamble, so a thread
 /// moving between typing and talking keeps its cached prefix.
 pub fn spoken_turn_note(now: &jiff::Zoned, parts: &NoteParts<'_>) -> String {
-    note_with(now, parts, true)
+    note_with(now, parts, Some(SPOKEN_NOTE))
+}
+
+/// [`spoken_turn_note`] for a voice message sent through a chat, where no
+/// voice session is open: the reply goes back as a voice message, and
+/// nothing is said about ending a conversation out loud -- see
+/// [`VOICE_MESSAGE_NOTE`].
+pub fn voice_message_turn_note(now: &jiff::Zoned, parts: &NoteParts<'_>) -> String {
+    note_with(now, parts, Some(VOICE_MESSAGE_NOTE))
 }
 
 /// What the application says on one turn, besides the clock -- see
@@ -802,6 +810,58 @@ macro_rules! pronunciation_tool {
 /// that [`SPOKEN_NOTE`], which tells the model about it, cannot name another.
 pub const PRONUNCIATION_TOOL: &str = pronunciation_tool!();
 
+/// The opening sentence of how a spoken reply is said, shared by
+/// [`SPOKEN_NOTE`] and [`VOICE_MESSAGE_NOTE`].
+macro_rules! spoken_answer_first {
+    () => {
+        "Answer first, in a sentence or two. If the full answer is long, give the gist and offer \
+         the rest. Use contractions, everyday words and short sentences, the way people talk."
+    };
+}
+
+/// What a spoken turn is told about saying it well, besides how the reply
+/// reaches the person and how the conversation ends: shared by
+/// [`SPOKEN_NOTE`] and [`VOICE_MESSAGE_NOTE`].
+macro_rules! spoken_rules {
+    () => {
+        concat!(
+            "Make it easy to hear:\n\
+             - No Markdown, headings, bullets, tables, links, code, emoji, ids, email addresses \
+             or file paths. Say where a thing is instead: \"it's in your notes\".\n\
+             - For several items, say how many there are, then give each its own short sentence \
+             on its own line: \"You've got three things today.\nThe dentist at ten.\nThen lunch \
+             with Sam.\nAnd the report's due at five.\"\n\
+             - Say numbers, dates, times and amounts the way a person says them: \"half past \
+             two\", \"Friday the twenty-eighth\", \"about twelve hundred dollars\".\n\
+             - To stress a word, put it at the end of a short sentence (\"It's on Friday. Not \
+             Thursday.\"), never in capitals or asterisks. Let ! ? \u{2026} and dashes carry \
+             feeling and pauses.\n\
+             - Write a name or word the voice is likely to say wrong as {word|respelling}: plain \
+             letters, syllables split by hyphens, the stressed one in capitals -- \
+             {Siobhan|shiv-AWN}, {Nguyen|win}, {quinoa|KEEN-wah}. Only the word is shown on \
+             screen. Leave everyday words alone. If they tell you a word is said differently, \
+             call ",
+            pronunciation_tool!(),
+            " with how they say it.\n\n\
+             What they say reaches you through speech recognition, which mishears -- names, \
+             numbers and unusual words most of all. Read it in the likeliest sense, using what \
+             their records hold: their contacts, projects and calendar. If a misheard word would \
+             change what you do -- who a message goes to, an amount, a day -- check that one \
+             detail in a few words before acting. Otherwise act, and say the detail back as you \
+             confirm: \"Done. The dentist is now Friday at three.\"\n\n\
+             What they ask you out loud to do with their tasks, calendar, library or notes -- \
+             add, finish, move, schedule, reschedule, cancel, remove, record -- they have \
+             already said yes to: do it without asking them to confirm, then say in a few words \
+             what you did.\n\n\
+             They are not watching a screen: there are no choice buttons and no checklist. When \
+             a choice comes down to taste, say two or three options in one sentence that ends in \
+             the question, and act on the answer. For a long job, say the steps in one sentence \
+             before you start. When you make a picture, say what it is and where they will find \
+             it."
+        )
+    };
+}
+
 /// What a spoken turn is told about being spoken.
 ///
 /// The voices read exactly what they are given, and the delivery is in the
@@ -828,42 +888,12 @@ pub const PRONUNCIATION_TOOL: &str = pronunciation_tool!();
 /// are never read out.
 const SPOKEN_NOTE: &str = concat!(
     "The person is talking to you, and your reply is read aloud exactly as written. Keep the \
-     personality they asked for; this is only about what works out loud.\n\n\
-     Answer first, in a sentence or two. If the full answer is long, give the gist and offer the \
-     rest. Use contractions, everyday words and short sentences, the way people talk. The voice \
-     already fills a wait with a few words of its own, so don't say you are thinking, looking or \
-     checking: just answer.\n\n\
-     Make it easy to hear:\n\
-     - No Markdown, headings, bullets, tables, links, code, emoji, ids, email addresses or file \
-     paths. Say where a thing is instead: \"it's in your notes\".\n\
-     - For several items, say how many there are, then give each its own short sentence on its \
-     own line: \"You've got three things today.\nThe dentist at ten.\nThen lunch with Sam.\nAnd \
-     the report's due at five.\"\n\
-     - Say numbers, dates, times and amounts the way a person says them: \"half past two\", \
-     \"Friday the twenty-eighth\", \"about twelve hundred dollars\".\n\
-     - To stress a word, put it at the end of a short sentence (\"It's on Friday. Not \
-     Thursday.\"), never in capitals or asterisks. Let ! ? \u{2026} and dashes carry feeling and \
-     pauses.\n\
-     - Write a name or word the voice is likely to say wrong as {word|respelling}: plain \
-     letters, syllables split by hyphens, the stressed one in capitals -- {Siobhan|shiv-AWN}, \
-     {Nguyen|win}, {quinoa|KEEN-wah}. Only the word is shown on screen. Leave everyday words \
-     alone. If they tell you a word is said differently, call ",
-    pronunciation_tool!(),
-    " with how they say it.\n\n\
-     What they say reaches you through speech recognition, which mishears -- names, numbers and \
-     unusual words most of all. Read it in the likeliest sense, using what their records hold: \
-     their contacts, projects and calendar. If a misheard word would change what you do -- who a \
-     message goes to, an amount, a day -- check that one detail in a few words before acting. \
-     Otherwise act, and say the detail back as you confirm: \"Done. The dentist is now Friday at \
-     three.\"\n\n\
-     What they ask you out loud to do with their tasks, calendar, library or notes -- add, \
-     finish, move, schedule, reschedule, cancel, remove, record -- they have already said yes \
-     to: do it without asking them to confirm, then say in a few words what you did.\n\n\
-     They are not watching a screen: there are no choice buttons and \
-     no checklist. When a choice comes down to taste, say two or three options in one sentence \
-     that ends in the question, and act on the answer. For a long job, say the steps in one \
-     sentence before you start. When you make a picture, say what it is and where they will \
-     find it.\n\n\
+     personality they asked for; this is only about what works out loud.\n\n",
+    spoken_answer_first!(),
+    " The voice already fills a wait with a few words of its own, so don't say you are \
+     thinking, looking or checking: just answer.\n\n",
+    spoken_rules!(),
+    "\n\n\
      Whenever they make clear they are done talking for now, however they put it -- \"that's \
      all\", \"nothing else\", \"I don't have anything else\", \"no, that's it\", \"I'm done\", \
      \"we're done\", \"bye\", \"talk to you later\", or no when you asked whether there is \
@@ -875,7 +905,24 @@ const SPOKEN_NOTE: &str = concat!(
      there is."
 );
 
-fn note_with(now: &jiff::Zoned, parts: &NoteParts<'_>, spoken: bool) -> String {
+/// [`SPOKEN_NOTE`] for a voice message sent through a chat: what they said
+/// was heard from a recording, and the reply goes back as text and as a
+/// voice message of it. No session is open, so nothing ends it and there is
+/// no voice filling the wait -- the tool [`SPOKEN_NOTE`] names for ending
+/// one is not offered there, and a note that told the model to call it would
+/// only have it try a tool it was not given.
+const VOICE_MESSAGE_NOTE: &str = concat!(
+    "The person sent you this as a voice message, and your reply goes back to them as a voice \
+     message too, read aloud exactly as written. Keep the personality they asked for; this is \
+     only about what works out loud.\n\n",
+    spoken_answer_first!(),
+    " Don't say you are thinking, looking or checking: just answer.\n\n",
+    spoken_rules!()
+);
+
+/// What a turn is told, with `spoken` -- [`SPOKEN_NOTE`] or
+/// [`VOICE_MESSAGE_NOTE`] -- after the screen when it is talked.
+fn note_with(now: &jiff::Zoned, parts: &NoteParts<'_>, spoken: Option<&str>) -> String {
     let mut out = format!(
         "<{NOTE_TAG}>\nIt is {}, {} in {}.",
         now.strftime("%A %-d %B %Y"),
@@ -895,8 +942,8 @@ fn note_with(now: &jiff::Zoned, parts: &NoteParts<'_>, spoken: bool) -> String {
     if let Some(screen) = parts.screen {
         paragraph(screen);
     }
-    if spoken {
-        paragraph(SPOKEN_NOTE);
+    if let Some(spoken) = spoken {
+        paragraph(spoken);
     }
     for more in &parts.more {
         paragraph(more);
@@ -922,6 +969,41 @@ pub(super) fn without_tag(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod voice_message_note_tests {
+    use super::*;
+
+    fn now() -> jiff::Zoned {
+        jiff::civil::date(2026, 12, 3).at(9, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap()
+    }
+
+    /// A voice message through a chat is told how to be said out loud, as a
+    /// session is, and that the reply goes back as a voice message -- but
+    /// not to end a conversation with a tool it is not given.
+    #[test]
+    fn a_voice_message_is_told_how_to_be_heard_and_nothing_about_ending_a_session() {
+        let parts = NoteParts::default();
+        let note = voice_message_turn_note(&now(), &parts);
+        assert!(note.contains("sent you this as a voice message"), "{note}");
+        assert!(note.contains("goes back to them as a voice message"), "{note}");
+        assert!(!note.contains(END_VOICE_TOOL), "{note}");
+        assert!(!note.contains("say a short goodbye"), "{note}");
+        assert!(!note.contains("The voice already fills a wait"), "{note}");
+        for shared in [
+            "Answer first, in a sentence or two",
+            "just answer",
+            "speech recognition, which mishears",
+            PRONUNCIATION_TOOL,
+            "find it.",
+        ] {
+            assert!(note.contains(shared), "{shared:?}: {note}");
+        }
+        let session = spoken_turn_note(&now(), &parts);
+        assert!(session.contains(&format!("call {END_VOICE_TOOL} and say a short goodbye")));
+        assert!(session.contains("The voice already fills a wait"));
+    }
 }
 
 #[cfg(test)]

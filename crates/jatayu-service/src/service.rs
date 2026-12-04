@@ -202,6 +202,9 @@ pub struct Service {
     /// Where background updates go: the open voice sessions, and what is
     /// held for them during quiet hours. See [`crate::reach`].
     pub(crate) reach: crate::reach::ReachState,
+    /// The notices router: everything the assistant tells the person goes
+    /// through it. See `crate::notices`.
+    pub(crate) notices: crate::notices::NoticeRouter,
     /// Money's session state: bank sign-ins in flight and one sync lock per
     /// link. See [`crate::money::MoneyRuntime`].
     pub(crate) money: crate::money::MoneyRuntime,
@@ -279,6 +282,7 @@ impl Service {
             chat: crate::chat::ChatHub::default(),
             jobs: crate::jobs::JobRuntime::default(),
             reach: crate::reach::ReachState::default(),
+            notices: crate::notices::NoticeRouter::default(),
             money: crate::money::MoneyRuntime::default(),
             desk: RwLock::new(None),
             desk_asker: RwLock::new(None),
@@ -662,6 +666,10 @@ impl Service {
     /// it. A service with no sink drops its remarks, which is the right
     /// behaviour for the CLI.
     pub fn set_events(&self, sink: Arc<dyn EventSink>) {
+        // Every desktop notification passes the notices router on its way
+        // through, which records it and hands it on unchanged -- see
+        // `crate::notices::sink`.
+        let sink = self.notices.wrap(sink);
         *self.events.write().unwrap() = sink.clone();
         // The supervisor raises its own change events -- see `set_events`'s
         // own doc -- and `jatayu-app` composes a fresh fanout every time a
@@ -682,7 +690,10 @@ impl Service {
     /// proven without an actual sleep.
     pub fn set_clock(&self, clock: Arc<dyn Clock>) {
         let now = clock.now();
-        *self.clock.write().unwrap() = clock;
+        *self.clock.write().unwrap() = clock.clone();
+        // The notices router keeps its own handle, for the sink's records
+        // made outside any `Service` call.
+        self.notices.shared.set_clock(clock);
         // The mail budgets were seeded from whichever clock was current when
         // this service was built, and a token bucket will not refill from a
         // moment earlier than the one it last saw. Left alone, a clock set in
@@ -1757,6 +1768,7 @@ impl Service {
         crate::extract::queue::prefetch_later(self, &vault, files.clone());
         let turned = crate::agent::run_turn_routed(crate::agent::Turn {
             caller_withheld,
+            spoken_confidence: None,
             service: self.clone(),
             vault,
             pending: self.pending(),

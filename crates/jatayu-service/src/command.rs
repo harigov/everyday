@@ -295,6 +295,17 @@ const IDLE: &[&str] = &[
     "documents_status",
     "record_phone_health",
     "screen_time_collector",
+    // Polled every twenty seconds by the notices' store while its window is
+    // showing, so "Needs you" stays current. A window left open on Settings
+    // would otherwise keep the key in memory for ever; a tap on a notice
+    // sends a `touch` of its own.
+    "list_notices",
+    "notice_settings",
+    // Sent by that same window when a poll draws a notice it had not shown
+    // -- and every desktop notification is one, a new mail's among them --
+    // so a window left open on Recent would defer the lock each time
+    // somebody wrote. Drawing is not somebody looking.
+    "mark_notices_seen",
 ];
 
 /// Commands that are not somebody using the vault when a paired device sends
@@ -408,7 +419,10 @@ fn assert_declared_matches_touched(
     // Not a record at all -- the vault's own settings, or a supervisor
     // task's status -- so there is nothing in `touched` that could ever
     // name one. See `Kind`'s own `TryFrom<Kind> for RecordKind`.
-    if matches!(kind, Kind::Settings | Kind::BackgroundTask | Kind::AssistantBook | Kind::Trash) {
+    if matches!(
+        kind,
+        Kind::Settings | Kind::BackgroundTask | Kind::AssistantBook | Kind::Trash | Kind::Notice
+    ) {
         return;
     }
     if KNOWN_MISMATCHES.contains(&name) {
@@ -924,6 +938,15 @@ mod tests {
             // its status. See `crate::backup::task`.
             "run_backup",
             "cancel_backup",
+            // Answering a notice and marking notices seen write only the
+            // router's log, which is bookkeeping about how the person was
+            // reached and raises no change (see `jatayu_core::vault::notices`).
+            // What an answer sets off -- a helper allowed, a turn about a job
+            // -- announces itself, as `confirm_tool_call`'s does; the window
+            // that answered or marked has the result in hand, and other
+            // windows see it at their next poll of `list_notices`.
+            "answer_notice",
+            "mark_notices_seen",
         ];
         for command in catalog() {
             if command.effect.is_write() && !INVISIBLE.contains(&command.name) {

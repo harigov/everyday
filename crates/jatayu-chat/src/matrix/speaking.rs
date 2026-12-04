@@ -14,10 +14,10 @@ use super::MatrixConnector;
 use super::errors::classify;
 use super::rooms;
 use super::rules::{self, MAX_MARKDOWN_BYTES};
-use crate::connector::{ChatError, ChatId, MessageRef, Question, Shown};
+use crate::connector::{ChatError, ChatId, MessageRef, Question, Shown, Voiced};
 use matrix_sdk::Room;
 use matrix_sdk::RoomState;
-use matrix_sdk::attachment::{AttachmentConfig, AttachmentInfo, BaseImageInfo};
+use matrix_sdk::attachment::{AttachmentConfig, AttachmentInfo, BaseAudioInfo, BaseImageInfo};
 use matrix_sdk::ruma::UInt;
 use matrix_sdk::ruma::events::reaction::ReactionEventContent;
 use matrix_sdk::ruma::events::relation::Annotation;
@@ -184,6 +184,46 @@ impl MatrixConnector {
             )
             .await
             .map_err(|e| classify(e.client_api_error_kind(), false, "send a picture", &e))?;
+        Ok(rules::message_ref(&sent.event_id))
+    }
+
+    /// Send the assistant's reply, said aloud, as a voice message: an
+    /// `m.audio` marked as a voice note (`org.matrix.msc3245.voice`), with its
+    /// length and its waveform, so the owner's app draws it as one and plays
+    /// it in place. Uploaded encrypted when the room is, by the SDK. No
+    /// caption, for the reason [`Self::show_impl`] gives: the words are in the
+    /// written reply before it.
+    ///
+    /// The SDK writes the extensible block clients draw the bars from only
+    /// when it is given both the length and a waveform, so a clip that came
+    /// without one is given a flat one.
+    pub(super) async fn speak_impl(
+        &self,
+        chat: &ChatId,
+        clip: &Voiced,
+    ) -> Result<MessageRef, ChatError> {
+        let room = self.encrypted_room(chat).await?;
+        let mime: mime::Mime = clip
+            .mime
+            .parse()
+            .ok()
+            .filter(|given: &mime::Mime| given.type_() == mime::AUDIO)
+            .unwrap_or_else(|| "audio/ogg".parse().expect("a valid type"));
+        let waveform = if clip.waveform.is_empty() { vec![0.5; 8] } else { clip.waveform.clone() };
+        let info = AttachmentInfo::Voice(BaseAudioInfo {
+            duration: Some(clip.duration),
+            size: UInt::new(clip.bytes.len() as u64),
+            waveform: Some(waveform),
+        });
+        let sent = room
+            .send_attachment(
+                clip.filename.clone(),
+                &mime,
+                clip.bytes.clone(),
+                AttachmentConfig::new().info(info),
+            )
+            .await
+            .map_err(|e| classify(e.client_api_error_kind(), false, "send a voice message", &e))?;
         Ok(rules::message_ref(&sent.event_id))
     }
 

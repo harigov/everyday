@@ -95,8 +95,16 @@ tracing = "0.1"
 # came in 0.13 and 0.14, which changed the signatures ruma 0.17 calls, so
 # `vendor/` holds 0.12.1 with them backported (its CHANGELOG says how). Goes
 # when matrix-sdk moves to ruma-identifiers-validation 0.14 or later.
+#
+# sherpa-onnx 2.0.1's Rust wrapper drops the per-token log-probabilities its
+# native library writes for Parakeet (`ys_log_probs`), which are how sure the
+# recogniser was of a spoken turn, and loses a whole result over one `nan` in
+# them. `vendor/` holds 2.0.1 reading them (its CHANGELOG says how); the
+# native library, from `sherpa-onnx-sys`, is untouched. Goes when upstream's
+# wrapper reads them.
 [patch.crates-io]
 ruma-identifiers-validation = { path = "vendor/ruma-identifiers-validation" }
+sherpa-onnx = { path = "vendor/sherpa-onnx" }
 
 # What `make build` (a bare `cargo tauri build`) makes: the app you run
 # yourself, optimised, and built for the time it takes. No cross-crate LTO,

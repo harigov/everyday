@@ -98,6 +98,66 @@ pub(in crate::agent) fn ask_owner_tool(asker: Arc<dyn Asker>) -> PortableDynamic
     )
 }
 
+/// The asker a turn's questions go through when it has one ([`Reach::asker`]):
+/// the run's own, asking exactly as it did, with each question `ask_owner`
+/// puts recorded with the notices router as an open notice from the
+/// `questions` source -- so the person's standing requests and "what needs
+/// me?" see it -- and settled when the answer comes back, or withdrawn when
+/// none does or the run goes away first. See [`OpenQuestion`].
+///
+/// Confirmations pass straight through: the gate records those itself, as it
+/// does a question asked on a turn's own card (`ConfirmGate::put_to_person`).
+/// `run_turn` wraps the asker a turn was given and never adds one, so
+/// whether a turn has an asker -- which decides a great deal -- is unchanged.
+pub(in crate::agent) struct RecordingAsker {
+    pub(in crate::agent) inner: Arc<dyn Asker>,
+    pub(in crate::agent) service: Arc<Service>,
+    /// Who the person sees asking: the routine's name, the job's title.
+    pub(in crate::agent) asks_as: String,
+}
+
+impl Asker for RecordingAsker {
+    fn confirm(
+        &self,
+        kind: &str,
+        subject: &str,
+        can_park: bool,
+        site: Option<&str>,
+    ) -> futures::future::BoxFuture<'static, ConfirmAnswer> {
+        self.inner.confirm(kind, subject, can_park, site)
+    }
+
+    fn ask(
+        &self,
+        question: String,
+        choices: Vec<String>,
+    ) -> futures::future::BoxFuture<'static, Option<String>> {
+        use jatayu_core::notice::{Channel, NoticeState};
+        let id = format!("ask-{}", uuid::Uuid::now_v7());
+        let sent = if self.inner.asks_in_chat() { Channel::Chat } else { Channel::Panel };
+        let detail = if choices.is_empty() {
+            String::new()
+        } else {
+            format!("Choices: {}", choices.join("; "))
+        };
+        let open =
+            OpenQuestion::raise(&self.service, &self.asks_as, &question, &detail, &id, &[sent]);
+        let asked = self.inner.ask(question, choices);
+        Box::pin(async move {
+            let answer = asked.await;
+            match &answer {
+                Some(_) => open.settle(NoticeState::Answered, "answered"),
+                None => open.settle(NoticeState::Withdrawn, "no answer came"),
+            }
+            answer
+        })
+    }
+
+    fn asks_in_chat(&self) -> bool {
+        self.inner.asks_in_chat()
+    }
+}
+
 /// The longest question `ask_owner` will put to a person, in characters.
 pub(in crate::agent) const MAX_QUESTION_CHARS: usize = 400;
 /// The longest one choice may be.

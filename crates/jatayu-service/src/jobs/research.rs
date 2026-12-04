@@ -234,6 +234,7 @@ pub(super) fn ask(job: &Job) -> (&str, &str) {
         JobKind::Task { title, .. } => (title.as_str(), ""),
         JobKind::Watch { what, .. } => (what.as_str(), ""),
         JobKind::Project { goal, brief } => (goal.as_str(), brief.as_str()),
+        JobKind::Follow { connection } => (connection.as_str(), ""),
     }
 }
 

@@ -124,6 +124,7 @@ const KINDS = [
   'transcript',
   'assistantBook',
   'trash',
+  'notice',
 ]
 
 for (const kind of KINDS) {

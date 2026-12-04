@@ -27,7 +27,7 @@ pub(crate) fn parse_command(text: &str) -> Option<Command> {
 }
 
 /// Something for a chat's worker to do, in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Work {
     /// Run this as a turn. `reply_to` is the message of the relay's own the
     /// owner sent it as a reply to, when they did: if that was a background
@@ -40,6 +40,12 @@ pub(crate) enum Work {
     /// A file that is not a picture to look at, and what was written with it.
     /// Held and run exactly as [`Work::Show`] is.
     Hand { document: Document, caption: String },
+    /// A voice note: run as a spoken turn on what it says, and answered with
+    /// a voice message as well as the written reply. Never held: it is the
+    /// words, and takes anything held with it as words do. `reply_to` as for
+    /// [`Work::Say`]; `listened` is what the dispatcher already heard of it,
+    /// when a question was waiting and it had to know.
+    Speak { clip: Document, reply_to: Option<MessageRef>, listened: Listened },
     /// `!new`.
     New,
     /// `!help`.
@@ -58,7 +64,7 @@ impl Work {
 }
 
 /// What the dispatcher does with one thing the owner did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Route {
     /// `!stop`: act now, not in turn.
     Stop,
@@ -70,6 +76,11 @@ pub(crate) enum Route {
     Hold { question: MessageRef, choice: Choice },
     /// It is not an answer: withdraw the question, then carry on with this.
     DeclineThen(Work),
+    /// A voice note while a question waits: whether it answers it is in its
+    /// words, which the dispatcher cannot wait to hear. Heard on a task of
+    /// its own, and routed again once it has been -- see [`route_heard`].
+    /// What the owner sends meanwhile waits for it: see [`acts_at_once`].
+    Listen { clip: Document, reply_to: Option<MessageRef> },
     /// Do this in turn.
     Queue(Work),
     /// A call: answer it in turn, if the line is free -- which only the
@@ -99,6 +110,12 @@ pub(crate) enum Route {
 /// * `!stop` is never queued.
 /// * A picture or a file never answers a question. It is the owner moving
 ///   on, as typed text that is not an answer is.
+/// * A voice note is the owner speaking. With nothing waiting it is queued to
+///   be heard and answered. With a question waiting it is listened to first
+///   ([`Route::Listen`]): it answers a yes-or-no question only if it says a
+///   plain yes or no, and a routine's free question with whatever it says,
+///   as typed words would -- in both cases only when the recogniser was sure
+///   enough of the words ([`route_heard`]).
 /// * A call, its keys and its hang-up never answer a question either,
 ///   and never decline one: the owner phoning is not the owner replying.
 ///
@@ -132,6 +149,17 @@ pub(crate) fn route(
         Incoming::Handed { document, caption, at, .. } => {
             let work = Work::Hand { document, caption: caption.trim().to_string() };
             route_sent(work, at, asked, now, stale_after)
+        }
+        Incoming::Spoke { clip, reply_to, at, .. } => {
+            if let Some(hours) = stale_hours(at, now, stale_after) {
+                return Route::Queue(Work::Reply(catch_up_reply(hours)));
+            }
+            match asked {
+                Asked::Nothing => {
+                    Route::Queue(Work::Speak { clip, reply_to, listened: Listened::NotYet })
+                }
+                Asked::Unsent | Asked::Sent(_) | Asked::Open => Route::Listen { clip, reply_to },
+            }
         }
         Incoming::Said { text, at, reply_to, .. } => {
             let text = text.trim();
@@ -167,6 +195,34 @@ pub(crate) fn route(
     }
 }
 
+/// Whether `item` is acted on the moment it arrives even while a voice note
+/// sent before it is still being heard. Everything else waits for that note:
+/// the order the owner's messages come in is part of what they mean, and a
+/// "yes" spoken before "and add ..." is typed must answer the question before
+/// the typed words can decline it.
+///
+/// The exceptions are what never waits behind a turn either: a fresh `!stop`,
+/// and a call, its keys and its hang-up -- a call rings out at its own
+/// `expires`, and a hang-up held back would leave the line engaged. None of
+/// them answers or declines a question, apart from `!stop`, whose whole point
+/// is to be obeyed at once.
+pub(crate) fn acts_at_once(item: &Incoming, now: Timestamp, stale_after: SignedDuration) -> bool {
+    match item {
+        Incoming::Called { .. } | Incoming::CallKeys { .. } | Incoming::CallEnded { .. } => true,
+        // A `!stop` too old to obey becomes a catch-up reply, which takes its
+        // place in line like any other.
+        Incoming::Said { text, at, .. } => {
+            parse_command(text) == Some(Command::Stop)
+                && stale_hours(*at, now, stale_after).is_none()
+        }
+        Incoming::Showed { .. }
+        | Incoming::Handed { .. }
+        | Incoming::Spoke { .. }
+        | Incoming::Chose { .. }
+        | Incoming::Unreadable { .. } => false,
+    }
+}
+
 /// What a picture or a file is for: not run if it is too old, and otherwise
 /// queued -- after declining a question it did not answer, if one was
 /// waiting.
@@ -185,6 +241,66 @@ fn route_sent(
         // A picture or a file answers no question: the owner has moved on.
         Asked::Unsent | Asked::Sent(_) | Asked::Open => Route::DeclineThen(work),
     }
+}
+
+/// What a voice note that was listened to while a question waited is for,
+/// now that its words are known. `asked` is the question that is waiting now,
+/// if it is still the one that was waiting when the note arrived; any other
+/// is not this note's to answer, and is passed in as [`Asked::Nothing`].
+///
+/// * A yes-or-no question is answered by words that are a plain yes or no
+///   ([`spoken_answer`]), and by nothing else.
+/// * A routine's own question is answered by whatever the note says, as it
+///   is by whatever is typed ([`route`]): the words themselves
+///   ([`spoken_words`]).
+/// * In both cases only when the recogniser was sure enough of the words
+///   ([`jatayu_core::notice::sure_enough`]). Words it was not sure of are
+///   never taken as an answer: a misheard yes would approve something, and a
+///   misheard answer would be acted on by a routine with nobody to check it.
+/// * Anything else -- other words, words the recogniser was not sure of,
+///   nothing heard at all -- is the owner moving on, as typed words that are
+///   not an answer are: the question is declined and the note is run as a
+///   message, with what was heard of it, so it is not heard twice, and the
+///   assistant answers what it made of the words in its own reply.
+/// * With nothing (of its own) waiting, it is simply run.
+pub(crate) fn route_heard(
+    clip: Document,
+    reply_to: Option<MessageRef>,
+    listened: Listened,
+    asked: Asked<'_>,
+) -> Route {
+    let work = |listened| Work::Speak { clip, reply_to, listened };
+    match asked {
+        Asked::Nothing => Route::Queue(work(listened)),
+        Asked::Unsent | Asked::Sent(_) => match spoken_answer(&listened) {
+            Some(choice) => Route::Answer(choice),
+            None => Route::DeclineThen(work(listened)),
+        },
+        Asked::Open => match spoken_words(&listened) {
+            Some(words) => Route::AnswerText(words),
+            None => Route::DeclineThen(work(listened)),
+        },
+    }
+}
+
+/// What a voice note says, trimmed, if the recogniser was sure enough of it
+/// ([`jatayu_core::notice::sure_enough`]) and it says anything at all.
+pub(crate) fn spoken_words(listened: &Listened) -> Option<String> {
+    let Listened::Heard(heard) = listened else { return None };
+    if !jatayu_core::notice::sure_enough(heard.confidence) {
+        return None;
+    }
+    let words = heard.words.trim();
+    (!words.is_empty()).then(|| words.to_string())
+}
+
+/// The plain yes or no a voice note says, if that is all it says and the
+/// recogniser was sure enough of it ([`jatayu_core::notice::sure_enough`]).
+/// Only yes and no: "later" or "always" said aloud is not taken -- the second
+/// would trust a website on a misheard word -- and runs as a message instead.
+pub(crate) fn spoken_answer(listened: &Listened) -> Option<Choice> {
+    Choice::from_text(&spoken_words(listened)?)
+        .filter(|choice| matches!(choice, Choice::Yes | Choice::No))
 }
 
 /// How many whole hours old a message sent at `at` is, if that is more than

@@ -81,6 +81,7 @@ use crate::speech::script::{self, Shown};
 use crate::speech::text::{SentenceSplitter, sentences};
 use futures::StreamExt;
 use jatayu_core::agent::onscreen::OnScreen;
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -332,6 +333,47 @@ struct Said {
     /// their words, not an echo the check missed, and may approve what they
     /// ask for (see [`VoiceAssistant::turn`]).
     clear: bool,
+    /// How sure the recogniser was of `text`, when it says
+    /// ([`LiveEvent::Transcribed`]): handed to the turn as
+    /// [`spoken_confidence`]. Approves and refuses nothing here. `None` for
+    /// words heard before the session opened, which come with no figure.
+    confidence: Option<f32>,
+}
+
+thread_local! {
+    /// What [`spoken_confidence`] says: set only around a session's call to
+    /// [`VoiceAssistant::turn`], on the thread making it.
+    static STARTING_CONFIDENCE: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+/// How sure the recogniser was of the words a session is starting a turn on,
+/// for the assistant to put on that turn (`Turn::spoken_confidence`, which
+/// the heard-right check reads before the person's words are passed on to a
+/// helper without a yes -- see `crate::notices::relay`).
+///
+/// It says so only for the length of the session's call to
+/// [`VoiceAssistant::turn`], on that thread, so it must be read in that call
+/// and not in the future the call returns; `None` at any other time and on
+/// any other thread, which reads as not known. It travels beside the call
+/// rather than in it because `turn`'s arguments carry no figure, and every
+/// assistant and fake would otherwise have to change for something only the
+/// real one reads.
+pub(crate) fn spoken_confidence() -> Option<f32> {
+    STARTING_CONFIDENCE.get()
+}
+
+/// Run `start` -- one call to [`VoiceAssistant::turn`] -- with
+/// [`spoken_confidence`] saying `confidence`, then put back what it said
+/// before, panic or not.
+fn with_spoken_confidence<R>(confidence: Option<f32>, start: impl FnOnce() -> R) -> R {
+    struct Restore(Option<f32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STARTING_CONFIDENCE.set(self.0);
+        }
+    }
+    let _restore = Restore(STARTING_CONFIDENCE.replace(confidence));
+    start()
 }
 
 /// What a sentence is, which decides whether it is part of the reply.
@@ -866,7 +908,7 @@ impl Session {
                         self.close_by_voice().await;
                         return;
                     }
-                    self.start_turn(Said { text, clear: true });
+                    self.start_turn(Said { text, clear: true, confidence: None });
                 }
             }
             // 14. The listening sound: asked for once, and over nothing else.
@@ -922,7 +964,7 @@ impl Session {
                 // of it.
                 self.utterances.entry(utterance).or_default();
             }
-            LiveEvent::Transcribed { utterance, result, .. } => {
+            LiveEvent::Transcribed { utterance, result, confidence, .. } => {
                 // Dropped when it ended, so it is neither counted nor heard.
                 let Some(facts) = self.utterances.remove(&utterance) else { return };
                 self.understanding = self.understanding.saturating_sub(1);
@@ -935,7 +977,7 @@ impl Session {
                         self.trouble(e.message);
                         self.resume_if_paused();
                     }
-                    Ok(text) => self.on_words(text.trim().to_string(), facts).await,
+                    Ok(text) => self.on_words(text.trim().to_string(), facts, confidence).await,
                 }
             }
         }
@@ -958,8 +1000,10 @@ impl Session {
 
     // ---- words -------------------------------------------------------------
 
-    /// What to do with what somebody said.
-    async fn on_words(&mut self, text: String, utterance: Utterance) {
+    /// What to do with what somebody said, heard as surely as `confidence`
+    /// says -- which only goes with the words to a turn they begin, and
+    /// decides nothing here.
+    async fn on_words(&mut self, text: String, utterance: Utterance, confidence: Option<f32>) {
         // 16. Nothing, or nothing but a filler ("um", "hmm"): not a turn,
         // not an interruption, and not an answer either -- a question being
         // waited on is not asked again for it.
@@ -1050,7 +1094,7 @@ impl Session {
         if text::is_stop_word(&text) {
             self.interrupt(None).await;
         } else {
-            self.interrupt(Some(Said { text, clear: !utterance.over_audio })).await;
+            self.interrupt(Some(Said { text, clear: !utterance.over_audio, confidence })).await;
         }
     }
 
@@ -1158,7 +1202,10 @@ impl Session {
         let sink: Sink = Arc::new(move |event| {
             let _ = events.send(Internal::Agent { turn: id, event });
         });
-        let turn = self.assistant.turn(said.text, said.clear, self.screen.clone(), sink);
+        let screen = self.screen.clone();
+        let turn = with_spoken_confidence(said.confidence, || {
+            self.assistant.turn(said.text, said.clear, screen, sink)
+        });
         let tx = self.tx.clone();
         tokio::spawn(async move {
             // A turn that panics must still be a turn that ended, or the
@@ -2122,7 +2169,7 @@ mod tests {
     use super::*;
     use crate::speech::detect::{Detected, SpeechDetector};
     use crate::speech::synth::{Speech, Synthesiser};
-    use crate::speech::utterance::UtteranceTranscriber;
+    use crate::speech::utterance::{HeardWords, UtteranceTranscriber};
     use crate::voice::BoxFuture;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -2149,11 +2196,19 @@ mod tests {
         fn reset(&mut self) {}
     }
 
-    /// Hears what it is told to, one utterance at a time.
-    struct FakeHearing(Mutex<VecDeque<String>>);
+    /// Hears what it is told to, one utterance at a time, as sure of it as
+    /// it is told to be.
+    struct FakeHearing(Mutex<VecDeque<HeardWords>>);
 
     impl UtteranceTranscriber for FakeHearing {
-        fn hear<'a>(&'a self, _samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
+        fn hear<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
+            Box::pin(async move { Ok(self.hear_scored(samples).await?.text) })
+        }
+
+        fn hear_scored<'a>(
+            &'a self,
+            _samples: &'a [i16],
+        ) -> BoxFuture<'a, CommandResult<HeardWords>> {
             let next = self.0.lock().unwrap().pop_front().unwrap_or_default();
             Box::pin(async move { Ok(next) })
         }
@@ -2206,6 +2261,9 @@ mod tests {
         release: Notify,
         /// Whether each turn's words were heard with nothing of ours audible.
         clear: Mutex<Vec<bool>>,
+        /// How sure the recogniser was of each turn's words, as the turn was
+        /// told (`spoken_confidence`).
+        confidence: Mutex<Vec<Option<f32>>>,
         /// What the next turn asks to have read aloud.
         read_aloud: Mutex<Vec<ReadAloud>>,
         /// What opening each gives, in turn: its pieces, or why not.
@@ -2242,6 +2300,8 @@ mod tests {
             let record = self.0.clone();
             record.prompts.lock().unwrap().push(prompt);
             record.clear.lock().unwrap().push(heard_clear);
+            // Where the real assistant reads it: in this call.
+            record.confidence.lock().unwrap().push(spoken_confidence());
             let script = record.scripts.lock().unwrap().pop_front().unwrap_or(Script {
                 events: Vec::new(),
                 hang: false,
@@ -2449,6 +2509,20 @@ mod tests {
 
         /// [`Rig::start`], saying things of its own on `pacing`.
         async fn start_paced(scripts: Vec<Script>, heard: &[&str], pacing: Pacing) -> Rig {
+            let heard = heard
+                .iter()
+                .map(|h| HeardWords { text: h.to_string(), confidence: None })
+                .collect();
+            Self::start_hearing(scripts, heard, pacing).await
+        }
+
+        /// [`Rig::start_paced`], with a microphone that hears `heard` in turn,
+        /// as sure of each as it says.
+        async fn start_hearing(
+            scripts: Vec<Script>,
+            heard: Vec<HeardWords>,
+            pacing: Pacing,
+        ) -> Rig {
             let record = Arc::new(Record::default());
             record.scripts.lock().unwrap().extend(scripts);
             let asked = Arc::new(Mutex::new(Vec::new()));
@@ -2456,7 +2530,7 @@ mod tests {
             let voice_fails = Arc::new(AtomicBool::new(false));
             let live = LiveTranscription::start(
                 Box::new(FakeDetector { modes: modes.clone() }),
-                Arc::new(FakeHearing(Mutex::new(heard.iter().map(|h| h.to_string()).collect()))),
+                Arc::new(FakeHearing(Mutex::new(heard.into()))),
             );
             let link = spawn_with(
                 VoiceParts {
@@ -3877,6 +3951,80 @@ mod tests {
     }
 
     // ---- whether what was said may approve what it asks -----------------------
+
+    #[tokio::test]
+    async fn a_turn_is_told_how_sure_the_recogniser_was_of_its_words() {
+        let heard = |text: &str, confidence| HeardWords { text: text.into(), confidence };
+        let mut rig = Rig::start_hearing(
+            vec![
+                short_reply("m1", "Added."),
+                short_reply("m2", "Added too."),
+                short_reply("m3", "Nothing."),
+            ],
+            vec![heard("add milk to the list", Some(0.82)), heard("and eggs", None)],
+            QUIET,
+        )
+        .await;
+        rig.talk();
+        rig.play_out().await;
+        rig.talk();
+        rig.play_out().await;
+        // Words heard before the session opened come with no figure.
+        rig.send(VoiceInput::Spoken("what is on today".into()));
+        eventually("the third turn", {
+            let record = rig.record.clone();
+            move || record.confidence.lock().unwrap().len() == 3
+        })
+        .await;
+        assert_eq!(
+            *rig.record.prompts.lock().unwrap(),
+            ["add milk to the list", "and eggs", "what is on today"]
+        );
+        assert_eq!(*rig.record.confidence.lock().unwrap(), [Some(0.82), None, None]);
+        // And it is said only while a turn is being started.
+        assert_eq!(spoken_confidence(), None);
+    }
+
+    #[tokio::test]
+    async fn words_said_over_a_reply_take_their_figure_to_the_turn_they_begin() {
+        let heard = |text: &str, confidence| HeardWords { text: text.into(), confidence };
+        let mut rig = Rig::start_hearing(
+            vec![long_reply(), short_reply("m2", "Done.")],
+            vec![
+                heard("what is the weather", Some(0.9)),
+                heard("tell me about tomorrow", Some(0.4)),
+            ],
+            QUIET,
+        )
+        .await;
+        rig.talk();
+        rig.next_play().await;
+        // Held while the first turn is stopped, then begun.
+        rig.talk();
+        eventually("the second turn", {
+            let record = rig.record.clone();
+            move || record.confidence.lock().unwrap().len() == 2
+        })
+        .await;
+        assert_eq!(*rig.record.confidence.lock().unwrap(), [Some(0.9), Some(0.4)]);
+        // However sure the recogniser was, words begun over the reply may
+        // still be its echo: the figure changes nothing about that.
+        assert_eq!(*rig.record.clear.lock().unwrap(), [true, false]);
+    }
+
+    #[test]
+    fn the_figure_is_put_back_after_the_call_that_starts_a_turn() {
+        assert_eq!(spoken_confidence(), None);
+        let inside = with_spoken_confidence(Some(0.3), spoken_confidence);
+        assert_eq!(inside, Some(0.3));
+        assert_eq!(spoken_confidence(), None);
+        // Even when the call panics.
+        let caught = std::panic::catch_unwind(|| {
+            with_spoken_confidence(Some(0.6), || panic!("the assistant blew up"))
+        });
+        assert!(caught.is_err());
+        assert_eq!(spoken_confidence(), None);
+    }
 
     #[tokio::test]
     async fn words_begun_over_the_assistant_may_not_approve_what_they_ask() {

@@ -7,18 +7,23 @@
   // last spoken in, because "the one from yesterday" is how anybody goes
   // looking for one.
   //
-  // Two rows sit above the list, and only when they have something to say:
-  // what the routines did since anybody looked, and what is waiting for an
-  // answer. They are the other half of the count on the app bar -- pressing
-  // Assistant because of a number has to lead somewhere the number can be
-  // cleared -- and they open the Settings tab that holds it.
+  // Rows sit above the list, and only when they have something to say:
+  // what the routines did since anybody looked, what is waiting for an
+  // answer, and the notices that need one. They are the other half of the
+  // count on the app bar -- pressing Assistant because of a number has to
+  // lead somewhere the number can be cleared -- and they open the Settings
+  // tab that holds it. "Needs you" is the notices router's: questions and
+  // decisions from any source, the agents it follows among them, answered
+  // under Settings → Notices.
 
+  import { onMount } from 'svelte'
   import { threadGroups } from '../lib/agent'
   import { agent } from '../lib/agent.svelte'
   import { assistant, type Pane } from '../lib/assistant.svelte'
   import { jobs } from '../lib/jobs.svelte'
   import { viaTitle } from '../lib/chat'
   import { menu } from '../lib/menu.svelte'
+  import { notices } from '../lib/notices.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { panels } from '../lib/panels.svelte'
   import { details } from '../lib/phone.svelte'
@@ -29,6 +34,13 @@
   import Symbol from './Symbol.svelte'
 
   let pendingDelete = $state<ConversationSummary | null>(null)
+
+  // The "Needs you" count is kept current while the sidebar is on screen:
+  // notices are polled, not pushed, so something has to be looking.
+  onMount(() => notices.use())
+  // Less the questions on screen right now: this row sits under "While you
+  // were away", and a card in front of them is not something they missed.
+  const needsYou = $derived(notices.awayCount)
 
   const groups = $derived(threadGroups(agent.threads))
   /** "What it did", unseen: routine runs and background jobs, which are
@@ -126,7 +138,7 @@
     <span class="side-text">New conversation</span>
   </button>
 
-  {#if didUnseen > 0 || (app.supportsProposals && proposals.unseen > 0)}
+  {#if didUnseen > 0 || (app.supportsProposals && proposals.unseen > 0) || needsYou > 0}
     <div class="side-head"><span class="eyebrow">While you were away</span></div>
     <!-- Badged counts: these rows are here only because something is
          unseen, and they are the app bar's count broken down -- the number
@@ -153,6 +165,15 @@
         <span class="side-icon"><Symbol name="tick" size={17} /></span>
         <span class="side-text">Waiting for you</span>
         <span class="side-count strong">{proposals.unseen}</span>
+      </button>
+    {/if}
+    {#if needsYou > 0}
+      <!-- Not a pane of this app: its panes are the four standing ones. It
+           opens Settings at the notices that need an answer. -->
+      <button class="side-row" onclick={() => panels.openSettings('notices', 'needs')}>
+        <span class="side-icon"><Symbol name="bell" size={17} /></span>
+        <span class="side-text">Needs you</span>
+        <span class="side-count strong">{needsYou}</span>
       </button>
     {/if}
   {/if}

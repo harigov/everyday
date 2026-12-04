@@ -40,7 +40,7 @@ mod verification;
 
 use crate::connector::{
     CallId, CallJoin, ChatError, ChatId, Connector, HangUp, Incoming, MessageRef, Question, Report,
-    Setup, Shown,
+    Setup, Shown, Voiced,
 };
 use async_trait::async_trait;
 use devices::{Devices, Trust};
@@ -198,6 +198,10 @@ impl Connector for MatrixConnector {
 
     async fn show(&self, chat: &ChatId, picture: &Shown) -> Result<MessageRef, ChatError> {
         self.show_impl(chat, picture).await
+    }
+
+    async fn speak(&self, chat: &ChatId, clip: &Voiced) -> Result<MessageRef, ChatError> {
+        self.speak_impl(chat, clip).await
     }
 
     async fn home(&self) -> Option<ChatId> {

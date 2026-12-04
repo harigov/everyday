@@ -50,6 +50,7 @@
   import { files } from '../lib/files.svelte'
   import { assistant, PANE_LABELS, type Pane } from '../lib/assistant.svelte'
   import { jobs } from '../lib/jobs.svelte'
+  import { notices } from '../lib/notices.svelte'
   import { proposals } from '../lib/proposals.svelte'
   import { humanBytes, plural } from '../lib/format'
   import { focusOnMount } from '../lib/focus'
@@ -206,6 +207,17 @@
       icon: 'star',
       group: 'platform',
       about: 'Who you are, what matters to you now, and the areas of your life.',
+    },
+    // How Jatayu reaches you, beside who you are: every source's notices go
+    // through one router, so what needs an answer, what was said lately and
+    // the choices for each source are one page rather than one per app.
+    // Platform, since it spans every app. See `NoticesPanel`.
+    {
+      id: 'notices',
+      label: 'Notices',
+      icon: 'bell',
+      group: 'platform',
+      about: 'What needs your answer, what you were told, and how each thing reaches you.',
     },
     // Platform rather than the assistant's: research, the quick asks, mail
     // sorting and meeting notes run on these too, and the assistant's own
@@ -468,10 +480,24 @@
     return PANES.includes(t)
   }
 
-  /** The count a tab carries -- the same ones the app bar adds together. */
+  // The Notices row's count is what needs an answer now, and an answer can
+  // come due while Settings is open on any page -- so the store is kept
+  // current for as long as the rail is on screen, not only while its page
+  // is. Polled, not pushed: see `notices.svelte.ts`.
+  $effect(() => {
+    if (!agent.supported) return
+    // Untracked: what `use` reads to start polling is not what this
+    // depends on, and a dependency on it would start it twice. It answers
+    // its own release, which is this effect's teardown.
+    return untrack(() => notices.use())
+  })
+
+  /** The count a tab carries -- the same ones the app bar adds together,
+   *  and what needs an answer under Notices. */
   function count(t: SettingsTab): number {
     if (t === 'runs') return assistant.unseen + jobs.unseen
     if (t === 'proposals') return proposals.unseen
+    if (t === 'notices') return notices.needsYouCount
     return 0
   }
 
@@ -479,8 +505,10 @@
   // conversation, for the same reason the rail is not: an empty tab that
   // explains why it is empty is worse than no tab. The panes under it follow
   // what the vault can hold, as they did in the app. Chat is the assistant's
-  // too -- the bot answers through it. Meetings rides the notes capability --
-  // see `meetings.svelte.ts`'s own `supported`.
+  // too -- the bot answers through it, and so are Notices: the router that
+  // writes them is the assistant's, and their commands are scoped to it.
+  // Meetings rides the notes capability -- see `meetings.svelte.ts`'s own
+  // `supported`.
   const shown = $derived(
     TABS.filter(
       (t) =>
@@ -489,6 +517,7 @@
           t.id !== 'ai' &&
           t.id !== 'skills' &&
           t.id !== 'chat' &&
+          t.id !== 'notices' &&
           !isPane(t.id)) ||
         agent.supported,
     )

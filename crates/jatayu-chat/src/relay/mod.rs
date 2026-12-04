@@ -52,6 +52,17 @@
 //! hanging up, `!stop` -- is found by the dispatcher in the chat's
 //! [`Shared`]. See [`crate::calling`], and `docs/plans/calls.md`.
 //!
+//! **A voice note is speech.** With nothing waiting on the owner it is queued
+//! like words, heard by the worker as its turn begins, run as a spoken turn,
+//! and answered with a voice message after the written reply. With a question
+//! waiting it is heard first, on a task of its own -- the dispatcher waits on
+//! nothing -- and comes back to the dispatcher: a plain yes or no answers the
+//! question, anything else declines it and runs, as typed words would. What
+//! the owner sends while it is being heard -- another voice note included --
+//! is held and routed after it, in order, so a spoken yes is not overtaken by
+//! words typed after it; only `!stop` and a call's comings and goings act at
+//! once.
+//!
 //! **A [`Shared`] per chat** is the only thing the dispatcher and a worker both
 //! touch: which turn is running (so `!stop` knows what to cancel) and which
 //! question is waiting (so an answer knows where to go). It is a plain
@@ -74,7 +85,7 @@ use crate::calling::{
 };
 use crate::connector::{
     CallId, CallKey, ChatId, Choice, Connector, Document, HangUp, Incoming, MessageRef, Picture,
-    Question, Sent, Shown,
+    Question, Sent, Shown, Voiced,
 };
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -83,7 +94,9 @@ use jatayu_core::{
     ChatLinkId, Conversation, ConversationId, ConversationQuery, FileId, JobId, Vault,
 };
 use jatayu_service::agent::{AgentEvent, ConfirmAnswer, Pending, Sink, Turned};
-use jatayu_service::chat::{CallDelivered, ChatOutlet, ChatTurnInput, FromRun, escape_markdown};
+use jatayu_service::chat::{
+    CallDelivered, ChatOutlet, ChatTurnInput, ChatVoiceInput, FromRun, Listened, escape_markdown,
+};
 use jatayu_service::error::CommandResult;
 use jatayu_service::service::Service;
 use jatayu_service::voice::{VoiceEvent, VoiceInput, VoiceLink};
@@ -260,6 +273,7 @@ pub async fn run_with_calls(
         stop: stop.clone(),
     });
     let _open = OpenOutlet::new(service.clone(), link.id, outlet);
+    let (heard_tx, mut heard) = mpsc::unbounded_channel();
     let context = Arc::new(Context {
         service,
         vault,
@@ -270,10 +284,12 @@ pub async fn run_with_calls(
         calls,
         line: Mutex::new(Line::default()),
         posts,
+        heard: heard_tx,
+        listening: Mutex::new(JoinSet::new()),
     });
     let mut chats = Chats::new(context);
 
-    let ended = loop {
+    let mut ended = loop {
         tokio::select! {
             biased;
             () = stopped(&mut stop) => break End::Stopped,
@@ -289,8 +305,25 @@ pub async fn run_with_calls(
                 None => break End::InboxClosed,
             },
             Some((chat, job)) = outbound.recv() => chats.routine(chat, job),
+            Some(note) = heard.recv() => chats.heard(note),
         }
     };
+
+    // A voice note still being heard arrived before the inbox closed, and so
+    // did whatever waits behind it: they are finished as queued work is,
+    // rather than dropped. Stopping still stops at once.
+    if ended == End::InboxClosed {
+        while chats.hearing() {
+            tokio::select! {
+                biased;
+                () = stopped(&mut stop) => {
+                    ended = End::Stopped;
+                    break;
+                }
+                Some(note) = heard.recv() => chats.heard(note),
+            }
+        }
+    }
 
     chats.wind_down(ended).await;
     tracing::info!("a chat relay is down");
@@ -305,6 +338,7 @@ fn seen_in(item: &Incoming) -> Option<jatayu_core::agent::proactive::Place> {
         Incoming::Said { .. }
         | Incoming::Showed { .. }
         | Incoming::Handed { .. }
+        | Incoming::Spoke { .. }
         | Incoming::Chose { .. } => Some(Place::Chat),
         Incoming::Called { .. } => Some(Place::Voice),
         _ => None,

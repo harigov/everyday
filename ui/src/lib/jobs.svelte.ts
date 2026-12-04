@@ -223,9 +223,18 @@ class JobsState {
     try {
       // Together, so the badge and the list never disagree about a job that
       // finished between two calls.
-      const [list, unseen] = await Promise.all([api.jobs({ limit: PAGE }), api.unseenJobs()])
+      // The live ones too: a job that runs for days -- following helpers --
+      // falls off the newest hundred while it still runs, and would lose its
+      // card and its Stop button with it. Older than the whole page, so they
+      // go after it and the list stays newest first.
+      const [list, live, unseen] = await Promise.all([
+        api.jobs({ limit: PAGE }),
+        api.jobs({ statuses: ['queued', 'running', 'waiting'] }),
+        api.unseenJobs(),
+      ])
       if (token !== this.#generation) return
-      this.jobs = list
+      const shown = new Set(list.map((j) => j.id))
+      this.jobs = [...list, ...live.filter((j) => !shown.has(j.id))]
       this.unseen = unseen
       this.#loaded = true
     } catch (e) {

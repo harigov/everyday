@@ -5212,6 +5212,10 @@
             "description": "The connection's name, as find_connection_tools gives it. Send with `tool`; or send `how` instead.",
             "type": "string"
           },
+          "draft": {
+            "description": "Only when they ask for it: draft a reply on their behalf whenever there is something to tell, in their words -- \"draft my answer to whoever asked\". The draft comes with the update; sending it always waits for them. Leave out for no draft.",
+            "type": "string"
+          },
           "every_minutes": {
             "description": "Minutes between looks. Defaults to 5. A connection tool may look as often as every minute; a `how` look no more often than every 15. At most 1440.",
             "type": "integer"
@@ -5795,6 +5799,10 @@
           "call_me": {
             "description": "true to ring them with an update when they are not already talking to you; false to stop ringing.",
             "type": "boolean"
+          },
+          "draft": {
+            "description": "Draft a reply on their behalf when there is something to tell, in their words; sending it always waits for them. An empty string stops drafting. Leave out to keep what it was.",
+            "type": "string"
           },
           "every_minutes": {
             "description": "How often to look, in minutes. The same limits as when it started.",

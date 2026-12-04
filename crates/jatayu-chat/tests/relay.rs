@@ -28,7 +28,8 @@ use jiff::{SignedDuration, Timestamp};
 use std::sync::Arc;
 use std::time::Duration;
 use support::{
-    Event, FakeConnector, Harness, deleting, fake_model, matrix_link, room, says, world,
+    Event, FakeConnector, Harness, deleting, fake_model, fake_speech, fake_speech_held,
+    fake_speech_unsure, matrix_link, room, says, world,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -983,6 +984,59 @@ async fn a_routines_own_question_takes_the_next_message_as_its_answer() {
     assert_eq!(h.connector.sent().len(), 1, "the answer started no turn and got no reply");
 }
 
+/// A voice note answers a routine's own question with what it says, as
+/// typed words do -- and is not then run as a message of its own.
+#[tokio::test]
+async fn a_routines_own_question_takes_a_clearly_heard_voice_note_as_its_answer() {
+    let mut h = Harness::start(|_| says("unused"), Timing::default()).await;
+    h.connector.set_home(room());
+    let speech = fake_speech("The Thursday one, please.").await;
+    h.hear_through(&speech);
+    let (_, from) = routine_run(&h, "Morning brief");
+
+    let asking = tokio::spawn(outlet(&h).await.ask(
+        from,
+        "Which slot for the dentist?".into(),
+        vec!["Tuesday 9:00".into(), "Thursday 14:00".into()],
+    ));
+    h.connector.wait_for_sent(1).await;
+    h.speak_note().await;
+    let answer = within("the answer", asking).await.unwrap();
+    assert_eq!(answer.as_deref(), Some("The Thursday one, please."));
+    h.finish().await;
+    assert_eq!(speech.times_heard(), 1);
+    assert_eq!(h.connector.sent().len(), 1, "the answer started no turn and got no reply");
+    assert!(!said_aloud(&h.connector.events()));
+}
+
+/// A voice note the recogniser was not sure of is never taken as a
+/// routine's answer: the question is withdrawn, as it is for typed words
+/// that are no answer, and the note is run as a message with what was heard
+/// of it -- so the assistant says what it made of the words, and no routine
+/// acts on a misheard one.
+#[tokio::test]
+async fn a_voice_note_heard_unsurely_answers_no_routines_question() {
+    let mut h = Harness::start(|_| says("Did you mean Thursday?"), Timing::default()).await;
+    h.connector.set_home(room());
+    let speech = fake_speech_unsure("The Thursday one, please.", 0.2).await;
+    h.hear_through(&speech);
+    let (_, from) = routine_run(&h, "Morning brief");
+
+    let asking = tokio::spawn(outlet(&h).await.ask(
+        from,
+        "Which slot for the dentist?".into(),
+        vec!["Tuesday 9:00".into(), "Thursday 14:00".into()],
+    ));
+    h.connector.wait_for_sent(1).await;
+    h.speak_note().await;
+    let answer = within("the answer", asking).await.unwrap();
+    assert_eq!(answer, None, "withdrawn, not answered");
+    h.connector.until("the note's own reply to be said aloud", said_aloud).await;
+    h.finish().await;
+    assert_eq!(speech.times_heard(), 1, "heard once, by the dispatcher");
+    assert_eq!(h.connector.sent()[1..], ["Did you mean Thursday?"]);
+}
+
 #[tokio::test]
 async fn stop_while_a_routine_waits_withdraws_its_question() {
     let mut h = Harness::start(|_| says("unused"), Timing::default()).await;
@@ -1332,6 +1386,238 @@ async fn a_picture_that_cannot_be_read_is_said_to_be_so() {
 
     let sent = h.connector.sent();
     assert!(sent[0].contains("could not be read"), "{sent:?}");
+}
+
+// ---- voice notes ---------------------------------------------------------------
+
+/// The person's messages in the one conversation: what they said, whether it
+/// was said aloud, and how many files were handed over with it.
+fn what_they_said(h: &Harness) -> Vec<(String, bool, usize)> {
+    let conversations = h.conversations();
+    assert_eq!(conversations.len(), 1);
+    h.vault
+        .messages(conversations[0].id)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| (m.content, m.spoken, m.files.len()))
+        .collect()
+}
+
+fn said_aloud(events: &[Event]) -> bool {
+    events.iter().any(|e| matches!(e, Event::Spoke { .. }))
+}
+
+/// A voice note is speech: heard at once -- not held a minute for words, as
+/// a recording is -- and run as a spoken turn on what it says, answered in
+/// writing as every message is and then aloud, as a voice message.
+#[tokio::test]
+async fn a_voice_note_is_heard_and_answered_in_writing_and_then_aloud() {
+    let mut h = Harness::start(|_| says("I'll remind you at six."), Timing::default()).await;
+    let speech = fake_speech("Remind me to water the plants this evening.").await;
+    h.hear_through(&speech);
+
+    h.speak_note().await;
+    h.connector.until("the reply to be said aloud", said_aloud).await;
+    h.finish().await;
+
+    let events = h.connector.events();
+    assert_eq!(
+        events[..3],
+        [
+            Event::Typing { chat: room(), on: true },
+            Event::Typing { chat: room(), on: false },
+            Event::Sent { chat: room(), text: "I'll remind you at six.".into() },
+        ],
+        "the written reply first, as for anything typed"
+    );
+    match &events[3..] {
+        [Event::Spoke { chat, spoken }] => {
+            assert_eq!(chat, &room());
+            assert!(spoken.starts_with("Reply.") && spoken.contains(" audio/"), "{spoken}");
+        }
+        other => panic!("then one voice message, and nothing else: {other:#?}"),
+    }
+    assert_eq!(
+        what_they_said(&h),
+        vec![("Remind me to water the plants this evening.".to_string(), true, 0)],
+        "what was said, as said aloud, with no file handed over"
+    );
+    assert_eq!(speech.times_heard(), 1, "heard once");
+    let kept = h.vault.files(&jatayu_core::files::FileQuery::default()).unwrap();
+    assert!(
+        kept.files.iter().any(|f| f.origin == jatayu_core::files::FileOrigin::Chat),
+        "the recording is kept in Files, as a recording from a chat always was"
+    );
+}
+
+/// A voice note that says yes, while the assistant waits on a question,
+/// answers it -- and is not then run as a message of its own.
+#[tokio::test]
+async fn a_spoken_yes_answers_the_question_that_was_waiting() {
+    let mut h = Harness::start(|task| deleting(task, "Deleted it."), Timing::default()).await;
+    let speech = fake_speech("Yes.").await;
+    h.hear_through(&speech);
+
+    h.say("what's on today?").await;
+    h.connector.wait_for_question().await;
+    h.speak_note().await;
+    h.connector.wait_for_sent(1).await;
+    h.finish().await;
+
+    assert!(h.vault.task(h.task.id).is_err(), "the task was deleted");
+    assert_eq!(h.connector.sent(), vec!["Deleted it."]);
+    assert_eq!(speech.times_heard(), 1);
+    assert_eq!(
+        what_they_said(&h),
+        vec![("what's on today?".to_string(), false, 0)],
+        "the yes was the answer, not a message"
+    );
+    assert!(!said_aloud(&h.connector.events()), "a typed turn's reply is only written");
+}
+
+/// A voice note that says something else declines the question, as typed
+/// words would, and is answered in its own right -- with what was heard of
+/// it, not heard a second time.
+#[tokio::test]
+async fn a_voice_note_that_is_not_an_answer_declines_the_question_and_is_answered_itself() {
+    let mut h = Harness::start(|task| deleting(task, "Left it."), Timing::default()).await;
+    let speech = fake_speech("What else is on this week?").await;
+    h.hear_through(&speech);
+
+    h.say("what's on today?").await;
+    h.connector.wait_for_question().await;
+    h.speak_note().await;
+    h.connector.until("the second reply to be said aloud", said_aloud).await;
+    h.finish().await;
+
+    assert!(h.vault.task(h.task.id).is_ok(), "nothing was deleted");
+    assert_eq!(h.connector.sent(), vec!["Left it.", "Left it."]);
+    assert_eq!(speech.times_heard(), 1, "heard once, by the dispatcher");
+    assert_eq!(
+        what_they_said(&h),
+        vec![
+            ("what's on today?".to_string(), false, 0),
+            ("What else is on this week?".to_string(), true, 0),
+        ]
+    );
+}
+
+/// What the owner types while a voice note is still being heard waits for
+/// it. The note's yes answers the question it was recorded for, and only
+/// then are the typed words looked at -- not taken first, where they would
+/// have declined the question the owner had just said yes to.
+#[tokio::test]
+async fn words_typed_while_a_spoken_yes_is_heard_wait_for_it() {
+    let mut h = Harness::start(|task| deleting(task, "Deleted it."), Timing::default()).await;
+    let speech = fake_speech_held(&["Yes."]).await;
+    h.hear_through(&speech);
+
+    h.say("what's on today?").await;
+    h.connector.wait_for_question().await;
+    h.speak_note().await;
+    speech.until_heard(1).await;
+    h.say("and add a call to the dentist on Monday").await;
+    // Long enough for the dispatcher to have read the typed words.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(h.vault.task(h.task.id).is_ok(), "nothing is decided while the note is heard");
+    assert!(h.connector.sent().is_empty(), "{:?}", h.connector.sent());
+
+    speech.release();
+    h.connector.wait_for_sent(2).await;
+    h.finish().await;
+
+    assert!(h.vault.task(h.task.id).is_err(), "the spoken yes was the answer");
+    assert_eq!(h.connector.sent(), vec!["Deleted it.", "Deleted it."]);
+    assert_eq!(
+        what_they_said(&h),
+        vec![
+            ("what's on today?".to_string(), false, 0),
+            ("and add a call to the dentist on Monday".to_string(), false, 0),
+        ],
+        "the yes was the answer, and the typed words ran after it"
+    );
+}
+
+/// A second voice note is not heard beside the first, where a short one
+/// could finish first and answer for the long one before it. It waits, and
+/// is heard in its turn: here the first declines the question, so the second
+/// "yes" approves nothing and is simply run.
+#[tokio::test]
+async fn a_second_voice_note_is_heard_only_after_the_first() {
+    let mut h = Harness::start(|task| deleting(task, "Left it."), Timing::default()).await;
+    let speech = fake_speech_held(&["What else is on this week?", "Yes."]).await;
+    h.hear_through(&speech);
+
+    h.say("what's on today?").await;
+    h.connector.wait_for_question().await;
+    h.speak_note().await;
+    speech.until_heard(1).await;
+    h.speak_note().await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(speech.times_heard(), 1, "one note is heard at a time");
+
+    speech.release();
+    h.connector.wait_for_sent(3).await;
+    h.finish().await;
+
+    assert!(h.vault.task(h.task.id).is_ok(), "the later yes did not answer for the earlier note");
+    assert_eq!(speech.times_heard(), 2, "each heard once");
+    assert_eq!(
+        what_they_said(&h),
+        vec![
+            ("what's on today?".to_string(), false, 0),
+            ("What else is on this week?".to_string(), true, 0),
+            ("Yes.".to_string(), true, 0),
+        ],
+        "in the order they were sent"
+    );
+}
+
+/// The inbox closing while a voice note is being heard drops neither the
+/// note nor what was sent after it: they arrived before it closed, and are
+/// finished as queued work is.
+#[tokio::test]
+async fn a_voice_note_being_heard_when_the_inbox_closes_is_still_taken() {
+    let mut h = Harness::start(|task| deleting(task, "Deleted it."), Timing::default()).await;
+    let speech = Arc::new(fake_speech_held(&["Yes."]).await);
+    h.hear_through(&speech);
+
+    h.say("what's on today?").await;
+    h.connector.wait_for_question().await;
+    h.speak_note().await;
+    speech.until_heard(1).await;
+    h.say("and what about tomorrow?").await;
+    let releasing = {
+        let speech = speech.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            speech.release();
+        })
+    };
+    h.finish().await;
+    releasing.await.unwrap();
+
+    assert!(h.vault.task(h.task.id).is_err(), "the spoken yes still answered");
+    assert_eq!(
+        h.connector.sent(),
+        vec!["Deleted it.", "Deleted it."],
+        "and the words after it still ran"
+    );
+}
+
+/// With no way to hear it -- no speech model chosen -- a voice note is the
+/// recording it always was: handed over with no words.
+#[tokio::test]
+async fn a_voice_note_nobody_can_hear_is_handed_over_as_a_recording() {
+    let mut h = Harness::start(|_| says("It's a recording."), Timing::default()).await;
+
+    h.speak_note().await;
+    h.connector.wait_for_sent(1).await;
+    h.finish().await;
+
+    assert_eq!(h.connector.sent(), vec!["It's a recording."]);
+    assert_eq!(what_they_said(&h), vec![(String::new(), false, 1)]);
 }
 
 // ---- calls -------------------------------------------------------------------

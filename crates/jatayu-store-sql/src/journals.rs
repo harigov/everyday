@@ -272,6 +272,22 @@ impl JournalStore for SqlStore {
         self.write_connection_states(states)
     }
 
+    fn notice_settings(&self) -> Result<Option<jatayu_core::notice::NoticeSettings>> {
+        self.read_notice_settings()
+    }
+
+    fn put_notice_settings(&self, settings: &jatayu_core::notice::NoticeSettings) -> Result<()> {
+        self.write_notice_settings(settings)
+    }
+
+    fn notice_log(&self) -> Result<Option<jatayu_core::notice::NoticeLog>> {
+        self.read_notice_log()
+    }
+
+    fn put_notice_log(&self, log: &jatayu_core::notice::NoticeLog) -> Result<()> {
+        self.write_notice_log(log)
+    }
+
     // ---- journals -------------------------------------------------------
 
     fn list_journals(&self) -> Result<Vec<Journal>> {

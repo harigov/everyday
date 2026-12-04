@@ -151,6 +151,16 @@ impl TurnMeta {
         made.entry(key).or_insert_with(make).clone()
     }
 
+    /// Whether this turn is talked in a voice session that can end: at this
+    /// computer, or on a call through a chat. A voice message sent in a chat
+    /// is spoken too, but no session is open -- the reply goes back as a
+    /// voice message -- so what only a session does is not offered there
+    /// ([`build`]), and its turn note says nothing of ending one
+    /// ([`run_turn`]): one question, so the two cannot disagree.
+    pub(super) fn in_voice_session(&self) -> bool {
+        self.spoken && (!self.from_chat || self.service.voice_open_in(self.conversation))
+    }
+
     /// What types for the person when this turn is one that somebody is
     /// talking at this computer's desktop, or `None`: the one question that
     /// decides whether it is offered [`TYPE_TEXT`], [`START_DICTATION`],
@@ -199,6 +209,38 @@ impl TurnMeta {
 /// hand over, is not offered at all.
 pub(super) fn files_offered(tool: &tools::Tool, may_look: bool) -> bool {
     tool.domain != tools::Domain::Files || may_look || HANDED_FILE_TOOLS.contains(&tool.name)
+}
+
+/// Whether a turn is offered the notices tools -- what waits on the person,
+/// standing requests, being away, the helpers they follow (see
+/// [`crate::notices::tools`]): a turn somebody is having with the assistant,
+/// typed or talked, at the desk, in a chat or on a call.
+///
+/// Not a dream, a routine or a job, which nobody is watching: there is
+/// nobody to be informed, to be away, or to answer for, and a helper's
+/// question answered by a run that read a stranger's page would be the
+/// stranger's answer. Not the follow-up to a job, which speaks from what the
+/// job found rather than from anything the person just said. Not a turn
+/// that may only read, nor one whose caller is kept from the assistant's own
+/// domain, which is where these settings live.
+pub(super) fn notices_offered(meta: &TurnMeta) -> bool {
+    meta.drafting.is_none()
+        && !meta.unattended
+        && !meta.job
+        && !meta.follow_up
+        && !meta.read_only
+        && !meta.withheld.contains(&tools::Domain::Agent)
+}
+
+/// `first`, and `then` as a bullet of its own after it, for a string that
+/// [`Guidance`] writes as one bullet: so a second bullet rides in a field it
+/// already has. Either may be empty.
+pub(super) fn with_bullet(first: String, then: String) -> String {
+    match (first.is_empty(), then.is_empty()) {
+        (_, true) => first,
+        (true, false) => then,
+        (false, false) => format!("{first}\n- {then}"),
+    }
 }
 
 /// Whether a turn is offered the tools that start, inspect, change and stop
@@ -614,6 +656,34 @@ pub(super) fn build(
             meta.unattended,
         ));
     }
+    // Notices, standing requests, being away and the helpers they follow:
+    // only where somebody is there to be told and to answer -- see
+    // [`notices_offered`]. What waits on them, answering it and telling a
+    // helper are core; the rest is the notices kit.
+    let notices_possible = notices_offered(meta);
+    let mut notice_tools: Vec<&'static str> = Vec::new();
+    if notices_possible {
+        let made = crate::notices::tools::tools(crate::notices::tools::Here {
+            service: meta.service.clone(),
+            vault: vault.clone(),
+            conversation: meta.conversation,
+            channel: crate::notices::tools::channel_of(meta.spoken, meta.from_chat),
+            unattended: meta.unattended,
+            withheld: meta.withheld.clone(),
+            zone: zone.clone(),
+        });
+        for tool in made {
+            if !joined.offers_name(tool.name()) {
+                continue;
+            }
+            if let Some(name) =
+                crate::notices::tools::ALL.iter().copied().find(|name| *name == tool.name())
+            {
+                notice_tools.push(name);
+            }
+            offered.push(tool);
+        }
+    }
     // A plan is a checklist the panel draws: not for a turn that writes
     // nothing, which is left no tool to keep one with and no paragraph about
     // keeping one, and not for a spoken turn, where nobody sees the panel
@@ -638,9 +708,12 @@ pub(super) fn build(
         // however many times the agent is built.
         offered.extend(meta.counted("ask_owner", || vec![ask_owner_tool(asker.clone())]));
     }
+    // Talked in a session that can end, read aloud and play a brief: see
+    // `TurnMeta::in_voice_session`.
+    let in_session = meta.in_voice_session();
     // Only where somebody is talking: the conversation out loud is the one
     // thing it ends.
-    if meta.spoken && !is_dream {
+    if in_session && !is_dream {
         offered.push(end_voice_tool());
     }
     // How a word is said, wherever somebody is there to hear it said wrong
@@ -675,7 +748,7 @@ pub(super) fn build(
     }
     // The brief, read out in full -- "read me my brief" -- wherever somebody
     // is talking, a call included.
-    if meta.spoken && may_reach_out && may_write && vault.supports_routines() {
+    if in_session && may_reach_out && may_write && vault.supports_routines() {
         offered.push(read_brief_tool(vault.clone()));
     }
     // Typing where the person was typing, handing the microphone over to a
@@ -712,7 +785,7 @@ pub(super) fn build(
     });
     // Reading something out in full, only where something reads aloud: a
     // spoken turn, whose session reads it after the reply.
-    if meta.spoken && !is_dream && (mail_offered || feed_offered) {
+    if in_session && !is_dream && (mail_offered || feed_offered) {
         offered.push(read_aloud_tool(
             meta.clone(),
             vault.clone(),
@@ -756,7 +829,10 @@ pub(super) fn build(
             browser: browser_wanted
                 .then_some(browser_possible)
                 .filter(|possible| !possible || browser_offered),
-            connections: crate::connections::tools::guidance(&connections),
+            connections: with_bullet(
+                crate::connections::tools::guidance(&connections),
+                crate::notices::tools::guidance(&notice_tools),
+            ),
             planning,
             research: research_offered,
             history_trimmed,
@@ -798,6 +874,9 @@ pub(super) fn build(
         }
         if !connected.is_empty() {
             exist = exist.with(tools::Kit::Connections);
+        }
+        if notices_possible {
+            exist = exist.with(tools::Kit::Notices);
         }
         preamble.push_str(&tools::kit_index(&kits::unloaded(exist, joined)));
         if !exist.is_core() {
@@ -931,7 +1010,9 @@ pub(super) struct Guidance {
     /// when they are not switched on (or the web is not).
     pub(super) browser: Option<bool>,
     /// What to say of the connected services, or empty when none is offered
-    /// -- see [`crate::connections::tools::guidance`].
+    /// -- see [`crate::connections::tools::guidance`] -- and, as a bullet of
+    /// its own after it, of notices and the helpers on those services
+    /// ([`crate::notices::tools::guidance`], joined by [`with_bullet`]).
     pub(super) connections: String,
     /// Whether `update_plan` is offered.
     pub(super) planning: bool,
@@ -1661,4 +1742,123 @@ pub(super) fn has_own_page(vault: &Vault, day: jiff::civil::Date) -> bool {
             ..jatayu_core::store::EntryQuery::in_journal(journal.id)
         })
         .is_ok_and(|pages| !pages.is_empty())
+}
+
+#[cfg(test)]
+mod notices_offer_tests {
+    use super::*;
+
+    /// A turn somebody is having at the desk, typed.
+    fn attended() -> TurnMeta {
+        TurnMeta {
+            service: Arc::new(Service::new()),
+            conversation: ConversationId::new(),
+            from_chat: false,
+            unattended: false,
+            job: false,
+            withheld: Vec::new(),
+            project: false,
+            follow_up: false,
+            max_steps: 8,
+            turn_id: "turn".into(),
+            drafting: None,
+            asker: None,
+            spoken: false,
+            typist: None,
+            desk: None,
+            typing: TypingRule::default(),
+            read_only: false,
+            effort: None,
+            effort_refused: Arc::default(),
+            kits: kits::Loads::everything(),
+            counted: Arc::default(),
+            kept: Arc::default(),
+        }
+    }
+
+    /// Typed, talked, in a chat or on a call: somebody is there to be told
+    /// and to answer. A dream, a routine, a job, a job's follow-up and a
+    /// turn that may only read have nobody, and a caller kept from the
+    /// assistant's own domain may not change how its owner is told.
+    #[test]
+    fn notices_are_offered_where_somebody_is_there_and_nowhere_else() {
+        let here = attended();
+        assert!(notices_offered(&here));
+        assert!(notices_offered(&TurnMeta { spoken: true, ..here.clone() }), "voice");
+        assert!(notices_offered(&TurnMeta { from_chat: true, ..here.clone() }), "chat");
+        assert!(
+            notices_offered(&TurnMeta { spoken: true, from_chat: true, ..here.clone() }),
+            "a call"
+        );
+        for (why, turn) in [
+            ("a dream", TurnMeta { drafting: Some(Drafting::default()), ..here.clone() }),
+            ("a routine", TurnMeta { unattended: true, ..here.clone() }),
+            ("a job", TurnMeta { job: true, unattended: true, ..here.clone() }),
+            ("a job's follow-up", TurnMeta { follow_up: true, ..here.clone() }),
+            ("a brief", TurnMeta { read_only: true, ..here.clone() }),
+            (
+                "a caller kept from the assistant's domain",
+                TurnMeta { withheld: vec![tools::Domain::Agent], ..here.clone() },
+            ),
+        ] {
+            assert!(!notices_offered(&turn), "{why}");
+        }
+        // Kept from something else, the person's own domain is still theirs.
+        assert!(notices_offered(&TurnMeta { withheld: vec![tools::Domain::Money], ..here }));
+    }
+
+    /// The tools themselves agree: a turn nobody watches is handed none.
+    #[test]
+    fn the_tools_are_built_for_an_attended_turn_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Arc::new(
+            jatayu_vault::create(
+                dir.path(),
+                jatayu_core::VaultConfig { password: None, ..Default::default() },
+            )
+            .unwrap(),
+        );
+        let here = |unattended: bool| crate::notices::tools::Here {
+            service: Arc::new(Service::new()),
+            vault: vault.clone(),
+            conversation: ConversationId::new(),
+            channel: crate::notices::tools::channel_of(false, false),
+            unattended,
+            withheld: Vec::new(),
+            zone: "UTC".into(),
+        };
+        assert!(crate::notices::tools::tools(here(true)).is_empty());
+        let made = crate::notices::tools::tools(here(false));
+        let names: Vec<String> = made.iter().map(|t| t.name().to_string()).collect();
+        assert!(names.iter().any(|n| n == crate::notices::tools::NOTICES), "{names:?}");
+        assert!(names.iter().any(|n| n == crate::notices::tools::ANSWER_NOTICE), "{names:?}");
+    }
+
+    /// The guidance arrives as a bullet of its own, after the connected
+    /// services' when there is one, and only where its tools were offered.
+    #[test]
+    fn the_notices_guidance_is_its_own_bullet_when_offered() {
+        let offered = [crate::notices::tools::NOTICES, crate::notices::tools::ANSWER_NOTICE];
+        let notices = crate::notices::tools::guidance(&offered);
+        assert!(!notices.is_empty());
+        let said = Guidance {
+            connections: with_bullet(String::new(), notices.clone()),
+            ..Guidance::default()
+        }
+        .to_string();
+        assert!(said.contains("## Your tools here\n- Notices:"), "{said}");
+        let both = Guidance {
+            connections: with_bullet("Connected services: Paseo.".into(), notices.clone()),
+            ..Guidance::default()
+        }
+        .to_string();
+        assert!(both.contains("- Connected services: Paseo.\n- Notices:"), "{both}");
+        let none = Guidance {
+            connections: with_bullet(String::new(), crate::notices::tools::guidance(&[])),
+            ..Guidance::default()
+        }
+        .to_string();
+        assert!(!none.contains("Notices"), "{none}");
+        assert_eq!(with_bullet("a".into(), String::new()), "a");
+    }
 }

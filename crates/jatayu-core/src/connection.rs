@@ -834,6 +834,87 @@ pub fn preset(key: &str) -> Option<Preset> {
     presets().into_iter().find(|p| p.key == key)
 }
 
+// ── Services with helpers ────────────────────────────────────────────────
+
+/// How to work with the helpers a connected service runs -- the coding
+/// agents a Paseo daemon hosts -- in the generic terms the notices router
+/// uses: who is working, whether one needs the person, what it last said,
+/// how to pass words on, how to answer its question, how to recover after a
+/// crash. See `docs/plans/notices.md`, "Services".
+///
+/// Data, not code: a new service with helpers is one more of these. The
+/// service's `connections::helpers` interprets it. Never fed to the tool
+/// policy: what a person allowed in Settings still decides every call the
+/// assistant makes on its own; these name only what the follow loop reads
+/// and what an answer the person gave sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelperSpec {
+    /// What the person calls the service: "Paseo".
+    pub service: &'static str,
+    /// What one helper is called: "agent".
+    pub helper_word: &'static str,
+    /// The server name it answers `initialize` with, which is how a
+    /// connection is recognised (never by its preset, which a person may
+    /// change).
+    pub server_name: &'static str,
+    /// Lists the helpers: id, title, status, whether one needs attention.
+    pub list: &'static str,
+    /// One helper's whole state.
+    pub status: &'static str,
+    /// What a helper has been doing lately, newest last.
+    pub activity: &'static str,
+    /// Pass words on to a helper.
+    pub send: &'static str,
+    /// Fixed arguments every `send` carries -- Paseo's `steer`, without
+    /// which a message interrupts the helper's running turn.
+    pub send_fixed: &'static [(&'static str, &'static str)],
+    /// The permission requests and questions waiting on the person.
+    pub pending: &'static str,
+    /// Answer one of them.
+    pub respond: &'static str,
+    /// Start a new helper (a restart after a crash).
+    pub create: &'static str,
+    /// The tools that only read.
+    pub reads: &'static [&'static str],
+}
+
+/// Paseo's agent daemon: `list_agents` and friends, as `/mcp/agents` serves
+/// them to a caller that is not one of its own agents.
+pub const PASEO_HELPERS: HelperSpec = HelperSpec {
+    service: "Paseo",
+    helper_word: "agent",
+    server_name: "agent-mcp",
+    list: "list_agents",
+    status: "get_agent_status",
+    activity: "get_agent_activity",
+    send: "send_agent_prompt",
+    send_fixed: &[("activeTurnBehavior", "steer")],
+    pending: "list_pending_permissions",
+    respond: "respond_to_permission",
+    create: "create_agent",
+    reads: &[
+        "list_agents",
+        "get_agent_status",
+        "get_agent_activity",
+        "list_pending_permissions",
+        "list_workspaces",
+        "list_providers",
+        "list_models",
+        "list_profiles",
+    ],
+};
+
+/// Every service whose helpers can be followed.
+pub const HELPER_SPECS: &[HelperSpec] = &[PASEO_HELPERS];
+
+/// The helpers description that fits a connection, from what its server
+/// said it is and the tools it lists -- `None` for one with no helpers.
+pub fn helper_spec(state: &ConnectionState) -> Option<&'static HelperSpec> {
+    let name = state.server.as_ref().map(|s| s.name.as_str()).unwrap_or("");
+    let has = |tool: &str| state.tools.iter().any(|t| t.name == tool);
+    HELPER_SPECS.iter().find(|spec| name == spec.server_name && has(spec.list) && has(spec.send))
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────
 
 fn tidy_names(names: Vec<String>) -> Vec<String> {
@@ -971,6 +1052,44 @@ mod tests {
             assert!(!printed.contains(value), "{printed}");
         }
         assert!(printed.contains("DD-API-KEY"));
+    }
+
+    fn serving(name: &str, tools: &[&str]) -> ConnectionState {
+        ConnectionState {
+            server: Some(ServerInfo { name: name.into(), ..Default::default() }),
+            tools: tools.iter().map(|t| tool(t, "", None)).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_connection_has_helpers_when_its_server_says_so_and_lists_their_tools() {
+        let spec = PASEO_HELPERS;
+        let tools = [spec.list, spec.status, spec.activity, spec.send, spec.pending, spec.respond];
+        assert_eq!(helper_spec(&serving("agent-mcp", &tools)), Some(&PASEO_HELPERS));
+        assert_eq!(helper_spec(&serving("agent-mcp", &tools)).map(|s| s.service), Some("Paseo"));
+        // Recognised by what the server says it is, never by its tool names
+        // alone: another server may name a tool list_agents.
+        assert!(helper_spec(&serving("fake", &tools)).is_none());
+        // Paseo without the tools to list its agents and to pass words on
+        // has nothing to follow.
+        assert!(helper_spec(&serving("agent-mcp", &[spec.list])).is_none());
+        assert!(helper_spec(&serving("agent-mcp", &[spec.send])).is_none());
+        assert!(helper_spec(&ConnectionState::default()).is_none());
+    }
+
+    #[test]
+    fn paseos_helpers_are_steered_and_only_its_reads_are_called_reads() {
+        let spec = PASEO_HELPERS;
+        // Without steer, a message interrupts the agent's running turn.
+        assert_eq!(spec.send_fixed, &[("activeTurnBehavior", "steer")]);
+        for read in [spec.list, spec.status, spec.activity, spec.pending] {
+            assert!(spec.reads.contains(&read), "{read}");
+        }
+        for write in [spec.send, spec.respond, spec.create] {
+            assert!(!spec.reads.contains(&write), "{write}");
+        }
+        assert!(HELPER_SPECS.iter().any(|s| s.server_name == "agent-mcp"));
     }
 
     #[test]

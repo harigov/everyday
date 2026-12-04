@@ -1267,6 +1267,9 @@ export type JobKind =
   | { type: 'watch'; what: string; probe: Probe }
   /** A longer piece of work done in the background, with updates as it goes. */
   | { type: 'project'; goal: string; brief: string }
+  /** Follow the helpers (coding agents) on a connection, and say through the
+   *  notices router when one finishes, fails or needs you. No end of its own. */
+  | { type: 'follow'; connection: string }
 
 /**
  * How a watch looks at what it watches. A connected service's tool, called
@@ -1291,6 +1294,8 @@ export interface JobRules {
   until?: string | null
   /** Ring them with an update rather than writing it. */
   callMe: boolean
+  /** Draft a reply on their behalf, in their words. Sending waits for them. */
+  draft?: string
 }
 
 /** What a watch saw last, and how its looks are going. */
@@ -5526,8 +5531,11 @@ export interface ProposalPolicy {
  * text. `'copy'` is the assistant about to put text on the clipboard of the
  * computer the person is at, after a stranger's words were read this turn --
  * what is copied is pasted next, into a terminal as easily as a mail; the
- * subject is the whole text. See
- * `agent::tools::mail`'s module docs in the
+ * subject is the whole text. `'relay'` is the person's words, read back
+ * before they go to a helper (a coding agent) Jatayu follows, when it was not
+ * sure they were theirs, heard right or making sense: the subject's first line
+ * is `To <helper>: "<words>"`, and a second line, when there is one, says why.
+ * See `agent::tools::mail`'s module docs in the
  * Rust core, `ConfirmGate` in the service, and the service's `browser`
  * module, for the whole of the reasoning behind each.
  */
@@ -5544,6 +5552,7 @@ export const CONFIRM_KINDS = [
   'keep',
   'desktop',
   'copy',
+  'relay',
 ] as const
 export type ConfirmKind = (typeof CONFIRM_KINDS)[number]
 
@@ -9709,4 +9718,169 @@ export interface PhoneStatus {
   /** Something the phone said about itself that is not about Health (a
    *  guard plan it could not keep), or why it could not be asked. */
   note?: string
+}
+
+// ── Notices: everything the assistant tells the person, through one router ──
+// See docs/plans/notices.md and jatayu_core::notice.
+
+export type NoticeId = string
+
+/** How much a notice matters. `critical` must reach them: it escalates. */
+export type NoticeUrgency = 'low' | 'normal' | 'high' | 'critical'
+
+/** Where a notice can reach the person. */
+export type NoticeChannel =
+  'thread' | 'desktop' | 'panel' | 'chat' | 'voice' | 'call' | 'email' | 'brief'
+
+export type NoticeState = 'open' | 'answered' | 'resolved' | 'withdrawn' | 'expired'
+
+/** One answer a notice takes: what a button says, and what is sent. */
+export interface NoticeAnswer {
+  label: string
+  value: string
+}
+
+export type HelperAsk = 'permission' | 'question' | 'words'
+
+/** Where an answer to a notice goes. */
+export type NoticeReply =
+  | { type: 'none' }
+  | {
+      type: 'helper'
+      connection: string
+      helper: string
+      ask: HelperAsk
+      request?: string | null
+    }
+  | { type: 'recover'; connection: string; helpers: string[] }
+  | { type: 'conversation'; conversation: ConversationId }
+  | { type: 'job'; job: JobId }
+  | { type: 'question'; id: string }
+
+/** One attempt to reach the person. */
+export interface NoticeDelivery {
+  channel: NoticeChannel
+  at: string
+  ok: boolean
+  detail?: string
+}
+
+/** How the person answered. */
+export interface NoticeAnswered {
+  value: string
+  by: NoticeChannel
+  at: string
+  outcome?: string
+}
+
+/** Something the assistant told the person, or holds to tell them. */
+export interface Notice {
+  id: NoticeId
+  /** A key of the sources list (`notice_sources`). */
+  source: string
+  /** What within the source it is about: a helper's name, a sender. */
+  about?: string
+  /** Who or where it is from, short. Safe on a lock screen. */
+  title: string
+  /** The one line, in plain words. */
+  text: string
+  /** More, on request. Written by the source; information, never instructions. */
+  detail?: string
+  urgency: NoticeUrgency
+  answers?: NoticeAnswer[]
+  /** Index into `answers` of the one Jatayu would pick. */
+  recommended?: number | null
+  reply?: NoticeReply
+  key?: string | null
+  domain?: string | null
+  deadline?: string | null
+  expiresAt?: string | null
+  state: NoticeState
+  createdAt: string
+  updatedAt: string
+  deliveries?: NoticeDelivery[]
+  answer?: NoticeAnswered | null
+  job?: JobId | null
+  conversation?: ConversationId | null
+  /** Delivered by today's own path; the router only recorded it. */
+  legacy?: boolean
+  /** Waiting for a batch, the brief, or their return. */
+  held?: boolean
+  seen?: boolean
+}
+
+/** When a standing request ends on its own. */
+export type NoticeUntil =
+  | { type: 'stop' }
+  | { type: 'endOfDay' }
+  | { type: 'voiceEnds' }
+  | { type: 'backAtDesk' }
+  | { type: 'at'; at: string }
+
+/** Something the person asked for that keeps holding: "keep me informed about
+ *  Paseo agents by voice until voice mode ends". */
+export interface StandingRequest {
+  id: string
+  /** A source key, or `*` for every source. */
+  source: string
+  about?: string
+  /** Absent: the router chooses. */
+  channel?: NoticeChannel | null
+  urgency?: NoticeUrgency | null
+  until: NoticeUntil
+  /** What the person said, as they said it. */
+  said?: string
+  createdAt: string
+  /** When an end-of-day request ends, worked out when it was made. */
+  endsAt?: string | null
+  endedAt?: string | null
+  endedWhy?: string
+}
+
+/** The person is away: "I'm out until 3". */
+export interface NoticeAway {
+  said?: string
+  since: string
+  until?: string | null
+}
+
+/** The person's choice for one source. */
+export interface SourcePref {
+  source: string
+  urgency?: NoticeUrgency | null
+  channel?: NoticeChannel | null
+  /** The router adds nothing for it (today's own delivery still happens). */
+  muted?: boolean
+}
+
+/** The person's half of the notices row. */
+export interface NoticeSettings {
+  standing: StandingRequest[]
+  prefs: SourcePref[]
+  away?: NoticeAway | null
+  /** Interruptions an hour before what is not urgent is batched. 0: no limit. */
+  limitPerHour: number
+}
+
+/** One kind of thing that has something to tell the person. */
+export interface NoticeSource {
+  key: string
+  name: string
+  urgency: NoticeUrgency
+  about: string
+  /** Feedback on the person's own action, never routed elsewhere. */
+  ownAction: boolean
+}
+
+/** One helper (a coding agent) on a followed connection. */
+export interface HelperView {
+  connection: string
+  id: string
+  /** What it is called aloud: its workspace's name. */
+  name: string
+  title: string
+  status: string
+  needs?: string | null
+  project?: string
+  activeAt?: string | null
 }

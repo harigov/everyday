@@ -645,6 +645,10 @@ struct Heard {
     text: String,
     #[serde(default)]
     token_timestamps_ms: Option<Vec<u64>>,
+    /// [`Transcription::confidence`]. A worker from before it was sent says
+    /// nothing, which is `None`: not known.
+    #[serde(default)]
+    confidence: Option<f32>,
 }
 
 impl RemoteRecogniser {
@@ -693,12 +697,18 @@ impl RemoteRecogniser {
                         return Ok(Transcription {
                             text: String::new(),
                             token_timestamps_ms: None,
+                            confidence: None,
                         });
                     }
                     let heard: Heard = reply.parse()?;
                     return Ok(Transcription {
                         text: heard.text,
                         token_timestamps_ms: heard.token_timestamps_ms,
+                        // As a probability, whatever the other end sent.
+                        confidence: heard
+                            .confidence
+                            .filter(|c| c.is_finite())
+                            .map(|c| c.clamp(0.0, 1.0)),
                     });
                 }
                 // The worker was restarted since the handle was made: open
@@ -732,6 +742,12 @@ pub struct Transcription {
     /// approximate, since the caller already knows the turn's own start and
     /// end from [`SpeechKit::vad`].
     pub token_timestamps_ms: Option<Vec<u64>>,
+    /// How sure the recogniser was of `text`, as a probability from 0 to 1,
+    /// when it says: Parakeet does (see `confidence_of`); Whisper and Qwen
+    /// do not, and nor does a result with no words. `None` is not known,
+    /// never "unsure". Each recogniser has its own scale, so this is
+    /// Parakeet's alone and not to be compared with another's figure.
+    pub confidence: Option<f32>,
 }
 
 impl Recogniser {
@@ -943,7 +959,7 @@ impl Recogniser {
             #[cfg(feature = "decisions")]
             Engine::Qwen(qwen) => {
                 let text = qwen.transcribe(&f32_samples, language, &expected.prompt)?;
-                return Ok(Transcription { text, token_timestamps_ms: None });
+                return Ok(Transcription { text, token_timestamps_ms: None, confidence: None });
             }
             Engine::Remote(_) => {
                 return Err(CommandError::new(codes::INTERNAL, "a remote recogniser was run here"));
@@ -979,13 +995,58 @@ impl Recogniser {
             result = decode(&padded);
         }
         let Some(result) = result else {
-            return Ok(Transcription { text: String::new(), token_timestamps_ms: None });
+            return Ok(Transcription {
+                text: String::new(),
+                token_timestamps_ms: None,
+                confidence: None,
+            });
+        };
+        // From the decode whose words are kept: the padded one, when it ran.
+        let confidence = if transducer {
+            confidence_of(&result.tokens, result.ys_log_probs.as_deref())
+        } else {
+            None
         };
         let token_timestamps_ms = result
             .timestamps
             .map(|ts| ts.iter().map(|t| (f64::from(*t) * 1000.0).round() as u64).collect());
-        Ok(Transcription { text: result.text, token_timestamps_ms })
+        Ok(Transcription { text: result.text, token_timestamps_ms, confidence })
     }
+}
+
+/// How sure a transducer was of what it wrote, from the log-probability it
+/// gave each piece (`ys_log_probs`, one to one with `tokens`): the mean of
+/// the pieces' probabilities, from 0 to 1.
+///
+/// The mean of the probabilities rather than of the log-probabilities, so
+/// that one piece it all but ruled out costs that piece, and does not drag a
+/// sentence it was sure of everywhere else to nothing. A piece with no
+/// letters -- only a word boundary or a space -- says nothing about the
+/// words and is left out, as is one whose figure is not a number. A figure
+/// above zero (the beam search adds its small hotword bonus after the
+/// softmax, see `speech::hotwords::BACKGROUND`) counts as certain.
+///
+/// `None` -- not known -- when there are no figures, when they do not line
+/// up with the pieces, or when no piece is left to count.
+fn confidence_of(tokens: &[String], log_probs: Option<&[f32]>) -> Option<f32> {
+    let log_probs = log_probs?;
+    if log_probs.len() != tokens.len() {
+        return None;
+    }
+    let mut sum = 0.0_f64;
+    let mut counted = 0_u32;
+    for (token, log_prob) in tokens.iter().zip(log_probs) {
+        let blank = token.chars().all(|c| c.is_whitespace() || c == '\u{2581}');
+        if blank || log_prob.is_nan() {
+            continue;
+        }
+        sum += f64::from(*log_prob).exp().clamp(0.0, 1.0);
+        counted += 1;
+    }
+    if counted == 0 {
+        return None;
+    }
+    Some((sum / f64::from(counted)) as f32)
 }
 
 /// The silence put after an utterance Parakeet wrote nothing for, to hear it
@@ -1090,5 +1151,121 @@ mod tests {
     fn worker_threads_is_at_least_one_and_never_more_than_the_cap() {
         let n = worker_threads();
         assert!((1..=MAX_THREADS as i32).contains(&n), "got {n}");
+    }
+
+    /// The keys sherpa-onnx 2.0.1's `AsJsonString` writes, in its order, for
+    /// a Parakeet result of `tokens` with `log_probs` spelled as given.
+    fn sherpa_json(tokens: &[&str], log_probs: Option<&str>) -> String {
+        let quoted: Vec<String> = tokens.iter().map(|t| format!("{t:?}")).collect();
+        let text: String = tokens.concat().replace('\u{2581}', " ").trim().to_string();
+        let times: Vec<String> =
+            (0..tokens.len()).map(|i| format!("{:.2}", i as f32 * 0.08)).collect();
+        let probs = match log_probs {
+            Some(p) => format!("\"ys_log_probs\": [{p}], "),
+            None => String::new(),
+        };
+        format!(
+            "{{\"lang\": \"\", \"emotion\": \"\", \"event\": \"\", \"text\": {text:?}, \
+             \"timestamps\": [{times}], \"durations\": [], \"tokens\":[{tokens}], {probs}\
+             \"words\": []}}",
+            times = times.join(", "),
+            tokens = quoted.join(", "),
+        )
+    }
+
+    fn result(json: &str) -> sherpa_onnx::OfflineRecognizerResult {
+        sherpa_onnx::OfflineRecognizerResult::from_json(json).expect("a result")
+    }
+
+    #[test]
+    fn a_result_carries_its_log_probabilities_when_sherpa_writes_them() {
+        let json = sherpa_json(&["\u{2581}yes", "\u{2581}please"], Some("-0.010000, -0.400000"));
+        let heard = result(&json);
+        assert_eq!(heard.text, "yes please");
+        assert_eq!(heard.tokens.len(), 2);
+        assert_eq!(heard.ys_log_probs, Some(vec![-0.01, -0.4]));
+        assert_eq!(heard.timestamps, Some(vec![0.0, 0.08]));
+    }
+
+    #[test]
+    fn a_result_without_them_still_reads_and_has_none() {
+        // An older library, or a model that writes no such key.
+        let heard = result(&sherpa_json(&["\u{2581}yes"], None));
+        assert_eq!(heard.text, "yes");
+        assert_eq!(heard.ys_log_probs, None);
+        // A model that has none writes an empty list.
+        let heard = result(&sherpa_json(&["\u{2581}yes"], Some("")));
+        assert_eq!(heard.ys_log_probs, Some(Vec::new()));
+        assert_eq!(confidence_of(&heard.tokens, heard.ys_log_probs.as_deref()), None);
+    }
+
+    #[test]
+    fn a_figure_that_is_not_a_number_does_not_lose_the_words() {
+        // C++ streams print these bare, which is not JSON: the words must
+        // survive them, and each figure reads as what it names.
+        let json = sherpa_json(
+            &["\u{2581}call", "\u{2581}mum", "\u{2581}now", "\u{2581}please"],
+            Some("-inf, nan, -nan, -0.100000"),
+        );
+        assert!(serde_json::from_str::<serde_json::Value>(&json).is_err(), "not JSON as written");
+        let heard = result(&json);
+        assert_eq!(heard.text, "call mum now please");
+        let probs = heard.ys_log_probs.clone().expect("figures");
+        assert_eq!(probs.len(), 4);
+        assert_eq!(probs[0], f32::NEG_INFINITY);
+        assert!(probs[1].is_nan() && probs[2].is_nan());
+        assert_eq!(probs[3], -0.1);
+        // The two that are not numbers are left out; the one ruled out counts
+        // as a piece it was not sure of at all.
+        let sure = confidence_of(&heard.tokens, heard.ys_log_probs.as_deref()).expect("a figure");
+        assert!((sure - (0.0 + (-0.1f32).exp()) / 2.0).abs() < 1e-6, "{sure}");
+        // Words that only look like them, inside the text, are left alone.
+        let json = sherpa_json(&["\u{2581}nan", "\u{2581}inf"], Some("-0.1, inf"));
+        let heard = result(&json);
+        assert_eq!(heard.text, "nan inf");
+        assert_eq!(heard.tokens, ["\u{2581}nan", "\u{2581}inf"]);
+        assert_eq!(heard.ys_log_probs.map(|p| p[1]), Some(f32::INFINITY));
+    }
+
+    #[test]
+    fn unreadable_json_is_still_no_result() {
+        assert!(sherpa_onnx::OfflineRecognizerResult::from_json("{\"text\": ").is_none());
+        assert!(sherpa_onnx::OfflineRecognizerResult::from_json("").is_none());
+    }
+
+    fn pieces(tokens: &[&str]) -> Vec<String> {
+        tokens.iter().map(|t| t.to_string()).collect()
+    }
+
+    #[test]
+    fn confidence_is_the_mean_probability_of_the_pieces() {
+        let tokens = pieces(&["\u{2581}add", "\u{2581}milk"]);
+        let sure = confidence_of(&tokens, Some(&[0.0, (0.5f32).ln()])).expect("a figure");
+        assert!((sure - 0.75).abs() < 1e-6, "{sure}");
+        // Certain of every piece.
+        assert_eq!(confidence_of(&tokens, Some(&[0.0, 0.0])), Some(1.0));
+    }
+
+    #[test]
+    fn pieces_with_no_letters_are_not_counted() {
+        let tokens = pieces(&["\u{2581}", "\u{2581}yes", " ", ""]);
+        let sure = confidence_of(&tokens, Some(&[-9.0, (0.9f32).ln(), -9.0, -9.0]));
+        assert!((sure.expect("a figure") - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_hotword_bonus_never_makes_a_piece_more_than_certain() {
+        let tokens = pieces(&["\u{2581}Priya", "\u{2581}Shah"]);
+        assert_eq!(confidence_of(&tokens, Some(&[0.05, 0.05])), Some(1.0));
+    }
+
+    #[test]
+    fn with_nothing_to_count_the_confidence_is_not_known() {
+        let tokens = pieces(&["\u{2581}yes", "\u{2581}no"]);
+        assert_eq!(confidence_of(&tokens, None), None, "no figures");
+        assert_eq!(confidence_of(&tokens, Some(&[-0.1])), None, "figures that do not line up");
+        assert_eq!(confidence_of(&[], Some(&[])), None, "no words");
+        assert_eq!(confidence_of(&pieces(&["\u{2581}"]), Some(&[-0.1])), None, "only a boundary");
+        assert_eq!(confidence_of(&pieces(&["\u{2581}yes"]), Some(&[f32::NAN])), None, "only NaN");
     }
 }

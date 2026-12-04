@@ -21,6 +21,9 @@ pub(super) fn summarise(tool: &str, output: &ToolOutput) -> String {
     if crate::images::tools::is_tool(tool) {
         return crate::images::tools::summarise(result);
     }
+    if crate::notices::tools::is_tool(tool) {
+        return crate::notices::tools::summarise(tool, result);
+    }
     if tool == tools::LOAD_TOOLS {
         return kits::summarise(result);
     }
@@ -185,6 +188,16 @@ pub(super) fn summarise(tool: &str, output: &ToolOutput) -> String {
                 (true, true) => String::new(),
             };
         }
+        // A follow job is called "Following Paseo"; stopping it reads as
+        // stopping following, not as cancelling a thing called that.
+        CANCEL_JOB if str_of("kind") == "follow" => {
+            let name = str_of("name").trim();
+            let mut chars = name.chars();
+            return match chars.next() {
+                Some(first) => format!("stopped {}{}", first.to_lowercase(), chars.as_str()),
+                None => "stopped following".to_string(),
+            };
+        }
         CANCEL_JOB => return format!("cancelled: {}", str_of("name")),
         // A file read or described is named; the reply's own words are what
         // it said, and not what a card should repeat.
@@ -232,6 +245,11 @@ pub(super) fn summarise(tool: &str, output: &ToolOutput) -> String {
             // watch between looks is `waiting` on the wire, which on a card
             // reads as though it were stuck; it is watching.
             if let Some(status) = result.get("status").and_then(Value::as_str) {
+                // A follow job between looks is following, and its title
+                // already says so: "Following Paseo".
+                if str_of("kind") == "follow" && matches!(status, "waiting" | "running") {
+                    return str_of("title").trim().to_string();
+                }
                 let status = if status == "waiting" { "watching" } else { status };
                 let progress = str_of("progress").trim();
                 return if progress.is_empty() {

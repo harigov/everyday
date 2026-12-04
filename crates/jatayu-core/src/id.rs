@@ -247,6 +247,10 @@ typed_id!(ChatLinkId, "chat_link");
 // one account. See `crate::connection`.
 typed_id!(ConnectionId, "connection");
 
+// A `NoticeId` names one thing the assistant told the person, or holds to
+// tell them -- from any source, through the one router. See `crate::notice`.
+typed_id!(NoticeId, "notice");
+
 // A `UserId` names one person on a server that holds several people's
 // vaults. Never inside a vault's records: it is the server's directory key
 // (`jatayu_vault::users`), carried in a request's `Ctx` so a call reaches

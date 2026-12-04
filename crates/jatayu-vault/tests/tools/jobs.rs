@@ -731,6 +731,96 @@ fn a_watch_that_looks_for_itself_is_written_asleep_and_due_at_once() {
 }
 
 #[test]
+fn a_watch_asked_to_draft_a_reply_keeps_how_in_its_rules_and_one_not_asked_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+
+    // Others' words can start a draft, never an action: what is kept is how
+    // to draft, in their words, tidied -- nothing is sent from it.
+    let mut args = lease_watch();
+    args["draft"] = json!("  my answer to Sam: Tuesday works  ");
+    let out = run(&asking(&vault, ConversationId::new()), "start_watch", args);
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["action"], "started");
+    let job = vault.job(id_of(&out)).unwrap();
+    assert_eq!(job.rules.draft, "my answer to Sam: Tuesday works", "tidied");
+    assert_eq!(job.rules.act, "", "a draft is not something to do");
+    assert_eq!(job.status, JobStatus::Waiting);
+
+    // Left out, or sent blank: no draft.
+    let plain = run(&asking(&vault, ConversationId::new()), "start_watch", lease_watch());
+    assert_eq!(vault.job(id_of(&plain)).unwrap().rules.draft, "");
+    let mut blank = lease_watch();
+    blank["draft"] = json!("   ");
+    let blank = run(&asking(&vault, ConversationId::new()), "start_watch", blank);
+    assert_eq!(vault.job(id_of(&blank)).unwrap().rules.draft, "");
+
+    // Held to the same length as every other rule, and refused whole.
+    let before = every_job(&vault).len();
+    let mut long = lease_watch();
+    long["draft"] = json!("a".repeat(1001));
+    let why = refused(&asking(&vault, ConversationId::new()), "start_watch", long);
+    assert!(why.contains("how to draft a reply"), "{why}");
+    assert_eq!(every_job(&vault).len(), before, "nothing was written");
+}
+
+#[test]
+fn update_job_changes_how_a_watch_drafts_and_an_empty_string_stops_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let ctx = asking(&vault, ConversationId::new());
+    let started = run(&ctx, "start_watch", lease_watch());
+    let id = started["id"].as_str().unwrap();
+    assert_eq!(vault.job(id_of(&started)).unwrap().rules.draft, "");
+
+    // Asked for after the watch started, tidied, and nothing else moves.
+    let out = run(&ctx, "update_job", json!({ "id": id, "draft": "  my answer to Sam  " }));
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["changed"], json!(["draft"]));
+    let job = vault.job(id_of(&started)).unwrap();
+    assert_eq!(job.rules.draft, "my answer to Sam");
+    assert_eq!(job.rules.notify_when, "when Sam replies", "not mentioned, so not changed");
+    assert_eq!(job.status, JobStatus::Waiting);
+
+    // An empty string stops the drafting.
+    let out = run(&ctx, "update_job", json!({ "id": id, "draft": "" }));
+    assert_eq!(out["changed"], json!(["draft"]));
+    assert_eq!(vault.job(job.id).unwrap().rules.draft, "");
+
+    // Too long is refused, and leaves the watch exactly as it was.
+    let before = vault.job(job.id).unwrap();
+    let why = refused(&ctx, "update_job", json!({ "id": id, "draft": "a".repeat(1001) }));
+    assert!(why.contains("how to draft a reply"), "{why}");
+    assert_eq!(vault.job(job.id).unwrap(), before);
+}
+
+#[test]
+fn changing_a_drafting_watch_keeps_how_it_drafts() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let ctx = asking(&vault, ConversationId::new());
+    let mut args = lease_watch();
+    args["draft"] = json!("my answer to Sam");
+    let started = run(&ctx, "start_watch", args);
+    let id = started["id"].as_str().unwrap();
+
+    // A change to another rule leaves the draft as it was.
+    let out = run(
+        &ctx,
+        "update_job",
+        json!({ "id": id, "notify_when": "only if Sam says no", "every_minutes": 30 }),
+    );
+    assert_eq!(out["changed"], json!(["notify_when", "every_minutes"]));
+    let job = vault.job(id_of(&started)).unwrap();
+    assert_eq!(job.rules.notify_when, "only if Sam says no");
+    assert_eq!(job.rules.draft, "my answer to Sam", "not mentioned, so not changed");
+
+    // Clearing what it does as well is not clearing how it drafts.
+    run(&ctx, "update_job", json!({ "id": id, "act": "" }));
+    assert_eq!(vault.job(job.id).unwrap().rules.draft, "my answer to Sam");
+}
+
+#[test]
 fn a_watch_lasts_eight_hours_and_looks_every_five_minutes_unless_told_otherwise() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());

@@ -43,6 +43,11 @@ pub(crate) const POST_TIMEOUT: Duration = Duration::from_secs(120);
 /// goes instead if nobody picks up.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(240);
 
+/// How a chat delivery that was a call they picked up says so, after the
+/// link's name. [`channel_of`] reads it back: the record has one place for
+/// the chat, called or written to.
+const PICKED_UP: &str = "on a call they picked up";
+
 /// The most a run's pictures may add to its email, in bytes. Past this the
 /// rest stay in Files: most mail servers refuse a message over 25 MB, and
 /// attachments grow by a third on the way.
@@ -124,7 +129,7 @@ pub(crate) async fn deliver(
                     Ok(Ok(CallDelivered::PickedUp)) => Delivered {
                         to: DeliveredTo::Chat,
                         ok: true,
-                        detail: format!("{label}, on a call they picked up"),
+                        detail: format!("{label}, {PICKED_UP}"),
                     },
                     Ok(Ok(CallDelivered::Messaged { why })) => Delivered {
                         to: DeliveredTo::Chat,
@@ -230,6 +235,18 @@ pub(crate) async fn deliver(
         });
     }
     delivered
+}
+
+/// The notices router's channel for one of [`deliver`]'s records: the chat,
+/// or a call when they picked up; the email. Whether it got there is the
+/// record's own `ok`.
+pub(crate) fn channel_of(delivered: &Delivered) -> jatayu_core::notice::Channel {
+    use jatayu_core::notice::Channel;
+    match delivered.to {
+        DeliveredTo::Chat if delivered.ok && delivered.detail.contains(PICKED_UP) => Channel::Call,
+        DeliveredTo::Chat => Channel::Chat,
+        DeliveredTo::Email => Channel::Email,
+    }
 }
 
 /// `pictures` as a mail's attachments, as many as fit in
@@ -598,5 +615,19 @@ mod tests {
             subject("Morning brief", &r, Some(settings)),
             "Morning brief \u{2014} Mon 12 Oct"
         );
+    }
+
+    #[test]
+    fn a_record_is_the_chat_a_call_they_picked_up_or_the_email() {
+        use jatayu_core::notice::Channel;
+        let chat = |ok, detail: String| Delivered { to: DeliveredTo::Chat, ok, detail };
+        assert_eq!(channel_of(&chat(true, "Matrix".into())), Channel::Chat);
+        let called = format!("Matrix, {PICKED_UP}, with 2 pictures");
+        assert_eq!(channel_of(&chat(true, called)), Channel::Call);
+        let written = "Matrix, as a message: they did not pick up".to_string();
+        assert_eq!(channel_of(&chat(true, written)), Channel::Chat);
+        assert_eq!(channel_of(&chat(false, "Matrix was not connected".into())), Channel::Chat);
+        let email = Delivered { to: DeliveredTo::Email, ok: true, detail: "me@example.com".into() };
+        assert_eq!(channel_of(&email), Channel::Email);
     }
 }

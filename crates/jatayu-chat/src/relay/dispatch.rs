@@ -27,6 +27,23 @@ pub(super) struct Context {
     /// Which background job each message sent for one came from: written when
     /// one is sent, read when the owner replies. See [`Posts`].
     pub(super) posts: JobPosts,
+    /// Where a voice note heard while a question waited goes once it has
+    /// been, to be routed again: the relay's loop reads it.
+    pub(super) heard: mpsc::UnboundedSender<Heard>,
+    /// The tasks hearing those notes. Dropped with the context, which aborts
+    /// any still listening when the relay ends.
+    pub(super) listening: Mutex<JoinSet<()>>,
+}
+
+/// A voice note that was heard while a question waited, back from the task
+/// that heard it: everything [`route_heard`] needs.
+pub(super) struct Heard {
+    pub(super) chat: ChatId,
+    pub(super) clip: Document,
+    pub(super) reply_to: Option<MessageRef>,
+    /// Which question was waiting when it arrived: see [`Shared::questions`].
+    pub(super) question: u64,
+    pub(super) listened: Listened,
 }
 
 impl Context {
@@ -104,6 +121,43 @@ impl Context {
         }
     }
 
+    /// Hear a voice note on a task of its own, for the dispatcher, which
+    /// cannot wait: what it says comes back through [`Context::heard`]. A
+    /// note that could not be heard comes back as [`Listened::Failed`], and
+    /// is then taken as a recording is.
+    ///
+    /// Something always comes back, even from a hearing that panicked: the
+    /// chat holds everything sent after the note until it does.
+    pub(super) fn listen(
+        &self,
+        chat: ChatId,
+        clip: Document,
+        reply_to: Option<MessageRef>,
+        question: u64,
+    ) {
+        let (service, heard) = (self.service.clone(), self.heard.clone());
+        let mut tasks = self.listening.lock().unwrap();
+        // Finished tasks leave their results behind until collected.
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn(async move {
+            let hearing =
+                AssertUnwindSafe(service.hear_voice_note(&clip.bytes, &clip.filename)).catch_unwind();
+            let listened = match hearing.await {
+                Ok(Ok(note)) if !note.words.trim().is_empty() => Listened::Heard(note),
+                Ok(Ok(_)) => Listened::Failed,
+                Ok(Err(e)) => {
+                    tracing::info!(chat = %chat.0, error = %e.message, "a voice note could not be heard");
+                    Listened::Failed
+                }
+                Err(_) => {
+                    tracing::warn!(chat = %chat.0, "hearing a voice note panicked");
+                    Listened::Failed
+                }
+            };
+            let _ = heard.send(Heard { chat, clip, reply_to, question, listened });
+        });
+    }
+
     /// The newest conversation this link already has in `chat`, for a relay
     /// that has just started and so remembers nothing. A vault that cannot be
     /// read is the same as one with no such conversation: the chat starts a
@@ -140,6 +194,20 @@ pub(super) struct Chats {
 struct ChatHandle {
     pub(super) queue: mpsc::UnboundedSender<Job>,
     pub(super) shared: Arc<Mutex<Shared>>,
+    /// `Some` while a voice note from this chat is being heard: what the
+    /// owner sent after it, in the order it came, routed only once the note
+    /// has been. One note is heard at a time, so its yes or no is applied
+    /// before anything sent after it is looked at. The dispatcher's alone,
+    /// so it needs no lock.
+    hearing: Option<VecDeque<Held>>,
+}
+
+/// Something the owner sent while a voice note before it was being heard.
+struct Held {
+    item: Incoming,
+    /// Which question was waiting when it arrived: see [`Shared::questions`].
+    /// Like the note, it answers that question or none.
+    question: u64,
 }
 
 /// One thing for a chat's worker to do, in order: what the owner asked for,
@@ -202,18 +270,46 @@ impl Chats {
     /// -- or if the last one is gone. A worker catches its own panics, so
     /// that second case should never happen; if it does, the chat gets a new
     /// worker rather than a queue nobody reads.
-    fn handle_for(&mut self, chat: &ChatId) -> &ChatHandle {
+    fn handle_for(&mut self, chat: &ChatId) -> &mut ChatHandle {
         let alive = self.handles.get(chat).is_some_and(|handle| !handle.queue.is_closed());
         if !alive {
+            // A note being heard still comes back here, and what waits
+            // behind it is still the owner's to have answered.
+            let hearing = self.handles.remove(chat).and_then(|old| old.hearing);
             let (queue, work) = mpsc::unbounded_channel();
             let shared = Arc::new(Mutex::new(Shared::default()));
             self.workers.spawn(worker(self.context.clone(), chat.clone(), shared.clone(), work));
-            self.handles.insert(chat.clone(), ChatHandle { queue, shared });
+            self.handles.insert(chat.clone(), ChatHandle { queue, shared, hearing });
         }
-        &self.handles[chat]
+        self.handles.get_mut(chat).expect("inserted above")
     }
 
-    /// Route one thing the owner did.
+    /// Whether any chat has a voice note still being heard.
+    pub(super) fn hearing(&self) -> bool {
+        self.handles.values().any(|handle| handle.hearing.is_some())
+    }
+
+    /// Route one thing the owner did -- or, while a voice note sent before it
+    /// is still being heard, hold it until the note has been: see
+    /// [`acts_at_once`] and [`Self::heard`].
+    pub(super) fn dispatch(&mut self, item: Incoming) {
+        let now = Timestamp::now();
+        let stale_after = self.context.timing.stale_after;
+        let handle = self.handle_for(item.chat());
+        if let Some(held) = &mut handle.hearing
+            && !acts_at_once(&item, now, stale_after)
+        {
+            let question = handle.shared.lock().unwrap().questions;
+            held.push_back(Held { item, question });
+            return;
+        }
+        self.route_item(item, None);
+    }
+
+    /// Route one thing the owner did, now. `arrived` is which question was
+    /// waiting when it came, for one that was held behind a voice note: a
+    /// question put since then is not its to answer, as it is not the
+    /// note's.
     ///
     /// Synchronous on purpose, and the whole of it under the chat's lock: the
     /// route is decided from the chat's state and acted on without that state
@@ -221,14 +317,18 @@ impl Chats {
     /// just withdrawn. The one network call it would make -- the reply to
     /// `!stop` -- is spawned rather than awaited, so the dispatcher is back at
     /// the inbox at once.
-    pub(super) fn dispatch(&mut self, item: Incoming) {
+    fn route_item(&mut self, item: Incoming, arrived: Option<u64>) {
         let context = self.context.clone();
         let chat = item.chat().clone();
         let now = Timestamp::now();
         let handle = self.handle_for(&chat);
         let mut shared = handle.shared.lock().unwrap();
+        let asked = match arrived {
+            Some(question) if question != shared.questions => Asked::Nothing,
+            _ => shared.asked(),
+        };
 
-        match route(item, shared.asked(), now, context.timing.stale_after) {
+        match route(item, asked, now, context.timing.stale_after) {
             Route::Ignore => {}
             Route::Queue(work) => handle.enqueue(work),
             Route::Answer(choice) => shared.answer(choice),
@@ -237,6 +337,13 @@ impl Chats {
             Route::DeclineThen(work) => {
                 shared.decline();
                 handle.enqueue(work);
+            }
+            // The question stays up while the note is heard: only its words
+            // can say whether it is the answer. Whatever comes after it
+            // waits for it.
+            Route::Listen { clip, reply_to } => {
+                context.listen(chat, clip, reply_to, shared.questions);
+                handle.hearing = Some(VecDeque::new());
             }
             Route::Stop => {
                 let reply = shared.stop(&context.pending());
@@ -286,6 +393,44 @@ impl Chats {
                 // A call that was still ringing -- waiting behind a turn --
                 // is not holding the line any more: a redial must be taken.
                 context.line.lock().unwrap().give_up(&call);
+            }
+        }
+    }
+
+    /// Route a voice note again, now that it has been heard: see
+    /// [`route_heard`]. Under the chat's lock, as [`Self::route_item`] is, so
+    /// the question it answers cannot be withdrawn in between. Then what the
+    /// owner sent while it was being heard, in the order it came.
+    pub(super) fn heard(&mut self, heard: Heard) {
+        let Heard { chat, clip, reply_to, question, listened } = heard;
+        let handle = self.handle_for(&chat);
+        let mut held = handle.hearing.take().unwrap_or_default();
+        {
+            let mut shared = handle.shared.lock().unwrap();
+            // Only the question that was waiting when the note arrived is its
+            // to answer; one put since, the owner had not seen.
+            let asked = if shared.questions == question { shared.asked() } else { Asked::Nothing };
+            match route_heard(clip, reply_to, listened, asked) {
+                Route::Answer(choice) => shared.answer(choice),
+                Route::AnswerText(text) => shared.answer_text(text),
+                Route::DeclineThen(work) => {
+                    shared.decline();
+                    handle.enqueue(work);
+                }
+                Route::Queue(work) => handle.enqueue(work),
+                other => {
+                    tracing::warn!(chat = %chat.0, route = ?other, "a heard voice note was routed nowhere")
+                }
+            }
+        }
+
+        while let Some(Held { item, question }) = held.pop_front() {
+            self.route_item(item, Some(question));
+            // A voice note among them that must be heard first is being
+            // heard now: the rest wait behind it, as they did behind this one.
+            if let Some(behind) = &mut self.handle_for(&chat).hearing {
+                behind.extend(held);
+                return;
             }
         }
     }

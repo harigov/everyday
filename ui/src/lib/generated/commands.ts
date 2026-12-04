@@ -150,6 +150,7 @@ import type {
   HealthSource,
   HealthSourceId,
   Heartbeat,
+  HelperView,
   IllustrationMarkup,
   ImageResult,
   ImageShape,
@@ -254,6 +255,13 @@ import type {
   NoteQuery,
   NoteSummary,
   NoteTag,
+  Notice,
+  NoticeChannel,
+  NoticeId,
+  NoticeSettings,
+  NoticeSource,
+  NoticeUntil,
+  NoticeUrgency,
   NutritionDay,
   OnScreen,
   Op,
@@ -351,7 +359,9 @@ import type {
   SleepNight,
   SnapshotInfo,
   SourceInfo,
+  SourcePref,
   SourceSummary,
+  StandingRequest,
   StoreStats,
   Story,
   StoryId,
@@ -452,6 +462,17 @@ export interface Commands {
   addManualTransaction: { args: { txn: NewTxn }; result: Txn }
   addNewsSource: { args: { source: NewSource }; result: NewsSource }
   addRecordingNote: { args: { id: RecordingId; text: string }; result: RecordingNote }
+  addStandingRequest: {
+    args: {
+      source: string
+      about?: string
+      channel?: NoticeChannel
+      urgency?: NoticeUrgency
+      until: NoticeUntil
+      said?: string
+    }
+    result: StandingRequest
+  }
   addStoryToLibrary: { args: { id: StoryId }; result: ItemId }
   addToAlbum: { args: { id: string; files: string[] }; result: void }
   addToQueue: { args: { what: ContentRef; place?: QueuePlace | null }; result: QueueEntry }
@@ -466,6 +487,7 @@ export interface Commands {
   }
   answerFiling: { args: { record: FilingRef; accept: boolean }; result: void }
   answerJob: { args: { id: JobId }; result: void }
+  answerNotice: { args: { id: NoticeId; answer: string }; result: string }
   appendRecordingChunk: {
     args: { id: RecordingId; track: Track; seq: number; startMs: number; pcm: string }
     result: void
@@ -676,8 +698,10 @@ export interface Commands {
   emptyFilesTrash: { args: Record<string, never>; result: number }
   emptyMailbox: { args: { mailbox: MailboxId }; result: number }
   emptyTrash: { args: Record<string, never>; result: number }
+  endAway: { args: Record<string, never>; result: NoticeSettings }
   endExport: { args: { handle: string }; result: void }
   endImport: { args: { handle: string }; result: void }
+  endStandingRequest: { args: { id: string }; result: NoticeSettings }
   enrolVoice: { args: { pcm: string }; result: VoiceprintInfo }
   estimateMealPhoto: { args: { photo: FileId }; result: MealItem[] }
   exportOpml: { args: Record<string, never>; result: string }
@@ -696,6 +720,7 @@ export interface Commands {
   finishRecording: { args: { id: RecordingId }; result: Recording }
   finishUpload: { args: { upload: string }; result: FileEntry }
   flush: { args: Record<string, never>; result: void }
+  followHelpers: { args: { connection: ConnectionId }; result: string }
   forgetConsumption: { args: { id: ConsumptionId }; result: void }
   forgetMissingFiles: { args: { ids: string[] }; result: number }
   forgetScreenItem: { args: { key: string }; result: number }
@@ -821,6 +846,7 @@ export interface Commands {
   listGoals: { args: { query: GoalQuery }; result: Goal[] }
   listHealthDocuments: { args: Record<string, never>; result: HealthDocument[] }
   listHealthSources: { args: Record<string, never>; result: HealthSource[] }
+  listHelpers: { args: Record<string, never>; result: HelperView[] }
   listItems: { args: { query: ItemQuery }; result: Item[] }
   listJobs: { args: { query?: JobQuery }; result: Job[] }
   listJournals: { args: Record<string, never>; result: Journal[] }
@@ -839,6 +865,7 @@ export interface Commands {
   listMoneyRules: { args: Record<string, never>; result: MoneyRule[] }
   listNewsSources: { args: Record<string, never>; result: SourceSummary[] }
   listNotes: { args: { query?: NoteQuery }; result: NoteSummary[] }
+  listNotices: { args: { open?: boolean; limit?: number }; result: Notice[] }
   listParts: { args: Record<string, never>; result: PartInfo[] }
   listPeopleDue: { args: Record<string, never>; result: PersonDue[] }
   listProjects: { args: Record<string, never>; result: Project[] }
@@ -918,6 +945,7 @@ export interface Commands {
     args: { ids: NewsSourceId[]; category?: MailCategory | null }
     result: NotNewslettersReport
   }
+  markNoticesSeen: { args: { ids: NoticeId[] }; result: void }
   markProposalsSeen: { args: { ids?: ProposalId[] }; result: void }
   markRead: { args: { threads: ThreadId[] }; result: Op[] }
   markRunsSeen: { args: { ids?: RoutineRunId[] }; result: void }
@@ -984,6 +1012,8 @@ export interface Commands {
   newTracker: { args: { name: string; kind: TrackerKind }; result: Tracker }
   newsletterSenders: { args: { days?: number | null }; result: NewsletterSender[] }
   noteTags: { args: Record<string, never>; result: NoteTag[] }
+  noticeSettings: { args: Record<string, never>; result: NoticeSettings }
+  noticeSources: { args: Record<string, never>; result: NoticeSource[] }
   outbox: { args: { account?: AccountId | null }; result: OutboxItem[] }
   ownerVoice: { args: Record<string, never>; result: OwnerVoice | null }
   plaidSetup: { args: Record<string, never>; result: PlaidSetup }
@@ -1165,6 +1195,7 @@ export interface Commands {
   saveNewsSource: { args: { source: NewsSource }; result: void }
   saveNote: { args: { note: Note; expect?: string | null }; result: void }
   saveNoteForce: { args: { note: Note }; result: void }
+  saveNoticePrefs: { args: { prefs: SourcePref[]; limitPerHour: number }; result: NoticeSettings }
   savePauses: { args: { pauses: Pause[] }; result: Pause[] }
   savePlaidCredentials: {
     args: { clientId: string; secret: string; environment: PlaidEnvironment }
@@ -1240,6 +1271,7 @@ export interface Commands {
     result: void
   }
   setAutoLock: { args: { seconds: number }; result: void }
+  setAway: { args: { until?: string; said?: string }; result: NoticeSettings }
   setBackupKeys: { args: { accessKeyId: string; secretAccessKey: string }; result: BackupView }
   setBrief: {
     args: { kind: BriefKind; on: boolean; podcast?: PodcastBrief | null }
@@ -1384,6 +1416,7 @@ export const COMMAND_NAMES = {
   addManualTransaction: 'add_manual_transaction',
   addNewsSource: 'add_news_source',
   addRecordingNote: 'add_recording_note',
+  addStandingRequest: 'add_standing_request',
   addStoryToLibrary: 'add_story_to_library',
   addToAlbum: 'add_to_album',
   addToQueue: 'add_to_queue',
@@ -1392,6 +1425,7 @@ export const COMMAND_NAMES = {
   answerChatVerification: 'answer_chat_verification',
   answerFiling: 'answer_filing',
   answerJob: 'answer_job',
+  answerNotice: 'answer_notice',
   appendRecordingChunk: 'append_recording_chunk',
   appleImportStatus: 'apple_import_status',
   applyConditionTemplate: 'apply_condition_template',
@@ -1537,8 +1571,10 @@ export const COMMAND_NAMES = {
   emptyFilesTrash: 'empty_files_trash',
   emptyMailbox: 'empty_mailbox',
   emptyTrash: 'empty_trash',
+  endAway: 'end_away',
   endExport: 'end_export',
   endImport: 'end_import',
+  endStandingRequest: 'end_standing_request',
   enrolVoice: 'enrol_voice',
   estimateMealPhoto: 'estimate_meal_photo',
   exportOpml: 'export_opml',
@@ -1554,6 +1590,7 @@ export const COMMAND_NAMES = {
   finishRecording: 'finish_recording',
   finishUpload: 'finish_upload',
   flush: 'flush',
+  followHelpers: 'follow_helpers',
   forgetConsumption: 'forget_consumption',
   forgetMissingFiles: 'forget_missing_files',
   forgetScreenItem: 'forget_screen_item',
@@ -1636,6 +1673,7 @@ export const COMMAND_NAMES = {
   listGoals: 'list_goals',
   listHealthDocuments: 'list_health_documents',
   listHealthSources: 'list_health_sources',
+  listHelpers: 'list_helpers',
   listItems: 'list_items',
   listJobs: 'list_jobs',
   listJournals: 'list_journals',
@@ -1651,6 +1689,7 @@ export const COMMAND_NAMES = {
   listMoneyRules: 'list_money_rules',
   listNewsSources: 'list_news_sources',
   listNotes: 'list_notes',
+  listNotices: 'list_notices',
   listParts: 'list_parts',
   listPeopleDue: 'list_people_due',
   listProjects: 'list_projects',
@@ -1695,6 +1734,7 @@ export const COMMAND_NAMES = {
   markAllStoriesRead: 'mark_all_stories_read',
   markJobsSeen: 'mark_jobs_seen',
   markNotNewsletters: 'mark_not_newsletters',
+  markNoticesSeen: 'mark_notices_seen',
   markProposalsSeen: 'mark_proposals_seen',
   markRead: 'mark_read',
   markRunsSeen: 'mark_runs_seen',
@@ -1741,6 +1781,8 @@ export const COMMAND_NAMES = {
   newTracker: 'new_tracker',
   newsletterSenders: 'newsletter_senders',
   noteTags: 'note_tags',
+  noticeSettings: 'notice_settings',
+  noticeSources: 'notice_sources',
   outbox: 'outbox',
   ownerVoice: 'owner_voice',
   plaidSetup: 'plaid_setup',
@@ -1866,6 +1908,7 @@ export const COMMAND_NAMES = {
   saveNewsSource: 'save_news_source',
   saveNote: 'save_note',
   saveNoteForce: 'save_note_force',
+  saveNoticePrefs: 'save_notice_prefs',
   savePauses: 'save_pauses',
   savePlaidCredentials: 'save_plaid_credentials',
   saveProfile: 'save_profile',
@@ -1904,6 +1947,7 @@ export const COMMAND_NAMES = {
   separateRecording: 'separate_recording',
   setAgentAccess: 'set_agent_access',
   setAutoLock: 'set_auto_lock',
+  setAway: 'set_away',
   setBackupKeys: 'set_backup_keys',
   setBrief: 'set_brief',
   setChatTrustedDevices: 'set_chat_trusted_devices',
@@ -2028,6 +2072,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'add_manual_transaction',
   'add_news_source',
   'add_recording_note',
+  'add_standing_request',
   'add_story_to_library',
   'add_to_album',
   'add_to_queue',
@@ -2036,6 +2081,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'answer_chat_verification',
   'answer_filing',
   'answer_job',
+  'answer_notice',
   'append_recording_chunk',
   'apple_import_status',
   'apply_condition_template',
@@ -2181,8 +2227,10 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'empty_files_trash',
   'empty_mailbox',
   'empty_trash',
+  'end_away',
   'end_export',
   'end_import',
+  'end_standing_request',
   'enrol_voice',
   'estimate_meal_photo',
   'export_opml',
@@ -2198,6 +2246,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'finish_recording',
   'finish_upload',
   'flush',
+  'follow_helpers',
   'forget_consumption',
   'forget_missing_files',
   'forget_screen_item',
@@ -2280,6 +2329,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_goals',
   'list_health_documents',
   'list_health_sources',
+  'list_helpers',
   'list_items',
   'list_jobs',
   'list_journals',
@@ -2295,6 +2345,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_money_rules',
   'list_news_sources',
   'list_notes',
+  'list_notices',
   'list_parts',
   'list_people_due',
   'list_projects',
@@ -2339,6 +2390,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'mark_all_stories_read',
   'mark_jobs_seen',
   'mark_not_newsletters',
+  'mark_notices_seen',
   'mark_proposals_seen',
   'mark_read',
   'mark_runs_seen',
@@ -2385,6 +2437,8 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'new_tracker',
   'newsletter_senders',
   'note_tags',
+  'notice_settings',
+  'notice_sources',
   'outbox',
   'owner_voice',
   'plaid_setup',
@@ -2510,6 +2564,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'save_news_source',
   'save_note',
   'save_note_force',
+  'save_notice_prefs',
   'save_pauses',
   'save_plaid_credentials',
   'save_profile',
@@ -2547,6 +2602,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'separate_recording',
   'set_agent_access',
   'set_auto_lock',
+  'set_away',
   'set_backup_keys',
   'set_brief',
   'set_chat_trusted_devices',
@@ -2665,6 +2721,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'add_manual_transaction',
   'add_news_source',
   'add_recording_note',
+  'add_standing_request',
   'add_story_to_library',
   'add_to_album',
   'add_to_queue',
@@ -2672,6 +2729,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'answer_chat_verification',
   'answer_filing',
   'answer_job',
+  'answer_notice',
   'append_recording_chunk',
   'apply_condition_template',
   'apply_metadata',
@@ -2789,6 +2847,8 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'empty_files_trash',
   'empty_mailbox',
   'empty_trash',
+  'end_away',
+  'end_standing_request',
   'enrol_voice',
   'extract_file',
   'extract_health_document',
@@ -2798,6 +2858,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'finish_recording',
   'finish_upload',
   'flush',
+  'follow_helpers',
   'forget_consumption',
   'forget_missing_files',
   'forget_screen_item',
@@ -2815,6 +2876,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'mark_all_stories_read',
   'mark_jobs_seen',
   'mark_not_newsletters',
+  'mark_notices_seen',
   'mark_proposals_seen',
   'mark_read',
   'mark_runs_seen',
@@ -2913,6 +2975,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'save_news_source',
   'save_note',
   'save_note_force',
+  'save_notice_prefs',
   'save_pauses',
   'save_plaid_credentials',
   'save_profile',
@@ -2938,6 +3001,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'separate_recording',
   'set_agent_access',
   'set_auto_lock',
+  'set_away',
   'set_backup_keys',
   'set_brief',
   'set_chat_trusted_devices',
@@ -3017,6 +3081,7 @@ export const CHANGE_KINDS = {
   add_manual_transaction: 'txn',
   add_news_source: 'newsSource',
   add_recording_note: 'recording',
+  add_standing_request: 'notice',
   add_story_to_library: 'item',
   add_to_album: 'album',
   add_to_queue: 'queue',
@@ -3123,11 +3188,14 @@ export const CHANGE_KINDS = {
   empty_files_trash: 'file',
   empty_mailbox: 'thread',
   empty_trash: 'trash',
+  end_away: 'notice',
+  end_standing_request: 'notice',
   enrol_voice: 'voiceprint',
   extract_health_document: 'healthDocument',
   fetch_full_article: 'story',
   finish_recording: 'recording',
   finish_upload: 'file',
+  follow_helpers: 'job',
   forget_consumption: 'consumption',
   forget_missing_files: 'file',
   forget_screen_item: 'screenSpan',
@@ -3230,6 +3298,7 @@ export const CHANGE_KINDS = {
   save_news_source: 'newsSource',
   save_note: 'note',
   save_note_force: 'note',
+  save_notice_prefs: 'notice',
   save_pauses: 'assistantBook',
   save_plaid_credentials: 'settings',
   save_profile: 'settings',
@@ -3254,6 +3323,7 @@ export const CHANGE_KINDS = {
   separate_recording: 'recording',
   set_agent_access: 'account',
   set_auto_lock: 'settings',
+  set_away: 'notice',
   set_backup_keys: 'settings',
   set_brief: 'routine',
   set_chat_trusted_devices: 'settings',

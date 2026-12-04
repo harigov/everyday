@@ -202,6 +202,7 @@ fn quiet() -> Sink {
 fn turn(svc: &Arc<Service>, conversation: ConversationId, prompt: &str) -> Turn {
     Turn {
         caller_withheld: Vec::new(),
+        spoken_confidence: None,
         service: svc.clone(),
         vault: svc.get().unwrap(),
         pending: svc.pending(),

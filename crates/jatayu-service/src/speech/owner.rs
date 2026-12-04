@@ -411,7 +411,7 @@ pub use checked::OwnerOnly;
 mod checked {
     use super::*;
     use crate::speech::transcribe::BoxFuture;
-    use crate::speech::utterance::UtteranceTranscriber;
+    use crate::speech::utterance::{HeardWords, UtteranceTranscriber};
 
     /// A transcriber that hears only the owner: [`judge`] before `inner`,
     /// as strictly as `check` says at the time, or not at all while it says
@@ -449,10 +449,20 @@ mod checked {
 
     impl UtteranceTranscriber for OwnerOnly {
         fn hear<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
+            Box::pin(async move { Ok(self.hear_scored(samples).await?.text) })
+        }
+
+        /// What `inner` heard of the owner, and how sure it was of that: of
+        /// the whole utterance, or of the owner's part when only that is
+        /// heard. Somebody else's voice is no words and no figure.
+        fn hear_scored<'a>(
+            &'a self,
+            samples: &'a [i16],
+        ) -> BoxFuture<'a, CommandResult<HeardWords>> {
             Box::pin(async move {
                 let strictness = *self.check.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(strictness) = strictness else {
-                    return self.inner.hear(samples).await;
+                    return self.inner.hear_scored(samples).await;
                 };
                 let kit = crate::speech::local::speech_kit_async().await?;
                 let voice = self.voice.clone();
@@ -461,16 +471,16 @@ mod checked {
                 // The words are worked out while the voice is: most of what
                 // is heard is the owner's, and the check would otherwise add
                 // its time to every answer. Thrown away when it is not.
-                let (verdict, words) = tokio::join!(judged, self.inner.hear(samples));
+                let (verdict, words) = tokio::join!(judged, self.inner.hear_scored(samples));
                 match verdict? {
                     Verdict::All => words,
                     Verdict::Nothing => {
                         tracing::debug!("speech: not the owner's voice");
-                        Ok(String::new())
+                        Ok(HeardWords::default())
                     }
                     parts => {
                         tracing::debug!("speech: only part of it in the owner's voice");
-                        self.inner.hear(&heard_part(samples, &parts)).await
+                        self.inner.hear_scored(&heard_part(samples, &parts)).await
                     }
                 }
             })

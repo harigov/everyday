@@ -173,7 +173,8 @@
     "settings",
     "assistantBook",
     "backgroundTask",
-    "trash"
+    "trash",
+    "notice"
   ],
   "ops": [
     "created",

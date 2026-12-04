@@ -17,6 +17,12 @@
   // card leaves that list out: the thread has the updates as lines of its own.
   // See `docs/plans/watches.md`, "The interface".
   //
+  // A follow job -- the helpers on a connection, watched for the person -- is
+  // a watch with no end of its own and nothing to tell in its card: what it
+  // notices goes through the notices router. It reads "Following Paseo",
+  // says whether it is looking, and its one action is Stop following. See
+  // `docs/plans/notices.md`, "Following helpers".
+  //
   // The status line is the part that moves. It is a live region, so somebody
   // who cannot see the card still hears "Finished" arrive; the store throttles
   // how often a running job's progress changes, so it does not talk over them.
@@ -66,6 +72,7 @@
     task: 'Task',
     watch: 'Watch',
     project: 'Project',
+    follow: 'Following',
   }
 
   /** What the job is about, in the words it was given. */
@@ -79,11 +86,17 @@
         return kind.what
       case 'project':
         return kind.goal
+      case 'follow':
+        return `Following ${kind.connection}`
     }
   }
 
   /** Set only for a watch, which is drawn by what it is told to look for. */
   const watch = $derived(watchOf(job))
+  /** Following a connection's helpers: looks and sleeps like a watch, and stops only when told. */
+  const follows = $derived(job.kind.type === 'follow')
+  /** Looks, sleeps and looks again, so a stop is not worth a confirmation. */
+  const stepped = $derived(watch !== null || follows)
   const kind = $derived(KIND_LABELS[job.kind.type])
   const active = $derived(isLive(job))
   /** "Watching CI on PR 412" while it looks, and what it watched once it has stopped. */
@@ -118,7 +131,7 @@
   })
   /** Failed looks, while it is still going: the part of a watch that needs a person. */
   const trouble = $derived(
-    watch && active && job.observed && job.observed.failures > 0
+    stepped && active && job.observed && job.observed.failures > 0
       ? troubleText(job.observed.failures, job.observed.trouble)
       : '',
   )
@@ -141,6 +154,28 @@
    * -- so the first part stays short enough to be the thing that is read.
    */
   const status = $derived.by((): { text: string; more: string } => {
+    if (follows) {
+      switch (job.status) {
+        case 'queued':
+          return { text: 'Waiting to start', more: '' }
+        // What it last saw, in its own words when it wrote some: "3 agents
+        // working, 1 waiting on you". Neither "Looking now" nor a count of
+        // looks: it looks every quarter minute, and a line that moved that
+        // often would say nothing but that it moves.
+        case 'running':
+        case 'waiting':
+          return { text: job.progress.trim() || 'Following', more: '' }
+        case 'done':
+        case 'cancelled':
+        case 'failed':
+          return {
+            text: 'Stopped following',
+            more: [job.finishedAt ? relativeTime(job.finishedAt) : '', job.reason.trim()]
+              .filter(Boolean)
+              .join(' · '),
+          }
+      }
+    }
     switch (job.status) {
       case 'queued':
         return { text: 'Waiting to start', more: '' }
@@ -174,7 +209,7 @@
 
   /** One action in flight at a time: Cancel and Answer now do not stack. */
   let pending = $state(false)
-  /** Which destructive button is waiting on a yes. Stopping a watch is not one: it can be set up again in a line. */
+  /** Which destructive button is waiting on a yes. Stopping a watch or a follow is not one: either can be set up again in a line. */
   let asking = $state<'cancel' | 'delete' | null>(null)
   async function run(action: () => Promise<void>) {
     if (pending) return
@@ -231,7 +266,7 @@
   class:compact
   class:unseen={!compact && !job.seen}
   class:bad={job.status === 'failed'}
-  aria-label="{kind}: {about}"
+  aria-label={follows ? about : `${kind}: ${about}`}
 >
   <header class="head">
     <span class="eyebrow">{kind}</span>
@@ -245,21 +280,36 @@
 
   <!-- A countdown that changed in a live region would be read out every
        quarter minute, so a sleeping watch's line is not one. It is the
-       arrival of a state -- looking, stopped -- that is worth hearing. -->
+       arrival of a state -- looking, stopped -- that is worth hearing. A
+       follow job's line is heard only when it stops: it looks every quarter
+       minute, and what it finds is told through the notices router. -->
   <p
     class="status"
     data-state={job.status}
-    aria-live={job.status === 'waiting' && !looking ? 'off' : 'polite'}
+    aria-live={follows
+      ? active
+        ? 'off'
+        : 'polite'
+      : job.status === 'waiting' && !looking
+        ? 'off'
+        : 'polite'}
     aria-atomic="true"
   >
-    {#if job.status === 'running' || looking}
+    {#if (job.status === 'running' && !follows) || looking}
       <span class="spin" aria-hidden="true"></span>
-    {:else if job.status === 'queued' || job.status === 'waiting'}
+    {:else if job.status === 'queued' || job.status === 'waiting' || (follows && active)}
       <span class="dot" aria-hidden="true"></span>
     {/if}
     <span class="now">{status.text}</span>
     {#if status.more}<span class="more">{status.more}</span>{/if}
   </p>
+
+  {#if follows && active}
+    <div class="facts">
+      <p class="fact">Tells you when one of its agents finishes, fails or needs you</p>
+      {#if trouble}<p class="fact trouble">{trouble}</p>{/if}
+    </div>
+  {/if}
 
   {#if watch && active}
     <div class="facts">
@@ -308,9 +358,9 @@
         <button
           class="btn act btn-ghost-danger"
           disabled={pending}
-          onclick={() => (watch ? void run(() => jobs.cancel(job.id)) : (asking = 'cancel'))}
+          onclick={() => (stepped ? void run(() => jobs.cancel(job.id)) : (asking = 'cancel'))}
         >
-          {watch ? 'Stop watching' : 'Cancel'}
+          {follows ? 'Stop following' : watch ? 'Stop watching' : 'Cancel'}
         </button>
       {/if}
       {#if owed}

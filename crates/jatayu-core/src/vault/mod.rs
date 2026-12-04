@@ -55,6 +55,7 @@ mod money;
 mod multiuser;
 mod news;
 mod notes;
+mod notices;
 mod proactive;
 mod profile;
 mod proposals;
@@ -319,6 +320,8 @@ struct EditLocks {
     agent_settings: Mutex<()>,
     /// The assistant's book -- see `Vault::update_assistant_book`.
     assistant_book: Mutex<()>,
+    /// The person's half of the notices row -- see `Vault::update_notice_settings`.
+    notice_settings: Mutex<()>,
 }
 
 impl Vault {

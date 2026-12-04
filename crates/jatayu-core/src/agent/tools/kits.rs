@@ -93,11 +93,17 @@ pub enum Kit {
     /// The assistant's own housekeeping: memories to review or forget, skills,
     /// and the proposals it has prepared.
     Assistant,
+    /// How the person is told: standing requests ("keep me informed about the
+    /// agents by voice"), being away, and following the helpers on their
+    /// connections. What waits on their answer, answering it and passing
+    /// their words to a helper are core: a person on a walk says "what does
+    /// chipmunk want?" with no word that names a kit.
+    Notices,
 }
 
 impl Kit {
     /// Every kit, in the order a turn offers them.
-    pub const ALL: [Kit; 17] = [
+    pub const ALL: [Kit; 18] = [
         Kit::Mail,
         Kit::Health,
         Kit::Money,
@@ -115,6 +121,7 @@ impl Kit {
         Kit::Browser,
         Kit::Connections,
         Kit::Assistant,
+        Kit::Notices,
     ];
 
     /// The name the model uses for it in `load_tools`, and the index.
@@ -137,6 +144,7 @@ impl Kit {
             Kit::Browser => "browser",
             Kit::Connections => "connections",
             Kit::Assistant => "assistant",
+            Kit::Notices => "notices",
         }
     }
 
@@ -177,6 +185,10 @@ impl Kit {
             Kit::Assistant => {
                 "your memories to review or forget, your skills, and the proposals \
                 you have prepared"
+            }
+            Kit::Notices => {
+                "standing requests (keep me informed), being away, and following the helpers \
+                 (coding agents) on their connections"
             }
         }
     }
@@ -494,6 +506,29 @@ impl Kit {
                 "forget what",
                 "please forget",
             ],
+            // Phrases rather than "away" or "out", which mean something else
+            // as often as not; "notices" in the plural only, since "did you
+            // notice" is not about them.
+            Kit::Notices => &[
+                "notices",
+                "keep me informed",
+                "keep me posted",
+                "keep me updated",
+                "keep me in the loop",
+                "standing request",
+                "stop telling me",
+                "stop updating me",
+                "i'm away",
+                "i'll be away",
+                "i'm out",
+                "i'll be out",
+                "heading out",
+                "i'm back",
+                "back at my desk",
+                "agent",
+                "helper",
+                "paseo",
+            ],
         }
     }
 
@@ -650,6 +685,15 @@ const SERVICE_TOOLS: &[(&str, Kit)] = &[
     ("summarize_thread", Kit::Mail),
     // What the card before a meeting shows.
     ("meeting_brief", Kit::Meetings),
+    // How the person is told, and the helpers they follow. `list_notices`,
+    // `answer_notice` and `tell_helper` are not here, and so are core.
+    ("keep_me_informed", Kit::Notices),
+    ("standing_requests", Kit::Notices),
+    ("stop_standing_request", Kit::Notices),
+    ("set_away", Kit::Notices),
+    ("end_away", Kit::Notices),
+    ("list_helpers", Kit::Notices),
+    ("follow_helpers", Kit::Notices),
 ];
 
 /// The kit the tool called `name` belongs to: any tool, the catalogue's or one
@@ -873,9 +917,12 @@ mod tests {
             *sizes.entry(kit).or_insert(0usize) += 1;
         }
         for kit in Kit::ALL {
-            // Places, Pictures, Browser and Connections are the service's.
-            let service_only =
-                matches!(kit, Kit::Places | Kit::Pictures | Kit::Browser | Kit::Connections);
+            // Places, Pictures, Browser, Connections and Notices are the
+            // service's.
+            let service_only = matches!(
+                kit,
+                Kit::Places | Kit::Pictures | Kit::Browser | Kit::Connections | Kit::Notices
+            );
             assert!(
                 service_only || sizes.contains_key(&Some(kit)),
                 "{} has no catalogue tool in it",
@@ -955,6 +1002,33 @@ mod tests {
         assert!(!KitSet::core().offers_name("search_mail"));
         assert!(KitSet::core().with(Kit::Mail).offers_name("search_mail"));
         assert!(KitSet::core().with(Kit::Mail).offers_name("summarize_thread"));
+    }
+
+    /// What waits on the person, answering it and passing their words to a
+    /// helper are core, so a spoken "what does chipmunk want?" finds them
+    /// with no word that names a kit; how they are told is a kit.
+    #[test]
+    fn the_notices_tools_are_split_between_the_core_and_their_kit() {
+        for core in ["list_notices", "answer_notice", "tell_helper"] {
+            assert_eq!(kit_of(core), None, "{core}");
+            assert!(KitSet::core().offers_name(core), "{core}");
+        }
+        for kit_tool in [
+            "keep_me_informed",
+            "standing_requests",
+            "stop_standing_request",
+            "set_away",
+            "end_away",
+            "list_helpers",
+            "follow_helpers",
+        ] {
+            assert_eq!(kit_of(kit_tool), Some(Kit::Notices), "{kit_tool}");
+        }
+        let kits = |text: &str| from_words(text).iter().collect::<Vec<_>>();
+        assert_eq!(kits("Keep me informed about the Paseo agents by voice"), vec![Kit::Notices]);
+        assert_eq!(kits("I'm out until 3"), vec![Kit::Notices]);
+        assert_eq!(kits("did you notice the rain"), vec![]);
+        assert_eq!(kits("throw it away"), vec![]);
     }
 
     #[test]

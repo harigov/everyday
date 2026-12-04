@@ -125,11 +125,23 @@ impl VoiceAssistant for ServiceAssistant {
         let first_wake_turn = woken
             && matches!(self.seat, Seat::AtDesk { .. })
             && !self.first_turn_done.swap(true, Ordering::AcqRel);
+        // How sure the recogniser was of `prompt`, when a session is starting
+        // this turn on words it heard: said only during this call, so read
+        // here and not in the future. Weighed by the heard-right check, never
+        // by `voice_approves`.
+        //
+        // Words not heard clear -- begun while something of the session's own
+        // was audible -- count as not sure at all: on a call, where
+        // `voice_approves` is false anyway, the heard-right rule would
+        // otherwise let an echo of Jatayu's own read-back pass for the
+        // person's words. They are read back and wait for a yes instead.
+        let spoken_confidence = if heard_clear { session::spoken_confidence() } else { Some(0.0) };
         Box::pin(async move {
             let prompt = if first_wake_turn { without_the_name(prompt) } else { prompt };
             let vault = service.require()?;
             let turned = crate::agent::run_turn_routed(Turn {
                 caller_withheld: Vec::new(),
+                spoken_confidence,
                 service: service.clone(),
                 vault,
                 pending: service.pending(),

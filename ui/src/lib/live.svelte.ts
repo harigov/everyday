@@ -49,6 +49,7 @@ import { meetings } from './meetings.svelte'
 import { money } from './money.svelte'
 import { applierFor, registerApply, type ChangeWithIds } from './live-apply'
 import { notes } from './notes.svelte'
+import { notices } from './notices.svelte'
 import { overview } from './overview.svelte'
 import { proposals } from './proposals.svelte'
 import { purpose } from './purpose.svelte'
@@ -299,6 +300,13 @@ export const RELOAD = {
   // machine. Read again only once something has drawn the list. A delete in
   // any app is a `*Deleted` change that adds to it too: see `#note`.
   trash: () => (trash.loaded ? trash.refresh() : undefined),
+  // The person's half of the notices: a standing request made or ended, a
+  // choice per source changed, being away -- in another window. The settings
+  // are read again once something has read them; the list itself is kept
+  // current by the store's own poll, since the router raises no change for
+  // its log. `notices.svelte.ts` registered an `apply` that does just this,
+  // so this only runs if that is ever taken away.
+  notices: () => notices.liveRefresh(),
 } satisfies Record<string, () => Promise<unknown> | void>
 
 /**
@@ -524,6 +532,9 @@ export const RELOADS: Record<ChangeKind, ReloadTarget | null> = {
   meal: 'health',
   healthSample: 'healthSamples',
   trash: 'trash',
+  // A standing request made or ended, a choice changed, being away. The
+  // notices store keeps the list current by polling for the router's own log.
+  notice: 'notices',
 }
 
 /**

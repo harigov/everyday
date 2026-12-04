@@ -123,6 +123,7 @@ pub(super) fn handle(state: &State, kind: Kind, req: Req, payload: &[u8]) -> Ans
             ok(serde_json::json!({
                 "text": heard.text,
                 "token_timestamps_ms": heard.token_timestamps_ms,
+                "confidence": heard.confidence,
             }))
         }
         Req::KitVad => {

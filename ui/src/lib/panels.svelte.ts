@@ -86,6 +86,11 @@ export const SETTINGS_TABS = [
   // The other services the assistant may use through their MCP servers, and
   // what it may do with each of their tools -- see ConnectionsPanel.
   'connections',
+  // Everything the assistant tells the person, from every source, through
+  // one router: what needs an answer, what was said lately, the standing
+  // requests ("keep me posted by voice until I'm back") and how each source
+  // reaches them. See NoticesPanel and `docs/plans/notices.md`.
+  'notices',
   // Sealed copies of the vault, to a folder or a bucket, on a schedule --
   // beside Data, which is the vault's contents taken out unsealed. See
   // BackupPanel.

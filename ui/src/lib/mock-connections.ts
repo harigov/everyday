@@ -395,10 +395,16 @@ function toolsFor(preset: string | null | undefined): RemoteTool[] | null {
   }
 }
 
+/**
+ * The name each server gives itself when reached. Paseo's agent daemon
+ * calls itself `agent-mcp`, and that name -- not the preset -- is what says
+ * a connection has helpers to follow (`helper_spec` in the core, and the
+ * Connections panel's "Follow its agents").
+ */
 function serverFor(preset: string | null | undefined) {
   const names: Record<string, string> = {
     linear: 'Linear MCP',
-    paseo: 'Paseo',
+    paseo: 'agent-mcp',
     chrome: 'chrome-devtools-mcp',
   }
   return {

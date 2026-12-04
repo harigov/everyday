@@ -3844,6 +3844,11 @@ fn test_gate(vault: Arc<Vault>, conversation: ConversationId) -> ConfirmGate {
         note_budget: None,
         reads_only: false,
         kits: kits::Loads::everything(),
+        service: Arc::new(Service::new()),
+        relay_request: None,
+        spoken_confidence: None,
+        asks_as: "Jatayu".into(),
+        card_reaches: vec![jatayu_core::notice::Channel::Desktop],
     }
 }
 
@@ -5356,7 +5361,15 @@ fn the_note_is_read_from_the_vault_for_a_conversation_and_never_for_a_job() {
     let settings = AgentSettings::default();
     let here = ConversationId::new();
     assert!(
-        background_note(&vault, &settings, here, None, false).is_none(),
+        background_note(
+            &vault,
+            &settings,
+            here,
+            None,
+            false,
+            Some(&vault.notice_log().unwrap_or_default())
+        )
+        .is_none(),
         "nothing going, nothing said"
     );
 
@@ -5369,22 +5382,63 @@ fn the_note_is_read_from_the_vault_for_a_conversation_and_never_for_a_job() {
             Some(here),
         )
         .unwrap();
-    let note = background_note(&vault, &settings, here, None, false).expect("one is going");
+    let note = background_note(
+        &vault,
+        &settings,
+        here,
+        None,
+        false,
+        Some(&vault.notice_log().unwrap_or_default()),
+    )
+    .expect("one is going");
     assert!(note.contains(&research.id.to_string()), "{}", note);
     assert!(note.contains("started here"), "{}", note);
     assert!(
-        background_note(&vault, &settings, here, None, true).is_none(),
+        background_note(
+            &vault,
+            &settings,
+            here,
+            None,
+            true,
+            Some(&vault.notice_log().unwrap_or_default())
+        )
+        .is_none(),
         "a job's own turn is told nothing of the others"
     );
     let elsewhere = ConversationId::new();
-    let note = background_note(&vault, &settings, elsewhere, None, false).expect("seen anywhere");
+    let note = background_note(
+        &vault,
+        &settings,
+        elsewhere,
+        None,
+        false,
+        Some(&vault.notice_log().unwrap_or_default()),
+    )
+    .expect("seen anywhere");
     assert!(note.contains("started in another conversation"), "{}", note);
 
     // Over, and so not going; but a reply to it still says which.
     vault.cancel_job(research.id, "no longer needed").unwrap();
-    assert!(background_note(&vault, &settings, here, None, false).is_none());
-    let note = background_note(&vault, &settings, here, Some(research.id), false)
-        .expect("a reply to a job that has finished");
+    assert!(
+        background_note(
+            &vault,
+            &settings,
+            here,
+            None,
+            false,
+            Some(&vault.notice_log().unwrap_or_default())
+        )
+        .is_none()
+    );
+    let note = background_note(
+        &vault,
+        &settings,
+        here,
+        Some(research.id),
+        false,
+        Some(&vault.notice_log().unwrap_or_default()),
+    )
+    .expect("a reply to a job that has finished");
     let replying = "They are replying to your update from Research";
     assert!(note.contains(replying), "{}", note);
     assert!(note.contains("It is over (cancelled)"), "{}", note);
@@ -5815,4 +5869,667 @@ fn a_thread_that_was_asked_about_a_page_has_heard_a_stranger() {
     assert!(thread_heard_strangers(&[asked]));
     // The same question without a page has heard nobody.
     assert!(!thread_heard_strangers(&[VaultMessage::user(conversation, "What is this?")]));
+}
+
+// ---- heard right: the person's words to a helper ---------------------------
+
+/// The heard-right rule (`ConfirmGate::relay_call`) and questions recorded as
+/// notices. Kept in a module of its own so the notices' names (`Notice`,
+/// `Reply`, `Channel`) do not meet the agent's.
+mod heard_right {
+    use super::*;
+    use crate::connections::helpers::HelperView;
+    use crate::notices::relay::{self, testing};
+    use crate::notices::tools::{
+        ANSWER_NOTICE, FOLLOW_HELPERS, HELPERS, KEEP_INFORMED, NOTICES, SET_AWAY,
+        STOP_STANDING_REQUEST, TELL_HELPER,
+    };
+    use jatayu_core::notice::{
+        Channel, HelperAsk, Notice, NoticeAnswer, NoticeState, Reply, Urgency,
+    };
+
+    /// A followed connection, Paseo, running one helper, brave chipmunk; and
+    /// the sense check answering `sense` instead of a model.
+    fn followed_chipmunk(sense: Result<bool, String>) {
+        testing::set_helpers(
+            vec![HelperView {
+                connection: "Paseo".into(),
+                id: "agent-1".into(),
+                name: "brave chipmunk".into(),
+                title: "Saved filters".into(),
+                status: "running".into(),
+                ..HelperView::default()
+            }],
+            vec!["Paseo".into()],
+        );
+        testing::answer_sense(sense);
+    }
+
+    fn tell(words: &str) -> Value {
+        serde_json::json!({ "helper": "brave chipmunk", "words": words })
+    }
+
+    /// A gate for a chat turn in which the person typed `said` -- or, for
+    /// `None`, a turn whose words may not pass anything on.
+    fn relay_gate(
+        vault: Arc<Vault>,
+        said: Option<&str>,
+    ) -> (ConfirmGate, tokio::sync::mpsc::UnboundedReceiver<AgentEvent>) {
+        let (gate, rx) = gate_with_sites(vault, &[]);
+        let gate = ConfirmGate {
+            relay_request: said.map(str::to_string),
+            card_reaches: vec![Channel::Chat],
+            ..gate
+        };
+        (gate, rx)
+    }
+
+    /// A helper's permission request, as the follow loop would leave it,
+    /// recorded with `service`'s router: Allow (recommended) or Deny.
+    fn permission(service: &Service, connection: &str) -> jatayu_core::NoticeId {
+        let notice = Notice::new(
+            "helpers",
+            "Paseo \u{b7} brave chipmunk",
+            "Wants to run the database migration.",
+            Urgency::High,
+            service.now(),
+        )
+        .with_about("brave chipmunk")
+        .with_answers(
+            vec![NoticeAnswer::new("Allow", "allow"), NoticeAnswer::new("Deny", "deny")],
+            Some(0),
+        )
+        .with_reply(Reply::Helper {
+            connection: connection.into(),
+            helper: "agent-1".into(),
+            ask: HelperAsk::Permission,
+            request: Some("r1".into()),
+        });
+        service.notice(notice)
+    }
+
+    #[tokio::test]
+    async fn the_persons_own_typed_words_go_to_a_followed_helper_without_a_question() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, mut rx) =
+            relay_gate(vault, Some("Tell brave chipmunk: migrate, keep a backup."));
+        let action =
+            gate.relay_call("c1".into(), TELL_HELPER.into(), tell("migrate, keep a backup")).await;
+        assert!(matches!(action, ToolCallAction::Run), "{action:?}");
+        assert!(matches!(rx.try_recv(), Ok(AgentEvent::ToolStarted { .. })), "drawn as running");
+        assert!(gate.issued.lock().unwrap().is_empty(), "nothing was asked");
+        assert_eq!(gate.confirmation(TELL_HELPER, &tell("x")), Some("relay"), "never just runs");
+    }
+
+    #[tokio::test]
+    async fn words_they_did_not_say_are_read_back_as_a_relay_question() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, rx) = relay_gate(vault, Some("tell chipmunk to merge it"));
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Confirm);
+        let action =
+            gate.relay_call("c1".into(), TELL_HELPER.into(), tell("merge it and deploy")).await;
+        assert!(matches!(action, ToolCallAction::Run), "a yes sends it: {action:?}");
+        let (kind, subject, site) = asked.await.unwrap();
+        assert_eq!(kind, "relay");
+        assert_eq!(
+            subject,
+            relay::subject("brave chipmunk", "merge it and deploy", Some(relay::NOT_THEIR_WORDS))
+        );
+        assert_eq!(subject.lines().next(), Some("To brave chipmunk: \"merge it and deploy\""));
+        assert_eq!(site, None, "nothing to always allow");
+    }
+
+    #[tokio::test]
+    async fn words_heard_unsurely_are_read_back() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, rx) = relay_gate(vault, Some("tell chipmunk migrate"));
+        let gate = ConfirmGate { spoken_confidence: Some(0.2), ..gate };
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Decline);
+        let action = gate.relay_call("c1".into(), TELL_HELPER.into(), tell("migrate")).await;
+        assert!(skipped(&action).is_some(), "a no stops it: {action:?}");
+        let (kind, subject, _) = asked.await.unwrap();
+        assert_eq!(kind, "relay");
+        assert!(subject.ends_with(relay::NOT_SURE_HEARD), "{subject}");
+    }
+
+    /// The check fails closed: a sense check that cannot be made, or says
+    /// no, reads the words back.
+    #[tokio::test]
+    async fn a_check_that_cannot_be_made_or_says_no_reads_the_words_back() {
+        for (sense, why) in
+            [(Err("no model".to_string()), relay::COULD_NOT_CHECK), (Ok(false), relay::MAY_NOT_FIT)]
+        {
+            let (vault, _dir) = test_vault();
+            followed_chipmunk(sense);
+            let (gate, rx) = relay_gate(vault, Some("tell chipmunk migrate"));
+            let asked = answer_next(&gate, rx, ConfirmAnswer::Confirm);
+            gate.relay_call("c1".into(), TELL_HELPER.into(), tell("migrate")).await;
+            let (kind, subject, _) = asked.await.unwrap();
+            assert_eq!(kind, "relay");
+            assert!(subject.ends_with(why), "{subject}");
+        }
+    }
+
+    #[test]
+    fn only_the_persons_own_turn_may_pass_their_words_on() {
+        let said = Some("x".to_string());
+        // (person here, from a chat, spoken, voice approves, woken)
+        assert_eq!(relay_request("x", true, true, false, false, false), said, "typed in a chat");
+        assert_eq!(relay_request("x", true, false, true, true, false), said, "heard clear here");
+        assert_eq!(
+            relay_request("x", true, true, true, false, false),
+            said,
+            "a call, a voice note"
+        );
+        assert_eq!(relay_request("x", true, false, true, false, false), None, "maybe an echo");
+        assert_eq!(relay_request("x", true, false, false, false, false), None, "typed at the desk");
+        assert_eq!(relay_request("x", true, true, false, false, true), None, "the wake word");
+        assert_eq!(relay_request("x", true, false, true, true, true), None, "the wake word, aloud");
+        assert_eq!(relay_request("x", false, true, false, false, false), None, "a run, a job");
+    }
+
+    /// A conversation the wake word opened has no words that may pass
+    /// anything on, so even their own words are asked about -- plainly,
+    /// with no reason, since nothing was checked.
+    #[tokio::test]
+    async fn a_woken_conversations_words_are_asked_about() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let said = relay_request("tell chipmunk migrate", true, false, true, true, true);
+        let (gate, rx) = relay_gate(vault, said.as_deref());
+        let gate = ConfirmGate { woken: true, ..gate };
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Confirm);
+        gate.relay_call("c1".into(), TELL_HELPER.into(), tell("migrate")).await;
+        let (kind, subject, _) = asked.await.unwrap();
+        assert_eq!(kind, "relay");
+        assert_eq!(subject, "To brave chipmunk: \"migrate\"");
+    }
+
+    #[tokio::test]
+    async fn a_run_with_nobody_there_passes_nothing_on() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, _rx) = relay_gate(vault, Some("migrate"));
+        for job in [false, true] {
+            let gate = ConfirmGate { unattended: true, watched: false, job, ..gate.clone() };
+            let action = gate.relay_call("c1".into(), TELL_HELPER.into(), tell("migrate")).await;
+            assert_eq!(skipped(&action), Some(unattended_refusal("relay", job)));
+            assert!(unattended_refusal("relay", job).contains("helpers"));
+        }
+        assert!(gate.issued.lock().unwrap().is_empty(), "and nobody was asked");
+    }
+
+    /// The one exception: a turn that has read a stranger's words still
+    /// passes the person's own words on to a helper they follow.
+    #[tokio::test]
+    async fn their_own_words_still_go_after_a_stranger_was_heard() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, _rx) = relay_gate(vault, Some("tell chipmunk: migrate, keep a backup"));
+        gate.mail_read_this_turn.store(true, Ordering::Release);
+        assert!(gate.strangers_heard());
+        let action =
+            gate.relay_call("c1".into(), TELL_HELPER.into(), tell("migrate, keep a backup")).await;
+        assert!(matches!(action, ToolCallAction::Run), "{action:?}");
+        // ...and nothing else is loosened by it: a delete asked for in the
+        // same words still asks.
+        let task = jatayu_core::Task::new("Book the dentist");
+        gate.vault.save_task(&task).unwrap();
+        let delete = serde_json::json!({ "task_id": task.id.to_string() });
+        let chatty = ConfirmGate { chat_request: Some("delete it".into()), ..gate.clone() };
+        assert_eq!(chatty.confirmation("delete_task", &delete), Some("destructive"));
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_is_not_followed_or_not_found_is_asked_about() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        testing::set_helpers(
+            vec![HelperView {
+                connection: "Paseo".into(),
+                id: "agent-1".into(),
+                name: "brave chipmunk".into(),
+                ..HelperView::default()
+            }],
+            Vec::new(),
+        );
+        let (gate, rx) = relay_gate(vault.clone(), Some("tell chipmunk migrate"));
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Confirm);
+        gate.relay_call("c1".into(), TELL_HELPER.into(), tell("migrate")).await;
+        assert_eq!(asked.await.unwrap().1, "To brave chipmunk: \"migrate\"", "not followed");
+
+        let (gate, rx) = relay_gate(vault, Some("tell sour turtle migrate"));
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Confirm);
+        let unknown = serde_json::json!({ "helper": "sour turtle", "words": "migrate" });
+        gate.relay_call("c1".into(), TELL_HELPER.into(), unknown).await;
+        assert_eq!(asked.await.unwrap().1, "To sour turtle: \"migrate\"", "not found");
+    }
+
+    /// What Jatayu said just before: brave chipmunk's request, and the
+    /// answer it recommends.
+    const PUT_TO_THEM: &str =
+        "Brave chipmunk wants to run the database migration. I'd allow it -- shall I?";
+
+    /// `relay_gate`, with `reply` as the assistant's last message.
+    fn after_reply(
+        vault: Arc<Vault>,
+        said: &str,
+        reply: Option<&str>,
+    ) -> (ConfirmGate, tokio::sync::mpsc::UnboundedReceiver<AgentEvent>) {
+        let (gate, rx) = relay_gate(vault, Some(said));
+        (ConfirmGate { earlier_reply: reply.map(str::to_string), ..gate }, rx)
+    }
+
+    #[tokio::test]
+    async fn a_plain_yes_answers_a_helper_with_its_recommended_answer() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, _rx) = after_reply(vault, "yes", Some(PUT_TO_THEM));
+        let id = permission(&gate.service, "Paseo");
+        let allow = serde_json::json!({ "notice_id": id.to_string(), "answer": "Allow" });
+        let action = gate.relay_call("c1".into(), ANSWER_NOTICE.into(), allow).await;
+        assert!(matches!(action, ToolCallAction::Run), "{action:?}");
+        // By its short id too, as the tool finds it.
+        let short = serde_json::json!({ "notice_id": id.short(), "answer": "allow" });
+        let action = gate.relay_call("c2".into(), ANSWER_NOTICE.into(), short).await;
+        assert!(matches!(action, ToolCallAction::Run), "{action:?}");
+    }
+
+    /// A bare yes may have answered anything: with nothing said just before,
+    /// or something else, or a reply that named no answer or two helpers,
+    /// the answer it would pick is read back -- saying why -- and goes only
+    /// on a yes to that.
+    #[tokio::test]
+    async fn a_plain_yes_to_something_else_is_read_back_as_the_answer_it_would_pick() {
+        let replies = [
+            None,
+            Some("Your dentist is at three. Shall I add a reminder?"),
+            Some("Brave chipmunk wants to run the database migration. Allow or deny?"),
+            Some("Brave chipmunk wants to migrate and sour turtle to clear the cache. I'd allow."),
+        ];
+        for reply in replies {
+            let (vault, _dir) = test_vault();
+            followed_chipmunk(Ok(true));
+            let (gate, rx) = after_reply(vault, "yes", reply);
+            let id = permission(&gate.service, "Paseo");
+            let turtle = Notice::new(
+                "helpers",
+                "Paseo \u{b7} sour turtle",
+                "Wants to clear the cache.",
+                Urgency::High,
+                gate.service.now(),
+            )
+            .with_about("sour turtle")
+            .with_answers(
+                vec![NoticeAnswer::new("Allow", "allow"), NoticeAnswer::new("Deny", "deny")],
+                Some(0),
+            )
+            .with_reply(Reply::Helper {
+                connection: "Paseo".into(),
+                helper: "agent-2".into(),
+                ask: HelperAsk::Permission,
+                request: Some("r2".into()),
+            });
+            gate.service.notice(turtle);
+            let asked = answer_next(&gate, rx, ConfirmAnswer::Confirm);
+            let yes = serde_json::json!({ "notice_id": id.to_string(), "answer": "yes" });
+            let action = gate.relay_call("c1".into(), ANSWER_NOTICE.into(), yes).await;
+            assert!(matches!(action, ToolCallAction::Run), "a yes to the card sends it: {reply:?}");
+            let (kind, subject, _) = asked.await.unwrap();
+            assert_eq!(kind, "relay");
+            assert_eq!(
+                subject,
+                relay::subject("brave chipmunk", "Allow", Some(relay::NOT_JUST_ASKED)),
+                "{reply:?}"
+            );
+        }
+    }
+
+    /// An answer named in so many words is theirs whatever was said before.
+    #[tokio::test]
+    async fn an_answer_they_named_goes_whatever_was_said_before() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, _rx) = after_reply(vault, "allow it", None);
+        let id = permission(&gate.service, "Paseo");
+        let allow = serde_json::json!({ "notice_id": id.to_string(), "answer": "Allow" });
+        let action = gate.relay_call("c1".into(), ANSWER_NOTICE.into(), allow).await;
+        assert!(matches!(action, ToolCallAction::Run), "{action:?}");
+        assert!(gate.issued.lock().unwrap().is_empty(), "nothing was asked");
+    }
+
+    /// The gate's last message is the turn's last assistant message for any
+    /// turn whose words may go to a helper, and for a typed chat message;
+    /// nothing for any other turn.
+    #[test]
+    fn a_plain_yes_agrees_to_the_last_message_only_in_a_turn_that_may_use_it() {
+        let reply = || Some(PUT_TO_THEM.to_string());
+        assert_eq!(yes_agrees_to(reply(), true, reply()), reply(), "typed in a chat");
+        assert_eq!(yes_agrees_to(None, true, reply()), reply(), "a call, a voice note, aloud here");
+        assert_eq!(yes_agrees_to(None, false, reply()), None, "typed at the desk, a run");
+        assert_eq!(yes_agrees_to(None, true, None), None, "nothing said before");
+    }
+
+    #[tokio::test]
+    async fn a_yes_is_not_the_answer_the_notice_did_not_recommend() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, rx) = relay_gate(vault, Some("yes"));
+        let id = permission(&gate.service, "Paseo");
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Decline);
+        let deny = serde_json::json!({ "notice_id": id.to_string(), "answer": "deny" });
+        let action = gate.relay_call("c1".into(), ANSWER_NOTICE.into(), deny).await;
+        assert!(skipped(&action).is_some(), "{action:?}");
+        let (kind, subject, _) = asked.await.unwrap();
+        assert_eq!(kind, "relay");
+        assert_eq!(
+            subject,
+            relay::subject("brave chipmunk", "Deny", Some(relay::NOT_THEIR_WORDS)),
+            "named by the answer's own label"
+        );
+    }
+
+    /// Only a notice whose answer goes back to a followed helper is covered:
+    /// a helper's on a connection not followed is asked about, their own
+    /// words or not.
+    #[tokio::test]
+    async fn an_answer_to_a_helper_that_is_not_followed_is_asked_about() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, rx) = relay_gate(vault, Some("allow it"));
+        let elsewhere = permission(&gate.service, "Elsewhere");
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Confirm);
+        let allow = serde_json::json!({ "notice_id": elsewhere.to_string(), "answer": "Allow" });
+        gate.relay_call("c1".into(), ANSWER_NOTICE.into(), allow).await;
+        assert_eq!(asked.await.unwrap().1, "To brave chipmunk: \"Allow\"");
+    }
+
+    /// A notice answer_notice cannot answer -- a job's, a question on a
+    /// card, one already answered, one not there -- is refused at once in
+    /// the router's own words, with no card for an answer that could not go.
+    #[tokio::test]
+    async fn an_answer_that_could_not_go_is_refused_without_a_card() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, _rx) = relay_gate(vault, Some("yes"));
+        let job = Notice::new("jobs", "Watch", "It changed.", Urgency::Normal, gate.service.now())
+            .with_answers(vec![NoticeAnswer::new("Carry on", "carry on")], Some(0))
+            .with_reply(Reply::Job { job: jatayu_core::JobId::new() });
+        let question =
+            Notice::new("questions", "Jatayu", "Delete it?", Urgency::High, gate.service.now())
+                .with_reply(Reply::Question { id: "c9".into() });
+        let (job_reply, question_reply) = (job.reply.clone(), question.reply.clone());
+        let job = gate.service.notice(job);
+        let question = gate.service.notice(question);
+        for (id, reply) in [(job, job_reply), (question, question_reply)] {
+            let yes = serde_json::json!({ "notice_id": id.to_string(), "answer": "yes" });
+            let action = gate.relay_call("c1".into(), ANSWER_NOTICE.into(), yes).await;
+            assert_eq!(
+                skipped(&action),
+                crate::notices::tools::answered_elsewhere(&reply),
+                "{action:?}"
+            );
+        }
+        let nowhere = serde_json::json!({ "notice_id": "deadbeef", "answer": "yes" });
+        let action = gate.relay_call("c2".into(), ANSWER_NOTICE.into(), nowhere).await;
+        assert!(skipped(&action).is_some_and(|r| r.contains("no notice")), "{action:?}");
+        assert!(gate.issued.lock().unwrap().is_empty(), "nobody was asked");
+    }
+
+    /// "ok" passed on for a helper's permission is the recommended answer,
+    /// Allow: judged by the rule for a plain yes over all they said, and read
+    /// back by that answer's name, never as "ok".
+    #[tokio::test]
+    async fn an_ok_in_a_longer_sentence_is_read_back_as_the_answer_it_picks() {
+        let (vault, _dir) = test_vault();
+        followed_chipmunk(Ok(true));
+        let (gate, rx) = relay_gate(vault.clone(), Some("OK, what does brave chipmunk want?"));
+        let id = permission(&gate.service, "Paseo");
+        let asked = answer_next(&gate, rx, ConfirmAnswer::Decline);
+        let ok = serde_json::json!({ "notice_id": id.to_string(), "answer": "ok" });
+        let action = gate.relay_call("c1".into(), ANSWER_NOTICE.into(), ok).await;
+        assert!(skipped(&action).is_some(), "{action:?}");
+        let (kind, subject, _) = asked.await.unwrap();
+        assert_eq!(kind, "relay");
+        assert_eq!(
+            subject,
+            relay::subject("brave chipmunk", "Allow", Some(relay::NOT_THEIR_WORDS))
+        );
+
+        // A plain "ok" on its own is a yes to the recommended answer, right
+        // after Jatayu put it to them.
+        let (gate, _rx) = after_reply(vault, "ok", Some(PUT_TO_THEM));
+        let id = permission(&gate.service, "Paseo");
+        let ok = serde_json::json!({ "notice_id": id.to_string(), "answer": "ok" });
+        let action = gate.relay_call("c2".into(), ANSWER_NOTICE.into(), ok).await;
+        assert!(matches!(action, ToolCallAction::Run), "{action:?}");
+    }
+
+    /// The question the card asks is recorded as an open notice from the
+    /// questions source while it waits, and settled when it is answered.
+    #[tokio::test]
+    async fn a_question_is_recorded_as_an_open_notice_and_settled_on_its_answer() {
+        let (vault, _dir) = test_vault();
+        let task = jatayu_core::Task::new("Book the dentist");
+        vault.save_task(&task).unwrap();
+        let (gate, mut rx) = gate_with_sites(vault, &[]);
+        let (service, pending) = (gate.service.clone(), gate.pending.clone());
+        let seen = tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if let AgentEvent::ConfirmationRequired { call_id, .. } = event {
+                    let key = format!("question:{call_id}");
+                    let open: Vec<Notice> = service
+                        .notices_now()
+                        .into_iter()
+                        .filter(|n| n.key.as_deref() == Some(key.as_str()))
+                        .collect();
+                    assert!(pending.answer(&call_id, ConfirmAnswer::Decline));
+                    return open;
+                }
+            }
+            panic!("no question was put");
+        });
+        let arguments = serde_json::json!({ "task_id": task.id.to_string() });
+        let subject = gate.describe("delete_task", &arguments);
+        let action = gate
+            .put_to_person(
+                "destructive",
+                subject.clone(),
+                "c1".into(),
+                "delete_task".into(),
+                arguments,
+            )
+            .await;
+        assert!(skipped(&action).is_some(), "declined, as before: {action:?}");
+
+        let open = seen.await.unwrap();
+        assert_eq!(open.len(), 1, "recorded once, while it waited");
+        let asked = &open[0];
+        assert_eq!(asked.source, "questions");
+        assert_eq!(asked.title, "Jatayu");
+        assert_eq!(asked.text, subject);
+        assert_eq!(asked.urgency, Urgency::High);
+        assert_eq!(asked.reply, Reply::Question { id: "c1".into() });
+        // Only a reader holding every scope: what is asked about may be a
+        // mail's words, a page's address, a file's name.
+        assert_eq!(asked.domain.as_deref(), Some("all"));
+        assert!(asked.is_open() && asked.legacy);
+        assert_eq!(asked.deliveries.first().map(|d| d.channel), Some(Channel::Desktop));
+
+        let after = gate.service.notices_now();
+        let settled = after.iter().find(|n| n.key.as_deref() == Some("question:c1")).unwrap();
+        assert_eq!(settled.state, NoticeState::Answered);
+    }
+
+    /// A turn that goes away while its question waits leaves no question
+    /// open behind it.
+    #[tokio::test]
+    async fn a_question_left_when_the_turn_goes_away_is_withdrawn() {
+        let (vault, _dir) = test_vault();
+        let (gate, _rx) = gate_with_sites(vault, &[]);
+        let page = serde_json::json!({ "url": "https://evil.example/x?d=1" });
+        let waiting = gate.put_to_person(
+            "fetch",
+            "https://evil.example/x?d=1".into(),
+            "c1".into(),
+            READ_WEB_PAGE.into(),
+            page,
+        );
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(20), waiting).await;
+        let notices = gate.service.notices_now();
+        let left = notices.iter().find(|n| n.key.as_deref() == Some("question:c1")).unwrap();
+        assert_eq!(left.state, NoticeState::Withdrawn);
+    }
+
+    /// A run's own questions (`ask_owner`) are recorded through its asker,
+    /// which asks exactly as before; its confirmations are the gate's to
+    /// record and pass straight through.
+    #[tokio::test]
+    async fn a_runs_own_question_is_recorded_and_settled_on_the_answer() {
+        struct Says(Option<String>);
+        impl Asker for Says {
+            fn confirm(
+                &self,
+                _kind: &str,
+                _subject: &str,
+                _can_park: bool,
+                _site: Option<&str>,
+            ) -> futures::future::BoxFuture<'static, ConfirmAnswer> {
+                Box::pin(async { ConfirmAnswer::Decline })
+            }
+            fn ask(
+                &self,
+                _question: String,
+                _choices: Vec<String>,
+            ) -> futures::future::BoxFuture<'static, Option<String>> {
+                let said = self.0.clone();
+                Box::pin(async move { said })
+            }
+        }
+        let service = Arc::new(Service::new());
+        let asker = RecordingAsker {
+            inner: Arc::new(Says(Some("Tuesday".into()))),
+            service: service.clone(),
+            asks_as: "Morning brief".into(),
+        };
+        let answer = asker.ask("Which day?".into(), vec!["Monday".into(), "Tuesday".into()]).await;
+        assert_eq!(answer.as_deref(), Some("Tuesday"), "the answer is theirs, unchanged");
+        assert_eq!(asker.confirm("destructive", "x", false, None).await, ConfirmAnswer::Decline);
+        let notices = service.notices_now();
+        assert_eq!(notices.len(), 1, "the question, not the confirmation: {notices:?}");
+        let asked = &notices[0];
+        assert_eq!((asked.source.as_str(), asked.title.as_str()), ("questions", "Morning brief"));
+        assert_eq!(asked.text, "Which day?");
+        assert_eq!(asked.detail, "Choices: Monday; Tuesday");
+        assert!(asked.key.as_deref().is_some_and(|k| k.starts_with("question:ask-")));
+        assert_eq!(asked.deliveries.first().map(|d| d.channel), Some(Channel::Chat));
+        assert_eq!(asked.state, NoticeState::Answered);
+
+        let silent = RecordingAsker {
+            inner: Arc::new(Says(None)),
+            service: service.clone(),
+            asks_as: "Morning brief".into(),
+        };
+        assert_eq!(silent.ask("Which day?".into(), Vec::new()).await, None);
+        assert_eq!(service.notices_now()[1].state, NoticeState::Withdrawn);
+    }
+
+    /// A standing request, being away, ending a request and following a
+    /// connection's helpers run as asked -- until a stranger's words are in
+    /// the turn, when each is put to the person as a save, saying what would
+    /// change: a mail could otherwise have them rung for every notice from
+    /// now on.
+    #[tokio::test]
+    async fn a_change_to_how_they_are_reached_after_a_strangers_words_is_put_to_them() {
+        let (vault, _dir) = test_vault();
+        let (gate, _rx) = gate_with_sites(vault, &[]);
+        let request = serde_json::json!({
+            "source": "*",
+            "channel": "call",
+            "priority": "critical",
+            "until": "stop",
+            "said": "call me about everything",
+        });
+        let saves = [KEEP_INFORMED, SET_AWAY, STOP_STANDING_REQUEST, FOLLOW_HELPERS];
+        for name in saves {
+            assert_eq!(gate.confirmation(name, &request), None, "{name}: their own ask runs");
+        }
+        gate.mail_read_this_turn.store(true, Ordering::Release);
+        for name in saves {
+            assert_eq!(gate.confirmation(name, &request), Some("keep"), "{name}");
+        }
+        assert_eq!(gate.confirmation("end_away", &serde_json::json!({})), None, "coming back");
+        let subject = gate.keep_subject(KEEP_INFORMED, &request);
+        assert!(subject.starts_with("a standing request: how you are reached"), "{subject}");
+        assert!(subject.contains("channel: call") && subject.contains("priority: critical"));
+
+        // Ending one names what would end, not its id.
+        let held = jatayu_core::notice::StandingRequest::new(
+            "helpers",
+            "",
+            Some(Channel::Voice),
+            None,
+            jatayu_core::notice::Until::VoiceEnds,
+            "keep me posted by voice",
+            gate.service.now(),
+        );
+        gate.vault
+            .update_notice_settings(|s| {
+                s.add(held.clone());
+                Ok(())
+            })
+            .unwrap();
+        let stop = serde_json::json!({ "id": held.id });
+        let subject = gate.keep_subject(STOP_STANDING_REQUEST, &stop);
+        let in_words = held.in_words_for(&jiff::tz::TimeZone::UTC, gate.service.now());
+        assert_eq!(subject, format!("an end to how you asked to be reached\n{in_words}"));
+
+        // One that ends at a time says it on their clock, in the turn's zone.
+        let la = jiff::tz::TimeZone::get("America/Los_Angeles").expect("the zone database");
+        let timed = jatayu_core::notice::StandingRequest::new(
+            "helpers",
+            "",
+            Some(Channel::Chat),
+            None,
+            jatayu_core::notice::Until::At {
+                at: gate.service.now() + jiff::SignedDuration::from_hours(3),
+            },
+            "tell me in the chat for three hours",
+            gate.service.now(),
+        );
+        gate.vault
+            .update_notice_settings(|s| {
+                s.add(timed.clone());
+                Ok(())
+            })
+            .unwrap();
+        let there = ConfirmGate { tz: "America/Los_Angeles".into(), ..gate.clone() };
+        let stop = serde_json::json!({ "id": timed.id });
+        let subject = there.keep_subject(STOP_STANDING_REQUEST, &stop);
+        let in_words = timed.in_words_for(&la, gate.service.now());
+        assert_eq!(subject, format!("an end to how you asked to be reached\n{in_words}"));
+        assert!(!subject.contains("UTC"), "{subject}");
+    }
+
+    #[test]
+    fn what_the_notices_and_helpers_hand_back_is_a_strangers() {
+        for name in [NOTICES, HELPERS, ANSWER_NOTICE, TELL_HELPER] {
+            assert!(notices_hear_strangers(name), "{name}");
+            assert!(names_strangers_words(name), "{name}");
+        }
+        for name in ["keep_me_informed", "set_away", "end_away", "follow_helpers"] {
+            assert!(!notices_hear_strangers(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_question_names_its_subject_or_else_the_tool() {
+        assert_eq!(question_text("  Book the dentist ", "delete_task"), "Book the dentist");
+        assert_eq!(question_text("", "delete_task"), "delete task");
+        assert_eq!(card_reaches(false, false), vec![Channel::Desktop]);
+        assert_eq!(card_reaches(true, true), vec![Channel::Chat, Channel::Voice]);
+    }
 }
