@@ -34,6 +34,9 @@ env:
   # Debug info is the bulk of the build output and nothing here reads a
   # backtrace symbol-by-symbol; turning it off roughly halves the compile.
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # Incremental state is gigabytes under target/ that a fresh checkout never
+  # reuses (every file looks changed to it), and the cache would save it.
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   rust:
