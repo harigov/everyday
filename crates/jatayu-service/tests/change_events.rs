@@ -186,6 +186,7 @@ use jatayu_service::command;
 use jatayu_service::ctx::Ctx;
 use jatayu_service::events::{Change, EventSink};
 use jatayu_service::scheduler;
+use jatayu_service::supervisor::TaskState;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -255,6 +256,28 @@ async fn run(svc: &Arc<Service>, h: &Arc<Harness>, name: &str, args: Value) -> V
 async fn run_settled(svc: &Arc<Service>, h: &Arc<Harness>, name: &str, args: Value) -> Value {
     let result = svc.call(Ctx::local(), name, args).await.unwrap_or_else(|e| panic!("{name}: {e}"));
     jatayu_service::files::settled().await;
+    let events = h.take();
+    h.executed.lock().unwrap().insert(name.to_string());
+    h.commands.lock().unwrap().push(json!({ "command": name, "events": events }));
+    result
+}
+
+/// [`run`] for a command that starts background tasks -- `unlock` starts
+/// every one a vault runs. A task announces its start at once, and again
+/// when the runtime first polls it and it is running; on this test's single
+/// thread that second change used to land under whichever command next gave
+/// the runtime a turn, and which one that was changed from run to run. This
+/// waits for every task to have been polled before the events are taken, so
+/// both changes are this command's.
+async fn run_starting(svc: &Arc<Service>, h: &Arc<Harness>, name: &str, args: Value) -> Value {
+    let result = svc.call(Ctx::local(), name, args).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+    let supervisor = svc.supervisor();
+    let starting = || supervisor.states().iter().any(|(_, s)| *s == TaskState::Starting);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while starting() {
+        assert!(std::time::Instant::now() < deadline, "{name}: a task it started never ran");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
     let events = h.take();
     h.executed.lock().unwrap().insert(name.to_string());
     h.commands.lock().unwrap().push(json!({ "command": name, "events": events }));
@@ -2162,7 +2185,7 @@ async fn every_offline_write_announces_what_was_written_down() {
         )
         .await;
         run(&pw_svc, &h, "lock", json!({})).await;
-        run(&pw_svc, &h, "unlock", json!({ "password": "new password stronger" })).await;
+        run_starting(&pw_svc, &h, "unlock", json!({ "password": "new password stronger" })).await;
         // The recovery code: set, used while locked to choose a new password
         // (which answers a fresh code), and taken away.
         let issued =
@@ -2177,7 +2200,8 @@ async fn every_offline_write_announces_what_was_written_down() {
             json!({ "code": code, "next": "third password strongest" }),
         )
         .await;
-        run(&pw_svc, &h, "unlock", json!({ "password": "third password strongest" })).await;
+        run_starting(&pw_svc, &h, "unlock", json!({ "password": "third password strongest" }))
+            .await;
         run(&pw_svc, &h, "clear_recovery_code", json!({ "password": "third password strongest" }))
             .await;
     }

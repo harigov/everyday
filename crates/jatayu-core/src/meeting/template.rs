@@ -69,7 +69,7 @@ pub fn is_topics_heading(heading: &str) -> bool {
 /// install -- but not a *newly minted* one, or two installs, or a vault
 /// reopened twice, would each get a template the other does not recognise as
 /// the same one.
-pub const STARTER_TEMPLATE_UUID: uuid::Uuid = uuid::uuid!("01980000-0000-7000-8000-6d656574696e");
+const STARTER_TEMPLATE_UUID: uuid::Uuid = uuid::uuid!("01980000-0000-7000-8000-6d656574696e");
 
 /// The template a new install starts with, and what a meeting falls back to
 /// when every template offered for meetings has been deleted.
@@ -87,7 +87,7 @@ pub fn starter() -> Template {
     }
 }
 
-pub const STARTER_BODY: &str = "\
+const STARTER_BODY: &str = "\
 ## {{topics}}
 One section per topic that was discussed, most important first, each headed \
 by what it was about in a few specific words. When people took turns giving \

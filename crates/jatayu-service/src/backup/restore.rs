@@ -128,9 +128,7 @@ fn refuse_other_format(format: u32) -> Result<(), BackupError> {
     match format {
         f if f == FORMAT_VERSION => Ok(()),
         f if f < FORMAT_VERSION => Err(BackupError::Refused(
-            "these backups were made before Jatayu 1.0; restore them with the build that made \
-             them, then upgrade the vault once with jatayu-upgrade"
-                .into(),
+            "these backups were made before Jatayu 1.0, and this build cannot restore them".into(),
         )),
         f => Err(BackupError::Refused(format!(
             "these backups were made by a newer Jatayu (vault format {f}); update Jatayu to restore them"

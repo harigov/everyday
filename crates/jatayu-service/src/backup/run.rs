@@ -740,6 +740,10 @@ fn leave_out_of_config(path: &str) -> bool {
         // of it, not of one restored somewhere else.
         "vault.checked",
         "vault.checked.open",
+        // That this copy's mail index holds all its mail: true of that index,
+        // which is not copied; a restored vault's first open makes and fills
+        // one.
+        "mail-index.filled",
         // Which vaults' older keychain entries this computer's keychain has
         // been searched for -- true of this keychain alone.
         "keychain-searched",

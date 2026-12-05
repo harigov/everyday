@@ -79,7 +79,7 @@ mod writing;
 pub use backup::{AtRestStaged, BACKUP_STAGING_DIRNAME};
 pub use device_key::{DEVICE_UNLOCK_LABEL, DeviceWrap, device_unlock_aad};
 pub use files::UploadState;
-pub use header::{KeySlot, SLOT_RECOVERY, VaultHeader, seal_pins};
+pub use header::{KeySlot, SLOT_RECOVERY, VaultHeader};
 pub use listening::{MAX_AUTOFILL, MAX_CRITERIA, MAX_CRITERION_CHARS, QueuePlace};
 pub(crate) use recovery::data_key_from_recovery;
 pub use recovery::{RECOVERY_LABEL, RecoveryCode};
@@ -154,8 +154,7 @@ use std::time::Instant;
 /// anything else rather than guessing.
 ///
 /// Format 2 is Jatayu 1.0's: every value is sealed under a `jatayu.*` label.
-/// A format-1 vault (made before 1.0) is refused with a pointer to the
-/// one-shot upgrade, never read.
+/// A format-1 vault (made before 1.0) is refused, never read.
 pub const FORMAT_VERSION: u32 = 2;
 
 pub const HEADER_FILENAME: &str = "vault.json";

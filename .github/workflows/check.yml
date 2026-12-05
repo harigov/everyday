@@ -34,6 +34,9 @@ env:
   # Debug info is the bulk of the build output and nothing here reads a
   # backtrace symbol-by-symbol; turning it off roughly halves the compile.
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # Incremental state is gigabytes under target/ that a fresh checkout never
+  # reuses (every file looks changed to it), and the cache would save it.
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   rust:
@@ -69,6 +72,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A change to Cargo.lock misses the cache's key and restores the last
+      # cache by its prefix, and a version bump then builds every workspace
+      # crate again beside the old builds: the 1.0.0-alpha.1 push ran the
+      # runner out of disk linking the tests, and a failed job saves no
+      # cache, so every push after it would have too. The runner's Android,
+      # .NET, Haskell and CodeQL toolchains are tens of gigabytes this job
+      # never uses.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Rust toolchain
         run: |
@@ -118,6 +134,11 @@ jobs:
             target
           key: check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: check-${{ runner.os }}-
+
+      # Incremental state a cache saved before CARGO_INCREMENTAL=0 still
+      # carries: never read again, and saved again with the cache otherwise.
+      - name: Drop stale incremental state
+        run: rm -rf target/debug/incremental
 
       # First, because it is the cheapest way to fail and needs no compile.
       - name: Formatting
@@ -188,6 +209,9 @@ jobs:
             target
           key: check-speech-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: check-speech-${{ runner.os }}-
+
+      - name: Drop stale incremental state
+        run: rm -rf target/debug/incremental
 
       # `sherpa-onnx-sys`'s build script downloads a prebuilt static-library
       # archive matching its own crate version unless `SHERPA_ONNX_LIB_DIR`

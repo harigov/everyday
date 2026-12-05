@@ -85,6 +85,12 @@ async fn rebuild_mail_index(
         // would leave the rest missing from search with nothing scheduled
         // to put them back.
         let wiped = index.rebuild_needed();
+        // Every account rebuilt is the index made whole again; until that
+        // is done -- and if it is cut short -- the next open owes a refill.
+        let every = wiped || args.id.is_none();
+        if every {
+            crate::mail::sync::wiring::mark_filled(&vault, false);
+        }
         if wiped {
             index.rebuild_empty()?;
         }
@@ -93,7 +99,10 @@ async fn rebuild_mail_index(
             _ => vault.accounts()?.into_iter().map(|a| a.id).collect(),
         };
         for account_id in account_ids {
-            rebuild_account(&vault, index.as_ref(), account_id)?;
+            rebuild_account(&vault, index.as_ref(), account_id, true, &|| true)?;
+        }
+        if every {
+            crate::mail::sync::wiring::mark_filled(&vault, true);
         }
         Ok(())
     })
@@ -127,25 +136,35 @@ const REBUILD_BATCH: usize = 500;
 /// `seen` deduplicates between the two passes -- a thread visible in some
 /// mailbox's list is never re-walked just because it also has a category.
 ///
-/// `pub(crate)` rather than private: `crate::mail::sync::wiring::open` calls
-/// this too, once per account, the one time a self-healing wipe leaves
-/// [`jatayu_core::MailSearch::rebuild_needed`] having just gone from
-/// `true` back to `false` on its own -- see that module's own docs for why
-/// nothing about a live sync pass ever re-populates a freshly emptied
-/// index by itself.
+/// `clear_first` forgets the account's documents before the walk: a message
+/// deleted (or a thread that no longer exists) while the index was broken
+/// must not stay findable once a rebuild "fixes" it back to a working state
+/// -- nothing below ever tells the index to forget a message on its own,
+/// only to add or replace one. The automatic refill of an index that
+/// started empty has nothing stale to forget, and clearing would hide every
+/// not-yet-walked thread from search while a refill that was cut short is
+/// finished, so it passes `false`.
+///
+/// `keep_going` is asked before every page; once it answers `false` the walk
+/// stops where it is and says so ([`Walk::Stopped`]). A thread that cannot be
+/// read is left out and the walk goes on: one that has gone since its page
+/// was read (merged or expunged by a sync running alongside) silently, any
+/// other with a warning. A locked vault stops the walk with its error.
+///
+/// `pub(crate)` rather than private: `crate::mail::sync::wiring` calls this
+/// too, once per account, when an open finds the index started empty --
+/// see that module's `refill` for why nothing about a live sync pass ever
+/// re-populates a freshly emptied index by itself.
 pub(crate) fn rebuild_account(
     vault: &Vault,
     index: &dyn MailSearch,
     account_id: AccountId,
-) -> jatayu_core::Result<()> {
-    // Clear this account's existing documents first: a message deleted (or
-    // a thread that no longer exists) while the index was broken must not
-    // stay findable once this rebuild "fixes" it back to a working state --
-    // nothing below ever tells the index to forget a message on its own,
-    // only to add or replace one, so without this a stale hit would sit in
-    // results until the vault's own post-search re-check silently drops it
-    // every single time.
-    index.delete_account(&account_id.to_string())?;
+    clear_first: bool,
+    keep_going: &dyn Fn() -> bool,
+) -> jatayu_core::Result<Walk> {
+    if clear_first {
+        index.delete_account(&account_id.to_string())?;
+    }
 
     let mut batch = Vec::with_capacity(REBUILD_BATCH);
     let mut seen: std::collections::HashSet<ThreadId> = std::collections::HashSet::new();
@@ -157,18 +176,15 @@ pub(crate) fn rebuild_account(
     for mailbox in vault.mailboxes(account_id)? {
         let mut cursor: Option<String> = None;
         loop {
+            if !keep_going() {
+                return Ok(Walk::Stopped);
+            }
             let page =
                 vault.list_threads(mailbox.id, &ThreadFilter::default(), cursor.as_deref(), 200)?;
             for summary in &page.threads {
                 if seen.insert(summary.id) {
-                    index_thread(
-                        vault,
-                        index,
-                        account_id,
-                        summary.id,
-                        Some(mailbox.id),
-                        &mut batch,
-                    )?;
+                    let found = index_thread(vault, account_id, summary.id, Some(mailbox.id));
+                    take(found, summary.id, index, &mut batch)?;
                 }
             }
             cursor = page.next_cursor;
@@ -185,10 +201,14 @@ pub(crate) fn rebuild_account(
     for category in Category::ALL {
         let mut cursor: Option<String> = None;
         loop {
+            if !keep_going() {
+                return Ok(Walk::Stopped);
+            }
             let page = vault.threads_in_category(account_id, category, cursor.as_deref(), 200)?;
             for summary in &page.threads {
                 if seen.insert(summary.id) {
-                    index_thread(vault, index, account_id, summary.id, None, &mut batch)?;
+                    let found = index_thread(vault, account_id, summary.id, None);
+                    take(found, summary.id, index, &mut batch)?;
                 }
             }
             cursor = page.next_cursor;
@@ -201,11 +221,45 @@ pub(crate) fn rebuild_account(
     if !batch.is_empty() {
         index.index(&batch)?;
     }
-    index.commit()
+    index.commit()?;
+    Ok(Walk::Finished)
 }
 
-/// Index every message of `thread_id`, appending a [`MailDoc`] for each to
-/// `batch` and flushing it once [`REBUILD_BATCH`] is reached.
+/// How a [`rebuild_account`] walk ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Walk {
+    /// Every thread it could reach was indexed and committed.
+    Finished,
+    /// `keep_going` said to stop; what was indexed so far is not committed
+    /// here (the next commit, or the index's drop, does that).
+    Stopped,
+}
+
+/// Add one thread's documents to `batch` -- or, when it could not be read,
+/// leave it out as [`rebuild_account`]'s docs say -- and index the batch
+/// once it is [`REBUILD_BATCH`] long.
+fn take(
+    found: jatayu_core::Result<Vec<MailDoc>>,
+    thread_id: ThreadId,
+    index: &dyn MailSearch,
+    batch: &mut Vec<MailDoc>,
+) -> jatayu_core::Result<()> {
+    match found {
+        Ok(docs) => batch.extend(docs),
+        Err(jatayu_core::Error::Locked) => return Err(jatayu_core::Error::Locked),
+        Err(jatayu_core::Error::NotFound { .. }) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, thread = %thread_id, "could not index a thread; left out of search")
+        }
+    }
+    if batch.len() >= REBUILD_BATCH {
+        index.index(batch)?;
+        batch.clear();
+    }
+    Ok(())
+}
+
+/// A [`MailDoc`] for every message of `thread_id` that has a body stored.
 ///
 /// `mailbox_hint` is the mailbox every message in this thread should be
 /// attributed to when the caller already knows it -- pass 1 of
@@ -217,13 +271,12 @@ pub(crate) fn rebuild_account(
 /// anyway.
 fn index_thread(
     vault: &Vault,
-    index: &dyn MailSearch,
     account_id: AccountId,
     thread_id: ThreadId,
     mailbox_hint: Option<MailboxId>,
-    batch: &mut Vec<MailDoc>,
-) -> jatayu_core::Result<()> {
+) -> jatayu_core::Result<Vec<MailDoc>> {
     let (_thread, messages) = vault.thread(thread_id)?;
+    let mut docs = Vec::with_capacity(messages.len());
     for message in &messages {
         let mailbox_id = match mailbox_hint {
             Some(id) => id,
@@ -233,20 +286,15 @@ fn index_thread(
             },
         };
         if let Ok(body) = vault.body(message.id) {
-            let doc = crate::mail::sync::passes::mail_doc(
+            docs.push(crate::mail::sync::passes::mail_doc(
                 account_id,
                 mailbox_id,
                 message,
                 &body.model_text(),
-            );
-            batch.push(doc);
-        }
-        if batch.len() >= REBUILD_BATCH {
-            index.index(batch)?;
-            batch.clear();
+            ));
         }
     }
-    Ok(())
+    Ok(docs)
 }
 
 pub static COMMANDS: &[crate::command::Command] = &[
@@ -387,7 +435,7 @@ mod tests {
              test is not exercising the gap it means to prove is closed"
         );
 
-        rebuild_account(&vault, &index, account).unwrap();
+        rebuild_account(&vault, &index, account, true, &|| true).unwrap();
 
         let hits = index.search(&MailQuery::parse("archived treasure"), 10, None).unwrap();
         assert_eq!(
@@ -433,7 +481,7 @@ mod tests {
             "the test's own setup must actually be findable before the rebuild runs"
         );
 
-        rebuild_account(&vault, &index, account).unwrap();
+        rebuild_account(&vault, &index, account, true, &|| true).unwrap();
 
         let hits = index.search(&MailQuery::parse("ghost of mailboxes"), 10, None).unwrap();
         assert!(hits.hits.is_empty(), "a rebuild must clear an account's stale documents first");

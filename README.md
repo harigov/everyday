@@ -35,31 +35,6 @@ once:
 
 Checking a download is described under [Build it](#build-it).
 
-## Upgrading a vault made before 1.0
-
-Vaults made by builds before 1.0 use an older on-disk format that Jatayu 1.0
-refuses to open (it says so, and names this tool). A separate tool brings one
-across, once. It is not part of the release downloads; build it from this
-repository:
-
-```sh
-cargo build --release -p jatayu-upgrade
-# quit Jatayu first (window, tray, any `jatayu serve`), then:
-./target/release/jatayu-upgrade upgrade --vault <dir> --dry-run   # build and verify a copy beside it
-rm -rf <dir>.upgrade-new                                           # the dry run's copy, once you have looked
-./target/release/jatayu-upgrade upgrade --vault <dir>             # the real thing
-```
-
-It asks for the vault's password (the new format wraps the key again; a
-`--keychain` key is accepted for `--dry-run` only), writes the upgraded vault
-into `<dir>.upgrade-new`, checks every value against the original, and only
-then puts it in place, keeping the original untouched as `<dir>.pre-1.0`.
-It needs free space about the size of the vault's `store/` folder. The mail
-search index and the documents cache are rebuilt in the background afterwards,
-and a recovery code, if there was one, has to be made again. `jatayu-upgrade
-scan --vault <dir>` reads a vault and reports what it holds without changing
-anything. The default vault is `~/.local/share/jatayu` on Linux.
-
 ## Why this stack
 
 The brief was: native, cross-platform, extensible to iOS and Android later,

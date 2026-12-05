@@ -164,7 +164,7 @@ pub fn starting_categories() -> Vec<SortCategory> {
 }
 
 /// What Newsletters says now: reading, and not a shop's marketing.
-pub const NEWSLETTERS: &str = "Writing you subscribed to read: newsletters, digests, blog posts, \
+const NEWSLETTERS: &str = "Writing you subscribed to read: newsletters, digests, blog posts, \
      columns, and updates from publications, writers, communities and organisations you follow. \
      Not: a shop's or a brand's sales, offers and product announcements, which are Promotions.";
 

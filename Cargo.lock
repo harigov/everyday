@@ -4798,26 +4798,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jatayu-upgrade"
-version = "1.0.0-alpha.1"
-dependencies = [
- "blake3",
- "clap",
- "jatayu-core",
- "jatayu-store-sql",
- "jatayu-store-sqlite",
- "jatayu-vault",
- "jiff",
- "keyring",
- "rpassword",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "zeroize",
-]
-
-[[package]]
 name = "jatayu-vault"
 version = "1.0.0-alpha.1"
 dependencies = [

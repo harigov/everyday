@@ -664,7 +664,7 @@ fn opening_with_the_wrong_key_self_heals_into_an_empty_index() {
         !wrong.rebuild_needed(),
         "a wrong key must self-heal into a usable index, not stay dead forever"
     );
-    assert!(wrong.healed_on_open(), "opening under the wrong key must be reported as a heal");
+    assert!(wrong.started_empty(), "opening under the wrong key must be reported as a heal");
     let hits = wrong.search(&MailQuery::parse(""), 10, None).unwrap();
     assert!(
         hits.hits.is_empty(),
@@ -704,7 +704,7 @@ fn reopening_with_a_different_schema_self_heals_into_a_usable_empty_index() {
         !mi.rebuild_needed(),
         "a schema mismatch must self-heal into a usable index on open, not stay dead forever"
     );
-    assert!(mi.healed_on_open(), "opening across a schema change must be reported as a heal");
+    assert!(mi.started_empty(), "opening across a schema change must be reported as a heal");
     let hits = mi.search(&MailQuery::parse(""), 10, None).unwrap();
     assert!(hits.hits.is_empty(), "a self-healed index must start genuinely empty");
 
@@ -712,6 +712,25 @@ fn reopening_with_a_different_schema_self_heals_into_a_usable_empty_index() {
     index_and_commit(&mi, vec![Doc::new("m1", date_ts(2024, 1, 1)).build()]);
     let hits = mi.search(&MailQuery::parse("hello"), 10, None).unwrap();
     assert_eq!(keys(&hits), ["m1"]);
+}
+
+/// An index made where there was none is as empty as a wiped one -- the
+/// folder was deleted, left out of a restored backup or an upgraded vault --
+/// so the open says so, and whoever opened it fills it from the vault. Once
+/// it exists, opening it again says nothing of the kind.
+#[test]
+fn an_index_created_where_there_was_none_started_empty() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("mail-index");
+    {
+        let first = open(&dir);
+        assert!(!first.rebuild_needed());
+        assert!(first.started_empty(), "a folder with no index in it makes an empty one");
+        index_and_commit(&first, vec![Doc::new("m1", date_ts(2024, 1, 1)).build()]);
+    }
+    let again = open(&dir);
+    assert!(!again.started_empty(), "an index that was already there did not start empty");
+    assert_eq!(keys(&again.search(&MailQuery::parse("hello"), 10, None).unwrap()), ["m1"]);
 }
 
 /// The other half of the self-healing contract: a writer lock another live
@@ -735,7 +754,7 @@ fn a_busy_writer_lock_is_not_treated_as_broken() {
         "a lock another live handle holds must look dead, not healthy"
     );
     assert!(
-        !second.healed_on_open(),
+        !second.started_empty(),
         "a busy lock must never be treated as a reason to wipe anything"
     );
     drop(second);

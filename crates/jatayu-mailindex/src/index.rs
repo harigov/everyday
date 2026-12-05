@@ -86,10 +86,15 @@
 //! [`MailIndex::rebuild_empty`] already does, before trying once more
 //! against a schema that now matches trivially, because there is nothing
 //! left on disk to disagree with it. `open_index` in
-//! `jatayu_service::mail::sync::wiring` reads [`MailIndex::healed_on_open`]
-//! right after constructing the result and, when it is `true`, queues one
-//! full `rebuild_account` walk per account so the wipe's own emptiness does
-//! not simply become the new permanent outage.
+//! An index created where there was none is just as empty -- the folder was
+//! deleted, left out of a restored backup or an upgraded vault, or this is
+//! another device opening a shared vault -- and [`MailIndex::started_empty`]
+//! answers `true` for both. `jatayu_service::mail::sync::wiring` reads it
+//! right after constructing the result: it drops the stamp that says the
+//! index holds everything stored, and a writable process then walks every
+//! account back into it (unless the vault has no mail to walk), so the
+//! emptiness does not simply become the new permanent outage. See `refill`
+//! there.
 //!
 //! What this must never do is wipe a *healthy* index just because this
 //! particular process could not use it a moment ago. A live writer another
@@ -151,9 +156,12 @@ pub struct MailIndex {
     dir: PathBuf,
     cipher: Arc<dyn Cipher>,
     cache_bytes: usize,
-    /// Whether *this* call to [`MailIndex::open`] had to wipe and recreate
-    /// `dir` to get a usable index -- see the module docs' "self-healing on
-    /// open". Set once, at construction, and never touched again: a
+    /// Whether the index *this* call to [`MailIndex::open`] produced holds
+    /// nothing because the open made it: it had to wipe and recreate `dir`
+    /// (see the module docs' "self-healing on open"), or `dir` held no index
+    /// at all -- a new vault's first index too, where the walk this asks
+    /// for finds nothing to put in it. Set once, at construction, and never
+    /// touched again: a
     /// `MailIndex` is opened exactly once per process per vault unlock (see
     /// `jatayu_service::mail::sync::wiring::open`), so there is no later
     /// moment this would need to change for, and no reason to pay for
@@ -161,11 +169,11 @@ pub struct MailIndex {
     ///
     /// `jatayu_service::mail::sync::wiring::open` reads this immediately
     /// after construction to decide whether to queue a one-time
-    /// `rebuild_account` walk for every account: a wipe leaves `self`
+    /// `rebuild_account` walk for every account: either way `self` is
     /// genuinely empty, and nothing else in that crate ever re-populates an
     /// index on its own (see that function's own docs for why the sync
     /// passes cannot).
-    healed_on_open: bool,
+    started_empty: bool,
 }
 
 struct Opened {
@@ -189,7 +197,8 @@ enum OpenOutcome {
     /// bytes against two empty variants, and an enum is as large as its
     /// largest arm. One allocation on a path taken once per open is not
     /// worth making every `OpenOutcome` that size.
-    Ready(Box<Opened>),
+    /// `created`: the directory held no index, so this one was made empty.
+    Ready { opened: Box<Opened>, created: bool },
     /// [`Index::open_or_create`] itself refused to hand back an `Index` --
     /// no lock is taken this early, so this can only mean the directory's
     /// own contents (its schema, its meta file, what a wrong key decrypts
@@ -234,13 +243,19 @@ impl MailIndex {
         cache_bytes: usize,
     ) -> Result<Self> {
         let dir = dir.into();
-        let (fields, opened, healed_on_open) = Self::try_open(&dir, cipher.clone(), cache_bytes)?;
-        Ok(Self { fields, opened: RwLock::new(opened), dir, cipher, cache_bytes, healed_on_open })
+        let (fields, opened, started_empty) = Self::try_open(&dir, cipher.clone(), cache_bytes)?;
+        Ok(Self { fields, opened: RwLock::new(opened), dir, cipher, cache_bytes, started_empty })
     }
 
-    /// See [`Self::healed_on_open`]'s doc on the field this answers.
-    pub fn healed_on_open(&self) -> bool {
-        self.healed_on_open
+    /// See the doc on the field this answers.
+    pub fn started_empty(&self) -> bool {
+        self.started_empty
+    }
+
+    /// Whether `dir` holds an index already: what [`MailIndex::open`] opens
+    /// rather than makes. Asked without opening anything.
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(crate::directory::META_FILE).is_file()
     }
 
     /// One open attempt against `dir` as it stands right now, with no
@@ -254,6 +269,9 @@ impl MailIndex {
         schema: tantivy::schema::Schema,
     ) -> Result<OpenOutcome> {
         let directory = SealedDirectory::open(dir, cipher, cache_bytes)?;
+        let Ok(existed) = Index::exists(&directory) else {
+            return Ok(OpenOutcome::SchemaOrDataUnreadable);
+        };
         let index = match Index::open_or_create(directory, schema) {
             Ok(index) => index,
             Err(_) => return Ok(OpenOutcome::SchemaOrDataUnreadable),
@@ -266,12 +284,15 @@ impl MailIndex {
         else {
             return Ok(OpenOutcome::WriterOrReaderUnavailable);
         };
-        Ok(OpenOutcome::Ready(Box::new(Opened {
-            index,
-            writer: Mutex::new(writer),
-            reader,
-            dirty: AtomicBool::new(false),
-        })))
+        Ok(OpenOutcome::Ready {
+            opened: Box::new(Opened {
+                index,
+                writer: Mutex::new(writer),
+                reader,
+                dirty: AtomicBool::new(false),
+            }),
+            created: !existed,
+        })
     }
 
     /// The actual open attempt, self-healing included: propagates a hard
@@ -294,7 +315,7 @@ impl MailIndex {
     ) -> Result<(Fields, Option<Opened>, bool)> {
         let (schema, fields) = schema::build();
         match Self::open_once(dir, cipher.clone(), cache_bytes, schema.clone())? {
-            OpenOutcome::Ready(opened) => Ok((fields, Some(*opened), false)),
+            OpenOutcome::Ready { opened, created } => Ok((fields, Some(*opened), created)),
             // Busy or otherwise indeterminate: leave the directory exactly
             // as it was rather than guess. See `OpenOutcome`'s own docs.
             OpenOutcome::WriterOrReaderUnavailable => Ok((fields, None, false)),
@@ -313,7 +334,7 @@ impl MailIndex {
                     return Ok((fields, None, false));
                 }
                 match Self::open_once(dir, cipher, cache_bytes, schema)? {
-                    OpenOutcome::Ready(opened) => Ok((fields, Some(*opened), true)),
+                    OpenOutcome::Ready { opened, .. } => Ok((fields, Some(*opened), true)),
                     OpenOutcome::SchemaOrDataUnreadable
                     | OpenOutcome::WriterOrReaderUnavailable => Ok((fields, None, false)),
                 }
@@ -534,12 +555,13 @@ impl MailSearch for MailIndex {
             ));
         }
 
-        // `try_open`'s own `healed_on_open` is not read here: `self.dir` was
+        // `try_open`'s own `started_empty` is not read here: `self.dir` was
         // just wiped by this same call a few lines up, so `Index::exists`
         // is false and `open_once` takes tantivy's `create` path rather
         // than ever reaching `Index::open_or_create`'s mismatch check --
         // there is nothing for `try_open`'s own wipe-and-retry to trigger
-        // on top of the wipe this method already did.
+        // on top of the wipe this method already did, and the caller asking
+        // for this rebuild fills the new index itself.
         let (_, opened, _) = Self::try_open(&self.dir, self.cipher.clone(), self.cache_bytes)?;
         let reopened = opened.is_some();
         *self.opened.write().unwrap_or_else(|e| e.into_inner()) = opened;

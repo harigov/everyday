@@ -19,7 +19,6 @@ members = [
     "crates/jatayu-connect",
     "crates/jatayu-app",
     "crates/jatayu-phone",
-    "crates/jatayu-upgrade",
 ]
 
 # `jatayu-app` is a workspace member -- it shares the lockfile and can be
