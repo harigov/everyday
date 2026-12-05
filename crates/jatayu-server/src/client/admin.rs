@@ -147,7 +147,7 @@ mod tests {
         )
         .await;
         let invite = AdminOp::Invite {
-            handle: "asha".into(),
+            handle: "alma".into(),
             display_name: None,
             days: Some(3),
             host: None,
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!((method.as_str(), uri.as_str()), ("POST", "/v1/admin/users"));
         assert_eq!(
             serde_json::from_str::<Value>(body).unwrap(),
-            serde_json::json!({"handle": "asha", "days": 3})
+            serde_json::json!({"handle": "alma", "days": 3})
         );
     }
 

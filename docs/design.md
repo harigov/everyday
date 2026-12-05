@@ -1711,7 +1711,7 @@ So there are two records above all of that:
 
 ```
   Area ──── Goal ──── (anything: a project, a task, an hour, an entry)
- (Family)  (Viya rides without stabilisers)
+ (Family)  (Vera rides without stabilisers)
 ```
 
 An **area** is a part of your life: family, work, health, yourself. A
@@ -3786,7 +3786,7 @@ menu: one panel in the window, opened by whichever row was clicked.
 "What it is for" is one submenu everywhere it appears, built once in
 `ui/src/lib/menus.ts`: the areas, with their live goals nested under each, and
 "Nothing in particular" always first. Two levels rather than one flat list,
-because flattened, "Parent" and "Viya rides without stabilisers" read as peers
+because flattened, "Parent" and "Vera rides without stabilisers" read as peers
 and they are not.
 
 The empty part of a list has one too — new entry, new task, add a book, how

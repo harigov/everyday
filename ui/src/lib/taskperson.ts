@@ -4,7 +4,7 @@
 // `meeting::identify::parse_attendee` in `jatayu-core`), so a person typed
 // into a task's "Raise with" field and one the assistant wrote down from a
 // sentence come out the same. It matters because the brief before a meeting
-// matches by address as well as by name: "Josh Smith <josh@acme.com>" kept
+// matches by address as well as by name: "Jake Smith <jake@acme.com>" kept
 // whole as a name would never be found among the guests, where the address
 // on its own would.
 //
@@ -55,8 +55,8 @@ export function parseAttendee(text: string): { name?: string; email?: string } {
 }
 
 /**
- * A person as typed into "Raise with": `Josh`, `josh@acme.com` or `Josh Smith
- * <josh@acme.com>`. A bare address is its own name until a card gives a better
+ * A person as typed into "Raise with": `Jake`, `jake@acme.com` or `Jake Smith
+ * <jake@acme.com>`. A bare address is its own name until a card gives a better
  * one. Nothing is looked up -- finding their card is the service's, which has
  * the vault. The name is empty only when nothing usable was typed.
  */

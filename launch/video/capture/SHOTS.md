@@ -22,7 +22,7 @@ bar, panel rewrite, clock; plus the report for your beats).
   needs otherwise. One browser context per film day (`open({ day })`): the
   mock seeds from page-load time.
 - Persona: Sam Weatherby (they/them), Lisbon. Assistant is always "Jatayu"
-  (never "Asha"). Ana is **Ana Ferreira** <ana@ferreira.studio>. No real
+  (never "Alma"). Ana is **Ana Ferreira** <ana@ferreira.studio>. No real
   third-party brands legible on screen (The Economist, GitHub, Amazon, MIT
   Technology Review, TLDR, Netflix, Spotify, Blue Bottle...): restage or
   rename to fictional ones, or frame them out.

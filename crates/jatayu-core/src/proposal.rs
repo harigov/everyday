@@ -825,7 +825,7 @@ mod tests {
     #[test]
     fn an_undated_task_proposal_lasts_a_week() {
         let p = Proposal::new(
-            Payload::Create { record: ProposedRecord::Task(Box::new(Task::new("Call Ravi"))) },
+            Payload::Create { record: ProposedRecord::Task(Box::new(Task::new("Call Rafa"))) },
             "Create task",
             now(),
             "UTC",

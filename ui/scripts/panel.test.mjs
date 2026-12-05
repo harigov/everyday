@@ -125,8 +125,8 @@ check(
 const talk = [
   said('hi'),
   said('there'),
-  said('hello', { who: 'assistant', name: 'Asha' }),
-  said('more', { who: 'assistant', name: 'Asha' }),
+  said('hello', { who: 'assistant', name: 'Alma' }),
+  said('more', { who: 'assistant', name: 'Alma' }),
   said('ok'),
 ]
 check(
@@ -400,18 +400,18 @@ check('a failure says so', m.modeLook('failed').word, 'Didn’t work')
 
 // ── people ───────────────────────────────────────────────────────────────
 
-check('a face is two initials', m.face({ name: 'Josh Miller' }).initials, 'JM')
+check('a face is two initials', m.face({ name: 'Jake Miller' }).initials, 'JM')
 check(
   'from the address without a name',
   m.face({ name: '', email: 'ama.owusu@x.io' }).initials,
   'AO',
 )
-ok('a face is one of the apps’ colours', m.FACE_HUES.includes(m.faceHue('josh@x.io')))
-check('the same address, the same colour', m.faceHue('Josh@X.io '), m.faceHue('josh@x.io'))
+ok('a face is one of the apps’ colours', m.FACE_HUES.includes(m.faceHue('jake@x.io')))
+check('the same address, the same colour', m.faceHue('Jake@X.io '), m.faceHue('jake@x.io'))
 check(
   'the address decides, not the name',
-  m.face({ name: 'J', email: 'josh@x.io' }).hue,
-  m.face({ name: 'Josh Miller', email: 'josh@x.io' }).hue,
+  m.face({ name: 'J', email: 'jake@x.io' }).hue,
+  m.face({ name: 'Jake Miller', email: 'jake@x.io' }).hue,
 )
 ok(
   'no literal colours: tokens only',
@@ -421,7 +421,7 @@ ok('health’s rose is not a face', !m.FACE_HUES.includes('var(--app-health)'))
 
 const guests = [
   person('Ama', { status: 'accepted' }),
-  person('Josh', { status: 'accepted', organizer: true }),
+  person('Jake', { status: 'accepted', organizer: true }),
   person('Me', { status: 'needsAction', you: true }),
   person('Lena', { status: 'declined' }),
   person('Petra', { status: 'tentative' }),
@@ -432,7 +432,7 @@ const guests = [
 check(
   'the organiser’s face first',
   m.faces(guests, 3).shown.map((p) => p.name),
-  ['Josh', 'Ama', 'Me'],
+  ['Jake', 'Ama', 'Me'],
 )
 check('and how many more', m.faces(guests, 3).more, 5)
 check('six faces by default', m.faces(guests).shown.length, 6)
@@ -539,7 +539,7 @@ const withBox = (done = false) =>
         type: 'list',
         heading: 'To raise',
         folded: false,
-        items: [{ text: 'Josh', check: { ...box, done } }],
+        items: [{ text: 'Jake', check: { ...box, done } }],
       },
       { type: 'task', title: 'Send it', done, check: 'done:task' },
       { type: 'task', title: 'No box', done: false },

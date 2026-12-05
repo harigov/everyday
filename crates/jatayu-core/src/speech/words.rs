@@ -129,7 +129,7 @@ impl Expected {
 
     /// Whether `text`, what a recogniser that read [`Self::prompt`] wrote,
     /// holds the prompt read back. Nobody says "Sam talks to Karla" or
-    /// "Places: Konark Café and Fremont Library" to their assistant, and
+    /// "Places: Konark Café and Estrela Library" to their assistant, and
     /// Qwen3-ASR, given a clip it could not make out, has written its whole
     /// prompt in the place of what was said -- over audio loud enough to pass
     /// for speech, where the faint-audio rules
@@ -143,7 +143,7 @@ impl Expected {
     ///
     /// A label with one name is how people talk -- "I'm working on Konark
     /// wheel", "what's coming up? the design review" -- and so is a title
-    /// said whole, however long ("move bike practice with Viya 15 min to
+    /// said whole, however long ("move bike practice with Vera 15 min to
     /// Sunday"): neither is one. Never true for an empty prompt, or for one
     /// [`render`] did not write (a meeting's).
     pub fn read_back_in(&self, text: &str) -> bool {
@@ -1138,11 +1138,11 @@ mod tests {
             owner: "Sam Weatherby".into(),
             places: strings(&[
                 "Neighborhood",
-                "Fremont Main Library",
+                "Estrela Main Library",
                 "Place chosen by the weekly plan — indoor",
             ]),
-            events: strings(&["Bike practice with Viya (15 min)", "Take magnesium malate"]),
-            work: strings(&["Clinical insights v2"]),
+            events: strings(&["Bike practice with Vera (15 min)", "Water the herbs"]),
+            work: strings(&["Lighthouse book v2"]),
             ..WordSources::default()
         }
     }
@@ -1150,16 +1150,16 @@ mod tests {
     #[test]
     fn the_prompt_written_back_as_what_was_said_is_a_read_back() {
         let told = expected(Occasion::Conversation, &sam());
-        let written = "Sam Weatherby talks to Jetayu or Jimmy. Places: Neighborhood, Fremont \
+        let written = "Sam Weatherby talks to Jetayu or Jimmy. Places: Neighborhood, Estrela \
                        Main Library and Place chosen by the weekly plan — indoor. Coming up: Bike \
-                       practice with Viya (15 min) and Take magnesium malate. Working on: \
-                       Clinical insights v2";
+                       practice with Vera (15 min) and Water the herbs. Working on: \
+                       Lighthouse book v2";
         assert!(told.prompt.starts_with(written), "{}", told.prompt);
         assert!(told.read_back_in(written));
         // Some of it, before or after what was said, in any case and spacing.
         assert!(told.read_back_in("sam weatherby talks to jetayu. How is the weather today?"));
         assert!(told.read_back_in(
-            "How is the weather? Coming up: bike practice with Viya 15 min and take magnesium"
+            "How is the weather? Coming up: bike practice with Vera 15 min and water the"
         ));
         assert!(told.read_back_in("Jimmy. Places: Neighborhood, how is the weather?"));
         // The shortest frame there is, for somebody with no name.
@@ -1178,19 +1178,19 @@ mod tests {
             "What am I working on?",
             "What's coming up today?",
             "Who am I talking to?",
-            "Cancel bike practice with Viya.",
-            "Move bike practice with Viya to Sunday",
+            "Cancel bike practice with Vera.",
+            "Move bike practice with Vera to Sunday",
             // A title said whole, however long, and a label with one name.
-            "Move bike practice with Viya 15 min to Sunday",
+            "Move bike practice with Vera 15 min to Sunday",
             "Take me to the place chosen by the weekly plan",
-            "I'm working on clinical insights v2",
+            "I'm working on lighthouse book v2",
             "What's coming up? Bike practice?",
             // Names alone, with nothing of the prompt's sentences.
-            "Bike practice with Viya 15 min and take magnesium malate",
-            "Take magnesium malate is done",
-            "Where is Fremont Main Library?",
+            "Bike practice with Vera 15 min and water the herbs",
+            "Water the herbs is done",
+            "Where is Estrela Main Library?",
             "Sam Weatherby",
-            "Clinical insights v2",
+            "Lighthouse book v2",
         ] {
             assert!(!told.read_back_in(said), "{said}");
         }

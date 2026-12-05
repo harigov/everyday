@@ -733,7 +733,7 @@ pub(super) fn build(
         ));
     }
     // A meeting's brief -- what the card in the corner shows before it -- for
-    // "what is my next meeting with Josh about?". Not in a dream, which reads
+    // "what is my next meeting with Jake about?". Not in a dream, which reads
     // the vault rather than a model's account of it. See `briefs_offered`.
     if may_reach_out
         && may_write

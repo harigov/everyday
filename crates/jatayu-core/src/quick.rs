@@ -1610,7 +1610,7 @@ pub fn library_import_map(
 /// An area-and-goal list, numbered, as every purpose ask offers it.
 ///
 /// Areas come after goals so that the specific answer is the near one: a
-/// model given "Parent" and "Viya rides without stabilisers" should reach for
+/// model given "Parent" and "Vera rides without stabilisers" should reach for
 /// the goal when the task is about the bike, and the area only when nothing
 /// narrower fits.
 ///
@@ -2523,7 +2523,7 @@ mod tests {
         // The specific answer should be the near one: a model given both
         // should reach for the goal when the task is about the goal.
         let area = Area::new("Parent");
-        let goal = Goal::new(area.id, "Viya rides without stabilisers");
+        let goal = Goal::new(area.id, "Vera rides without stabilisers");
         let list = purpose_list(std::slice::from_ref(&area), std::slice::from_ref(&goal));
         let goal_at = list.find("goal:").expect("the goal is listed");
         let area_at = list.find("area:").expect("the area is listed");

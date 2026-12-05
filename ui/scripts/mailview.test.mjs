@@ -39,10 +39,10 @@ const OUTLOOK_DESKTOP =
   'a:link,span.MsoHyperlink{color:#0563C1}span.EmailStyle17{color:windowtext}</style>' +
   '<div class="WordSection1"><p class="MsoNormal"><span style="color:black">All good! ' +
   'Will send an invite shortly.</span></p><p class="MsoNormal"> </p>' +
-  '<p class="MsoNormal"><span style="color:#1F497D">Josh</span></p><p class="MsoNormal"> </p>' +
+  '<p class="MsoNormal"><span style="color:#1F497D">Jake</span></p><p class="MsoNormal"> </p>' +
   '<div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in">' +
   '<p class="MsoNormal"><b>From: </b>Dustin Cook &lt;dustin@example.com&gt;<br>' +
-  '<b>Sent: </b>Friday, October 30, 2026 4:14 PM<br><b>To: </b>Josh &lt;josh@example.com&gt;<br>' +
+  '<b>Sent: </b>Friday, October 30, 2026 4:14 PM<br><b>To: </b>Jake &lt;jake@example.com&gt;<br>' +
   '<b>Subject: </b>Re: Connecting</p></div><p class="MsoNormal">Let us go with Tuesday.</p>' +
   '<p class="MsoNormal"><img src="jatayu://mail/part/m/image001.png@01DB"></p></div>'
 
@@ -310,7 +310,7 @@ assert.equal(read(GMAIL + NEWSLETTER).designed, false, 'a reply over a newslette
   assert.ok(!/background/.test(white) && !/color/.test(white), 'white behind text goes')
   assert.ok(!/bgcolor/.test(shows('<td bgcolor="#FFFFFF">x</td>')), 'and the old way to set it')
 
-  const navy = /color:(#[\da-f]{6})/.exec(shows('<span style="color:#1F497D">Josh</span>'))?.[1]
+  const navy = /color:(#[\da-f]{6})/.exec(shows('<span style="color:#1F497D">Jake</span>'))?.[1]
   assert.ok(navy && navy !== '#1f497d', 'a colour that meant something moves, rather than going')
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(navy.slice(i, i + 2), 16))
   assert.ok(b > r && b > g, 'and stays the same hue')
@@ -380,7 +380,7 @@ for (const hostile of ['constructor', '__proto__', 'hasOwnProperty', 'toString']
     ),
     'keeps a colour rather than losing it, when it is moved',
   )
-  assert.ok(inkOf('<font color="#1F497D">Josh</font>'), 'and navy')
+  assert.ok(inkOf('<font color="#1F497D">Jake</font>'), 'and navy')
 
   assert.ok(inkOf('<p style="color:midnightblue">Dark</p>'), 'every name CSS has')
   assert.ok(
@@ -1192,7 +1192,7 @@ assert.ok(!quoteDocument('<p style="color:#000">x</p>', true).includes('color:#0
 
 {
   const person = (name, email = 'x@example.com') => ({ name, email })
-  assert.equal(firstName(person('Josh Grischkan')), 'Josh')
+  assert.equal(firstName(person('Jake Grischkan')), 'Jake')
   assert.equal(firstName(person('Cook, Dustin')), 'Dustin', 'Outlook directory order')
   assert.equal(firstName(person('"Dana Lee"')), 'Dana', 'quotes a header kept')
   assert.equal(firstName(person('', 'petra@example.com')), 'petra', 'no name given')
@@ -1231,8 +1231,8 @@ assert.equal(snippetText(''), '')
 
 for (const [stored, want, why] of [
   [
-    'Josh, Let us go with Tuesday. Dustin **From: **Josh Grischkan <josh@example.com> **Sent: **Fri',
-    'Josh, Let us go with Tuesday. Dustin',
+    'Jake, Let us go with Tuesday. Dustin **From: **Jake Grischkan <jake@example.com> **Sent: **Fri',
+    'Jake, Let us go with Tuesday. Dustin',
     "the shape in Sam's inbox",
   ],
   ['Fine. From: Tom <t@e.com> Sent: Monday To: Me', 'Fine.', 'a plain Outlook header'],

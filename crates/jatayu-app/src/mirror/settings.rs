@@ -278,7 +278,7 @@ mod tests {
             fingerprint: "ab12".into(),
             cert_pem: String::new(),
             paired: jiff::Timestamp::UNIX_EPOCH,
-            user: "asha".into(),
+            user: "alma".into(),
         }
     }
 
@@ -352,7 +352,7 @@ mod tests {
         let theirs = tempfile::tempdir().unwrap();
         let mut other = connection();
         other.id = "dev2".into();
-        other.user = "ravi".into();
+        other.user = "rafa".into();
         manifest::write(theirs.path(), &manifest::Manifest::new(&other)).unwrap();
         assert!(validate_root(theirs.path(), &me, true).is_err());
         // The owner may choose it again.

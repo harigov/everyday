@@ -33,7 +33,7 @@ const DEFAULT = ['meeting', 'mail', 'talk', 'notes']
 const ANSWER_MS = 500
 
 /** The assistant's name in the samples. */
-const NAME = 'Asha'
+const NAME = 'Alma'
 
 const act = (id: string, label: string, more: Partial<PanelAction> = {}): PanelAction => ({
   id,
@@ -65,7 +65,7 @@ const after = (ms: number, action = 'expire'): PanelExpiry => ({
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000
 
 const TEAM: Person[] = [
-  person('Josh Miller', 'josh@northwind.example', {
+  person('Jake Miller', 'jake@northwind.example', {
     detail: 'Finance lead at Northwind · last met on 3 November',
     status: 'accepted',
     organizer: true,
@@ -93,13 +93,13 @@ const SAMPLES: Record<string, () => Panel> = {
     kind: 'meeting',
     tone: 'attention',
     kicker: 'Meeting in 5 min',
-    title: 'Product sync with Josh and Petra',
+    title: 'Product sync with Jake and Petra',
     meter: false,
     busy: false,
     blocks: [
       {
         type: 'event',
-        title: 'Product sync with Josh and Petra',
+        title: 'Product sync with Jake and Petra',
         when: '10:00–10:30',
         date: 'Today',
         place: 'Room 4',
@@ -111,7 +111,7 @@ const SAMPLES: Record<string, () => Panel> = {
       {
         type: 'text',
         heading: 'What it’s about',
-        text: 'The second-half roadmap and the two open design roles. Josh wants the Q3 numbers settled before anything else.',
+        text: 'The second-half roadmap and the two open design roles. Jake wants the Q3 numbers settled before anything else.',
         folded: false,
       },
       {
@@ -120,8 +120,8 @@ const SAMPLES: Record<string, () => Panel> = {
         folded: false,
         items: [
           {
-            text: 'Ask Josh whether the Q3 numbers are final',
-            detail: 'With Josh Miller',
+            text: 'Ask Jake whether the Q3 numbers are final',
+            detail: 'With Jake Miller',
             check: { action: 'done:mock-1', done: false },
           },
           { text: 'Send Petra the offsite dates', check: { action: 'done:mock-2', done: true } },
@@ -133,8 +133,8 @@ const SAMPLES: Record<string, () => Panel> = {
         folded: false,
         items: [
           {
-            text: 'The revised forecast Josh asked for',
-            detail: 'Mail from Josh Miller, 9 November',
+            text: 'The revised forecast Jake asked for',
+            detail: 'Mail from Jake Miller, 9 November',
           },
         ],
       },
@@ -211,7 +211,7 @@ const SAMPLES: Record<string, () => Panel> = {
         calendar: 'Work',
         people: [
           person('Ama Owusu', 'ama@northwind.example', { organizer: true, status: 'accepted' }),
-          person('Josh Miller', 'josh@northwind.example', { status: 'accepted' }),
+          person('Jake Miller', 'jake@northwind.example', { status: 'accepted' }),
           person('Lena Fischer', 'lena@northwind.example', { status: 'tentative' }),
           person('Sam Patel', 'sam@jatayu.example', { status: 'needsAction', you: true }),
         ],
@@ -239,7 +239,7 @@ const SAMPLES: Record<string, () => Panel> = {
         folded: true,
         items: [
           { text: 'Your note from 3 November: “Push for a Q2 beta”' },
-          { text: 'Josh is still waiting on the revised forecast' },
+          { text: 'Jake is still waiting on the revised forecast' },
         ],
       },
     ],
@@ -253,7 +253,7 @@ const SAMPLES: Record<string, () => Panel> = {
 
   // New mail, with a box to reply in and suggested replies.
   mail: () => ({
-    id: 'mail:mock:josh',
+    id: 'mail:mock:jake',
     owner: 'mail',
     kind: 'mail',
     tone: 'neutral',
@@ -264,7 +264,7 @@ const SAMPLES: Record<string, () => Panel> = {
     blocks: [
       {
         type: 'mail',
-        from: person('Josh Miller', 'josh@northwind.example'),
+        from: person('Jake Miller', 'jake@northwind.example'),
         subject: 'Q3 numbers — are they final?',
         snippet:
           'Hi Sam, before Thursday’s review could you confirm the Q3 numbers are final? Finance wants to lock the forecast by Friday, and I’d rather not send them a draft. The sheet is attached.',
@@ -275,20 +275,20 @@ const SAMPLES: Record<string, () => Panel> = {
       {
         type: 'input',
         id: 'reply',
-        placeholder: 'Reply to Josh…',
+        placeholder: 'Reply to Jake…',
         submit: 'Send',
         multiline: true,
         busy: false,
         suggestions: [
           {
             label: 'They’re final',
-            text: 'Hi Josh,\n\nYes, the Q3 numbers are final. Go ahead and lock the forecast.\n\nThanks',
+            text: 'Hi Jake,\n\nYes, the Q3 numbers are final. Go ahead and lock the forecast.\n\nThanks',
           },
           {
             label: 'Not yet',
-            text: 'Hi Josh,\n\nNot quite yet. I’ll have the final numbers to you by Thursday morning.\n\nThanks',
+            text: 'Hi Jake,\n\nNot quite yet. I’ll have the final numbers to you by Thursday morning.\n\nThanks',
           },
-          { label: 'Let’s talk', text: 'Hi Josh,\n\nCan we talk it through tomorrow at ten?' },
+          { label: 'Let’s talk', text: 'Hi Jake,\n\nCan we talk it through tomorrow at ten?' },
         ],
       },
     ],
@@ -308,7 +308,7 @@ const SAMPLES: Record<string, () => Panel> = {
     kind: 'meeting',
     tone: 'listening',
     kicker: 'Taking notes',
-    title: 'Product sync with Josh and Petra',
+    title: 'Product sync with Jake and Petra',
     meter: true,
     busy: false,
     blocks: [
@@ -318,14 +318,14 @@ const SAMPLES: Record<string, () => Panel> = {
         heading: 'Your notes',
         folded: false,
         items: [
-          { text: 'Josh: Q3 numbers final by Friday', detail: 'At 3 min' },
+          { text: 'Jake: Q3 numbers final by Friday', detail: 'At 3 min' },
           { text: 'Petra to shortlist offsite venues', detail: 'At 9 min' },
         ],
       },
       {
         type: 'conversation',
         turns: [
-          said('you', 'What did Josh say about the budget?'),
+          said('you', 'What did Jake say about the budget?'),
           said(
             'assistant',
             'That the offsite is capped at £12k, and anything above needs his sign-off.',
@@ -392,7 +392,7 @@ const SAMPLES: Record<string, () => Panel> = {
     blocks: [
       {
         type: 'note',
-        title: 'Product sync with Josh and Petra',
+        title: 'Product sync with Jake and Petra',
         excerpt:
           'Agreed to freeze the Q3 numbers by Friday. The offsite moves to March; Petra shortlists venues. Both design roles open next week.',
         detail: 'In Notes · a 28-minute meeting',
@@ -524,7 +524,7 @@ const SAMPLES: Record<string, () => Panel> = {
     kind: 'meeting',
     tone: 'neutral',
     kicker: 'Notes stopped',
-    title: 'Product sync with Josh and Petra',
+    title: 'Product sync with Jake and Petra',
     body: 'Stopped by mistake? Resume carries on the same note.',
     meter: false,
     busy: false,
@@ -548,7 +548,7 @@ const SAMPLES: Record<string, () => Panel> = {
         type: 'text',
         folded: false,
         text:
-          'Morning! Two things before your 10:00. Your 2pm with Josh now overlaps the gym block you keep on Tuesdays, and the ' +
+          'Morning! Two things before your 10:00. Your 2pm with Jake now overlaps the gym block you keep on Tuesdays, and the ' +
           'dentist moved to 4, so the afternoon is tight. I can move the gym to 6, or skip ' +
           'it today and add a walk after lunch instead.\n\nAlso, Petra asked for the Q3 ' +
           'numbers by Friday; the draft is in your Files. Want me to move the gym to 6?',
@@ -577,7 +577,7 @@ const SAMPLES: Record<string, () => Panel> = {
       'The quarterly planning review with the whole product group has moved to the large room ' +
       'on the fourth floor, and starts half an hour later than it said',
     body:
-      'Bring the draft roadmap and the hiring plan. Josh will run the first half on the ' +
+      'Bring the draft roadmap and the hiring plan. Jake will run the first half on the ' +
       'numbers; Petra takes the second on what ships next quarter, and wants a decision on ' +
       'the offsite before the end. The call link is the same as before, for anyone not in ' +
       'the office that day.',
@@ -603,7 +603,7 @@ const SAMPLES: Record<string, () => Panel> = {
           said('you', 'What’s left on my plate today?'),
           said(
             'assistant',
-            'Three things: the Q3 numbers for Josh, Petra’s offsite dates, and Lena at 4 pm.',
+            'Three things: the Q3 numbers for Jake, Petra’s offsite dates, and Lena at 4 pm.',
           ),
           said('you', 'Move the one with Lena to tomorrow and', true),
         ],
@@ -668,14 +668,14 @@ const SAMPLES: Record<string, () => Panel> = {
         turns: [
           said(
             'you',
-            'Remind me to send Josh the forecast on Friday, and put the venue visit on Tuesday.',
+            'Remind me to send Jake the forecast on Friday, and put the venue visit on Tuesday.',
           ),
           said('assistant', 'Done: a task for Friday, and the visit is on Tuesday at 10:00', true),
         ],
       },
       {
         type: 'task',
-        title: 'Send Josh the revised forecast',
+        title: 'Send Jake the revised forecast',
         detail: 'Added to your tasks',
         due: 'Fri',
         done: false,
@@ -1104,7 +1104,7 @@ export function mockSource(search: string): PanelSource {
           ...c,
           tone: 'success',
           kicker: 'Sent',
-          blocks: [{ type: 'activity', mode: 'done', label: 'Sent to Josh Miller' }],
+          blocks: [{ type: 'activity', mode: 'done', label: 'Sent to Jake Miller' }],
           actions: [],
         }))
         later(3000, () => drop(card.id))

@@ -1147,7 +1147,7 @@ mod tests {
             ..Default::default()
         };
         let directory = Directory {
-            people: vec![UserEntry { id, handle: "asha".into(), active: true, is_admin: false }],
+            people: vec![UserEntry { id, handle: "alma".into(), active: true, is_admin: false }],
             contacts: Mutex::new([(id, contact)].into_iter().collect()),
         };
         let mut config = cfg();

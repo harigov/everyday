@@ -36,34 +36,34 @@ const {
 
 // ── handles: the same table as the command line's ───────────────────────
 
-for (const good of ['asha', 'a', 'a.b_c-d', '0abc', 'x'.repeat(32)]) {
+for (const good of ['alma', 'a', 'a.b_c-d', '0abc', 'x'.repeat(32)]) {
   ok(`"${good}" is a handle`, a.validHandle(good))
 }
-for (const bad of ['', 'Asha', '-a', '.a', '_a', 'a/b', '../x', 'x'.repeat(33), 'a b', 'é']) {
+for (const bad of ['', 'Alma', '-a', '.a', '_a', 'a/b', '../x', 'x'.repeat(33), 'a b', 'é']) {
   ok(`"${bad}" is not a handle`, !a.validHandle(bad))
 }
 check('an empty box is not scolded', a.handleProblem(''), null)
-check('upper case is said', a.handleProblem('Asha'), 'Use lower-case letters.')
+check('upper case is said', a.handleProblem('Alma'), 'Use lower-case letters.')
 check('a leading dash is said', a.handleProblem('-a'), 'Start with a letter or a digit.')
-check('a good handle has no problem', a.handleProblem('asha'), null)
+check('a good handle has no problem', a.handleProblem('alma'), null)
 ok('three days is a length', a.validDays(3))
 ok('zero days is not', !a.validDays(0))
 ok('ninety days is the most', a.validDays(90) && !a.validDays(91))
 
 // ── operations: exact JSON, and the list is complete ────────────────────
 
-check('invite leaves out what was not given', a.adminOps.invite('asha'), {
+check('invite leaves out what was not given', a.adminOps.invite('alma'), {
   op: 'invite',
-  handle: 'asha',
+  handle: 'alma',
 })
 check(
   'invite carries what was',
-  a.adminOps.invite('asha', { displayName: ' Asha ', days: 5, host: ' h:1 ' }),
-  { op: 'invite', handle: 'asha', displayName: 'Asha', days: 5, host: 'h:1' },
+  a.adminOps.invite('alma', { displayName: ' Alma ', days: 5, host: ' h:1 ' }),
+  { op: 'invite', handle: 'alma', displayName: 'Alma', days: 5, host: 'h:1' },
 )
-check('revokeDevice', a.adminOps.revokeDevice('ravi', 'd-1'), {
+check('revokeDevice', a.adminOps.revokeDevice('rafa', 'd-1'), {
   op: 'revokeDevice',
-  handle: 'ravi',
+  handle: 'rafa',
   deviceId: 'd-1',
 })
 check('revokeToken is not forced by default', a.adminOps.revokeToken('t'), {
@@ -97,12 +97,12 @@ const sample = {
   health: a.adminOps.health(),
   users: a.adminOps.users(),
   invite: a.adminOps.invite('newbie'),
-  reinvite: a.adminOps.reinvite('meera'),
-  disable: a.adminOps.disable('ravi'),
-  enable: a.adminOps.enable('ravi'),
+  reinvite: a.adminOps.reinvite('maren'),
+  disable: a.adminOps.disable('rafa'),
+  enable: a.adminOps.enable('rafa'),
   remove: a.adminOps.remove('dev'),
-  devices: a.adminOps.devices('asha'),
-  revokeDevice: a.adminOps.revokeDevice('asha', 'd-asha-1'),
+  devices: a.adminOps.devices('alma'),
+  revokeDevice: a.adminOps.revokeDevice('alma', 'd-alma-1'),
   tokens: a.adminOps.tokens(),
   revokeToken: a.adminOps.revokeToken('t-2'),
   models: a.adminOps.models(),
@@ -193,7 +193,7 @@ check('up for days', a.upFor('2026-11-18T12:00:00Z', now), 'up 10 days')
 ok(
   'the invitation sentence carries the code and says once',
   a
-    .inviteSentence({ handle: 'meera', code: 'K7QM-2XPD', expiresAt: '2026-12-01T00:00:00Z' })
+    .inviteSentence({ handle: 'maren', code: 'K7QM-2XPD', expiresAt: '2026-12-01T00:00:00Z' })
     .includes('K7QM-2XPD'),
 )
 const removedText = a.removedSentence({ handle: 'dev', folder: 'users/dev-01' })

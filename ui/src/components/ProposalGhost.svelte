@@ -53,7 +53,7 @@
   }
 
   /**
-   * "Which Ravi?" is answered by naming one, so a catch-up that fits several
+   * "Which Rafa?" is answered by naming one, so a catch-up that fits several
    * people offers each of them in place of Accept.
    */
   const asked = $derived(recordAs(proposal, 'log'))

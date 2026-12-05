@@ -264,7 +264,7 @@
   // Who this is to be raised with. A name is all a person needs here, but an
   // address helps: the brief before a meeting matches who is coming by
   // address, by their card on the Contacts shelf, or by name. So what is typed
-  // is read the way the core reads it -- `Josh Smith <josh@acme.com>` is a
+  // is read the way the core reads it -- `Jake Smith <jake@acme.com>` is a
   // name and an address, a bare address is its own name -- and the service
   // finds the card.
   function addRaiseWith() {

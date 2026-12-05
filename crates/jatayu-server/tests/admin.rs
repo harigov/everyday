@@ -195,10 +195,10 @@ struct World {
     registry: Arc<Registry>,
     admin_token: String,
     admin_id: String,
-    asha: UserId,
-    ravi: UserId,
-    ravi_token: String,
-    ravi_device: String,
+    alma: UserId,
+    rafa: UserId,
+    rafa_token: String,
+    rafa_device: String,
 }
 
 fn world(system: Option<Arc<Vault>>) -> World {
@@ -213,11 +213,11 @@ fn world(system: Option<Arc<Vault>>) -> World {
         invited,
     };
     let rows = vec![
-        row("asha", "Asha", true, true, false),
-        row("ravi", "Ravi", true, false, false),
-        row("meera", "Meera", false, false, true),
+        row("alma", "Alma", true, true, false),
+        row("rafa", "Rafa", true, false, false),
+        row("maren", "Maren", false, false, true),
     ];
-    let (asha, ravi) = (rows[0].id, rows[1].id);
+    let (alma, rafa) = (rows[0].id, rows[1].id);
     let shared = Arc::new(Shared {
         rows: Mutex::new(rows),
         storage: Mutex::default(),
@@ -226,8 +226,8 @@ fn world(system: Option<Arc<Vault>>) -> World {
     });
     let host = Host::multi(registry.clone(), Arc::new(Backend(shared.clone())), "Shared".into());
     let (admin_token, admin_id) = registry.issue_admin("ops").unwrap();
-    let (ravi_token, ravi_device) =
-        registry.issue_for(&ravi, "Ravi's phone", vec![Scope::All], false).unwrap();
+    let (rafa_token, rafa_device) =
+        registry.issue_for(&rafa, "Rafa's phone", vec![Scope::All], false).unwrap();
     World {
         dir,
         host,
@@ -235,10 +235,10 @@ fn world(system: Option<Arc<Vault>>) -> World {
         registry,
         admin_token,
         admin_id,
-        asha,
-        ravi,
-        ravi_token,
-        ravi_device,
+        alma,
+        rafa,
+        rafa_token,
+        rafa_device,
     }
 }
 
@@ -288,7 +288,7 @@ async fn only_an_administrators_token_or_the_checked_socket_gets_in() {
     // A person's own device is not an administrator, and reads like a token
     // nobody issued.
     let (status, _, _) =
-        send_to(app(), "GET", "/v1/admin/users", Some(&w.ravi_token), Value::Null).await;
+        send_to(app(), "GET", "/v1/admin/users", Some(&w.rafa_token), Value::Null).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) =
         send_to(app(), "GET", "/v1/admin/users", Some("not a token"), Value::Null).await;
@@ -375,16 +375,16 @@ async fn what_the_administrator_is_shown_has_exactly_the_fields_decided_on() {
             ]
         );
     }
-    let ravi = users.iter().find(|u| u["handle"] == "ravi").unwrap();
-    assert_eq!((ravi["devices"].as_u64(), ravi["state"].as_str()), (Some(1), Some("active")));
-    assert_eq!(ravi["open"], false);
-    assert!(ravi["lastSeen"].is_string());
-    let meera = users.iter().find(|u| u["handle"] == "meera").unwrap();
-    assert_eq!(meera["state"], "invited");
-    assert!(meera["inviteExpiresAt"].is_string());
+    let rafa = users.iter().find(|u| u["handle"] == "rafa").unwrap();
+    assert_eq!((rafa["devices"].as_u64(), rafa["state"].as_str()), (Some(1), Some("active")));
+    assert_eq!(rafa["open"], false);
+    assert!(rafa["lastSeen"].is_string());
+    let maren = users.iter().find(|u| u["handle"] == "maren").unwrap();
+    assert_eq!(maren["state"], "invited");
+    assert!(maren["inviteExpiresAt"].is_string());
     assert!(!text.contains("codeHash") && !text.contains("code_hash"), "{text}");
 
-    let (_, body, _) = admin(&w, "GET", "/v1/admin/users/ravi/devices", Value::Null).await;
+    let (_, body, _) = admin(&w, "GET", "/v1/admin/users/rafa/devices", Value::Null).await;
     let device = &body["devices"][0];
     assert_eq!(
         key_set(device),
@@ -402,17 +402,17 @@ async fn what_the_administrator_is_shown_has_exactly_the_fields_decided_on() {
 #[tokio::test]
 async fn switching_somebody_off_ends_their_devices_and_switching_on_does_not_bring_them_back() {
     let w = world(None);
-    assert_eq!(w.registry.devices_for(&w.ravi).len(), 1);
-    let (status, body, _) = admin(&w, "POST", "/v1/admin/users/ravi/disable", Value::Null).await;
+    assert_eq!(w.registry.devices_for(&w.rafa).len(), 1);
+    let (status, body, _) = admin(&w, "POST", "/v1/admin/users/rafa/disable", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["state"], "disabled");
-    assert!(w.registry.devices_for(&w.ravi).is_empty());
-    assert!(w.registry.authenticate_user(&w.ravi_token).is_err());
+    assert!(w.registry.devices_for(&w.rafa).is_empty());
+    assert!(w.registry.authenticate_user(&w.rafa_token).is_err());
 
-    let (status, body, _) = admin(&w, "POST", "/v1/admin/users/ravi/enable", Value::Null).await;
+    let (status, body, _) = admin(&w, "POST", "/v1/admin/users/rafa/enable", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["state"], "active");
-    assert!(w.registry.devices_for(&w.ravi).is_empty(), "a switched-off device came back");
+    assert!(w.registry.devices_for(&w.rafa).is_empty(), "a switched-off device came back");
 
     let (status, _, _) = admin(&w, "POST", "/v1/admin/users/nobody/disable", Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -423,11 +423,11 @@ async fn switching_somebody_off_ends_their_devices_and_switching_on_does_not_bri
 #[tokio::test]
 async fn removing_somebody_says_where_their_files_stay_and_never_claims_to_delete_them() {
     let w = world(None);
-    let (status, body, _) = admin(&w, "DELETE", "/v1/admin/users/ravi", Value::Null).await;
+    let (status, body, _) = admin(&w, "DELETE", "/v1/admin/users/rafa", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(key_set(&body), ["folder", "handle"]);
-    assert_eq!(body["folder"], format!("users/{}", w.ravi));
-    assert!(w.registry.devices_for(&w.ravi).is_empty());
+    assert_eq!(body["folder"], format!("users/{}", w.rafa));
+    assert!(w.registry.devices_for(&w.rafa).is_empty());
 }
 
 #[tokio::test]
@@ -458,56 +458,56 @@ async fn an_invitation_shows_its_code_once_and_a_bad_one_is_refused() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
     }
     // The name taken is a conflict.
-    let (status, _, _) = admin(&w, "POST", "/v1/admin/users", json!({ "handle": "ravi" })).await;
+    let (status, _, _) = admin(&w, "POST", "/v1/admin/users", json!({ "handle": "rafa" })).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     // A new code for somebody still invited; a conflict for somebody who joined.
-    let (status, body, _) = admin(&w, "POST", "/v1/admin/users/meera/invite", Value::Null).await;
+    let (status, body, _) = admin(&w, "POST", "/v1/admin/users/maren/invite", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["code"], "CODE-5678");
-    let (status, _, _) = admin(&w, "POST", "/v1/admin/users/ravi/invite", Value::Null).await;
+    let (status, _, _) = admin(&w, "POST", "/v1/admin/users/rafa/invite", Value::Null).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
 async fn a_device_is_revoked_only_through_its_own_person() {
     let w = world(None);
-    let path = |handle: &str| format!("/v1/admin/users/{handle}/devices/{}", w.ravi_device);
-    // Asha is not Ravi: his device is not hers to lose.
-    let (status, _, _) = admin(&w, "DELETE", &path("asha"), Value::Null).await;
+    let path = |handle: &str| format!("/v1/admin/users/{handle}/devices/{}", w.rafa_device);
+    // Alma is not Rafa: his device is not hers to lose.
+    let (status, _, _) = admin(&w, "DELETE", &path("alma"), Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(w.registry.authenticate_user(&w.ravi_token).is_ok());
+    assert!(w.registry.authenticate_user(&w.rafa_token).is_ok());
     // An administrator's token is not a device of anybody.
     let (status, _, _) =
-        admin(&w, "DELETE", &format!("/v1/admin/users/ravi/devices/{}", w.admin_id), Value::Null)
+        admin(&w, "DELETE", &format!("/v1/admin/users/rafa/devices/{}", w.admin_id), Value::Null)
             .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body, _) = admin(&w, "DELETE", &path("ravi"), Value::Null).await;
+    let (status, body, _) = admin(&w, "DELETE", &path("rafa"), Value::Null).await;
     assert_eq!((status, &body["ok"]), (StatusCode::OK, &json!(true)));
-    assert!(w.registry.authenticate_user(&w.ravi_token).is_err());
-    let _ = w.asha;
+    assert!(w.registry.authenticate_user(&w.rafa_token).is_err());
+    let _ = w.alma;
 }
 
 #[tokio::test]
 async fn sizes_are_measured_from_file_lengths_while_the_vault_is_shut() {
     let w = world(None);
-    let vault = w.dir.path().join("ravi-vault");
-    let files = w.dir.path().join("ravi-files");
+    let vault = w.dir.path().join("rafa-vault");
+    let files = w.dir.path().join("rafa-files");
     std::fs::create_dir_all(vault.join("store")).unwrap();
     std::fs::create_dir_all(&files).unwrap();
     std::fs::write(vault.join("vault.json"), vec![0u8; 1000]).unwrap();
     std::fs::write(vault.join("store/db"), vec![0u8; 2000]).unwrap();
     std::fs::write(files.join("a"), vec![0u8; 500]).unwrap();
-    w.shared.storage.lock().unwrap().insert(w.ravi, (vault, files));
+    w.shared.storage.lock().unwrap().insert(w.rafa, (vault, files));
 
     let (_, body, _) = admin(&w, "GET", "/v1/admin/users", Value::Null).await;
-    let ravi = body["users"].as_array().unwrap().iter().find(|u| u["handle"] == "ravi").unwrap();
-    assert_eq!(ravi["storage"]["vaultBytes"], 3000);
-    assert_eq!(ravi["storage"]["filesBytes"], 500);
-    assert_eq!(key_set(&ravi["storage"]), ["filesBytes", "measuredAt", "vaultBytes"]);
+    let rafa = body["users"].as_array().unwrap().iter().find(|u| u["handle"] == "rafa").unwrap();
+    assert_eq!(rafa["storage"]["vaultBytes"], 3000);
+    assert_eq!(rafa["storage"]["filesBytes"], 500);
+    assert_eq!(key_set(&rafa["storage"]), ["filesBytes", "measuredAt", "vaultBytes"]);
     // Somebody with nowhere measured has no size, not a made-up one.
-    let asha = body["users"].as_array().unwrap().iter().find(|u| u["handle"] == "asha").unwrap();
-    assert!(asha["storage"].is_null());
+    let alma = body["users"].as_array().unwrap().iter().find(|u| u["handle"] == "alma").unwrap();
+    assert!(alma["storage"].is_null());
 }
 
 #[tokio::test]
@@ -523,7 +523,7 @@ async fn the_current_token_is_marked_and_revoking_it_needs_force() {
 
     // A person's device is not one of these.
     let (status, _, _) =
-        admin(&w, "DELETE", &format!("/v1/admin/tokens/{}", w.ravi_device), Value::Null).await;
+        admin(&w, "DELETE", &format!("/v1/admin/tokens/{}", w.rafa_device), Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let path = format!("/v1/admin/tokens/{}", w.admin_id);
@@ -633,7 +633,7 @@ async fn backups_are_read_from_the_status_file_and_never_from_a_vault() {
         json!({
             "version": 1,
             "users": {
-                w.ravi.to_string(): {
+                w.rafa.to_string(): {
                     "lastAttempt": "2026-11-02T10:00:00Z",
                     "lastSuccess": "2026-11-01T10:00:00Z",
                     "lastError": "the disk is full",
@@ -652,13 +652,13 @@ async fn backups_are_read_from_the_status_file_and_never_from_a_vault() {
     let lines = body["people"].as_array().unwrap();
     // Somebody who has not joined has no backups to show.
     assert_eq!(lines.len(), 2);
-    let ravi = lines.iter().find(|l| l["handle"] == "ravi").unwrap();
+    let rafa = lines.iter().find(|l| l["handle"] == "rafa").unwrap();
     assert_eq!(
-        key_set(ravi),
+        key_set(rafa),
         ["failingSince", "handle", "lastAttempt", "lastError", "lastSuccess", "open"]
     );
-    assert_eq!(ravi["lastError"], "the disk is full");
-    assert_eq!(ravi["open"], false);
+    assert_eq!(rafa["lastError"], "the disk is full");
+    assert_eq!(rafa["open"], false);
 
     let (_, health, _) = admin(&w, "GET", "/v1/admin/health", Value::Null).await;
     assert_eq!(health["backup"]["failing"], 1);
@@ -684,7 +684,7 @@ async fn usage_says_it_is_not_measured_until_something_measures_it() {
 async fn a_notice_cannot_be_tested_where_none_is_set_up() {
     let w = world(None);
     let (status, body, _) =
-        admin(&w, "POST", "/v1/admin/wake/test", json!({ "handle": "ravi" })).await;
+        admin(&w, "POST", "/v1/admin/wake/test", json!({ "handle": "rafa" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["code"], "unsupported");
     let (status, _, _) =

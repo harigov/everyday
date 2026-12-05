@@ -1159,7 +1159,7 @@ mod tests {
             "month": "2026-11",
             "resetsAt": "2026-12-01T00:00:00Z",
             "people": [{
-                "handle": "asha", "displayName": "Asha", "overridden": true,
+                "handle": "alma", "displayName": "Alma", "overridden": true,
                 "kinds": [
                     { "kind": "large", "used": 1_200_000, "cap": 5_000_000, "metric": "units" },
                     { "kind": "medium", "used": 0, "cap": null, "metric": "units" },
@@ -1167,17 +1167,17 @@ mod tests {
                     { "kind": "large", "used": 300, "cap": 1000, "metric": "heavy" },
                 ],
             }, {
-                "handle": "ravi", "displayName": "ravi", "overridden": false, "kinds": [],
+                "handle": "rafa", "displayName": "rafa", "overridden": false, "kinds": [],
             }],
         }));
         assert!(table.contains("limits start again 2026-12-01"), "{table}");
-        assert!(table.contains("asha (Asha)  [own limits]"), "{table}");
+        assert!(table.contains("alma (Alma)  [own limits]"), "{table}");
         assert!(table.contains("1,200,000 tokens of 5,000,000 (24%)"), "{table}");
         assert!(table.contains("52 characters of 0 (none allowed)"), "{table}");
         assert!(table.contains("heavy") && table.contains("30%"), "{table}");
         // A kind with nothing used and no cap is not a line.
         assert!(!table.contains("medium"), "{table}");
-        assert!(table.contains("ravi\n  nothing yet"), "{table}");
+        assert!(table.contains("rafa\n  nothing yet"), "{table}");
     }
 
     #[test]
@@ -1187,10 +1187,10 @@ mod tests {
                 { "channel": "ntfy", "sent": true },
                 { "channel": "email", "sent": false, "error": "refused" },
             ] }),
-            "asha",
+            "alma",
         );
-        assert!(said.contains("ntfy: sent to asha") && said.contains("email: not sent (refused)"));
-        assert!(format_wake_test(&json!({ "outcomes": [] }), "asha").contains("Nothing was sent"));
+        assert!(said.contains("ntfy: sent to alma") && said.contains("email: not sent (refused)"));
+        assert!(format_wake_test(&json!({ "outcomes": [] }), "alma").contains("Nothing was sent"));
     }
 
     #[test]

@@ -24,7 +24,7 @@
 >   over what is waiting, prepares what it can, and stays silent with exactly
 >   "Nothing to report." when nothing needs them.
 > - **Keeping in touch's `follow_ups`** were built (the owner's call, answered
->   yes): "I should call Ravi" becomes a timely suggestion.
+>   yes): "I should call Rafa" becomes a timely suggestion.
 > - **A watch's look is held to reading** with the web and connections kept
 >   (`JOB_READS_HERE`); a job still cannot start a watch of its own.
 > - **Not done:** the mail-state tool consolidation (it would rename tools that
@@ -1348,7 +1348,7 @@ where a model-made list then claims to be the invitation's. Proposed: feed the
 brief the last meeting's topics, "Decided:"/"Open:" lines and next steps
 (marked "still open in your tasks" when an open task carries that title),
 mail with its sender and "[waiting on your reply since 20 Nov]", and add an
-unfolded `open` field -- "You owe Josh the revised deck (you said by 21
+unfolded `open` field -- "You owe Jake the revised deck (you said by 21
 Nov)" -- with a `BRIEF_SYSTEM` written for "a small card in the corner of
 their screen, glanced at while they finish what they were doing".
 
@@ -1382,7 +1382,7 @@ taught weekday prefixes and year rollover.
   thinking into the note, or make "<think>" the title.
 
 **Keeping in touch** throws away the best timing signals: it rightly does not
-log "I should call Ravi" or "Mum is unwell" as contact, but then drops them,
+log "I should call Rafa" or "Mum is unwell" as contact, but then drops them,
 and never says what the catch-up `note` is for -- though it is the only
 specific text in every later "Get in touch with X". The rewrite asks for the
 note as "what they would want to remember the next time they talk" ("knee

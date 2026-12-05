@@ -946,7 +946,7 @@ mod tests {
     #[test]
     fn outlooks_bold_labels_are_still_a_header() {
         let html = "<p>Lets go with Tuesday.</p>\
-             <div><p><b>From: </b>Josh &lt;josh@example.com&gt;<br>\
+             <div><p><b>From: </b>Jake &lt;jake@example.com&gt;<br>\
              <b>Sent: </b>Friday, October 30, 2026 4:14 PM<br>\
              <b>To: </b>Dustin &lt;dustin@example.com&gt;<br>\
              <b>Subject: </b>Re: Connecting</p></div>\

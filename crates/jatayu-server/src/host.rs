@@ -1279,7 +1279,7 @@ mod tests {
         let (token, _) = registry
             .issue_for(&user, "Phone", vec![jatayu_service::ctx::Scope::All], false)
             .unwrap();
-        host.insert(UserRuntime::new(user, "asha".into(), Arc::new(Service::new())));
+        host.insert(UserRuntime::new(user, "alma".into(), Arc::new(Service::new())));
         assert!(host.resolve(&user).is_some());
         let rt = host.retire(&user).expect("it was held");
         assert!(*rt.stop.borrow(), "what watched it was not told");
@@ -1368,9 +1368,9 @@ mod tests {
         let registry = Arc::new(Registry::open(dir.path().join("devices.json")).unwrap());
         let host = Host::bare("x".into(), HostMode::Multi, registry, None);
         let user = UserId::new();
-        let live = UserRuntime::new(user, "asha".into(), Arc::new(Service::new()));
+        let live = UserRuntime::new(user, "alma".into(), Arc::new(Service::new()));
         host.insert(live.clone());
-        let stale = UserRuntime::new(user, "asha".into(), Arc::new(Service::new()));
+        let stale = UserRuntime::new(user, "alma".into(), Arc::new(Service::new()));
         stale.stop_now();
         host.insert(stale);
         let held = host.resolve(&user).expect("the live one is still held");
@@ -1378,7 +1378,7 @@ mod tests {
         assert!(!*live.stop.borrow(), "the live one was not stopped");
         // Nor is a stopped one kept when nothing is held.
         host.retire(&user);
-        let stale = UserRuntime::new(user, "asha".into(), Arc::new(Service::new()));
+        let stale = UserRuntime::new(user, "alma".into(), Arc::new(Service::new()));
         stale.stop_now();
         host.insert(stale);
         assert!(host.resolve(&user).is_none());

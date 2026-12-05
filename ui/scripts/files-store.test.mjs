@@ -356,7 +356,7 @@ assert.deepEqual(
   ['2026', '2025', '2024', '2023'],
   'years, newest first',
 )
-assert.ok(files.facets.people.some((p) => p.name === 'Asha'))
+assert.ok(files.facets.people.some((p) => p.name === 'Alma'))
 assert.ok(files.facets.cameras.some((p) => p.name === 'Sony ILCE-7M4'))
 assert.ok(files.facets.places.some((p) => p.name === 'Kyoto, Japan'))
 assert.ok(files.facets.tags.some((t) => t.name === 'sunset'))
@@ -369,7 +369,7 @@ const narrowed = async (facet, total, check) => {
   assert.ok(files.visibleFiles.every(check), `${facet.kind} ${facet.name} keeps to its own`)
 }
 await narrowed({ kind: 'year', name: '2024' }, 15, (f) => f.media.takenLocal.startsWith('2024'))
-await narrowed({ kind: 'person', name: 'Asha' }, 6, (f) => f.people.includes('Asha'))
+await narrowed({ kind: 'person', name: 'Alma' }, 6, (f) => f.people.includes('Alma'))
 await narrowed({ kind: 'tag', name: 'sunset' }, 4, (f) => f.tags.includes('sunset'))
 await narrowed({ kind: 'place', name: 'Kyoto, Japan' }, 5, (f) => f.place === 'Kyoto, Japan')
 await narrowed({ kind: 'camera', name: 'Fujifilm X-T5' }, 5, (f) => f.media.cameraModel === 'X-T5')
@@ -486,10 +486,10 @@ assert.deepEqual([...files.fileById(tunnel.id).people], ['Dev'])
 
 // Renaming, and a name that clashes.
 const hill = file('DSC00170.JPG')
-await files.renameFile(hill.id, 'Ravi at the top.JPG')
-assert.ok(file('Ravi at the top.JPG'), 'renamed')
+await files.renameFile(hill.id, 'Rafa at the top.JPG')
+assert.ok(file('Rafa at the top.JPG'), 'renamed')
 assert.equal(file('DSC00170.JPG'), undefined)
-await files.renameFile(file('DSC00204.JPG').id, 'Ravi at the top.JPG')
+await files.renameFile(file('DSC00204.JPG').id, 'Rafa at the top.JPG')
 assert.ok(file('DSC00204.JPG'), 'a clash is put back')
 assert.equal(toast('files-failed').title, 'The file could not be renamed.')
 

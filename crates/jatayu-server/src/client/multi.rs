@@ -290,8 +290,8 @@ mod tests {
 
     #[test]
     fn the_connection_names_the_person_the_server_says_it_is() {
-        let c = reached("Family", true).connection(&invite(), &paired(Some("asha")), "typed");
-        assert_eq!(c.user, "asha");
+        let c = reached("Family", true).connection(&invite(), &paired(Some("alma")), "typed");
+        assert_eq!(c.user, "alma");
         assert_eq!(c.id, "d1");
         assert_eq!(c.name, "Family");
         assert_eq!(c.host, "box.example:7397");
@@ -301,13 +301,13 @@ mod tests {
 
     #[test]
     fn a_server_that_did_not_say_is_taken_at_what_was_typed() {
-        let c = reached("Family", true).connection(&invite(), &paired(None), "asha");
-        assert_eq!(c.user, "asha");
+        let c = reached("Family", true).connection(&invite(), &paired(None), "alma");
+        assert_eq!(c.user, "alma");
     }
 
     #[test]
     fn an_unnamed_server_is_called_what_the_link_called_it_and_an_unpinned_one_pins_nothing() {
-        let c = reached("", false).connection(&invite(), &paired(Some("asha")), "asha");
+        let c = reached("", false).connection(&invite(), &paired(Some("alma")), "alma");
         assert_eq!(c.name, "Home");
         assert_eq!(c.fingerprint, "");
         assert_eq!(c.cert_pem, "");

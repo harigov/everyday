@@ -8,7 +8,7 @@
 //!
 //! ```text
 //!   Area ──── Goal ──── (anything: a project, a task, an hour, an entry)
-//!  (family)  (Viya rides without stabilisers)
+//!  (family)  (Vera rides without stabilisers)
 //! ```
 //!
 //! # Two records, not one

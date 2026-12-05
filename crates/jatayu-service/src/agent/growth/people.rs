@@ -90,16 +90,16 @@ mod tests {
     #[test]
     fn nobody_late_is_nothing() {
         assert_eq!(format(&[]), "");
-        assert_eq!(format(&[due("Asha", 10, 30, true)]), "");
+        assert_eq!(format(&[due("Alma", 10, 30, true)]), "");
     }
 
     #[test]
     fn only_those_past_their_time_are_listed_without_notes() {
-        let text = format(&[due("Ravi", 61, 30, true), due("Asha", 10, 30, true)]);
+        let text = format(&[due("Rafa", 61, 30, true), due("Alma", 10, 30, true)]);
         assert!(text.contains(
-            "- Ravi (Close): 61 days since the last catch-up; asks for one every 30 days"
+            "- Rafa (Close): 61 days since the last catch-up; asks for one every 30 days"
         ));
-        assert!(!text.contains("Asha"));
+        assert!(!text.contains("Alma"));
         assert!(!text.contains("private"), "a catch-up's note is not shown");
     }
 

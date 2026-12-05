@@ -53,7 +53,7 @@ const connection = (id) => ({
   fingerprint: '00',
   certPem: '',
   paired: new Date().toISOString(),
-  user: 'asha',
+  user: 'alma',
 })
 
 // ── visibility ───────────────────────────────────────────────────────────
@@ -73,7 +73,7 @@ await admin.loadAll()
 assert.equal(admin.error, null)
 assert.deepEqual(
   admin.users.map((u) => u.handle),
-  ['asha', 'ravi', 'meera', 'dev'],
+  ['alma', 'rafa', 'maren', 'dev'],
 )
 assert.equal(admin.usersRead, true)
 assert.equal(admin.health?.people.total, 4)
@@ -118,24 +118,24 @@ assert.equal(admin.invited?.code, made.code, 'it is held for the card')
 assert.ok(admin.users.some((u) => u.handle === 'newbie' && u.state === 'invited'))
 admin.dismissInvite()
 assert.equal(admin.invited, null, 'putting the card away drops the code')
-await admin.reinvite('meera')
+await admin.reinvite('maren')
 assert.ok(admin.invited, 'a new code can be made for somebody invited')
 admin.reset()
 assert.equal(admin.invited, null, 'a reset drops the code too')
 assert.deepEqual(admin.users, [])
 
 await admin.loadUsers()
-assert.equal(await admin.disable('ravi'), true)
-assert.equal(admin.users.find((u) => u.handle === 'ravi')?.state, 'disabled')
-assert.equal(admin.users.find((u) => u.handle === 'ravi')?.devices, 0, 'disabling revokes devices')
-assert.equal(await admin.enable('ravi'), true)
-assert.equal(admin.users.find((u) => u.handle === 'ravi')?.state, 'active')
+assert.equal(await admin.disable('rafa'), true)
+assert.equal(admin.users.find((u) => u.handle === 'rafa')?.state, 'disabled')
+assert.equal(admin.users.find((u) => u.handle === 'rafa')?.devices, 0, 'disabling revokes devices')
+assert.equal(await admin.enable('rafa'), true)
+assert.equal(admin.users.find((u) => u.handle === 'rafa')?.state, 'active')
 const gone = await admin.remove('dev')
 assert.equal(gone?.handle, 'dev')
 assert.ok(!admin.users.some((u) => u.handle === 'dev'), 'the row is gone')
 assert.ok(admin.notice?.includes('still on the server'), 'the notice says where the files are')
-await admin.loadDevices('asha')
-assert.equal(admin.devices.asha.length, 1)
+await admin.loadDevices('alma')
+assert.equal(admin.devices.alma.length, 1)
 
 // ── shared models ────────────────────────────────────────────────────────
 

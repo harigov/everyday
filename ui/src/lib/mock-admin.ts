@@ -9,8 +9,8 @@
 // the banner; `&nousage` leaves out the Usage tab, as a server that does not
 // count yet would.
 //
-// The state is four people -- asha (the administrator, and you), ravi (active,
-// two devices, a lot of data), meera (invited, two days left) and dev
+// The state is four people -- alma (the administrator, and you), rafa (active,
+// two devices, a lot of data), maren (invited, two days left) and dev
 // (disabled) -- and writes change it, so the page can be walked through
 // end to end. Nothing in here is a secret: the token is a fixed word and the
 // invitation code is a made-up one.
@@ -70,8 +70,8 @@ function seed(): MockAdmin {
     startedAt: ago(9 * DAY + 3 * HOUR),
     users: [
       {
-        handle: 'asha',
-        displayName: 'Asha',
+        handle: 'alma',
+        displayName: 'Alma',
         state: 'active',
         isAdmin: true,
         createdAt: ago(60 * DAY),
@@ -83,8 +83,8 @@ function seed(): MockAdmin {
         storage: { vaultBytes: 410_000_000, filesBytes: 2_100_000_000, measuredAt: ago(HOUR) },
       },
       {
-        handle: 'ravi',
-        displayName: 'Ravi',
+        handle: 'rafa',
+        displayName: 'Rafa',
         state: 'active',
         isAdmin: false,
         createdAt: ago(40 * DAY),
@@ -96,8 +96,8 @@ function seed(): MockAdmin {
         storage: { vaultBytes: 300_000_000, filesBytes: 900_000_000, measuredAt: ago(HOUR) },
       },
       {
-        handle: 'meera',
-        displayName: 'Meera',
+        handle: 'maren',
+        displayName: 'Maren',
         state: 'invited',
         inviteExpiresAt: ahead(2 * DAY + HOUR),
         isAdmin: false,
@@ -122,10 +122,10 @@ function seed(): MockAdmin {
       },
     ],
     devices: {
-      asha: [
+      alma: [
         {
-          id: 'd-asha-1',
-          name: 'Asha’s laptop',
+          id: 'd-alma-1',
+          name: 'Alma’s laptop',
           desktop: true,
           created: ago(50 * DAY),
           lastSeen: ago(5 * 60_000),
@@ -133,10 +133,10 @@ function seed(): MockAdmin {
           unlock: true,
         },
       ],
-      ravi: [
+      rafa: [
         {
-          id: 'd-ravi-1',
-          name: 'Ravi’s phone',
+          id: 'd-rafa-1',
+          name: 'Rafa’s phone',
           desktop: false,
           created: ago(30 * DAY),
           lastSeen: ago(3 * HOUR),
@@ -144,8 +144,8 @@ function seed(): MockAdmin {
           unlock: false,
         },
         {
-          id: 'd-ravi-2',
-          name: 'Ravi’s desktop',
+          id: 'd-rafa-2',
+          name: 'Rafa’s desktop',
           desktop: true,
           created: ago(20 * DAY),
           lastSeen: ago(2 * DAY),
@@ -157,7 +157,7 @@ function seed(): MockAdmin {
     tokens: [
       {
         id: 't-1',
-        name: 'Asha, this laptop',
+        name: 'Alma, this laptop',
         created: ago(20 * DAY),
         lastSeen: ago(60_000),
         current: true,
@@ -272,7 +272,7 @@ function backups(): BackupOverview {
     people: s.users
       .filter((u) => u.state === 'active')
       .map((u) =>
-        u.handle === 'ravi'
+        u.handle === 'rafa'
           ? {
               handle: u.handle,
               lastAttempt: ago(2 * HOUR),
@@ -301,14 +301,14 @@ function usage(): UsageOverview {
     month,
     people: [
       {
-        handle: 'asha',
+        handle: 'alma',
         calls: 1240,
         inputTokens: 3_400_000,
         outputTokens: 610_000,
         limitTokens: 10_000_000,
       },
       {
-        handle: 'ravi',
+        handle: 'rafa',
         calls: 410,
         inputTokens: 8_200_000,
         outputTokens: 1_400_000,
@@ -451,7 +451,7 @@ function call(op: AdminOp): unknown {
 }
 
 function whoami(): AdminWhoami {
-  return { tokenName: 'Asha, this laptop', via: 'token', server: serverInfo() }
+  return { tokenName: 'Alma, this laptop', via: 'token', server: serverInfo() }
 }
 
 function status(): AdminStatus {

@@ -471,11 +471,11 @@ mod tests {
     #[test]
     fn a_clear_needs_somebody_and_cannot_be_asked_with_none() {
         use clap::Parser;
-        let ok = Cli::try_parse_from(["jatayu", "users", "limits", "asha", "--clear"]);
+        let ok = Cli::try_parse_from(["jatayu", "users", "limits", "alma", "--clear"]);
         assert!(ok.is_ok(), "{ok:?}");
         assert!(Cli::try_parse_from(["jatayu", "users", "limits", "--clear"]).is_err());
         assert!(
-            Cli::try_parse_from(["jatayu", "users", "limits", "asha", "--none", "--clear"])
+            Cli::try_parse_from(["jatayu", "users", "limits", "alma", "--none", "--clear"])
                 .is_err()
         );
         let set = Cli::try_parse_from(["jatayu", "users", "limits", "--large", "5M"]).unwrap();

@@ -590,7 +590,7 @@ const NOTICE_LINE_CHARS: usize = 100;
 const NOTICE_TOPIC_CHARS: usize = 56;
 
 /// The one line of a brief a notification has room for: who is coming and the
-/// first thing worth knowing -- "With Josh, Petra · Agenda: Q3 budget".
+/// first thing worth knowing -- "With Jake, Petra · Agenda: Q3 budget".
 ///
 /// What the person promised to raise comes before anything else, because it is
 /// theirs; what is open between them and these people before the agenda,
@@ -3587,10 +3587,10 @@ mod tests {
         let p = payload();
         let mut brief = brief_for(&p);
         brief.summary = Some("Settle the budget.".into());
-        brief.talking_points = vec![point("Talk about the Q3 budget", "Josh", false)];
-        brief.open = vec!["You owe Josh the revised deck".into()];
+        brief.talking_points = vec![point("Talk about the Q3 budget", "Jake", false)];
+        brief.open = vec!["You owe Jake the revised deck".into()];
         brief.agenda = vec!["Budget".into(), "Hiring".into()];
-        brief.people = vec![person("Josh", "Head of design at Acme"), person("Petra", "")];
+        brief.people = vec![person("Jake", "Head of design at Acme"), person("Petra", "")];
         brief.context = vec!["Last met on 3 November about the launch.".into()];
         let card = draw(CardPhase::Join, &p, Some(&brief));
         assert_eq!(
@@ -3608,14 +3608,14 @@ mod tests {
 
         let raise = &list(&card, "To raise").items[0];
         assert_eq!(raise.text, "Talk about the Q3 budget");
-        assert_eq!(raise.detail.as_deref(), Some("with Josh"));
+        assert_eq!(raise.detail.as_deref(), Some("with Jake"));
         let check = raise.check.as_ref().unwrap();
         assert_eq!(check.action, format!("done:{}", brief.talking_points[0].task_id));
         assert!(!check.done);
 
         let (with, folded) = people(&card).unwrap();
         assert!(!folded);
-        assert_eq!(with[0].name, "Josh");
+        assert_eq!(with[0].name, "Jake");
         assert_eq!(with[0].detail.as_deref(), Some("Head of design at Acme"));
         assert_eq!(with[1].detail, None, "no line, no detail");
     }
@@ -3628,8 +3628,8 @@ mod tests {
         brief.people = vec![
             MeetingBriefPerson {
                 response: Some(AttendeeResponse::Accepted),
-                email: Some("josh@acme.com".into()),
-                ..person("Josh", "Head of design at Acme")
+                email: Some("jake@acme.com".into()),
+                ..person("Jake", "Head of design at Acme")
             },
             MeetingBriefPerson {
                 response: Some(AttendeeResponse::Declined),
@@ -3644,14 +3644,14 @@ mod tests {
         assert_eq!(
             seen,
             [
-                ("Josh", Some(crate::panel::Rsvp::Accepted)),
+                ("Jake", Some(crate::panel::Rsvp::Accepted)),
                 ("Petra", Some(crate::panel::Rsvp::Declined)),
                 ("Sam", None),
             ],
             "a nameless entry is nobody to draw"
         );
         assert!(faces.iter().all(|f| f.detail.is_none()), "faces; the people block says who");
-        assert_eq!(faces[0].email.as_deref(), Some("josh@acme.com"));
+        assert_eq!(faces[0].email.as_deref(), Some("jake@acme.com"));
         let (with, _) = people(&card).unwrap();
         assert_eq!(with[0].status, Some(crate::panel::Rsvp::Accepted), "and there too");
         assert_eq!(rsvp_of(AttendeeResponse::NeedsAction), crate::panel::Rsvp::NeedsAction);
@@ -3662,9 +3662,9 @@ mod tests {
     fn what_is_open_is_worth_covering_unfolded_after_what_to_raise() {
         let p = payload();
         let mut brief = brief_for(&p);
-        brief.talking_points = vec![point("Talk about the Q3 budget", "Josh", false)];
+        brief.talking_points = vec![point("Talk about the Q3 budget", "Jake", false)];
         brief.open = vec![
-            "You owe Josh the revised deck (you said by 21 Nov)".into(),
+            "You owe Jake the revised deck (you said by 21 Nov)".into(),
             "  ".into(),
             "Still open from last time: who owns the migration".into(),
         ];
@@ -3686,7 +3686,7 @@ mod tests {
         assert_eq!(
             texts,
             [
-                "You owe Josh the revised deck (you said by 21 Nov)",
+                "You owe Jake the revised deck (you said by 21 Nov)",
                 "Still open from last time: who owns the migration"
             ],
             "a blank line is not an item"
@@ -3700,9 +3700,9 @@ mod tests {
         let mut brief = brief_for(&p);
         brief.agenda = vec!["Q3 budget".into()];
         brief.summary = Some("Settle the budget.".into());
-        brief.open = vec!["".into(), "You owe Josh the deck".into()];
-        assert_eq!(brief_line(&brief).as_deref(), Some("Open: You owe Josh the deck"));
-        brief.talking_points = vec![point("Hiring", "Josh", false)];
+        brief.open = vec!["".into(), "You owe Jake the deck".into()];
+        assert_eq!(brief_line(&brief).as_deref(), Some("Open: You owe Jake the deck"));
+        brief.talking_points = vec![point("Hiring", "Jake", false)];
         assert_eq!(brief_line(&brief).as_deref(), Some("To raise: Hiring"), "theirs, first");
         brief.talking_points.clear();
         brief.open.clear();
@@ -3746,7 +3746,7 @@ mod tests {
     fn a_ticked_point_is_drawn_ticked() {
         let p = payload();
         let mut brief = brief_for(&p);
-        brief.talking_points = vec![point("Budget", "Josh", true), point("Hiring", "Josh", false)];
+        brief.talking_points = vec![point("Budget", "Jake", true), point("Hiring", "Jake", false)];
         let card = draw(CardPhase::Ask, &p, Some(&brief));
         let done: Vec<_> =
             list(&card, "To raise").items.iter().map(|i| i.check.as_ref().unwrap().done).collect();
@@ -3864,7 +3864,7 @@ mod tests {
         let mut inner = Inner::default();
         let p = payload();
         let mut brief = brief_for(&p);
-        brief.talking_points = vec![point("Budget", "Josh", false), point("Hiring", "Josh", true)];
+        brief.talking_points = vec![point("Budget", "Jake", false), point("Hiring", "Jake", true)];
         let (budget, hiring) = (brief.talking_points[0].task_id, brief.talking_points[1].task_id);
         inner.keep_brief(brief, at(NOW));
 
@@ -3932,23 +3932,23 @@ mod tests {
         let p = payload();
         let mut brief = brief_for(&p);
         assert_eq!(brief_line(&brief), None, "nothing to say");
-        brief.people = vec![person("Josh", "x"), person("Petra", "")];
-        assert_eq!(brief_line(&brief).as_deref(), Some("With Josh, Petra"));
+        brief.people = vec![person("Jake", "x"), person("Petra", "")];
+        assert_eq!(brief_line(&brief).as_deref(), Some("With Jake, Petra"));
         brief.agenda = vec!["".into(), "Q3 budget".into(), "Hiring".into()];
         assert_eq!(
             brief_line(&brief).as_deref(),
-            Some("With Josh, Petra \u{b7} Agenda: Q3 budget")
+            Some("With Jake, Petra \u{b7} Agenda: Q3 budget")
         );
         brief.summary = Some("Settle the budget.".into());
         assert_eq!(
             brief_line(&brief).as_deref(),
-            Some("With Josh, Petra \u{b7} Agenda: Q3 budget"),
+            Some("With Jake, Petra \u{b7} Agenda: Q3 budget"),
             "the agenda before the summary"
         );
         brief.agenda.clear();
         assert_eq!(
             brief_line(&brief).as_deref(),
-            Some("With Josh, Petra \u{b7} Settle the budget.")
+            Some("With Jake, Petra \u{b7} Settle the budget.")
         );
     }
 
@@ -3958,7 +3958,7 @@ mod tests {
         let mut brief = brief_for(&p);
         brief.agenda = vec!["Q3 budget".into()];
         brief.talking_points =
-            vec![point("Pay rise", "Josh", true), point("Hiring", "Josh", false)];
+            vec![point("Pay rise", "Jake", true), point("Hiring", "Jake", false)];
         assert_eq!(brief_line(&brief).as_deref(), Some("To raise: Hiring"), "the first open one");
         brief.talking_points[1].done = true;
         assert_eq!(brief_line(&brief).as_deref(), Some("Agenda: Q3 budget"), "none left to raise");
@@ -3981,9 +3981,9 @@ mod tests {
     fn a_notification_carries_the_brief_under_what_it_already_says() {
         let p = payload();
         let mut brief = brief_for(&p);
-        brief.people = vec![person("Josh", ""), person("Petra", "")];
+        brief.people = vec![person("Jake", ""), person("Petra", "")];
         brief.agenda = vec!["Q3 budget".into()];
-        let line = "With Josh, Petra \u{b7} Agenda: Q3 budget";
+        let line = "With Jake, Petra \u{b7} Agenda: Q3 budget";
 
         let ask = notice_text(&p, Some(&brief));
         assert_eq!(ask.body, format!("Work \u{b7} starting now\n{line}"));

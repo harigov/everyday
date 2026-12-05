@@ -50,7 +50,7 @@ fn vault(dir: &std::path::Path) -> Vault {
 /// under a goal, a subtask under a task, an hour booked against that task.
 fn fill(vault: &Vault) {
     let area = Area::new("Parent");
-    let goal = Goal::new(area.id, "Viya rides without stabilisers");
+    let goal = Goal::new(area.id, "Vera rides without stabilisers");
     let mut journal = Journal::new("Personal");
     // A template the journal starts its Sundays from, which has to come back
     // with the journal still pointing at it.
@@ -275,7 +275,7 @@ fn a_vault_comes_back_out_of_its_own_archive() {
             assert_eq!(purpose.list_areas()?.len(), 1);
             let goals = purpose.list_goals(&GoalQuery::default())?;
             assert_eq!(goals.len(), 1);
-            assert_eq!(goals[0].title, "Viya rides without stabilisers");
+            assert_eq!(goals[0].title, "Vera rides without stabilisers");
             // The pointer on the entry has to resolve to the goal that came
             // out of the same archive, or the attribution is decoration.
             assert_eq!(entry.purpose, Some(Purpose::Goal { id: goals[0].id }));
@@ -664,7 +664,7 @@ fn an_area_and_a_goal_keep_what_was_written_about_them() {
     let source = vault(dir.path());
     let mut area = Area::new("Parent");
     area.notes = "Present, not merely around.\nThe hard one.".into();
-    let mut goal = Goal::new(area.id, "Viya rides without stabilisers");
+    let mut goal = Goal::new(area.id, "Vera rides without stabilisers");
     goal.notes = "Saturdays, in the park behind the school.".into();
     source
         .with_store(|store| {
@@ -704,7 +704,7 @@ fn an_archive_from_when_areas_were_roles_imports_them() {
     let dir = tempfile::tempdir().unwrap();
     let source = vault(dir.path());
     let area = Area::new("Family");
-    let goal = Goal::new(area.id, "Viya rides without stabilisers");
+    let goal = Goal::new(area.id, "Vera rides without stabilisers");
     let mut project = Project::new("Bike lessons");
     project.purpose = Some(Purpose::Area { id: area.id });
     let mut calendar = Calendar::imported("School", "school.ics");

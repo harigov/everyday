@@ -1929,14 +1929,14 @@ mod tests {
     /// computer connected by, and it reads back as the invitation it is.
     #[test]
     fn an_invitation_is_worded_from_the_address_it_is_reached_by() {
-        let answer = || serde_json::json!({ "handle": "asha", "code": "CODE 1", "link": "x" });
+        let answer = || serde_json::json!({ "handle": "alma", "code": "CODE 1", "link": "x" });
         let mut said = answer();
         word_invitation(&mut said, None, &connection());
         let invite =
             jatayu_server::pairing::parse_server_link(said["link"].as_str().unwrap()).unwrap();
         assert_eq!(invite.host, "100.64.0.9:7397");
         assert_eq!(invite.fingerprint, "ab12");
-        assert_eq!((invite.code.as_str(), invite.user.as_str()), ("CODE 1", "asha"));
+        assert_eq!((invite.code.as_str(), invite.user.as_str()), ("CODE 1", "alma"));
         assert!(said["qrSvg"].as_str().unwrap().starts_with("<svg"));
 
         let mut typed = answer();
@@ -1944,8 +1944,8 @@ mod tests {
         assert!(typed["link"].as_str().unwrap().contains("host=box.tail.ts.net:7397&"));
 
         // Nothing to put in a link: the answer is left as the server sent it.
-        let mut bare = serde_json::json!({ "handle": "asha", "link": "x" });
+        let mut bare = serde_json::json!({ "handle": "alma", "link": "x" });
         word_invitation(&mut bare, None, &connection());
-        assert_eq!(bare, serde_json::json!({ "handle": "asha", "link": "x" }));
+        assert_eq!(bare, serde_json::json!({ "handle": "alma", "link": "x" }));
     }
 }

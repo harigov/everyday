@@ -934,8 +934,8 @@ mod tests {
         // Nobody is shown without a name: the address stands in.
         assert_eq!(reach_line(&people[1]), "- you started 3 of 3 threads with sam@x.com");
         // A name seen later replaces the bare address.
-        let both = [seed(&[("a@x.com", "a@x.com")], true), seed(&[("a@x.com", "Asha")], false)];
-        assert_eq!(reach(&both, 2, 3)[0].name, "Asha");
+        let both = [seed(&[("a@x.com", "a@x.com")], true), seed(&[("a@x.com", "Alma")], false)];
+        assert_eq!(reach(&both, 2, 3)[0].name, "Alma");
     }
 
     #[test]

@@ -890,8 +890,8 @@ mod tests {
                 "keep": 7, "keySet": false, "systemVault": "unlocked",
                 "blocked": "the server's backup key has not been set up",
                 "people": [
-                    { "handle": "asha", "lastSuccess": "2026-11-29T09:00:00Z" },
-                    { "handle": "ravi", "lastSuccess": null, "lastError": "no space",
+                    { "handle": "alma", "lastSuccess": "2026-11-29T09:00:00Z" },
+                    { "handle": "rafa", "lastSuccess": null, "lastError": "no space",
                       "failingSince": "2026-11-28T12:00:00Z" },
                 ],
             }),
@@ -901,8 +901,8 @@ mod tests {
         assert!(table.contains("on, every 24 hour(s), keeping 7"), "{table}");
         assert!(table.contains("not made: `jatayu admin backup-key init`"), "{table}");
         assert!(table.contains("Paused:      the server's backup key"), "{table}");
-        assert!(table.contains("asha    3 hours ago"), "{table}");
-        assert!(table.contains("ravi    never   failing since 1 day ago: no space"), "{table}");
+        assert!(table.contains("alma    3 hours ago"), "{table}");
+        assert!(table.contains("rafa    never   failing since 1 day ago: no space"), "{table}");
         // From the files alone there is no destination to name.
         let bare = format_backup_status(&json!({ "people": [] }), now);
         assert!(bare.contains("Nobody has joined"), "{bare}");
@@ -920,12 +920,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            verify_line("asha", &report, false),
-            "asha: 2 copies, 40 piece(s) named, 1 missing"
+            verify_line("alma", &report, false),
+            "alma: 2 copies, 40 piece(s) named, 1 missing"
         );
         assert_eq!(
-            verify_line("asha", &report, true),
-            "asha: 2 copies, 40 piece(s) named, 1 missing, 12 read back and 0 damaged"
+            verify_line("alma", &report, true),
+            "alma: 2 copies, 40 piece(s) named, 1 missing, 12 read back and 0 damaged"
         );
     }
 
@@ -944,8 +944,8 @@ mod tests {
         let layout = ServerLayout::new(tmp.path(), Some(tmp.path().join("run")));
         layout.ensure().unwrap();
         let directory = UserDirectory::open(&layout.users_file()).unwrap();
-        directory.adopt("asha", "Asha", None, true).unwrap();
-        directory.invite("meera", "Meera", 3).unwrap();
+        directory.adopt("alma", "Alma", None, true).unwrap();
+        directory.invite("maren", "Maren", 3).unwrap();
         let answer = status_json(&layout, &directory).unwrap();
         let handles: Vec<&str> = answer["people"]
             .as_array()
@@ -953,8 +953,8 @@ mod tests {
             .iter()
             .filter_map(|p| p["handle"].as_str())
             .collect();
-        // `meera` was only invited: nothing of hers exists to back up.
-        assert_eq!(handles, ["asha"]);
+        // `maren` was only invited: nothing of hers exists to back up.
+        assert_eq!(handles, ["alma"]);
         // Nothing written down yet reads as no attempt, not as an error.
         assert!(answer["people"][0]["lastSuccess"].is_null());
         assert!(answer["people"][0]["lastError"].is_null());

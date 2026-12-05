@@ -187,7 +187,7 @@ export async function quietBadges(page) {
     const mod = window.__jl.mod
     const { proposals } = await mod('/src/lib/proposals.svelte.ts')
     const { api } = await mod('/src/lib/api.ts')
-    // Answer what the mock's dreams proposed (off-persona: Ada Byron, Ravi…),
+    // Answer what the mock's dreams proposed (off-persona: Ada Byron, Rafa…),
     // in the backend, so an unlock does not bring them back.
     try {
       const list = await api.proposals({})

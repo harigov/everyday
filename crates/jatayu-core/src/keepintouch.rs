@@ -201,7 +201,7 @@ pub struct PassReport {
     pub entries_read: u32,
     /// Catch-ups written, from the journal, sent mail and meetings together.
     pub logged: u32,
-    /// "Which Ravi?" and "add Petra?" proposals made.
+    /// "Which Rafa?" and "add Petra?" proposals made.
     pub asked: u32,
     /// People suggested for being overdue, and for a reason their journal gave.
     pub suggested: u32,
@@ -398,8 +398,8 @@ pub fn cooling_off(last: Date, every_days: u32, today: Date) -> bool {
 
 // ---- which contact a name means --------------------------------------------
 
-/// Lower case, punctuation to spaces, one space between words. "Ravi's" and
-/// "ravi" are one name, and so are "Diwali/Deepavali" and "diwali deepavali".
+/// Lower case, punctuation to spaces, one space between words. "Rafa's" and
+/// "rafa" are one name, and so are "Diwali/Deepavali" and "diwali deepavali".
 pub fn fold(text: &str) -> String {
     let text = text.replace("'s ", " ").replace("\u{2019}s ", " ");
     let text = text.strip_suffix("'s").or_else(|| text.strip_suffix("\u{2019}s")).unwrap_or(&text);
@@ -437,7 +437,7 @@ pub enum NameMatch {
 /// Which contact a name means.
 ///
 /// A whole name or a nickname wins outright. Failing that, the name's words may
-/// be part of one: "Ravi" for Ravi Kumar. That is only an answer if one person
+/// be part of one: "Rafa" for Rafa Kumar. That is only an answer if one person
 /// fits, and more than one is a question for whoever wrote it.
 pub fn match_name(name: &str, people: &[Item]) -> NameMatch {
     let asked = fold(name);
@@ -551,12 +551,12 @@ with family and friends. Answer with two lists.\n\
 people: everyone the entry says they were actually in touch with during the time it covers -- \
 usually that day, though \"yesterday\" or \"this weekend\" counts: spoke to, met, called, \
 video-called, messaged or emailed.\n\
-- Only when contact happened. \"Mum is unwell\" and \"I should call Ravi\" are not contact; \
+- Only when contact happened. \"Mum is unwell\" and \"I should call Rafa\" are not contact; \
 \"called Mum, she is unwell\" is.\n\
 - Leave out people met only in passing through their work (a plumber, a shop assistant, a \
 delivery driver), groups and teams with no named person, and colleagues seen only in the course \
 of work. A colleague counts when it was personal: lunch, drinks, a call to catch up.\n\
-- name: exactly as the entry writes it (\"Ravi\", \"Mum\", \"Petra Raman\").\n\
+- name: exactly as the entry writes it (\"Rafa\", \"Mum\", \"Petra Raman\").\n\
 - via: how they were in touch, or unknown when the entry does not say.\n\
 - note: what they would want to remember the next time they talk to this person, in a few words \
 and the writer's own words where possible: news, plans, what the person is going through, \
@@ -564,7 +564,7 @@ anything promised (\"starting at Stripe in January\", \"knee surgery on the 3rd\
 tent\"). An empty string when there is nothing like that.\n\
 \n\
 follow_ups: at most 3 people the entry gives a reason to get in touch with soon: somebody the \
-writer says they mean to contact (\"I should call Ravi\"), or somebody close going through \
+writer says they mean to contact (\"I should call Rafa\"), or somebody close going through \
 something worth asking about (\"Mum is unwell\", \"Petra's interview is on Friday\").\n\
 - name: exactly as the entry writes it.\n\
 - reason: a few words on why, in the writer's own words where possible (\"meant to call him\", \
@@ -766,7 +766,7 @@ pub fn celebrates(item: &Item, event_title: &str) -> bool {
     list_fact(item, FACT_CELEBRATES).into_iter().any(|term| contains_words(&title, &fold(term)))
 }
 
-/// "Ravi", "Ravi and Petra", "Ravi, Petra, Sam and 2 more".
+/// "Rafa", "Rafa and Petra", "Rafa, Petra, Sam and 2 more".
 pub fn names_in_a_line(names: &[String]) -> String {
     match names {
         [] => String::new(),
@@ -893,7 +893,7 @@ mod tests {
     fn a_circle_sets_the_frequency_and_a_card_may_override_it() {
         let s = settings();
         assert_eq!(every_days(&person("Nobody in particular"), &s), None);
-        let close = with(person("Ravi"), FACT_CIRCLE, "close");
+        let close = with(person("Rafa"), FACT_CIRCLE, "close");
         assert_eq!(every_days(&close, &s), Some(30), "circle names ignore case");
         let sooner = with(close.clone(), FACT_EVERY_DAYS, "7");
         assert_eq!(every_days(&sooner, &s), Some(7));
@@ -905,21 +905,21 @@ mod tests {
 
     #[test]
     fn a_note_about_somebody_is_not_a_catch_up() {
-        let ravi = person("Ravi");
+        let rafa = person("Rafa");
         let logs = vec![
-            log_on(&ravi, date(2026, 10, 1), LogEvent::Contact),
-            log_on(&ravi, date(2026, 11, 1), LogEvent::Note),
+            log_on(&rafa, date(2026, 10, 1), LogEvent::Contact),
+            log_on(&rafa, date(2026, 11, 1), LogEvent::Note),
         ];
         assert_eq!(last_catch_up(&logs).map(|l| l.date), Some(date(2026, 10, 1)));
     }
 
     #[test]
     fn a_change_of_status_is_not_a_catch_up_and_an_old_again_is() {
-        let ravi = person("Ravi");
+        let rafa = person("Rafa");
         let logs = vec![
-            log_on(&ravi, date(2026, 9, 1), LogEvent::Revisited),
-            log_on(&ravi, date(2026, 11, 1), LogEvent::Started),
-            log_on(&ravi, date(2026, 11, 2), LogEvent::Finished),
+            log_on(&rafa, date(2026, 9, 1), LogEvent::Revisited),
+            log_on(&rafa, date(2026, 11, 1), LogEvent::Started),
+            log_on(&rafa, date(2026, 11, 2), LogEvent::Finished),
         ];
         assert_eq!(last_catch_up(&logs).map(|l| l.date), Some(date(2026, 9, 1)));
         assert!(!LogEvent::Contact.is_completion(), "a catch-up finishes nothing");
@@ -940,42 +940,42 @@ mod tests {
 
     #[test]
     fn a_curly_apostrophe_folds_like_a_straight_one() {
-        assert_eq!(fold("Ravi\u{2019}s"), "ravi");
+        assert_eq!(fold("Rafa\u{2019}s"), "rafa");
         assert_eq!(fold("New Year\u{2019}s"), fold("New Year's"));
-        let card = with(person("Ravi"), FACT_CELEBRATES, "New Year\u{2019}s");
+        let card = with(person("Rafa"), FACT_CELEBRATES, "New Year\u{2019}s");
         assert!(celebrates(&card, "New Year's Day"));
     }
 
     #[test]
     fn a_journal_note_is_left_out_for_a_caller_who_may_not_read_the_journal() {
-        let ravi = with(person("Ravi"), FACT_CIRCLE, CIRCLE_INNER);
-        let mut log = log_on(&ravi, date(2026, 11, 1), LogEvent::Contact);
+        let rafa = with(person("Rafa"), FACT_CIRCLE, CIRCLE_INNER);
+        let mut log = log_on(&rafa, date(2026, 11, 1), LogEvent::Contact);
         log.note = "the divorce".into();
         log.source = Some(LogSource::Entry { id: EntryId::new() });
-        let due = person_due(&ravi, &[log.clone()], &settings(), TODAY, TODAY).unwrap();
+        let due = person_due(&rafa, &[log.clone()], &settings(), TODAY, TODAY).unwrap();
         assert_eq!(due.last_note, "the divorce");
         assert_eq!(due.without_journal().last_note, "");
         log.source = None;
-        let typed = person_due(&ravi, &[log], &settings(), TODAY, TODAY).unwrap();
+        let typed = person_due(&rafa, &[log], &settings(), TODAY, TODAY).unwrap();
         assert_eq!(typed.without_journal().last_note, "the divorce", "typed by hand, kept");
     }
 
     #[test]
     fn nobody_is_late_from_before_their_card_existed() {
-        let ravi = with(person("Ravi"), FACT_CIRCLE, CIRCLE_INNER);
-        let fresh = person_due(&ravi, &[], &settings(), TODAY, TODAY).unwrap();
+        let rafa = with(person("Rafa"), FACT_CIRCLE, CIRCLE_INNER);
+        let fresh = person_due(&rafa, &[], &settings(), TODAY, TODAY).unwrap();
         assert_eq!((fresh.days_since, fresh.days_over), (0, -14));
-        let old = person_due(&ravi, &[], &settings(), TODAY, date(2026, 10, 1)).unwrap();
+        let old = person_due(&rafa, &[], &settings(), TODAY, date(2026, 10, 1)).unwrap();
         assert_eq!(old.days_over, 21);
     }
 
     #[test]
     fn a_card_set_aside_or_given_up_on_is_not_due() {
-        let mut ravi = with(person("Ravi"), FACT_CIRCLE, CIRCLE_INNER);
-        ravi.status = ItemStatus::Abandoned;
-        assert!(person_due(&ravi, &[], &settings(), TODAY, date(2020, 1, 1)).is_none());
-        ravi.status = ItemStatus::Paused;
-        assert!(person_due(&ravi, &[], &settings(), TODAY, date(2020, 1, 1)).is_none());
+        let mut rafa = with(person("Rafa"), FACT_CIRCLE, CIRCLE_INNER);
+        rafa.status = ItemStatus::Abandoned;
+        assert!(person_due(&rafa, &[], &settings(), TODAY, date(2020, 1, 1)).is_none());
+        rafa.status = ItemStatus::Paused;
+        assert!(person_due(&rafa, &[], &settings(), TODAY, date(2020, 1, 1)).is_none());
     }
 
     #[test]
@@ -1014,49 +1014,49 @@ mod tests {
 
     #[test]
     fn a_whole_name_or_nickname_beats_part_of_one() {
-        let ravi_k = with(person("Ravi Kumar"), FACT_ALIASES, "Ravi\nRK");
-        let ravi_m = person("Ravi Menon");
-        let people = vec![ravi_k.clone(), ravi_m.clone()];
-        assert_eq!(match_name("Ravi", &people), NameMatch::One(ravi_k.id));
-        assert_eq!(match_name("ravi menon", &people), NameMatch::One(ravi_m.id));
-        assert_eq!(match_name("RK", &people), NameMatch::One(ravi_k.id));
-        assert_eq!(match_name("Menon", &people), NameMatch::One(ravi_m.id));
+        let rafa_k = with(person("Rafa Kumar"), FACT_ALIASES, "Rafa\nRK");
+        let rafa_m = person("Rafa Menon");
+        let people = vec![rafa_k.clone(), rafa_m.clone()];
+        assert_eq!(match_name("Rafa", &people), NameMatch::One(rafa_k.id));
+        assert_eq!(match_name("rafa menon", &people), NameMatch::One(rafa_m.id));
+        assert_eq!(match_name("RK", &people), NameMatch::One(rafa_k.id));
+        assert_eq!(match_name("Menon", &people), NameMatch::One(rafa_m.id));
         assert_eq!(match_name("Petra", &people), NameMatch::Nobody);
     }
 
     #[test]
     fn a_name_that_fits_two_people_is_a_question() {
-        let a = person("Ravi Kumar");
-        let b = person("Ravi Menon");
+        let a = person("Rafa Kumar");
+        let b = person("Rafa Menon");
         assert_eq!(
-            match_name("Ravi", &[a.clone(), b.clone()]),
+            match_name("Rafa", &[a.clone(), b.clone()]),
             NameMatch::Several(vec![a.id, b.id])
         );
-        // Part of a word is not a word: "Ravi" must not find "Ravindra".
-        assert_eq!(match_name("Ravi", &[person("Ravindra")]), NameMatch::Nobody);
+        // Part of a word is not a word: "Rafa" must not find "Ravindra".
+        assert_eq!(match_name("Rafa", &[person("Ravindra")]), NameMatch::Nobody);
     }
 
     #[test]
     fn a_guest_needs_a_whole_name_or_an_address() {
-        let ravi = with(person("Ravi Kumar"), FACT_EMAIL, "ravi@example.com, r@work.example");
-        let people = vec![ravi.clone()];
-        assert_eq!(match_guest("R@WORK.example", &people), Some(ravi.id));
-        assert_eq!(match_guest("Ravi Kumar", &people), Some(ravi.id));
-        assert_eq!(match_guest("Ravi", &people), None, "a first name is too little to go on");
+        let rafa = with(person("Rafa Kumar"), FACT_EMAIL, "rafa@example.com, r@work.example");
+        let people = vec![rafa.clone()];
+        assert_eq!(match_guest("R@WORK.example", &people), Some(rafa.id));
+        assert_eq!(match_guest("Rafa Kumar", &people), Some(rafa.id));
+        assert_eq!(match_guest("Rafa", &people), None, "a first name is too little to go on");
     }
 
     #[test]
     fn a_name_the_entry_never_says_is_not_believed() {
         let answer = json!({ "people": [
-            { "name": "Ravi", "via": "call", "note": "the move" },
-            { "name": "Ravi", "via": "call", "note": "said twice" },
+            { "name": "Rafa", "via": "call", "note": "the move" },
+            { "name": "Rafa", "via": "call", "note": "said twice" },
             { "name": "Petra", "via": "unknown", "note": "" },
         ]});
         let got =
-            parse_mentions(&answer, "Tuesday", "Called Ravi's mum, then Ravi about the move.");
+            parse_mentions(&answer, "Tuesday", "Called Rafa's mum, then Rafa about the move.");
         assert_eq!(
             got,
-            vec![Mention { name: "Ravi".into(), via: Some(Via::Call), note: "the move".into() }]
+            vec![Mention { name: "Rafa".into(), via: Some(Via::Call), note: "the move".into() }]
         );
     }
 
@@ -1069,23 +1069,23 @@ mod tests {
 
     #[test]
     fn dates_come_round_each_year_within_the_lead() {
-        let ravi = with(
-            with(person("Ravi"), FACT_BIRTHDAY, "1988-11-07"),
+        let rafa = with(
+            with(person("Rafa"), FACT_BIRTHDAY, "1988-11-07"),
             FACT_KEY_DATES,
             "Anniversary: 2015-11-06\nGraduation: 06-21\nnot a date\nBroken: soon",
         );
-        let dates = personal_dates(&ravi, TODAY, 2);
+        let dates = personal_dates(&rafa, TODAY, 2);
         assert_eq!(
             dates,
             vec![
-                PersonalDate { on: date(2026, 11, 7), title: "Wish Ravi a happy birthday".into() },
+                PersonalDate { on: date(2026, 11, 7), title: "Wish Rafa a happy birthday".into() },
                 PersonalDate {
                     on: date(2026, 11, 6),
-                    title: "Anniversary: get in touch with Ravi".into()
+                    title: "Anniversary: get in touch with Rafa".into()
                 },
             ]
         );
-        assert!(personal_dates(&ravi, date(2026, 11, 8), 2).is_empty(), "just gone");
+        assert!(personal_dates(&rafa, date(2026, 11, 8), 2).is_empty(), "just gone");
     }
 
     #[test]
@@ -1095,9 +1095,9 @@ mod tests {
 
     #[test]
     fn a_festival_matches_whole_words_only() {
-        let ravi = with(person("Ravi"), FACT_CELEBRATES, "Diwali\nEid");
-        assert!(celebrates(&ravi, "Diwali/Deepavali"));
-        assert!(!celebrates(&ravi, "Eider Duck Day"));
+        let rafa = with(person("Rafa"), FACT_CELEBRATES, "Diwali\nEid");
+        assert!(celebrates(&rafa, "Diwali/Deepavali"));
+        assert!(!celebrates(&rafa, "Eider Duck Day"));
         assert!(!celebrates(&person("Sam"), "Diwali"));
     }
 
@@ -1111,13 +1111,13 @@ mod tests {
 
     #[test]
     fn a_suggestion_quotes_the_last_note_and_fits_on_a_proposal() {
-        let ravi = with(with(person("Ravi"), FACT_CIRCLE, CIRCLE_CLOSE), FACT_PHONE, "+1 555 0100");
-        let mut log = log_on(&ravi, date(2026, 9, 14), LogEvent::Contact);
+        let rafa = with(with(person("Rafa"), FACT_CIRCLE, CIRCLE_CLOSE), FACT_PHONE, "+1 555 0100");
+        let mut log = log_on(&rafa, date(2026, 9, 14), LogEvent::Contact);
         log.via = Some(Via::Call);
         log.note = "x".repeat(400);
-        let due = person_due(&ravi, &[log], &settings(), TODAY, TODAY).unwrap();
-        let (task, why) = overdue_task(&ravi, &due);
-        assert_eq!(task.title, "Get in touch with Ravi");
+        let due = person_due(&rafa, &[log], &settings(), TODAY, TODAY).unwrap();
+        let (task, why) = overdue_task(&rafa, &due);
+        assert_eq!(task.title, "Get in touch with Rafa");
         assert!(task.notes.contains("Last caught up 14 September 2026 by phone"));
         assert!(task.notes.contains("Telephone: +1 555 0100"));
         assert!(why.starts_with("Every 30 days, and it has been 52."));
@@ -1126,22 +1126,22 @@ mod tests {
 
     #[test]
     fn an_occasion_is_due_on_the_day_and_says_how_to_reach_everyone() {
-        let ravi = with(person("Ravi"), FACT_EMAIL, "ravi@example.com");
+        let rafa = with(person("Rafa"), FACT_EMAIL, "rafa@example.com");
         let sam = person("Sam");
-        let task = occasion_task("Send Diwali wishes", &[&ravi, &sam], TODAY, None);
+        let task = occasion_task("Send Diwali wishes", &[&rafa, &sam], TODAY, None);
         assert_eq!(task.due_date, Some(TODAY));
-        assert_eq!(task.notes, "Ravi: Email: ravi@example.com\nSam");
+        assert_eq!(task.notes, "Rafa: Email: rafa@example.com\nSam");
     }
 
     #[test]
     fn deleting_an_automatic_row_is_remembered_and_the_memory_is_bounded() {
-        let ravi = ItemId::new();
+        let rafa = ItemId::new();
         let mut state = KeepInTouch::default();
-        state.dismiss(ravi, "entry:1".into());
-        assert!(state.was_dismissed(ravi, "entry:1"));
+        state.dismiss(rafa, "entry:1".into());
+        assert!(state.was_dismissed(rafa, "entry:1"));
         assert!(!state.was_dismissed(ItemId::new(), "entry:1"));
         for i in 0..(MAX_DISMISSED + 5) {
-            state.dismiss(ravi, format!("entry:{i}"));
+            state.dismiss(rafa, format!("entry:{i}"));
         }
         assert_eq!(state.dismissed.len(), MAX_DISMISSED);
     }
@@ -1171,11 +1171,11 @@ mod tests {
 
     #[test]
     fn a_follow_up_is_a_name_the_entry_says_with_a_reason_and_at_most_three() {
-        let entry = "Should call Ravi about the move. Mum is unwell. Petra has her interview \
+        let entry = "Should call Rafa about the move. Mum is unwell. Petra has her interview \
                      on Friday. Sam is back from Lisbon.";
         let answer = json!({ "people": [], "follow_ups": [
-            { "name": "Ravi", "reason": "meant to call him" },
-            { "name": "ravi", "reason": "said twice" },
+            { "name": "Rafa", "reason": "meant to call him" },
+            { "name": "rafa", "reason": "said twice" },
             { "name": "Ghost", "reason": "never in the entry" },
             { "name": "Mum", "reason": "  unwell\n and alone " },
             { "name": "Sam", "reason": "" },
@@ -1188,25 +1188,25 @@ mod tests {
         assert_eq!(
             names,
             [
-                ("Ravi", "meant to call him"),
+                ("Rafa", "meant to call him"),
                 ("Mum", "unwell and alone"),
                 ("Petra", "interview on Friday")
             ],
             "a name twice is one, one nobody wrote is none, no reason is no follow-up, three at most"
         );
-        let long = json!({ "follow_ups": [{ "name": "Ravi", "reason": "x".repeat(400) }] });
+        let long = json!({ "follow_ups": [{ "name": "Rafa", "reason": "x".repeat(400) }] });
         assert_eq!(
-            parse_follow_ups(&long, "", "Call Ravi.")[0].reason.chars().count(),
+            parse_follow_ups(&long, "", "Call Rafa.")[0].reason.chars().count(),
             MAX_REASON_CHARS
         );
-        assert!(parse_follow_ups(&json!({ "people": [] }), "", "Call Ravi.").is_empty());
+        assert!(parse_follow_ups(&json!({ "people": [] }), "", "Call Rafa.").is_empty());
     }
 
     #[test]
     fn a_follow_up_task_says_where_it_came_from_and_how_to_reach_them() {
-        let ravi = with(person("Ravi Kumar"), FACT_PHONE, "+1 555 0100");
-        let (task, why) = follow_up_task(&ravi, "meant to call him", date(2026, 11, 20));
-        assert_eq!(task.title, "Get in touch with Ravi Kumar");
+        let rafa = with(person("Rafa Kumar"), FACT_PHONE, "+1 555 0100");
+        let (task, why) = follow_up_task(&rafa, "meant to call him", date(2026, 11, 20));
+        assert_eq!(task.title, "Get in touch with Rafa Kumar");
         assert_eq!(why, "From your journal, 20 Nov: meant to call him");
         assert_eq!(
             task.notes,

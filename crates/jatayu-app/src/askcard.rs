@@ -896,9 +896,9 @@ mod tests {
 
     #[test]
     fn a_message_is_never_the_title_however_short_or_long() {
-        let message = "Morning! Your 2pm with Josh now overlaps the gym block you keep on \
+        let message = "Morning! Your 2pm with Jake now overlaps the gym block you keep on \
                        Tuesdays.\n\nWant me to move the gym to 6?";
-        let card = ask_card("ask:q4", "Asha", message, &[]);
+        let card = ask_card("ask:q4", "Alma", message, &[]);
         assert_eq!(card.title, "A question for you");
         match &card.blocks[..] {
             [Block::Text { heading: None, text, folded: false }, Block::Input(_)] => {
@@ -908,14 +908,14 @@ mod tests {
         }
         // Something said, with nothing asked: a message -- an address with a
         // query in it is not a question.
-        let said = ask_card("ask:q5", "Asha", "The report went out at 9.", &[]);
+        let said = ask_card("ask:q5", "Alma", "The report went out at 9.", &[]);
         assert_eq!(said.title, "A message for you");
-        let link = ask_card("ask:q7", "Asha", "It is ready: https://example.com/r?id=4", &[]);
+        let link = ask_card("ask:q7", "Alma", "It is ready: https://example.com/r?id=4", &[]);
         assert_eq!(link.title, "A message for you");
-        let mid = ask_card("ask:q8", "Asha", "Should I book it? It is $40.", &[]);
+        let mid = ask_card("ask:q8", "Alma", "Should I book it? It is $40.", &[]);
         assert_eq!(mid.title, "A question for you");
         // Choices are a question whatever the words.
-        let picked = ask_card("ask:q6", "Asha", "Lunch options.", &["Thai".to_string()]);
+        let picked = ask_card("ask:q6", "Alma", "Lunch options.", &["Thai".to_string()]);
         assert_eq!(picked.title, "A question for you");
     }
 

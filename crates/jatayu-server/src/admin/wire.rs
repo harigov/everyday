@@ -524,17 +524,17 @@ mod tests {
             AdminOp::Health,
             AdminOp::Users,
             AdminOp::Invite {
-                handle: "asha".into(),
-                display_name: Some("Asha".into()),
+                handle: "alma".into(),
+                display_name: Some("Alma".into()),
                 days: Some(3),
                 host: Some("laptop.tail1234.ts.net:7397".into()),
             },
-            AdminOp::Reinvite { handle: "asha".into(), host: None },
-            AdminOp::Disable { handle: "asha".into() },
-            AdminOp::Enable { handle: "asha".into() },
-            AdminOp::Remove { handle: "asha".into() },
-            AdminOp::Devices { handle: "asha".into() },
-            AdminOp::RevokeDevice { handle: "asha".into(), device_id: "d-1".into() },
+            AdminOp::Reinvite { handle: "alma".into(), host: None },
+            AdminOp::Disable { handle: "alma".into() },
+            AdminOp::Enable { handle: "alma".into() },
+            AdminOp::Remove { handle: "alma".into() },
+            AdminOp::Devices { handle: "alma".into() },
+            AdminOp::RevokeDevice { handle: "alma".into(), device_id: "d-1".into() },
             AdminOp::Tokens,
             AdminOp::RevokeToken { id: "t_1".into(), force: false },
             AdminOp::Models,
@@ -548,10 +548,10 @@ mod tests {
 
     #[test]
     fn handles_are_the_directorys_rule() {
-        for good in ["asha", "a", "a.b_c-d", "0abc", &"a".repeat(32)] {
+        for good in ["alma", "a", "a.b_c-d", "0abc", &"a".repeat(32)] {
             assert!(valid_handle(good), "{good}");
         }
-        for bad in ["", "Asha", "../x", "a/b", ".a", "-a", "_a", "a b", &"a".repeat(33), "ä"] {
+        for bad in ["", "Alma", "../x", "a/b", ".a", "-a", "_a", "a b", &"a".repeat(33), "ä"] {
             assert!(!valid_handle(bad), "{bad}");
         }
     }
@@ -573,7 +573,7 @@ mod tests {
             (AdminOp::Users, Method::GET, "/v1/admin/users"),
             (
                 AdminOp::Invite {
-                    handle: "asha".into(),
+                    handle: "alma".into(),
                     display_name: None,
                     days: None,
                     host: None,
@@ -582,30 +582,30 @@ mod tests {
                 "/v1/admin/users",
             ),
             (
-                AdminOp::Reinvite { handle: "asha".into(), host: None },
+                AdminOp::Reinvite { handle: "alma".into(), host: None },
                 Method::POST,
-                "/v1/admin/users/asha/invite",
+                "/v1/admin/users/alma/invite",
             ),
             (
-                AdminOp::Disable { handle: "asha".into() },
+                AdminOp::Disable { handle: "alma".into() },
                 Method::POST,
-                "/v1/admin/users/asha/disable",
+                "/v1/admin/users/alma/disable",
             ),
             (
-                AdminOp::Enable { handle: "asha".into() },
+                AdminOp::Enable { handle: "alma".into() },
                 Method::POST,
-                "/v1/admin/users/asha/enable",
+                "/v1/admin/users/alma/enable",
             ),
-            (AdminOp::Remove { handle: "asha".into() }, Method::DELETE, "/v1/admin/users/asha"),
+            (AdminOp::Remove { handle: "alma".into() }, Method::DELETE, "/v1/admin/users/alma"),
             (
-                AdminOp::Devices { handle: "asha".into() },
+                AdminOp::Devices { handle: "alma".into() },
                 Method::GET,
-                "/v1/admin/users/asha/devices",
+                "/v1/admin/users/alma/devices",
             ),
             (
-                AdminOp::RevokeDevice { handle: "asha".into(), device_id: "d-1".into() },
+                AdminOp::RevokeDevice { handle: "alma".into(), device_id: "d-1".into() },
                 Method::DELETE,
-                "/v1/admin/users/asha/devices/d-1",
+                "/v1/admin/users/alma/devices/d-1",
             ),
             (AdminOp::Tokens, Method::GET, "/v1/admin/tokens"),
             (
@@ -642,8 +642,8 @@ mod tests {
     #[test]
     fn an_invitation_body_carries_only_what_was_given() {
         let (_, _, body) = AdminOp::Invite {
-            handle: "asha".into(),
-            display_name: Some("Asha".into()),
+            handle: "alma".into(),
+            display_name: Some("Alma".into()),
             days: Some(3),
             // The address is the shell's to compose the link with; it never
             // goes to the server.
@@ -651,16 +651,16 @@ mod tests {
         }
         .route()
         .unwrap();
-        assert_eq!(body, Some(json!({ "handle": "asha", "displayName": "Asha", "days": 3 })));
+        assert_eq!(body, Some(json!({ "handle": "alma", "displayName": "Alma", "days": 3 })));
         let (_, _, body) =
-            AdminOp::Invite { handle: "asha".into(), display_name: None, days: None, host: None }
+            AdminOp::Invite { handle: "alma".into(), display_name: None, days: None, host: None }
                 .route()
                 .unwrap();
-        assert_eq!(body, Some(json!({ "handle": "asha" })));
+        assert_eq!(body, Some(json!({ "handle": "alma" })));
         for days in [0, MAX_INVITE_DAYS + 1] {
             assert!(
                 AdminOp::Invite {
-                    handle: "asha".into(),
+                    handle: "alma".into(),
                     display_name: None,
                     days: Some(days),
                     host: None
@@ -673,7 +673,7 @@ mod tests {
 
     #[test]
     fn a_name_that_is_not_plain_never_reaches_a_path() {
-        for bad in ["../x", "Asha", "a/b", "", &"a".repeat(33)] {
+        for bad in ["../x", "Alma", "a/b", "", &"a".repeat(33)] {
             for op in [
                 AdminOp::Reinvite { handle: bad.into(), host: None },
                 AdminOp::Disable { handle: bad.into() },
@@ -689,7 +689,7 @@ mod tests {
         for bad in ["../x", "a/b", "", "a?force=true", &"x".repeat(65)] {
             assert!(AdminOp::RevokeToken { id: bad.into(), force: false }.route().is_err());
             assert!(
-                AdminOp::RevokeDevice { handle: "asha".into(), device_id: bad.into() }
+                AdminOp::RevokeDevice { handle: "alma".into(), device_id: bad.into() }
                     .route()
                     .is_err()
             );
@@ -739,22 +739,22 @@ mod tests {
 
     #[test]
     fn an_operation_is_spelled_the_way_the_page_spells_it() {
-        let op = AdminOp::RevokeDevice { handle: "asha".into(), device_id: "d1".into() };
+        let op = AdminOp::RevokeDevice { handle: "alma".into(), device_id: "d1".into() };
         assert_eq!(
             serde_json::to_value(&op).unwrap(),
-            json!({ "op": "revokeDevice", "handle": "asha", "deviceId": "d1" })
+            json!({ "op": "revokeDevice", "handle": "alma", "deviceId": "d1" })
         );
         for op in every_op() {
             let back: AdminOp = serde_json::from_value(serde_json::to_value(&op).unwrap()).unwrap();
             assert_eq!(back, op);
         }
         let invite: AdminOp =
-            serde_json::from_value(json!({ "op": "invite", "handle": "asha", "displayName": "A" }))
+            serde_json::from_value(json!({ "op": "invite", "handle": "alma", "displayName": "A" }))
                 .unwrap();
         assert_eq!(
             invite,
             AdminOp::Invite {
-                handle: "asha".into(),
+                handle: "alma".into(),
                 display_name: Some("A".into()),
                 days: None,
                 host: None
@@ -762,12 +762,12 @@ mod tests {
         );
         // The address the link names rides along, and is left out when unset.
         let at: AdminOp =
-            serde_json::from_value(json!({ "op": "reinvite", "handle": "asha", "host": "h:1" }))
+            serde_json::from_value(json!({ "op": "reinvite", "handle": "alma", "host": "h:1" }))
                 .unwrap();
-        assert_eq!(at, AdminOp::Reinvite { handle: "asha".into(), host: Some("h:1".into()) });
+        assert_eq!(at, AdminOp::Reinvite { handle: "alma".into(), host: Some("h:1".into()) });
         assert_eq!(
-            serde_json::to_value(AdminOp::Reinvite { handle: "asha".into(), host: None }).unwrap(),
-            json!({ "op": "reinvite", "handle": "asha" })
+            serde_json::to_value(AdminOp::Reinvite { handle: "alma".into(), host: None }).unwrap(),
+            json!({ "op": "reinvite", "handle": "alma" })
         );
         let revoke: AdminOp =
             serde_json::from_value(json!({ "op": "revokeToken", "id": "t" })).unwrap();

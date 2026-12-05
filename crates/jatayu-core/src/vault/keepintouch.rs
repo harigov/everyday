@@ -416,13 +416,13 @@ impl Vault {
     }
 
     /// Propose getting in touch with somebody the journal gave a reason to,
-    /// at most `left` of them: "I should call Ravi", "Mum is unwell". Returns
+    /// at most `left` of them: "I should call Rafa", "Mum is unwell". Returns
     /// how many.
     ///
     /// Nothing here may be a guess about *who*, since a task is made for them:
     /// a name is acted on only when it is exactly one card on the shelf (the
     /// name is never offered as a new contact, nor asked about as "which
-    /// Ravi?" -- an intention that cannot be placed is left). Somebody is
+    /// Rafa?" -- an intention that cannot be placed is left). Somebody is
     /// skipped when:
     ///
     /// * the entry is older than [`FOLLOW_UP_DAYS`]: this is for soon;

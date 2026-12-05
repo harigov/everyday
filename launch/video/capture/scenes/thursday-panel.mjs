@@ -5,7 +5,7 @@
 //
 // How: a stand-in `window.__TAURI_INTERNALS__` is put on the page before any
 // of its scripts run. `inShell` is then true, so `source.ts` takes the shell
-// source rather than the mock samples (which name the assistant "Asha" and
+// source rather than the mock samples (which name the assistant "Alma" and
 // word things unlike the shell), and the page talks to this file through the
 // same `invoke`/`listen` calls it makes to Tauri. The JSON mirrors
 // `crates/jatayu-app/src/offers.rs` (`meeting_panel`, `event_card`,

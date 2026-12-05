@@ -1897,7 +1897,7 @@ export interface Task {
    * earlier than `remindAt`, so moving `remindAt` later sends it again.
    */
   remindedAt?: string | null
-  /** Who this is to be raised with: "talk about the budget with Josh when I
+  /** Who this is to be raised with: "talk about the budget with Jake when I
    *  meet him next". The brief before the next meeting with any of them lists
    *  it. Absent for an ordinary task. */
   raiseWith?: TaskPerson[]
@@ -6148,7 +6148,7 @@ export interface MeetingBrief {
   /** One line on where things stand, or what the meeting needs to settle. */
   summary?: string
   /** Open loops between the person and the people coming, most pressing
-   *  first, each saying who owes what and since when: "You owe Josh the
+   *  first, each saying who owes what and since when: "You owe Jake the
    *  revised deck (you said by 21 Nov)". */
   open: string[]
   /** What the invitation says will be covered; empty when it says nothing. */

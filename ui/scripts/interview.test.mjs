@@ -45,7 +45,7 @@ check('nothing said, nothing written', i.composeDraft(blank), {
 
 const soul = i.composeSoul({
   ...blank,
-  callMe: 'Asha',
+  callMe: 'Alma',
   tone: ['brief'],
   push: 'firm',
   dislikes: 'emoji',
@@ -54,7 +54,7 @@ const soul = i.composeSoul({
 check(
   'soul from chips and words',
   soul,
-  'Call me Asha. Keep replies short. Push me when I put things off. Never do what annoys me: emoji. Reply in English.',
+  'Call me Alma. Keep replies short. Push me when I put things off. Never do what annoys me: emoji. Reply in English.',
 )
 check('steady adds nothing', i.composeSoul({ ...blank, push: 'steady' }), '')
 
@@ -71,13 +71,13 @@ const about = i.composeAbout({
   workDays: ['mon', 'tue', 'wed'],
   workStart: '09:00',
   workEnd: '17:00',
-  family: [{ name: 'Ravi', relationship: 'son', birthday: '' }],
+  family: [{ name: 'Rafa', relationship: 'son', birthday: '' }],
   hobbies: ['running', 'gym'],
 })
 check(
   'about, in sentences',
   about,
-  'I live in Lisbon. I work Monday to Wednesday, 09:00 to 17:00. My family: Ravi (son). I enjoy running and the gym.',
+  'I live in Lisbon. I work Monday to Wednesday, 09:00 to 17:00. My family: Rafa (son). I enjoy running and the gym.',
 )
 
 const d = i.composeDraft({

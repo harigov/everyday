@@ -807,8 +807,8 @@ mod tests {
     fn person(state: PersonState) -> Person {
         Person {
             id: UserId(uuid::Uuid::from_u128(1)),
-            handle: "asha".into(),
-            display_name: "Asha".into(),
+            handle: "alma".into(),
+            display_name: "Alma".into(),
             state,
             is_admin: false,
             created_at: "2026-11-01T00:00:00Z".parse().unwrap(),
@@ -820,9 +820,9 @@ mod tests {
 
     #[test]
     fn a_handle_is_read_as_the_directory_writes_it() {
-        assert_eq!(handle_of("  Asha "), "asha");
-        assert_eq!(handle_of("asha"), "asha");
-        assert_eq!(checked_handle("  Asha ").unwrap(), "asha");
+        assert_eq!(handle_of("  Alma "), "alma");
+        assert_eq!(handle_of("alma"), "alma");
+        assert_eq!(checked_handle("  Alma ").unwrap(), "alma");
         assert_eq!(checked_handle("../x").unwrap_err().code, codes::INVALID);
         assert_eq!(checked_handle("").unwrap_err().code, codes::INVALID);
     }
@@ -862,16 +862,16 @@ mod tests {
 
     #[test]
     fn an_invitation_with_no_length_lasts_the_default_and_takes_either_name_for_a_name() {
-        let body: Invitation = serde_json::from_value(json!({ "handle": "asha" })).unwrap();
+        let body: Invitation = serde_json::from_value(json!({ "handle": "alma" })).unwrap();
         assert_eq!(checked_days(body.days).unwrap(), DEFAULT_INVITE_DAYS);
         assert!(body.display_name.is_empty());
         let body: Invitation =
-            serde_json::from_value(json!({ "handle": "asha", "displayName": "Asha", "days": 3 }))
+            serde_json::from_value(json!({ "handle": "alma", "displayName": "Alma", "days": 3 }))
                 .unwrap();
-        assert_eq!((body.display_name.as_str(), body.days), ("Asha", Some(3)));
+        assert_eq!((body.display_name.as_str(), body.days), ("Alma", Some(3)));
         let old: Invitation =
-            serde_json::from_value(json!({ "handle": "asha", "name": "Asha" })).unwrap();
-        assert_eq!(old.display_name, "Asha");
+            serde_json::from_value(json!({ "handle": "alma", "name": "Alma" })).unwrap();
+        assert_eq!(old.display_name, "Alma");
     }
 
     #[test]
@@ -890,10 +890,10 @@ mod tests {
             link: "jatayu://enroll?host=x".into(),
         };
         let before = jiff::Timestamp::now();
-        let answer = invited_answer("asha".into(), "Asha".into(), 3, made);
+        let answer = invited_answer("alma".into(), "Alma".into(), 3, made);
         let json = serde_json::to_value(&answer).unwrap();
         assert_eq!(json["code"], "ABCDE-FGHJK");
-        assert_eq!(json["handle"], "asha");
+        assert_eq!(json["handle"], "alma");
         assert_eq!(json["link"], "jatayu://enroll?host=x");
         let span = answer.expires_at.as_second() - before.as_second();
         assert!((3 * 86400 - 5..=3 * 86400 + 5).contains(&span), "{span}");
