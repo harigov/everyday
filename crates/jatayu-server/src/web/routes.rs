@@ -135,6 +135,7 @@ pub(crate) fn app(state: Arc<WebState>) -> Router {
         .route("/web/login", post(login))
         .route("/web/logout", post(logout))
         .route("/web/events", get(events))
+        .route("/web/ring", post(ring))
         // The interface's scripts and styles are four megabytes as built and
         // one compressed: seconds, the first time after an update, over a
         // phone's connection. Only here and on the API's own routes that
@@ -190,6 +191,25 @@ async fn gatekeeper(State(state): State<Arc<WebState>>, mut req: Request, next: 
         );
     }
 
+    // A socket: voice mode's, from the page itself. Any page on any site
+    // can open a WebSocket to any address, with no preflight -- and a
+    // browser cannot add a header to one, so the protocol header that keeps
+    // other sites' requests out (see `crate::routes::check_protocol`) is not
+    // there to do it. The origin is, and must be this server's.
+    if is_websocket(req.headers()) {
+        match req.headers().get(header::ORIGIN) {
+            Some(origin) if state.origin_ok(origin) => {}
+            _ => {
+                return refuse(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "That page may not open a connection to this vault.",
+                );
+            }
+        }
+        socket_query_to_headers(&mut req);
+    }
+
     let ip = peer.ip().to_canonical();
     req.headers_mut().remove(SESSION_HEADER);
     req.headers_mut().remove(ACCESS_HEADER);
@@ -240,6 +260,40 @@ async fn gatekeeper(State(state): State<Arc<WebState>>, mut req: Request, next: 
     // plain HTTP (a dev server, a dashboard) that it would break for a year.
     // There is no plain-HTTP listener here for it to protect anyway.
     response
+}
+
+/// Whether a request asks to become a WebSocket.
+fn is_websocket(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+}
+
+/// What a page puts in a socket's address because it cannot send headers --
+/// `protocol` and `tab` -- put where every route reads them, in place of any
+/// header of the same name. Nothing else in the query is touched.
+fn socket_query_to_headers(req: &mut Request) {
+    let Some(query) = req.uri().query() else { return };
+    let pairs: Vec<(String, String)> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    for (key, value) in pairs {
+        let name = match key.as_str() {
+            "protocol" => wire::headers::PROTOCOL,
+            "tab" => TAB_HEADER,
+            _ => continue,
+        };
+        // Digits and letters only: both are a number or an id.
+        if value.is_empty() || !value.chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            req.headers_mut().insert(name, value);
+        }
+    }
 }
 
 fn mark(headers: &mut HeaderMap, session: &session::SessionInfo, access: &'static str) {
@@ -636,6 +690,49 @@ async fn logout(headers: HeaderMap, State(state): State<Arc<WebState>>) -> Respo
         response.headers_mut().insert(header::SET_COOKIE, cookie);
     }
     response
+}
+
+// ---- /web/ring ------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct RingAsk {
+    call: String,
+    token: String,
+    action: String,
+}
+
+/// What a call's notification asks of it -- "Decline", or "the page is
+/// opening on it" -- from the service worker or a page that may not be
+/// signed in yet. Proved by the token only that call's sealed push carried,
+/// and good for nothing else: answering still needs a signed-in page (see
+/// `jatayu_service::push::calls`). Answered the same whether or not there
+/// was such a call, so it tells a guesser nothing.
+async fn ring(
+    headers: HeaderMap,
+    State(state): State<Arc<WebState>>,
+    Json(ask): Json<RingAsk>,
+) -> Response {
+    if headers.get(wire::headers::WEB).is_none() {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "This request did not come from the page.",
+        );
+    }
+    let action = match ask.action.as_str() {
+        "opening" => jatayu_service::push::RingAction::Opening,
+        "decline" => jatayu_service::push::RingAction::Decline,
+        _ => return refuse(StatusCode::BAD_REQUEST, codes::INVALID, "Not something a call does."),
+    };
+    if ask.call.len() > 64 || ask.token.len() > 128 {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    for rt in state.host.runtimes() {
+        if rt.service.ring_from_notification(&ask.call, &ask.token, action) {
+            break;
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 // ---- /web/events ----------------------------------------------------------------

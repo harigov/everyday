@@ -9705,9 +9705,47 @@ export type NoticeUrgency = 'low' | 'normal' | 'high' | 'critical'
 
 /** Where a notice can reach the person. */
 export type NoticeChannel =
-  'thread' | 'desktop' | 'panel' | 'chat' | 'voice' | 'call' | 'email' | 'brief'
+  | 'thread'
+  | 'desktop'
+  | 'panel'
+  | 'chat'
+  | 'voice'
+  | 'call'
+  | 'email'
+  | 'brief'
+  /** A notification on a phone (or browser) with the web app's notifications on. */
+  | 'push'
 
 export type NoticeState = 'open' | 'answered' | 'resolved' | 'withdrawn' | 'expired'
+
+/** A phone or browser that gets the web app's notifications --
+ *  `jatayu_service::push::PushPhone`. Never its push address or keys. */
+export interface PushPhone {
+  id: string
+  label: string
+  added: string
+  lastOk: string | null
+}
+
+/** `list_push_phones`: the phones, and which of them is the browser asking. */
+export interface PushPhones {
+  phones: PushPhone[]
+  this: string | null
+}
+
+/** A call ringing the person's phone (`jatayu_service::events::Ring`): an
+ *  open app shows an Answer / Decline card while `ringing`. */
+export interface Ring {
+  id: string
+  title: string
+  conversation: ConversationId | null
+  ringing: boolean
+}
+
+/** `answer_call`: where the call carries on -- open voice mode there. */
+export interface AnsweredCall {
+  conversation: ConversationId | null
+}
 
 /** One answer a notice takes: what a button says, and what is sent. */
 export interface NoticeAnswer {

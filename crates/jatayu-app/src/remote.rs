@@ -245,6 +245,7 @@ impl Remote {
                         sink_for_stream.lock_state(locked);
                     }
                     ServerEvent::MeetingOffer(offer) => sink_for_stream.meeting_offer(offer),
+                    ServerEvent::Ring(ring) => sink_for_stream.ring(ring),
                 });
 
                 // Raced against the stop signal, not merely checked before it.

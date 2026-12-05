@@ -249,6 +249,10 @@ impl EventSink for RuntimeSink {
     fn meeting_brief(&self, brief: jatayu_core::meeting::brief::MeetingBrief) {
         self.each(|s| s.meeting_brief(brief.clone()));
     }
+
+    fn ring(&self, ring: jatayu_service::events::Ring) {
+        self.each(|s| s.ring(ring.clone()));
+    }
 }
 
 /// A request that authenticated as somebody: who, the call's context, and

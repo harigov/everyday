@@ -337,6 +337,8 @@ async fn run_tool_call(
 /// `effect: Write` row is here or was run) and for staleness (nothing here
 /// was, despite that, actually run) at the bottom of the test.
 const SKIPPED_COMMANDS: &[(&str, &str)] = &[
+    ("answer_call", "needs a call ringing a phone, which needs a push service to take it"),
+    ("test_push", "sends a real push to a phone's push service"),
     ("answer_chat_verification", "needs a chat bot in a verification on a real Matrix server"),
     ("answer_job", "spawns the follow-up turn in the background, which needs a model"),
     ("attach_oauth_sign_in", "OAuth: attaches a real sign-in's tokens to an account"),
@@ -1645,6 +1647,25 @@ async fn every_offline_write_announces_what_was_written_down() {
         let leftover = h.take();
         assert!(leftover.is_empty(), "recording a notice announced a change: {leftover:?}");
         run(&svc, &h, "mark_notices_seen", json!({ "ids": [recorded] })).await;
+
+        // A phone's notifications: the vault's key, a phone added and taken
+        // off again (RFC 8291's example browser keys), and a call that has
+        // already ended declined -- none of it reaches the network.
+        run(&svc, &h, "push_public_key", json!({})).await;
+        let phone = run(
+            &svc,
+            &h,
+            "add_push_phone",
+            json!({
+                "endpoint": "https://web.push.apple.com/QExampleOnly",
+                "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+                "label": "iPhone · Safari",
+            }),
+        )
+        .await;
+        run(&svc, &h, "remove_push_phone", json!({ "id": phone["id"] })).await;
+        run(&svc, &h, "decline_call", json!({ "call": "ended" })).await;
     }
 
     // ---- files -----------------------------------------------------------------

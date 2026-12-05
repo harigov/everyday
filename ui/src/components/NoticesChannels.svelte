@@ -13,8 +13,9 @@
 
   /** What each choice does, for its tooltip. */
   const ABOUT: Record<NoticeChannel | 'auto', string> = {
-    auto: 'Jatayu chooses: aloud if a voice session is open, else at your desk, else your chat.',
+    auto: 'Jatayu chooses: aloud if a voice session is open, else at your desk, else your phone.',
     voice: 'Said aloud in a voice session that is open.',
+    push: 'A notification from the Jatayu web app on your phone, or your chat if it has none.',
     chat: 'A message in your chat, on your phone.',
     call: 'A call to your phone, never at night.',
     desktop: 'A notification on this computer.',

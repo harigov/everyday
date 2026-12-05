@@ -118,6 +118,22 @@ pub struct Notification {
     pub card: Option<NoticeCard>,
 }
 
+/// A call ringing the person's phone, as an open app draws it: see
+/// `crate::push::calls`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ring {
+    /// The call, as `answer_call` and `decline_call` name it.
+    pub id: String,
+    /// What it is about, in a few words: the routine's or the notice's name.
+    pub title: String,
+    /// Where it carries on once answered.
+    #[serde(default)]
+    pub conversation: Option<jatayu_core::ConversationId>,
+    /// Ringing now; `false` once it has been answered, declined or given up.
+    pub ringing: bool,
+}
+
 /// The structured half of a [`Notification`]: see [`Notification::card`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -804,6 +820,13 @@ pub trait EventSink: Send + Sync {
     /// desktop shell puts it on the meeting card; nothing else listens.
     fn meeting_brief(&self, brief: jatayu_core::meeting::brief::MeetingBrief) {
         let _ = brief;
+    }
+
+    /// A call to the person is ringing their phone, or has stopped ringing
+    /// -- see `crate::push::calls`. An open app shows an Answer / Decline
+    /// card while it rings; a sink that hands on to others passes it on.
+    fn ring(&self, ring: Ring) {
+        let _ = ring;
     }
 
     /// The notices router this sink records for, by its address, when the

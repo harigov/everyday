@@ -245,6 +245,41 @@
     {
       "args": [
         {
+          "name": "endpoint",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "p256dh",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "auth",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "label",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "notice",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "add_push_phone",
+      "orScope": null,
+      "returns": "PushPhone",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "id",
           "required": true,
           "type": "RecordingId"
@@ -420,6 +455,23 @@
       "orScope": null,
       "returns": "void",
       "scope": "mail",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "call",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "answer_call",
+      "orScope": null,
+      "returns": "AnsweredCall",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },
@@ -1835,6 +1887,23 @@
       "name": "decision_models",
       "orScope": null,
       "returns": "LocalModelInfo[]",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "call",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "decline_call",
+      "orScope": null,
+      "returns": "void",
       "scope": "agent",
       "sensitive": false,
       "streams": false
@@ -5684,6 +5753,23 @@
       "streams": false
     },
     {
+      "args": [
+        {
+          "name": "mine",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "list_push_phones",
+      "orScope": null,
+      "returns": "PushPhones",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [],
       "changes": null,
       "effect": "read",
@@ -7520,6 +7606,17 @@
     {
       "args": [],
       "changes": null,
+      "effect": "write",
+      "name": "push_public_key",
+      "orScope": null,
+      "returns": "string",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
       "effect": "read",
       "name": "quick_asks",
       "orScope": null,
@@ -8323,6 +8420,31 @@
       "args": [
         {
           "name": "id",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "notice",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "remove_push_phone",
+      "orScope": null,
+      "returns": "boolean",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
           "required": true,
           "type": "string"
         },
@@ -8748,6 +8870,17 @@
       "orScope": null,
       "returns": "WritingAssist",
       "scope": "quick",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "ringing_calls",
+      "orScope": null,
+      "returns": "Ring[]",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },
@@ -11965,6 +12098,23 @@
       "orScope": null,
       "returns": "TagCount[]",
       "scope": "tasks",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "test_push",
+      "orScope": null,
+      "returns": "number",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },

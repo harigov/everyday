@@ -78,7 +78,10 @@ request, away, following a connection's helpers) or a new source speaks.
 - `Urgency`: low (never interrupts), normal, high (needs them), critical
   (must reach: escalates desktop → chat → call).
 - `Channel`: thread (a record, not "told"), desktop, panel, chat, voice,
-  call, email, brief.
+  call, email, brief, push (a notification from the web app on a phone --
+  see `docs/plans/phone-web-app.md`, which also says how the router uses it:
+  what reaches the desktop reaches the phone while away from the desk, and
+  a call rings the phone first).
 - `Reply`: none; helper {connection, helper, ask: permission|question|words,
   request}; recover {connection, helpers}; conversation; job; question (a
   live question a turn waits on, answered through its own path).

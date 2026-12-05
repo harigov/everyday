@@ -25,6 +25,7 @@
   } from '../lib/types'
   import Loading from './Loading.svelte'
   import NoticesChannels from './NoticesChannels.svelte'
+  import NoticesPhones from './NoticesPhones.svelte'
   import NoticesTime from './NoticesTime.svelte'
   import NoticesUrgency from './NoticesUrgency.svelte'
 
@@ -162,6 +163,7 @@
 {#if !notices.settings || !draft}
   <Loading />
 {:else}
+  <NoticesPhones />
   <section>
     <h3 class="eyebrow">Away</h3>
     <label class="check-row" class:disabled={switching}>
@@ -290,7 +292,8 @@
     gap: var(--sp-3);
     min-width: 0;
   }
-  section + section {
+  section + section,
+  :global(section) + section {
     margin-top: var(--sp-6);
   }
 

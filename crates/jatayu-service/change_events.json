@@ -2358,6 +2358,38 @@
       "events": []
     },
     {
+      "command": "push_public_key",
+      "events": []
+    },
+    {
+      "command": "add_push_phone",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "notice",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "remove_push_phone",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "notice",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "decline_call",
+      "events": []
+    },
+    {
       "command": "set_up_files_folder",
       "events": [
         {
@@ -3687,6 +3719,10 @@
   ],
   "skippedCommands": [
     {
+      "name": "answer_call",
+      "reason": "needs a call ringing a phone, which needs a push service to take it"
+    },
+    {
       "name": "answer_chat_verification",
       "reason": "needs a chat bot in a verification on a real Matrix server"
     },
@@ -3893,6 +3929,10 @@
     {
       "name": "sync_due_calendars",
       "reason": "refreshes every subscribed calendar from its remote source"
+    },
+    {
+      "name": "test_push",
+      "reason": "sends a real push to a phone's push service"
     },
     {
       "name": "transcribe_episode",

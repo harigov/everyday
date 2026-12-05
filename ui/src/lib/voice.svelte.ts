@@ -3,7 +3,8 @@
 //
 // A session lives in the desktop shell -- it has the microphone and the
 // speakers -- and tells this window what it is doing over a channel
-// (`voiceStart`, `VoiceEvent`). Everything said and answered goes into the
+// (`voiceStart`, `VoiceEvent`); in a browser on web access, the page holds
+// the microphone and speakers itself (`web-voice.ts`). Everything said and answered goes into the
 // open conversation like anything typed, so this store does not keep a thread
 // of its own: it forwards what it hears to `agent.svelte.ts`, which draws the
 // turns, and keeps only what the bar needs -- whether there is a session, what
@@ -21,7 +22,8 @@
 // See `docs/plans/voice.md` and `docs/plans/podcasts.md`.
 
 import { agent } from './agent.svelte'
-import { api, hasShell, isMock, voiceStart } from './api'
+import { api, hasShell, isMock, isWeb, voiceStart } from './api'
+import { browserCanTalk } from './web-voice'
 import { toWire } from './onscreen'
 import { player } from './player.svelte'
 import { phone } from './phone.svelte'
@@ -96,10 +98,11 @@ class VoiceSession {
 
   /** This window can talk at all: the app, on a vault of its own or on
    *  another computer's -- a phone always is -- whose assistant then hears
-   *  this machine's microphone (`jatayu_server::voice`). Not a browser on
-   *  web access, which has no shell to hold a microphone. */
+   *  this machine's microphone (`jatayu_server::voice`). A browser on web
+   *  access holds the microphone itself (`web-voice.ts`), where it can: a
+   *  secure page with the audio pieces voice mode needs. */
   get available(): boolean {
-    return isMock || hasShell
+    return isMock || hasShell || (isWeb && browserCanTalk())
   }
 
   /** What the bar says, in a few words. Empty when there is no session. */
@@ -131,7 +134,9 @@ class VoiceSession {
     if (this.active) return
     this.error = null
     if (!this.available) {
-      this.error = 'Talking to the assistant needs the Jatayu app.'
+      this.error = isWeb
+        ? 'This browser cannot use the microphone here.'
+        : 'Talking to the assistant needs the Jatayu app.'
       return
     }
     if (!(await microphoneAllowed())) {

@@ -68,6 +68,9 @@
   import Logo from './components/Logo.svelte'
   import Notices from './components/Notices.svelte'
   import Toasts from './components/Toasts.svelte'
+  import IncomingCall from './components/IncomingCall.svelte'
+  import { startCallsAndNotifications } from './lib/calls.svelte'
+  import { push } from './lib/push.svelte'
   import MailSendUndo from './components/MailSendUndo.svelte'
   import ContextMenu from './components/ContextMenu.svelte'
   import ChoiceDialog from './components/ChoiceDialog.svelte'
@@ -93,6 +96,10 @@
   // app (`appwindow.ts`) posting every notification a second time is two of
   // it.
   if (!pinned) notify.listenToShell()
+  // The web app on a phone: its service worker for notifications, and a
+  // call or a conversation a tapped notification opened it on. The desktop
+  // and phone apps hear calls through the shell's own events instead.
+  if (!pinned && isWeb) startCallsAndNotifications(() => push.register())
   // A toast can be quoting an entry title or a project name, which are
   // decrypted contents of the vault. They go when the key does, for the same
   // reason the search index does.
@@ -493,6 +500,9 @@
      the application, so it has to arrive on the lock screen and the error
      screen too. Those are the moments something has gone wrong. -->
 <Toasts />
+<!-- A call ringing the person's phone: over everything, as a phone's own
+     call screen is. See `lib/calls.svelte.ts`. -->
+<IncomingCall />
 <!-- Beside the toasts for the same reason: it is a fact about a message that
      is going out, which outlives leaving the Mail app. -->
 <MailSendUndo />

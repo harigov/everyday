@@ -37,6 +37,7 @@
 //     normal case, not the error case.
 
 import { api, hasShell, onShellNotification } from './api'
+import { showWebNotification } from './web'
 import { channelFor, push, toToast, type NotifySpec, type Toast } from './notify-policy'
 import { hearWheelWhen } from './wheel'
 
@@ -93,8 +94,11 @@ function webChannel(): OsChannel {
         (await Notification.requestPermission()) === 'granted'
       return granted
     },
+    // Through the service worker where there is one -- Android's Chrome and
+    // an iPhone's home-screen app have no other way -- and tagged with the
+    // key, so a push about the same thing is the same notification.
     send(toast) {
-      new Notification(toast.title, { body: toast.body ?? undefined, tag: toast.key ?? undefined })
+      void showWebNotification(toast.title, toast.body ?? '', toast.key ?? '')
     },
   }
 }

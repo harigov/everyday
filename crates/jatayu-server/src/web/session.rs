@@ -308,6 +308,20 @@ impl Sessions {
         map.values().find(|s| s.id == id && s.live(now)).map(Session::info)
     }
 
+    /// Count a long-lived connection of session `id` -- a voice session --
+    /// as use, as each request is. Whether the session is still good.
+    pub fn keep_alive(&self, id: &str) -> bool {
+        let now = Instant::now();
+        let mut map = self.by_cookie.lock().unwrap();
+        match map.values_mut().find(|s| s.id == id && s.live(now)) {
+            Some(session) => {
+                session.last_used = now;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Something that resolves when the session `id` ends -- or at once, if
     /// it already has.
     pub fn ended(&self, id: &str) -> tokio::sync::watch::Receiver<bool> {

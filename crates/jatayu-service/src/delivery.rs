@@ -124,24 +124,26 @@ pub(crate) async fn deliver(
                     job: None,
                 };
                 let spoken = spoken(&routine.name, run, waiting);
-                let call = outlet.call(from, message.clone(), spoken);
-                match tokio::time::timeout(CALL_TIMEOUT, call).await {
-                    Ok(Ok(CallDelivered::PickedUp)) => Delivered {
+                // The phone's notifications ring first, when a phone has
+                // them; then the chat, bounded as a call through it always
+                // was (see `Service::call_owner`).
+                match service.call_owner(Some(outlet), from, message.clone(), spoken).await {
+                    Ok(CallDelivered::PickedUp) => Delivered {
                         to: DeliveredTo::Chat,
                         ok: true,
                         detail: format!("{label}, {PICKED_UP}"),
                     },
-                    Ok(Ok(CallDelivered::Messaged { why })) => Delivered {
+                    Ok(CallDelivered::Messaged { why }) => Delivered {
                         to: DeliveredTo::Chat,
                         ok: true,
                         detail: format!("{label}, as a message: {why}"),
                     },
-                    Ok(Err(why)) => Delivered { to: DeliveredTo::Chat, ok: false, detail: why },
-                    Err(_) => Delivered {
+                    Ok(CallDelivered::Declined { .. }) => Delivered {
                         to: DeliveredTo::Chat,
-                        ok: false,
-                        detail: format!("{label} did not call or send it in time"),
+                        ok: true,
+                        detail: format!("{label}, as a message: they declined the call"),
                     },
+                    Err(why) => Delivered { to: DeliveredTo::Chat, ok: false, detail: why },
                 }
             }
             (Some(label), Some(outlet)) => {

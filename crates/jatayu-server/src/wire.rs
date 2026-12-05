@@ -288,8 +288,13 @@ pub struct SetContact {
 pub enum ServerEvent {
     Notify(Notification),
     Changed(Change),
-    LockState { locked: bool },
+    LockState {
+        locked: bool,
+    },
     MeetingOffer(MeetingOffer),
+    /// A call ringing the person's phone, or no longer ringing: an open app
+    /// shows an Answer / Decline card meanwhile.
+    Ring(jatayu_service::events::Ring),
 }
 
 #[cfg(test)]

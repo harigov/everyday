@@ -139,7 +139,7 @@ pub(crate) struct OpenVoice {
 
 impl OpenVoice {
     /// A way to send to the session, if it is still there.
-    fn sender(&self) -> Option<UnboundedSender<VoiceInput>> {
+    pub(crate) fn sender(&self) -> Option<UnboundedSender<VoiceInput>> {
         self.input.upgrade().filter(|input| !input.is_closed())
     }
 }
@@ -185,9 +185,14 @@ impl Service {
         // 3. Voice. Before the chat, which may take a while to answer: a
         // session is told at once.
         let (voice, held) = self.hand_to_voices(&voices, &spoken, quiet);
-        // 2. The chat, and 4. a call in place of its first message.
-        let ring = update.call_me && voices.is_empty() && !quiet && !outlets.is_empty();
-        let (chat, call) = reach_chat(outlets, &update, ring, &markdown, &spoken).await;
+        // 2. The chat, and 4. a call in place of its first message -- which
+        // rings a phone with the web app's notifications first, and can be
+        // made with no chat at all when there is one.
+        let ring = update.call_me
+            && voices.is_empty()
+            && !quiet
+            && (!outlets.is_empty() || self.has_phone().await);
+        let (chat, call) = reach_chat(self, outlets, &update, ring, &markdown, &spoken).await;
         // 5. A notification, when nobody was told in words.
         let notification = !(chat || call || voice);
         let whose = update.job.map_or_else(|| update.from.clone(), |job| job.to_string());
@@ -346,7 +351,7 @@ impl Service {
     }
 
     /// The voice sessions open now, those that have ended dropped.
-    fn open_voices(&self) -> Vec<OpenVoice> {
+    pub(crate) fn open_voices(&self) -> Vec<OpenVoice> {
         let mut voices = self.reach.voices.lock().unwrap();
         voices.retain(|v| v.sender().is_some());
         voices.clone()
@@ -527,9 +532,12 @@ enum Way {
 
 /// Send the update to every running chat, at once and side by side, each
 /// bounded, and say whether it reached any chat as a message and whether it
-/// reached the owner on a call. With `ring`, the first chat is rung instead of
-/// written to; it writes the message itself when they do not pick up.
+/// reached the owner on a call. With `ring`, the owner is called in place of
+/// the first chat's message -- their phone first ([`Service::call_owner`]),
+/// then that chat, which writes the message itself when they do not pick up;
+/// with no chat at all, only their phone is rung.
 async fn reach_chat(
+    service: &Arc<Service>,
     outlets: Vec<Arc<dyn ChatOutlet>>,
     update: &Update,
     ring: bool,
@@ -537,6 +545,15 @@ async fn reach_chat(
     spoken: &str,
 ) -> (bool, bool) {
     let mut tasks: Vec<BoxFuture<'static, Option<Way>>> = Vec::new();
+    if ring && outlets.is_empty() {
+        let from = FromRun {
+            routine: update.from.clone(),
+            conversation: update.conversation,
+            job: update.job,
+        };
+        let (markdown, spoken) = (markdown.to_string(), spoken.to_string());
+        tasks.push(Box::pin(ring_owner(service.clone(), None, from, markdown, spoken)));
+    }
     for (i, outlet) in outlets.into_iter().enumerate() {
         if ring && i == 0 {
             // The call carries on in the conversation the job was started in.
@@ -546,7 +563,7 @@ async fn reach_chat(
                 job: update.job,
             };
             let (markdown, spoken) = (markdown.to_string(), spoken.to_string());
-            tasks.push(Box::pin(ring_owner(outlet, from, markdown, spoken)));
+            tasks.push(Box::pin(ring_owner(service.clone(), Some(outlet), from, markdown, spoken)));
         } else {
             // No conversation, a job: the relay sends it at once, and a reply
             // to it is about the job.
@@ -578,29 +595,31 @@ async fn post_to_owner(
     }
 }
 
-/// Ring the owner with the update. The chat writes it instead when they do
-/// not pick up, which counts as the chat having it.
+/// Ring the owner with the update: their phone first, then the chat, which
+/// writes it instead when they do not pick up -- which counts as the chat
+/// having it. Without a chat, a call nobody answered reached nobody, and the
+/// update becomes a notification on this computer.
 async fn ring_owner(
-    outlet: Arc<dyn ChatOutlet>,
+    service: Arc<Service>,
+    outlet: Option<Arc<dyn ChatOutlet>>,
     from: FromRun,
     markdown: String,
     spoken: String,
 ) -> Option<Way> {
-    // The same bound a routine's call has: the wait behind the chat's own
-    // work, the ringing, and the message that goes if nobody picks up. The
-    // relay gives up on a call nobody is waiting for any more.
-    match tokio::time::timeout(CALL_TIMEOUT, outlet.call(from, markdown, spoken)).await {
-        Ok(Ok(CallDelivered::PickedUp)) => Some(Way::Call),
-        Ok(Ok(CallDelivered::Messaged { why })) => {
+    // Bounded inside: the ring, then the same bound a routine's call through
+    // the chat has.
+    let chat = outlet.is_some();
+    match service.call_owner(outlet, from, markdown, spoken).await {
+        Ok(CallDelivered::PickedUp) => Some(Way::Call),
+        Ok(CallDelivered::Messaged { why }) => {
             tracing::info!(%why, "an update was written instead of called");
-            Some(Way::Chat)
+            chat.then_some(Way::Chat)
         }
-        Ok(Err(why)) => {
+        // Written to the chat when there is one; without, it is told as a
+        // notification like any update nobody heard.
+        Ok(CallDelivered::Declined { written }) => written.then_some(Way::Chat),
+        Err(why) => {
             tracing::warn!(%why, "an update could not be called through or written to the chat");
-            None
-        }
-        Err(_) => {
-            tracing::warn!("the chat did not call or write an update in time");
             None
         }
     }

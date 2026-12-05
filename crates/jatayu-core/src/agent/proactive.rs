@@ -744,7 +744,8 @@ pub struct Situation {
     pub chat_seen: Option<Timestamp>,
     /// A voice session is open (at the computer or on a call).
     pub voice_open: bool,
-    /// Whether a chat link is running: the phone and calls can be reached.
+    /// Whether their phone can be reached -- a chat link is running, or a
+    /// phone has the web app's notifications -- and so can be called.
     pub chat_ready: bool,
     pub in_event: Option<EventLine>,
     pub next_event: Option<EventLine>,
@@ -756,7 +757,7 @@ pub struct Situation {
     /// their quiet hours, or 22:00 to 07:00 while those are off.
     pub quiet_now: bool,
     /// A call is allowed now: calls on, outside the no-call hours and quiet
-    /// hours, and a chat link running.
+    /// hours, and their phone reachable ([`Situation::chat_ready`]).
     pub calls_allowed_now: bool,
     pub floor: FloorStatus,
     pub contacts_today: u32,

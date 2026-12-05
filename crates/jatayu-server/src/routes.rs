@@ -1128,10 +1128,10 @@ async fn voice(
     let service = rt.service.clone();
     // A paired desktop is as much a device as a phone is: revoking either
     // ends its session.
-    let device = ctx.caller.device_id().map(str::to_string);
+    let holder = Holder::of(transport, &ctx, &headers);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, device, rt));
+        let frames = crate::voice::until(frames, disallowed(server, holder, rt));
         crate::voice::serve(service, ctx, frames, out).await;
     }))
 }
@@ -1148,10 +1148,10 @@ async fn dictation(
     let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     ctx.require(Scope::Agent)?;
     let service = rt.service.clone();
-    let device = ctx.caller.device_id().map(str::to_string);
+    let holder = Holder::of(transport, &ctx, &headers);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, device, rt));
+        let frames = crate::voice::until(frames, disallowed(server, holder, rt));
         crate::dictation::serve(service, ctx, frames, out).await;
     }))
 }
@@ -1167,10 +1167,10 @@ async fn listen(
     check_protocol(&headers)?;
     let Authed { ctx, rt, .. } = authenticate(&server, transport, &headers).await?;
     let service = rt.service.clone();
-    let device = ctx.caller.device_id().map(str::to_string);
+    let holder = Holder::of(transport, &ctx, &headers);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, device, rt));
+        let frames = crate::voice::until(frames, disallowed(server, holder, rt));
         crate::listen::serve(service, ctx, frames, out).await;
     }))
 }
@@ -1198,33 +1198,78 @@ async fn desk_socket(
     let service = rt.service.clone();
     Ok(upgrade.on_upgrade(move |socket| async move {
         let (frames, out) = crate::voice::axum_socket(socket);
-        let frames = crate::voice::until(frames, disallowed(server, Some(id.clone()), rt));
+        let frames =
+            crate::voice::until(frames, disallowed(server, Holder::Device(id.clone()), rt));
         crate::desk::serve(service, id, frames, out).await;
     }))
 }
 
-/// Finishes when a voice session stops being allowed: its device revoked,
-/// sharing switched off, or -- on a shared server -- its person switched off
-/// or removed (`rt.stop`). The token was looked at once, before the upgrade,
-/// and a session lasts as long as somebody keeps talking -- so the device is
-/// looked for again every few seconds.
-async fn disallowed(server: Arc<Server>, device: Option<String>, rt: Arc<UserRuntime>) {
+/// Who a long-lived socket belongs to, for [`disallowed`] to keep checking.
+enum Holder {
+    /// A paired device, by its id: it holds the socket while it is paired.
+    Device(String),
+    /// A browser on web access, by its session's id: while it is signed in.
+    Browser(String),
+    /// This computer's own socket: nothing to revoke.
+    Local,
+}
+
+impl Holder {
+    fn of(transport: Transport, ctx: &Ctx, headers: &HeaderMap) -> Self {
+        if transport == Transport::Web
+            && let Some(id) = header_str(headers, crate::web::routes::SESSION_HEADER)
+        {
+            return Holder::Browser(id);
+        }
+        match ctx.caller.device_id() {
+            Some(id) => Holder::Device(id.to_string()),
+            None => Holder::Local,
+        }
+    }
+}
+
+/// Finishes when a voice session stops being allowed: its device revoked, its
+/// browser signed out (or its sign-in run out), sharing switched off, or --
+/// on a shared server -- its person switched off or removed (`rt.stop`). The
+/// token was looked at once, before the upgrade, and a session lasts as long
+/// as somebody keeps talking -- so the device is looked for again every few
+/// seconds. A browser's sign-in ends after an hour unused; talking is use,
+/// so a session keeps it alive while it runs.
+async fn disallowed(server: Arc<Server>, holder: Holder, rt: Arc<UserRuntime>) {
     let mut closing = server.closing.subscribe();
     // Subscribed to while `rt` is held, so the sender outlives the wait: a
     // sender that went away would end the session as if it had been stopped.
     let mut stopped = rt.stop.subscribe();
+    let mut signed_out = match (&holder, server.sessions.as_ref()) {
+        (Holder::Browser(id), Some(sessions)) => Some(sessions.ended(id)),
+        // A browser's socket on a server with no sessions is no session.
+        (Holder::Browser(_), None) => return,
+        _ => None,
+    };
     let mut every = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tokio::select! {
             _ = closing.wait_for(|closing| *closing) => return,
             _ = stopped.wait_for(|stopped| *stopped) => return,
-            _ = every.tick() => {
-                if let Some(id) = &device
-                    && !server.registry.holds(id)
-                {
-                    return;
+            _ = async {
+                match signed_out.as_mut() {
+                    Some(ended) => { let _ = ended.wait_for(|ended| *ended).await; }
+                    None => std::future::pending::<()>().await,
                 }
-            }
+            } => return,
+            _ = every.tick() => match &holder {
+                Holder::Device(id) => {
+                    if !server.registry.holds(id) {
+                        return;
+                    }
+                }
+                Holder::Browser(id) => {
+                    if !server.sessions.as_ref().is_some_and(|s| s.keep_alive(id)) {
+                        return;
+                    }
+                }
+                Holder::Local => {}
+            },
         }
     }
 }

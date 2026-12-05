@@ -33,10 +33,18 @@ import type {
   ConversationId,
   FileId,
   OnScreen,
+  Ring,
   ShellNotification,
   VaultStatus,
+  VoiceEvent,
 } from './types'
 import { SERVICE_COMMANDS } from './generated/commands'
+import {
+  openBrowserVoice,
+  setBrowserVoiceMuted,
+  setBrowserVoiceScreen,
+  stopBrowserVoice,
+} from './web-voice'
 
 type Args = Record<string, unknown> | Uint8Array
 
@@ -222,18 +230,64 @@ const SHELL: Record<string, (args: Record<string, unknown>) => unknown> = {
   // A browser hands a pasted picture over as a file, so there is never one
   // for the shell to read off the clipboard on the page's behalf.
   clipboard_image: () => null,
-  post_notification: ({ title, body }) => {
+  post_notification: ({ title, body, key }) => {
     // The browser's own notifications, where this page has been allowed
     // them; otherwise the in-window banner that raised this is enough.
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(text(title), { body: text(body) || undefined })
-    }
+    void showWebNotification(text(title), text(body), text(key))
     return undefined
   },
+  // Voice mode: the session is the server's, the microphone and the speaker
+  // this browser's (`web-voice.ts`).
+  voice_stop: () => stopBrowserVoice(),
+  voice_set_muted: ({ muted }) => setBrowserVoiceMuted(muted === true),
+  voice_set_screen: ({ onScreen }) => setBrowserVoiceScreen(onScreen ?? null),
   open_app_window: ({ section }) => {
     window.open(`/?window=${encodeURIComponent(String(section))}`, '_blank', 'noopener')
     return undefined
   },
+}
+
+/**
+ * Show a notification of the browser's own, when this page may. Through the
+ * service worker where there is one: Android's Chrome has no other way (its
+ * `new Notification` throws), nor has an iPhone's home-screen app -- and it
+ * is the same notification a push with the same tag would show, so one
+ * thing is never shown twice. `tag` is the notice's key.
+ */
+export async function showWebNotification(title: string, body: string, tag: string) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return
+  const options: NotificationOptions = {
+    body: body || undefined,
+    tag: tag || undefined,
+    icon: '/icon-192.png',
+  }
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration()
+    if (registration) {
+      await registration.showNotification(title, options)
+      return
+    }
+    new Notification(title, options)
+  } catch {
+    // Refused by this browser: the toast in the window is enough.
+  }
+}
+
+/**
+ * Voice mode in this browser: a socket to the computer's `/v1/voice`, the
+ * same one a phone app opens, with this page's microphone and speaker. A
+ * browser cannot put headers on a socket, so the protocol and the tab go in
+ * the address, where the server's gatekeeper reads them (and checks the
+ * page's origin, the one thing that keeps another site's page out).
+ */
+export function webVoiceStart(
+  conversationId: ConversationId,
+  onScreen: OnScreen | null,
+  onEvent: (event: VoiceEvent) => void,
+): Promise<void> {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  const url = `${scheme}://${location.host}/v1/voice?protocol=${protocol}&tab=${TAB}`
+  return openBrowserVoice(url, conversationId, onScreen, onEvent)
 }
 
 export async function webInvoke<T>(cmd: string, args?: Args, requestId?: string): Promise<T> {
@@ -400,6 +454,7 @@ async function readLines(body: ReadableStream<Uint8Array>, each: (line: string) 
 const changeHandlers: ((change: ChangeEvent) => void)[] = []
 const lockHandlers: ((locked: boolean) => void)[] = []
 const notifyHandlers: ((spec: ShellNotification) => void)[] = []
+const ringHandlers: ((ring: Ring) => void)[] = []
 const streamHandlers: ((up: boolean) => void)[] = []
 
 export const onWebChange = (handler: (change: ChangeEvent) => void) => {
@@ -420,6 +475,9 @@ function streamIs(up: boolean) {
 }
 export const onWebNotification = (handler: (spec: ShellNotification) => void) => {
   notifyHandlers.push(handler)
+}
+export const onWebRing = (handler: (ring: Ring) => void) => {
+  ringHandlers.push(handler)
 }
 
 let events: AbortController | null = null
@@ -518,6 +576,8 @@ function dispatch(name: string, raw: string) {
     for (const h of lockHandlers) h(locked)
   } else if (name === 'notify') {
     for (const h of notifyHandlers) h(event as unknown as ShellNotification)
+  } else if (name === 'ring') {
+    for (const h of ringHandlers) h(event as unknown as Ring)
   }
 }
 
