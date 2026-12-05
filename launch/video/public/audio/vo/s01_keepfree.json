@@ -1,0 +1,26 @@
+{
+ "text": "Keep Wednesday evening free.",
+ "words": [
+  {
+   "word": "Keep",
+   "start": 0.03,
+   "end": 0.281
+  },
+  {
+   "word": "Wednesday",
+   "start": 0.365,
+   "end": 0.868
+  },
+  {
+   "word": "evening",
+   "start": 0.952,
+   "end": 1.287
+  },
+  {
+   "word": "free.",
+   "start": 1.455,
+   "end": 1.79
+  }
+ ],
+ "duration": 1.85
+}

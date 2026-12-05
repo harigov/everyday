@@ -1,0 +1,46 @@
+{
+ "text": "Hm. Bring that up with Ana on Thursday.",
+ "words": [
+  {
+   "word": "Hm.",
+   "start": 0.05,
+   "end": 0.53
+  },
+  {
+   "word": "Bring",
+   "start": 0.97,
+   "end": 1.14
+  },
+  {
+   "word": "that",
+   "start": 1.224,
+   "end": 1.309
+  },
+  {
+   "word": "up",
+   "start": 1.394,
+   "end": 1.479
+  },
+  {
+   "word": "with",
+   "start": 1.563,
+   "end": 1.648
+  },
+  {
+   "word": "Ana",
+   "start": 1.733,
+   "end": 1.987
+  },
+  {
+   "word": "on",
+   "start": 2.072,
+   "end": 2.157
+  },
+  {
+   "word": "Thursday.",
+   "start": 2.241,
+   "end": 2.75
+  }
+ ],
+ "duration": 2.81
+}

@@ -1,0 +1,51 @@
+{
+ "text": "Drafted. You'll need to approve that in our chat.",
+ "words": [
+  {
+   "word": "Drafted.",
+   "start": 0.04,
+   "end": 0.68
+  },
+  {
+   "word": "You'll",
+   "start": 1.13,
+   "end": 1.297
+  },
+  {
+   "word": "need",
+   "start": 1.38,
+   "end": 1.547
+  },
+  {
+   "word": "to",
+   "start": 1.588,
+   "end": 1.63
+  },
+  {
+   "word": "approve",
+   "start": 1.713,
+   "end": 2.13
+  },
+  {
+   "word": "that",
+   "start": 2.255,
+   "end": 2.38
+  },
+  {
+   "word": "in",
+   "start": 2.422,
+   "end": 2.463
+  },
+  {
+   "word": "our",
+   "start": 2.547,
+   "end": 2.713
+  },
+  {
+   "word": "chat.",
+   "start": 2.922,
+   "end": 3.13
+  }
+ ],
+ "duration": 3.19
+}

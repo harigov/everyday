@@ -1,0 +1,181 @@
+{
+ "text": "Four meetings this week \u2014 Thursday's the big one, with Ana at eleven. Screen time ran high last week; Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday.",
+ "words": [
+  {
+   "word": "Four",
+   "start": 0.03,
+   "end": 0.382
+  },
+  {
+   "word": "meetings",
+   "start": 0.471,
+   "end": 0.911
+  },
+  {
+   "word": "this",
+   "start": 0.999,
+   "end": 1.087
+  },
+  {
+   "word": "week\u2014",
+   "start": 1.176,
+   "end": 1.44
+  },
+  {
+   "word": "Thursday's",
+   "start": 1.77,
+   "end": 2.267
+  },
+  {
+   "word": "the",
+   "start": 2.309,
+   "end": 2.35
+  },
+  {
+   "word": "big",
+   "start": 2.516,
+   "end": 2.682
+  },
+  {
+   "word": "one,",
+   "start": 2.765,
+   "end": 2.931
+  },
+  {
+   "word": "with",
+   "start": 3.179,
+   "end": 3.262
+  },
+  {
+   "word": "Ana",
+   "start": 3.345,
+   "end": 3.677
+  },
+  {
+   "word": "at",
+   "start": 3.76,
+   "end": 3.843
+  },
+  {
+   "word": "eleven.",
+   "start": 3.925,
+   "end": 4.34
+  },
+  {
+   "word": "Screen",
+   "start": 4.93,
+   "end": 5.272
+  },
+  {
+   "word": "time",
+   "start": 5.358,
+   "end": 5.615
+  },
+  {
+   "word": "ran",
+   "start": 5.743,
+   "end": 5.872
+  },
+  {
+   "word": "high",
+   "start": 6.043,
+   "end": 6.3
+  },
+  {
+   "word": "last",
+   "start": 6.385,
+   "end": 6.642
+  },
+  {
+   "word": "week;",
+   "start": 6.728,
+   "end": 7.07
+  },
+  {
+   "word": "Wednesday",
+   "start": 7.43,
+   "end": 7.756
+  },
+  {
+   "word": "evening",
+   "start": 7.838,
+   "end": 8.082
+  },
+  {
+   "word": "is",
+   "start": 8.164,
+   "end": 8.245
+  },
+  {
+   "word": "free,",
+   "start": 8.327,
+   "end": 8.653
+  },
+  {
+   "word": "if",
+   "start": 8.897,
+   "end": 8.979
+  },
+  {
+   "word": "you",
+   "start": 9.02,
+   "end": 9.06
+  },
+  {
+   "word": "want",
+   "start": 9.142,
+   "end": 9.305
+  },
+  {
+   "word": "it",
+   "start": 9.346,
+   "end": 9.386
+  },
+  {
+   "word": "screen-free.",
+   "start": 9.468,
+   "end": 10.12
+  },
+  {
+   "word": "And",
+   "start": 10.61,
+   "end": 10.931
+  },
+  {
+   "word": "your",
+   "start": 11.012,
+   "end": 11.172
+  },
+  {
+   "word": "car",
+   "start": 11.252,
+   "end": 11.493
+  },
+  {
+   "word": "insurance",
+   "start": 11.574,
+   "end": 12.055
+  },
+  {
+   "word": "is",
+   "start": 12.136,
+   "end": 12.216
+  },
+  {
+   "word": "due",
+   "start": 12.296,
+   "end": 12.377
+  },
+  {
+   "word": "on",
+   "start": 12.457,
+   "end": 12.537
+  },
+  {
+   "word": "Thursday.",
+   "start": 12.698,
+   "end": 13.26
+  }
+ ],
+ "duration": 13.32
+}

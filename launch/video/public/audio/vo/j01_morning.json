@@ -1,0 +1,91 @@
+{
+ "text": "Good morning, Sam. Your morning's clear until one \u2014 a good time to finish the chapter four sketches.",
+ "words": [
+  {
+   "word": "Good",
+   "start": 0.05,
+   "end": 0.207
+  },
+  {
+   "word": "morning,",
+   "start": 0.285,
+   "end": 0.52
+  },
+  {
+   "word": "Sam.",
+   "start": 0.794,
+   "end": 0.99
+  },
+  {
+   "word": "Your",
+   "start": 1.44,
+   "end": 1.523
+  },
+  {
+   "word": "morning's",
+   "start": 1.605,
+   "end": 2.019
+  },
+  {
+   "word": "clear",
+   "start": 2.185,
+   "end": 2.35
+  },
+  {
+   "word": "until",
+   "start": 2.557,
+   "end": 2.764
+  },
+  {
+   "word": "one\u2014",
+   "start": 2.929,
+   "end": 3.26
+  },
+  {
+   "word": "a",
+   "start": 3.61,
+   "end": 3.693
+  },
+  {
+   "word": "good",
+   "start": 3.777,
+   "end": 3.943
+  },
+  {
+   "word": "time",
+   "start": 4.027,
+   "end": 4.277
+  },
+  {
+   "word": "to",
+   "start": 4.36,
+   "end": 4.402
+  },
+  {
+   "word": "finish",
+   "start": 4.443,
+   "end": 4.693
+  },
+  {
+   "word": "the",
+   "start": 4.777,
+   "end": 4.818
+  },
+  {
+   "word": "chapter",
+   "start": 4.86,
+   "end": 5.193
+  },
+  {
+   "word": "four",
+   "start": 5.277,
+   "end": 5.443
+  },
+  {
+   "word": "sketches.",
+   "start": 5.527,
+   "end": 6.11
+  }
+ ],
+ "duration": 6.17
+}

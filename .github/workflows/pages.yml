@@ -1,0 +1,113 @@
+# The project's web page, from `site/`, on GitHub Pages.
+#
+# The site is hand-written HTML, CSS and a little JavaScript: nothing is
+# built. What this does is put it together for publishing:
+#
+# - copies `site/` without its working files (`_build/`, the READMEs and
+#   `CNAME.example`);
+# - fetches the launch film from the release tagged `launch-film`, so large
+#   videos never live in git. Each file is optional: whatever is missing, the
+#   page notices and leaves the player (or the whole film section) out;
+# - makes the link-preview URLs (og:image, og:url, twitter:image) absolute
+#   for whatever address Pages serves the site from, project page or custom
+#   domain, since previews need absolute URLs and the source keeps relative
+#   ones so it works anywhere.
+#
+# Turn it on once: Settings -> Pages -> Build and deployment -> Source:
+# "GitHub Actions". See site/README.md.
+
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/pages.yml"]
+  # A new or re-published film: publishing the `launch-film` release
+  # redeploys the page with it. Uploading assets to a release that is
+  # already published does not raise this event; run the workflow by hand.
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time, and never cancel one halfway: a cancelled Pages
+# deployment can leave the previous one half-replaced.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    if: github.event_name != 'release' || github.event.release.tag_name == 'launch-film'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # the checkout, and reading the launch-film release
+      pages: read # configure-pages looks the site up for its address
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Copy the site
+        run: |
+          mkdir -p _site
+          cp -R site/. _site/
+          rm -rf _site/_build _site/CNAME.example
+          find _site -name README.md -delete
+
+      - name: Fetch the film from the launch-film release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          dir=_site/assets/film
+          mkdir -p "$dir"
+          if ! gh release view launch-film --repo "$REPO" >/dev/null 2>&1; then
+            echo "::notice title=No film yet::No release tagged launch-film; the page goes out without the film."
+            exit 0
+          fi
+          for name in jatayu-film.mp4 jatayu-film.webm hero-loop.mp4 poster.jpg jatayu-film.vtt; do
+            if gh release download launch-film --repo "$REPO" --pattern "$name" --dir "$dir" --clobber; then
+              echo "Fetched $name ($(du -h "$dir/$name" | cut -f1))"
+            else
+              echo "::notice title=Film file missing::$name is not on the launch-film release; the page does without it."
+            fi
+          done
+          ls -la "$dir"
+
+      - name: Make link-preview URLs absolute
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          base="${BASE_URL%/}"
+          sed -i \
+            -e "s#property=\"og:url\" content=\"\./\"#property=\"og:url\" content=\"$base/\"#" \
+            -e "s#content=\"assets/og\.png\"#content=\"$base/assets/og.png\"#g" \
+            _site/index.html
+          grep -E 'og:url|og:image"|twitter:image"' _site/index.html
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write # publish the deployment
+      id-token: write # prove to Pages the artifact came from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

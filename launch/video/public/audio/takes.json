@@ -1,0 +1,1889 @@
+{
+ "vo": {
+  "j01_morning": {
+   "text": "Good morning, Sam. Your morning's clear until one — a good time to finish the chapter four sketches.",
+   "say": "Good morning, Sam. Your morning's clear until one — a good time to finish the chapter four sketches.",
+   "chosen": "a",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.45,
+     "score": -0.11,
+     "why": [
+      "clean"
+     ],
+     "cache": "e9a7b2c03feba804.wav",
+     "duration": 6.24,
+     "speech": [
+      0.05,
+      6.11
+     ],
+     "pace": 2.81,
+     "gaps": [
+      0.45,
+      0.35
+     ],
+     "peak": "-5.3",
+     "tail_db": -86.1,
+     "f0_sd": 5.83,
+     "align_end_gap": 0.11,
+     "asr": "Good morning, Sam. Your morning's clear until one. A good time to finish the Chapter 4 sketches.",
+     "word_errors": 0,
+     "max_gap": 0.45,
+     "n_words": 17
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.55,
+     "score": -0.19,
+     "why": [
+      "clean"
+     ],
+     "cache": "ab09e36231e1f790.wav",
+     "duration": 6.08,
+     "speech": [
+      0.05,
+      5.94
+     ],
+     "pace": 2.89,
+     "gaps": [
+      0.44,
+      0.33
+     ],
+     "peak": "-2.5",
+     "tail_db": -86.0,
+     "f0_sd": 5.07,
+     "align_end_gap": 0.1,
+     "asr": "Good morning, Sam. Your morning's clear until one. A good time to finish the chapter four sketches.",
+     "word_errors": 0,
+     "max_gap": 0.44,
+     "n_words": 17
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.65,
+     "score": -0.24,
+     "why": [
+      "clean"
+     ],
+     "cache": "9e603cfc81108188.wav",
+     "duration": 6.0,
+     "speech": [
+      0.05,
+      5.84
+     ],
+     "pace": 2.94,
+     "gaps": [
+      0.43,
+      0.39
+     ],
+     "peak": "-2.7",
+     "tail_db": -86.5,
+     "f0_sd": 5.77,
+     "align_end_gap": 0.08,
+     "asr": "Good morning, Sam. Your morning's clear until 1. A good time to finish the chapter 4 sketches.",
+     "word_errors": 0,
+     "max_gap": 0.43,
+     "n_words": 17
+    }
+   ],
+   "output": {
+    "file": "vo/j01_morning.wav",
+    "duration": 6.17,
+    "voice": "Lily - Velvety Actress",
+    "voice_id": "pFZP5JQG7iQjIQuC4Bku",
+    "speaker": "jatayu",
+    "text": "Good morning, Sam. Your morning's clear until one — a good time to finish the chapter four sketches.",
+    "words_file": "vo/j01_morning.json",
+    "model": "eleven_v4",
+    "take": "a",
+    "seed": 111,
+    "stability": 0.45,
+    "lufs": -16.0,
+    "true_peak": -2.3,
+    "method": "linear, then -0.40 dB",
+    "pauses_pinned": 2,
+    "verified_text": "Good morning, Sam. Your morning's clear until one. A good time to finish the Chapter 4 sketches."
+   }
+  },
+  "j02_weekly": {
+   "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Screen time ran high last week; Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday.",
+   "say": "Four meetings this week — Thursday's the big one, with Ana at eleven. Screen time ran high last week; Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday.",
+   "chosen": "b",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.45,
+     "score": -0.04,
+     "why": [
+      "clean"
+     ],
+     "cache": "083e734f724cc6f8.wav",
+     "duration": 13.36,
+     "speech": [
+      0.02,
+      13.16
+     ],
+     "pace": 2.74,
+     "gaps": [
+      0.3,
+      0.57,
+      0.43,
+      0.53
+     ],
+     "peak": "-3.1",
+     "tail_db": -86.7,
+     "f0_sd": 5.4,
+     "align_end_gap": 0.12,
+     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.57,
+     "n_words": 36
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.55,
+     "score": -0.02,
+     "why": [
+      "clean"
+     ],
+     "cache": "7aa598e98f7e44ca.wav",
+     "duration": 13.44,
+     "speech": [
+      0.03,
+      13.26
+     ],
+     "pace": 2.72,
+     "gaps": [
+      0.33,
+      0.59,
+      0.36,
+      0.49
+     ],
+     "peak": "-1.6",
+     "tail_db": -89.0,
+     "f0_sd": 5.31,
+     "align_end_gap": 0.06,
+     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.59,
+     "n_words": 36
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.65,
+     "score": -5.01,
+     "why": [
+      "abrupt end"
+     ],
+     "cache": "0f7fee23f68b17dc.wav",
+     "duration": 13.36,
+     "speech": [
+      0.0,
+      13.36
+     ],
+     "pace": 2.69,
+     "gaps": [
+      0.31,
+      0.59,
+      0.43,
+      0.43
+     ],
+     "peak": "-2.9",
+     "tail_db": -48.5,
+     "f0_sd": 5.35,
+     "align_end_gap": 0.24,
+     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.59,
+     "n_words": 36
+    }
+   ],
+   "output": {
+    "file": "vo/j02_weekly.wav",
+    "duration": 13.32,
+    "voice": "Lily - Velvety Actress",
+    "voice_id": "pFZP5JQG7iQjIQuC4Bku",
+    "speaker": "jatayu",
+    "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Screen time ran high last week; Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday.",
+    "words_file": "vo/j02_weekly.json",
+    "model": "eleven_v4",
+    "take": "b",
+    "seed": 222,
+    "stability": 0.55,
+    "lufs": -16.0,
+    "true_peak": -2.3,
+    "method": "linear",
+    "pauses_pinned": 4,
+    "verified_text": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday."
+   }
+  },
+  "s01_keepfree": {
+   "text": "Keep Wednesday evening free.",
+   "say": "Keep Wednesday evening free.",
+   "chosen": "a",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.35,
+     "score": 0.0,
+     "why": [
+      "clean"
+     ],
+     "cache": "1d4a5088d202dfce.wav",
+     "duration": 1.92,
+     "speech": [
+      0.03,
+      1.79
+     ],
+     "pace": 2.27,
+     "gaps": [],
+     "peak": "-6.2",
+     "tail_db": -82.6,
+     "f0_sd": 4.16,
+     "align_end_gap": 0.11,
+     "asr": "Keep Wednesday evening free.",
+     "word_errors": 0,
+     "max_gap": 0.0,
+     "n_words": 4
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.45,
+     "score": 0.0,
+     "why": [
+      "clean"
+     ],
+     "cache": "f39995ae74491987.wav",
+     "duration": 1.92,
+     "speech": [
+      0.03,
+      1.8
+     ],
+     "pace": 2.26,
+     "gaps": [],
+     "peak": "-7.5",
+     "tail_db": -65.8,
+     "f0_sd": 4.63,
+     "align_end_gap": 0.12,
+     "asr": "Keep Wednesday evening free.",
+     "word_errors": 0,
+     "max_gap": 0.0,
+     "n_words": 4
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.55,
+     "score": -110.0,
+     "why": [
+      "1 word(s) wrong"
+     ],
+     "cache": "8f7d7af0d4c2555c.wav",
+     "duration": 1.92,
+     "speech": [
+      0.02,
+      1.75
+     ],
+     "pace": 2.31,
+     "gaps": [],
+     "peak": "-6.6",
+     "tail_db": -65.1,
+     "f0_sd": 4.27,
+     "align_end_gap": 0.07,
+     "asr": "Keep Wednesda evening free.",
+     "word_errors": 1,
+     "max_gap": 0.0,
+     "n_words": 4
+    }
+   ],
+   "output": {
+    "file": "vo/s01_keepfree.wav",
+    "duration": 1.85,
+    "voice": "River - Relaxed, Neutral",
+    "voice_id": "SAz9YHcvj6GT2YYXdXww",
+    "speaker": "sam",
+    "text": "Keep Wednesday evening free.",
+    "words_file": "vo/s01_keepfree.json",
+    "model": "eleven_v4",
+    "take": "a",
+    "seed": 111,
+    "stability": 0.35,
+    "lufs": -16.0,
+    "true_peak": -2.4,
+    "method": "linear, then -0.60 dB",
+    "pauses_pinned": 0,
+    "verified_text": "Keep Wednesday evening free."
+   }
+  },
+  "p01_podcast": {
+   "text": "...and people love to say the Stoics were all about control — what you can change, what you can't. But I think that's only half the story—",
+   "say": "It's such a quotable philosophy, and people love to say the Stoics were all about control — what you can change, what you can't. But I think that's only half the story when it comes to Seneca.",
+   "chosen": "c",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.35,
+     "score": -0.11,
+     "why": [
+      "clean"
+     ],
+     "cache": "048d5f9a884c33b3.wav",
+     "duration": 12.48,
+     "speech": [
+      0.04,
+      12.28
+     ],
+     "pace": 2.94,
+     "gaps": [
+      0.35,
+      0.49,
+      0.61,
+      0.17
+     ],
+     "peak": "-2.2",
+     "tail_db": -85.2,
+     "f0_sd": 4.53,
+     "align_end_gap": 0.04,
+     "asr": "It's such a quotable philosophy, and people love to say the Stoics were all about control. What you can change, what you can't, but I think that's only half the story when it comes to Seneca.",
+     "word_errors": 0,
+     "max_gap": 0.61,
+     "n_words": 36
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.45,
+     "score": -0.06,
+     "why": [
+      "clean"
+     ],
+     "cache": "075c8f19344da317.wav",
+     "duration": 12.24,
+     "speech": [
+      0.04,
+      12.1
+     ],
+     "pace": 2.99,
+     "gaps": [
+      0.32,
+      0.15,
+      0.47,
+      0.64,
+      0.23
+     ],
+     "peak": "-2.2",
+     "tail_db": -83.7,
+     "f0_sd": 4.41,
+     "align_end_gap": 0.1,
+     "asr": "It's such a quotable philosophy, and people love to say the Stoics were all about control what you can change, what you can't. But I think that's only half the story when it comes to Seneca.",
+     "word_errors": 0,
+     "max_gap": 0.64,
+     "n_words": 36
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.55,
+     "score": -0.05,
+     "why": [
+      "clean"
+     ],
+     "cache": "b354d50442190c6a.wav",
+     "duration": 12.24,
+     "speech": [
+      0.07,
+      12.06
+     ],
+     "pace": 3.0,
+     "gaps": [
+      0.3,
+      0.47,
+      0.15,
+      0.67,
+      0.22
+     ],
+     "peak": "-1.0",
+     "tail_db": -86.5,
+     "f0_sd": 4.88,
+     "align_end_gap": 0.06,
+     "asr": "It's such a quotable philosophy, and people love to say the Stoics were all about control what you can change, what you can't. But I think that's only half the story when it comes to Seneca.",
+     "word_errors": 0,
+     "max_gap": 0.67,
+     "n_words": 36
+    }
+   ],
+   "output": {
+    "file": "vo/p01_podcast.wav",
+    "duration": 8.4,
+    "voice": "Matilda - Knowledgable, Professional",
+    "voice_id": "XrExE9yKIg1WjnnlVkGX",
+    "speaker": "clara",
+    "text": "...and people love to say the Stoics were all about control — what you can change, what you can't. But I think that's only half the story—",
+    "words_file": "vo/p01_podcast.json",
+    "speaker_file": "vo/p01_podcast_speaker.wav",
+    "model": "eleven_v4",
+    "take": "c",
+    "seed": 333,
+    "stability": 0.55,
+    "lufs": -15.8,
+    "true_peak": -2.1,
+    "method": "linear",
+    "verified_text": "And people love to say the Stoics were all about control what you can change, what you can't. But I think that's only half the story."
+   },
+   "cut": {
+    "start": 2.5,
+    "end": 10.9,
+    "heard": "And people love to say the Stoics were all about control what you can change, what you can't. But I think that's only half the story."
+   }
+  },
+  "s02_stoics": {
+   "text": "She says the Stoics were mostly about control. Is that fair?",
+   "say": "She says the Stoics were mostly about control. Is that fair?",
+   "chosen": "c",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.35,
+     "score": -0.28,
+     "why": [
+      "clean"
+     ],
+     "cache": "d5cedacd8e76b8c9.wav",
+     "duration": 4.4,
+     "speech": [
+      0.05,
+      4.25
+     ],
+     "pace": 2.62,
+     "gaps": [
+      0.49
+     ],
+     "peak": "-5.3",
+     "tail_db": -85.9,
+     "f0_sd": 5.21,
+     "align_end_gap": 0.09,
+     "asr": "She says the stoics were mostly about control. Is that fair?",
+     "word_errors": 0,
+     "max_gap": 0.49,
+     "n_words": 11
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.45,
+     "score": -0.22,
+     "why": [
+      "clean"
+     ],
+     "cache": "8f3d5fd9ee606780.wav",
+     "duration": 4.24,
+     "speech": [
+      0.05,
+      4.15
+     ],
+     "pace": 2.68,
+     "gaps": [
+      0.52
+     ],
+     "peak": "-7.8",
+     "tail_db": -84.5,
+     "f0_sd": 5.12,
+     "align_end_gap": 0.15,
+     "asr": "She says the stoics were mostly about control. Is that fair?",
+     "word_errors": 0,
+     "max_gap": 0.52,
+     "n_words": 11
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.55,
+     "score": -0.17,
+     "why": [
+      "clean"
+     ],
+     "cache": "858527e0dfd04e4b.wav",
+     "duration": 4.16,
+     "speech": [
+      0.02,
+      4.05
+     ],
+     "pace": 2.73,
+     "gaps": [
+      0.45
+     ],
+     "peak": "-5.6",
+     "tail_db": -84.4,
+     "f0_sd": 4.59,
+     "align_end_gap": 0.13,
+     "asr": "She says the stoics were mostly about control. Is that fair?",
+     "word_errors": 0,
+     "max_gap": 0.45,
+     "n_words": 11
+    }
+   ],
+   "output": {
+    "file": "vo/s02_stoics.wav",
+    "duration": 4.11,
+    "voice": "River - Relaxed, Neutral",
+    "voice_id": "SAz9YHcvj6GT2YYXdXww",
+    "speaker": "sam",
+    "text": "She says the Stoics were mostly about control. Is that fair?",
+    "words_file": "vo/s02_stoics.json",
+    "model": "eleven_v4",
+    "take": "c",
+    "seed": 333,
+    "stability": 0.55,
+    "lufs": -16.0,
+    "true_peak": -2.3,
+    "method": "linear, then -0.40 dB",
+    "pauses_pinned": 1,
+    "verified_text": "She says the stoics were mostly about control. Is that fair?"
+   }
+  },
+  "j03_seneca": {
+   "text": "Mostly. Though Seneca leans more on time than control. You wrote about Seneca and time in your journal last month.",
+   "say": "Mostly. Though Seneca leans more on time than control. You wrote about Seneca and time in your journal last month.",
+   "chosen": "a",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.45,
+     "score": -0.13,
+     "why": [
+      "clean"
+     ],
+     "cache": "c92e1339868bb4cb.wav",
+     "duration": 7.92,
+     "speech": [
+      0.05,
+      7.83
+     ],
+     "pace": 2.57,
+     "gaps": [
+      0.52,
+      0.57
+     ],
+     "peak": "-3.6",
+     "tail_db": -83.6,
+     "f0_sd": 5.7,
+     "align_end_gap": 0.07,
+     "asr": "Mostly. Though Seneca leans more on time than control. You wrote about Seneca and time in your journal last month.",
+     "word_errors": 0,
+     "max_gap": 0.57,
+     "n_words": 20
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.55,
+     "score": -0.13,
+     "why": [
+      "clean"
+     ],
+     "cache": "3e18703c8608bda4.wav",
+     "duration": 8.0,
+     "speech": [
+      0.07,
+      7.86
+     ],
+     "pace": 2.57,
+     "gaps": [
+      0.42,
+      0.51
+     ],
+     "peak": "-4.2",
+     "tail_db": -87.4,
+     "f0_sd": 5.7,
+     "align_end_gap": 0.1,
+     "asr": "Mostly, though Seneca leans more on time than control. You wrote about Seneca and time in your journal last month.",
+     "word_errors": 0,
+     "max_gap": 0.51,
+     "n_words": 20
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.65,
+     "score": -0.18,
+     "why": [
+      "clean"
+     ],
+     "cache": "59371fe7ac6add1a.wav",
+     "duration": 8.08,
+     "speech": [
+      0.05,
+      7.98
+     ],
+     "pace": 2.52,
+     "gaps": [
+      0.44,
+      0.58
+     ],
+     "peak": "-3.0",
+     "tail_db": -85.1,
+     "f0_sd": 5.79,
+     "align_end_gap": 0.06,
+     "asr": "Mostly. Though Seneca leans more on time than control. You wrote about Seneca and time in your journal last month.",
+     "word_errors": 0,
+     "max_gap": 0.58,
+     "n_words": 20
+    }
+   ],
+   "output": {
+    "file": "vo/j03_seneca.wav",
+    "duration": 7.89,
+    "voice": "Lily - Velvety Actress",
+    "voice_id": "pFZP5JQG7iQjIQuC4Bku",
+    "speaker": "jatayu",
+    "text": "Mostly. Though Seneca leans more on time than control. You wrote about Seneca and time in your journal last month.",
+    "words_file": "vo/j03_seneca.json",
+    "model": "eleven_v4",
+    "take": "a",
+    "seed": 111,
+    "stability": 0.45,
+    "lufs": -15.9,
+    "true_peak": -2.2,
+    "method": "linear",
+    "pauses_pinned": 2,
+    "verified_text": "Mostly. Though Seneca leans more on time than control. You wrote about Seneca and time in your journal last month."
+   }
+  },
+  "s03_bringup": {
+   "text": "Hm. Bring that up with Ana on Thursday.",
+   "say": "Hm. Bring that up with Ana on Thursday.",
+   "chosen": "b",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.35,
+     "score": -0.11,
+     "why": [
+      "clean"
+     ],
+     "cache": "639ad66e3a6e56c8.wav",
+     "duration": 2.88,
+     "speech": [
+      0.07,
+      2.73
+     ],
+     "pace": 3.01,
+     "gaps": [
+      0.35
+     ],
+     "peak": "-4.6",
+     "tail_db": -85.0,
+     "f0_sd": 5.5,
+     "align_end_gap": 0.09,
+     "asr": "Hmm. Bring that up with Anna on Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.35,
+     "n_words": 8
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.45,
+     "score": -0.06,
+     "why": [
+      "clean"
+     ],
+     "cache": "25526d95bac3246b.wav",
+     "duration": 2.88,
+     "speech": [
+      0.05,
+      2.75
+     ],
+     "pace": 2.96,
+     "gaps": [
+      0.44
+     ],
+     "peak": "-6.0",
+     "tail_db": -86.0,
+     "f0_sd": 5.57,
+     "align_end_gap": 0.11,
+     "asr": "Hmm. Bring that up with Anna on Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.44,
+     "n_words": 8
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.55,
+     "score": -0.14,
+     "why": [
+      "clean"
+     ],
+     "cache": "31e9d33afc84b2f8.wav",
+     "duration": 2.8,
+     "speech": [
+      0.05,
+      2.68
+     ],
+     "pace": 3.04,
+     "gaps": [
+      0.3
+     ],
+     "peak": "-6.1",
+     "tail_db": -85.2,
+     "f0_sd": 5.96,
+     "align_end_gap": 0.12,
+     "asr": "Hmm, bring that up with Anna on Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.3,
+     "n_words": 8
+    }
+   ],
+   "output": {
+    "file": "vo/s03_bringup.wav",
+    "duration": 2.81,
+    "voice": "River - Relaxed, Neutral",
+    "voice_id": "SAz9YHcvj6GT2YYXdXww",
+    "speaker": "sam",
+    "text": "Hm. Bring that up with Ana on Thursday.",
+    "words_file": "vo/s03_bringup.json",
+    "model": "eleven_v4",
+    "take": "b",
+    "seed": 222,
+    "stability": 0.45,
+    "lufs": -16.1,
+    "true_peak": -2.1,
+    "method": "linear",
+    "pauses_pinned": 1,
+    "verified_text": "Hmm. Bring that up with Anna on Thursday."
+   }
+  },
+  "j04_added": {
+   "text": "Added. It'll be on your brief for Thursday.",
+   "say": "Added. It'll be on your brief for Thursday.",
+   "chosen": "b",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.45,
+     "score": -0.35,
+     "why": [
+      "clean"
+     ],
+     "cache": "04594d41ba6bfb91.wav",
+     "duration": 2.8,
+     "speech": [
+      0.02,
+      2.64
+     ],
+     "pace": 3.05,
+     "gaps": [
+      0.41
+     ],
+     "peak": "-1.0",
+     "tail_db": -87.3,
+     "f0_sd": 6.0,
+     "align_end_gap": 0.08,
+     "asr": "Added. It'll be on your brief for Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.41,
+     "n_words": 8
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.55,
+     "score": -0.24,
+     "why": [
+      "clean"
+     ],
+     "cache": "a73f801e7609960d.wav",
+     "duration": 2.88,
+     "speech": [
+      0.02,
+      2.74
+     ],
+     "pace": 2.94,
+     "gaps": [
+      0.46
+     ],
+     "peak": "-2.3",
+     "tail_db": -85.8,
+     "f0_sd": 5.97,
+     "align_end_gap": 0.1,
+     "asr": "Added. It'll be on your brief for Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.46,
+     "n_words": 8
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.65,
+     "score": -0.35,
+     "why": [
+      "clean"
+     ],
+     "cache": "bbb2d12dd6ff33e8.wav",
+     "duration": 2.8,
+     "speech": [
+      0.02,
+      2.64
+     ],
+     "pace": 3.05,
+     "gaps": [
+      0.44
+     ],
+     "peak": "-1.7",
+     "tail_db": -85.7,
+     "f0_sd": 5.6,
+     "align_end_gap": 0.08,
+     "asr": "Added. It'll be on your brief for Thursday.",
+     "word_errors": 0,
+     "max_gap": 0.44,
+     "n_words": 8
+    }
+   ],
+   "output": {
+    "file": "vo/j04_added.wav",
+    "duration": 2.8,
+    "voice": "Lily - Velvety Actress",
+    "voice_id": "pFZP5JQG7iQjIQuC4Bku",
+    "speaker": "jatayu",
+    "text": "Added. It'll be on your brief for Thursday.",
+    "words_file": "vo/j04_added.json",
+    "model": "eleven_v4",
+    "take": "b",
+    "seed": 222,
+    "stability": 0.55,
+    "lufs": -16.2,
+    "true_peak": -2.5,
+    "method": "linear",
+    "pauses_pinned": 1,
+    "verified_text": "Added. It'll be on your brief for Thursday."
+   }
+  },
+  "j05_call": {
+   "text": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April, and copy Ana?",
+   "say": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April, and copy Ana?",
+   "chosen": "a",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.45,
+     "score": -0.33,
+     "why": [
+      "clean"
+     ],
+     "cache": "a78263b9256a4a5b.wav",
+     "duration": 9.44,
+     "speech": [
+      0.04,
+      9.27
+     ],
+     "pace": 3.03,
+     "gaps": [
+      0.31,
+      0.45
+     ],
+     "peak": "-2.9",
+     "tail_db": -85.7,
+     "f0_sd": 5.0,
+     "align_end_gap": 0.07,
+     "asr": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April, and copy Anna?",
+     "word_errors": 0,
+     "max_gap": 0.45,
+     "n_words": 28
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.55,
+     "score": -0.39,
+     "why": [
+      "clean"
+     ],
+     "cache": "7ef377398407bda8.wav",
+     "duration": 9.28,
+     "speech": [
+      0.02,
+      9.08
+     ],
+     "pace": 3.09,
+     "gaps": [
+      0.37,
+      0.45
+     ],
+     "peak": "-2.7",
+     "tail_db": -88.9,
+     "f0_sd": 5.03,
+     "align_end_gap": 0.12,
+     "asr": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April and copy Anna?",
+     "word_errors": 0,
+     "max_gap": 0.45,
+     "n_words": 28
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.65,
+     "score": -0.35,
+     "why": [
+      "clean"
+     ],
+     "cache": "77a0bcafe517705d.wav",
+     "duration": 9.52,
+     "speech": [
+      0.02,
+      9.2
+     ],
+     "pace": 3.05,
+     "gaps": [
+      0.34,
+      0.52
+     ],
+     "peak": "-2.5",
+     "tail_db": -88.9,
+     "f0_sd": 5.15,
+     "align_end_gap": 0.08,
+     "asr": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April, and copy Anna?",
+     "word_errors": 0,
+     "max_gap": 0.52,
+     "n_words": 28
+    }
+   ],
+   "output": {
+    "file": "vo/j05_call.wav",
+    "duration": 9.33,
+    "voice": "Lily - Velvety Actress",
+    "voice_id": "pFZP5JQG7iQjIQuC4Bku",
+    "speaker": "jatayu",
+    "text": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April, and copy Ana?",
+    "words_file": "vo/j05_call.json",
+    "model": "eleven_v4",
+    "take": "a",
+    "seed": 111,
+    "stability": 0.45,
+    "lufs": -16.1,
+    "true_peak": -2.4,
+    "method": "linear",
+    "pauses_pinned": 2,
+    "phone_file": "vo/j05_call_phone.wav",
+    "phone_lufs": -16.2,
+    "verified_text": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April, and copy Anna?"
+   }
+  },
+  "s04_yes": {
+   "text": "Yes, do that.",
+   "say": "Yes, do that.",
+   "chosen": "a",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.35,
+     "score": 0.0,
+     "why": [
+      "clean"
+     ],
+     "cache": "370b2e8c862f2ba5.wav",
+     "duration": 1.6,
+     "speech": [
+      0.02,
+      1.49
+     ],
+     "pace": 2.04,
+     "gaps": [
+      0.25
+     ],
+     "peak": "-2.7",
+     "tail_db": -86.2,
+     "f0_sd": 3.82,
+     "align_end_gap": 0.05,
+     "asr": "Yes, do that.",
+     "word_errors": 0,
+     "max_gap": 0.25,
+     "n_words": 3
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.45,
+     "score": 0.0,
+     "why": [
+      "clean"
+     ],
+     "cache": "9227b8fea1d497ab.wav",
+     "duration": 1.52,
+     "speech": [
+      0.02,
+      1.4
+     ],
+     "pace": 2.17,
+     "gaps": [
+      0.15
+     ],
+     "peak": "-2.2",
+     "tail_db": -86.7,
+     "f0_sd": 4.32,
+     "align_end_gap": 0.04,
+     "asr": "Yes, do that.",
+     "word_errors": 0,
+     "max_gap": 0.15,
+     "n_words": 3
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.55,
+     "score": 0.0,
+     "why": [
+      "clean"
+     ],
+     "cache": "cc7f8115b04b95ea.wav",
+     "duration": 1.6,
+     "speech": [
+      0.02,
+      1.48
+     ],
+     "pace": 2.05,
+     "gaps": [
+      0.18
+     ],
+     "peak": "-2.4",
+     "tail_db": -85.3,
+     "f0_sd": 3.85,
+     "align_end_gap": 0.04,
+     "asr": "Yes, do that.",
+     "word_errors": 0,
+     "max_gap": 0.18,
+     "n_words": 3
+    }
+   ],
+   "output": {
+    "file": "vo/s04_yes.wav",
+    "duration": 1.55,
+    "voice": "River - Relaxed, Neutral",
+    "voice_id": "SAz9YHcvj6GT2YYXdXww",
+    "speaker": "sam",
+    "text": "Yes, do that.",
+    "words_file": "vo/s04_yes.json",
+    "model": "eleven_v4",
+    "take": "a",
+    "seed": 111,
+    "stability": 0.35,
+    "lufs": -15.9,
+    "true_peak": -1.8,
+    "method": "linear",
+    "pauses_pinned": 1,
+    "verified_text": "Yes, do that."
+   }
+  },
+  "j06_approve": {
+   "text": "Drafted. You'll need to approve that in our chat.",
+   "say": "Drafted. You'll need to approve that in our chat.",
+   "chosen": "b",
+   "reason": "best score",
+   "takes": [
+    {
+     "take": "a",
+     "model": "eleven_v4",
+     "seed": 111,
+     "stability": 0.45,
+     "score": -5.25,
+     "why": [
+      "abrupt end"
+     ],
+     "cache": "ba9becf1088baa9d.wav",
+     "duration": 3.12,
+     "speech": [
+      0.07,
+      3.12
+     ],
+     "pace": 2.95,
+     "gaps": [
+      0.43
+     ],
+     "peak": "-2.0",
+     "tail_db": -47.3,
+     "f0_sd": 5.39,
+     "align_end_gap": 0.16,
+     "asr": "Drafted. You'll need to approve that in our chat.",
+     "word_errors": 0,
+     "max_gap": 0.43,
+     "n_words": 9
+    },
+    {
+     "take": "b",
+     "model": "eleven_v4",
+     "seed": 222,
+     "stability": 0.55,
+     "score": -0.21,
+     "why": [
+      "clean"
+     ],
+     "cache": "e45d5730f548a71f.wav",
+     "duration": 3.28,
+     "speech": [
+      0.04,
+      3.13
+     ],
+     "pace": 2.91,
+     "gaps": [
+      0.45
+     ],
+     "peak": "-2.4",
+     "tail_db": -89.2,
+     "f0_sd": 5.49,
+     "align_end_gap": 0.09,
+     "asr": "Drafted. You'll need to approve that in our chat.",
+     "word_errors": 0,
+     "max_gap": 0.45,
+     "n_words": 9
+    },
+    {
+     "take": "c",
+     "model": "eleven_v4",
+     "seed": 333,
+     "stability": 0.65,
+     "score": -0.3,
+     "why": [
+      "clean"
+     ],
+     "cache": "b81997f2f405a688.wav",
+     "duration": 3.2,
+     "speech": [
+      0.07,
+      3.07
+     ],
+     "pace": 3.0,
+     "gaps": [
+      0.43
+     ],
+     "peak": "-1.3",
+     "tail_db": -87.1,
+     "f0_sd": 5.62,
+     "align_end_gap": 0.11,
+     "asr": "Drafted. You'll need to approve that in our chat.",
+     "word_errors": 0,
+     "max_gap": 0.43,
+     "n_words": 9
+    }
+   ],
+   "output": {
+    "file": "vo/j06_approve.wav",
+    "duration": 3.19,
+    "voice": "Lily - Velvety Actress",
+    "voice_id": "pFZP5JQG7iQjIQuC4Bku",
+    "speaker": "jatayu",
+    "text": "Drafted. You'll need to approve that in our chat.",
+    "words_file": "vo/j06_approve.json",
+    "model": "eleven_v4",
+    "take": "b",
+    "seed": 222,
+    "stability": 0.55,
+    "lufs": -16.2,
+    "true_peak": -2.4,
+    "method": "linear",
+    "pauses_pinned": 1,
+    "phone_file": "vo/j06_approve_phone.wav",
+    "phone_lufs": -16.2,
+    "verified_text": "Drafted. You'll need to approve that in our chat."
+   }
+  }
+ },
+ "sfx": {
+  "ui_click": {
+   "prompt": "a single soft click on a laptop trackpad, close and dry, clean premium interface sound, subtle, no reverb",
+   "chosen": 1,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": -3.0,
+     "why": [
+      "2 hits"
+     ],
+     "cache": "ui_click-0-9362e67a23413226.wav",
+     "duration": 0.48,
+     "active": 0.25,
+     "onsets": 2,
+     "peak": "-10.4",
+     "first": 0.0,
+     "crest_db": "23.6",
+     "steadiness_db": 0.0
+    },
+    {
+     "variant": 1,
+     "score": 0.0,
+     "why": [
+      "clean"
+     ],
+     "cache": "ui_click-1-f12876332020c3ec.wav",
+     "duration": 0.48,
+     "active": 0.06,
+     "onsets": 1,
+     "peak": "-3.3",
+     "first": 0.2,
+     "crest_db": "23.5",
+     "steadiness_db": 0.0
+    }
+   ],
+   "output": {
+    "file": "sfx/ui_click.wav",
+    "duration": 0.3,
+    "kind": "oneshot",
+    "loop": false,
+    "channels": 2,
+    "lufs": -29.4,
+    "true_peak": -3.0,
+    "gain_db": 0.3,
+    "variant": 1
+   }
+  },
+  "ui_tap": {
+   "prompt": "a very soft light tap on a glass trackpad, single, delicate, dry, minimal interface sound",
+   "chosen": 0,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": "-0.64",
+     "why": [
+      "clean"
+     ],
+     "cache": "ui_tap-0-cf96f9bb31753413.wav",
+     "duration": 0.48,
+     "active": 0.06,
+     "onsets": 1,
+     "peak": "-4.0",
+     "first": 0.0,
+     "crest_db": "16.4",
+     "steadiness_db": 0.0
+    },
+    {
+     "variant": 1,
+     "score": -50.0,
+     "why": [
+      "near silent"
+     ],
+     "cache": "ui_tap-1-75ff582d4424ab16.wav",
+     "duration": 0.48,
+     "active": 0.48,
+     "onsets": 0,
+     "peak": "-50.9",
+     "first": 0.0,
+     "crest_db": "13.1",
+     "steadiness_db": 0.0
+    },
+    {
+     "variant": 2,
+     "score": "-1.46",
+     "why": [
+      "clean"
+     ],
+     "cache": "ui_tap-2-74161d5523781c79.wav",
+     "duration": 0.48,
+     "active": 0.15,
+     "onsets": 1,
+     "peak": "-9.4",
+     "first": 0.0,
+     "crest_db": "24.6",
+     "steadiness_db": 0.0
+    }
+   ],
+   "output": {
+    "file": "sfx/ui_tap.wav",
+    "duration": 0.15,
+    "kind": "oneshot",
+    "loop": false,
+    "channels": 2,
+    "lufs": -25.0,
+    "true_peak": -6.0,
+    "gain_db": -2.4,
+    "variant": 0
+   }
+  },
+  "key_typing": {
+   "prompt": "light quiet typing on a modern laptop keyboard, steady relaxed pace, soft low-profile keys, close and clean, not a mechanical keyboard, no voices",
+   "chosen": 1,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": -1.3,
+     "why": [
+      "uneven"
+     ],
+     "cache": "key_typing-0-284f0bb053b2e939.wav",
+     "duration": 3.0,
+     "active": 2.8,
+     "onsets": 29,
+     "peak": "-3.3",
+     "first": 0.0,
+     "steadiness_db": 2.6,
+     "repeat_s": 1.91,
+     "repeat_strength": 0.25,
+     "keys_per_s": 10.4
+    },
+    {
+     "variant": 1,
+     "score": -0.45,
+     "why": [
+      "clean"
+     ],
+     "cache": "key_typing-1-5caeaa4f38ee3d79.wav",
+     "duration": 3.0,
+     "active": 2.69,
+     "onsets": 25,
+     "peak": "-4.1",
+     "first": 0.03,
+     "steadiness_db": 0.9,
+     "repeat_s": 1.86,
+     "repeat_strength": 0.22,
+     "keys_per_s": 9.3
+    }
+   ],
+   "output": {
+    "file": "sfx/key_typing.wav",
+    "duration": 2.82,
+    "kind": "timed",
+    "loop": false,
+    "channels": 2,
+    "lufs": -26.0,
+    "true_peak": -2.2,
+    "gain_db": 1.5,
+    "variant": 1
+   }
+  },
+  "whoosh_soft": {
+   "prompt": "a gentle airy whoosh transition, soft and smooth, short, subtle and premium, no impact, no tones",
+   "chosen": 0,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": -1.11,
+     "why": [
+      "clean"
+     ],
+     "cache": "whoosh_soft-0-a696a38d7c3f4dfe.wav",
+     "duration": 0.8,
+     "active": 0.43,
+     "onsets": 1,
+     "peak": "-0.5",
+     "first": 0.0,
+     "steadiness_db": 0.0,
+     "repeat_s": 0.79,
+     "repeat_strength": -0.01
+    },
+    {
+     "variant": 1,
+     "score": -1.65,
+     "why": [
+      "clean"
+     ],
+     "cache": "whoosh_soft-1-52c3360cdc9fe9fd.wav",
+     "duration": 0.8,
+     "active": 0.25,
+     "onsets": 1,
+     "peak": "-1.2",
+     "first": 0.0,
+     "steadiness_db": 0.0,
+     "repeat_s": 0.79,
+     "repeat_strength": -0.01
+    }
+   ],
+   "output": {
+    "file": "sfx/whoosh_soft.wav",
+    "duration": 0.65,
+    "kind": "timed",
+    "loop": false,
+    "channels": 2,
+    "lufs": -23.0,
+    "true_peak": -5.6,
+    "gain_db": -5.1,
+    "variant": 0
+   }
+  },
+  "whoosh_slide": {
+   "prompt": "a soft airy swell as glass panels slide together, smooth rising whoosh that settles gently, subtle premium transition, no impact, no tones",
+   "chosen": 1,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": -0.72,
+     "why": [
+      "clean"
+     ],
+     "cache": "whoosh_slide-0-f4e9e26485f562fe.wav",
+     "duration": 1.2,
+     "active": 0.96,
+     "onsets": 0,
+     "peak": "-3.9",
+     "first": 0.01,
+     "steadiness_db": 0.0,
+     "repeat_s": 1.05,
+     "repeat_strength": 0.1
+    },
+    {
+     "variant": 1,
+     "score": -0.3,
+     "why": [
+      "clean"
+     ],
+     "cache": "whoosh_slide-1-049a08ec5bb34cb2.wav",
+     "duration": 1.2,
+     "active": 1.1,
+     "onsets": 0,
+     "peak": "-3.7",
+     "first": 0.0,
+     "steadiness_db": 0.0,
+     "repeat_s": 0.3,
+     "repeat_strength": 0.03
+    }
+   ],
+   "output": {
+    "file": "sfx/whoosh_slide.wav",
+    "duration": 1.2,
+    "kind": "timed",
+    "loop": false,
+    "channels": 2,
+    "lufs": -22.0,
+    "true_peak": -10.7,
+    "gain_db": -7.6,
+    "variant": 1
+   }
+  },
+  "card_pop": {
+   "prompt": "a tiny soft pop with a delicate glassy chime as a card appears on screen, gentle premium interface sound, very short",
+   "chosen": 0,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": -0.09,
+     "why": [
+      "clean"
+     ],
+     "cache": "card_pop-0-e3f7fdf900ab61be.wav",
+     "duration": 0.48,
+     "active": 0.05,
+     "onsets": 1,
+     "peak": "-3.3",
+     "first": 0.03,
+     "crest_db": "13.6",
+     "steadiness_db": 0.0,
+     "flatness": 0.023,
+     "centroid_hz": 1188
+    },
+    {
+     "variant": 1,
+     "score": -50.0,
+     "why": [
+      "near silent"
+     ],
+     "cache": "card_pop-1-776076b56a0616c8.wav",
+     "duration": 0.48,
+     "active": 0.48,
+     "onsets": 0,
+     "peak": "-40.8",
+     "first": 0.0,
+     "crest_db": "17.2",
+     "steadiness_db": 0.0,
+     "flatness": 0.34,
+     "centroid_hz": 4898
+    },
+    {
+     "variant": 2,
+     "score": -0.23,
+     "why": [
+      "clean"
+     ],
+     "cache": "card_pop-2-02f747be320591d4.wav",
+     "duration": 0.48,
+     "active": 0.37,
+     "onsets": 0,
+     "peak": "-28.1",
+     "first": 0.0,
+     "crest_db": "12.9",
+     "steadiness_db": 0.0,
+     "flatness": 0.058,
+     "centroid_hz": 1308
+    }
+   ],
+   "output": {
+    "file": "sfx/card_pop.wav",
+    "duration": 0.105,
+    "kind": "oneshot",
+    "loop": false,
+    "channels": 2,
+    "lufs": -23.0,
+    "true_peak": -3.7,
+    "gain_db": -0.4,
+    "variant": 0
+   }
+  },
+  "phone_ring": {
+   "prompt": "a gentle modern phone ringtone, soft warm synth plucks playing a simple calm rising three-note phrase that repeats, clean and pleasant, original melody",
+   "chosen": 0,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": 0.94,
+     "why": [
+      "clean"
+     ],
+     "cache": "phone_ring-0-ffa82a50333c671e.wav",
+     "duration": 4.0,
+     "active": 3.3,
+     "onsets": 18,
+     "peak": "-4.7",
+     "first": 0.0,
+     "steadiness_db": 14.0,
+     "flatness": 0.011,
+     "centroid_hz": 725,
+     "repeat_s": 2.0,
+     "repeat_strength": 0.49
+    },
+    {
+     "variant": 1,
+     "score": 0.91,
+     "why": [
+      "clean"
+     ],
+     "cache": "phone_ring-1-cbe8989cfb146247.wav",
+     "duration": 4.0,
+     "active": 3.32,
+     "onsets": 17,
+     "peak": "-4.5",
+     "first": 0.0,
+     "steadiness_db": 15.3,
+     "flatness": 0.018,
+     "centroid_hz": 754,
+     "repeat_s": 2.0,
+     "repeat_strength": 0.49
+    }
+   ],
+   "output": {
+    "file": "sfx/phone_ring.wav",
+    "duration": 3.97,
+    "kind": "timed",
+    "loop": false,
+    "channels": 2,
+    "lufs": -21.0,
+    "true_peak": -7.8,
+    "gain_db": -3.1,
+    "variant": 0
+   }
+  },
+  "sent_swoosh": {
+   "prompt": "a soft quick swoosh of a message being sent, light airy upward whoosh, subtle and premium, short",
+   "chosen": 0,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": 0.0,
+     "why": [
+      "clean"
+     ],
+     "cache": "sent_swoosh-0-2f3896a4d4039094.wav",
+     "duration": 0.6,
+     "active": 0.47,
+     "onsets": 0,
+     "peak": "-18.6",
+     "first": 0.0,
+     "crest_db": "14.7",
+     "steadiness_db": 0.0
+    },
+    {
+     "variant": 1,
+     "score": -2.0,
+     "why": [
+      "clipped"
+     ],
+     "cache": "sent_swoosh-1-30159043ef273821.wav",
+     "duration": 0.6,
+     "active": 0.33,
+     "onsets": 1,
+     "peak": "-0.0",
+     "first": 0.01,
+     "crest_db": "15.8",
+     "steadiness_db": 0.0
+    }
+   ],
+   "output": {
+    "file": "sfx/sent_swoosh.wav",
+    "duration": 0.6,
+    "kind": "oneshot",
+    "loop": false,
+    "channels": 2,
+    "lufs": -23.0,
+    "true_peak": -9.4,
+    "gain_db": 9.2,
+    "variant": 0
+   }
+  },
+  "lock_click": {
+   "prompt": "a soft mechanical latch clicking shut, small precise lock click, muted and solid, premium, dry",
+   "chosen": 0,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": -3.0,
+     "why": [
+      "3 hits"
+     ],
+     "cache": "lock_click-0-e469213dc4d46751.wav",
+     "duration": 0.6,
+     "active": 0.28,
+     "onsets": 3,
+     "peak": "-4.0",
+     "first": 0.14,
+     "crest_db": "26.7",
+     "steadiness_db": 0.0
+    },
+    {
+     "variant": 1,
+     "score": -3.1,
+     "why": [
+      "3 hits",
+      "long"
+     ],
+     "cache": "lock_click-1-c78dda8f1a4f7ddc.wav",
+     "duration": 0.6,
+     "active": 0.46,
+     "onsets": 3,
+     "peak": "-7.4",
+     "first": 0.01,
+     "crest_db": "29.9",
+     "steadiness_db": 0.0
+    }
+   ],
+   "output": {
+    "file": "sfx/lock_click.wav",
+    "duration": 0.335,
+    "kind": "oneshot",
+    "loop": false,
+    "channels": 2,
+    "lufs": -25.0,
+    "true_peak": -3.0,
+    "gain_db": 1.0,
+    "variant": 0
+   }
+  },
+  "notification": {
+   "prompt": "a soft single notification chime, one warm glassy tone, gentle short decay, premium interface sound",
+   "chosen": 1,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": -0.13,
+     "why": [
+      "clean"
+     ],
+     "cache": "notification-0-03cf0f68aebd4353.wav",
+     "duration": 1.2,
+     "active": 0.63,
+     "onsets": 0,
+     "peak": "-17.4",
+     "first": 0.0,
+     "crest_db": "12.4",
+     "steadiness_db": 0.0,
+     "flatness": 0.033,
+     "centroid_hz": 969
+    },
+    {
+     "variant": 1,
+     "score": -0.06,
+     "why": [
+      "clean"
+     ],
+     "cache": "notification-1-8ed8341ce0ece456.wav",
+     "duration": 1.2,
+     "active": 0.64,
+     "onsets": 0,
+     "peak": "-7.4",
+     "first": 0.0,
+     "crest_db": "10.4",
+     "steadiness_db": 0.0,
+     "flatness": 0.014,
+     "centroid_hz": 644
+    }
+   ],
+   "output": {
+    "file": "sfx/notification.wav",
+    "duration": 0.93,
+    "kind": "oneshot",
+    "loop": false,
+    "channels": 2,
+    "lufs": -22.0,
+    "true_peak": -9.7,
+    "gain_db": -2.2,
+    "variant": 1
+   }
+  },
+  "street_ambience": {
+   "prompt": "quiet ambience of a Lisbon city street on a calm morning, birds chirping, a distant tram rolling on rails far away, light breeze, faint far-off footsteps, no music, no close voices",
+   "chosen": 1,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": "-1.6",
+     "why": [
+      "clean"
+     ],
+     "cache": "street_ambience-0-e3e4ba60a62bd037.wav",
+     "duration": 10.0,
+     "active": 10.0,
+     "onsets": 8,
+     "peak": "-30.4",
+     "first": 0.0,
+     "steadiness_db": 0.9,
+     "seam_db": "3.2",
+     "seam_jump": 0.02,
+     "hum_line_db": 10.1
+    },
+    {
+     "variant": 1,
+     "score": "-0.4",
+     "why": [
+      "clean"
+     ],
+     "cache": "street_ambience-1-058f16fda9b821d9.wav",
+     "duration": 10.0,
+     "active": 10.0,
+     "onsets": 3,
+     "peak": "-32.5",
+     "first": 0.0,
+     "steadiness_db": 1.0,
+     "seam_db": "0.8",
+     "seam_jump": 0.03,
+     "hum_line_db": 8.6
+    }
+   ],
+   "output": {
+    "file": "sfx/street_ambience.wav",
+    "duration": 10.0,
+    "kind": "loop",
+    "loop": true,
+    "channels": 2,
+    "lufs": -27.0,
+    "true_peak": -14.9,
+    "gain_db": 23.3,
+    "note": "seamless loop; 90 Hz high-pass applied circularly",
+    "variant": 1
+   }
+  },
+  "room_tone": {
+   "prompt": "very quiet indoor room tone, the soft still air of a calm apartment, faint distant city hush through a window, no hum, no voices, no music",
+   "chosen": 0,
+   "reason": "best score",
+   "variants": [
+    {
+     "variant": 0,
+     "score": "-0.1",
+     "why": [
+      "clean"
+     ],
+     "cache": "room_tone-0-e23df8e804cfae1a.wav",
+     "duration": 10.0,
+     "active": 10.0,
+     "onsets": 7,
+     "peak": "-35.8",
+     "first": 0.0,
+     "steadiness_db": 0.7,
+     "seam_db": "0.2",
+     "seam_jump": 0.01,
+     "hum_line_db": 9.8
+    },
+    {
+     "variant": 1,
+     "score": "-0.55",
+     "why": [
+      "clean"
+     ],
+     "cache": "room_tone-1-f0610d1eff97c513.wav",
+     "duration": 10.0,
+     "active": 10.0,
+     "onsets": 3,
+     "peak": "-33.6",
+     "first": 0.0,
+     "steadiness_db": 0.6,
+     "seam_db": "1.1",
+     "seam_jump": 0.02,
+     "hum_line_db": 9.0
+    }
+   ],
+   "output": {
+    "file": "sfx/room_tone.wav",
+    "duration": 10.0,
+    "kind": "loop",
+    "loop": true,
+    "channels": 2,
+    "lufs": -34.0,
+    "true_peak": -22.5,
+    "gain_db": 20.4,
+    "note": "seamless loop; 90 Hz high-pass applied circularly",
+    "variant": 0
+   }
+  }
+ }
+}
