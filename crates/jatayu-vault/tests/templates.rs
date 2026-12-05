@@ -1,11 +1,10 @@
-//! Templates over a real SQLite backend: the one-time move of the meeting
-//! settings' own templates into the shared table, and a journal choosing
-//! one for a day.
+//! Templates over a real SQLite backend: the shared table, and a journal
+//! choosing one for a day.
 
 mod support;
 use support::vault;
 
-use jatayu_core::meeting::{MeetingSettings, NoteTemplate};
+use jatayu_core::meeting::MeetingSettings;
 use jatayu_core::template::{JournalTemplates, Template, TemplateRule, TemplateUse, When};
 use jatayu_core::{Entry, Journal, TemplateId};
 use jiff::civil::Date;
@@ -23,56 +22,17 @@ fn a_new_vault_has_the_meeting_starter_and_it_stays_deleted() {
     assert_eq!(all.len(), 1, "{all:?}");
     assert_eq!(all[0].id, starter_id());
     assert_eq!(all[0].uses, vec![TemplateUse::Meetings]);
-    assert!(vault.meeting_settings().unwrap().templates_moved);
-    assert_eq!(vault.templates().unwrap().len(), 1, "moved once, not on every read");
+    assert_eq!(vault.templates().unwrap().len(), 1, "seeded once, not on every read");
 
     vault.delete_template(starter_id()).unwrap();
     assert!(vault.templates().unwrap().is_empty());
 
-    // A form that knows nothing of the flag saves the settings -- serde's
-    // default seeds the starter again and says nothing has been moved. The
-    // vault must not take its word for it.
+    // Saving the meeting settings does not seed the starter again.
     vault.save_meeting_settings(&MeetingSettings::default()).unwrap();
     assert!(vault.templates().unwrap().is_empty(), "a deleted starter must stay deleted");
 
     // And a meeting still has something to be written from.
     assert_eq!(vault.meeting_template(None).id, starter_id());
-}
-
-#[test]
-fn an_older_builds_meeting_templates_move_in_order_and_keep_their_ids() {
-    let dir = tempfile::tempdir().unwrap();
-    let vault = vault(dir.path());
-    let standup = NoteTemplate {
-        id: TemplateId::new(),
-        name: "Standup".into(),
-        body: "## Yesterday\n## Today\n".into(),
-    };
-    let retro =
-        NoteTemplate { id: TemplateId::new(), name: "Retro".into(), body: "## Wins\n".into() };
-    // What an older build saved: the list inside the settings, no flag. Its
-    // own default named the retro.
-    let legacy = MeetingSettings {
-        legacy_templates: vec![standup.clone(), retro.clone()],
-        default_template: Some(retro.id),
-        templates_moved: false,
-        ..MeetingSettings::default()
-    };
-    save_raw_settings(&vault, &legacy);
-
-    let all = vault.templates().unwrap();
-    let names: Vec<&str> = all.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, vec!["Standup", "Retro"], "the settings' order, which decided the fallback");
-    assert!(all.iter().all(|t| t.uses == vec![TemplateUse::Meetings]));
-    assert_eq!(all[1].id, retro.id);
-    assert_eq!(vault.meeting_template(None).id, retro.id, "the default still applies");
-    assert_eq!(vault.meeting_template(Some(standup.id)).id, standup.id);
-}
-
-/// Write meeting settings the way an older build did: the list inside them,
-/// no flag, and nothing in the templates table.
-fn save_raw_settings(vault: &jatayu_core::Vault, settings: &MeetingSettings) {
-    vault.put_meeting_settings_as_an_older_build_did(settings).unwrap();
 }
 
 #[test]

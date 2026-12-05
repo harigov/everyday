@@ -331,7 +331,7 @@ fn write_wav(path: &Path, samples: &[i16]) {
 }
 
 /// A design-sync call: the owner (mic track, silent on this machine -- see
-/// this module's doc) and two attendees, Priya and Sam, on the system
+/// this module's doc) and two attendees, Petra and Sam, on the system
 /// track. The exact conversation `meeting_pipeline_e2e.rs` already proved
 /// clusters as two distinct voices against real local Parakeet and real
 /// embeddings; reused verbatim here rather than invented afresh, so a
@@ -344,7 +344,7 @@ const SCRIPT: &[(&str, Voice, &str)] = &[
         "Thanks for joining, let's talk through the launch plan for the new pricing page.",
     ),
     (
-        "Priya",
+        "Petra",
         Voice::Ryan,
         "Design is done on my side. The only open question is whether we ship the annual discount at launch, or hold it back a week.",
     ),
@@ -360,12 +360,12 @@ const SCRIPT: &[(&str, Voice, &str)] = &[
     ),
     ("Sam", Voice::Amy, "Yes, I will have numbers by Thursday morning."),
     (
-        "Priya",
+        "Petra",
         Voice::Ryan,
         "I will get the launch email drafted this week, so it is ready whichever day we pick.",
     ),
     ("owner", Voice::Amy, "Sounds good. What is still open after that?"),
-    ("Priya", Voice::Ryan, "We have not decided who announces it in the public changelog."),
+    ("Petra", Voice::Ryan, "We have not decided who announces it in the public changelog."),
     ("Sam", Voice::Amy, "I can write the changelog entry once the email copy is finished."),
     (
         "owner",
@@ -377,7 +377,7 @@ const SCRIPT: &[(&str, Voice, &str)] = &[
 const GAP_MS: u64 = 700;
 
 struct Conversation {
-    /// Priya + Sam, played into the system/loopback sink.
+    /// Petra + Sam, played into the system/loopback sink.
     system: PathBuf,
     attendees: Vec<String>,
     total_secs: f64,
@@ -778,11 +778,11 @@ async fn local_parakeet_hears_a_real_call_through_real_capture_and_writes_a_note
     );
     assert!(
         system_speakers.len() >= 2,
-        "expected at least two system-track speakers (Priya, Sam), got {}",
+        "expected at least two system-track speakers (Petra, Sam), got {}",
         system_speakers.len()
     );
 
-    // Only words from the *system*-track lines (Priya's and Sam's) --
+    // Only words from the *system*-track lines (Petra's and Sam's) --
     // "pricing" is said only in the owner's opening line, which lives on
     // the mic track this scenario leaves genuinely silent (see this
     // module's doc), so it is never expected to show up here.
@@ -836,7 +836,7 @@ async fn the_watcher_offers_always_mode_starts_capture_and_ask_mode_does_not() {
     harness.service.set_events(Arc::new(sink.clone()));
 
     let (calendar, _area) = calendar_with_area(&harness.vault);
-    let always_attendee = vec!["Priya <priya@example.com>".to_string()];
+    let always_attendee = vec!["Petra <petra@example.com>".to_string()];
     let always_event = online_event(calendar.id, 0, &always_attendee);
     seed_event(&harness.vault, calendar.id, &always_event);
 

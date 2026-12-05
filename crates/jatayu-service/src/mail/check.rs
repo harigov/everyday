@@ -727,7 +727,7 @@ fn check_number(value: &Value) -> Option<usize> {
 mod tests {
     use super::*;
 
-    const SIGNED: &str = r#"<div data-signature=""><p>Hari G</p><p>ViyaMD</p></div>"#;
+    const SIGNED: &str = r#"<div data-signature=""><p>Sam W</p><p>Northwind</p></div>"#;
     const QUOTE: &str = r#"<p>On Thu, 5 Nov 2026 at 08:00, Dana Scully wrote:</p><blockquote type="cite"><p>Do you have an hour next week?</p></blockquote>"#;
 
     fn checks(of: &[&str]) -> Vec<String> {
@@ -742,8 +742,8 @@ mod tests {
         let words = own_words(&body);
         assert!(words.contains("Hi Dana,"), "{words}");
         assert!(words.contains("Tuesday works for me."), "{words}");
-        assert!(!words.contains("ViyaMD"), "{words}");
-        assert!(!words.contains("Hari G"), "{words}");
+        assert!(!words.contains("Northwind"), "{words}");
+        assert!(!words.contains("Sam W"), "{words}");
         assert!(!words.contains("hour next week"), "{words}");
         assert!(!words.contains("wrote:"), "{words}");
     }
@@ -753,23 +753,23 @@ mod tests {
         let words = own_words(&format!("<p>Hello.</p>{SIGNED}<p>PS: bring the deck.</p>"));
         assert!(words.contains("Hello."), "{words}");
         assert!(words.contains("PS: bring the deck."), "{words}");
-        assert!(!words.contains("ViyaMD"), "{words}");
+        assert!(!words.contains("Northwind"), "{words}");
     }
 
     #[test]
     fn a_signature_with_a_block_inside_it_goes_whole() {
         let signed =
-            r#"<div data-signature=""><div><p>Hari G</p></div><p>ViyaMD</p></div><p>After.</p>"#;
+            r#"<div data-signature=""><div><p>Sam W</p></div><p>Northwind</p></div><p>After.</p>"#;
         let words = own_words(&format!("<p>Before.</p>{signed}"));
         assert!(words.contains("Before.") && words.contains("After."), "{words}");
-        assert!(!words.contains("ViyaMD") && !words.contains("Hari G"), "{words}");
+        assert!(!words.contains("Northwind") && !words.contains("Sam W"), "{words}");
     }
 
     #[test]
     fn a_signature_that_is_never_closed_runs_to_the_end() {
-        let words = own_words(r#"<p>Hello.</p><div data-signature=""><p>Hari G</p>"#);
+        let words = own_words(r#"<p>Hello.</p><div data-signature=""><p>Sam W</p>"#);
         assert!(words.contains("Hello."), "{words}");
-        assert!(!words.contains("Hari G"), "{words}");
+        assert!(!words.contains("Sam W"), "{words}");
     }
 
     #[test]
@@ -846,17 +846,17 @@ mod tests {
 
     #[test]
     fn the_signature_is_shown_as_added_automatically_and_the_date_opens_the_message() {
-        let email = Email { signature: "Hari G ViyaMD".into(), ..email() };
+        let email = Email { signature: "Sam W Northwind".into(), ..email() };
         let text = email.text();
         let (head, body) = text.split_once("body:\n").unwrap();
         assert!(
-            head.contains("signature, added under the body automatically: Hari G ViyaMD\n"),
+            head.contains("signature, added under the body automatically: Sam W Northwind\n"),
             "{text}"
         );
-        assert!(!body.contains("ViyaMD"), "not mixed into the person's words: {text}");
+        assert!(!body.contains("Northwind"), "not mixed into the person's words: {text}");
 
         let content = email.content();
-        assert_eq!(content.fields["signature"], "Hari G ViyaMD");
+        assert_eq!(content.fields["signature"], "Sam W Northwind");
         assert_eq!(content.fields["today"], "Today is Tuesday 24 November 2026.");
         assert!(
             content.text.starts_with("Today is Tuesday 24 November 2026.\nto: "),
@@ -875,17 +875,17 @@ mod tests {
     #[test]
     fn a_signature_is_read_the_way_compose_finds_it() {
         let body = format!("<p>Hello.</p>{SIGNED}{QUOTE}");
-        assert_eq!(signature_text(&body), "Hari G ViyaMD");
+        assert_eq!(signature_text(&body), "Sam W Northwind");
         assert_eq!(signature_text("<p>Hello.</p>"), "", "none");
         // Under the quote it is the quoted message's, not the person's.
         let quoted_sig = format!("<p>Hello.</p>{QUOTE}{SIGNED}");
         assert_eq!(signature_text(&quoted_sig), "");
         // A block inside it, two of them, and one that never closes.
         let nested =
-            r#"<div data-signature=""><div><p>Hari G</p></div><p>ViyaMD</p></div><p>After.</p>"#;
-        assert_eq!(signature_text(nested), "Hari G ViyaMD");
-        let open = r#"<p>Hello.</p><div data-signature=""><p>Hari G</p>"#;
-        assert_eq!(signature_text(open), "Hari G");
+            r#"<div data-signature=""><div><p>Sam W</p></div><p>Northwind</p></div><p>After.</p>"#;
+        assert_eq!(signature_text(nested), "Sam W Northwind");
+        let open = r#"<p>Hello.</p><div data-signature=""><p>Sam W</p>"#;
+        assert_eq!(signature_text(open), "Sam W");
         let long = format!(r#"<div data-signature=""><p>{}</p></div>"#, "word ".repeat(200));
         assert_eq!(signature_text(&long).chars().count(), SIGNATURE_MAX_CHARS);
     }

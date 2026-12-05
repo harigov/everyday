@@ -3,9 +3,8 @@
  * `voicetyping/`) share: show the theme the main window chose, find the
  * window's root element, mount its component.
  *
- * The side-effect imports -- `lib/legacy` first, then the three stylesheets --
- * stay in each window's `main.ts`: they must run before anything here reads
- * the theme, and `scripts/legacy.test.mjs` looks for `lib/legacy` there.
+ * The side-effect imports of the three stylesheets stay in each window's
+ * `main.ts`: they must run before anything here reads the theme.
  */
 import { mount, type Component } from 'svelte'
 import { parseThemeChoice, resolveTheme, showTheme, watchSystemScheme } from './themes'

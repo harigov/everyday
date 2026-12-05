@@ -6,22 +6,6 @@
 //! [`SecretStore`]. Nothing here hands a key out except
 //! [`Vault::model_access`], which is the one door a caller about to open a
 //! socket goes through.
-//!
-//! # Carried over once, at unlock
-//!
-//! A vault from before the models were application settings has them in the
-//! assistant's record, and one key beside it in `agent_secret`. They are
-//! moved -- the record written, the key filed under the endpoint it was used
-//! for -- by [`Vault::carry_over_models`], which unlock runs once the store is
-//! open, under the vault's exclusive lock, and which writes only if no record
-//! is there yet. So every read in this file is a read: a reader can never
-//! race a save and put the defaults back over it, and a client allowed only
-//! to read cannot set a migration off. A process that may not write -- the
-//! vault's lock is held elsewhere -- reads the old record and the old key in
-//! place, through the same functions, until one that can write moves them.
-//!
-//! The speech model is carried the same way and on the same terms, from
-//! where meeting notes kept it -- see [`Vault::carry_over_speech`].
 
 use std::collections::BTreeMap;
 
@@ -72,50 +56,10 @@ impl Vault {
         })
     }
 
-    /// Move a pre-tier vault's models and key out of the assistant's record,
-    /// if they are still there. Called by unlock; harmless to call again.
-    ///
-    /// Inside one exclusive section, and only when there is no record yet:
-    /// two of these cannot both write, and one cannot write over a record
-    /// somebody saved in the meantime. The carried record is written as it
-    /// was, without today's validation -- it was valid by the rules it was
-    /// saved under, and a rule added since must not make it impossible to
-    /// carry, and so impossible to open the pane that would fix it. A tier it
-    /// leaves broken says so when it is used; see [`Vault::model_access`].
-    pub(super) fn carry_over_models(&self) -> Result<()> {
-        self.writable()?;
-        self.write(|u| carry_over(u.store.as_ref()))
-    }
-
-    /// Move meeting notes' transcriber, its language and its key into the
-    /// models, if they are still where builds before the speech model kept
-    /// them. Called by unlock, after [`Vault::carry_over_models`]; harmless
-    /// to call again.
-    ///
-    /// On the terms that one is on, for the same reasons: one exclusive
-    /// section, so it cannot race a save; nothing written over a speech model
-    /// somebody already chose; the carried choice written as it was, without
-    /// today's validation (a compatible server over plain http to another
-    /// machine was allowed then, and says why it cannot be used when it is
-    /// next asked for); and every writer of the models or the meeting
-    /// settings runs it first, so none of them can strand what it moves. A
-    /// process that cannot write reads the old choice and key in place, see
-    /// `Models::read`. Done once: [`MeetingSettings::speech_moved`] says so
-    /// afterwards. See `move_speech` for the order the steps are taken in,
-    /// which is what makes an interrupted move safe to finish later.
-    ///
-    /// [`MeetingSettings::speech_moved`]: crate::meeting::MeetingSettings::speech_moved
-    pub(super) fn carry_over_speech(&self) -> Result<()> {
-        self.writable()?;
-        self.write(|u| move_speech(u.store.as_ref()))
-    }
-
     /// Replace the models.
     ///
-    /// Three things happen with the write, and belong with it rather than
-    /// with whoever called: the old record and key are carried over first if
-    /// they never were -- the speech model's from meeting notes too -- so
-    /// this cannot strand them; keys for endpoints no card points at any
+    /// Two things happen with the write, and belong with it rather than
+    /// with whoever called: keys for endpoints no card points at any
     /// more are forgotten, so a key cannot linger out of sight and come back
     /// into use when a model is pointed back; and if the endpoints mail may
     /// go to changed, every account's mail acknowledgement is cleared, since
@@ -131,8 +75,6 @@ impl Vault {
         self.writable()?;
         let (before, fewer) = self.write(|u| {
             let store = u.store.as_ref();
-            carry_over(store)?;
-            move_speech(store)?;
             let old = Models::read(store)?.settings;
             settings.validate_changed_from(&old)?;
             let before = old.acknowledgement_name();
@@ -176,8 +118,6 @@ impl Vault {
         }
         self.write(|u| {
             let store = u.store.as_ref();
-            carry_over(store)?;
-            move_speech(store)?;
             let settings = Models::read(store)?.settings;
             let endpoint = key_endpoint(&settings, slot)?;
             let mut keys = read_keys(store)?;
@@ -193,8 +133,6 @@ impl Vault {
         self.writable()?;
         self.write(|u| {
             let store = u.store.as_ref();
-            carry_over(store)?;
-            move_speech(store)?;
             let settings = Models::read(store)?.settings;
             let endpoint = key_endpoint(&settings, slot)?;
             let mut keys = read_keys(store)?;
@@ -514,184 +452,18 @@ fn served_by(server: &ModelSettings, slot: ModelSlot, own: &ModelSettings) -> bo
 struct Models {
     settings: ModelSettings,
     keys: ModelKeys,
-    /// The assistant's key from before the tiers, still in `agent_secret`
-    /// because no process that could write has carried it over yet. It
-    /// answers for the endpoint it was used for, which is every carried
-    /// tier's -- they shared one connection.
-    legacy_key: Option<String>,
-    /// Meeting notes' own transcriber key from before the speech model, for
-    /// the same reason: no process that could write has moved it yet. It
-    /// answers for the speech model it was stored beside, which is the one
-    /// in `settings` whenever this is set.
-    legacy_speech_key: Option<String>,
 }
 
 impl Models {
-    /// Read the models as they stand -- and, where no process that could
-    /// write has carried them over yet, as they will stand once one has:
-    /// the assistant's old record and key in place of a models record, and
-    /// meeting notes' old transcriber and key in place of a speech model.
+    /// Read the models as they stand: the defaults where none were saved.
     fn read(store: &dyn JournalStore) -> Result<Models> {
         let keys = read_keys(store)?;
-        let (mut settings, legacy_key) = match store.model_settings()? {
-            Some(settings) => (settings, None),
-            None => (carried(store)?, legacy_key(store)?),
-        };
-        let mut legacy_speech_key = None;
-        if settings.speech.is_none()
-            && let Some((speech, key)) = unmoved_speech(store)?
-        {
-            settings.speech = Some(speech);
-            legacy_speech_key = key;
-        }
-        Ok(Models { settings, keys, legacy_key, legacy_speech_key })
+        let settings = store.model_settings()?.unwrap_or_default();
+        Ok(Models { settings, keys })
     }
 
     fn key_for(&self, endpoint: &str) -> Option<&str> {
-        self.keys
-            .get(endpoint)
-            .map(String::as_str)
-            .or_else(|| {
-                let legacy = self.legacy_key.as_deref()?;
-                (self.settings.medium.endpoint() == endpoint).then_some(legacy)
-            })
-            .or_else(|| {
-                let legacy = self.legacy_speech_key.as_deref()?;
-                let speech = self.settings.speech.as_ref()?.endpoint()?;
-                (speech == endpoint).then_some(legacy)
-            })
-    }
-}
-
-/// Meeting notes' transcriber and language as a speech model, with the key
-/// stored beside it, while they have not been moved: what a process that
-/// cannot write reads in place of the speech model it would have carried.
-///
-/// Lenient on purpose. Every model -- the assistant's, the quick asks' --
-/// is read through `Models::read`, and meeting settings that cannot be read
-/// must cost meeting notes their transcriber, not the whole app its models.
-fn unmoved_speech(store: &dyn JournalStore) -> Result<Option<(SpeechConfig, Option<String>)>> {
-    let Some(meetings) = store.meetings() else { return Ok(None) };
-    let Ok(old) = meetings.meeting_settings() else { return Ok(None) };
-    if old.speech_moved {
-        return Ok(None);
-    }
-    let Some(transcriber) = old.legacy_transcriber else { return Ok(None) };
-    let speech = SpeechConfig { transcriber, language: old.legacy_language };
-    Ok(Some((speech, super::meetings::legacy_transcriber_key(store).ok().flatten())))
-}
-
-/// See [`Vault::carry_over_speech`]. Takes the store rather than the vault so
-/// every writer of the models or the meeting settings can run it inside its
-/// own exclusive section first.
-///
-/// The steps are taken in an order that leaves an interrupted move finishable
-/// and never lossy: the key is filed first, so it is already where it will be
-/// looked for; then the speech model is written; then the old key is
-/// deleted; and only then is the flag set that says the move is done. Run
-/// again after a crash anywhere in between, it finds a speech model already
-/// written and leaves it alone, finds the key already filed and does not file
-/// it twice, and finishes. A key is filed only where the map holds none for that
-/// endpoint: one already there was set on the models' own card -- an OpenAI
-/// key shared with the assistant, which is what `use_assistant_key` meant --
-/// and is the one kept.
-pub(super) fn move_speech(store: &dyn JournalStore) -> Result<()> {
-    let Some(meetings) = store.meetings() else { return Ok(()) };
-    // Settings that cannot be read hold nothing that can be moved, and must
-    // not stop the models being saved; see `unmoved_speech`.
-    let Ok(mut old) = meetings.meeting_settings() else { return Ok(()) };
-    if old.speech_moved {
-        return Ok(());
-    }
-    let old_key = super::meetings::legacy_transcriber_key(store)?;
-    // Nothing an older build left behind is nothing to move, and nothing is
-    // written: a vault that never chose a transcriber is not touched on its
-    // way to having a speech model.
-    if old.legacy_transcriber.is_none() && old_key.is_none() {
-        return Ok(());
-    }
-    carry_over(store)?;
-    // A backend with nowhere to keep the models has nowhere to move speech
-    // to. It stays with meeting notes and is read there, as before.
-    let Some(models) = store.model_settings()? else { return Ok(()) };
-
-    if let (Some(transcriber), Some(key)) = (&old.legacy_transcriber, &old_key)
-        && let Some(endpoint) = transcriber.endpoint()
-    {
-        let mut keys = read_keys(store)?;
-        match keys.get(endpoint).cloned() {
-            None => {
-                keys.insert(endpoint.to_string(), key.clone());
-                write_keys(store, &keys)?;
-            }
-            Some(kept) if &kept == key => {}
-            // Not the endpoint itself: an address can be a company's private
-            // gateway, and a log is not sealed.
-            Some(_) => tracing::info!(
-                "the models already hold a key for the speech model's endpoint; keeping that \
-                 one, and forgetting the one meeting notes kept"
-            ),
-        }
-    }
-
-    if models.speech.is_none()
-        && let Some(transcriber) = old.legacy_transcriber.clone()
-    {
-        let speech = SpeechConfig { transcriber, language: old.legacy_language.clone() };
-        store.put_model_settings(&ModelSettings { speech: Some(speech), ..models })?;
-    }
-    // Else somebody already chose a speech model -- an older build wrote a
-    // transcriber again after the move, say -- and theirs is the choice.
-
-    if old_key.is_some() {
-        super::meetings::delete_legacy_transcriber_key(store)?;
-    }
-    old.speech_moved = true;
-    old.legacy_transcriber = None;
-    old.legacy_use_assistant_key = false;
-    old.legacy_language = None;
-    meetings.put_meeting_settings(&old)
-}
-
-/// See [`Vault::carry_over_models`]. Takes the store rather than the vault so
-/// every writer here can run it inside its own exclusive section first.
-fn carry_over(store: &dyn JournalStore) -> Result<()> {
-    if store.model_settings()?.is_some() {
-        return Ok(());
-    }
-    let settings = carried(store)?;
-    if let Some(key) = legacy_key(store)? {
-        // Filed before the record is written, and the old one deleted after:
-        // a crash in between leaves the record to be carried again and the
-        // key already where it will be looked for.
-        let mut keys = read_keys(store)?;
-        keys.entry(settings.medium.endpoint().to_string()).or_insert(key);
-        write_keys(store, &keys)?;
-    }
-    match store.put_model_settings(&settings) {
-        Ok(()) => {}
-        // A backend with nowhere to keep them has nothing to carry over to.
-        Err(Error::Unsupported(_)) => return Ok(()),
-        Err(e) => return Err(e),
-    }
-    if let Some(agent) = store.agent() {
-        agent.delete_secret()?;
-    }
-    Ok(())
-}
-
-/// What the assistant's record named before the tiers, or the defaults.
-fn carried(store: &dyn JournalStore) -> Result<ModelSettings> {
-    Ok(match store.agent() {
-        Some(agent) => agent.settings()?.legacy_models().unwrap_or_default(),
-        None => ModelSettings::default(),
-    })
-}
-
-fn legacy_key(store: &dyn JournalStore) -> Result<Option<String>> {
-    match store.agent() {
-        Some(agent) => agent.secret(),
-        None => Ok(None),
+        self.keys.get(endpoint).map(String::as_str)
     }
 }
 

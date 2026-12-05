@@ -798,8 +798,8 @@ pub(crate) async fn announce_filed(
     let Some(statuses) = service.mail_statuses() else { return };
     let at = service.instant();
     let own = own_addresses(account);
-    // As a mailbox: mail from `h.ari+shop@gmail.com` is the person's own as
-    // much as from `hari@gmail.com`.
+    // As a mailbox: mail from `s.am+shop@gmail.com` is the person's own as
+    // much as from `sam@gmail.com`.
     let mailboxes = own_mailboxes(account);
     let mut mail = Vec::new();
     // Per arrival, its message id when it has files to count.
@@ -980,7 +980,7 @@ mod tests {
             known_sender: true,
             wrote_in_thread: false,
             messages: 1,
-            from: "Priya Natarajan <priya@acme-legal.com>".into(),
+            from: "Petra Natarajan <petra@acme-legal.com>".into(),
             subject: "Contract redlines -- need your sign-off by Thursday".into(),
             excerpt: "Could you review clause 7 and confirm before Thursday's deadline?".into(),
         }
@@ -998,7 +998,7 @@ mod tests {
             "messages in thread: 1",
         ] {
             assert!(at("received:") < at(later), "{text}");
-            assert!(at(later) < at("from: Priya Natarajan <priya@acme-legal.com>"), "{text}");
+            assert!(at(later) < at("from: Petra Natarajan <petra@acme-legal.com>"), "{text}");
         }
         assert!(
             at("from:") < at("subject:") && at("subject:") < at("excerpt: Could you"),

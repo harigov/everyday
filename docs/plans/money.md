@@ -127,7 +127,7 @@
   with `pending_transaction_id`; the person's half follows it and the pending
   one is deleted.
 - **Dedupe keys** are keyed BLAKE3 hashes under a vault subkey
-  (`everyday.money.key.v1`) of `plaid:<transaction_id>`,
+  (`jatayu.money.key.v1`) of `plaid:<transaction_id>`,
   `import:<fitid>` or `import:<date|amount|payee|n>`, `manual:<id>`.
 
 ## What is sealed, what is clear (schema v23)

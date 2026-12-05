@@ -120,6 +120,24 @@ pub async fn read_header(target: &Target) -> Result<VaultHeader, BackupError> {
         .map_err(|e| BackupError::Refused(format!("vault-header.json is damaged: {e}")))
 }
 
+/// Backups of a vault in another format than this build's: before Jatayu
+/// 1.0, every value was sealed under labels this build no longer knows, so
+/// the password would only fail to open them -- said as it is instead.
+fn refuse_other_format(format: u32) -> Result<(), BackupError> {
+    use jatayu_core::vault::FORMAT_VERSION;
+    match format {
+        f if f == FORMAT_VERSION => Ok(()),
+        f if f < FORMAT_VERSION => Err(BackupError::Refused(
+            "these backups were made before Jatayu 1.0; restore them with the build that made \
+             them, then upgrade the vault once with jatayu-upgrade"
+                .into(),
+        )),
+        f => Err(BackupError::Refused(format!(
+            "these backups were made by a newer Jatayu (vault format {f}); update Jatayu to restore them"
+        ))),
+    }
+}
+
 /// The header kept at `target`, and the keys it gives with `password`. A
 /// wrong password is [`jatayu_core::Error::BadPassword`].
 ///
@@ -131,6 +149,7 @@ pub async fn open_repository(
     allow_unencrypted: bool,
 ) -> Result<(VaultHeader, BackupKeys), BackupError> {
     let header = read_header(target).await?;
+    refuse_other_format(header.format)?;
     if !header.is_encrypted() && !allow_unencrypted {
         return Err(BackupError::Refused(UNENCRYPTED_BACKUP_REFUSAL.into()));
     }
@@ -337,22 +356,7 @@ fn files_destination(
     if recorded == default {
         return FilesDestination::To(default.to_path_buf());
     }
-    // A backup made under a former name recorded that name's default --
-    // `~/Karma Yoga` -- which is as much this person's own folder as today's
-    // default is: an installation carried across keeps its folder where it
-    // was. Anything else might be a folder of another person's on another
-    // computer, and is asked for.
-    let a_former_default = default.parent().is_some_and(|home| {
-        jatayu_core::legacy::FORMERS
-            .iter()
-            .filter(|former| !former.default_files_folder.is_empty())
-            .any(|former| home.join(former.default_files_folder) == recorded)
-    });
-    if a_former_default {
-        FilesDestination::To(recorded.to_path_buf())
-    } else {
-        FilesDestination::NeedsFolder
-    }
+    FilesDestination::NeedsFolder
 }
 
 /// Make sure the files can be put somewhere before any are: an absolute
@@ -782,6 +786,9 @@ pub async fn restore_user(
     }
 
     let (backed_header, keys) = open_server_repository(target, key).await?;
+    if let Ok(header) = serde_json::from_slice::<VaultHeader>(&backed_header) {
+        refuse_other_format(header.format)?;
+    }
     let names = repo::snapshots(target).await?;
     let (snapshot, manifest, _) =
         choose_snapshot(target, &keys, options.snapshot.as_deref(), &names).await?;
@@ -911,20 +918,11 @@ mod tests {
             files_destination(true, None, Some("/home/me/Jatayu/"), Some(home)),
             to("/home/me/Jatayu")
         );
-        // A copy made while the application was Karma Yoga names that
-        // name's default, in this home: the folder an installation carried
-        // across still uses.
-        assert_eq!(
-            files_destination(true, None, Some("/home/me/Karma Yoga"), Some(home)),
-            to("/home/me/Karma Yoga")
-        );
         // Anywhere else a copy may say -- another user's, or a place a
         // restore must never write -- needs somebody to name it.
         for recorded in [
             "/home/me/.config/autostart",
             "/home/you/Jatayu",
-            "/home/you/Karma Yoga",
-            "/home/me/Karma Yoga/../.config/autostart",
             "/home/me/Jatayu/../.config/autostart",
             "/home/me/Jatayu/Photos",
             "Jatayu",

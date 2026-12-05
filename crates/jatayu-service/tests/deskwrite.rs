@@ -180,7 +180,7 @@ impl Env {
         account.identities = vec![Identity {
             name: name.into(),
             address: address.into(),
-            signature_html: "<p>Hari G.<br>ViyaMD Sigline</p>".into(),
+            signature_html: "<p>Sam W.<br>Northwind Sigline</p>".into(),
         }];
         vault.save_account(&account).unwrap();
         let sent_box = Mailbox::new(account.id, "Sent", MailboxRole::Sent);
@@ -246,7 +246,7 @@ fn kept(env: &Env) -> Vec<WritingAssist> {
 }
 
 const SAID: &str = "write that I am not feeling well and that I will reach out tomorrow";
-const WRITTEN: &str = "Hi Sam,\n\nI am not feeling well, so I will reach out tomorrow.\n\nHari";
+const WRITTEN: &str = "Hi Sam,\n\nI am not feeling well, so I will reach out tomorrow.\n\nSam";
 
 // ---- writing a message ---------------------------------------------------------
 
@@ -255,7 +255,7 @@ async fn with_no_account_that_agreed_a_message_is_written_plain_and_no_mail_is_s
     let model = fake_model(WRITTEN).await;
     let env = env(&model.endpoint);
     // Mail with a phrase that must stay where it is: the writing switch is off.
-    env.account("hari@example.com", "Hari Govardhanam", false, "UNALLOWED-PHRASE-77 see you soon");
+    env.account("sam@example.com", "Sam Weatherby", false, "UNALLOWED-PHRASE-77 see you soon");
 
     let message =
         deskwrite::compose(&env.svc, SAID, MessageKind::Email, Some("Sam")).await.unwrap().text;
@@ -282,14 +282,14 @@ async fn with_no_account_that_agreed_a_message_is_written_plain_and_no_mail_is_s
 async fn the_first_account_that_agreed_lends_its_voice_and_the_others_lend_nothing() {
     let model = fake_model(WRITTEN).await;
     let env = env(&model.endpoint);
-    env.account("work@example.com", "Work Hari", false, "UNALLOWED-PHRASE-77 see you soon");
+    env.account("work@example.com", "Work Sam", false, "UNALLOWED-PHRASE-77 see you soon");
     env.account(
         "home@example.com",
-        "Hari Govardhanam",
+        "Sam Weatherby",
         true,
-        "Hi Sam,\n\nSounds good, Tuesday it is.\n\nThanks,\nHari",
+        "Hi Sam,\n\nSounds good, Tuesday it is.\n\nThanks,\nSam",
     );
-    env.account("other@example.com", "Other Hari", true, "LATER-ACCOUNT-PHRASE-88 cheers");
+    env.account("other@example.com", "Other Sam", true, "LATER-ACCOUNT-PHRASE-88 cheers");
 
     let message =
         deskwrite::compose(&env.svc, SAID, MessageKind::Email, Some("Sam")).await.unwrap().text;
@@ -299,12 +299,12 @@ async fn the_first_account_that_agreed_lends_its_voice_and_the_others_lend_nothi
     assert!(system.contains("## Writing as them"), "their rules: {system}");
     assert!(system.contains("never curt, unless they have told you otherwise"), "{system}");
     assert!(user.contains("Sounds good, Tuesday it is."), "their own example: {user}");
-    assert!(user.contains("They sign as Hari Govardhanam."), "{user}");
+    assert!(user.contains("They sign as Sam Weatherby."), "{user}");
     assert!(user.ends_with(&format!("What they said:\n{SAID}")), "{user}");
     let everything = model.everything();
     assert!(!everything.contains("UNALLOWED-PHRASE-77"), "an account that did not agree");
     assert!(!everything.contains("LATER-ACCOUNT-PHRASE-88"), "an account after the first");
-    assert!(!everything.contains("ViyaMD Sigline"), "no signature block is added to a message");
+    assert!(!everything.contains("Northwind Sigline"), "no signature block is added to a message");
     assert!(!user.contains("written from"), "{user}");
 }
 
@@ -312,12 +312,7 @@ async fn the_first_account_that_agreed_lends_its_voice_and_the_others_lend_nothi
 async fn a_chat_message_takes_their_voice_but_no_name_and_no_email_form() {
     let model = fake_model("Hey Sam, I'm not feeling well. I'll reach out tomorrow.").await;
     let env = env(&model.endpoint);
-    env.account(
-        "home@example.com",
-        "Hari Govardhanam",
-        true,
-        "Hi Sam,\n\nSounds good.\n\nBest,\nHari",
-    );
+    env.account("home@example.com", "Sam Weatherby", true, "Hi Sam,\n\nSounds good.\n\nBest,\nSam");
 
     let message =
         deskwrite::compose(&env.svc, SAID, MessageKind::Chat, Some("Sam")).await.unwrap().text;

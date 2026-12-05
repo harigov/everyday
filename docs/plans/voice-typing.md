@@ -52,8 +52,8 @@ dictation", and its record is `WritingAction::Dictate`.
    The record is settled `replaced`, `copied` or `cancelled`.
 
 It takes the same slot mail's write-by-voice does (`dictation::claim_for`),
-so it and a meeting recording, voice mode, listening or a dictation in Karma
-Yoga's own window refuse each other both ways (one microphone); it is also
+so it and a meeting recording, voice mode, listening or a dictation in Jatayu's
+own window refuse each other both ways (one microphone); it is also
 refused in a window looking at a vault on another computer (the speech model
 is this computer's). The slot is given back before a failure is shown: the
 card lingers on one for 8 s, and a slot held that long refused the next press

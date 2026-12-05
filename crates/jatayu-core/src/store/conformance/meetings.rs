@@ -75,12 +75,6 @@ fn blank_settings() -> MeetingSettings {
         mic_offer: false,
         calendars: CalendarFilter::default(),
         skipped_series: std::collections::BTreeSet::new(),
-        legacy_transcriber: None,
-        legacy_use_assistant_key: false,
-        legacy_language: None,
-        speech_moved: true,
-        legacy_templates: Vec::new(),
-        templates_moved: true,
         default_template: None,
         voiceprints: false,
         auto_stop: true,
@@ -161,9 +155,7 @@ fn voiceprint(name: &str) -> Voiceprint {
 fn settings_round_trip(store: &dyn JournalStore) {
     let m = meetings(store);
     let mut edited = blank_settings();
-    // A store keeps what an older build wrote here, for the carry-over to
-    // find, as faithfully as anything else.
-    edited.legacy_language = Some("en".into());
+    edited.summary_budget = Some(4_000);
     edited.voiceprints = true;
     edited.auto_stop = false;
     m.put_meeting_settings(&edited).expect("put_meeting_settings");
@@ -171,7 +163,7 @@ fn settings_round_trip(store: &dyn JournalStore) {
 
     // Saving again must replace, not merge, the row.
     let mut second = blank_settings();
-    second.legacy_language = Some("fr".into());
+    second.summary_budget = Some(8_000);
     m.put_meeting_settings(&second).expect("put_meeting_settings again");
     assert_eq!(m.meeting_settings().unwrap(), second);
 }
@@ -346,8 +338,8 @@ fn deleting_a_transcript_removes_it(store: &dyn JournalStore) {
 
 fn voiceprint_round_trips_every_field(store: &dyn JournalStore) {
     let m = meetings(store);
-    let mut v = voiceprint("Priya Raman");
-    v.email = Some("priya@example.com".into());
+    let mut v = voiceprint("Petra Raman");
+    v.email = Some("petra@example.com".into());
     v.is_owner = true;
     v.samples = 4;
     m.put_voiceprint(&v).expect("put_voiceprint");

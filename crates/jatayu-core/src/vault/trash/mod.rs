@@ -267,7 +267,6 @@ impl Vault {
 }
 
 /// What a kind's own capture writes as its title when the record has none.
-#[allow(dead_code)] // for the kinds whose records can be untitled
 pub(crate) fn untitled(kind: TrashKind) -> String {
     format!("Untitled {}", kind.label().to_lowercase())
 }

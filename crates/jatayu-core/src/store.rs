@@ -385,9 +385,7 @@ pub struct StoreContext {
     pub settings: BackendSettings,
     /// This process holds the vault's write lock, so nothing else is using
     /// the backend's files: the one time a backend may rename or reshape
-    /// them, as carrying a vault across from a former name of the
-    /// application does (see [`crate::legacy`]). A read-only open leaves
-    /// everything where it is.
+    /// them. A read-only open leaves everything where it is.
     pub exclusive: bool,
 }
 
@@ -1347,16 +1345,16 @@ pub trait JournalStore: Send + Sync {
 /// was written to; copying entry A's bytes over entry B yields a decryption
 /// failure instead of silently swapped content.
 pub fn entry_aad(id: EntryId) -> Vec<u8> {
-    format!("everyday.entry.v1:{id}").into_bytes()
+    format!("jatayu.entry.v1:{id}").into_bytes()
 }
 
 pub fn journal_aad(id: JournalId) -> Vec<u8> {
-    format!("everyday.journal.v1:{id}").into_bytes()
+    format!("jatayu.journal.v1:{id}").into_bytes()
 }
 
 /// Blobs are content-addressed, so the address is the natural binding.
 pub fn blob_aad(id: BlobId) -> Vec<u8> {
-    format!("everyday.blob.v1:{id}").into_bytes()
+    format!("jatayu.blob.v1:{id}").into_bytes()
 }
 
 /// A factory that turns a [`StoreContext`] into a live backend.

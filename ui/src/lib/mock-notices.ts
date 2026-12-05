@@ -279,8 +279,8 @@ function seed(): MockNotices {
     {
       id: 'notice-2',
       source: 'mail',
-      about: 'Priya Raman',
-      title: 'Priya Raman',
+      about: 'Petra Raman',
+      title: 'Petra Raman',
       text: 'Re: Lisbon dates. She can do the 14th to the 18th.',
       urgency: 'normal',
       key: 'mail:acct-1:msg-881',

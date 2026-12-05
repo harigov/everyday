@@ -1017,9 +1017,9 @@ mod tests {
     /// The whole way from HTML, since the shape is the renderer's own.
     #[test]
     fn a_snippet_keeps_a_links_words_and_not_how_the_renderer_writes_it() {
-        let html = r#"<p>Hi Hari, <a href="https://forge.example/x">Forge</a> is at
+        let html = r#"<p>Hi Sam, <a href="https://forge.example/x">Forge</a> is at
             <a href="https://pier.example/y">Pier 27</a>!</p>"#;
-        assert_eq!(snippet(&html_to_text(html)), "Hi Hari, Forge is at Pier 27!");
+        assert_eq!(snippet(&html_to_text(html)), "Hi Sam, Forge is at Pier 27!");
 
         let logo = r#"<a href="https://a.example/"><img alt="Company logo" src="cid:x"></a>
             <p>Read online <a href="https://a.example/here">here</a></p>"#;

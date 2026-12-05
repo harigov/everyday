@@ -372,7 +372,7 @@ mod tests {
     }
 
     fn own_people() -> HashSet<String> {
-        ["me@example.com".to_string(), "hari g".to_string()].into_iter().collect()
+        ["me@example.com".to_string(), "sam w".to_string()].into_iter().collect()
     }
 
     fn event(title: &str, start: Timestamp, end: Timestamp) -> Event {
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn being_the_only_guest_on_your_own_event_is_still_a_plan() {
         let mut plan = event("Write the spec", at("2026-11-09", 10, 0), at("2026-11-09", 12, 0));
-        plan.attendees = vec!["ME@example.com ".into(), "Hari G".into()];
+        plan.attendees = vec!["ME@example.com ".into(), "Sam W".into()];
         assert_eq!(hold_of(&plan, false, &own_people()), Some(Hold::Plan));
     }
 
@@ -452,7 +452,7 @@ mod tests {
 
         let mut mine = event("Write the spec", at("2026-11-09", 10, 0), at("2026-11-09", 12, 0));
         mine.own = None;
-        mine.organizer = "Hari G".into();
+        mine.organizer = "Sam W".into();
         assert_eq!(hold_of(&mine, false, &own_people()), Some(Hold::Plan));
         mine.organizer = String::new();
         assert_eq!(hold_of(&mine, false, &own_people()), Some(Hold::Plan));

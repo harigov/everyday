@@ -110,7 +110,7 @@ async function saveChecks(sendChecks) {
 {
   // Signature and the quoted message under a reply are not what they wrote.
   const body =
-    '<p>Thanks, Thursday works.</p><div data-signature=""><p>Hari, ASAP!!!</p></div>' +
+    '<p>Thanks, Thursday works.</p><div data-signature=""><p>Sam, ASAP!!!</p></div>' +
     '<p>On Mon, 14 Sep 2026 at 09:00, Alice wrote:</p>' +
     '<blockquote type="cite"><p>Send it ASAP!!! and teh file</p></blockquote>'
   const report = await mockInvoke('check_draft', { id: await stored(body) })

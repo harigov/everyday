@@ -320,21 +320,21 @@ pub trait LibraryStore: Send + Sync {
 
 /// Additional authenticated data for the sealed [`KeepInTouch`] record.
 pub fn keep_in_touch_aad() -> Vec<u8> {
-    b"everyday.keep_in_touch.v1".to_vec()
+    b"jatayu.keep_in_touch.v1".to_vec()
 }
 
 /// Associated data bound into a record's ciphertext. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their id.
 pub fn kind_aad(id: KindId) -> Vec<u8> {
-    format!("everyday.kind.v1:{id}").into_bytes()
+    format!("jatayu.kind.v1:{id}").into_bytes()
 }
 
 pub fn item_aad(id: ItemId) -> Vec<u8> {
-    format!("everyday.item.v1:{id}").into_bytes()
+    format!("jatayu.item.v1:{id}").into_bytes()
 }
 
 pub fn log_aad(id: LogId) -> Vec<u8> {
-    format!("everyday.log.v1:{id}").into_bytes()
+    format!("jatayu.log.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

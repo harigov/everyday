@@ -145,16 +145,16 @@ fn a_name_that_fits_two_people_is_asked_and_answered_with_a_choice() {
 #[test]
 fn somebody_new_is_offered_as_a_contact_and_a_no_is_remembered() {
     let (_dir, vault) = vault_for_test();
-    let said = [mention("Priya", Some(Via::Message), "her new job")];
+    let said = [mention("Petra", Some(Via::Message), "her new job")];
     let done = vault.log_mentions(EntryId::new(), TODAY, &said, 5, "UTC", now()).unwrap();
     assert_eq!(done.asked, 1);
     let p = pending(&vault, ProposalKind::Log).remove(0);
-    assert_eq!(p.caption, "Add Priya to Contacts? You were in touch on 5 November");
+    assert_eq!(p.caption, "Add Petra to Contacts? You were in touch on 5 November");
 
     vault.accept_proposal(p.id, None, false, now()).unwrap();
-    let priya = vault.contacts().unwrap().into_iter().find(|c| c.title == "Priya").unwrap();
-    assert_eq!(priya.status, ItemStatus::Active);
-    assert_eq!(logs_of(&vault, priya.id)[0].note, "her new job");
+    let petra = vault.contacts().unwrap().into_iter().find(|c| c.title == "Petra").unwrap();
+    assert_eq!(petra.status, ItemStatus::Active);
+    assert_eq!(logs_of(&vault, petra.id)[0].note, "her new job");
 
     // Somebody else, declined as nobody to keep: never asked about again.
     let said = [mention("Dr Shah", None, "")];
@@ -229,7 +229,7 @@ fn birthdays_and_festivals_are_proposed_once_ahead_of_the_day() {
     let (_dir, vault) = vault_for_test();
     let ravi =
         contact(&vault, "Ravi", &[(FACT_BIRTHDAY, "1988-11-07"), (FACT_CELEBRATES, "Diwali")]);
-    contact(&vault, "Priya", &[(FACT_CELEBRATES, "Diwali\nChristmas")]);
+    contact(&vault, "Petra", &[(FACT_CELEBRATES, "Diwali\nChristmas")]);
     contact(&vault, "Sam", &[(FACT_CELEBRATES, "Christmas")]);
 
     let calendar = jatayu_core::Calendar::subscribed("Holidays", "https://example.com/h.ics");
@@ -251,7 +251,7 @@ fn birthdays_and_festivals_are_proposed_once_ahead_of_the_day() {
 
     let diwali = tasks.iter().find(|p| p.caption == "Send Diwali/Deepavali wishes").unwrap();
     let Some(ProposedRecord::Task(task)) = diwali.payload.record() else { panic!("a task") };
-    assert_eq!(task.title, "Send Diwali/Deepavali wishes to Priya and Ravi");
+    assert_eq!(task.title, "Send Diwali/Deepavali wishes to Petra and Ravi");
 
     // Tomorrow's pass, and one after a decline: neither proposes them again.
     vault.decline_proposal(diwali.id, None, now()).unwrap();
@@ -418,14 +418,14 @@ fn a_name_that_is_not_exactly_one_card_is_never_acted_on() {
     let (_dir, vault) = vault_for_test();
     contact(&vault, "Ravi Kumar", &[]);
     contact(&vault, "Ravi Menon", &[]);
-    let said = [intention("Ravi", "meant to call"), intention("Priya", "interview on Friday")];
+    let said = [intention("Ravi", "meant to call"), intention("Petra", "interview on Friday")];
     assert_eq!(
         vault.propose_follow_ups(EntryId::new(), TODAY, &said, 3, TODAY, now(), "UTC").unwrap(),
         0,
-        "two Ravis, and a Priya nobody has on the shelf"
+        "two Ravis, and a Petra nobody has on the shelf"
     );
     assert!(pending(&vault, ProposalKind::Task).is_empty());
-    assert!(pending(&vault, ProposalKind::Log).is_empty(), "never \"add Priya to Contacts?\"");
+    assert!(pending(&vault, ProposalKind::Log).is_empty(), "never \"add Petra to Contacts?\"");
 }
 
 #[test]

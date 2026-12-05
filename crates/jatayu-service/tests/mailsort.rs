@@ -11,7 +11,7 @@ use jatayu_core::account::{Account, MailNotify, Provider};
 use jatayu_core::id::{AccountId, MailMessageId, MailboxId, PackId, ThreadId};
 use jatayu_core::llm::{DecisionApi, DecisionConfig, ModelSettings, ModelTier};
 use jatayu_core::mail::{
-    Address, Body, Category, CategorySource, Mailbox, MailboxRole, Message, MessageFlags, SortMark,
+    Address, Body, Category, CategorySource, Mailbox, MailboxRole, Message, MessageFlags,
 };
 use jatayu_core::packstore::PackRef;
 use jatayu_core::store::mail::IngestMessage;
@@ -567,60 +567,6 @@ async fn older_mail_waits_until_somebody_asks() {
     jatayu_service::mail::ai::categorize_tick(&svc).await;
     let view = svc.call(Ctx::local(), "mail_sorting", json!({})).await.unwrap();
     assert!(view["older"].as_array().unwrap().is_empty(), "{view}");
-}
-
-/// What Hari saw: shops' sales sorted as newsletters, because the starting
-/// Newsletters category took "marketing and promotions". A list from before
-/// Promotions had a category of its own reads with them now, and what the
-/// model sorted as Newsletters before then is asked about once more: the sale
-/// goes to Promotions, the digest stays, and mail sorted elsewhere -- or as a
-/// newsletter since -- is not asked about at all.
-#[tokio::test]
-async fn newsletters_sorted_before_promotions_are_asked_about_once_more() {
-    let fake = fake_decisions(DecisionApi::TypeSafe).await;
-    let (svc, _dir, account, inbox) = env(DecisionApi::TypeSafe, &fake.url);
-    let vault = svc.get().unwrap();
-    let mut before = vault.mail_sorting().unwrap();
-    before.categories.retain(|c| c.id != "promotions");
-    let newsletters = before.categories.iter_mut().find(|c| c.id == "newsletters").unwrap();
-    newsletters.description = "Mail you subscribed to or were added to a list for: newsletters, \
-                               digests, blog posts, announcements, marketing and promotions."
-        .into();
-    vault.save_mail_sorting(&before).unwrap();
-    assert!(vault.mail_sorting().unwrap().by_id("promotions").is_some(), "read with them");
-
-    // Sorted under that list, in November: both as newsletters, the order as
-    // a receipt. And a newsletter sorted with Promotions on offer already.
-    let november = Timestamp::constant(1_793_500_000, 0);
-    let sale = seed(&svc, account.id, inbox, 1, "Spring sale", DAY);
-    let digest = seed(&svc, account.id, inbox, 2, "Weekly digest", DAY * 2);
-    let order = seed(&svc, account.id, inbox, 3, "Your order has shipped", DAY * 3);
-    let since = seed(&svc, account.id, inbox, 4, "Sale digest", DAY * 4);
-    for (message, tab, category, at) in [
-        (&sale, Category::Newsletter, "newsletters", november),
-        (&digest, Category::Newsletter, "newsletters", november),
-        (&order, Category::Notification, "receipts", november),
-        (&since, Category::Newsletter, "newsletters", Timestamp::now()),
-    ] {
-        assert!(vault.sort_mail_message(message.id, tab, category).unwrap());
-        let mark = SortMark { message_count: 1, at };
-        vault.set_thread_ai_sorted(message.thread_id, mark).unwrap();
-    }
-
-    jatayu_service::mail::ai::categorize_tick(&svc).await;
-    let (thread, _) = vault.thread(sale.thread_id).unwrap();
-    assert_eq!(thread.category, Some(Category::Promotion));
-    assert_eq!(thread.sorted_as.map(|s| s.category), Some("promotions".to_string()));
-    let (thread, _) = vault.thread(digest.thread_id).unwrap();
-    assert_eq!(thread.category, Some(Category::Newsletter));
-    let asked: Vec<String> =
-        fake.seen().iter().map(|s| subject_of(DecisionApi::TypeSafe, &s.body)).collect();
-    assert_eq!(asked.len(), 2, "only what was sorted as a newsletter before: {asked:?}");
-    assert!(asked.iter().all(|s| !s.contains("order") && !s.contains("Sale digest")), "{asked:?}");
-
-    // Asked now, so not again.
-    jatayu_service::mail::ai::categorize_tick(&svc).await;
-    assert_eq!(fake.seen().len(), 2, "once");
 }
 
 #[tokio::test]

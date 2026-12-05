@@ -2845,8 +2845,8 @@ mod tests {
         );
         assert_eq!(clean_draft("Hi\u{200b} Sam\u{e0041}").as_deref(), Some("Hi Sam"));
         assert_eq!(
-            clean_draft("\n\nHi Sam,  \n\n\n\nTuesday works.\n\n  Hari\n\n").as_deref(),
-            Some("Hi Sam,\n\nTuesday works.\n\nHari"),
+            clean_draft("\n\nHi Sam,  \n\n\n\nTuesday works.\n\n  Sam\n\n").as_deref(),
+            Some("Hi Sam,\n\nTuesday works.\n\nSam"),
             "paragraphs kept, runs of blank lines made one"
         );
         assert_eq!(clean_draft("  \n "), None);

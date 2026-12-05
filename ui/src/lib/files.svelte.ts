@@ -38,7 +38,7 @@
 
 import { api, fileUrl, fileVersion, hasShell, mobileShell } from './api'
 import { inShell } from './platform'
-import { humanBytes, plural } from './format'
+import { plural } from './format'
 import { seen, type Showing } from './onscreen'
 import { notify } from './notify.svelte'
 import { pref } from './prefs'
@@ -1745,30 +1745,6 @@ class FilesState {
       await this.reload()
     } catch (e) {
       await this.#fail(e, 'The folder could not be scanned.')
-    } finally {
-      this.busy = false
-    }
-  }
-
-  async bringInAttachments(): Promise<void> {
-    if (!this.supported || this.busy) return
-    this.busy = true
-    try {
-      const report = await this.#track(api.bringInAttachments())
-      notify.success(
-        report.files === 0
-          ? 'There was nothing to bring in.'
-          : `Brought in ${plural(report.files, 'file')} (${humanBytes(report.bytes)}).`,
-        {
-          body: report.errors?.length
-            ? `${plural(report.errors.length, 'file')} could not be read.`
-            : undefined,
-          key: 'files-brought-in',
-        },
-      )
-      await this.reload()
-    } catch (e) {
-      await this.#fail(e, 'The pictures could not be brought in.')
     } finally {
       this.busy = false
     }

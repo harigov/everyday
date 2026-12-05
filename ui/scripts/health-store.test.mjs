@@ -981,15 +981,15 @@ const calls = []
   assert.equal(health.sources.find((s) => s.id === hae.id).tokenId, setup.token)
 
   // Pausing is a person's choice, saved; what arrival learned is not touched.
-  await health.saveSource({ ...hae, name: ' Hari’s phone ', paused: true })
+  await health.saveSource({ ...hae, name: ' Sam’s phone ', paused: true })
   {
     const now = health.sources.find((s) => s.id === hae.id)
-    assert.equal(now.name, 'Hari’s phone')
+    assert.equal(now.name, 'Sam’s phone')
     assert.equal(now.paused, true)
     assert.equal(now.status.samplesTotal, hae.status.samplesTotal)
     assert.equal(now.status.automations.length, 2)
   }
-  await health.saveSource({ ...hae, name: 'Hari’s phone', paused: false })
+  await health.saveSource({ ...hae, name: 'Sam’s phone', paused: false })
 
   // The Apple export has no token: deleting it never calls for a revoke.
   const apple = health.sources.find((s) => s.connector === 'appleExport')

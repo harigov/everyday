@@ -729,11 +729,6 @@ fn config_files(dir: &Path, vault_root: &Path) -> jatayu_core::Result<Vec<Staged
 }
 
 /// Left out of a copy of the settings folder, by path relative to it.
-///
-/// Among them, every former name's webview marker
-/// ([`jatayu_core::legacy::Former::webview_marker`]): each says that this
-/// computer's webview folder has been carried across already, which is true
-/// of this computer and of no other a copy might be restored on.
 fn leave_out_of_config(path: &str) -> bool {
     const FILES: &[&str] = &[
         "last-vault",
@@ -746,8 +741,7 @@ fn leave_out_of_config(path: &str) -> bool {
         "vault.checked",
         "vault.checked.open",
         // Which vaults' older keychain entries this computer's keychain has
-        // been searched for -- true of this keychain alone, like the
-        // webview markers below.
+        // been searched for -- true of this keychain alone.
         "keychain-searched",
     ];
     const FOLDERS: &[&str] = &[
@@ -765,11 +759,7 @@ fn leave_out_of_config(path: &str) -> bool {
         "models",
     ];
     let name = path.rsplit('/').next().unwrap_or(path);
-    let webview_marker = jatayu_core::legacy::FORMERS
-        .iter()
-        .any(|former| !former.webview_marker.is_empty() && former.webview_marker == path);
     FILES.contains(&path)
-        || webview_marker
         || FOLDERS.iter().any(|f| path == *f || path.starts_with(&format!("{f}/")))
         || name.ends_with(".lock")
         || name.ends_with(".tmp")

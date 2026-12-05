@@ -33,7 +33,7 @@ function at(year, month, day, hours = 0, minutes = 0) {
 // `compose::signature_block` writes the block, and the editor reads it back
 // the same (`signature.ts`).
 
-const SIGNED = '<div data-signature=""><p>Hari G<br>ViyaMD</p></div>'
+const SIGNED = '<div data-signature=""><p>Sam W<br>Northwind</p></div>'
 
 assert.deepEqual(splitSignature(`<p>Yes.</p>${SIGNED}`), {
   words: '<p>Yes.</p>',
@@ -50,7 +50,7 @@ assert.deepEqual(
   'what is typed under it is still theirs',
 )
 {
-  const nested = '<div data-signature=""><div>Hari</div><div>CEO</div></div>'
+  const nested = '<div data-signature=""><div>Sam</div><div>CEO</div></div>'
   assert.deepEqual(
     splitSignature(`<p>Yes.</p>${nested}`),
     { words: '<p>Yes.</p>', signature: nested },
@@ -109,7 +109,7 @@ assert.equal(withoutEmptySignature('<p>Yes.</p>'), '<p>Yes.</p>')
   )
   assert.equal(signatureFor({ identities: [] }, 'me@example.com'), '', 'nobody has written one')
 
-  assert.equal(signatureBlock('<p>Hari</p>'), '<div data-signature=""><p>Hari</p></div>')
+  assert.equal(signatureBlock('<p>Sam</p>'), '<div data-signature=""><p>Sam</p></div>')
   assert.equal(signatureBlock('<p> </p>'), '', 'a signature with no words in it is none')
 
   const words = '<p>Yes.</p>'
@@ -259,8 +259,8 @@ assert.equal(
   "the editor's paragraphs are lines",
 )
 assert.equal(
-  htmlToPlainText('<p>Hi Sam,</p><p></p><p>Thanks.</p><p></p><p></p><p>Hari</p>'),
-  'Hi Sam,\n\nThanks.\n\nHari',
+  htmlToPlainText('<p>Hi Sam,</p><p></p><p>Thanks.</p><p></p><p></p><p>Sam</p>'),
+  'Hi Sam,\n\nThanks.\n\nSam',
   'an empty paragraph is a blank line, and two of them still one',
 )
 assert.equal(

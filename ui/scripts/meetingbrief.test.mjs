@@ -14,28 +14,28 @@ const { module: m, close } = await load('/src/lib/taskperson.ts')
 
 // ── as the core reads an attendee ────────────────────────────────────────
 
-check('a name and an address', m.parseAttendee('Priya Raman <priya@x.com>'), {
-  name: 'Priya Raman',
-  email: 'priya@x.com',
+check('a name and an address', m.parseAttendee('Petra Raman <petra@x.com>'), {
+  name: 'Petra Raman',
+  email: 'petra@x.com',
 })
-check('a quoted name keeps its comma', m.parseAttendee('"Raman, Priya" <p@x.com>'), {
-  name: 'Raman, Priya',
+check('a quoted name keeps its comma', m.parseAttendee('"Raman, Petra" <p@x.com>'), {
+  name: 'Raman, Petra',
   email: 'p@x.com',
 })
 check('a mailto: address', m.parseAttendee('mailto:p@x.com'), { email: 'p@x.com' })
 check('a bare address', m.parseAttendee('p@x.com'), { email: 'p@x.com' })
-check('a bare name', m.parseAttendee('Priya Raman'), { name: 'Priya Raman' })
+check('a bare name', m.parseAttendee('Petra Raman'), { name: 'Petra Raman' })
 check('nothing', m.parseAttendee(''), {})
 check('only spaces', m.parseAttendee('   '), {})
 check('an address in angle brackets alone', m.parseAttendee('<p@x.com>'), { email: 'p@x.com' })
-check('a mailto: inside the brackets', m.parseAttendee('Priya <mailto:P@X.com>'), {
-  name: 'Priya',
+check('a mailto: inside the brackets', m.parseAttendee('Petra <mailto:P@X.com>'), {
+  name: 'Petra',
   email: 'p@x.com',
 })
-check('addresses are lower-cased', m.parseAttendee('Priya <Priya@X.COM>').email, 'priya@x.com')
-check('names are not', m.parseAttendee('PRIYA <p@x.com>').name, 'PRIYA')
-check('an opening bracket with no close is a name', m.parseAttendee('Priya <p@x.com'), {
-  name: 'Priya <p@x.com',
+check('addresses are lower-cased', m.parseAttendee('Petra <Petra@X.COM>').email, 'petra@x.com')
+check('names are not', m.parseAttendee('PETRA <p@x.com>').name, 'PETRA')
+check('an opening bracket with no close is a name', m.parseAttendee('Petra <p@x.com'), {
+  name: 'Petra <p@x.com',
 })
 check('an at-sign in a phrase is a name', m.parseAttendee('lunch @ noon'), { name: 'lunch @ noon' })
 

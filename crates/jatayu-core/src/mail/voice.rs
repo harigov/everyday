@@ -41,7 +41,7 @@ pub struct VoiceProfile {
     #[serde(default)]
     pub greets: bool,
     /// The closing they use most, as it appears (may span two lines --
-    /// `"Thanks,\nHari"`). `None` when they usually just stop.
+    /// `"Thanks,\nSam"`). `None` when they usually just stop.
     pub sign_off: Option<String>,
     /// Median length of one of their messages, in words.
     pub median_words: u32,
@@ -515,14 +515,14 @@ pub fn strip_signature(text: &str, signature: &str) -> String {
 }
 
 /// `text` -- a model's answer -- without the closing lines the signature
-/// already says, so "Thanks,\nHari" over a signature that starts "Hari
-/// Govardhanam" sends the name once, and "Best,\nHari" over one that starts
+/// already says, so "Thanks,\nSam" over a signature that starts "Sam
+/// Weatherby" sends the name once, and "Best,\nSam" over one that starts
 /// "Best," sends the closing once. Asking the model not to repeat it is most
 /// of the answer and small models do it anyway.
 ///
 /// Only a line of a few words at the very end, and only one the signature says
-/// outright, or a name a signature line starts with ("Hari" over "Hari
-/// Govardhanam"). "Call me." over "Call me anytime" is a sentence, and stays.
+/// outright, or a name a signature line starts with ("Sam" over "Sam
+/// Weatherby"). "Call me." over "Call me anytime" is a sentence, and stays.
 pub fn drop_repeated_signature(text: &str, signature: &str) -> String {
     let said = comparable_lines(signature);
     if said.is_empty() {
@@ -748,7 +748,7 @@ fn collapse_blank_lines(text: &str) -> String {
 /// `jatayu-mail`) -- except two or more lines in a row starting `- `,
 /// `* ` or `• `, which are a `<ul>`, and starting `1. `, `2. `..., an `<ol>`
 /// that starts where they do: a list a model writes is a list, not a column
-/// of hyphens. One such line alone -- "- Hari" under "Thanks!", a footnote's
+/// of hyphens. One such line alone -- "- Sam" under "Thanks!", a footnote's
 /// "* " -- stays as written.
 pub fn text_to_html(text: &str) -> String {
     if text.trim().is_empty() {
@@ -958,7 +958,7 @@ fn looks_like_closing_word(line: &str) -> bool {
     CLOSING_WORDS.contains(&stripped.to_lowercase().as_str())
 }
 
-/// "- Hari" or "— Hari" -- a dash, then a short, name-shaped word or two.
+/// "- Sam" or "— Sam" -- a dash, then a short, name-shaped word or two.
 fn looks_like_dash_name(line: &str) -> bool {
     let t = line.trim_start();
     let Some(rest) = t.strip_prefix('-').or_else(|| t.strip_prefix('—')) else { return false };
@@ -1123,24 +1123,24 @@ mod signature_tests {
 
     #[test]
     fn a_sent_messages_signature_is_not_read_as_their_words() {
-        let sent = "Thursday works.\n\nThanks,\n\nHari Govardhanam\nViyaMD";
+        let sent = "Thursday works.\n\nThanks,\n\nSam Weatherby\nNorthwind";
         assert_eq!(
-            strip_signature(sent, "Hari Govardhanam\n\nViyaMD"),
+            strip_signature(sent, "Sam Weatherby\n\nNorthwind"),
             "Thursday works.\n\nThanks,"
         );
     }
 
     #[test]
     fn a_message_not_ending_in_the_whole_signature_is_left_as_it_is() {
-        let sent = "Thursday works.\n\nHari";
-        assert_eq!(strip_signature(sent, "Hari Govardhanam\nViyaMD"), sent);
+        let sent = "Thursday works.\n\nSam";
+        assert_eq!(strip_signature(sent, "Sam Weatherby\nNorthwind"), sent);
         assert_eq!(strip_signature(sent, ""), sent);
     }
 
     #[test]
     fn a_name_the_signature_already_says_is_not_written_twice() {
         assert_eq!(
-            drop_repeated_signature("Thursday works.\n\nThanks,\nHari", "Hari Govardhanam\nViyaMD"),
+            drop_repeated_signature("Thursday works.\n\nThanks,\nSam", "Sam Weatherby\nNorthwind"),
             "Thursday works.\n\nThanks,"
         );
     }
@@ -1148,7 +1148,7 @@ mod signature_tests {
     #[test]
     fn a_closing_the_signature_already_says_is_not_written_twice() {
         assert_eq!(
-            drop_repeated_signature("Thursday works.\n\nBest,\nHari", "Best,\nHari Govardhanam"),
+            drop_repeated_signature("Thursday works.\n\nBest,\nSam", "Best,\nSam Weatherby"),
             "Thursday works."
         );
     }
@@ -1156,15 +1156,15 @@ mod signature_tests {
     #[test]
     fn a_closing_the_signature_does_not_say_stays() {
         assert_eq!(
-            drop_repeated_signature("Thursday works.\n\nThanks,", "Hari Govardhanam"),
+            drop_repeated_signature("Thursday works.\n\nThanks,", "Sam Weatherby"),
             "Thursday works.\n\nThanks,"
         );
     }
 
     #[test]
     fn a_sentence_is_never_taken_for_a_signature() {
-        let reply = "Hari Govardhanam will send the numbers on Friday after the board call";
-        assert_eq!(drop_repeated_signature(reply, "Hari Govardhanam"), reply);
+        let reply = "Sam Weatherby will send the numbers on Friday after the board call";
+        assert_eq!(drop_repeated_signature(reply, "Sam Weatherby"), reply);
     }
 
     #[test]
@@ -1259,7 +1259,7 @@ mod tests {
 
     #[test]
     fn own_words_cuts_a_signature_delimiter() {
-        let text = "Talk soon.\n\n-- \nHari Govardhanam\nCEO, Example Inc.";
+        let text = "Talk soon.\n\n-- \nSam Weatherby\nCEO, Example Inc.";
         assert_eq!(own_words(text), "Talk soon.");
     }
 
@@ -1273,7 +1273,7 @@ mod tests {
         for trailer in [
             "Sent via Superhuman",
             "Sent via Superhuman iOS",
-            "Sent via Superhuman ( https://sprh.mn/?vip=hari@example.com )",
+            "Sent via Superhuman ( https://sprh.mn/?vip=sam@example.com )",
             "Sent via [Superhuman][1]",
             "Sent with Spark",
             "Sent with Proton Mail secure email.",
@@ -1310,8 +1310,8 @@ mod tests {
             "Sent from Outlook for iOS",
             "Get Outlook for Android",
         ] {
-            let text = format!("Thursday works.\n\nThanks,\nHari\n\n{trailer}");
-            assert_eq!(drop_trailers(&text), "Thursday works.\n\nThanks,\nHari", "{trailer}");
+            let text = format!("Thursday works.\n\nThanks,\nSam\n\n{trailer}");
+            assert_eq!(drop_trailers(&text), "Thursday works.\n\nThanks,\nSam", "{trailer}");
         }
     }
 
@@ -1362,13 +1362,13 @@ mod tests {
 
     #[test]
     fn analyze_normalises_a_recurring_hi_name_greeting_and_two_line_sign_off() {
-        let s1 = "Hi Sam,\n\nSounds good, let's do Tuesday.\n\nThanks,\nHari";
-        let s2 = "Hi Alex,\n\nWorks for me.\n\nThanks,\nHari";
-        let s3 = "Hi Jordan,\n\nSee you then.\n\nThanks,\nHari";
-        let s4 = "Quick note: let's push to Thursday instead.\n\nThanks,\nHari";
+        let s1 = "Hi Sam,\n\nSounds good, let's do Tuesday.\n\nThanks,\nSam";
+        let s2 = "Hi Alex,\n\nWorks for me.\n\nThanks,\nSam";
+        let s3 = "Hi Jordan,\n\nSee you then.\n\nThanks,\nSam";
+        let s4 = "Quick note: let's push to Thursday instead.\n\nThanks,\nSam";
         let profile = analyze(&[s1, s2, s3, s4]);
         assert_eq!(profile.greeting, Some("Hi {name},".to_string()));
-        assert_eq!(profile.sign_off, Some("Thanks,\nHari".to_string()));
+        assert_eq!(profile.sign_off, Some("Thanks,\nSam".to_string()));
         assert_eq!(profile.samples, 4);
     }
 
@@ -1384,11 +1384,11 @@ mod tests {
 
     #[test]
     fn analyze_keeps_a_dash_name_sign_off_as_written() {
-        let s1 = "Hey,\n\nWorks for me.\n\n- Hari";
-        let s2 = "Hey,\n\nSounds good.\n\n- Hari";
-        let s3 = "Hey,\n\nTuesday then.\n\n- Hari";
+        let s1 = "Hey,\n\nWorks for me.\n\n- Sam";
+        let s2 = "Hey,\n\nSounds good.\n\n- Sam";
+        let s3 = "Hey,\n\nTuesday then.\n\n- Sam";
         let profile = analyze(&[s1, s2, s3]);
-        assert_eq!(profile.sign_off, Some("- Hari".to_string()));
+        assert_eq!(profile.sign_off, Some("- Sam".to_string()));
     }
 
     #[test]
@@ -1490,7 +1490,7 @@ mod tests {
             samples: 10,
             greeting: Some("Hi {name},".to_string()),
             greets: true,
-            sign_off: Some("Thanks,\nHari".to_string()),
+            sign_off: Some("Thanks,\nSam".to_string()),
             median_words: 40,
             lowercase_starts: false,
             uses_exclamations: false,
@@ -1503,7 +1503,7 @@ mod tests {
 - Open with \"Hi {name},\" using the recipient's first name.
 - Close with:
   Thanks,
-  Hari
+  Sam
 - Their emails are usually about 40 words. That is typical, not a limit: say everything the \
 message needs, and never cut a reply so short it reads curt.
 - No exclamation marks.
@@ -1627,7 +1627,7 @@ message needs, and never cut a reply so short it reads curt.
     #[test]
     fn humanize_strips_a_placeholder_signature_but_keeps_a_real_bracketed_gap() {
         let profile = VoiceProfile::default();
-        assert_eq!(humanize("Thanks,\nHari\n\n[Your Name]", &profile), "Thanks,\nHari");
+        assert_eq!(humanize("Thanks,\nSam\n\n[Your Name]", &profile), "Thanks,\nSam");
         assert_eq!(
             humanize("Let's meet at [time] on Tuesday.", &profile),
             "Let's meet at [time] on Tuesday."
@@ -1677,7 +1677,7 @@ message needs, and never cut a reply so short it reads curt.
 
     #[test]
     fn text_to_html_keeps_a_lone_marker_line_and_where_a_numbered_list_starts() {
-        assert_eq!(text_to_html("Thanks!\n- Hari"), "<p>Thanks!<br>- Hari</p>");
+        assert_eq!(text_to_html("Thanks!\n- Sam"), "<p>Thanks!<br>- Sam</p>");
         assert_eq!(text_to_html("* prices exclude tax"), "<p>* prices exclude tax</p>");
         assert_eq!(
             text_to_html("3. Order food\n4. Book a cab"),

@@ -34,9 +34,9 @@ const OWNER = 'me@gmail.com'
 
 /** The three things the mock knows about each person its calendar has. */
 const BACKGROUND: Record<string, { line: string; contact?: string }> = {
-  'priya@example.com': {
+  'petra@example.com': {
     line: 'Design lead. Organised this one, and asked for the numbers behind each option.',
-    contact: 'it-priya',
+    contact: 'it-petra',
   },
   'marcus.webb@example.com': {
     line: 'Engineering. Moved the build to the new runner; you last spoke on Tuesday.',
@@ -54,13 +54,13 @@ const WRITTEN: Record<
   { summary: string; open: string[]; context: string[]; mail?: string }
 > = {
   'Design review': {
-    summary: 'Choose between the two design options, using the numbers Priya asked you to bring.',
+    summary: 'Choose between the two design options, using the numbers Petra asked you to bring.',
     open: [
-      'You owe Priya what each option costs to build (she asked on Tuesday)',
+      'You owe Petra what each option costs to build (she asked on Tuesday)',
       'Still open from last time: the type scale',
     ],
     context: [
-      'Priya’s last mail, on Tuesday, asked what each option costs to build.',
+      'Petra’s last mail, on Tuesday, asked what each option costs to build.',
       'Your note “Type scale options” sets the two side by side; neither has a cost yet.',
       'At the last review the type scale was left open.',
     ],
@@ -221,8 +221,8 @@ export function mockMeetingBrief(
         tz: 'UTC',
         allDay: false,
         status: 'confirmed',
-        organizer: 'priya@example.com',
-        attendees: ['Priya Raman <priya@example.com>', 'Josh Okafor <josh@northwind.example>'],
+        organizer: 'petra@example.com',
+        attendees: ['Petra Raman <petra@example.com>', 'Josh Okafor <josh@northwind.example>'],
         url: '',
         busy: true,
         updatedAt: start.toISOString(),

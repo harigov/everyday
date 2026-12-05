@@ -88,7 +88,7 @@ pub(super) fn summarise(tool: &str, output: &ToolOutput) -> String {
             // to it -- a result the core itself never sends, but a model's
             // malformed tool output is not this function's business to
             // refuse. Otherwise a glance at the card is enough to read the
-            // temperature and the sky without opening it: "Seattle,
+            // temperature and the sky without opening it: "Lisbon,
             // Washington, United States — 61°F, partly cloudy".
             let place = str_of("place");
             let Some(current) = result.get("current").filter(|c| !c.is_null()) else {

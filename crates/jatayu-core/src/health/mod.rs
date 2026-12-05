@@ -70,7 +70,7 @@ pub use metric::Metric;
 
 /// The label the vault derives its health subkey under: series hashes,
 /// workout and dose dedupe keys. Never changes -- it is a crypto input.
-pub const HEALTH_KEY_LABEL: &str = "karmayoga.health.key.v1";
+pub const HEALTH_KEY_LABEL: &str = "jatayu.health.key.v1";
 
 /// `record_secrets.owner_kind` of the vault's food-lookup keys (one row,
 /// owner id `"vault"`), as Money's Plaid keys are filed.
@@ -105,9 +105,9 @@ pub struct RawSample {
     /// `lb`, `mmol<180.1558800000541>/L`). Empty means canonical.
     #[serde(default)]
     pub unit: String,
-    /// The device or app that measured it: "Hari's Apple Watch", "iPhone",
-    /// "Dexcom G7", "Jatayu" for a reading typed in here ("Karma Yoga" for
-    /// one typed in before the rename: see [`chunk::typed_here`]).
+    /// The device or app that measured it: "Sam's Apple Watch", "iPhone",
+    /// "Dexcom G7", "Jatayu" for a reading typed in here (see
+    /// [`chunk::typed_here`]).
     #[serde(default)]
     pub source: String,
     /// The UTC offset where it was measured, in minutes -- what decides

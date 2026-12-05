@@ -40,7 +40,7 @@ pub const SPARED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// under another [`DOC_TEXT_VERSION`]: right for a parse that costs a
 /// second, wrong for a transcript that cost hours. Same labels, same files,
 /// so what the cache wrote before is still read.
-const CACHE_AAD_PREFIX: &str = "karmayoga.documents.text.v1:";
+const CACHE_AAD_PREFIX: &str = "jatayu.documents.text.v1:";
 
 /// The store, open.
 pub struct Kept {

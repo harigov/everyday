@@ -2089,11 +2089,11 @@ mod tests {
     #[test]
     fn the_servers_candidates_are_taken_only_for_udp_over_ipv4() {
         let init = |c: &str| format!(r#"{{"candidate":"{c}","sdpMid":"0","sdpMLineIndex":0}}"#);
-        let udp = candidate_line(&init("candidate:1 1 udp 2130706431 100.70.65.114 7892 typ host"))
+        let udp = candidate_line(&init("candidate:1 1 udp 2130706431 100.64.0.5 7892 typ host"))
             .expect("a line");
         assert!(usable_candidate(&udp).is_some());
         let tcp = candidate_line(&init(
-            "candidate:2 1 tcp 1671430143 100.70.65.114 7891 typ host tcptype passive",
+            "candidate:2 1 tcp 1671430143 100.64.0.5 7891 typ host tcptype passive",
         ))
         .expect("a line");
         assert!(usable_candidate(&tcp).is_none());

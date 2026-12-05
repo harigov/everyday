@@ -1,6 +1,6 @@
 # Templates for the journal, notes and meeting notes
 
-> **Delivered** on `clumsy-lynx` (Nov 13 2026). Hari's calls:
+> **Delivered** on `clumsy-lynx` (Nov 13 2026). The owner's calls:
 >
 > - **One record for all three.** Meeting templates and journal or note
 >   templates are the same `Template`; where each is offered is a field on it.

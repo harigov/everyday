@@ -169,7 +169,7 @@ function isPseudo(id: MailboxId): 'starred' | 'snoozed' | null {
 // ── Senders, subjects and bodies ──────────────────────────────────────
 
 const PEOPLE: MailAddress[] = [
-  addr('Priya Raman', 'priya@example.com'),
+  addr('Petra Raman', 'petra@example.com'),
   addr('Marcus Webb', 'marcus.webb@example.com'),
   addr('Sofia Alonso', 'sofia@example.com'),
   addr('Tom Fenwick', 'tom.fenwick@example.com'),
@@ -931,7 +931,7 @@ const drafts: Draft[] = [
     accountId: GOOGLE,
     identity: 'me@gmail.com',
     inReplyTo: null,
-    to: [addr('Priya Raman', 'priya@example.com')],
+    to: [addr('Petra Raman', 'petra@example.com')],
     cc: [],
     bcc: [],
     subject: 'Re: Q3 numbers — one more pass',

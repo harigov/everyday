@@ -230,7 +230,7 @@ async fn decision_server(status: &'static str, payload: String) -> FakeDecisions
 
 fn three_replies() -> Value {
     json!({ "replies": [
-        { "label": "Offer Tuesday", "body": "Tuesday at 2 works.\n\nThanks,\nHari" },
+        { "label": "Offer Tuesday", "body": "Tuesday at 2 works.\n\nThanks,\nSam" },
         { "label": "Not this week", "body": "Not this week, sorry." },
         { "label": "Ask what for", "body": "What is it about?" },
     ]})
@@ -297,8 +297,8 @@ fn env_with(endpoint: &str, decision: Option<&str>) -> Env {
         vault.set_model_key(jatayu_core::llm::ModelSlot::Decision, "ds-key").unwrap();
     }
 
-    let mut account = Account::new(Provider::Custom, "hari@example.com");
-    account.display_name = "Hari G".into();
+    let mut account = Account::new(Provider::Custom, "sam@example.com");
+    account.display_name = "Sam W".into();
     account.services.mail = true;
     account.mail_ai =
         MailAi { writing: true, categorize: decision.is_some(), ..Default::default() };
@@ -396,11 +396,11 @@ fn seed_week(e: &Env) -> Calendar {
 
     let mut meeting =
         event(calendar.id, "Q4 review", at("2026-11-09", 14, 0), at("2026-11-09", 15, 0));
-    meeting.attendees = vec!["Fox Mulder".into(), "hari@example.com".into()];
+    meeting.attendees = vec!["Fox Mulder".into(), "sam@example.com".into()];
     meeting.description = "The dial-in is 555-0100".into();
     let mut plan =
         event(calendar.id, "Write the spec", at("2026-11-09", 10, 0), at("2026-11-09", 12, 0));
-    plan.attendees = vec!["hari@example.com".into()];
+    plan.attendees = vec!["sam@example.com".into()];
     vault
         .sync_account_calendar(calendar.id, &[meeting, plan], &[], AccountSyncCursor::default())
         .unwrap();
@@ -723,7 +723,7 @@ async fn a_lone_holiday_feed_does_not_make_somebody_free() {
     assert!(!fake.prompt(0).1.contains("open:"), "{}", fake.prompt(0).1);
 }
 
-/// With a one-word name, the profile's "first last" used to be "hari " and so
+/// With a one-word name, the profile's "first last" used to be "sam " and so
 /// nobody on a guest list.
 #[tokio::test]
 async fn being_on_your_own_event_under_one_name_is_still_a_plan() {
@@ -933,13 +933,13 @@ async fn new_draft(e: &Env, args: Value) -> Value {
     e.svc.call(Ctx::local(), "new_draft", args).await.expect("new_draft")
 }
 
-const SIGNED: &str = r#"<div data-signature=""><p>Hari G</p><p>ViyaMD</p></div>"#;
+const SIGNED: &str = r#"<div data-signature=""><p>Sam W</p><p>Northwind</p></div>"#;
 
 #[tokio::test]
 async fn a_new_message_starts_with_the_accounts_signature() {
     let fake = fake_model(three_replies()).await;
     let e = env(&fake.endpoint);
-    sign(&e, "<p>Hari G</p><p>ViyaMD</p>");
+    sign(&e, "<p>Sam W</p><p>Northwind</p>");
 
     let draft = new_draft(&e, json!({})).await;
 
@@ -950,14 +950,14 @@ async fn a_new_message_starts_with_the_accounts_signature() {
 async fn a_reply_and_a_forward_carry_it_above_the_quote() {
     let fake = fake_model(three_replies()).await;
     let e = env(&fake.endpoint);
-    sign(&e, "<p>Hari G</p><p>ViyaMD</p>");
+    sign(&e, "<p>Sam W</p><p>Northwind</p>");
 
     for args in [json!({ "inReplyTo": e.message }), json!({ "forwardOf": e.message })] {
         let draft = new_draft(&e, args).await;
         let body = draft["bodyHtml"].as_str().unwrap();
         assert!(body.starts_with(&format!("<p></p>{SIGNED}")), "{body}");
         let (own, quote) = body.split_at(body.find("<blockquote").unwrap());
-        assert!(own.contains("Hari G"), "{body}");
+        assert!(own.contains("Sam W"), "{body}");
         assert!(quote.contains("Do you have an hour next week?"), "{body}");
     }
 }
@@ -975,7 +975,7 @@ async fn an_account_with_no_signature_starts_as_it_always_has() {
 async fn deleting_it_from_a_draft_leaves_that_draft_without_one() {
     let fake = fake_model(three_replies()).await;
     let e = env(&fake.endpoint);
-    sign(&e, "<p>Hari G</p>");
+    sign(&e, "<p>Sam W</p>");
 
     let mut draft = new_draft(&e, json!({})).await;
     draft["bodyHtml"] = json!("<p>No signature on this one.</p>");
@@ -996,7 +996,7 @@ async fn a_draft_saved_from_a_second_address_stays_from_it() {
     let mut account = vault.account(e.account.id).unwrap();
     account.signature_html = "<p>The account's</p>".into();
     account.identities = vec![jatayu_core::account::Identity {
-        name: "Hari".into(),
+        name: "Sam".into(),
         address: "alias@example.com".into(),
         signature_html: "<p>The alias's</p>".into(),
     }];
@@ -1020,7 +1020,7 @@ async fn write_with_ai_is_told_the_signature_of_the_address_it_is_writing_from()
     let mut account = vault.account(e.account.id).unwrap();
     account.signature_html = "<p>The account's</p>".into();
     account.identities = vec![jatayu_core::account::Identity {
-        name: "Hari".into(),
+        name: "Sam".into(),
         address: "alias@example.com".into(),
         signature_html: "<p>The alias's</p>".into(),
     }];
@@ -1061,7 +1061,7 @@ async fn saving_a_signature_is_checked_and_forgets_what_was_measured_with_the_ol
     save(&account).await.unwrap();
     assert!(measured().is_some(), "nothing about the signature changed");
 
-    account.signature_html = "<p>Hari G</p>".into();
+    account.signature_html = "<p>Sam W</p>".into();
     save(&account).await.unwrap();
     assert!(measured().is_none(), "it may have the signature in as their sign-off");
 
@@ -1094,7 +1094,7 @@ async fn a_reply_that_was_only_what_the_signature_says_is_no_reply() {
     ]}))
     .await;
     let e = env(&fake.endpoint);
-    sign(&e, "<p>Thanks,<br>Hari</p>");
+    sign(&e, "<p>Thanks,<br>Sam</p>");
 
     let answer = suggest(&e).await;
 
@@ -1109,7 +1109,7 @@ async fn a_reply_that_was_only_what_the_signature_says_is_no_reply() {
 async fn writing_that_comes_to_nothing_is_refused_rather_than_replacing_their_words() {
     let fake = fake_model(json!({ "body": "Thanks!" })).await;
     let e = env(&fake.endpoint);
-    sign(&e, "<p>Thanks,<br>Hari</p>");
+    sign(&e, "<p>Thanks,<br>Sam</p>");
 
     let err = e
         .svc
@@ -1126,33 +1126,33 @@ async fn writing_that_comes_to_nothing_is_refused_rather_than_replacing_their_wo
 /// Polishing their own text: if they typed the closing, it stays.
 #[tokio::test]
 async fn a_rewrite_keeps_a_closing_they_typed_themselves() {
-    let fake = fake_model(json!({ "body": "Thursday works.\n\nHari" })).await;
+    let fake = fake_model(json!({ "body": "Thursday works.\n\nSam" })).await;
     let e = env(&fake.endpoint);
-    sign(&e, "<p>Hari Govardhanam</p>");
+    sign(&e, "<p>Sam Weatherby</p>");
 
     let written = e
         .svc
         .call(
             Ctx::local(),
             "improve_writing",
-            json!({ "account": e.account.id, "text": "thursday works\n\nHari", "mode": "polish" }),
+            json!({ "account": e.account.id, "text": "thursday works\n\nSam", "mode": "polish" }),
         )
         .await
         .unwrap();
-    assert_eq!(written["bodyText"], "Thursday works.\n\nHari");
+    assert_eq!(written["bodyText"], "Thursday works.\n\nSam");
 }
 
 #[tokio::test]
 async fn the_model_is_told_about_the_signature_and_a_repeated_name_is_taken_out() {
     let fake = fake_model(three_replies()).await;
     let e = env(&fake.endpoint);
-    sign(&e, "<p>Hari Govardhanam</p><p>ViyaMD</p>");
+    sign(&e, "<p>Sam Weatherby</p><p>Northwind</p>");
 
     let answer = suggest(&e).await;
 
     let (_, user) = fake.prompt(0);
     assert!(user.contains("Their signature goes under what you write"), "{user}");
-    assert!(user.contains("Hari Govardhanam"), "{user}");
+    assert!(user.contains("Sam Weatherby"), "{user}");
     assert!(!user.contains("They sign as"), "{user}");
 
     let replies = answer["suggestions"].as_array().unwrap();
@@ -1166,7 +1166,7 @@ async fn an_auto_draft_with_nothing_left_in_it_is_not_saved() {
     let e = env(&fake.endpoint);
     let vault = e.svc.get().unwrap();
     let mut account = vault.account(e.account.id).unwrap();
-    account.signature_html = "<p>Thanks,<br>Hari</p>".into();
+    account.signature_html = "<p>Thanks,<br>Sam</p>".into();
     account.mail_ai = MailAi { auto_draft: true, ..Default::default() };
     vault.save_account(&account).unwrap();
 
@@ -1182,7 +1182,7 @@ async fn an_auto_draft_is_signed_and_follows_what_they_said() {
     let e = env(&fake.endpoint);
     let vault = e.svc.get().unwrap();
     let mut account = vault.account(e.account.id).unwrap();
-    account.signature_html = "<p>Hari G</p>".into();
+    account.signature_html = "<p>Sam W</p>".into();
     account.mail_ai = MailAi { auto_draft: true, ..Default::default() };
     vault.save_account(&account).unwrap();
     vault
@@ -1200,7 +1200,7 @@ async fn an_auto_draft_is_signed_and_follows_what_they_said() {
     assert_eq!(drafts.len(), 1);
     let body = &drafts[0].body_html;
     assert!(
-        body.starts_with(r#"<p>Sure.</p><div data-signature=""><p>Hari G</p></div><p>On "#),
+        body.starts_with(r#"<p>Sure.</p><div data-signature=""><p>Sam W</p></div><p>On "#),
         "{body}"
     );
     let (system, user) = fake.prompt(0);

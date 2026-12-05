@@ -45,7 +45,7 @@ for (const text of [
   'either this | or that',
   'Options: a | b\n---',
   // A signature's rule is not Markdown on its own.
-  'Thanks,\n---\nHari',
+  'Thanks,\n---\nSam',
   // Source code, which is what `# comment` and indentation mean in it.
   '# helpers\nimport os\n\ndef run(__name__, **kw):\n    return os.path.join(__file__, __name__)',
   '# install it\napt install ripgrep',

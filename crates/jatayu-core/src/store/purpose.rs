@@ -243,11 +243,11 @@ pub trait PurposeStore: Send + Sync {
 /// sealed, and this label is bound into every one of those ciphertexts. It
 /// can never change -- see `tests/pinned_strings.rs`.
 pub fn area_aad(id: AreaId) -> Vec<u8> {
-    format!("everyday.role.v1:{id}").into_bytes()
+    format!("jatayu.role.v1:{id}").into_bytes()
 }
 
 pub fn goal_aad(id: GoalId) -> Vec<u8> {
-    format!("everyday.goal.v1:{id}").into_bytes()
+    format!("jatayu.goal.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]
@@ -357,7 +357,7 @@ mod tests {
         // the database.
         let uuid = uuid::Uuid::now_v7();
         assert_ne!(area_aad(AreaId::from(uuid)), goal_aad(GoalId::from(uuid)));
-        assert!(area_aad(AreaId::from(uuid)).starts_with(b"everyday.role."));
-        assert!(goal_aad(GoalId::from(uuid)).starts_with(b"everyday.goal."));
+        assert!(area_aad(AreaId::from(uuid)).starts_with(b"jatayu.role."));
+        assert!(goal_aad(GoalId::from(uuid)).starts_with(b"jatayu.goal."));
     }
 }

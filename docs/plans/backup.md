@@ -17,8 +17,8 @@ store too, which it used to leave behind.
 
 ## Why a repository and not a zip a day
 
-Hari's vault is 24 GB: a 7.3 GB database (80% of it mail bodies, and 1.4 GB
-of zeroed free pages), 9.1 GB of mail packs and 6.8 GB of attachments. A zip
+A long-lived vault gets big: a database of several GB (most of it mail bodies,
+with free pages that were zeroed), tens of GB of mail packs and attachments. A zip
 a day kept seven times is 170 GB in a bucket and 24 GB up a home connection
 every night; nobody would leave that switched on.
 
@@ -41,12 +41,6 @@ changes, and a nightly backup sends only what changed.
 
 The snapshot names are the "date stamped files": UTC, no colons (a FAT disk
 or a Windows share refuses them), sorting as they read.
-
-A repository made while the application was Karma Yoga has
-`karmayoga-backup.json` for its marker, naming the format `karmayoga-backup`.
-Both are still read (`Former::backup_marker`, `backup_format`): it is the same
-repository, sealed under the same `karmayoga.backup.*` labels, which never
-change (see `rename-jatayu.md`).
 
 ### Chunks
 
@@ -78,7 +72,7 @@ does not compress. Manifests are deflated (they are mostly chunk names).
 ### Sealing and names
 
 `jatayu_core::backup::BackupKeys`: two subkeys of the vault's data key,
-by label (`karmayoga.backup.seal.v1`, `karmayoga.backup.name.v1`).
+by label (`jatayu.backup.seal.v1`, `jatayu.backup.name.v1`).
 XChaCha20-Poly1305 for chunks and manifests, with the chunk's name or the
 snapshot's name in the associated data, so nothing can be moved under
 another name. A chunk's name is 128 bits of keyed BLAKE3 over its plaintext:
@@ -109,10 +103,7 @@ keychain for opening the vault by itself.
   `store/media/`, `store/mail-packs/`, `store/chat/` (its SQLite stores also
   through the backup API), and `spool/` (recordings not yet written up).
 - **This computer's settings** (on by default): the config folder, minus
-  `last-vault` (a path on this machine), the webview carry-over markers
-  (`webview-carried-over`, `webview-carried-over-from-karmayoga`: one per
-  former name, about this machine's webview, see `rename-jatayu.md`),
-  `mail-index/` (rebuilt from the mail), `chat/` (a Postgres vault's live chat
+  `last-vault` (a path on this machine), `mail-index/` (rebuilt from the mail), `chat/` (a Postgres vault's live chat
   store), `*.lock`, `*.tmp`.
 - **Never**: downloaded models (gigabytes, the same for everybody, downloaded
   again), the mail search index, `vault.lock`, the keychain entry.

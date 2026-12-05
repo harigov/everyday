@@ -838,7 +838,7 @@ mod tests {
         );
         assert_eq!(first.identity, "https://quiet.example/posts/small-programs");
         assert_eq!(first.base_url, first.url);
-        assert_eq!(first.author, "Priya Raman");
+        assert_eq!(first.author, "Petra Raman");
         assert_eq!(first.published, Some(ts("2026-10-08T09:30:00Z")));
         assert_eq!(first.summary, "<p>A short teaser.</p>");
         assert_eq!(

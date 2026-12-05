@@ -7,14 +7,13 @@
 
 use super::header::{
     cipher_for, from_hex, key_check_passes, open_settings, seal_key_check, seal_settings,
-    write_header, write_rekeyed_header,
+    vault_cipher, write_header, write_rekeyed_header,
 };
 use super::index::IndexSlot;
 use super::session::Unlocked;
 use super::{STORE_DIRNAME, Vault};
 use crate::crypto::{
-    AeadCipher, Cipher, NullCipher, SUITE_XCHACHA20_POLY1305, SecretKey, derive_key, random_salt,
-    unwrap_key, wrap_key,
+    Cipher, SUITE_XCHACHA20_POLY1305, SecretKey, derive_key, random_salt, unwrap_key, wrap_key,
 };
 use crate::error::{Error, Result};
 use crate::store::{BackendSettings, StoreContext};
@@ -157,10 +156,7 @@ impl Vault {
         let header = self.header_read().clone();
         // The cipher owns the only copy of the key material from here on;
         // `dek` is dropped (and zeroized) at the end of this function.
-        let cipher: Arc<dyn Cipher> = match &dek {
-            Some(k) => Arc::new(AeadCipher::new(k)),
-            None => Arc::new(NullCipher),
-        };
+        let cipher: Arc<dyn Cipher> = vault_cipher(dek.as_ref(), &header)?;
 
         let store_root = self.root.join(STORE_DIRNAME);
         std::fs::create_dir_all(&store_root).map_err(|e| Error::io(&store_root, e))?;
@@ -197,43 +193,9 @@ impl Vault {
         let extras = super::meetings::transcript_texts(store.as_ref(), &notes)?;
         let index = IndexSlot::build(entries, notes, extras);
 
-        *self.state_write() =
-            Some(Unlocked { store, index, cipher, templates_moved: false, _stamp: stamp });
+        *self.state_write() = Some(Unlocked { store, index, cipher, _stamp: stamp });
         self.touch();
 
-        // A vault from before the models were application settings has them
-        // in the assistant's record; moved now, once, so that reading them is
-        // never also writing them -- see `super::llm`. Best-effort: a failure
-        // leaves the old record and key where every reader still finds them,
-        // and the next unlock tries again.
-        if self.is_writable()
-            && let Err(e) = self.carry_over_models()
-        {
-            tracing::warn!(error = %e, "could not carry the models over from the assistant's settings");
-        }
-        // The same for the speech model, from where meeting notes kept it,
-        // and after the models so there is a record to move it into. A
-        // failure leaves the old transcriber and key where `super::llm`'s
-        // readers still find them.
-        if self.is_writable()
-            && let Err(e) = self.carry_over_speech()
-        {
-            tracing::warn!(error = %e, "could not move the speech model over from meeting notes");
-        }
-        // Best-effort for the same reason: a calendar left on the old interval
-        // still refreshes, and the next unlock tries again.
-        if self.is_writable()
-            && let Err(e) = self.carry_over_account_refresh()
-        {
-            tracing::warn!(error = %e, "could not move account calendars to their own refresh interval");
-        }
-        // Best-effort too: a calendar whose old cursor stays only goes on
-        // without its events' own alerts, and the next unlock tries again.
-        if self.is_writable()
-            && let Err(e) = self.carry_over_alert_resync()
-        {
-            tracing::warn!(error = %e, "could not ask account calendars to read their alerts");
-        }
         // The person's zone, read once now -- outside every lock -- so that
         // `Vault::zone` never has to read the store, wherever it is called
         // from. Only a server holding several people's vaults reads it.
@@ -461,15 +423,6 @@ impl Vault {
         self.writable()?;
         let mut header = self.header_write();
         header.auto_lock_seconds = seconds;
-        // Setting either half of the split is a choice about both, so the
-        // migration in `open_inner` must not run afterwards. Without this, a
-        // vault whose `auto_lock_seconds` was 0 -- so the migration's `> 0`
-        // guard never fired and the flag was never stamped -- would have the
-        // *screen* timeout chosen here copied into `forget_key_seconds` on the
-        // next open. The machine would then start dropping the key on a timer
-        // nobody asked for: the seven o'clock routine finds a locked vault,
-        // and anything being served to a phone is shut out.
-        header.migrated_lock = Some(true);
         write_header(&self.root, &header)
     }
 
@@ -479,9 +432,6 @@ impl Vault {
         self.writable()?;
         let mut header = self.header_write();
         header.forget_key_seconds = seconds;
-        // Whatever was chosen here is a choice, including zero. Marked so the
-        // migration in `open_inner` does not overrule it on the next open.
-        header.migrated_lock = Some(true);
         write_header(&self.root, &header)
     }
 

@@ -416,7 +416,7 @@ mod tests {
     use super::*;
 
     fn here() -> IpAddr {
-        "100.70.65.114".parse().unwrap()
+        "100.64.0.5".parse().unwrap()
     }
 
     fn elsewhere() -> IpAddr {

@@ -463,7 +463,7 @@ mod tests {
         assert!(validate_text(&said).is_ok(), "within a selection's size");
         let mut a = WritingAssist::new(WritingAction::Compose, said, None)
             .with_instruction(Some("an email to Sam".into()));
-        a.answer("scripted", "Hi Sam,\n\nI am not feeling well.\n\nHari");
+        a.answer("scripted", "Hi Sam,\n\nI am not feeling well.\n\nSam");
         a.validate().unwrap();
 
         // More than a request may be, though not too much for a selection.

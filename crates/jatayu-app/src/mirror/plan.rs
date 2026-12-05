@@ -1286,7 +1286,7 @@ mod tests {
 
     #[test]
     fn a_device_name_cannot_end_a_file_name() {
-        assert_eq!(clean_label("Hari's MacBook/Pro"), "Hari-s MacBook-Pro");
+        assert_eq!(clean_label("Sam's MacBook/Pro"), "Sam-s MacBook-Pro");
         assert_eq!(clean_label("  "), "this computer");
         assert_eq!(clean_label("..."), "this computer");
     }

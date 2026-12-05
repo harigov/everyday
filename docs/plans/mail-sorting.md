@@ -80,7 +80,7 @@ half done; asking again skips what is already sorted.
 
 ## New mail first, and who it is announced for (Nov 2026)
 
-Hari asked why Jatayu was the last app to announce new mail. The answer
+The owner asked why Jatayu was the last app to announce new mail. The answer
 was everything that happened after IDLE: a full pass of every mailbox, then
 sorting behind follow-ups, drafts and the backlog, account by account, with
 each account announced only once its whole share was answered.
@@ -239,8 +239,8 @@ run by `categorize_tick` straight after the sorting it is run on.
 - **Whose address is whose** (Nov 20). "Addressed to you by name" and "your
   own message" go through `arrivals::mailbox_key` -- case, a `+tag`, on Gmail
   the dots and `googlemail.com` -- as the arrival rules already did. It was
-  an exact lower-case match, so mail to `h.ari+shop@gmail.com` for an account
-  `hari@gmail.com` read as not to the person by name and was set aside,
+  an exact lower-case match, so mail to `s.am+shop@gmail.com` for an account
+  `sam@gmail.com` read as not to the person by name and was set aside,
   unasked, as a list. The account's own set is built once as keys
   (`own_mailboxes`); each message's addresses are keyed as compared. It is
   also what decides whether anybody other than the person was written to,
@@ -331,8 +331,8 @@ llama.cpp does not read -- the one to swap in once it does.
   estimated: llama.cpp's working memory for a prompt grows by about a
   megabyte a token for these models, and the file overstates the layers,
   since the vocabulary stays in main memory. Other programs use the card
-  too; on the machine this was built on, the desktop, browsers and Karma
-  Yoga's own webview held 4–5 GB of 8. So a model on the card can still
+  too; on the machine this was built on, the desktop, browsers and Jatayu's
+  own webview held 4–5 GB of 8. So a model on the card can still
   meet a prompt with no room for it. That prompt is read on the processor,
   from a second copy loaded the first time one is needed, and the next
   prompt tries the card again. A processor-only load
@@ -346,8 +346,8 @@ llama.cpp does not read -- the one to swap in once it does.
     saying what to install, when neither is there.
   - **Cost.** The app links `libvulkan.so.1` (a dependency of the .deb and
     .rpm) and carries about 45 MB more of compiled shaders.
-  - **Measured.** d3-nano on an RTX 3070 against the same machine's
-    i7-12700F at 8 threads, with other builds running: 512-token prompt
+  - **Measured.** d3-nano on an 8 GB desktop GPU against the same machine's
+    desktop CPU at 8 threads, with other builds running: 512-token prompt
     0.11 s against 10.7 s, 1,024 tokens 0.2 s against 22 s. The label scores
     agreed to about 0.06. d3-lite took 0.08 s. d3-mini's 3.7 GB file did
     not fit beside the 4 GB the desktop held on that 8 GB card, so it stays
@@ -394,7 +394,7 @@ counted on the 50 that clearly belong to one of the five named categories:
 | d3-nano | 0 of 50 | 8.6 s |
 | d3-mini | 0 of 50 | 13.3 s |
 
-\* An i7-12700F's CPU, 8 threads, while builds and other sessions held the
+\* A desktop CPU, 8 threads, while builds and other sessions held the
 machine at a load of about 25; an idle machine is two to three times
 quicker (d3-lite measured 1.6 s on a quieter run). Measured with the prompt
 as shipped: the message read with special tokens off, addressed the way
@@ -428,7 +428,7 @@ was not allowed in the session that built this.
 
 ## Promotions apart from Newsletters (Dec 2026)
 
-Hari: "We are conflating newsletters and promotions. A number of marketing
+The owner: "We are conflating newsletters and promotions. A number of marketing
 email senders are misclassified as newsletters." They were one: the starting
 Newsletters category said "marketing and promotions" belonged there, the
 rules called any list mail and Gmail's `CATEGORY_PROMOTIONS` a newsletter,

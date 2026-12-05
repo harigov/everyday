@@ -1,6 +1,6 @@
 # Files onto Library shelves, by themselves
 
-Hari asked (Dec 3 2026): when a file in Files is a book, add a book; the same
+The owner asked (Dec 3 2026): when a file in Files is a book, add a book; the same
 for an audiobook, a journal article, a movie, a TV show and so on -- for all
 file types -- through one reusable module used everywhere that logic is needed.
 

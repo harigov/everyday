@@ -109,7 +109,7 @@ fn category(id: &str, name: &str, description: &str, treat_as: Category) -> Sort
 ///
 /// Promotions have one too, apart from Newsletters: the two were one, and a
 /// shop's sale was sorted as something to read in the Feed.
-fn starting_categories() -> Vec<SortCategory> {
+pub fn starting_categories() -> Vec<SortCategory> {
     vec![
         category(
             "needs-you",
@@ -164,21 +164,15 @@ fn starting_categories() -> Vec<SortCategory> {
 }
 
 /// What Newsletters says now: reading, and not a shop's marketing.
-const NEWSLETTERS: &str = "Writing you subscribed to read: newsletters, digests, blog posts, \
+pub const NEWSLETTERS: &str = "Writing you subscribed to read: newsletters, digests, blog posts, \
      columns, and updates from publications, writers, communities and organisations you follow. \
      Not: a shop's or a brand's sales, offers and product announcements, which are Promotions.";
-
-/// What Newsletters said before Promotions had a category of their own, in
-/// both lists that shipped with it: a list whose Newsletters still says so is
-/// given Promotions ([`MailSorting::upgrade_untouched_defaults`]).
-const NEWSLETTERS_BEFORE_PROMOTIONS: &str = "Mail you subscribed to or were added to a list for: \
-     newsletters, digests, blog posts, announcements, marketing and promotions.";
 
 fn newsletters() -> SortCategory {
     category("newsletters", "Newsletters", NEWSLETTERS, Category::Newsletter)
 }
 
-fn promotions() -> SortCategory {
+pub fn promotions() -> SortCategory {
     category(
         "promotions",
         "Promotions",
@@ -187,122 +181,6 @@ fn promotions() -> SortCategory {
          buy, book, upgrade or come back.",
         Category::Promotion,
     )
-}
-
-/// The list this application started with from Pitches until Promotions had a
-/// category of its own, word for word: a list nobody edited is recognised by it
-/// ([`MailSorting::upgrade_untouched_defaults`]). Its Newsletters took
-/// "marketing and promotions" as well, so every shop's sale was sorted into the
-/// Feed's reading. Never changed -- a record of what was saved.
-fn second_starting_categories() -> Vec<SortCategory> {
-    vec![
-        category(
-            "needs-you",
-            "Needs you",
-            "A real person directly asks you to do, answer or decide something; a deadline or a \
-             time-sensitive matter involves you; or someone is waiting on you. Not: FYI updates, \
-             anything automated, threads you are only cc'd on, or a pitch from somebody you have \
-             never written to, however personal or urgent it sounds.",
-            Category::Priority,
-        ),
-        category(
-            "people",
-            "People",
-            "Written by a real person, to you, and worth reading: conversations, replies, \
-             introductions and updates from people you know or work with, that do not need \
-             anything from you soon. Not: sales, recruiting or partnership pitches from people \
-             you have never written to.",
-            Category::Important,
-        ),
-        category(
-            "newsletters",
-            "Newsletters",
-            "Mail you subscribed to or were added to a list for: newsletters, digests, blog \
-             posts, announcements, marketing and promotions.",
-            Category::Newsletter,
-        ),
-        category(
-            "receipts",
-            "Receipts",
-            "Orders, receipts, invoices, payment confirmations, bills and shipping or delivery \
-             updates.",
-            Category::Notification,
-        ),
-        category(
-            "notifications",
-            "Notifications",
-            "Automated messages from apps and services: alerts, account and security notices, \
-             sign-in codes, calendar notices, comments and mentions.",
-            Category::Notification,
-        ),
-        category(
-            "pitches",
-            "Pitches",
-            "Unsolicited mail from somebody you have never written to who wants something from \
-             you: sales, partnerships, investment or advertising offers, recruiting, link \
-             building, PR, podcast or event pitches, requests for a demo or a quick call, and \
-             their \"just following up\" emails.",
-            Category::Other,
-        ),
-        category(
-            "other",
-            "Other",
-            "Anything that fits none of the other categories.",
-            Category::Other,
-        ),
-    ]
-}
-
-/// The list this application started with before Pitches, word for word: what
-/// [`MailSorting::upgrade_untouched_defaults`] recognises a list nobody ever
-/// edited by. Never changed -- it is a record of what was saved, not of what
-/// is wanted.
-fn first_starting_categories() -> Vec<SortCategory> {
-    vec![
-        category(
-            "needs-you",
-            "Needs you",
-            "A real person directly asks you to do, answer or decide something; a \
-             deadline or a time-sensitive matter involves you; or someone is waiting on \
-             you. Not: FYI updates, anything automated, threads you are only cc'd on.",
-            Category::Priority,
-        ),
-        category(
-            "people",
-            "People",
-            "Written by a real person, to you, and worth reading: conversations, \
-             replies, introductions and updates from people you know or work with, that \
-             do not need anything from you soon.",
-            Category::Important,
-        ),
-        category(
-            "newsletters",
-            "Newsletters",
-            "Mail you subscribed to or were added to a list for: newsletters, digests, \
-             blog posts, announcements, marketing and promotions.",
-            Category::Newsletter,
-        ),
-        category(
-            "receipts",
-            "Receipts",
-            "Orders, receipts, invoices, payment confirmations, bills and shipping or \
-             delivery updates.",
-            Category::Notification,
-        ),
-        category(
-            "notifications",
-            "Notifications",
-            "Automated messages from apps and services: alerts, account and security \
-             notices, sign-in codes, calendar notices, comments and mentions.",
-            Category::Notification,
-        ),
-        category(
-            "other",
-            "Other",
-            "Anything that fits none of the other categories.",
-            Category::Other,
-        ),
-    ]
 }
 
 impl MailSorting {
@@ -362,60 +240,6 @@ impl MailSorting {
 
     pub fn by_id(&self, id: &str) -> Option<&SortCategory> {
         self.categories.iter().find(|c| c.id == id)
-    }
-
-    /// This list, with the categories replaced by today's starting ones when
-    /// they are exactly the starting ones this application shipped before
-    /// ([`first_starting_categories`], [`second_starting_categories`]) -- a list
-    /// somebody saved by pressing Save
-    /// on the pane without changing a word of it, or a saved copy of the
-    /// old defaults. Such a list was never somebody's own opinion, and left alone it
-    /// would keep a stranger's pitch under "Needs you" for ever. Any edit at all
-    /// -- a renamed category, a changed description, a new one -- leaves the list
-    /// as it is: the person's words are theirs.
-    ///
-    /// Only the categories are looked at and replaced; the window and the
-    /// follow-up settings are the person's whatever the categories are. Pure,
-    /// so it can be applied on every read of the saved list, and nothing is
-    /// rewritten until the person saves.
-    ///
-    /// A list somebody did edit, but whose Newsletters still says, word for
-    /// word, that marketing and promotions belong there, is given Promotions:
-    /// Newsletters' description becomes today's and Promotions goes in after it
-    /// -- the rest of the list, and any Newsletters they reworded, as they left
-    /// them. Once done, the description is no longer the old one, so a person
-    /// who then deletes Promotions does not have it put back.
-    #[must_use]
-    pub fn upgrade_untouched_defaults(mut self) -> Self {
-        if self.categories == first_starting_categories()
-            || self.categories == second_starting_categories()
-        {
-            self.categories = starting_categories();
-            return self;
-        }
-        let has_promotions = self.categories.iter().any(|c| c.treat_as == Category::Promotion);
-        let old_newsletters = self.categories.iter().position(|c| {
-            c.treat_as == Category::Newsletter && c.description == NEWSLETTERS_BEFORE_PROMOTIONS
-        });
-        if let Some(at) = old_newsletters
-            && !has_promotions
-        {
-            let promotions = promotions();
-            let named = |c: &SortCategory| c.name.trim().eq_ignore_ascii_case(&promotions.name);
-            let taken = self.categories.iter().any(|c| c.id == promotions.id || named(c));
-            // Newsletters points at Promotions only when there is one to
-            // point at: put in now, or one of the person's own by that name.
-            let points_at = if !taken && self.categories.len() < MAX_CATEGORIES {
-                self.categories.insert(at + 1, promotions);
-                true
-            } else {
-                self.categories.iter().any(named)
-            };
-            if points_at {
-                self.categories[at].description = NEWSLETTERS.to_string();
-            }
-        }
-        self
     }
 }
 
@@ -477,48 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn a_list_that_was_never_edited_is_upgraded_and_one_that_was_is_not() {
-        let untouched = MailSorting {
-            categories: first_starting_categories(),
-            window_days: 14,
-            follow_up: crate::mail::FollowUpSettings { on: false, ..Default::default() },
-        };
-        let upgraded = untouched.clone().upgrade_untouched_defaults();
-        assert_eq!(upgraded.categories, starting_categories());
-        assert!(upgraded.by_id("pitches").is_some());
-        assert_eq!(upgraded.window_days, 14, "the window is the person's");
-        assert!(!upgraded.follow_up.on, "and so are the follow-up settings");
-        // Doing it again changes nothing, so it can be done on every read.
-        assert_eq!(upgraded.clone().upgrade_untouched_defaults(), upgraded);
-        // The list the application starts with now is not one to upgrade.
-        assert_eq!(MailSorting::default().upgrade_untouched_defaults(), MailSorting::default());
-
-        // The list from Pitches until Promotions, untouched, too.
-        let second = MailSorting { categories: second_starting_categories(), ..untouched.clone() };
-        assert_eq!(second.upgrade_untouched_defaults().categories, starting_categories());
-
-        // One changed description, one renamed category, one added: theirs --
-        // but Newsletters, still saying what it did, makes room for Promotions.
-        for edit in [
-            |s: &mut MailSorting| s.categories[0].description.push_str(" Also: my boss."),
-            |s: &mut MailSorting| s.categories[3].name = "Bills".into(),
-            |s: &mut MailSorting| {
-                s.categories.push(category("travel", "Travel", "Flights.", Category::Important))
-            },
-        ] {
-            let mut mine = untouched.clone();
-            edit(&mut mine);
-            let upgraded = mine.clone().upgrade_untouched_defaults();
-            let mut expected = mine.clone();
-            let at = expected.categories.iter().position(|c| c.id == "newsletters").unwrap();
-            expected.categories[at].description = NEWSLETTERS.to_string();
-            expected.categories.insert(at + 1, promotions());
-            assert_eq!(upgraded, expected);
-            assert_eq!(upgraded.clone().upgrade_untouched_defaults(), upgraded, "once");
-        }
-    }
-
-    #[test]
     fn promotions_are_apart_from_newsletters_and_stay_gone_once_deleted() {
         let s = MailSorting::default();
         let newsletters = s.by_id("newsletters").unwrap();
@@ -533,35 +315,6 @@ mod tests {
         let ids: Vec<&str> = s.categories.iter().map(|c| c.id.as_str()).collect();
         let at = ids.iter().position(|id| *id == "newsletters").unwrap();
         assert_eq!(ids[at + 1], "promotions", "right after Newsletters");
-
-        // Somebody's own Newsletters is left as they wrote it.
-        let mut mine = MailSorting { categories: second_starting_categories(), ..s.clone() };
-        mine.categories[2].description = "Only Stratechery and Money Stuff.".into();
-        assert_eq!(mine.clone().upgrade_untouched_defaults(), mine);
-
-        // Promotions deleted after the upgrade stays deleted.
-        let mut edited = MailSorting { categories: second_starting_categories(), ..s.clone() };
-        edited.categories[0].name = "Urgent".into();
-        let mut upgraded = edited.upgrade_untouched_defaults();
-        upgraded.categories.retain(|c| c.id != "promotions");
-        assert_eq!(upgraded.clone().upgrade_untouched_defaults(), upgraded);
-
-        // A category of their own called Promotions is not doubled.
-        let mut theirs = MailSorting { categories: second_starting_categories(), ..s.clone() };
-        theirs.categories[0].name = "Urgent".into();
-        theirs.categories.push(category("deals", "Promotions", "Shops.", Category::Other));
-        let upgraded = theirs.clone().upgrade_untouched_defaults();
-        assert_eq!(upgraded.categories.len(), theirs.categories.len());
-        upgraded.validate().unwrap();
-
-        // A full list has no room: Newsletters is left saying what it did,
-        // rather than pointing at a Promotions that is not there.
-        let mut full = MailSorting { categories: second_starting_categories(), ..s.clone() };
-        while full.categories.len() < MAX_CATEGORIES {
-            let n = full.categories.len();
-            full.categories.push(category(&format!("c{n}"), &format!("C{n}"), "", Category::Other));
-        }
-        assert_eq!(full.clone().upgrade_untouched_defaults(), full);
     }
 
     #[test]

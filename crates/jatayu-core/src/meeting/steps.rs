@@ -76,8 +76,8 @@ pub fn is_unassigned(name: &str) -> bool {
 ///
 /// The full name and any of the owner's addresses match on their own. A
 /// first name matches only when the step says just that first name and no
-/// one else invited has it: "Hari" is the owner when the profile is "Hari
-/// Govardhanam" and the invite has no other Hari, and it is not when two
+/// one else invited has it: "Sam" is the owner when the profile is "Sam
+/// Weatherby" and the invite has no other Sam, and it is not when two
 /// people share it.
 ///
 /// "You" and "Me" are the owner too. Whoever has no name in their profile is
@@ -433,13 +433,13 @@ mod tests {
 - Kept the current price.
 
 ## Next steps
-- **Hari:** send the draft, by 12 May 2026
-- **Priya:** review it, by Friday
+- **Sam:** send the draft, by 12 May 2026
+- **Petra:** review it, by Friday
 - **Unassigned:** book the room
 ";
         let steps = next_steps(note, on());
         assert_eq!(steps.len(), 3);
-        assert_eq!(steps[0].owner, "Hari");
+        assert_eq!(steps[0].owner, "Sam");
         assert_eq!(steps[0].action, "send the draft");
         assert_eq!(steps[0].due, Some(Date::new(2026, 5, 12).unwrap()));
         assert_eq!(steps[1].action, "review it, by Friday");
@@ -459,15 +459,15 @@ mod tests {
     fn the_older_checkbox_and_table_are_still_read() {
         let note = "\
 ## Action items
-- [ ] Hari G \u{2014} ship the page \u{2014} 2026-05-20
-- [ ] Priya \u{2014} tell the customer
+- [ ] Sam W \u{2014} ship the page \u{2014} 2026-05-20
+- [ ] Petra \u{2014} tell the customer
 
 | Owner | Action | Due |
 |---|---|---|
 | Sam | send the invoice | May 8 |
 ";
         let steps = next_steps(note, on());
-        assert_eq!(steps[0].owner, "Hari G");
+        assert_eq!(steps[0].owner, "Sam W");
         assert_eq!(steps[0].action, "ship the page");
         assert_eq!(steps[0].due, Some(Date::new(2026, 5, 20).unwrap()));
         assert_eq!(steps[1].due, None);
@@ -477,16 +477,16 @@ mod tests {
 
     #[test]
     fn a_first_name_is_the_owner_only_when_nobody_else_has_it() {
-        let me = owner("Hari Govardhanam", &["hari@x.com"]);
-        let priya = ["Priya Raman"];
-        assert!(assigned_to_owner("Hari", &me, &priya));
-        assert!(assigned_to_owner("Hari Govardhanam", &me, &priya));
-        assert!(assigned_to_owner("hari@x.com", &me, &priya));
-        assert!(!assigned_to_owner("Priya", &me, &priya));
-        assert!(!assigned_to_owner("Unassigned", &me, &priya));
-        let two = ["Hari Raman"];
-        assert!(!assigned_to_owner("Hari", &me, &two), "two Haris, so a first name is not enough");
-        assert!(assigned_to_owner("Hari Govardhanam", &me, &two));
+        let me = owner("Sam Weatherby", &["sam@x.com"]);
+        let petra = ["Petra Raman"];
+        assert!(assigned_to_owner("Sam", &me, &petra));
+        assert!(assigned_to_owner("Sam Weatherby", &me, &petra));
+        assert!(assigned_to_owner("sam@x.com", &me, &petra));
+        assert!(!assigned_to_owner("Petra", &me, &petra));
+        assert!(!assigned_to_owner("Unassigned", &me, &petra));
+        let two = ["Sam Raman"];
+        assert!(!assigned_to_owner("Sam", &me, &two), "two Sams, so a first name is not enough");
+        assert!(assigned_to_owner("Sam Weatherby", &me, &two));
     }
 
     #[test]
@@ -504,8 +504,8 @@ mod tests {
     fn a_weekday_in_front_of_a_date_is_read_past() {
         let note = "\
 ## Next steps
-- **Hari:** Send Acme the revised pricing deck, by Fri 8 May
-- **Priya:** Book the room, by Friday, 15 May
+- **Sam:** Send Acme the revised pricing deck, by Fri 8 May
+- **Petra:** Book the room, by Friday, 15 May
 - **Sam:** Review it by Monday 11 May 2026
 - **Sam:** Review it by Friday
 ";
@@ -522,9 +522,9 @@ mod tests {
     #[test]
     fn a_day_said_in_december_for_january_is_next_years() {
         let december = Date::new(2026, 12, 20).unwrap();
-        let note = "## Next steps\n- **Hari:** Send the contract, by Tue 5 Jan\n\
-                    - **Hari:** Pay the invoice, by 15 Dec\n\
-                    - **Hari:** Renew it, by 2 Jan 2026\n";
+        let note = "## Next steps\n- **Sam:** Send the contract, by Tue 5 Jan\n\
+                    - **Sam:** Pay the invoice, by 15 Dec\n\
+                    - **Sam:** Renew it, by 2 Jan 2026\n";
         let steps = next_steps(note, december);
         assert_eq!(steps[0].due, Some(Date::new(2027, 1, 5).unwrap()));
         assert_eq!(
@@ -544,8 +544,8 @@ mod tests {
         let nameless = owner("", &[]);
         let nobody: [&str; 0] = [];
         assert!(assigned_to_owner("You", &nameless, &nobody), "the label a nameless profile has");
-        assert!(assigned_to_owner("me", &owner("Hari Govardhanam", &[]), &nobody));
-        assert!(!assigned_to_owner("Priya", &nameless, &nobody));
+        assert!(assigned_to_owner("me", &owner("Sam Weatherby", &[]), &nobody));
+        assert!(!assigned_to_owner("Petra", &nameless, &nobody));
         assert!(is_unassigned("Unassigned (offered by someone on the call)"));
         assert!(is_unassigned("Unassigned"));
         assert!(!is_unassigned("Unassignedly Raman"));

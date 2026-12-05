@@ -80,7 +80,7 @@ pub use amount::{Currency, format_minor, minor_exponent, parse_decimal};
 ///
 /// Pinned: changing it changes every transaction's dedupe key, which would
 /// make every bank's whole history arrive again as new.
-pub const MONEY_KEY_LABEL: &str = "everyday.money.key.v1";
+pub const MONEY_KEY_LABEL: &str = "jatayu.money.key.v1";
 
 /// `record_secrets.owner_kind` for the vault's one Plaid credential (client
 /// id, secret and environment, sealed together as JSON).

@@ -44,14 +44,14 @@
 > video posters only once the window has drawn them; no map view; XMP
 > sidecars; the Syncthing panel (its own piece of work).
 
-A plan, written 15 November 2026 against the tree at `9e60a1a1`. Hari's
+A plan, written 15 November 2026 against the tree at `9e60a1a1`. The owner's
 calls are marked as his.
 
 ## What this is
 
 1. **A files folder** — `~/Jatayu` unless chosen otherwise — holding
    ordinary, unencrypted files that Syncthing, a photo viewer or a file
-   manager can use where they lie (Hari's call: plain files, so other
+   manager can use where they lie (the owner's call: plain files, so other
    software works). Jatayu is meant to be his Dropbox; syncing the folder
    is somebody else's job (Syncthing today, anything tomorrow).
 2. **A catalog in the vault**: one sealed record per file — where it is,
@@ -67,8 +67,8 @@ calls are marked as his.
    move, trash; preview; a Photos view (timeline by date taken, albums,
    people, places, years, cameras, favourites); Settings → Files.
 
-Out of scope here: indexing and semantic search (later, Hari's call), and
-the Syncthing integration (its own piece of work, Hari's call). The catalog
+Out of scope here: indexing and semantic search (later, the owner's call), and
+the Syncthing integration (its own piece of work, the owner's call). The catalog
 leaves room for both: `properties` under `index.*`, and nothing assumes how
 files arrive.
 
@@ -80,7 +80,7 @@ files arrive.
   sealed; empty by default. Any file can be moved either way. Mail
   attachments, Money and app furniture (covers, Feed pictures, thumbnails)
   stay where they are and are not catalogued at all.
-- **Never get in the way of protecting the folder at the OS level** (Hari's
+- **Never get in the way of protecting the folder at the OS level** (the owner's
   call): an encrypted volume, fscrypt, a Cryptomator mount. The folder can be
   anywhere. A marker file (`.jatayu/folder.json`) tells a folder that is
   there from an empty mount point: no marker where the catalog expects files
@@ -93,15 +93,6 @@ files arrive.
   live in owner-only directories under the cache directory
   (`jatayu-open-*`, `jatayu-staging-*`), are deleted when the vault
   locks, and are swept after an hour and at the next start.
-- **A folder made under Karma Yoga** has `.karmayoga/` where this has
-  `.jatayu/` (`Former::files_internal_dir`). The marker is how a folder is
-  told from an empty mount point, so it is renamed to `.jatayu/`, with the
-  trash and uploads inside, rather than missed — missing it would make the
-  folder read as unavailable — and `.stignore` loses its `.karmayoga` line
-  and names `.jatayu`. The folder itself keeps its name and place (`~/Karma
-  Yoga`): its path is a setting, and Syncthing or a backup knows it by that
-  name. Scratch copies left under `karmayoga-open-*` and `karmayoga-staging-*`
-  are swept like the new ones. See `rename-jatayu.md`.
 - **The folder is the truth for plain files.** A watcher (`notify`) and a
   pass every five minutes reconcile the catalog with the disk. A file that
   moved while nobody watched is recognised by its BLAKE3 hash and keeps its
@@ -119,7 +110,7 @@ files arrive.
   of `blob`. An assistant message carries `files: [FileId]`; a picture among
   them also gets the existing 2048-pixel sealed copy, which is what a model
   is shown.
-- **Postgres vaults keep blobs on disk too** (Hari's call: the Postgres
+- **Postgres vaults keep blobs on disk too** (the owner's call: the Postgres
   backend was never used). The `blobs` table and its 900 MB cap go.
 - **Adding files never goes through the webview as one buffer.** A window
   on the vault's machine imports by path (picker, drop). Anything else — a
@@ -141,7 +132,7 @@ files arrive.
   forward instead of recording it empty — otherwise a few runs during a
   locked volume would push every real copy out of "keep N".
 - **Previews reuse the mail attachment viewer's rules**: images, video,
-  audio, PDF (pdf.js), text. Office files still are not previewed (Hari's
+  audio, PDF (pdf.js), text. Office files still are not previewed (the owner's
   earlier call). HEIC and RAW show the JPEG most cameras embed in the EXIF
   when there is one; a film's poster is drawn by the webview and handed back.
 

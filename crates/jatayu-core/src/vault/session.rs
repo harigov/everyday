@@ -100,11 +100,6 @@ pub(super) struct Unlocked {
     /// for the vault password a second time. Dropped, with the key inside
     /// it, by [`Vault::lock`].
     pub(super) cipher: Arc<dyn Cipher>,
-    /// The meeting settings' old template list is known to have been moved
-    /// into the templates table -- see `Vault::migrate_meeting_templates`.
-    /// Held here so the check costs nothing after the first read of a
-    /// session, and set under the write lock the move itself runs under.
-    pub(super) templates_moved: bool,
     /// The integrity stamp, set aside while the store is open -- `None` in a
     /// read-only process. Last, so it is put back only after the store has
     /// closed. See [`super::maintenance::OpenStamp`].
@@ -145,10 +140,6 @@ impl Unlocked {
 
     pub(super) fn files(&self) -> Result<&dyn FilesStore> {
         pick_domain(self.store.as_ref(), Domain::Files, |s| s.files())
-    }
-
-    pub(super) fn agent(&self) -> Result<&dyn AgentStore> {
-        pick_domain(self.store.as_ref(), Domain::Agent, |s| s.agent())
     }
 
     /// A subkey of the vault key for `label`, for the sections that already

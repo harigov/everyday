@@ -207,7 +207,7 @@ function digestFor(kind: BriefKind, now: Date): BriefDigest {
     week: weekly ? weekAfter(now) : [],
     zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     madeAt: now.toISOString(),
-    firstName: 'Hari',
+    firstName: 'Sam',
     sections: MOCK_SECTIONS[kind],
     events: [
       {
@@ -236,8 +236,8 @@ function digestFor(kind: BriefKind, now: Date): BriefDigest {
         location: 'Acme HQ, 1 Market St',
         color: '#2563eb',
         calendar: 'Work',
-        guests: ['Priya Shah', 'Tom Li'],
-        organizer: 'Priya Shah',
+        guests: ['Petra Shah', 'Tom Li'],
+        organizer: 'Petra Shah',
         busy: true,
         video: false,
         clash: true,
@@ -290,8 +290,8 @@ function digestFor(kind: BriefKind, now: Date): BriefDigest {
     ],
     people: [
       {
-        name: 'Priya Shah',
-        email: 'priya@acme.example',
+        name: 'Petra Shah',
+        email: 'petra@acme.example',
         meetings: ['Acme renewal'],
         nextAt: on(ahead, 14, 0),
         relationship: 'Head of operations at Acme, our biggest client',
@@ -302,7 +302,7 @@ function digestFor(kind: BriefKind, now: Date): BriefDigest {
           title: 'Acme quarterly review',
           day: daysAgo(now, 40),
           excerpt:
-            'Priya asked for a three-year price lock and a named support contact; we said we would come back with numbers before the renewal.',
+            'Petra asked for a three-year price lock and a named support contact; we said we would come back with numbers before the renewal.',
         },
         waitingOnYou: true,
       },
@@ -377,7 +377,7 @@ function digestFor(kind: BriefKind, now: Date): BriefDigest {
       {
         threadId: 'th-renewal',
         subject: 'Renewal terms for next year',
-        with: 'Priya Shah',
+        with: 'Petra Shah',
         waiting: 'onYou',
         since: on(new Date(now.getTime() - 3 * 86_400_000), 16, 20),
       },
@@ -518,7 +518,7 @@ const MORNING_PARTS = (now: Date) => [
     title: 'Your day',
     body: `- **9:30** Team stand-up (15 min, video)
 - **10:30** Grant report, the time you set aside
-- **2 pm** Acme renewal at Acme HQ, with Priya and Tom
+- **2 pm** Acme renewal at Acme HQ, with Petra and Tom
 - **2:45** Dentist, which **clashes with the renewal**
 - **6 pm** Climbing with Sam
 
@@ -527,7 +527,7 @@ The renewal and the dentist overlap by fifteen minutes. Move the dentist or leav
   {
     section: 'people' as const,
     title: 'Who you’re meeting',
-    body: `**Priya Shah** runs operations at Acme. At the quarterly review on ${new Date(now.getTime() - 40 * 86_400_000).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })} she asked for a three-year price lock and a named support contact, and you promised numbers before the renewal. Her mail about the terms has waited three days for a reply.
+    body: `**Petra Shah** runs operations at Acme. At the quarterly review on ${new Date(now.getTime() - 40 * 86_400_000).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })} she asked for a three-year price lock and a named support contact, and you promised numbers before the renewal. Her mail about the terms has waited three days for a reply.
 
 **Tom Li** is on both the stand-up and the renewal; you spoke yesterday.
 
@@ -544,7 +544,7 @@ Three things are overdue; **File October expenses** is the oldest, nine days lat
   {
     section: 'mail' as const,
     title: 'Waiting on you',
-    body: `- **Priya Shah**, "Renewal terms for next year", three days. Answer before the meeting.
+    body: `- **Petra Shah**, "Renewal terms for next year", three days. Answer before the meeting.
 - Ana Ruiz, "Venue for the offsite", since yesterday.
 - Northwind Accounts have not answered about Invoice 42 in six days; worth a nudge.`,
   },
@@ -561,7 +561,7 @@ Three things are overdue; **File October expenses** is the oldest, nine days lat
   {
     section: 'growth' as const,
     title: 'One thing to try',
-    body: 'Your last three replies to Priya ran past 200 words and she answered each in a line. Before the 2 pm, **try three lines** on the pricing question and see if she answers faster.',
+    body: 'Your last three replies to Petra ran past 200 words and she answered each in a line. Before the 2 pm, **try three lines** on the pricing question and see if she answers faster.',
   },
   {
     section: 'occasions' as const,
@@ -637,7 +637,7 @@ Three things are overdue; File October expenses is the oldest.`,
   {
     section: 'people' as const,
     title: 'Who you’ll see this week',
-    body: '**Priya Shah** on Monday at the renewal: she is waiting on your reply about the terms and asked last time for a three-year price lock. **Jo Bennett** on Tuesday: you have not caught up since September.',
+    body: '**Petra Shah** on Monday at the renewal: she is waiting on your reply about the terms and asked last time for a three-year price lock. **Jo Bennett** on Tuesday: you have not caught up since September.',
   },
   {
     section: 'goals' as const,
@@ -663,7 +663,7 @@ Three things are overdue; File October expenses is the oldest.`,
 
 /** What the narrator says, a paragraph a line: the demo's daily podcast. */
 const PODCAST_LINES = [
-  'Good morning, Hari. This is your podcast for today: four stories from the shows and feeds you follow, about fifteen minutes.',
+  'Good morning, Sam. This is your podcast for today: four stories from the shows and feeds you follow, about fifteen minutes.',
   'First, the winter ferry timetable. Island Life reports that the Thursday boat to the outer islands stops from the first of December until March, so anything you want to send out has to go on Wednesday.',
   'Second, the tides. The Slow Water podcast spent half an hour with a harbour master who still reads them from a notebook, and the part worth your time is the story of the spring tide that lifted a trawler onto the quay.',
   'Third, from the newsletters. The Sunday Reader has a long piece on rope: why a three-strand line still beats most modern braids for mooring, and what the old sailmakers knew about stretch.',
@@ -696,21 +696,21 @@ export const MOCK_PODCAST_AUDIO = 'file-daily-podcast'
 
 const SPOKEN: Record<BriefKind, string> = {
   podcast: PODCAST_LINES.join('\n\n'),
-  weekly: `Good morning, Hari. Here's your week.
+  weekly: `Good morning, Sam. Here's your week.
 
 Last week went well: the board slides are done and you closed eleven tasks. The grant report slipped, and it is due tomorrow at five.
 
 Tomorrow is the big day: the board meeting at ten, the Acme renewal at two, and the report. There is no gap for the report tomorrow, so do it today. Tuesday is light. Wednesday and Thursday are the Lisbon offsite, and the train leaves at a quarter past seven. Friday is quarterly planning.
 
 Mum's birthday is on Wednesday while you are away, so send something tomorrow. Lisbon will be sunny. Enjoy your Sunday.`,
-  morning: `Good morning, Hari. It's a full afternoon after a quiet morning, and the grant report is due by five.
+  morning: `Good morning, Sam. It's a full afternoon after a quiet morning, and the grant report is due by five.
 
-Three things matter today. First, the Acme renewal at two, with Priya. She is still waiting on your reply about the terms, so answer her before lunch. Second, your dentist appointment at a quarter to three clashes with the renewal, so move one of them this morning. Third, the grant report: you set aside half past ten for it, which is about right.
+Three things matter today. First, the Acme renewal at two, with Petra. She is still waiting on your reply about the terms, so answer her before lunch. Second, your dentist appointment at a quarter to three clashes with the renewal, so move one of them this morning. Third, the grant report: you set aside half past ten for it, which is about right.
 
 It will rain from mid-afternoon, so take an umbrella to Acme. Running is one behind for the week, and the gap between twelve and two would fit a short run.
 
 Mum's birthday is in three days. Have a good day.`,
-  evening: `Good evening, Hari. A good day: the board slides are done and the plumber is booked.
+  evening: `Good evening, Sam. A good day: the board slides are done and the plumber is booked.
 
 The grant report slipped to tomorrow, and it is due at five. Tomorrow starts with the stand-up at half past nine, and the Acme renewal at two still clashes with the dentist.
 

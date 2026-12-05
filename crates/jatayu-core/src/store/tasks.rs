@@ -388,15 +388,15 @@ pub trait TaskStore: Send + Sync {
 /// Associated data bound into a project's ciphertext. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their id.
 pub fn project_aad(id: ProjectId) -> Vec<u8> {
-    format!("everyday.project.v1:{id}").into_bytes()
+    format!("jatayu.project.v1:{id}").into_bytes()
 }
 
 pub fn task_aad(id: TaskId) -> Vec<u8> {
-    format!("everyday.task.v1:{id}").into_bytes()
+    format!("jatayu.task.v1:{id}").into_bytes()
 }
 
 pub fn block_aad(id: BlockId) -> Vec<u8> {
-    format!("everyday.block.v1:{id}").into_bytes()
+    format!("jatayu.block.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

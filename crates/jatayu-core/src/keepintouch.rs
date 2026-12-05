@@ -201,7 +201,7 @@ pub struct PassReport {
     pub entries_read: u32,
     /// Catch-ups written, from the journal, sent mail and meetings together.
     pub logged: u32,
-    /// "Which Ravi?" and "add Priya?" proposals made.
+    /// "Which Ravi?" and "add Petra?" proposals made.
     pub asked: u32,
     /// People suggested for being overdue, and for a reason their journal gave.
     pub suggested: u32,
@@ -556,7 +556,7 @@ video-called, messaged or emailed.\n\
 - Leave out people met only in passing through their work (a plumber, a shop assistant, a \
 delivery driver), groups and teams with no named person, and colleagues seen only in the course \
 of work. A colleague counts when it was personal: lunch, drinks, a call to catch up.\n\
-- name: exactly as the entry writes it (\"Ravi\", \"Mum\", \"Priya Raman\").\n\
+- name: exactly as the entry writes it (\"Ravi\", \"Mum\", \"Petra Raman\").\n\
 - via: how they were in touch, or unknown when the entry does not say.\n\
 - note: what they would want to remember the next time they talk to this person, in a few words \
 and the writer's own words where possible: news, plans, what the person is going through, \
@@ -565,7 +565,7 @@ tent\"). An empty string when there is nothing like that.\n\
 \n\
 follow_ups: at most 3 people the entry gives a reason to get in touch with soon: somebody the \
 writer says they mean to contact (\"I should call Ravi\"), or somebody close going through \
-something worth asking about (\"Mum is unwell\", \"Priya's interview is on Friday\").\n\
+something worth asking about (\"Mum is unwell\", \"Petra's interview is on Friday\").\n\
 - name: exactly as the entry writes it.\n\
 - reason: a few words on why, in the writer's own words where possible (\"meant to call him\", \
 \"unwell\", \"interview on Friday\").\n\
@@ -766,7 +766,7 @@ pub fn celebrates(item: &Item, event_title: &str) -> bool {
     list_fact(item, FACT_CELEBRATES).into_iter().any(|term| contains_words(&title, &fold(term)))
 }
 
-/// "Ravi", "Ravi and Priya", "Ravi, Priya, Sam and 2 more".
+/// "Ravi", "Ravi and Petra", "Ravi, Petra, Sam and 2 more".
 pub fn names_in_a_line(names: &[String]) -> String {
     match names {
         [] => String::new(),
@@ -1021,7 +1021,7 @@ mod tests {
         assert_eq!(match_name("ravi menon", &people), NameMatch::One(ravi_m.id));
         assert_eq!(match_name("RK", &people), NameMatch::One(ravi_k.id));
         assert_eq!(match_name("Menon", &people), NameMatch::One(ravi_m.id));
-        assert_eq!(match_name("Priya", &people), NameMatch::Nobody);
+        assert_eq!(match_name("Petra", &people), NameMatch::Nobody);
     }
 
     #[test]
@@ -1050,7 +1050,7 @@ mod tests {
         let answer = json!({ "people": [
             { "name": "Ravi", "via": "call", "note": "the move" },
             { "name": "Ravi", "via": "call", "note": "said twice" },
-            { "name": "Priya", "via": "unknown", "note": "" },
+            { "name": "Petra", "via": "unknown", "note": "" },
         ]});
         let got =
             parse_mentions(&answer, "Tuesday", "Called Ravi's mum, then Ravi about the move.");
@@ -1171,7 +1171,7 @@ mod tests {
 
     #[test]
     fn a_follow_up_is_a_name_the_entry_says_with_a_reason_and_at_most_three() {
-        let entry = "Should call Ravi about the move. Mum is unwell. Priya has her interview \
+        let entry = "Should call Ravi about the move. Mum is unwell. Petra has her interview \
                      on Friday. Sam is back from Lisbon.";
         let answer = json!({ "people": [], "follow_ups": [
             { "name": "Ravi", "reason": "meant to call him" },
@@ -1179,7 +1179,7 @@ mod tests {
             { "name": "Ghost", "reason": "never in the entry" },
             { "name": "Mum", "reason": "  unwell\n and alone " },
             { "name": "Sam", "reason": "" },
-            { "name": "Priya", "reason": "interview on Friday" },
+            { "name": "Petra", "reason": "interview on Friday" },
             { "name": "Sam", "reason": "back from Lisbon" },
         ]});
         let got = parse_follow_ups(&answer, "Tuesday", entry);
@@ -1190,7 +1190,7 @@ mod tests {
             [
                 ("Ravi", "meant to call him"),
                 ("Mum", "unwell and alone"),
-                ("Priya", "interview on Friday")
+                ("Petra", "interview on Friday")
             ],
             "a name twice is one, one nobody wrote is none, no reason is no follow-up, three at most"
         );

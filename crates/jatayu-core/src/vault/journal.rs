@@ -30,15 +30,7 @@ impl Vault {
     pub fn save_journal(&self, journal: &Journal) -> Result<()> {
         self.writable()?;
         journal.templates.validate()?;
-        // Tracker definitions are tidied here rather than trusted from the
-        // caller. They arrive from a form, they are read by charts, and
-        // "the scale is at least 1 and the target is a finite number" is an
-        // assumption every reader downstream makes without checking.
         let mut journal = journal.clone();
-        for tracker in &mut journal.trackers {
-            tracker.normalize();
-        }
-        journal.trackers.retain(|t| !t.name.is_empty());
         // Whose journal it is is the vault's to say, not a caller's: a journal
         // already stored keeps what it was, and a new one is never the
         // assistant's -- only `assistant_journal_or_new` makes that one (and a

@@ -4383,12 +4383,10 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jatayu-app"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
- "anyhow",
  "arboard",
  "ashpd",
- "audioadapter-buffers",
  "axum",
  "base64 0.22.1",
  "cpal",
@@ -4412,7 +4410,6 @@ dependencies = [
  "objc2",
  "pipewire",
  "raw-window-handle",
- "rubato",
  "serde",
  "serde_json",
  "sonora",
@@ -4432,7 +4429,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-chat"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4465,7 +4462,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-cli"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "clap",
  "jatayu-chat",
@@ -4477,7 +4474,6 @@ dependencies = [
  "jatayu-transfer",
  "jatayu-vault",
  "jiff",
- "mime_guess",
  "qrcode",
  "reqwest",
  "rpassword",
@@ -4488,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-connect"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4507,7 +4503,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-core"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "argon2",
  "blake3",
@@ -4532,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-docindex"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "jatayu-core",
  "jatayu-mailindex",
@@ -4543,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-focus"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -4562,7 +4558,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-mail"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -4604,29 +4600,25 @@ dependencies = [
 
 [[package]]
 name = "jatayu-mailindex"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "jatayu-core",
  "jiff",
  "lru",
- "serde",
- "serde_json",
  "tantivy",
  "tempfile",
- "thiserror 2.0.20",
- "tracing",
 ]
 
 [[package]]
 name = "jatayu-mcp"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "jatayu-phone"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4637,7 +4629,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-server"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "axum",
  "axum-server",
@@ -4672,7 +4664,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-service"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "audioadapter-buffers",
  "axum",
@@ -4692,7 +4684,6 @@ dependencies = [
  "gethostname",
  "hound",
  "http",
- "http-body-util",
  "hyper",
  "hyper-rustls",
  "hyper-util",
@@ -4728,7 +4719,6 @@ dependencies = [
  "reqwest",
  "resvg",
  "rig-agent",
- "rig-core",
  "ring",
  "roxmltree 0.21.1",
  "rubato",
@@ -4752,7 +4742,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-store-postgres"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "jatayu-core",
  "jatayu-store-sql",
@@ -4760,6 +4750,7 @@ dependencies = [
  "postgres",
  "rustls",
  "rustls-platform-verifier",
+ "serde_json",
  "tempfile",
  "tokio-postgres-rustls",
  "tracing",
@@ -4767,7 +4758,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-store-sql"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -4775,25 +4766,25 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
- "tempfile",
  "tracing",
 ]
 
 [[package]]
 name = "jatayu-store-sqlite"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "jatayu-core",
  "jatayu-store-sql",
  "jiff",
  "rusqlite",
+ "serde_json",
  "tempfile",
  "tracing",
 ]
 
 [[package]]
 name = "jatayu-transfer"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -4804,12 +4795,31 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
- "uuid",
+]
+
+[[package]]
+name = "jatayu-upgrade"
+version = "1.0.0-alpha.1"
+dependencies = [
+ "blake3",
+ "clap",
+ "jatayu-core",
+ "jatayu-store-sql",
+ "jatayu-store-sqlite",
+ "jatayu-vault",
+ "jiff",
+ "keyring",
+ "rpassword",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]
 name = "jatayu-vault"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "blake3",
  "directories",
@@ -8121,7 +8131,6 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.20",
  "tokio",
- "tokio-tungstenite",
  "tracing",
  "tracing-futures",
  "url",
@@ -10888,7 +10897,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tungstenite",
- "webpki-roots 0.26.11",
 ]
 
 [[package]]

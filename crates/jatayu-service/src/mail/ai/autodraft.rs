@@ -455,7 +455,7 @@ async fn mark_auto_draft_asked(vault: &Arc<Vault>, thread_id: ThreadId, message_
 /// eligible at all: the newest message that is not a draft must be from someone
 /// else, addressed directly to one of this account's own addresses (not only Cc
 /// or Bcc), and read like it wants a reply. Addresses are compared as mailboxes,
-/// as follow-ups do, so mail to `h.ari+shop@gmail.com` is mail to `hari@gmail.com`.
+/// as follow-ups do, so mail to `s.am+shop@gmail.com` is mail to `sam@gmail.com`.
 fn eligible_last_message<'a>(
     account: &Account,
     _thread: &Thread,
@@ -726,7 +726,7 @@ mod tests {
         )];
         let voice = VoiceContext {
             examples: vec!["Thanks, sounds good.".into()],
-            name: Some("Hari".to_string()),
+            name: Some("Sam".to_string()),
             ..Default::default()
         };
         let prompt = auto_draft_user_prompt(&t, &context, &voice, Some("Sam"), &draft_facts());
@@ -908,7 +908,7 @@ mod tests {
         )];
         let voice = VoiceContext {
             examples: vec!["Thanks, sounds good.".into()],
-            name: Some("Hari".to_string()),
+            name: Some("Sam".to_string()),
             ..Default::default()
         };
         let prompt = auto_draft_user_prompt(&t, &context, &voice, Some("Sam"), &draft_facts());

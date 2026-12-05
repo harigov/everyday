@@ -5,7 +5,7 @@
 #   scripts/phone-test-vault.sh            make it (if needed) and serve it
 #   scripts/phone-test-vault.sh --fresh    start again from nothing
 #
-# Everything lives under ~/.cache/ky-android/testserver -- the vault, and the
+# Everything lives under ~/.cache/jatayu-phone-test/testserver -- the vault, and the
 # config and data folders the server writes its certificate, device list and
 # "last vault" pointer into -- so nothing here touches your own vault or your
 # own settings. The password is `phone-test-pass`.
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-T="$HOME/.cache/ky-android/testserver"
+T="$HOME/.cache/jatayu-phone-test/testserver"
 [ "${1:-}" = "--fresh" ] && rm -rf "$T"
 mkdir -p "$T/config" "$T/data" "$T/cache"
 export XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache"
@@ -66,7 +66,7 @@ if [ ! -d "$V" ]; then
   today=$(date +%F)
   tomorrow=$(date -d tomorrow +%F 2>/dev/null || date -v+1d +%F)   # GNU, then BSD (macOS)
   tool create_event "{\"title\": \"Stand-up\", \"date\": \"$today\", \"start_time\": \"09:30\", \"end_time\": \"09:45\"}"
-  tool create_event "{\"title\": \"Lunch with Priya\", \"date\": \"$today\", \"start_time\": \"12:30\", \"end_time\": \"13:30\"}"
+  tool create_event "{\"title\": \"Lunch with Petra\", \"date\": \"$today\", \"start_time\": \"12:30\", \"end_time\": \"13:30\"}"
   tool create_event "{\"title\": \"Dentist\", \"date\": \"$tomorrow\", \"start_time\": \"15:00\", \"end_time\": \"15:30\"}"
   tool create_event "{\"title\": \"Guitar lesson\", \"date\": \"$tomorrow\", \"start_time\": \"18:00\", \"end_time\": \"19:00\"}"
 fi

@@ -477,7 +477,7 @@ pub enum Attribution {
 pub struct Speaker {
     /// Referred to by [`Segment::speaker`]. Stable within one transcript.
     pub key: u16,
-    /// "Priya Raman", "Unknown 1", or the owner's name.
+    /// "Petra Raman", "Unknown 1", or the owner's name.
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
@@ -807,36 +807,6 @@ pub struct CalendarFilter {
 /// working.
 pub use crate::speech::{LocalModel, TranscriberConfig};
 
-/// A meeting template as builds before shared templates stored it: inside
-/// [`MeetingSettings`]. Read once, moved into the templates table as a
-/// [`crate::template::Template`] offered for meetings, and never written
-/// again -- see [`MeetingSettings::legacy_templates`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct NoteTemplate {
-    pub id: TemplateId,
-    pub name: String,
-    pub body: String,
-}
-
-impl NoteTemplate {
-    /// The shared record this becomes.
-    pub fn into_template(self) -> crate::template::Template {
-        let now = jiff::Timestamp::now();
-        crate::template::Template {
-            id: self.id,
-            name: self.name,
-            uses: vec![crate::template::TemplateUse::Meetings],
-            title: String::new(),
-            body: self.body,
-            tags: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        }
-    }
-}
-
 /// Everything the meetings feature is configured by. Sealed in the vault.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -853,54 +823,6 @@ pub struct MeetingSettings {
     pub calendars: CalendarFilter,
     /// "Never for this meeting": series keys. See [`EventRef::series_key`].
     pub skipped_series: BTreeSet<String>,
-    /// How speech became text before that was the platform's speech model:
-    /// written by older builds, and moved into
-    /// [`crate::llm::ModelSettings::speech`] once, by
-    /// `Vault::carry_over_speech`, which empties it and sets
-    /// [`MeetingSettings::speech_moved`]. Read by nothing else -- not even
-    /// what a caller sends: `Vault::save_meeting_settings` keeps whatever the
-    /// vault holds here. Left out when empty, so a saved row carries none of
-    /// the three and a vault that never had one reads as it always did.
-    #[serde(rename = "transcriber", skip_serializing_if = "Option::is_none")]
-    pub legacy_transcriber: Option<TranscriberConfig>,
-    /// Older builds' switch for using the models' OpenAI key instead of a
-    /// second copy. Nothing replaces it and nothing moves with it: OpenAI
-    /// speech files its key under the endpoint an OpenAI language model
-    /// does, so the two share one key whenever both are at OpenAI.
-    #[serde(rename = "useAssistantKey", skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_use_assistant_key: bool,
-    /// The recogniser's language, as older builds kept it -- now
-    /// [`crate::speech::SpeechConfig::language`], moved with the transcriber.
-    #[serde(rename = "language", skip_serializing_if = "Option::is_none")]
-    pub legacy_language: Option<String>,
-    /// Set once [`MeetingSettings::legacy_transcriber`], its language and
-    /// its key have moved to the models, after which the three are ignored.
-    /// Kept beside the emptied fields so the move is a question of one flag
-    /// rather than of which fields happen to be empty -- the way
-    /// [`MeetingSettings::templates_moved`] is -- and owned by the vault the
-    /// same way: `Vault::save_meeting_settings` never lets a caller set or
-    /// clear it.
-    pub speech_moved: bool,
-    /// Where meeting templates were kept before they became shared
-    /// [`crate::template::Template`]s: written by older builds, read once
-    /// by `Vault::migrate_meeting_templates`, which moves them into the
-    /// templates table and sets [`MeetingSettings::templates_moved`].
-    ///
-    /// Seeded with the starter by [`Default`], as it always was, so a vault
-    /// that has never saved meeting settings moves the starter in too --
-    /// which is how a new vault comes to have one. Written empty once moved,
-    /// rather than left out, so a saved row reads back exactly as it was and
-    /// an older build opening it finds an empty list (and falls back to its
-    /// own starter) rather than a default one.
-    #[serde(rename = "templates")]
-    pub legacy_templates: Vec<NoteTemplate>,
-    /// Set once [`MeetingSettings::legacy_templates`] has been moved, after
-    /// which it is ignored. Needed beside the emptied list because a payload
-    /// that names no list at all -- a form that never knew of it -- is given
-    /// the seeded starter by `Default`, and only this says not to move it
-    /// back in after somebody deleted it. Owned by the vault:
-    /// `Vault::save_meeting_settings` never lets a caller turn it off.
-    pub templates_moved: bool,
     /// The template a recording is written up from when nobody picked one.
     /// A [`crate::template::Template`]'s id; see
     /// [`crate::template::for_meeting`] for what happens when it names one
@@ -929,28 +851,14 @@ pub struct MeetingSettings {
 }
 
 impl Default for MeetingSettings {
-    // Seeds `legacy_templates` with the starter, so a fresh install moves
-    // one template into the table rather than none. `#[serde(default)]` on
-    // this struct means *every* JSON decode of a `MeetingSettings`, not just
-    // a genuinely absent settings row, builds one of these first and
-    // overlays whatever the payload actually named on top -- which is why
-    // `templates_moved`, not an empty list, is what says the move is done.
     fn default() -> Self {
-        let starter = template::starter();
-        let starter = NoteTemplate { id: starter.id, name: starter.name, body: starter.body };
         Self {
             enabled: false,
             offer: Offer::Ask,
             mic_offer: true,
             calendars: CalendarFilter::default(),
             skipped_series: BTreeSet::new(),
-            legacy_transcriber: None,
-            legacy_use_assistant_key: false,
-            legacy_language: None,
-            speech_moved: false,
-            default_template: Some(starter.id),
-            legacy_templates: vec![starter],
-            templates_moved: false,
+            default_template: Some(template::starter().id),
             voiceprints: false,
             auto_stop: true,
             auto_record: false,
@@ -963,24 +871,24 @@ impl Default for MeetingSettings {
 
 /// Additional authenticated data for sealed payloads.
 pub fn recording_aad(id: RecordingId) -> Vec<u8> {
-    format!("everyday.recording.v1:{id}").into_bytes()
+    format!("jatayu.recording.v1:{id}").into_bytes()
 }
 
 pub fn transcript_aad(id: TranscriptId) -> Vec<u8> {
-    format!("everyday.transcript.v1:{id}").into_bytes()
+    format!("jatayu.transcript.v1:{id}").into_bytes()
 }
 
 pub fn voiceprint_aad(id: VoiceprintId) -> Vec<u8> {
-    format!("everyday.voiceprint.v1:{id}").into_bytes()
+    format!("jatayu.voiceprint.v1:{id}").into_bytes()
 }
 
 /// For one spooled chunk file. The track and seq are bound in, so a chunk
 /// cannot be swapped for another of the same recording.
 pub fn chunk_aad(id: RecordingId, track: Track, seq: u32) -> Vec<u8> {
-    format!("everyday.chunk.v1:{id}:{}:{seq}", track.as_str()).into_bytes()
+    format!("jatayu.chunk.v1:{id}:{}:{seq}", track.as_str()).into_bytes()
 }
 
-pub const SETTINGS_AAD: &[u8] = b"everyday.meeting-settings.v1";
+pub const SETTINGS_AAD: &[u8] = b"jatayu.meeting-settings.v1";
 
 #[cfg(test)]
 mod tests {
@@ -1020,8 +928,8 @@ mod tests {
             language: None,
             backend: String::new(),
             speakers: vec![
-                who(1, "Hari", Attribution::Owner),
-                who(2, "Priya Raman", Attribution::Named),
+                who(1, "Sam", Attribution::Owner),
+                who(2, "Petra Raman", Attribution::Named),
                 who(3, "Unknown 1", Attribution::Unknown),
             ],
             segments: vec![said(0, 1, "hello"), said(2_000, 2, "hi"), said(4_000, 3, "um")],
@@ -1034,7 +942,7 @@ mod tests {
     #[test]
     fn a_later_part_is_shifted_and_appended_in_order() {
         let mut t = joined_transcript();
-        let part = [who(1, "Hari", Attribution::Owner)];
+        let part = [who(1, "Sam", Attribution::Owner)];
         t.append_part(&part, &[said(500, 1, "back again"), said(3_000, 1, "so")], 60_000);
         let starts: Vec<u64> = t.segments.iter().map(|s| s.start_ms).collect();
         assert_eq!(starts, vec![0, 2_000, 4_000, 60_500, 63_000]);
@@ -1044,14 +952,14 @@ mod tests {
     #[test]
     fn truncating_from_an_offset_drops_the_later_words_and_the_voices_only_they_used() {
         let mut t = joined_transcript();
-        let part = [who(1, "Hari", Attribution::Owner), who(2, "Sam", Attribution::Named)];
+        let part = [who(1, "Sam", Attribution::Owner), who(2, "Dev", Attribution::Named)];
         t.append_part(&part, &[said(0, 1, "back"), said(1_000, 2, "me too")], 60_000);
         assert_eq!(t.segments.len(), 5);
-        assert!(t.speakers.iter().any(|s| s.label == "Sam"));
+        assert!(t.speakers.iter().any(|s| s.label == "Dev"));
 
         t.truncate_from(60_000);
         assert_eq!(t.segments.len(), 3, "the first part is untouched");
-        assert!(t.speakers.iter().all(|s| s.label != "Sam"), "a voice only the part used goes");
+        assert!(t.speakers.iter().all(|s| s.label != "Dev"), "a voice only the part used goes");
         assert_eq!(t.speakers.len(), 3);
 
         // The owner stays even when no line is theirs.
@@ -1064,7 +972,7 @@ mod tests {
     #[test]
     fn a_part_replaced_is_there_once_however_often_it_is_written() {
         let mut t = joined_transcript();
-        let part = [who(1, "Hari", Attribution::Owner), who(5, "Sam", Attribution::Named)];
+        let part = [who(1, "Sam", Attribution::Owner), who(5, "Dev", Attribution::Named)];
         let lines = [said(0, 1, "back"), said(1_000, 5, "me too")];
         for _ in 0..3 {
             t.replace_part(&part, &lines, 60_000);
@@ -1073,7 +981,7 @@ mod tests {
         assert_eq!(count("back"), 1);
         assert_eq!(count("me too"), 1);
         assert_eq!(count("hello"), 1);
-        assert_eq!(t.speakers.iter().filter(|s| s.label == "Sam").count(), 1);
+        assert_eq!(t.speakers.iter().filter(|s| s.label == "Dev").count(), 1);
     }
 
     #[test]
@@ -1081,7 +989,7 @@ mod tests {
         let mut t = joined_transcript();
         let part = [
             who(7, "Someone Else Entirely", Attribution::Owner),
-            who(8, "priya raman", Attribution::Matched { score: 0.8 }),
+            who(8, "petra raman", Attribution::Matched { score: 0.8 }),
         ];
         t.append_part(&part, &[said(0, 7, "mine"), said(1_000, 8, "hers")], 10_000);
         assert_eq!(t.speakers.len(), 3, "nobody new: {:?}", t.speakers);
@@ -1094,7 +1002,7 @@ mod tests {
         let mut t = joined_transcript();
         t.speakers.retain(|s| s.key != 1);
         t.segments.retain(|s| s.speaker != 1);
-        t.append_part(&[who(1, "Hari", Attribution::Owner)], &[said(0, 1, "hi")], 5_000);
+        t.append_part(&[who(1, "Sam", Attribution::Owner)], &[said(0, 1, "hi")], 5_000);
         let owner = t.owner().expect("the owner is there now");
         assert_eq!(t.segments.last().unwrap().speaker, owner.key);
     }
@@ -1111,7 +1019,7 @@ mod tests {
         let labels: Vec<&str> = t.speakers.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(
             labels,
-            vec!["Hari", "Priya Raman", "Unknown 1", "Unknown 2", "Unknown 3", "Dev Patel"]
+            vec!["Sam", "Petra Raman", "Unknown 1", "Unknown 2", "Unknown 3", "Dev Patel"]
         );
         let keys: Vec<u16> = t.speakers.iter().map(|s| s.key).collect();
         let mut unique = keys.clone();
@@ -1171,34 +1079,6 @@ mod tests {
         assert!(!heard_in_one_room(&[seg(Track::Mic, "testing one two")], true));
     }
 
-    /// An older build's row still reads, its transcriber landing in the
-    /// legacy fields for the carry-over to find; a row written now carries
-    /// none of them once they are empty.
-    #[test]
-    fn the_old_speech_fields_still_read_and_are_not_written_empty() {
-        let old: MeetingSettings = serde_json::from_value(serde_json::json!({
-            "enabled": true,
-            "transcriber": { "type": "openAi", "model": "gpt-4o-transcribe" },
-            "useAssistantKey": true,
-            "language": "en"
-        }))
-        .unwrap();
-        assert_eq!(
-            old.legacy_transcriber,
-            Some(TranscriberConfig::OpenAi { model: "gpt-4o-transcribe".into() })
-        );
-        assert!(old.legacy_use_assistant_key);
-        assert_eq!(old.legacy_language.as_deref(), Some("en"));
-        assert!(!old.speech_moved, "a row from before the move says nothing of it");
-
-        let moved = MeetingSettings { speech_moved: true, ..MeetingSettings::default() };
-        let json = serde_json::to_value(&moved).unwrap();
-        for gone in ["transcriber", "useAssistantKey", "language"] {
-            assert!(json.get(gone).is_none(), "{gone} is still written");
-        }
-        assert_eq!(json["speechMoved"], true);
-    }
-
     fn note(at_ms: u64, text: &str) -> RecordingNote {
         RecordingNote { at_ms, text: text.into() }
     }
@@ -1217,10 +1097,10 @@ mod tests {
         assert_eq!(owner_notes_block(&[]), "", "nothing written, nothing said");
         assert_eq!(owner_notes_block(&[note(0, "   ")]), "", "a blank note is not a note");
         let block =
-            owner_notes_block(&[note(12 * 60_000, "Budget\nis $40k"), note(60_000, "Ask Priya")]);
+            owner_notes_block(&[note(12 * 60_000, "Budget\nis $40k"), note(60_000, "Ask Petra")]);
         assert!(block.starts_with("What the owner wrote down during the meeting:\n"));
         let lines: Vec<&str> = block.lines().skip(1).take(2).collect();
-        assert_eq!(lines, ["- 1 min: Ask Priya", "- 12 min: Budget is $40k"]);
+        assert_eq!(lines, ["- 1 min: Ask Petra", "- 12 min: Budget is $40k"]);
     }
 
     #[test]

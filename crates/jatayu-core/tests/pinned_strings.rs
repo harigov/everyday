@@ -1,16 +1,12 @@
-//! Phase 0.1 of `docs/plans/architecture-refactor.md`: every string this
-//! crate seals a record's ciphertext under, or writes into a clear index
-//! column, pinned to its literal spelling.
+//! Every string this crate seals a record's ciphertext under, or writes into
+//! a clear index column, pinned to its literal spelling.
 //!
 //! These are not "does the code do what the code says" tests -- `format!`
-//! reproducing its own format string would always pass. They exist so that a
-//! later phase that *moves* where a label comes from (phase 6's
-//! `RecordDescriptor`, for instance) cannot also *change* it by accident: an
-//! id encrypted under `everyday.task.v1:<id>` today must still open under
-//! that exact string tomorrow, because the ciphertext already on disk was
-//! sealed against it and nothing in this refactor is allowed to touch a byte
-//! already written. See "The one rule" at the top of the plan.
-//!
+//! reproducing its own format string would always pass. They pin the 1.0
+//! labels: a record sealed under `jatayu.task.v1:<id>` has to keep opening
+//! under that exact string, because the ciphertext already on disk was
+//! sealed against it and a change to any label would orphan it.
+
 //! Every expected value below is a string literal, not a value built from
 //! the same pieces the function under test builds it from -- an expected
 //! string assembled with the type's own `Display` or a `match` on its
@@ -61,15 +57,15 @@ fn zero_blob_id_hexes_to_sixty_four_zeros() {
 fn journal_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::entry_aad(id::<EntryId>()),
-        b"everyday.entry.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.entry.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::journal_aad(id::<JournalId>()),
-        b"everyday.journal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.journal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::blob_aad(zero_blob_id()),
-        format!("everyday.blob.v1:{}", zero_hex_64()).into_bytes()
+        format!("jatayu.blob.v1:{}", zero_hex_64()).into_bytes()
     );
 }
 
@@ -79,7 +75,7 @@ fn journal_domain_aad_labels_are_pinned() {
 fn account_aad_label_is_pinned() {
     assert_eq!(
         store::accounts::account_aad(id::<AccountId>()),
-        b"everyday.account.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.account.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -95,22 +91,22 @@ fn account_secret_owner_kind_is_pinned() {
 fn agent_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::agent::conversation_aad(id::<ConversationId>()),
-        b"everyday.conversation.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.conversation.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::agent::message_aad(id::<MessageId>()),
-        b"everyday.message.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.message.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::agent::memory_aad(id::<MemoryId>()),
-        b"everyday.memory.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.memory.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::agent::skill_aad(id::<SkillId>()),
-        b"everyday.skill.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.skill.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
-    assert_eq!(store::agent::settings_aad(), b"everyday.agent-settings.v1".to_vec());
-    assert_eq!(store::agent::secret_aad(), b"everyday.agent-secret.v1".to_vec());
+    assert_eq!(store::agent::settings_aad(), b"jatayu.agent-settings.v1".to_vec());
+    assert_eq!(store::agent::secret_aad(), b"jatayu.agent-secret.v1".to_vec());
 }
 
 // ---- calendars ----------------------------------------------------------
@@ -119,11 +115,11 @@ fn agent_domain_aad_labels_are_pinned() {
 fn calendar_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::calendars::calendar_aad(id::<CalendarId>()),
-        b"everyday.calendar.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.calendar.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::calendars::event_aad(id::<EventId>()),
-        b"everyday.event.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.event.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -133,15 +129,15 @@ fn calendar_domain_aad_labels_are_pinned() {
 fn library_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::library::kind_aad(id::<KindId>()),
-        b"everyday.kind.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.kind.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::library::item_aad(id::<ItemId>()),
-        b"everyday.item.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.item.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::library::log_aad(id::<LogId>()),
-        b"everyday.log.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.log.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -151,21 +147,21 @@ fn library_domain_aad_labels_are_pinned() {
 fn news_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::news::source_aad(id::<NewsSourceId>()),
-        b"everyday.news_source.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.news_source.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::news::story_aad(id::<StoryId>()),
-        b"everyday.story.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.story.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::news::story_body_aad(id::<StoryId>()),
-        b"everyday.story_body.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.story_body.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::news::fetch_state_aad(id::<NewsSourceId>()),
-        b"everyday.news_fetch.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.news_fetch.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
-    assert_eq!(jatayu_core::news::NEWS_KEY_LABEL, "everyday.news.key.v1");
+    assert_eq!(jatayu_core::news::NEWS_KEY_LABEL, "jatayu.news.key.v1");
 }
 
 // ---- money ----------------------------------------------------------------
@@ -174,33 +170,33 @@ fn news_domain_aad_labels_are_pinned() {
 fn money_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::money::bank_link_aad(id::<BankLinkId>()),
-        b"everyday.bank_link.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.bank_link.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::money::link_state_aad(id::<BankLinkId>()),
-        b"everyday.bank_link_state.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.bank_link_state.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::money::bank_account_aad(id::<BankAccountId>()),
-        b"everyday.bank_account.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.bank_account.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::money::balance_aad(id::<BankAccountId>(), jiff::civil::date(2026, 11, 5)),
-        b"everyday.balance.v1:01234567-89ab-cdef-0123-456789abcdef:2026-11-05".to_vec()
+        b"jatayu.balance.v1:01234567-89ab-cdef-0123-456789abcdef:2026-11-05".to_vec()
     );
     assert_eq!(
         store::money::txn_aad(id::<TxnId>()),
-        b"everyday.txn.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.txn.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::money::money_category_aad(id::<MoneyCategoryId>()),
-        b"everyday.money_category.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.money_category.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::money::money_rule_aad(id::<MoneyRuleId>()),
-        b"everyday.money_rule.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.money_rule.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
-    assert_eq!(jatayu_core::money::MONEY_KEY_LABEL, "everyday.money.key.v1");
+    assert_eq!(jatayu_core::money::MONEY_KEY_LABEL, "jatayu.money.key.v1");
     assert_eq!(jatayu_core::money::PLAID_KEYS_OWNER_KIND, "plaid-keys");
     assert_eq!(jatayu_core::money::PLAID_KEYS_OWNER_ID, "vault");
     assert_eq!(jatayu_core::money::BANK_LINK_SECRET_OWNER_KIND, "bank_link");
@@ -213,52 +209,52 @@ fn health_domain_aad_labels_are_pinned() {
     let day = jiff::civil::date(2026, 11, 15);
     assert_eq!(
         store::health::health_series_aad("0123456789abcdef0123456789abcdef", day),
-        b"everyday.health_series.v1:0123456789abcdef0123456789abcdef:2026-11-15".to_vec()
+        b"jatayu.health_series.v1:0123456789abcdef0123456789abcdef:2026-11-15".to_vec()
     );
     assert_eq!(
         store::health::health_summary_aad("0123456789abcdef0123456789abcdef", day),
-        b"everyday.health_summary.v1:0123456789abcdef0123456789abcdef:2026-11-15".to_vec()
+        b"jatayu.health_summary.v1:0123456789abcdef0123456789abcdef:2026-11-15".to_vec()
     );
-    assert_eq!(store::health::health_settings_aad(), b"everyday.health-settings.v1".to_vec());
+    assert_eq!(store::health::health_settings_aad(), b"jatayu.health-settings.v1".to_vec());
     assert_eq!(
         store::health::health_source_aad(id::<HealthSourceId>()),
-        b"everyday.health_source.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.health_source.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::workout_aad(id::<WorkoutId>()),
-        b"everyday.workout.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.workout.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::medication_aad(id::<MedicationId>()),
-        b"everyday.medication.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.medication.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::dose_aad(id::<DoseId>()),
-        b"everyday.dose.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.dose.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::condition_aad(id::<ConditionId>()),
-        b"everyday.condition.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.condition.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::lab_result_aad(id::<LabResultId>()),
-        b"everyday.lab_result.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.lab_result.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::health_document_aad(id::<HealthDocumentId>()),
-        b"everyday.health_document.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.health_document.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::allergy_aad(id::<AllergyId>()),
-        b"everyday.allergy.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.allergy.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::food_aad(id::<FoodId>()),
-        b"everyday.food.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.food.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::health::meal_aad(id::<MealId>()),
-        b"everyday.meal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.meal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -267,7 +263,7 @@ fn health_domain_aad_labels_are_pinned() {
 /// orphans every stored day of samples, or the stored keys.
 #[test]
 fn health_key_label_and_secret_owner_are_pinned() {
-    assert_eq!(jatayu_core::health::HEALTH_KEY_LABEL, "karmayoga.health.key.v1");
+    assert_eq!(jatayu_core::health::HEALTH_KEY_LABEL, "jatayu.health.key.v1");
     assert_eq!(jatayu_core::health::HEALTH_KEYS_OWNER_KIND, "health-keys");
 }
 
@@ -277,40 +273,40 @@ fn health_key_label_and_secret_owner_are_pinned() {
 fn mail_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::mail::mailbox_aad(id::<MailboxId>()),
-        b"everyday.mailbox.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.mailbox.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::mail::message_aad(id::<MailMessageId>()),
-        b"everyday.mail_message.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.mail_message.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::mail::thread_aad(id::<ThreadId>()),
-        b"everyday.thread.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.thread.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::mail::body_aad(id::<MailMessageId>()),
-        b"everyday.mail_body.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.mail_body.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::mail::category_rules_aad(id::<AccountId>()),
-        b"everyday.mail_category_rules.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.mail_category_rules.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::mail::draft_aad(id::<DraftId>()),
-        b"everyday.draft.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.draft.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::mail::op_aad(id::<OpId>()),
-        b"everyday.op.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.op.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::mail::remote_image_settings_aad(),
-        b"everyday.mail_remote_image_settings.v1".to_vec()
+        b"jatayu.mail_remote_image_settings.v1".to_vec()
     );
-    assert_eq!(store::mail::contacts_aad(), b"everyday.mail_contacts.v1".to_vec());
-    assert_eq!(store::mail::mail_sorting_aad(), b"everyday.mail_sorting.v1".to_vec());
-    assert_eq!(store::mail::mail_writing_aad(), b"everyday.mail_writing.v1".to_vec());
-    assert_eq!(store::mail::voice_learning_aad(), b"everyday.mail_voice_learning.v1".to_vec());
+    assert_eq!(store::mail::contacts_aad(), b"jatayu.mail_contacts.v1".to_vec());
+    assert_eq!(store::mail::mail_sorting_aad(), b"jatayu.mail_sorting.v1".to_vec());
+    assert_eq!(store::mail::mail_writing_aad(), b"jatayu.mail_writing.v1".to_vec());
+    assert_eq!(store::mail::voice_learning_aad(), b"jatayu.mail_voice_learning.v1".to_vec());
 }
 
 // ---- notes ------------------------------------------------------------
@@ -319,7 +315,7 @@ fn mail_domain_aad_labels_are_pinned() {
 fn note_aad_label_is_pinned() {
     assert_eq!(
         store::notes::note_aad(id::<NoteId>()),
-        b"everyday.note.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.note.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -327,7 +323,7 @@ fn note_aad_label_is_pinned() {
 fn template_aad_label_is_pinned() {
     assert_eq!(
         store::notes::template_aad(id::<TemplateId>()),
-        b"everyday.template.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.template.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -337,7 +333,7 @@ fn template_aad_label_is_pinned() {
 fn proposal_aad_label_is_pinned() {
     assert_eq!(
         store::proposals::proposal_aad(id::<ProposalId>()),
-        b"everyday.proposal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.proposal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -346,14 +342,13 @@ fn proposal_aad_label_is_pinned() {
 #[test]
 fn purpose_domain_aad_labels_are_pinned() {
     assert_eq!(
-        // An area's label still says `role`: areas went by that word when the
-        // first of them was sealed.
+        // An area's label says `role`, the word storage spells it with.
         store::purpose::area_aad(id::<AreaId>()),
-        b"everyday.role.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.role.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::purpose::goal_aad(id::<GoalId>()),
-        b"everyday.goal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.goal.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -367,8 +362,8 @@ fn purpose_kind_str_and_from_columns_are_pinned() {
     let area = Purpose::Area { id: area_id };
 
     assert_eq!(goal.kind_str(), "goal");
-    // The `purposes.purpose_kind` column has said `role` since before areas
-    // were renamed, and the reports group by it.
+    // The `purposes.purpose_kind` column says `role`, and the reports group
+    // by it.
     assert_eq!(area.kind_str(), "role");
 
     assert_eq!(
@@ -387,11 +382,11 @@ fn purpose_kind_str_and_from_columns_are_pinned() {
 fn routine_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::routines::routine_aad(id::<RoutineId>()),
-        b"everyday.routine.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.routine.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::routines::run_aad(id::<RoutineRunId>()),
-        b"everyday.run.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.run.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -401,7 +396,7 @@ fn routine_domain_aad_labels_are_pinned() {
 fn writing_assist_aad_label_is_pinned() {
     assert_eq!(
         store::writing::writing_assist_aad(id::<WritingId>()),
-        b"everyday.writing_assist.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.writing_assist.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -409,7 +404,7 @@ fn writing_assist_aad_label_is_pinned() {
 fn job_aad_label_is_pinned() {
     assert_eq!(
         store::jobs::job_aad(id::<JobId>()),
-        b"everyday.job.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.job.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     // A job and a routine's run are both "work the assistant did", sealed in
     // tables of the same shape, and a record that opened under the other's
@@ -425,7 +420,7 @@ fn job_aad_label_is_pinned() {
 fn record_secret_aad_label_is_pinned() {
     assert_eq!(
         store::secrets::record_secret_aad("account", "1234"),
-        b"everyday.record-secret.v1:account:1234".to_vec()
+        b"jatayu.record-secret.v1:account:1234".to_vec()
     );
 }
 
@@ -435,15 +430,15 @@ fn record_secret_aad_label_is_pinned() {
 fn task_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::tasks::project_aad(id::<ProjectId>()),
-        b"everyday.project.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.project.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::tasks::task_aad(id::<TaskId>()),
-        b"everyday.task.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.task.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::tasks::block_aad(id::<BlockId>()),
-        b"everyday.block.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.block.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -453,11 +448,11 @@ fn task_domain_aad_labels_are_pinned() {
 fn tracker_domain_aad_labels_are_pinned() {
     assert_eq!(
         store::trackers::reading_aad(id::<ReadingId>()),
-        b"everyday.reading.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.reading.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::trackers::tracker_aad(id::<TrackerId>()),
-        b"everyday.tracker.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.tracker.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
@@ -467,21 +462,21 @@ fn tracker_domain_aad_labels_are_pinned() {
 fn meeting_domain_aad_labels_are_pinned() {
     assert_eq!(
         meeting::recording_aad(id::<RecordingId>()),
-        b"everyday.recording.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.recording.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         meeting::transcript_aad(id::<TranscriptId>()),
-        b"everyday.transcript.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.transcript.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         meeting::voiceprint_aad(id::<VoiceprintId>()),
-        b"everyday.voiceprint.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.voiceprint.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         meeting::chunk_aad(id::<RecordingId>(), meeting::Track::Mic, 7),
-        b"everyday.chunk.v1:01234567-89ab-cdef-0123-456789abcdef:mic:7".to_vec()
+        b"jatayu.chunk.v1:01234567-89ab-cdef-0123-456789abcdef:mic:7".to_vec()
     );
-    assert_eq!(meeting::SETTINGS_AAD.to_vec(), b"everyday.meeting-settings.v1".to_vec());
+    assert_eq!(meeting::SETTINGS_AAD.to_vec(), b"jatayu.meeting-settings.v1".to_vec());
 }
 
 // ---- the mail pack file ---------------------------------------------------
@@ -490,7 +485,7 @@ fn meeting_domain_aad_labels_are_pinned() {
 fn pack_aad_label_is_pinned() {
     assert_eq!(
         packstore::pack_aad(id::<PackId>(), 42),
-        b"everyday.mailpack.v1:01234567-89ab-cdef-0123-456789abcdef:42".to_vec()
+        b"jatayu.mailpack.v1:01234567-89ab-cdef-0123-456789abcdef:42".to_vec()
     );
 }
 
@@ -498,17 +493,15 @@ fn pack_aad_label_is_pinned() {
 
 #[test]
 fn profile_aad_label_is_pinned() {
-    assert_eq!(profile::profile_aad(), b"everyday.profile.v1".to_vec());
+    assert_eq!(profile::profile_aad(), b"jatayu.profile.v1".to_vec());
 }
 
 // ---- every typed id's KIND word -------------------------------------------
 
-/// `typed_id!`'s `KIND` is what a `RecordDescriptor` (phase 6) would read as
-/// its `RecordKind`'s wire spelling, and today is folded straight into every
-/// `Debug` impl the macro generates -- so a value here changing is a change
-/// to what a panic message says an id's type is, not only a persistence
-/// concern. Pinned all the same, one per id, because phase 6 is explicitly
-/// the phase these are not allowed to move under.
+/// `typed_id!`'s `KIND` is a record kind's wire spelling, and is folded
+/// straight into every `Debug` impl the macro generates -- so a value here
+/// changing is a change to what a panic message says an id's type is, not
+/// only a persistence concern. Pinned one per id.
 #[test]
 fn every_typed_id_kind_is_pinned() {
     assert_eq!(JournalId::KIND, "journal");
@@ -552,7 +545,7 @@ fn every_typed_id_kind_is_pinned() {
 
 #[test]
 fn karma_book_aad_label_is_pinned() {
-    assert_eq!(jatayu_core::karma::book_aad(), b"karmayoga.karma-book.v1");
+    assert_eq!(jatayu_core::karma::book_aad(), b"jatayu.karma-book.v1");
 }
 
 // ---- the assistant's book (crate::agent::proactive) -------------------------
@@ -572,8 +565,8 @@ fn setup_progress_aad_label_is_pinned() {
 #[test]
 fn backup_settings_aad_labels_are_pinned() {
     use jatayu_core::backup;
-    assert_eq!(backup::settings_aad(), b"karmayoga.backup-settings.v1");
-    assert_eq!(backup::status_aad(), b"karmayoga.backup-status.v1");
+    assert_eq!(backup::settings_aad(), b"jatayu.backup-settings.v1");
+    assert_eq!(backup::status_aad(), b"jatayu.backup-status.v1");
     assert_eq!(backup::BACKUP_SECRET_OWNER_KIND, "backup");
     assert_eq!(backup::BACKUP_SECRET_OWNER_ID, "s3");
 }
@@ -590,65 +583,62 @@ fn backup_key_labels_and_chunk_aad_are_pinned() {
     let vault = AeadCipher::new(&SecretKey::from_bytes([7u8; 32]));
     let keys = BackupKeys::from_cipher(&vault, "2026-11-14T03:05:12Z");
 
-    let name_key = vault.derive_subkey("karmayoga.backup.name.v1");
+    let name_key = vault.derive_subkey("jatayu.backup.name.v1");
     let expected_name = blake3::keyed_hash(name_key.expose(), b"chunk").to_hex()[..32].to_string();
     assert_eq!(keys.chunk_name(b"chunk"), expected_name);
-    let expected_repo = blake3::keyed_hash(
-        name_key.expose(),
-        b"karmayoga.backup.repository\x002026-11-14T03:05:12Z",
-    )
-    .to_hex()[..32]
-        .to_string();
+    let expected_repo =
+        blake3::keyed_hash(name_key.expose(), b"jatayu.backup.repository\x002026-11-14T03:05:12Z")
+            .to_hex()[..32]
+            .to_string();
     assert_eq!(keys.repository_id(), expected_repo);
 
-    let seal = AeadCipher::new(&vault.derive_subkey("karmayoga.backup.seal.v1"));
+    let seal = AeadCipher::new(&vault.derive_subkey("jatayu.backup.seal.v1"));
     let sealed = keys.seal_chunk(&expected_name, b"chunk").unwrap();
-    let aad = format!("karmayoga.backup.chunk.v1:{expected_name}");
+    let aad = format!("jatayu.backup.chunk.v1:{expected_name}");
     assert_eq!(seal.open(aad.as_bytes(), &sealed).unwrap(), b"chunk");
     let manifest = keys.seal_manifest("2026-11-14T030512Z", b"{}").unwrap();
     assert_eq!(
-        seal.open(b"karmayoga.backup.snapshot.v1:2026-11-14T030512Z", &manifest).unwrap(),
+        seal.open(b"jatayu.backup.snapshot.v1:2026-11-14T030512Z", &manifest).unwrap(),
         b"{}"
     );
 }
 
-// ---- the `karmayoga.*` labels added while the application was Karma Yoga --
+// ---- connections, files settings and the feed ---------------------------
 //
-// Kept byte for byte through the rename to Jatayu, like the `everyday.*`
-// family before them: each is associated data the record is sealed against,
-// and the rows already on disk open under nothing else.
+// Each is associated data the record is sealed against, and the rows already
+// on disk open under nothing else.
 
 #[test]
 fn connection_aad_labels_are_pinned() {
     use jatayu_core::connection;
-    assert_eq!(connection::settings_aad(), b"karmayoga.connection-settings.v1".to_vec());
-    assert_eq!(connection::states_aad(), b"karmayoga.connection-states.v1".to_vec());
+    assert_eq!(connection::settings_aad(), b"jatayu.connection-settings.v1".to_vec());
+    assert_eq!(connection::states_aad(), b"jatayu.connection-states.v1".to_vec());
 }
 
 #[test]
 fn files_settings_aad_label_is_pinned() {
-    assert_eq!(store::files::files_settings_aad(), b"karmayoga.files-settings.v1".to_vec());
+    assert_eq!(store::files::files_settings_aad(), b"jatayu.files-settings.v1".to_vec());
 }
 
 #[test]
 fn feed_listening_aad_labels_are_pinned() {
     use jatayu_core::news::ContentRef;
-    assert_eq!(store::news::feed_settings_aad(), b"karmayoga.feed_settings.v1".to_vec());
+    assert_eq!(store::news::feed_settings_aad(), b"jatayu.feed_settings.v1".to_vec());
     assert_eq!(
         store::news::queue_entry_aad(id::<QueueEntryId>()),
-        b"karmayoga.queue_entry.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.queue_entry.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::news::consumption_aad(id::<ConsumptionId>()),
-        b"karmayoga.consumption.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.consumption.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
     assert_eq!(
         store::news::rank_aad(&ContentRef::Story(id::<StoryId>())),
-        b"karmayoga.rank.v1:story:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+        b"jatayu.rank.v1:story:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
 }
 
-// ---- the `jatayu.*` labels added for several people on one server ------------
+// ---- several people on one server -------------------------------------------
 //
 // Spelled out here so that a later change cannot move what a recovery slot or
 // a device's unlock wrap was sealed against: both are stored, and a wrap on a
@@ -675,8 +665,8 @@ fn recovery_and_device_unlock_labels_are_pinned() {
 // chunk, manifest and header is bound to, pinned by their effect and computed
 // here from the literals: a chunk uploaded today must open when the
 // administrator restores it in a year. `jatayu.server-backup.*` keeps these
-// apart from the `karmayoga.backup.*` labels a person's own backups use, which
-// stay as pinned above.
+// apart from the `jatayu.backup.*` labels a person's own backups use, which
+// are pinned above.
 
 #[test]
 fn server_backup_labels_and_code_prefix_are_pinned() {

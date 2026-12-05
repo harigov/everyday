@@ -1221,28 +1221,6 @@ mod tests {
         assert!(doc.html.contains("default-src 'none'"));
     }
 
-    /// A body stored while the application had a former name still names
-    /// that name's scheme. The document served draws its pictures from
-    /// today's -- the only one its CSP allows -- so mail synced before
-    /// either rename does not open with every picture blank.
-    #[test]
-    fn a_body_stored_under_a_former_name_is_served_in_the_current_scheme() {
-        let (_dir, vault) = test_vault();
-        let stored = concat!(
-            r#"<p>Hi</p><img src="karmayoga://mail/img/m/a">"#,
-            r#"<img src="everyday://mail/part/m/1">"#,
-        );
-        let id = seeded_message(&vault, "a@example.com", stored, "");
-        let doc = body_document(&vault, id, false).unwrap();
-        assert!(doc.html.contains("jatayu://mail/img/m/a"), "{}", doc.html);
-        assert!(doc.html.contains("jatayu://mail/part/m/1"), "{}", doc.html);
-        assert!(
-            !doc.html.contains("karmayoga:") && !doc.html.contains("everyday:"),
-            "{}",
-            doc.html
-        );
-    }
-
     #[test]
     fn plain_text_is_escaped() {
         let (_dir, vault) = test_vault();

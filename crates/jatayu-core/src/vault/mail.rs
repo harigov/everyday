@@ -121,7 +121,7 @@ impl Vault {
     /// The keyed hash a `Message-ID` is found by -- BLAKE3 keyed under a
     /// subkey of this vault's own, hex. Keyed for the reason `news_key` is:
     /// the clear column it lives in cannot be checked against a list of known
-    /// ids. See the `mail_message_keys` table (schema v24).
+    /// ids. See the `mail_message_keys` table.
     pub fn mail_message_key(&self, message_id_header: &str) -> Result<String> {
         Ok(message_key(&self.derive_subkey(MAIL_MESSAGE_KEY_LABEL)?, message_id_header))
     }
@@ -843,10 +843,7 @@ impl Vault {
 
     /// The categories mail is sorted into -- see [`crate::mail::sorting`].
     pub fn mail_sorting(&self) -> Result<crate::mail::MailSorting> {
-        // A list still exactly as it started is brought up to today's
-        // starting list (Pitches added), so Settings shows what sorting uses.
-        // One the person has changed is left alone.
-        Ok(self.with_mail(|m| m.mail_sorting())?.upgrade_untouched_defaults())
+        self.with_mail(|m| m.mail_sorting())
     }
 
     /// Replace the categories. Mail already sorted keeps its label until it
@@ -1912,7 +1909,7 @@ enum Inverse {
 const CATEGORY_SWEEP_CHUNK: usize = 500;
 
 /// The subkey [`Vault::mail_message_key`] hashes under.
-const MAIL_MESSAGE_KEY_LABEL: &str = "everyday.mail.message-id.v1";
+const MAIL_MESSAGE_KEY_LABEL: &str = "jatayu.mail.message-id.v1";
 
 /// Is this a real `Message-ID`, rather than the `uid:N` stand-in sync gives a
 /// message that has none -- which names nothing outside its own mailbox?
@@ -2128,6 +2125,6 @@ mod key_label_tests {
     /// make every stored message key unfindable.
     #[test]
     fn mail_message_key_label_is_pinned() {
-        assert_eq!(super::MAIL_MESSAGE_KEY_LABEL, "everyday.mail.message-id.v1");
+        assert_eq!(super::MAIL_MESSAGE_KEY_LABEL, "jatayu.mail.message-id.v1");
     }
 }

@@ -45,7 +45,7 @@
 #![cfg_attr(not(feature = "speech"), allow(dead_code))]
 
 /// What each listed word's pieces are raised by, in log-probability: enough
-/// for "Karma" to win over "calmer" when the sound is between them, not so
+/// for "Karla" to win over "collar" when the sound is between them, not so
 /// much that a word is heard where nothing like it was said.
 pub const BOOST: f32 = 2.0;
 
@@ -127,21 +127,21 @@ mod tests {
 
     #[test]
     fn each_word_is_a_line_with_its_boost() {
-        let words = vec!["Karma".to_string(), "Priya Shah".to_string()];
-        assert_eq!(text(&words), "Karma :2.0\nPriya Shah :2.0");
+        let words = vec!["Karla".to_string(), "Petra Shah".to_string()];
+        assert_eq!(text(&words), "Karla :2.0\nPetra Shah :2.0");
     }
 
     #[test]
     fn nothing_sherpa_reads_as_syntax_survives() {
         let words = vec![
-            ":5 Karma".to_string(),
+            ":5 Karla".to_string(),
             "C# / F#".to_string(),
             "#1 fan".to_string(),
             "O'Neil-Smith".to_string(),
             "--".to_string(),
             "\u{0}".to_string(),
         ];
-        assert_eq!(text(&words), "5 Karma :2.0\nC F :2.0\n1 fan :2.0\nO'Neil-Smith :2.0");
+        assert_eq!(text(&words), "5 Karla :2.0\nC F :2.0\n1 fan :2.0\nO'Neil-Smith :2.0");
         for line in text(&words).lines() {
             let (words, score) = line.rsplit_once(" :").unwrap();
             assert!(!words.contains([':', '#', '/', '@']), "{line}");

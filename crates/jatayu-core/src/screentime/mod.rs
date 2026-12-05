@@ -65,7 +65,7 @@ use serde::{Deserialize, Serialize};
 
 /// The label a stream key is derived under, so the clear `stream` column
 /// cannot be matched against anything outside this vault.
-pub const SCREEN_KEY_LABEL: &str = "everyday.screentime.stream.v1";
+pub const SCREEN_KEY_LABEL: &str = "jatayu.screentime.stream.v1";
 
 /// How far apart two heartbeats of the same thing may be and still be one
 /// span. Collectors send every few seconds and flush every half minute, so
@@ -682,9 +682,7 @@ pub struct ScreenDevice {
 /// its registrable domain, or its host when `split` says so.
 pub fn item_key(kind: SpanKind, app: &str, host: &str, split: &dyn Fn(&str) -> bool) -> String {
     match kind {
-        // This application under an id it had before the rename is the same
-        // item as it is now.
-        SpanKind::App => format!("app:{}", crate::legacy::screen_app_id(app)),
+        SpanKind::App => format!("app:{}", app.trim().to_lowercase()),
         SpanKind::Site => {
             let host = domain::normalize_host(host);
             let registrable = domain::registrable(&host);

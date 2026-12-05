@@ -309,7 +309,7 @@ const LOCK_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(10
 /// Associated data binding a sealed file to the relative path tantivy knows
 /// it by. See the module docs' "what is sealed, and how".
 fn file_aad(path: &Path) -> Vec<u8> {
-    format!("everyday.mailindex.v1:{}", path.to_string_lossy()).into_bytes()
+    format!("jatayu.mailindex.v1:{}", path.to_string_lossy()).into_bytes()
 }
 
 fn decrypt_failed_err(path: &Path) -> OpenReadError {

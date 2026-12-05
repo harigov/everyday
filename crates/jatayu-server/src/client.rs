@@ -301,8 +301,8 @@ impl RemoteClient {
     }
 
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        // The protocol is said under the old name as well, so a server from
-        // before the rename answers with which side to update.
+        // The protocol version rides on every request, so a server speaking
+        // another answers with which side to update.
         protocol_headers(self.http.request(method, format!("{}{path}", self.base)))
             .header("authorization", format!("Bearer {}", self.token))
             .header(wire_headers::CLIENT, &self.connection.id)

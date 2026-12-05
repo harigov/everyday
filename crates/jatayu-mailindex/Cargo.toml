@@ -9,11 +9,7 @@ authors.workspace = true
 
 [dependencies]
 jatayu-core.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
 jiff.workspace = true
-tracing.workspace = true
 
 # The search engine itself. Pinned exactly, per house rule for a library this
 # large: `rust-version = "1.88"` on 0.27.0, under the 1.96 this tree

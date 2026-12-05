@@ -39,7 +39,7 @@
 >   own `<title>` and not the page's `<link title="Atom">`.
 > - **Following a newsletter files the sender under Newsletters in Mail**, as
 >   planned, but never over a per-sender correction the person already made.
-> - **Nov 2026: every newsletter, without following each sender.** Hari found
+> - **Nov 2026: every newsletter, without following each sender.** The owner found
 >   nothing from Mail in the Feed: a sender had to be followed one by one, and
 >   none was. `SourceKind::Newsletters` reads whatever Mail files under
 >   Newsletters (Trash and Spam left out), except a sender followed as a
@@ -228,7 +228,7 @@ below say why.
   - The same article arriving from its blog and from Hacker News becomes one
     row, shown as "also on Hacker News · 412 points".
   - The clear `key` column is a BLAKE3 keyed hash under a vault subkey
-    (`derive_subkey("everyday.news.key.v1")`). The database therefore cannot
+    (`derive_subkey("jatayu.news.key.v1")`). The database therefore cannot
     be checked against a list of known addresses to learn what somebody
     reads.
 

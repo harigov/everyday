@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 
 [features]
 # Local speech: VAD, recognition, diarisation and speaker embeddings through
@@ -114,7 +115,6 @@ ogg = { version = "0.9", optional = true }
 # An attached text file read in the encoding it was written in -- see
 # `mailpreview::decode`. Already in the tree under reqwest.
 encoding_rs = "0.8"
-rig-core = "0.42"
 # The body of a request rig hands its HTTP client, which `llm::CacheMarks`
 # rewrites to mark prompt-cache breakpoints. Already in the tree under rig.
 bytes = "1"
@@ -163,7 +163,7 @@ frizbee = "=0.13.0"
 # as its transport (`libdav::common::HttpClient`'s blanket impl), so
 # `accountcal::caldav` supplies one: a `hyper-util` legacy client over
 # `hyper-rustls`, wrapped in `tower_http::auth::AddAuthorization` for Basic
-# or Bearer. `hyper`, `http`, `http-body-util`, `hyper-util`, `hyper-rustls`
+# or Bearer. `hyper`, `http`, `hyper-util`, `hyper-rustls`
 # and `tower-http` are *already* in this workspace's dependency graph --
 # `reqwest`'s own `default-tls` feature is built on the same `hyper-rustls`,
 # with the same `aws-lc-rs` crypto provider selected by its feature flags --
@@ -192,7 +192,6 @@ frizbee = "=0.13.0"
 libdav = "=0.11.0"
 hyper = { version = "1.11", features = ["client", "http1"] }
 http = "1"
-http-body-util = "0.1"
 hyper-util = { version = "0.1.20", features = ["client-legacy", "http1"] }
 hyper-rustls = "0.27.9"
 # Named explicitly as `accountcal::caldav`'s crypto provider; see there.

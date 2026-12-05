@@ -81,7 +81,7 @@ pub trait SecretStore: Send + Sync {
 /// secret from colliding if the two ever mint the same id space differently.
 /// See the module docs for what this defends against.
 pub fn record_secret_aad(owner_kind: &str, owner_id: &str) -> Vec<u8> {
-    format!("everyday.record-secret.v1:{owner_kind}:{owner_id}").into_bytes()
+    format!("jatayu.record-secret.v1:{owner_kind}:{owner_id}").into_bytes()
 }
 
 #[cfg(test)]

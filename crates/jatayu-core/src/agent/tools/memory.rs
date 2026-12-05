@@ -476,16 +476,16 @@ mod tests {
     #[test]
     fn only_the_fields_given_to_update_profile_change() {
         let mut p = Profile {
-            first_name: "Hari".into(),
-            last_name: "Govardhanam".into(),
-            location: "Seattle".into(),
+            first_name: "Sam".into(),
+            last_name: "Weatherby".into(),
+            location: "Lisbon".into(),
             ..Profile::default()
         };
         let value = json!({ "location": "Denver" });
         apply_profile_args(&Args::new("update_profile", &value), &mut p).unwrap();
         assert_eq!(p.location, "Denver");
-        assert_eq!(p.first_name, "Hari", "a field left out keeps its value");
-        assert_eq!(p.last_name, "Govardhanam");
+        assert_eq!(p.first_name, "Sam", "a field left out keeps its value");
+        assert_eq!(p.last_name, "Weatherby");
     }
 
     #[test]

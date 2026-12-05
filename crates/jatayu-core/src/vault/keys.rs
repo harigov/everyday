@@ -28,6 +28,13 @@ impl Vault {
         self.read(|u| Ok(u.subkey(label)))
     }
 
+    /// What a stable id derived under `label` is hashed from -- `label`
+    /// itself, or what an upgraded vault pinned under it (see
+    /// [`crate::crypto::Pinned`]). `Err(Error::Locked)` when locked.
+    pub fn derivation_input(&self, label: &str) -> Result<Vec<u8>> {
+        self.read(|u| Ok(u.cipher.derivation_input(label)))
+    }
+
     /// Where this vault's backend keeps its own files, for a local backend --
     /// `<vault root>/store`. Exists so a caller assembling storage that
     /// lives *beside* the backend (mail's pack store, on a SQLite vault) can

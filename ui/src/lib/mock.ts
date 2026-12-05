@@ -2018,7 +2018,7 @@ function moreNotes(): Note[] {
       4,
       4,
       [
-        'Priya walked through the new flow. The empty state needs another pass.',
+        'Petra walked through the new flow. The empty state needs another pass.',
         'Decision: ship the simplified empty state.',
       ],
     ],
@@ -2575,8 +2575,8 @@ const tasks: Task[] = [
     dueDate: ahead(1),
     estimateMinutes: 90,
     tags: ['design'],
-    // To be put to Priya at the next meeting with her: it is on that card.
-    raiseWith: [{ name: 'Priya Raman', email: 'priya@example.com' }],
+    // To be put to Petra at the next meeting with her: it is on that card.
+    raiseWith: [{ name: 'Petra Raman', email: 'petra@example.com' }],
     sortOrder: 0,
   }),
   seedTask({
@@ -2668,7 +2668,7 @@ const blocks: TimeBlock[] = [
 const calendars: CalendarInfo[] = [
   {
     id: 'c-work',
-    name: 'Priya — Work',
+    name: 'Petra — Work',
     areaId: 'r-work',
     color: '#0369a1',
     origin: { type: 'url', url: 'https://calendar.google.com/calendar/ical/…/basic.ics' },
@@ -3204,12 +3204,12 @@ function eventAt(
 const events: CalendarEvent[] = [
   eventAt('ev-1', 'c-work', 0, 9, 15, 'Stand-up', { location: 'Meeting room 4' }),
   eventAt('ev-2', 'c-work', 0, 11, 60, 'Design review', {
-    organizer: 'Priya Raman',
+    organizer: 'Petra Raman',
     description: 'Bring the two options and the numbers behind them.',
     // Somebody to brief on, outside the team too: the calendar's brief and
     // the offer's both read their people from here.
     attendees: [
-      'Priya Raman <priya@example.com>',
+      'Petra Raman <petra@example.com>',
       'Marcus Webb <marcus.webb@example.com>',
       'Josh Okafor <josh@northwind.example>',
       'me@gmail.com',
@@ -3249,7 +3249,7 @@ const events: CalendarEvent[] = [
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       allDay: false,
       status: 'confirmed',
-      organizer: 'priya@example.com',
+      organizer: 'petra@example.com',
       url: 'https://meet.google.com/abc-defg-hij',
       busy: true,
       updatedAt: iso(0),
@@ -3263,7 +3263,7 @@ const events: CalendarEvent[] = [
 // all-hands too large to be time with anybody in particular.
 {
   const team = [
-    'Priya Raman <priya@example.com>',
+    'Petra Raman <petra@example.com>',
     'Marcus Webb <marcus.webb@example.com>',
     'Nadia Osei <nadia@example.com>',
   ]
@@ -3293,15 +3293,15 @@ const events: CalendarEvent[] = [
     if (weekday === 2) {
       events.push(
         eventAt(id('1on1'), 'c-work', -back, 14, 30, 'One-to-one', {
-          organizer: 'Priya Raman',
-          attendees: ['Priya Raman <priya@example.com>', 'Sam Weatherby <me@gmail.com>'],
+          organizer: 'Petra Raman',
+          attendees: ['Petra Raman <petra@example.com>', 'Sam Weatherby <me@gmail.com>'],
         }),
       )
     }
     if (weekday === 4 && Math.floor(back / 7) % 2 === 0) {
       events.push(
         eventAt(id('review'), 'c-work', -back, 11, 60, 'Design review', {
-          organizer: 'Priya Raman',
+          organizer: 'Petra Raman',
           attendees: [...team, 'Jordan Lee <jordan@example.com>'],
         }),
       )
@@ -3519,7 +3519,7 @@ function checkMockDraft(draft: EventDraft) {
       description: 'What moved, what is stuck, and who can help.',
       location: 'https://meet.google.com/abc-defg-hij',
       attendees: [
-        { email: 'priya@example.com', name: 'Priya Raman', response: 'accepted' },
+        { email: 'petra@example.com', name: 'Petra Raman', response: 'accepted' },
         { email: 'marcus.webb@example.com', name: 'Marcus Webb', response: 'tentative' },
         { email: 'nadia@example.com', name: 'Nadia Osei', response: 'declined' },
       ],
@@ -3538,13 +3538,13 @@ function checkMockDraft(draft: EventDraft) {
   })
   writeMockSeries('mock-seed-review', {
     calendarId: 'c-google-work',
-    organizer: 'Priya Raman',
+    organizer: 'Petra Raman',
     own: false,
     draft: draftAt(1, 15, 0, 60, {
       title: 'Quarterly review',
       description: 'Numbers first, then the plan for next quarter.',
       attendees: [
-        { email: 'priya@example.com', name: 'Priya Raman', response: 'accepted' },
+        { email: 'petra@example.com', name: 'Petra Raman', response: 'accepted' },
         { email: 'me@gmail.com', name: '', response: 'needsAction' },
       ],
     }),
@@ -3606,7 +3606,7 @@ function mockMeetingActivity(from: string, to: string): MeetingActivity {
   })
 
   // A name seen beside exactly one address is that address -- the organizer
-  // the feed named only by name is the same Priya as the attendee with one.
+  // the feed named only by name is the same Petra as the attendee with one.
   const parse = (raw: string) => {
     const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(raw)
     return {
@@ -4516,7 +4516,7 @@ agentMessages.push(
       'Runs: a three-day streak kept.',
       '',
       '## Calendar',
-      'One meeting: the one-to-one with Priya, two o’clock. No meeting note.',
+      'One meeting: the one-to-one with Petra, two o’clock. No meeting note.',
       '',
       '## Notes',
       '“Weekly review” touched.',
@@ -4885,7 +4885,7 @@ const proposals: Proposal[] = [
     kind: 'block',
     payload: { type: 'create', record: { kind: 'block', value: blockProposalAt(-3, 13, 60) } },
     caption: 'Plan time 13:00–14:00: Prepare for the one-to-one',
-    why: 'A one-to-one with Priya is at two.',
+    why: 'A one-to-one with Petra is at two.',
     madeBy: { type: 'run', runId: 'run-dream-0' },
     targetDate: day(3),
     madeAt: iso(4),
@@ -9441,15 +9441,6 @@ export const mockInvoke = async <T>(
     case 'save_meeting_settings':
       requireUnlocked()
       return mockSaveMeetingSettings(args.settings as MeetingSettings) as T
-    case 'set_transcriber_key': {
-      // Deprecated, as the real one: files the key under the speech model's
-      // endpoint, where the speech card in Settings → Models would.
-      requireUnlocked()
-      const endpoint = modelSlotEndpoint({ tier: 'speech' })
-      if (str(args.key).trim()) modelKeys.add(endpoint)
-      else modelKeys.delete(endpoint)
-      return mockMeetingSettings() as T
-    }
     case 'preview_meeting_template':
       requireUnlocked()
       return (await mockPreviewMeetingTemplate(str(args.body))) as T

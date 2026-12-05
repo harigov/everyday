@@ -187,7 +187,7 @@ mod tests {
     use jiff::SignedDuration;
 
     fn me() -> Me {
-        Me::new(["Me@Example.com", "alias@example.com"], ["Hari"])
+        Me::new(["Me@Example.com", "alias@example.com"], ["Sam"])
     }
 
     fn since() -> Timestamp {

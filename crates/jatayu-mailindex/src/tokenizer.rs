@@ -47,7 +47,7 @@ use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 
 /// The name this tokenizer is registered under. See `schema.rs` and
 /// `index.rs`.
-pub const ADDRESS_TOKENIZER: &str = "everyday_address";
+pub const ADDRESS_TOKENIZER: &str = "jatayu_address";
 
 /// One alphanumeric run in the source text, with its byte offsets.
 struct Word {
@@ -126,7 +126,7 @@ pub fn address_tokens(text: &str) -> Vec<Token> {
     out
 }
 
-/// Registered under `"everyday_address"` — see `schema.rs`.
+/// Registered under `"jatayu_address"` — see `schema.rs`.
 #[derive(Clone, Default)]
 pub struct AddressTokenizer;
 
@@ -170,7 +170,7 @@ impl TokenStream for AddressTokenStream {
 /// `index.rs`. `query.rs`'s translation of a free-text or `subject:` clause
 /// looks this analyser up by the same name, which is what keeps indexing
 /// and querying in agreement -- see [`cjk_aware_tokens`]'s own docs.
-pub const CJK_AWARE_TOKENIZER: &str = "everyday_cjk_aware";
+pub const CJK_AWARE_TOKENIZER: &str = "jatayu_cjk_aware";
 
 /// A token 40 bytes or longer is dropped rather than kept -- matching
 /// tantivy's own `"default"` analyser (`RemoveLongFilter::limit(40)`).
@@ -307,7 +307,7 @@ pub fn cjk_aware_tokens(text: &str) -> Vec<Token> {
     out
 }
 
-/// Registered under `"everyday_cjk_aware"` -- see `schema.rs`.
+/// Registered under `"jatayu_cjk_aware"` -- see `schema.rs`.
 #[derive(Clone, Default)]
 pub struct CjkAwareTokenizer;
 

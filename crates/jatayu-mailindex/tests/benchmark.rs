@@ -4,7 +4,7 @@
 //! explicitly, in release, with:
 //!
 //! ```text
-//! CARGO_TARGET_DIR=/home/hari/.cache/jatayu-mail-target-index \
+//! CARGO_TARGET_DIR=$HOME/.cache/jatayu-mail-target-index \
 //!   cargo test -p jatayu-mailindex --release --jobs 3 \
 //!   --test benchmark -- --ignored --nocapture
 //! ```

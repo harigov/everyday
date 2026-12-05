@@ -19,6 +19,7 @@ members = [
     "crates/jatayu-connect",
     "crates/jatayu-app",
     "crates/jatayu-phone",
+    "crates/jatayu-upgrade",
 ]
 
 # `jatayu-app` is a workspace member -- it shares the lockfile and can be
@@ -51,11 +52,14 @@ default-members = [
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT"
 authors = ["Jatayu contributors"]
+# The project's home, and the one place it is written: the User-Agent sent to
+# sites and the GNOME extension's page read it (the extension through a test).
+repository = "https://github.com/harigov/jatayu"
 
 [workspace.dependencies]
 jatayu-core = { path = "crates/jatayu-core" }

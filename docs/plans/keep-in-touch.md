@@ -3,7 +3,7 @@
 > **Delivered** on `serene-lion`, 5 November 2026. This records what was
 > decided and why; the code is the authority on what was built.
 
-Hari wanted to keep track of family and friends and actually stay in touch:
+The owner wanted to keep track of family and friends and actually stay in touch:
 say in the journal who he talked to and have it noted, be told who he has
 not spoken to in a while as part of planning, and be reminded around
 birthdays and festivals. What was settled in conversation before any code:
@@ -164,6 +164,6 @@ tool cannot see a caller's scopes. Notes typed by hand are never hidden.
 - **Proposals quote the last note.** A suggested task's reason quotes the last
   catch-up's note, journal-derived or not. Proposals are the assistant's
   records, readable by the same scope that reads its memories.
-- **Not tried against a real model or Hari's vault.** It was tested against a
+- **Not tried against a real model or the owner's vault.** It was tested against a
   fake model on loopback, a real SQLite vault in tests, and the interface on
   the mock backend in headless Chrome.

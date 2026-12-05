@@ -49,15 +49,6 @@
   // of `{"endpoint": "...", "token": "...", "device": "..."}`.
   const CODE_PREFIX = "jatayu-screentime:";
 
-  // What a code started with when the app had a former name -- Karma Yoga,
-  // and Every Day before it -- newest first. A code copied before a rename
-  // and pasted after it still names the same endpoint and token, so it is
-  // read the same way.
-  const FORMER_CODE_PREFIXES = [
-    "karmayoga-screentime:",
-    "everyday-screentime:",
-  ];
-
   // Two observations of the same host further apart than this are two runs.
   // The background page looks at least every thirty seconds while anything
   // counts, so a longer silence means it was asleep, suspended past its
@@ -134,10 +125,7 @@
   function parseConnectionCode(code) {
     const text = String(code == null ? "" : code).replace(/\s+/g, "");
     if (!text) throw new Error("Paste the connection code first.");
-    const prefix = [CODE_PREFIX]
-      .concat(FORMER_CODE_PREFIXES)
-      .find((p) => text.startsWith(p));
-    if (!prefix) {
+    if (!text.startsWith(CODE_PREFIX)) {
       throw new Error(
         'That is not a screen time connection code. It starts with "' +
           CODE_PREFIX +
@@ -146,7 +134,7 @@
     }
     let value;
     try {
-      value = JSON.parse(decodeBase64Url(text.slice(prefix.length)));
+      value = JSON.parse(decodeBase64Url(text.slice(CODE_PREFIX.length)));
     } catch (_) {
       throw new Error(
         "The connection code is damaged. Copy it again from Settings.",
@@ -458,7 +446,6 @@
 
   return {
     CODE_PREFIX,
-    FORMER_CODE_PREFIXES,
     GAP_MS,
     MAX_RUN_MS,
     QUEUE_CAP,

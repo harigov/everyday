@@ -28,11 +28,6 @@
 //! sealed. One coordinator ([`server::Coordinator`]) makes them, one person
 //! at a time, from [`keyless`]; a person's own scheduler never does.
 //!
-//! A repository made while the application was called Karma Yoga has a
-//! `karmayoga-backup.json` where this says `jatayu-backup.json`, and nothing
-//! else different: it is found by that, backed up into and restored from as
-//! it is, and never given a second marker (see `repo::marker`).
-//!
 //! Each manifest lists every file in that copy and the chunks it is made of,
 //! so restoring one needs nothing from any other -- every copy is whole. But
 //! two copies share every chunk that did not change between them, so a vault

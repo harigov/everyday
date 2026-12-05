@@ -127,7 +127,7 @@ const WINDOW_MIN = 120
 /** Taken within this long of the due time counts as on time. */
 const ON_TIME_MIN = 60
 
-const WATCH = "Hari's Apple Watch"
+const WATCH = "Sam's Apple Watch"
 const PHONE = 'iPhone'
 const DEXCOM = 'Dexcom G7'
 const TYPED = 'Jatayu'
@@ -1705,7 +1705,7 @@ function buildSources(): void {
     {
       id: 'src-hae',
       connector: 'healthAutoExport',
-      name: "Hari's iPhone",
+      name: "Sam's iPhone",
       paused: false,
       status: {
         lastReceivedAt: hourAgo,

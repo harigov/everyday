@@ -236,84 +236,6 @@ fn a_destination_that_has_gone_is_not_filled_afresh() {
     });
 }
 
-/// A repository a build under a former name made -- Karma Yoga's, with a
-/// `karmayoga-backup.json` in format `karmayoga-backup` -- is the same
-/// repository to this build: checked as holding this vault's backups, backed
-/// up into rather than beside, its marker left as it was, and restored from.
-#[test]
-fn a_repository_made_under_a_former_name_is_the_same_repository() {
-    let (home, dest, restored) =
-        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let v = vault(home.path(), PASSWORD);
-    let kept = note(&v, "Backed up as Karma Yoga");
-    rt().block_on(async {
-        let first =
-            super::run(v.clone(), plan(dest.path(), 7), Progress::new(false)).await.unwrap();
-        // The marker as Karma Yoga wrote it, under its own name.
-        let marker = dest.path().join(repo::MARKER);
-        let mut written: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
-        written["format"] = "karmayoga-backup".into();
-        let former = dest.path().join("karmayoga-backup.json");
-        std::fs::write(&former, serde_json::to_vec_pretty(&written).unwrap()).unwrap();
-        std::fs::remove_file(&marker).unwrap();
-
-        let destination = Destination::Folder { path: dest.path().display().to_string() };
-        let keys = v.backup_keys().unwrap();
-        let check = super::check_destination(&destination, None, Some(&keys)).await;
-        assert!(check.ok && check.message.contains("One backup"), "{}", check.message);
-
-        // A destination a backup has gone to before: a marker that could not
-        // be found would be refused as a disk that is not plugged in.
-        note(&v, "Backed up as Jatayu");
-        let mut again = plan(dest.path(), 7);
-        again.expect_existing = true;
-        let second = super::run(v.clone(), again, Progress::new(false)).await.unwrap();
-        let target = Target::folder(dest.path());
-        assert_eq!(
-            repo::snapshots(&target).await.unwrap(),
-            [first.snapshot.clone(), second.snapshot.clone()],
-            "one repository holding both copies"
-        );
-        assert!(!marker.exists(), "no second marker beside the first");
-        assert!(former.is_file(), "the former marker is left where it was");
-
-        let into = restored.path().join("vault");
-        let restore =
-            super::restore(&target, restore_options(&into, Some(PASSWORD)), None).await.unwrap();
-        assert_eq!(restore.snapshot, second.snapshot);
-        let back = jatayu_vault::open(&into).unwrap();
-        back.unlock(Some(PASSWORD)).unwrap();
-        assert_eq!(back.note(kept.id).unwrap().title, "Backed up as Karma Yoga");
-    });
-}
-
-/// A former name's marker is held to what this build's is: one that is not
-/// a marker at all is refused by its own name, and one in a format no build
-/// of this application wrote is not taken for a repository.
-#[test]
-fn a_former_marker_is_read_as_strictly_as_the_current_one() {
-    let (home, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let v = vault(home.path(), PASSWORD);
-    let target = Target::folder(dest.path());
-    let keys = v.backup_keys().unwrap();
-    rt().block_on(async {
-        std::fs::write(dest.path().join("karmayoga-backup.json"), b"not json").unwrap();
-        let err = repo::marker(&target).await.unwrap_err();
-        assert!(err.to_string().contains("karmayoga-backup.json"), "{err}");
-
-        let foreign = serde_json::json!({
-            "format": "somebody-elses-backup",
-            "version": 1,
-            "repository": keys.repository_id(),
-            "created": "2026-11-20T00:00:00Z",
-        });
-        std::fs::write(dest.path().join("karmayoga-backup.json"), foreign.to_string()).unwrap();
-        assert!(repo::prepare(&target, &keys, true).await.is_err());
-        assert!(!dest.path().join(repo::MARKER).exists());
-    });
-}
-
 #[test]
 fn a_damaged_chunk_is_refused_on_restore() {
     let (home, dest, out) =
@@ -499,12 +421,6 @@ fn a_folder_that_is_not_there_is_reported_as_missing() {
 fn what_is_left_out_of_the_settings_folder() {
     use super::run::leaves_out_of_config as out;
     assert!(out("last-vault"));
-    // Every former name's mark that this computer's webview folder was
-    // carried across: Every Day's, which a machine that went through both
-    // renames still has, and Karma Yoga's, which the app writes now.
-    assert!(out("webview-carried-over"));
-    assert!(out("webview-carried-over-from-karmayoga"));
-    assert!(!out("Notes/webview-carried-over"), "only in the folder itself");
     assert!(out("mail-index"));
     assert!(out("mail-index/0123/meta.json"));
     assert!(out("chat/abc/matrix-sdk-crypto.sqlite3"));

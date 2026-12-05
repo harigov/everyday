@@ -1439,11 +1439,11 @@ mod tests {
     fn suggestions_and_the_address_it_came_to_are_drawn_when_they_come() {
         let mut held = held(notice(), 45);
         held.suggestions = vec![Suggestion { label: "Thanks".into(), text: "Thanks, Ada!".into() }];
-        held.account = Some("hari+maths@example.com".into());
+        held.account = Some("sam+maths@example.com".into());
         let panel = draw(&held);
         assert_eq!(input(&panel).unwrap().suggestions.len(), 1);
         let Block::Mail(mail) = &panel.blocks[0] else { panic!() };
-        assert_eq!(mail.account.as_deref(), Some("hari+maths@example.com"));
+        assert_eq!(mail.account.as_deref(), Some("sam+maths@example.com"));
         assert_eq!(panel.expires, Some(expiry(45_000)), "the same expiry: the time is not reset");
     }
 
@@ -1651,7 +1651,7 @@ mod tests {
 
     #[test]
     fn a_reply_goes_above_the_signature_and_the_quote() {
-        let signature = r#"<div data-signature=""><p>Hari</p></div>"#;
+        let signature = r#"<div data-signature=""><p>Sam</p></div>"#;
         let quote = r#"<p>On Tue, 14 Nov 2023 at 22:03, Ada Lovelace wrote:</p><blockquote type="cite"><p>Here is the proof.</p></blockquote>"#;
         let draft = format!("<p></p>{signature}{quote}");
         assert_eq!(split_quoted(&draft), (format!("<p></p>{signature}").as_str(), quote));
@@ -1673,7 +1673,7 @@ mod tests {
     #[test]
     fn the_accounts_say_whether_replies_may_be_written_and_which_address_to_name() {
         let accounts = json!([
-            { "id": "acct", "address": "hari@example.com", "services": { "mail": true },
+            { "id": "acct", "address": "sam@example.com", "services": { "mail": true },
               "mailAi": { "writing": true } },
             { "id": "other", "address": "me@work.com", "services": { "mail": true },
               "mailAi": { "writing": false } },
@@ -1683,25 +1683,25 @@ mod tests {
             facts,
             AccountFacts {
                 writing: true,
-                label: Some("hari@example.com".into()),
-                own: vec!["hari@example.com".into()],
+                label: Some("sam@example.com".into()),
+                own: vec!["sam@example.com".into()],
             },
             "two mail accounts: say which"
         );
 
-        let one = json!([{ "id": "acct", "address": "hari@example.com",
+        let one = json!([{ "id": "acct", "address": "sam@example.com",
                            "services": { "mail": true }, "mailAi": {} }]);
         assert_eq!(
             account_facts(&one, &notice()),
-            AccountFacts { own: vec!["hari@example.com".into()], ..AccountFacts::default() },
+            AccountFacts { own: vec!["sam@example.com".into()], ..AccountFacts::default() },
             "one account with one address: nothing to name, but who the person is"
         );
 
         let mut to_alias = notice();
-        to_alias.to_address = Some("hari+maths@example.com".into());
+        to_alias.to_address = Some("sam+maths@example.com".into());
         assert_eq!(
             account_facts(&one, &to_alias).label.as_deref(),
-            Some("hari+maths@example.com"),
+            Some("sam+maths@example.com"),
             "the address it came to, where the account has several"
         );
         assert_eq!(account_facts(&json!(null), &notice()), AccountFacts::default());

@@ -406,7 +406,7 @@ pub(super) static TOOLS: &[Tool] = &[
                 &["person", "point"]
             ),
             "Note something to bring up with somebody the next time they meet: 'let me talk \
-             about the budget with Josh when I meet him next', 'I need to ask Priya about the \
+             about the budget with Josh when I meet him next', 'I need to ask Petra about the \
              launch'. It is a task with that person on it, listed on the brief before their next \
              meeting with them and ticked off there, which completes it. It is not a reminder at \
              a time: for 'remind me at five' use create_task with remind_time. If more than one \

@@ -116,8 +116,8 @@ fn the_digest_reads_the_day_from_the_vault() {
          BEGIN:VEVENT\r\nUID:renewal@example.com\r\nSUMMARY:Acme renewal\r\n\
          DTSTART:20261121T140000Z\r\nDTEND:20261121T150000Z\r\n\
          LOCATION:Acme HQ\r\n\
-         ORGANIZER;CN=Priya Shah:mailto:priya@acme.example\r\n\
-         ATTENDEE;CN=Priya Shah:mailto:priya@acme.example\r\n\
+         ORGANIZER;CN=Petra Shah:mailto:petra@acme.example\r\n\
+         ATTENDEE;CN=Petra Shah:mailto:petra@acme.example\r\n\
          ATTENDEE;CN=Tom Li:mailto:tom@acme.example\r\n\
          END:VEVENT\r\n\
          BEGIN:VEVENT\r\nUID:dentist@example.com\r\nSUMMARY:Dentist\r\n\
@@ -148,7 +148,7 @@ fn the_digest_reads_the_day_from_the_vault() {
     assert!(d.free.iter().any(|f| f.minutes >= 300), "the morning is free: {:?}", d.free);
 
     let people: Vec<_> = d.people.iter().map(|p| p.name.as_str()).collect();
-    assert!(people.contains(&"Priya Shah") && people.contains(&"Tom Li"), "{people:?}");
+    assert!(people.contains(&"Petra Shah") && people.contains(&"Tom Li"), "{people:?}");
 
     assert_eq!(d.due.len(), 1);
     assert_eq!(d.due[0].title, "Send the grant report");
@@ -240,7 +240,7 @@ fn the_weekly_brief_looks_at_today_and_the_week_ahead() {
     let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
          BEGIN:VEVENT\r\nUID:board@example.com\r\nSUMMARY:Board meeting\r\n\
          DTSTART:20261123T100000Z\r\nDTEND:20261123T113000Z\r\n\
-         ATTENDEE;CN=Priya Shah:mailto:priya@acme.example\r\nEND:VEVENT\r\n\
+         ATTENDEE;CN=Petra Shah:mailto:petra@acme.example\r\nEND:VEVENT\r\n\
          BEGIN:VEVENT\r\nUID:trip@example.com\r\nSUMMARY:Lisbon\r\n\
          DTSTART;VALUE=DATE:20261125\r\nDTEND;VALUE=DATE:20261127\r\nEND:VEVENT\r\n\
          BEGIN:VEVENT\r\nUID:later@example.com\r\nSUMMARY:Too far\r\n\
@@ -270,7 +270,7 @@ fn the_weekly_brief_looks_at_today_and_the_week_ahead() {
     assert_eq!(d.week[4].due, vec!["Draft the Q1 plan".to_string()], "Friday");
     assert!(d.week.iter().all(|day| day.events.iter().all(|e| e.title != "Too far")));
 
-    assert!(d.people.iter().any(|p| p.name == "Priya Shah"), "people come from the whole week");
+    assert!(d.people.iter().any(|p| p.name == "Petra Shah"), "people come from the whole week");
     assert_eq!(
         d.due.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
         vec!["Draft the Q1 plan"]

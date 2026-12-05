@@ -424,7 +424,7 @@ const guests = [
   person('Josh', { status: 'accepted', organizer: true }),
   person('Me', { status: 'needsAction', you: true }),
   person('Lena', { status: 'declined' }),
-  person('Priya', { status: 'tentative' }),
+  person('Petra', { status: 'tentative' }),
   person('Kofi', { status: 'needsAction' }),
   person('Ines'),
   person('Tom', { status: 'accepted' }),

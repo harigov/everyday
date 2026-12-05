@@ -1330,33 +1330,33 @@ pub trait MailStore: Send + Sync {
 // ---- associated data --------------------------------------------------
 
 pub fn mailbox_aad(id: MailboxId) -> Vec<u8> {
-    format!("everyday.mailbox.v1:{id}").into_bytes()
+    format!("jatayu.mailbox.v1:{id}").into_bytes()
 }
 
 pub fn message_aad(id: MailMessageId) -> Vec<u8> {
-    format!("everyday.mail_message.v1:{id}").into_bytes()
+    format!("jatayu.mail_message.v1:{id}").into_bytes()
 }
 
 pub fn thread_aad(id: ThreadId) -> Vec<u8> {
-    format!("everyday.thread.v1:{id}").into_bytes()
+    format!("jatayu.thread.v1:{id}").into_bytes()
 }
 
 /// Bound to the message it belongs to, not to a `BodyId` of its own -- a
 /// body has no id but the message's, the same one-to-one relationship
 /// `entries.summary` has with `entries.data`.
 pub fn body_aad(id: MailMessageId) -> Vec<u8> {
-    format!("everyday.mail_body.v1:{id}").into_bytes()
+    format!("jatayu.mail_body.v1:{id}").into_bytes()
 }
 
 /// One account's row of [`crate::mail::CategoryRules`] -- per-account,
 /// unlike [`remote_image_settings_aad`] and [`contacts_aad`], because a
 /// correction on one mailbox says nothing about another.
 pub fn category_rules_aad(account: AccountId) -> Vec<u8> {
-    format!("everyday.mail_category_rules.v1:{account}").into_bytes()
+    format!("jatayu.mail_category_rules.v1:{account}").into_bytes()
 }
 
 pub fn draft_aad(id: DraftId) -> Vec<u8> {
-    format!("everyday.draft.v1:{id}").into_bytes()
+    format!("jatayu.draft.v1:{id}").into_bytes()
 }
 
 /// Every blob `draft` holds: its attachments, and the pictures pasted into
@@ -1403,38 +1403,38 @@ fn picture_blobs(html: &str) -> Vec<BlobId> {
 }
 
 pub fn op_aad(id: OpId) -> Vec<u8> {
-    format!("everyday.op.v1:{id}").into_bytes()
+    format!("jatayu.op.v1:{id}").into_bytes()
 }
 
 /// The one row of [`RemoteImageSettings`], sealed the way `AgentSettings`'s
 /// singleton row is -- a fixed associated data rather than one keyed by an
 /// id, because there is exactly one of these per vault.
 pub fn remote_image_settings_aad() -> Vec<u8> {
-    b"everyday.mail_remote_image_settings.v1".to_vec()
+    b"jatayu.mail_remote_image_settings.v1".to_vec()
 }
 
 /// The one row of [`crate::mail::MailSorting`], sealed on the same terms
 /// [`remote_image_settings_aad`] is.
 pub fn mail_sorting_aad() -> Vec<u8> {
-    b"everyday.mail_sorting.v1".to_vec()
+    b"jatayu.mail_sorting.v1".to_vec()
 }
 
 /// The one row of [`crate::mail::MailWriting`], sealed on the same terms
 /// [`remote_image_settings_aad`] is.
 pub fn mail_writing_aad() -> Vec<u8> {
-    b"everyday.mail_writing.v1".to_vec()
+    b"jatayu.mail_writing.v1".to_vec()
 }
 
 /// The one row of [`crate::mail::VoiceLearning`], sealed on the same terms
 /// [`remote_image_settings_aad`] is.
 pub fn voice_learning_aad() -> Vec<u8> {
-    b"everyday.mail_voice_learning.v1".to_vec()
+    b"jatayu.mail_voice_learning.v1".to_vec()
 }
 
 /// The one row of [`crate::mail::ContactBook`], sealed on the same terms
 /// [`remote_image_settings_aad`] is.
 pub fn contacts_aad() -> Vec<u8> {
-    b"everyday.mail_contacts.v1".to_vec()
+    b"jatayu.mail_contacts.v1".to_vec()
 }
 
 #[cfg(test)]

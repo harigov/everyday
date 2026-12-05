@@ -125,7 +125,7 @@ const reply = agent.turns[1]
 check(
   'the whole reply',
   reply.text,
-  'You have standup at ten, and lunch with Priya at half past twelve.',
+  'You have standup at ten, and lunch with Petra at half past twelve.',
 )
 ok('under the id the vault gave it', reply.id.startsWith('msg-voice-'))
 check('settled', reply.phase, 'done')

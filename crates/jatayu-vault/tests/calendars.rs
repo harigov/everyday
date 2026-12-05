@@ -28,7 +28,7 @@ fn subscribing_to_a_calendar_works_end_to_end_on_the_default_backend() {
         "webcal must be normalised on the way to the fetcher",
     );
 
-    let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Priya — Work\r\n\
+    let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Petra — Work\r\n\
          X-WR-TIMEZONE:Europe/Berlin\r\n\
          BEGIN:VEVENT\r\nUID:standup@example.com\r\nSUMMARY:Morning stand-\r\n up\r\n\
          DTSTART;TZID=Europe/Berlin:20260907T093000\r\n\
@@ -41,7 +41,7 @@ fn subscribing_to_a_calendar_works_end_to_end_on_the_default_backend() {
     let window = (jiff::civil::date(2026, 1, 1), jiff::civil::date(2026, 12, 31));
     let report = vault.sync_calendar_from_ics(calendar.id, feed, window, "UTC").unwrap();
     assert_eq!(report.events, 5, "four stand-ups and one trip");
-    assert_eq!(report.feed_name.as_deref(), Some("Priya — Work"));
+    assert_eq!(report.feed_name.as_deref(), Some("Petra — Work"));
 
     // The week query is an overlap test, so it finds the trip from the
     // middle of it as well as the stand-ups that start inside it.
@@ -319,126 +319,6 @@ fn a_repeating_block_is_written_ahead_and_can_be_changed_or_cut_short_from_any_p
     let spent = written.iter().filter(|b| b.kind == BlockKind::Actual).count();
     assert_eq!(spent, 4, "73, 49, 25 and 1 hours ago");
     assert_eq!(written.len() - spent, 2);
-}
-
-#[test]
-fn unlocking_moves_an_account_calendar_off_the_old_refresh_defaults() {
-    use jatayu_core::AccountId;
-    use jatayu_core::account::Provider;
-    use jatayu_core::calendar::{
-        AccountCalendarSource, Calendar, DEFAULT_ACCOUNT_REFRESH_MINUTES, DEFAULT_REFRESH_MINUTES,
-    };
-
-    let dir = tempfile::tempdir().unwrap();
-    let config = VaultConfig {
-        name: "Test".into(),
-        backend: "sqlite".into(),
-        settings: Default::default(),
-        password: Some("pw".into()),
-        kdf: jatayu_core::crypto::KdfParams::insecure_fast(),
-        auto_lock_seconds: 900,
-        forget_key_seconds: 0,
-    };
-    let vault = create(dir.path(), config).unwrap();
-    let account = |name: &str| {
-        Calendar::from_account(
-            AccountId::new(),
-            Provider::Google,
-            AccountCalendarSource::Google,
-            name,
-            name,
-        )
-    };
-
-    // As a vault from before the two intervals parted holds them.
-    let mut old = account("old");
-    old.refresh_minutes = DEFAULT_REFRESH_MINUTES;
-    vault.save_calendar(&old).unwrap();
-    // And as one from when account calendars refreshed every fifteen minutes.
-    let mut quarter = account("quarter");
-    quarter.refresh_minutes = 15;
-    vault.save_calendar(&quarter).unwrap();
-    let mut chosen = account("chosen");
-    chosen.refresh_minutes = 30;
-    vault.save_calendar(&chosen).unwrap();
-    let mut manual = account("manual");
-    manual.refresh_minutes = 0;
-    vault.save_calendar(&manual).unwrap();
-    let feed = Calendar::subscribed("Feed", "https://example.com/f.ics");
-    vault.save_calendar(&feed).unwrap();
-    let new = account("new");
-    assert_eq!(new.refresh_minutes, DEFAULT_ACCOUNT_REFRESH_MINUTES);
-
-    vault.lock();
-    vault.unlock(Some("pw")).unwrap();
-
-    let moved = vault.calendar(old.id).unwrap();
-    assert_eq!(moved.refresh_minutes, DEFAULT_ACCOUNT_REFRESH_MINUTES);
-    assert_eq!(moved.name, "old", "nothing else about it changed");
-    assert_eq!(
-        vault.calendar(quarter.id).unwrap().refresh_minutes,
-        DEFAULT_ACCOUNT_REFRESH_MINUTES
-    );
-    assert_eq!(vault.calendar(chosen.id).unwrap().refresh_minutes, 30, "not an old default");
-    assert_eq!(vault.calendar(manual.id).unwrap().refresh_minutes, 0, "manual means manual");
-    assert_eq!(
-        vault.calendar(feed.id).unwrap().refresh_minutes,
-        DEFAULT_REFRESH_MINUTES,
-        "a feed sends everything each time, so it keeps its hour"
-    );
-}
-
-/// An account calendar last synced before events carried their alerts has
-/// its cursor thrown away at unlock, once, so the next sync lists everything
-/// again; one synced since keeps its cursor.
-#[test]
-fn unlocking_asks_a_calendar_synced_before_alerts_to_list_everything_again() {
-    use jatayu_core::AccountId;
-    use jatayu_core::account::Provider;
-    use jatayu_core::calendar::{AccountCalendarSource, AccountSyncCursor, Calendar};
-
-    let dir = tempfile::tempdir().unwrap();
-    let config = VaultConfig {
-        name: "Test".into(),
-        backend: "sqlite".into(),
-        settings: Default::default(),
-        password: Some("pw".into()),
-        kdf: jatayu_core::crypto::KdfParams::insecure_fast(),
-        auto_lock_seconds: 900,
-        forget_key_seconds: 0,
-    };
-    let vault = create(dir.path(), config).unwrap();
-    let account = |name: &str| {
-        Calendar::from_account(
-            AccountId::new(),
-            Provider::Google,
-            AccountCalendarSource::Google,
-            name,
-            name,
-        )
-    };
-
-    // As an older sync left it: a token, and no word of alerts.
-    let mut old = account("old");
-    old.account_sync = AccountSyncCursor { token: Some("t-1".into()), ..Default::default() };
-    vault.save_calendar(&old).unwrap();
-    let synced = account("synced");
-    vault.save_calendar(&synced).unwrap();
-    vault
-        .sync_account_calendar(
-            synced.id,
-            &[],
-            &[],
-            AccountSyncCursor { token: Some("t-2".into()), ..Default::default() },
-        )
-        .unwrap();
-    assert!(vault.calendar(synced.id).unwrap().account_sync.reads_alerts, "a sync now says so");
-
-    vault.lock();
-    vault.unlock(Some("pw")).unwrap();
-
-    assert_eq!(vault.calendar(old.id).unwrap().account_sync, AccountSyncCursor::default());
-    assert_eq!(vault.calendar(synced.id).unwrap().account_sync.token.as_deref(), Some("t-2"));
 }
 
 #[test]

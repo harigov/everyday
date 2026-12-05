@@ -1,6 +1,6 @@
 # Reading an article in the Feed
 
-Hari asked (Nov 26 2026) how hard it would be to render an article's text
+The owner asked (Nov 26 2026) how hard it would be to render an article's text
 cleanly, the way Instapaper or Pocket do, and then for the parts that were
 proposed: the typography, the details above the article, reading settings,
 and FiveFilters' site rules if they were straightforward.

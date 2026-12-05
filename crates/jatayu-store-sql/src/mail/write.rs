@@ -36,11 +36,9 @@ use crate::{SqlStore, from_us, placeholders, vals};
 
 /// A batch of [`IngestMessage`]s closes at this many rows -- "a few hundred,
 /// committed per batch," per the plan's own words for the first sync pass.
-/// Unlike [`crate::record::upsert_batched`] this does not also cap by
-/// bytes: each batch here does more work per row (a `message_mailboxes`
-/// row, and a recompute per distinct thread touched) than a plain upsert
-/// does, so the row count alone already bounds how long one batch holds the
-/// writer.
+/// Each batch does more work per row (a `message_mailboxes` row, and a
+/// recompute per distinct thread touched) than a plain upsert does, so the
+/// row count alone bounds how long one batch holds the writer.
 const INGEST_BATCH_ROWS: usize = 500;
 
 /// The number of `?` placeholders any `IN (...)` this module builds allows

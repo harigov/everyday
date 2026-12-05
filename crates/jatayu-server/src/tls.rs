@@ -85,21 +85,17 @@ impl Identity {
         let names_path = dir.join(NAMES_FILE);
         let wanted = name_list(names);
 
-        // A certificate made under a former name -- Every Day's, which is
-        // the one a machine that went through both renames still has, or
-        // Karma Yoga's -- names that name's local host name where today's
-        // names the new one. It is only a name: clients pin the certificate
-        // itself, so it is kept rather than regenerated under every paired
+        // A certificate that already names every address and the loopback
+        // names is kept, whatever local host name it lists: that one is only
+        // a name -- clients pin the certificate itself -- and regenerating it
+        // because the machine is called something else now would unpair every
         // device.
         let covered = |recorded: &str| {
-            recorded.trim() == wanted.trim()
-                || jatayu_core::legacy::FORMERS
-                    .iter()
-                    .filter(|former| !former.local_host_name.is_empty())
-                    .any(|former| {
-                        recorded.trim()
-                            == name_list(&named_as(names, former.local_host_name)).trim()
-                    })
+            let recorded: Vec<&str> = recorded.lines().map(str::trim).collect();
+            names
+                .iter()
+                .filter(|n| n.as_str() != LOCAL_NAME)
+                .all(|n| recorded.contains(&n.as_str()))
         };
 
         if let (Ok(cert_pem), Ok(key_pem), Ok(recorded)) = (
@@ -173,13 +169,6 @@ impl Identity {
         let der = pem_to_der(&cert_pem)?;
         Ok(Self { fingerprint: fingerprint_of(&der), cert_pem, key_pem })
     }
-}
-
-/// `names` as a build that called this machine `local` on the network would
-/// have asked for them: [`LOCAL_NAME`] replaced by `local`, everything else
-/// as it is.
-fn named_as(names: &[String], local: &str) -> Vec<String> {
-    names.iter().map(|n| if n == LOCAL_NAME { local.to_string() } else { n.clone() }).collect()
 }
 
 /// The names a certificate was made for, in a stable order.
@@ -334,45 +323,36 @@ mod tests {
         assert_eq!(first.fingerprint, second.fingerprint);
     }
 
-    /// A certificate a build under either former name made -- naming
-    /// `everyday.local`, as the one on a machine that went through both
-    /// renames still does, or `karmayoga.local` -- is kept by this one, and
-    /// its names file is left as it was: regenerating it would unpair every
-    /// device.
+    /// A certificate that lists another local host name -- one the machine
+    /// was called by earlier -- is kept, and its names file is left as it
+    /// was: regenerating it would unpair every device.
     #[test]
-    fn a_certificate_from_before_either_rename_is_kept() {
+    fn a_certificate_naming_another_local_host_is_kept() {
         let here: std::net::SocketAddr = "0.0.0.0:7397".parse().unwrap();
-        for (local, recorded) in [
-            ("everyday.local", "127.0.0.1\neveryday.local\nlocalhost\n"),
-            ("karmayoga.local", "127.0.0.1\nkarmayoga.local\nlocalhost\n"),
-        ] {
-            let before = named_as(&local_names(&here), local);
-            let dir = tempfile::tempdir().unwrap();
-            let old = Identity::load_or_create(dir.path(), &before).unwrap();
-            let names_file = dir.path().join(NAMES_FILE);
-            assert_eq!(
-                std::fs::read_to_string(&names_file).unwrap(),
-                recorded,
-                "the names file as that build wrote it"
-            );
-            let now = Identity::load_or_create(dir.path(), &local_names(&here)).unwrap();
-            assert_eq!(
-                old.fingerprint, now.fingerprint,
-                "{local}: every paired device would have to pair again"
-            );
-            assert_eq!(std::fs::read_to_string(&names_file).unwrap(), recorded);
-        }
+        let recorded = "127.0.0.1\nlaptop.local\nlocalhost\n";
+        let before: Vec<String> =
+            ["laptop.local", "localhost", "127.0.0.1"].map(String::from).to_vec();
+        let dir = tempfile::tempdir().unwrap();
+        let old = Identity::load_or_create(dir.path(), &before).unwrap();
+        let names_file = dir.path().join(NAMES_FILE);
+        assert_eq!(std::fs::read_to_string(&names_file).unwrap(), recorded);
+        let now = Identity::load_or_create(dir.path(), &local_names(&here)).unwrap();
+        assert_eq!(
+            old.fingerprint, now.fingerprint,
+            "every paired device would have to pair again"
+        );
+        assert_eq!(std::fs::read_to_string(&names_file).unwrap(), recorded);
     }
 
-    /// Only the local host name is let off: a former name's certificate that
-    /// is missing one of today's other names is made again like any other.
+    /// Only the local host name is let off: a certificate that is missing one
+    /// of today's other names is made again like any other.
     #[test]
-    fn a_former_name_does_not_excuse_a_missing_address() {
+    fn another_local_host_name_does_not_excuse_a_missing_address() {
         let here: std::net::SocketAddr = "0.0.0.0:7397".parse().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let old = Identity::load_or_create(
             dir.path(),
-            &["everyday.local".to_string(), "localhost".to_string()],
+            &["laptop.local".to_string(), "localhost".to_string()],
         )
         .unwrap();
         let now = Identity::load_or_create(dir.path(), &local_names(&here)).unwrap();

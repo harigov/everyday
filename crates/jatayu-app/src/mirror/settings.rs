@@ -123,7 +123,6 @@ pub fn save(connection: &str, settings: &MirrorSettings) -> CommandResult<()> {
 
 /// Drop everything kept for `connection`, when it is forgotten. The files in
 /// the folder are the person's and stay.
-#[allow(dead_code)]
 pub fn forget(connection: &str) {
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = file_path();

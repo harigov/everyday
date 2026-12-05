@@ -676,7 +676,7 @@ mod tests {
     }
 
     fn me() -> Me {
-        Me::new(["Me@Example.com", "alias@example.com"], ["Hari Govardhanam"])
+        Me::new(["Me@Example.com", "alias@example.com"], ["Sam Weatherby"])
     }
 
     fn mail(from: Address, to: &[Address], date: Timestamp) -> Message {
@@ -918,8 +918,8 @@ mod tests {
                 at(day, 9, 30),
                 &["Ana Lima <ana@example.com>", "me@example.com"],
             ),
-            event("Lunch", at(day, 12, 0), at(day, 13, 0), &["Ana Lima", "hari govardhanam"]),
-            event("Solo", at(day, 15, 0), at(day, 16, 0), &["Hari Govardhanam"]),
+            event("Lunch", at(day, 12, 0), at(day, 13, 0), &["Ana Lima", "sam weatherby"]),
+            event("Solo", at(day, 15, 0), at(day, 16, 0), &["Sam Weatherby"]),
         ];
         let out = meeting_activity(&events, &me(), &window(day, day));
         assert_eq!(out.people.len(), 1, "a meeting with only you in it has nobody to count");

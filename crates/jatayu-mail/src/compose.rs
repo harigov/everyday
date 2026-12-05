@@ -702,8 +702,6 @@ pub struct PastedPicture<'a> {
 pub fn adopt_pictures(html: &str, message_id: &str, pictures: &[PastedPicture<'_>]) -> String {
     use lol_html::{RewriteStrSettings, element, rewrite_str};
 
-    // A body stored before the rename names the old scheme.
-    let html = &*jatayu_core::legacy::current_scheme(html);
     if pictures.is_empty() || !html.contains(LOCAL_MAIL_REF) {
         return html.to_string();
     }
@@ -759,9 +757,6 @@ pub fn externalize_local_refs(
 ) -> String {
     use lol_html::{RewriteStrSettings, element, rewrite_str};
 
-    // A draft written before the rename, or quoting a body stored before it,
-    // names the old scheme.
-    let html = &*jatayu_core::legacy::current_scheme(html);
     if !html.contains(LOCAL_MAIL_REF) {
         return html.to_string();
     }
@@ -1239,13 +1234,13 @@ mod tests {
             line_spaced(
                 "<p>Hi Sam,</p><p></p><p>Two things:</p>\
                  <ul><li><p>the venue</p></li><li><p>the date</p></li></ul>\
-                 <ol start=\"3\"><li><p>third</p></li></ol><p>Best,</p><p>Hari</p>"
+                 <ol start=\"3\"><li><p>third</p></li></ol><p>Best,</p><p>Sam</p>"
             ),
             "<div>Hi Sam,</div><div><br></div><div>Two things:</div>\
              <ul style=\"margin-top:0;margin-bottom:0\"><li><div>the venue</div></li>\
              <li><div>the date</div></li></ul>\
              <ol start=\"3\" style=\"margin-top:0;margin-bottom:0\"><li><div>third</div></li></ol>\
-             <div>Best,</div><div>Hari</div>"
+             <div>Best,</div><div>Sam</div>"
         );
     }
 
@@ -1255,13 +1250,13 @@ mod tests {
             line_spaced(
                 "<p style=\"margin:1em 0\">Spaced</p><ul style=\"color:red\"><li><p>Red</p></li></ul>\
                  <ul style=\"margin-left:20px\"><li>In</li></ul><p style=\"text-align:center\"></p>\
-                 <pre>code</pre><div data-signature=\"\"><p>Hari</p></div>"
+                 <pre>code</pre><div data-signature=\"\"><p>Sam</p></div>"
             ),
             "<div style=\"margin:1em 0\">Spaced</div>\
              <ul style=\"margin-top:0;margin-bottom:0;color:red\"><li><div>Red</div></li></ul>\
              <ul style=\"margin-top:0;margin-bottom:0;margin-left:20px\"><li>In</li></ul>\
              <div style=\"text-align:center\"><br></div>\
-             <pre>code</pre><div data-signature=\"\" style=\"margin-top:1em\"><div>Hari</div></div>"
+             <pre>code</pre><div data-signature=\"\" style=\"margin-top:1em\"><div>Sam</div></div>"
         );
     }
 
@@ -1488,25 +1483,6 @@ mod tests {
         assert!(out.contains(r#"src="https://example.com/logo.png?w=1&amp;h=2""#), "{out}");
         assert!(out.contains(r#"src="https://example.com/b.png""#), "{out}");
         assert!(!out.contains("jatayu://"), "{out}");
-    }
-
-    /// A body stored under either former name still names its scheme, and
-    /// a reply quoting it must not leave with an address only this app
-    /// could answer -- under any of its names.
-    #[test]
-    fn externalize_points_an_image_stored_under_a_former_name_back_too() {
-        let html = concat!(
-            r#"<blockquote><img src="karmayoga://mail/img/m-1/tok">"#,
-            r#"<img src="everyday://mail/img/m-2/tok2"></blockquote>"#,
-        );
-        let out = externalize_local_refs(html, |id, token| match (id, token) {
-            ("m-1", "tok") => Some("https://example.com/a.png".into()),
-            ("m-2", "tok2") => Some("https://example.com/b.png".into()),
-            _ => None,
-        });
-        assert!(out.contains(r#"src="https://example.com/a.png""#), "{out}");
-        assert!(out.contains(r#"src="https://example.com/b.png""#), "{out}");
-        assert!(!out.contains("://mail/"), "{out}");
     }
 
     #[test]

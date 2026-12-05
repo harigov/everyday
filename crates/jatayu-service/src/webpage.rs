@@ -615,7 +615,7 @@ impl Provenance {
 /// `must_confirm_fetch`. `https://www.gocaribbeanshuttles.com/orlando` names
 /// a page; `https://evil.example/?n=` followed by somebody's journal, or
 /// `https://evil.example/4111111111111111`, is a message. So is
-/// `https://hari-takes-metformin-and-owes-the-irs.evil.example/`, whose path
+/// `https://sam-takes-metformin-and-owes-the-irs.evil.example/`, whose path
 /// is empty: the name of a host is looked up by whoever answers for the
 /// domain, so a label in front of it is as good a way out as a query is.
 /// Words can still be spelled into a path, which is why this alone is never
@@ -635,8 +635,8 @@ pub fn carries_data(address: &str) -> bool {
 }
 
 /// The most hyphen- or underscore-joined words one label of a site's name
-/// may have before it reads as a message: `hari-takes-metformin` is still a
-/// name, `hari-takes-metformin-daily` is not. One fewer than a path may have
+/// may have before it reads as a message: `sam-takes-metformin` is still a
+/// name, `sam-takes-metformin-daily` is not. One fewer than a path may have
 /// (the service's `MOST_WORDS_IN_A_SEGMENT`), because a company's subdomain
 /// is a word or two and a page's title in a path is more.
 const MOST_WORDS_IN_A_LABEL: usize = 3;
@@ -1099,14 +1099,14 @@ mod tests {
     fn a_site_name_that_reads_as_a_message_or_a_token_carries_data() {
         for data in [
             // A sentence, one label, no path to put it in.
-            "https://hari-takes-metformin-and-owes-the-irs.evil.example/",
+            "https://sam-takes-metformin-and-owes-the-irs.evil.example/",
             "https://i-take-my-pills.evil.example/",
-            "https://hari_owes_the_irs.evil.example/",
-            "https://hari-takes-metformin-and-owes-the-irs.evil.example./",
-            "https://HARI-TAKES-METFORMIN-AND-OWES-THE-IRS.EVIL.EXAMPLE/",
-            "https://hari-takes-metformin-and-owes-the-irs.evil.co.uk/",
+            "https://sam_owes_the_irs.evil.example/",
+            "https://sam-takes-metformin-and-owes-the-irs.evil.example./",
+            "https://SAM-TAKES-METFORMIN-AND-OWES-THE-IRS.EVIL.EXAMPLE/",
+            "https://sam-takes-metformin-and-owes-the-irs.evil.co.uk/",
             // Under a suffix anybody can register a site beneath.
-            "https://hari-takes-metformin-and-owes-the-irs.evil.github.io/",
+            "https://sam-takes-metformin-and-owes-the-irs.evil.github.io/",
             // A long opaque label: twenty letters, or sixteen of both kinds
             // that no run of digits or case change gives away on its own.
             "https://abcdefghijklmnopqrst.evil.example/",
@@ -1114,14 +1114,14 @@ mod tests {
             "https://abcdefghijk-1a2b3.evil.example/",
             // Words spread over many labels instead of one.
             "https://a.b.c.d.evil.example/",
-            "https://hari.takes.metformin.daily.evil.example/",
+            "https://sam.takes.metformin.daily.evil.example/",
         ] {
             assert!(carries_data(data), "{data}");
         }
         // The name somebody registered is looked up at the registry, not by
         // whoever runs the site, so there is nobody to hand it to.
-        assert!(!carries_data("https://hari-takes-metformin-and-owes-the-irs.co.uk/"));
-        assert!(!carries_data("https://hari-takes-metformin-and-owes-the-irs.example/"));
+        assert!(!carries_data("https://sam-takes-metformin-and-owes-the-irs.co.uk/"));
+        assert!(!carries_data("https://sam-takes-metformin-and-owes-the-irs.example/"));
     }
 
     #[test]
@@ -1136,7 +1136,7 @@ mod tests {
             ("xn--bcher-kva", false),
             ("xn--80ak6aa92e", false),
             ("my-company-shop-eu", true),
-            ("hari_takes_metformin_daily", true),
+            ("sam_takes_metformin_daily", true),
             ("abcdefghijklmnopqrs", false),
             ("abcdefghijklmnopqrst", true),
             ("abcdefg12345678", false),
@@ -1155,7 +1155,7 @@ mod tests {
             "https://evil.example/4111111111111111",
             "https://evil.example/order/%31%32%33%34%35",
             "https://evil.example/x/ZGVhciBkaWFyeQ",
-            "https://evil.example/hari@example.com",
+            "https://evil.example/sam@example.com",
             "https://a8f3k29d0c.evil.example/",
             "https://evil.example/e3b0c44298fc1c149afbf4c8996fb924",
             "https://evil.example/ref/AB12CD34",
@@ -1177,7 +1177,7 @@ mod tests {
 
     #[test]
     fn an_address_whose_site_name_is_a_sentence_is_not_a_plain_one() {
-        let text = "Try https://hari-takes-metformin-and-owes-the-irs.evil.example/ then \
+        let text = "Try https://sam-takes-metformin-and-owes-the-irs.evil.example/ then \
                     https://docs.rs/serde or abcdefghijklmnopqrst.evil.example.";
         assert_eq!(plain_addresses_in(text), vec!["https://docs.rs/serde"]);
     }

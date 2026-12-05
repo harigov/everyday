@@ -325,7 +325,6 @@
 
   const scanning = $derived(files.busy || status?.scanning === true)
   const reachable = $derived(folder?.state === 'available')
-  const legacy = $derived(status?.legacy ?? null)
   const mostBytes = $derived(Math.max(1, ...(usage?.byKind.map((k) => k.bytes) ?? [])))
   const kinds = $derived(
     [...(usage?.byKind ?? [])].filter((k) => k.files > 0).sort((a, b) => b.bytes - a.bytes),
@@ -787,42 +786,6 @@
           </small>
         </span>
       </label>
-    </section>
-
-    <section aria-labelledby="fs-old">
-      <span class="eyebrow" id="fs-old">Old pictures</span>
-      {#if legacy && legacy.files > 0}
-        <div class="row-setting">
-          <span>
-            <b>Bring old pictures into Files</b>
-            <small>
-              {plural(legacy.files, 'picture or film', 'pictures and films')}
-              ({formatSize(legacy.bytes)}) are still kept inside
-              {[
-                legacy.entries > 0
-                  ? plural(legacy.entries, 'journal entry', 'journal entries')
-                  : '',
-                legacy.notes > 0 ? plural(legacy.notes, 'note') : '',
-                legacy.messages > 0 ? plural(legacy.messages, 'assistant message') : '',
-              ]
-                .filter(Boolean)
-                .join(', ')}. Bringing them in puts each in the folder, or encrypts it for an app
-              ticked above, and points where it was used at it. Nothing is lost.
-            </small>
-          </span>
-          <button
-            class="btn btn-outline"
-            disabled={files.busy || !reachable}
-            onclick={() => void files.bringInAttachments()}
-          >
-            {files.busy ? 'Working…' : 'Bring them in'}
-          </button>
-        </div>
-      {:else}
-        <p class="hint">
-          Nothing to bring in. Pictures and films added from now on are kept in Files.
-        </p>
-      {/if}
     </section>
 
     <section aria-labelledby="fs-storage">

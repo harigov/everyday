@@ -15,7 +15,7 @@ import { VaultError } from './types'
 
 /** What a briefing of a thread says. */
 const BRIEFING = [
-  'Priya wrote to confirm lunch on Thursday.',
+  'Petra wrote to confirm lunch on Thursday.',
   'She suggests half past twelve at the place by the station.',
   'She also asks whether you can bring the draft agenda.',
   'Nothing else in the thread needs an answer.',
@@ -34,7 +34,7 @@ const ARTICLE = [
 const DAILY_BRIEF = [
   "Good morning. It's a full afternoon after a quiet morning, and the grant report is due by five.",
   'Three things matter today.',
-  'First, the Acme renewal at two, with Priya. She is still waiting on your reply about the terms.',
+  'First, the Acme renewal at two, with Petra. She is still waiting on your reply about the terms.',
   'Second, the dentist at a quarter to three clashes with the renewal, so move one of them.',
   'Third, the grant report: you set aside half past ten for it.',
   'It will rain from mid-afternoon, so take an umbrella. Have a good day.',

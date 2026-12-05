@@ -15,12 +15,6 @@ use super::run::blocking;
 use super::target::{Target, TargetResult};
 
 /// What says a place holds a repository, and whose.
-///
-/// A repository a build under a former name made has that name's marker
-/// instead ([`jatayu_core::legacy::Former::backup_marker`]) and is the same
-/// repository: every other name in it is the same, and so are the keys. It is
-/// read where it is and written to as it is, with its marker left alone --
-/// see [`marker`].
 pub const MARKER: &str = "jatayu-backup.json";
 /// The format a marker this build writes names.
 const FORMAT: &str = "jatayu-backup";
@@ -70,47 +64,14 @@ pub struct Marker {
     pub scheme: Option<String>,
 }
 
-/// Every name a marker may have, the current one first and then each former
-/// name's, newest first.
-fn marker_names() -> impl Iterator<Item = &'static str> {
-    std::iter::once(MARKER).chain(
-        jatayu_core::legacy::FORMERS
-            .iter()
-            .map(|former| former.backup_marker)
-            .filter(|name| !name.is_empty()),
-    )
-}
-
-/// Whether `format` is one this application wrote a marker in, under any of
-/// its names.
-fn known_format(format: &str) -> bool {
-    format == FORMAT
-        || jatayu_core::legacy::FORMERS
-            .iter()
-            .any(|former| !former.backup_format.is_empty() && former.backup_format == format)
-}
-
-/// The marker, if there is one, under the first of its names
-/// ([`marker_names`]) the destination holds.
-///
-/// A repository a build under a former name made is found by its own marker
-/// and is not given a second one. Writing the current marker beside it would
-/// gain nothing -- nothing else in a repository carries a name -- and moving
-/// it would be a write and a delete at a destination that might be a bucket
-/// shared with a copy of the vault on another computer still running the
-/// former build, which would then take it for a place whose backups had
-/// gone. Left as it is, the repository is the same one to every build.
+/// The marker, if there is one.
 pub async fn marker(target: &Target) -> Result<Option<Marker>, BackupError> {
-    for name in marker_names() {
-        if let Some(bytes) = target.get(name).await? {
-            return serde_json::from_slice(&bytes).map(Some).map_err(|_| {
-                BackupError::Refused(format!(
-                    "{name} at this destination is not one Jatayu wrote; choose somewhere else"
-                ))
-            });
-        }
-    }
-    Ok(None)
+    let Some(bytes) = target.get(MARKER).await? else { return Ok(None) };
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| {
+        BackupError::Refused(format!(
+            "{MARKER} at this destination is not one Jatayu wrote; choose somewhere else"
+        ))
+    })
 }
 
 /// Make sure `target` holds this vault's repository, making one if it holds
@@ -134,6 +95,21 @@ pub async fn prepare(
              plugged in? If they were removed on purpose, press Back up now to start again there.",
         ))),
         None => {
+            // A place with no marker of ours but a repository's own files
+            // holds backups this build cannot read -- made before Jatayu
+            // 1.0, whose marker went by another name. Starting a repository
+            // on top of them would let the first run delete their chunks as
+            // unreferenced, so it is refused rather than guessed at.
+            for occupied in [HEADER, SERVER_HEADER, SNAPSHOTS, CHUNKS] {
+                if !target.list(occupied).await?.is_empty() {
+                    return Err(BackupError::Refused(
+                        "this place holds backups this version of Jatayu cannot read (made \
+                         before 1.0?); choose an empty place for new backups, and keep these \
+                         for the build that made them"
+                            .into(),
+                    ));
+                }
+            }
             let marker = Marker {
                 format: FORMAT.into(),
                 version: if server { SERVER_REPOSITORY_VERSION } else { REPOSITORY_VERSION },
@@ -160,7 +136,7 @@ pub async fn prepare(
 pub(super) fn accept_marker(m: &Marker, keys: &BackupKeys) -> Result<(), BackupError> {
     match keys.scheme() {
         Scheme::Vault => {
-            if !known_format(&m.format) || m.version > REPOSITORY_VERSION || m.scheme.is_some() {
+            if m.format != FORMAT || m.version > REPOSITORY_VERSION || m.scheme.is_some() {
                 return Err(BackupError::Refused(
                     "the backups here were made by a newer Jatayu; update it, or choose \
                      somewhere else"

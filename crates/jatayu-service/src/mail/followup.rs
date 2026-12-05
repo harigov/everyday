@@ -69,8 +69,8 @@
 //! "Addressed to you by name" and "your own message" are decided on
 //! [`mailbox_key`](crate::arrivals::mailbox_key)s, as arrivals decides them:
 //! case, a `+tag`, and on Gmail the dots and `googlemail.com`, which Gmail
-//! ignores when it delivers. Mail to `h.ari+lists@googlemail.com` is mail to
-//! `hari@gmail.com`; read as a different address it would be set aside, unasked,
+//! ignores when it delivers. Mail to `s.am+lists@googlemail.com` is mail to
+//! `sam@gmail.com`; read as a different address it would be set aside, unasked,
 //! as a list. The account's own set is built once, as keys
 //! ([`own_mailboxes`]), and each message's addresses are keyed as they are
 //! compared.
@@ -2255,20 +2255,20 @@ mod tests {
     /// on Gmail the dots and `googlemail.com`, which it ignores.
     #[test]
     fn mail_to_a_tagged_or_dotted_address_is_to_you_by_name() {
-        let own = own_mailboxes(&Account::new(Provider::Custom, "Hari@Gmail.com"));
+        let own = own_mailboxes(&Account::new(Provider::Custom, "Sam@Gmail.com"));
         let to = |address: &str| message(ADA, &[address], ago(1));
-        assert_eq!(addressed(&to("hari@gmail.com"), &own), Some("directly"));
-        assert_eq!(addressed(&to("hari+lists@gmail.com"), &own), Some("directly"), "+tag");
-        assert_eq!(addressed(&to("h.ari@gmail.com"), &own), Some("directly"), "Gmail dots");
-        assert_eq!(addressed(&to("H.Ari+x@googlemail.com"), &own), Some("directly"));
+        assert_eq!(addressed(&to("sam@gmail.com"), &own), Some("directly"));
+        assert_eq!(addressed(&to("sam+lists@gmail.com"), &own), Some("directly"), "+tag");
+        assert_eq!(addressed(&to("s.am@gmail.com"), &own), Some("directly"), "Gmail dots");
+        assert_eq!(addressed(&to("S.Am+x@googlemail.com"), &own), Some("directly"));
         assert_eq!(addressed(&to("harry@gmail.com"), &own), None, "somebody else");
         let mut copied = message(ADA, &["team@lists.example"], ago(1));
-        copied.cc = vec![Address::bare("h.ari+cc@gmail.com")];
+        copied.cc = vec![Address::bare("s.am+cc@gmail.com")];
         assert_eq!(addressed(&copied, &own), Some("cc"));
 
         // And a message you sent from a tagged or dotted address is yours.
-        assert!(mine(&message("h.ari+sent@gmail.com", &[ADA], ago(1)), &own));
-        assert!(!mine(&message("hari@example.com", &[ADA], ago(1)), &own));
+        assert!(mine(&message("s.am+sent@gmail.com", &[ADA], ago(1)), &own));
+        assert!(!mine(&message("sam@example.com", &[ADA], ago(1)), &own));
 
         // Dots are Gmail's; elsewhere only case and the tag are ignored.
         let own = own_mailboxes(&Account::new(Provider::Custom, ME));
@@ -2279,7 +2279,7 @@ mod tests {
     /// A set of keys is built once; no message re-reads it as it is compared.
     #[test]
     fn the_own_set_is_keys_not_addresses() {
-        let mut account = Account::new(Provider::Custom, "Hari.G+work@Gmail.com");
+        let mut account = Account::new(Provider::Custom, "Sam.W+work@Gmail.com");
         account.identities.push(jatayu_core::account::Identity {
             name: String::new(),
             address: "h@work.example".into(),
@@ -2287,24 +2287,24 @@ mod tests {
         });
         assert_eq!(
             own_mailboxes(&account),
-            HashSet::from(["harig@gmail.com".to_string(), "h@work.example".to_string()])
+            HashSet::from(["samw@gmail.com".to_string(), "h@work.example".to_string()])
         );
     }
 
     #[test]
     fn a_tagged_address_is_still_you_when_asking_whether_anybody_else_was_written_to() {
-        let own = own_mailboxes(&Account::new(Provider::Custom, "hari@gmail.com"));
+        let own = own_mailboxes(&Account::new(Provider::Custom, "sam@gmail.com"));
         let plan = |to: &[&str]| {
-            let messages = vec![message("hari@gmail.com", to, ago(5))];
+            let messages = vec![message("sam@gmail.com", to, ago(5))];
             plan_at(&thread(&messages), &messages, Place { in_inbox: false, sorted: true }, &own)
         };
-        assert_eq!(plan(&["h.ari+me@gmail.com"]), Plan::MarkOnly, "only you");
+        assert_eq!(plan(&["s.am+me@gmail.com"]), Plan::MarkOnly, "only you");
         assert_eq!(
-            plan(&["h.ari+me@gmail.com", "bob@partner.example"]),
+            plan(&["s.am+me@gmail.com", "bob@partner.example"]),
             Plan::Ask(FollowUpKind::Nudge)
         );
         // Mail to your tagged address is addressed to you, not set aside.
-        let messages = vec![message(ADA, &["hari+shop@gmail.com"], ago(1))];
+        let messages = vec![message(ADA, &["sam+shop@gmail.com"], ago(1))];
         let seen = Place { in_inbox: true, sorted: true };
         assert_eq!(
             plan_at(&thread(&messages), &messages, seen, &own),

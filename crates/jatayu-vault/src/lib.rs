@@ -13,7 +13,6 @@ pub mod autounlock;
 /// Whether this process serves one person or several: see [`jatayu_core::host`].
 pub use jatayu_core::host;
 pub mod layout;
-pub mod legacy;
 pub mod system;
 pub mod usage;
 pub mod users;
@@ -85,10 +84,6 @@ pub fn default_vault_dir() -> PathBuf {
 /// The platform's data directory for this application: the default vault,
 /// and beside it whatever is per machine rather than per vault (downloaded
 /// models).
-///
-/// Asking carries an installation made under an earlier name (Karma Yoga,
-/// Every Day) across first, if there is one -- see [`legacy`] -- and answers
-/// with the old folder for as long as that is put off.
 pub fn data_dir() -> PathBuf {
     if let Some(sandbox) = test_sandbox() {
         return sandbox.join("data");
@@ -96,26 +91,21 @@ pub fn data_dir() -> PathBuf {
     if let Some(dirs) = APP_DIRS.get() {
         return dirs.data.clone();
     }
-    legacy::carry_over();
-    let new = project_dirs()
-        .map(|d| d.data_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(".jatayu"));
-    legacy::resolve(new, &legacy::old_counterparts(false))
+    project_dirs().map(|d| d.data_dir().to_path_buf()).unwrap_or_else(|| PathBuf::from(".jatayu"))
 }
 
 /// Where this machine keeps what is its own rather than a vault's: the
 /// models it downloaded.
 ///
 /// [`data_dir`], except in a test binary, which reads the real folder here
-/// too -- as it always has, without carrying anything across: a model is
+/// too: a model is
 /// gigabytes, the same for everybody, and the speech tests are written
 /// against the copy already installed. Nothing in it is anybody's data.
 pub fn machine_data_dir() -> PathBuf {
     if under_test() {
-        let new = project_dirs()
+        return project_dirs()
             .map(|d| d.data_dir().to_path_buf())
             .unwrap_or_else(|| PathBuf::from(".jatayu"));
-        return legacy::resolve(new, &legacy::old_counterparts(false));
     }
     data_dir()
 }
@@ -135,8 +125,7 @@ static APP_DIRS: OnceLock<AppDirs> = OnceLock::new();
 /// below come back empty and every setting would land relative to `/`, which
 /// it cannot write. Its folders are the app's private storage, which only the
 /// platform knows -- Tauri asks it -- so the phone shell sets them once at
-/// startup, before anything reads a setting. Nothing is carried across from
-/// an older installation there: there was none. The first call wins.
+/// startup, before anything reads a setting. The first call wins.
 pub fn set_app_dirs(config: PathBuf, data: PathBuf) {
     let _ = APP_DIRS.set(AppDirs { config, data });
 }
@@ -151,8 +140,7 @@ pub fn set_app_dirs(config: PathBuf, data: PathBuf) {
 /// folder is `<qualifier>.<organisation>.<application>`, and `app.Jatayu.Jatayu`
 /// would be the very folder Tauri keeps the webview in under the bundle id
 /// `app.jatayu.Jatayu` -- the same directory on a case-insensitive disk,
-/// which most Macs have. The webview carry-over would then move the vault
-/// aside to put the old webview folder in its place.
+/// which most Macs have.
 fn project_dirs() -> Option<directories::ProjectDirs> {
     directories::ProjectDirs::from("app", "Jatayu Vault", "Jatayu")
 }
@@ -172,11 +160,9 @@ pub fn config_dir() -> PathBuf {
     if let Some(dirs) = APP_DIRS.get() {
         return dirs.config.clone();
     }
-    legacy::carry_over();
-    let new = project_dirs()
+    project_dirs()
         .map(|d| d.config_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(".jatayu-config"));
-    legacy::resolve(new, &legacy::old_counterparts(true))
+        .unwrap_or_else(|| PathBuf::from(".jatayu-config"))
 }
 
 /// Is this process a cargo test binary?

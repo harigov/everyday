@@ -35,7 +35,7 @@ use crate::{SqlStore, vals};
 /// a row copied into a different account's name from opening as though it
 /// still belonged to the first.
 fn row_aad(account: &str, id: PackId) -> Vec<u8> {
-    format!("everyday.mailpack.row.v1:{account}:{id}").into_bytes()
+    format!("jatayu.mailpack.row.v1:{account}:{id}").into_bytes()
 }
 
 /// The `mail_packs`-table [`PackStore`]. Borrows the store rather than
@@ -237,7 +237,7 @@ mod pinned_strings {
         let id = PackId::parse("01234567-89ab-cdef-0123-456789abcdef").unwrap();
         assert_eq!(
             row_aad("acct-1", id),
-            b"everyday.mailpack.row.v1:acct-1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+            b"jatayu.mailpack.row.v1:acct-1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
         );
     }
 }

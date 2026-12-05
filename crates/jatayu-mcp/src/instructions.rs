@@ -187,8 +187,8 @@ mod tests {
     /// vault that is locked still gets the rules.
     #[test]
     fn the_owners_zone_and_name_come_after_the_rules_from_the_host() {
-        let text = full(Some("The owner is Hari. Their time zone is America/Los_Angeles."));
-        let (rules, host) = text.split_once("The owner is Hari.").expect("the host's line");
+        let text = full(Some("The owner is Sam. Their time zone is America/Los_Angeles."));
+        let (rules, host) = text.split_once("The owner is Sam.").expect("the host's line");
         assert!(rules.contains("YYYY-MM-DD"));
         assert!(host.contains("America/Los_Angeles"));
         assert!(!full(None).contains("The owner is"));

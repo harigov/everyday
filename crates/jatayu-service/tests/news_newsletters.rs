@@ -646,7 +646,7 @@ async fn a_newsletter_sorted_late_is_still_found() {
     assert_eq!(mail_ids(&w.stories(&w.found_named("The Weekly"))), [Some(late.id)]);
 }
 
-/// What Hari saw: shops' marketing found as newsletters. Once Mail files a
+/// What Sam saw: shops' marketing found as newsletters. Once Mail files a
 /// found newsletter's latest issues under Promotions -- sorted again now that
 /// promotions are a category of their own -- it leaves the Feed, without being
 /// turned down. One somebody followed stays, and so does a found one with an

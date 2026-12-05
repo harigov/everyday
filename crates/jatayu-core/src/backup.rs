@@ -471,8 +471,8 @@ pub const UNENCRYPTED_BACKUP_REFUSAL: &str = "this backup says it is not encrypt
     making, and nothing here could tell. If this vault really never had a password, run the \
     restore again with --unencrypted; otherwise, do not restore from this place.";
 
-const SEAL_LABEL: &str = "karmayoga.backup.seal.v1";
-const NAME_LABEL: &str = "karmayoga.backup.name.v1";
+const SEAL_LABEL: &str = "jatayu.backup.seal.v1";
+const NAME_LABEL: &str = "jatayu.backup.name.v1";
 
 /// Hex characters in a chunk's name: 128 bits of a keyed BLAKE3 hash. A
 /// collision would need somebody holding the key, and by accident is out of
@@ -642,7 +642,7 @@ impl BackupKeys {
     /// prune each other's copies.
     pub fn repository_id(&self) -> String {
         let label = match self.scheme {
-            Scheme::Vault => "karmayoga.backup.repository",
+            Scheme::Vault => "jatayu.backup.repository",
             Scheme::Server => crate::server_backup::SERVER_BACKUP_REPOSITORY_LABEL,
         };
         let mut input = label.as_bytes().to_vec();
@@ -662,25 +662,25 @@ pub fn vault_identity(header: &crate::vault::VaultHeader) -> String {
 
 fn chunk_aad(scheme: Scheme, name: &str) -> Vec<u8> {
     match scheme {
-        Scheme::Vault => format!("karmayoga.backup.chunk.v1:{name}").into_bytes(),
+        Scheme::Vault => format!("jatayu.backup.chunk.v1:{name}").into_bytes(),
         Scheme::Server => format!("jatayu.server-backup.chunk.v1:{name}").into_bytes(),
     }
 }
 
 fn manifest_aad(scheme: Scheme, snapshot: &str) -> Vec<u8> {
     match scheme {
-        Scheme::Vault => format!("karmayoga.backup.snapshot.v1:{snapshot}").into_bytes(),
+        Scheme::Vault => format!("jatayu.backup.snapshot.v1:{snapshot}").into_bytes(),
         Scheme::Server => format!("jatayu.server-backup.snapshot.v1:{snapshot}").into_bytes(),
     }
 }
 
 /// Associated data for the two sealed halves of the backup singleton.
 pub fn settings_aad() -> Vec<u8> {
-    b"karmayoga.backup-settings.v1".to_vec()
+    b"jatayu.backup-settings.v1".to_vec()
 }
 
 pub fn status_aad() -> Vec<u8> {
-    b"karmayoga.backup-status.v1".to_vec()
+    b"jatayu.backup-status.v1".to_vec()
 }
 
 /// One file a backup copies, as the vault hands it over: where it goes in
@@ -993,16 +993,16 @@ mod tests {
     fn labels_and_normalising() {
         let d = Destination::Gcs {
             bucket: " backups ".into(),
-            prefix: "/jatayu/hari/".into(),
+            prefix: "/jatayu/sam/".into(),
             credentials_file: Some("  ".into()),
         }
         .normalized();
-        assert_eq!(d.label(), "gs://backups/jatayu/hari");
+        assert_eq!(d.label(), "gs://backups/jatayu/sam");
         assert_eq!(
             d,
             Destination::Gcs {
                 bucket: "backups".into(),
-                prefix: "jatayu/hari".into(),
+                prefix: "jatayu/sam".into(),
                 credentials_file: None
             }
         );

@@ -863,7 +863,7 @@ fn update_profile_touches_only_the_named_field() {
     let vault = vault(dir.path());
     let mut profile = vault.profile().unwrap();
     profile.first_name = "Sam".into();
-    profile.location = "Seattle".into();
+    profile.location = "Lisbon".into();
     profile.about = "Works nights.".into();
     vault.save_profile(&profile).unwrap();
     let mut expected = vault.profile().unwrap();

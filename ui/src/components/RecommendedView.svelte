@@ -5,7 +5,7 @@
   // one being read beside it, which `FeedView` supplies -- but the column is
   // not newest-first and is not the sidebar's source: it is whatever the
   // ranking put at the top, from every source, with the reasons it did. Each
-  // reason is a question of Hari's own (Settings → Feed) that the story
+  // reason is a question of Sam's own (Settings → Feed) that the story
   // answered yes to, said in his words, so a recommendation is never "because
   // the model said so".
   //

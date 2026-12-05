@@ -488,7 +488,7 @@ pub const GRACE_DAYS: i32 = 7;
 
 /// The associated data the [`KarmaBook`] is sealed under.
 pub fn book_aad() -> Vec<u8> {
-    b"karmayoga.karma-book.v1".to_vec()
+    b"jatayu.karma-book.v1".to_vec()
 }
 
 /// What a tracker earns (positive) or costs (negative) on a day it counts,

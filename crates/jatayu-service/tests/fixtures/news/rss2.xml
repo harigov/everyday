@@ -16,7 +16,7 @@
       <link>https://quiet.example/posts/small-programs/?utm_source=rss&amp;utm_medium=feed</link>
       <guid isPermaLink="false">quiet-2026-10-08</guid>
       <pubDate>Thu, 08 Oct 2026 09:30:00 +0000</pubDate>
-      <dc:creator>Priya Raman</dc:creator>
+      <dc:creator>Petra Raman</dc:creator>
       <description>&lt;p&gt;A short teaser.&lt;/p&gt;</description>
       <content:encoded><![CDATA[<p>The <em>full</em> article, with a <a href="/posts/other">relative link</a>.</p><img src="/img/small.png" alt="">]]></content:encoded>
       <media:content url="https://quiet.example/img/small.png" medium="image" type="image/png"/>

@@ -276,9 +276,9 @@ button that opens Models.
 - The speech kit and the recognisers are downloaded on the speech card. The
   commands are the same `speech_*` ones, still under the `Meetings` scope.
 - `use_assistant_key` is gone: OpenAI speech files its key under OpenAI's
-  endpoint, which an OpenAI language model's key is already under. A vault
-  from before has its transcriber, language and own key moved into the
-  models once, at unlock (`Vault::carry_over_speech`).
+  endpoint, which an OpenAI language model's key is already under. (Vaults
+  from before this were moved once at unlock; 1.0 dropped that carry-over,
+  every remaining vault having been moved.)
 
 ## Qwen3-ASR (Nov 2026)
 
@@ -309,7 +309,7 @@ both Qwen3-ASR sizes are local recognisers now, beside Parakeet and Whisper.
   is cut off, which was timing a whole budget of repeats.
 
 Measured on the Phonon voice, all words right for every model. On an
-RTX 3070, the 1.7B ran 20-36x real time. On an i7-12700F processor alone,
+8 GB desktop GPU, the 1.7B ran 20-36x real time. On a desktop processor alone,
 the 1.7B ran 1.3-2.7x, the 0.6B 4.4-6.3x and Parakeet 15-21x. On that 8 GB
 card the 1.7B does not fit beside a decision model the app already holds
 there (about 2 GB), and then it goes to the processor. Not yet measured on
@@ -594,7 +594,7 @@ backend:
    voiceprint, and offers to rewrite the summary.
 
 The model is never asked to guess names. It may *propose* one ("Unknown 1
-was addressed as Priya three times") as a chip, and a proposal is never
+was addressed as Petra three times") as a chip, and a proposal is never
 applied without a press.
 
 ### Echo
@@ -647,7 +647,7 @@ Bullets. Only what was actually agreed, with who agreed it.
 
 ## Another meeting, and a stop by mistake (Nov 30 2026)
 
-Hari: leaving a meeting and joining the next at once sometimes carried the
+The owner: leaving a meeting and joining the next at once sometimes carried the
 new call on into the first meeting's note; there was no way to end the
 recording and start another; and a recording stopped by mistake could not be
 resumed.

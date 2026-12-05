@@ -70,9 +70,9 @@ let notes: GrowthNote[] = [
     source: 'meetings',
     theme: 'ask before telling',
     observation:
-      'In your last two one-to-ones with Priya you spoke for about 70% of the time and asked two questions in all.',
+      'In your last two one-to-ones with Petra you spoke for about 70% of the time and asked two questions in all.',
     suggestion: 'In today’s 2pm with her, ask two open questions before you share your view.',
-    about: { type: 'person', email: 'priya@example.com', name: 'Priya Raman' },
+    about: { type: 'person', email: 'petra@example.com', name: 'Petra Raman' },
     focus: 'f-2',
     checkDays: 7,
     status: 'offered',
@@ -162,8 +162,8 @@ const WRITING: WritingReview = {
       channel: 'mail',
     },
     {
-      what: 'share the hiring scorecard with Priya',
-      to: 'Priya Raman',
+      what: 'share the hiring scorecard with Petra',
+      to: 'Petra Raman',
       madeOn: dayIso(-2),
       channel: 'meetings',
       note: 'n-meeting-done',

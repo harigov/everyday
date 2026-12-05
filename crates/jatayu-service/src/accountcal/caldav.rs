@@ -1381,7 +1381,7 @@ mod tests {
         };
         assert_eq!(own(""), Some(true), "nobody organised it");
         assert_eq!(own("ORGANIZER:mailto:Me@Example.com\r\n"), Some(true));
-        assert_eq!(own("ORGANIZER;CN=Priya:mailto:priya@example.com\r\n"), Some(false));
+        assert_eq!(own("ORGANIZER;CN=Petra:mailto:petra@example.com\r\n"), Some(false));
     }
 
     /// Apple writes its alerts as `VALARM`s inside the event; every

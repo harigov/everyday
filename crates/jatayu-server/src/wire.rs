@@ -111,24 +111,9 @@ pub mod path {
 }
 
 /// The header names the two ends use, in the lower case HTTP/2 sends them in.
-///
-/// A phone and a computer are updated one at a time, so either end may be a
-/// copy of the app from before a rename, still speaking under its old name
-/// ([`jatayu_core::legacy::Former`]). A server reads every name a header
-/// has had (`protocol_names`, `request_names`); a client sends the protocol
-/// under the previous name as well (`PREVIOUS_PROTOCOL`).
 pub mod headers {
-    use jatayu_core::legacy::{FORMERS, Former};
-
     /// Which build of the command table the sender speaks.
     pub const PROTOCOL: &str = "x-jatayu-protocol";
-    /// The same, under the name the build before this one read it by: sent
-    /// beside [`PROTOCOL`] so a server that has not been updated yet still
-    /// sees which protocol this copy speaks, and answers with which side to
-    /// update rather than that nothing was said. Only the newest former name:
-    /// a server older than that is older than the protocol as well, and is
-    /// told to update by the number it does not know, under whichever name.
-    pub const PREVIOUS_PROTOCOL: &str = FORMERS[0].protocol_header;
     /// A write's id, which is what makes a retry safe.
     pub const REQUEST: &str = "x-jatayu-request";
     /// The paired device's own id, so a client is not told about its own writes.
@@ -153,35 +138,12 @@ pub mod headers {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'.' | b'-'));
         ok.then_some(raw)
     }
-
-    /// Every name the protocol header has had, the current one first and then
-    /// each former name's, newest first.
-    pub fn protocol_names() -> impl Iterator<Item = &'static str> {
-        with_former(PROTOCOL, |f| f.protocol_header)
-    }
-
-    /// Every name a write's id has been sent under, the current one first. A
-    /// phone from before a rename that speaks the same protocol is answered,
-    /// so its retries must still be recognised as retries.
-    pub fn request_names() -> impl Iterator<Item = &'static str> {
-        with_former(REQUEST, |f| f.request_header)
-    }
-
-    /// `current`, then the name each former generation gave the same header,
-    /// skipping one that had none.
-    fn with_former(
-        current: &'static str,
-        name: fn(&Former) -> &'static str,
-    ) -> impl Iterator<Item = &'static str> {
-        std::iter::once(current).chain(FORMERS.into_iter().map(name).filter(|n| !n.is_empty()))
-    }
 }
 
-/// Say which protocol this build speaks, under its own name and the previous
-/// one, so a server from before the rename answers with which side to update.
+/// Say which protocol this build speaks.
 pub fn protocol_headers(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     let protocol = jatayu_service::PROTOCOL.to_string();
-    request.header(headers::PROTOCOL, protocol.clone()).header(headers::PREVIOUS_PROTOCOL, protocol)
+    request.header(headers::PROTOCOL, protocol)
 }
 
 /// What a server says about itself before anybody has paired.
@@ -514,31 +476,16 @@ mod tests {
         assert_eq!(path::LISTEN, "/v1/listen");
     }
 
-    /// A server reads a header under every name it has had, the current one
-    /// first; a client also says its protocol under the previous name, which
-    /// is the one a server not yet updated looks for.
+    /// A client says which protocol it speaks.
     #[test]
-    fn every_name_a_header_had_is_read_and_the_previous_one_is_sent() {
-        assert_eq!(
-            headers::protocol_names().collect::<Vec<_>>(),
-            ["x-jatayu-protocol", "x-karmayoga-protocol", "x-everyday-protocol"]
-        );
-        assert_eq!(
-            headers::request_names().collect::<Vec<_>>(),
-            ["x-jatayu-request", "x-karmayoga-request", "x-everyday-request"]
-        );
-        assert_eq!(headers::PREVIOUS_PROTOCOL, "x-karmayoga-protocol");
-
+    fn a_client_says_its_protocol() {
         let request =
             protocol_headers(reqwest::Client::new().get("http://127.0.0.1:9/")).build().unwrap();
         let protocol = jatayu_service::PROTOCOL.to_string();
-        for name in [headers::PROTOCOL, headers::PREVIOUS_PROTOCOL] {
-            assert_eq!(
-                request.headers().get(name).and_then(|v| v.to_str().ok()),
-                Some(protocol.as_str()),
-                "{name}"
-            );
-        }
+        assert_eq!(
+            request.headers().get(headers::PROTOCOL).and_then(|v| v.to_str().ok()),
+            Some(protocol.as_str())
+        );
     }
 
     #[test]

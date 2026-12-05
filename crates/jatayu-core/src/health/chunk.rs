@@ -23,39 +23,17 @@ const QUARTERS: usize = 96;
 /// What a reading typed in here is filed under, as the device that took it.
 pub const MANUAL_SOURCE: &str = "Jatayu";
 
-/// Every name a reading typed in here has been filed under: [`MANUAL_SOURCE`],
-/// then each former name of the application that kept health data, newest
-/// first ([`crate::legacy::Former::manual_health_source`]). A day's samples
-/// keep the source name they were filed with, which is sealed with them.
-fn manual_sources() -> impl Iterator<Item = &'static str> {
-    std::iter::once(MANUAL_SOURCE).chain(
-        crate::legacy::FORMERS
-            .iter()
-            .map(|former| former.manual_health_source)
-            .filter(|name| !name.is_empty()),
-    )
-}
-
-/// Whether `source` is this application, as a name a person writes in a
-/// list or a source filter: [`MANUAL_SOURCE`] or a former name of it,
-/// without regard to case or surrounding space.
-fn is_manual_name(source: &str) -> bool {
-    manual_sources().any(|name| source.trim().eq_ignore_ascii_case(name))
-}
-
 /// Whether a sample filed under `source` was typed in here rather than
-/// brought by a device or app: the name contains [`MANUAL_SOURCE`] or a
-/// former name of it, in any case -- so readings typed in while the
-/// application was Karma Yoga are still known for what they are.
+/// brought by a device or app: the name contains [`MANUAL_SOURCE`], in any
+/// case.
 pub fn typed_here(source: &str) -> bool {
-    let source = source.to_lowercase();
-    manual_sources().any(|name| source.contains(&name.to_lowercase()))
+    source.to_lowercase().contains(&MANUAL_SOURCE.to_lowercase())
 }
 
-/// Whether two source names are the same source: the same name, or both
-/// names this application has filed typed-in readings under.
+/// Whether two source names are the same source: the same name, without
+/// regard to case or surrounding space.
 fn same_source(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim()) || (is_manual_name(a) && is_manual_name(b))
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 /// A canonical sample on its way into a day, its source still a name.
@@ -163,12 +141,10 @@ pub fn merge(day: &mut SeriesDay, incoming: &[Incoming]) -> MergeOutcome {
 ///
 /// Each removed sample that a source brought leaves a tombstone, so the
 /// phone sending the same week again does not bring it back. One typed in
-/// here ([`typed_here`]: the source "Jatayu", or "Karma Yoga" from before
-/// the rename) leaves none: nothing will send it again. The source's name
+/// here ([`typed_here`]: the source "Jatayu") leaves none: nothing will send it again. The source's name
 /// stays in the day's table, since the samples that remain index into it.
 ///
-/// `source` names one source exactly -- except this application's, where
-/// any of its names takes the readings typed in under all of them.
+/// `source` names one source exactly.
 pub fn remove(day: &mut SeriesDay, from: i64, to: i64, source: Option<&str>) -> u64 {
     let only: Option<Vec<u16>> = match source {
         Some(name) => {
@@ -176,7 +152,7 @@ pub fn remove(day: &mut SeriesDay, from: i64, to: i64, source: Option<&str>) -> 
                 .sources
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| *s == name || (is_manual_name(s) && is_manual_name(name)))
+                .filter(|(_, s)| *s == name)
                 .map(|(at, _)| u16::try_from(at).unwrap_or(u16::MAX))
                 .collect();
             if matching.is_empty() {
@@ -247,7 +223,7 @@ pub fn default_rank(source: &str) -> usize {
     if name.contains("watch") {
         0
     } else if name.contains("phone") {
-        // "iPhone" and "Hari's phone" alike.
+        // "iPhone" and "Sam's phone" alike.
         1
     } else if typed_here(&name) {
         3
@@ -370,9 +346,7 @@ fn source_index(day: &mut SeriesDay, name: &str) -> u16 {
 
 /// Where `source` is in a priority list, if anywhere.
 ///
-/// A list saved before the rename that names "Karma Yoga" places the
-/// readings typed in since, filed under "Jatayu", in the same spot, and the
-/// other way round ([`same_source`]).
+/// Names are compared by [`same_source`].
 fn listed(list: &[String], source: &str) -> Option<usize> {
     list.iter().position(|name| same_source(name, source))
 }
@@ -555,8 +529,8 @@ mod tests {
         summary.buckets.iter().map(|b| b.quarter).collect()
     }
 
-    const WATCH: &str = "Hari's Apple Watch";
-    const PHONE: &str = "Hari's iPhone";
+    const WATCH: &str = "Sam's Apple Watch";
+    const PHONE: &str = "Sam's iPhone";
 
     // ---- days ----------------------------------------------------------------
 
@@ -740,10 +714,10 @@ mod tests {
 
     #[test]
     fn default_rank_puts_the_watch_before_the_phone_before_the_rest() {
-        assert_eq!(default_rank("Hari's Apple Watch"), 0);
+        assert_eq!(default_rank("Sam's Apple Watch"), 0);
         assert_eq!(default_rank("APPLE WATCH"), 0);
         assert_eq!(default_rank("iPhone"), 1);
-        assert_eq!(default_rank("Hari's phone"), 1);
+        assert_eq!(default_rank("Sam's phone"), 1);
         assert_eq!(default_rank("Dexcom G7"), 2);
         assert_eq!(default_rank(""), 2);
         assert_eq!(default_rank("Jatayu"), 3);
@@ -753,10 +727,10 @@ mod tests {
     #[test]
     fn ranker_prefers_the_metric_list_then_the_global_list_then_the_default() {
         let mut settings = HealthSettings {
-            priority: vec!["Dexcom G7".into(), "Hari's iPhone".into()],
+            priority: vec!["Dexcom G7".into(), "Sam's iPhone".into()],
             ..Default::default()
         };
-        settings.priority_by_metric.insert(Metric::Steps, vec!["hari's iphone".into()]);
+        settings.priority_by_metric.insert(Metric::Steps, vec!["sam's iphone".into()]);
 
         let steps = ranker(&settings, Metric::Steps);
         assert_eq!(steps(PHONE), 0);
@@ -1106,58 +1080,27 @@ mod tests {
         assert_eq!(merge(&mut day, &[at(60, 0, 80.0, "Jatayu")]).added, 1);
     }
 
-    // ---- readings typed in under a former name -------------------------------
-
-    /// Readings typed in while the application was Karma Yoga are sealed
-    /// with that source name. They are still typed in here: no tombstone
-    /// when they go, the last place in the default order.
+    /// A priority list names a source; only that name's readings take its
+    /// place, and names match without regard to case or surrounding space.
     #[test]
-    fn a_reading_typed_in_under_a_former_name_is_still_typed_in_here() {
-        assert!(typed_here("Jatayu") && typed_here("Karma Yoga") && typed_here("karma yoga"));
-        assert!(!typed_here("Every Day"), "Every Day kept no health data");
-        assert!(!typed_here("Hari's Apple Watch"));
-        assert_eq!(default_rank("Karma Yoga"), 3);
-        assert_eq!(default_rank("KARMA YOGA"), 3);
-
-        let mut day = filed(Metric::Weight, &[at(60, 0, 80.0, "Karma Yoga")]);
-        assert_eq!(remove(&mut day, DAY, DAY + 120, None), 1);
-        assert!(day.tombstones.is_empty());
+    fn a_priority_list_places_the_source_it_names() {
+        let settings = HealthSettings {
+            priority: vec![" jatayu ".into(), "Sam's iPhone".into()],
+            ..Default::default()
+        };
+        let rank = ranker(&settings, Metric::Steps);
+        assert_eq!(rank("Jatayu"), 100);
+        assert_eq!(rank(PHONE), 101);
+        assert_eq!(rank("Jatayu Watch"), 1000);
     }
 
-    /// A priority list saved before the rename names "Karma Yoga"; the
-    /// readings typed in since are filed under "Jatayu" and take the same
-    /// place. A list saved since does the same for the old readings.
+    /// Removing by source takes that source's readings and nobody else's.
     #[test]
-    fn a_priority_list_naming_either_name_places_both() {
-        for listed in ["Karma Yoga", "Jatayu"] {
-            let settings = HealthSettings {
-                priority: vec![listed.into(), "Hari's iPhone".into()],
-                ..Default::default()
-            };
-            let rank = ranker(&settings, Metric::Steps);
-            assert_eq!(rank("Jatayu"), 100, "{listed}");
-            assert_eq!(rank("Karma Yoga"), 100, "{listed}");
-            assert_eq!(rank(PHONE), 101, "{listed}");
-        }
-        // Only this application's names are one source; others are as written.
-        let settings = HealthSettings { priority: vec!["Jatayu".into()], ..Default::default() };
-        assert_eq!(ranker(&settings, Metric::Steps)("Jatayu Watch"), 1000);
-    }
-
-    /// Removing this application's readings by source takes every one of
-    /// them, whichever name each was typed in under, and nobody else's.
-    #[test]
-    fn removing_by_this_applications_name_takes_both_names_readings() {
-        let mut day = filed(
-            Metric::Weight,
-            &[at(60, 0, 80.0, "Karma Yoga"), at(120, 0, 81.0, "Jatayu"), at(180, 0, 82.0, WATCH)],
-        );
-        assert_eq!(remove(&mut day, DAY, DAY + 1000, Some("Jatayu")), 2);
+    fn removing_by_source_takes_only_that_sources_readings() {
+        let mut day = filed(Metric::Weight, &[at(120, 0, 81.0, "Jatayu"), at(180, 0, 82.0, WATCH)]);
+        assert_eq!(remove(&mut day, DAY, DAY + 1000, Some("Jatayu")), 1);
         assert_eq!(day.samples.len(), 1);
         assert_eq!(points(&day)[0].source, WATCH);
         assert!(day.tombstones.is_empty());
-
-        let mut day = filed(Metric::Weight, &[at(60, 0, 80.0, "Jatayu")]);
-        assert_eq!(remove(&mut day, DAY, DAY + 1000, Some("Karma Yoga")), 1);
     }
 }

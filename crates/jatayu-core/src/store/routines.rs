@@ -110,12 +110,12 @@ pub trait RoutineStore: Send + Sync {
 
 /// Additional authenticated data for a sealed routine payload.
 pub fn routine_aad(id: RoutineId) -> Vec<u8> {
-    format!("everyday.routine.v1:{id}").into_bytes()
+    format!("jatayu.routine.v1:{id}").into_bytes()
 }
 
 /// The same, for a run.
 pub fn run_aad(id: RoutineRunId) -> Vec<u8> {
-    format!("everyday.run.v1:{id}").into_bytes()
+    format!("jatayu.run.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

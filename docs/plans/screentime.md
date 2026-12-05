@@ -266,7 +266,7 @@ a change of mind about splitting applies to every recorded day.
 
 - `screen_spans (id, stream, start_us, end_us, data)`; indexes
   `(stream, end_us)`, `(end_us)`, `(start_us)`. `stream` is a keyed BLAKE3
-  hash (label `everyday.screentime.stream.v1`) of `device \0 collector`, so
+  hash (label `jatayu.screentime.stream.v1`) of `device \0 collector`, so
   a stream's last span is one indexed lookup and the column means nothing
   outside the vault.
 - `screen_apps (id, created_us, updated_us, data)`,

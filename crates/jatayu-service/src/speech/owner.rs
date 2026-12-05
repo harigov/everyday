@@ -32,7 +32,7 @@
 //!
 //! # The numbers
 //!
-//! Measured on Hari's own recording against four podcasts
+//! Measured on Sam's own recording against four podcasts
 //! (`docs/plans/mic-filtering.md`): his utterances came out 0.32 to 0.57
 //! from his voiceprint, the podcasts' -0.07 to 0.24. Slices of 1.5 s: 90%
 //! of his at least 0.22, 95% of the podcasts' at most 0.21 -- close, so a
@@ -77,7 +77,7 @@ pub enum Strictness {
 
 impl Strictness {
     /// The similarity past which a whole utterance is plainly the owner's and
-    /// is heard whole without a closer look. Hari's own long utterances came
+    /// is heard whole without a closer look. Sam's own long utterances came
     /// out 0.48 to 0.57; one with a podcast running through it, 0.33.
     fn sure(self) -> f32 {
         match self {

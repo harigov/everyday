@@ -1911,19 +1911,9 @@ fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
     headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string)
 }
 
-/// The first of `names` the request carries.
-fn first_header(
-    headers: &HeaderMap,
-    mut names: impl Iterator<Item = &'static str>,
-) -> Option<String> {
-    names.find_map(|name| header_str(headers, name))
-}
-
-/// A write's id, under whichever name the client's build sends it: a phone
-/// from before a rename that speaks this protocol is answered, and a retry of
-/// its write must still be one.
+/// A write's id, which is what makes a retry safe.
 fn request_id(headers: &HeaderMap) -> Option<String> {
-    first_header(headers, wire_headers::request_names())
+    header_str(headers, wire_headers::REQUEST)
 }
 
 /// Refuse a client built against a different command table.
@@ -1931,10 +1921,7 @@ fn request_id(headers: &HeaderMap) -> Option<String> {
 /// Named, not guessed: the message carries both numbers, because "update the
 /// app" is only useful advice if it says which side is behind.
 fn check_protocol(headers: &HeaderMap) -> Result<(), Failure> {
-    // A copy of the app from before either rename says it under that
-    // generation's name, and is told which side to update rather than that
-    // it said nothing.
-    let Some(raw) = first_header(headers, wire_headers::protocol_names()) else {
+    let Some(raw) = header_str(headers, wire_headers::PROTOCOL) else {
         return Err(CommandError::new(
             "protocol",
             format!(
@@ -2130,22 +2117,6 @@ fn web_session(server: &Arc<Server>, headers: &HeaderMap, media: bool) -> Result
         },
         rt,
     })
-}
-
-/// The connection's peer, for logs. Not used for authentication -- see
-/// [`authenticate`] -- because an address is not an identity.
-#[allow(dead_code)]
-pub fn peer(request: &Request) -> Option<String> {
-    request
-        .extensions()
-        .get::<ConnectInfo<std::net::SocketAddr>>()
-        .map(|ConnectInfo(addr)| addr.to_string())
-}
-
-/// The JSON a client sees when something is refused before a command ran.
-#[allow(dead_code)]
-pub fn refusal(code: &str, message: &str) -> Value {
-    json!({ "code": code, "message": message })
 }
 
 #[cfg(test)]

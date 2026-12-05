@@ -1,7 +1,7 @@
 # Hearing only the person: other voices and noise out of the microphone
 
-Hari (Nov 24 2026): speech recognition gets confused by background noise,
-people talking in the room; filter it so only his voice is heard. Before
+Request (Nov 24 2026): speech recognition gets confused by background noise,
+people talking in the room; filter it so only the owner's voice is heard. Before
 this, every app microphone was cleaned by `sonora` (WebRTC's processing):
 a high-pass filter, steady-noise suppression and, in voice mode, echo
 cancellation (`jatayu-app` `audio/echo.rs`). None of that tells one voice
@@ -48,16 +48,16 @@ its strictness, needs no microphone opened again.
 | Balanced | 0.45 | 0.28 | 0.24 |
 | Strict | 0.50 | 0.36 | 0.30 |
 
-Measured on Hari's own 97 s recording (enrolled from its first 20 s, tested
+Measured on one 97 s recording of the owner's voice (enrolled from its first 20 s, tested
 on the rest) and four podcasts:
 
-- His utterances 0.32 to 0.57 from his voiceprint; podcasts -0.07 to 0.24;
-  one long utterance of him over a podcast, 0.33.
-- 1.5 s slices: 90% of his at least 0.22, 95% of the podcasts' at most 0.21.
+- The owner's utterances 0.32 to 0.57 from their voiceprint; podcasts -0.07 to 0.24;
+  one long utterance of the owner over a podcast, 0.33.
+- 1.5 s slices: 90% of theirs at least 0.22, 95% of the podcasts' at most 0.21.
 - Through the detector, Parakeet and the check itself: on Balanced, 127 of
-  his 127 words heard, and 1 of about 2,260 from three minutes of each
+  their 127 words heard, and 1 of about 2,260 from three minutes of each
   podcast alone. Lenient let 169 words of the podcast whose voice is
-  nearest his through; Strict lost up to 10 of his.
+  nearest the owner's through; Strict lost up to 10 of their words.
 - A lone "Jimmy" is too short to judge and is always heard.
 
 The real-model test is `tests/mic_cleanup_real.rs` (two Phonon voices).
@@ -73,7 +73,7 @@ sample of the person's voice, so recording a voiceprint now keeps the most
 voiced 12 s of the recording too (`Voiceprint::voice_sample`, base64 PCM,
 sealed with the voiceprint and gone with it; `owner::best_stretch`).
 
-Measured, Hari's recording with podcast talk mixed under it, through the
+Measured, that recording with podcast talk mixed under it, through the
 detector and Parakeet, word error rate against the clean transcript:
 
 | | raw | isolated |
@@ -85,8 +85,8 @@ detector and Parakeet, word error rate against the clean transcript:
 What testing found about using it, all of which shaped the code:
 
 - **The sample.** It enrols on the loudest 3 s of what it is given. Three
-  seconds cut from a recording made it keep the podcast and drop Hari (4
-  words of 127); twelve to fifteen found him every time. Hence 12 s kept.
+  seconds cut from a recording made it keep the podcast and drop the owner (4
+  words of 127); twelve to fifteen found the owner every time. Hence 12 s kept.
 - **Starting cold** it muted the person's first several seconds. Fed 2 s of
   their own voice first (`PRIME_MS`) it does not; more bought nothing on
   their speech.
@@ -98,7 +98,7 @@ What testing found about using it, all of which shaped the code:
   with the whole sample held on longer but cost 5 s before the microphone
   answered.
 - **Speed**: one thread, 30 ms at a time, was slower than real time (1.05).
-  Two threads, 80 ms chunks (`CHUNK`): 0.43 on the i7-12700F. Four: 0.33.
+  Two threads, 80 ms chunks (`CHUNK`): 0.43 on a desktop CPU. Four: 0.33.
 - **Synthetic voices**: it held on to neither of two Phonon voices, so the
   real-model test uses the recorded call its author publishes.
 - sherpa-onnx 2.0.1 takes the sample only as a WAV path, read once when the
@@ -112,7 +112,7 @@ DPDFNet2, 16 kHz (Ceva, Apache-2.0, a DeepFilterNet2 with dual-path RNN
 blocks, 10 MB), for noise that comes and goes, which `sonora`'s suppressor,
 learning a steady floor, leaves in. 0.11 of real time on one thread. On a
 noisy test clip Parakeet wrote nothing raw and the sentence filtered;
-babble under Hari, 0.84 to 0.58. It changed 15% of the words of his clean
+babble under the owner, 0.84 to 0.58. It changed 15% of the words of their clean
 speech, so it is for noisy rooms. When it is on, `sonora`'s own noise
 suppression is off (`Canceller::with_noise_suppression`), so audio is not
 thinned twice. `dpdfnet4` was no better on that clip at twice the cost.
@@ -142,5 +142,5 @@ goes (`microphone::filters`, looked at every 15 s).
   and priming, about two seconds.
 - Meetings are left alone; the stronger noise filter could serve their mic
   track, at a model's cost for an hour's call.
-- Untried on Hari's microphone and room. The thresholds came from one
+- Untried on other microphones and rooms. The thresholds came from one
   recording on one microphone; Strictness is there for the rest.

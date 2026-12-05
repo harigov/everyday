@@ -289,12 +289,12 @@ pub trait TrackerStore: Send + Sync {
 /// Associated data binding a reading's ciphertext to its row. See
 /// [`entry_aad`](super::entry_aad).
 pub fn reading_aad(id: ReadingId) -> Vec<u8> {
-    format!("everyday.reading.v1:{id}").into_bytes()
+    format!("jatayu.reading.v1:{id}").into_bytes()
 }
 
 /// Associated data binding a tracker definition's ciphertext to its row.
 pub fn tracker_aad(id: TrackerId) -> Vec<u8> {
-    format!("everyday.tracker.v1:{id}").into_bytes()
+    format!("jatayu.tracker.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

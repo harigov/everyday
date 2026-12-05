@@ -2,16 +2,20 @@
 #
 # `make` on its own lists the targets. Nothing here reimplements the scripts
 # or the toolchains; it only spares you remembering which of the four command
-# styles this repo uses -- `./scripts/*.sh`, `cargo`, `cargo tauri` from the
+# styles this repo uses -- `./scripts/*.sh`, `cargo`, the Tauri CLI from the
 # shell crate's directory, or `npm --prefix ui`.
 
-# `cargo install` puts binaries in ~/.cargo/bin. rustup adds that to PATH; a
-# distro-packaged cargo (/usr/bin/cargo) does not, so `cargo tauri` would not
-# resolve here even with the CLI installed.
+# rustup keeps cargo in ~/.cargo/bin and adds it to PATH; a distro-packaged
+# cargo (/usr/bin/cargo) does not, so put it first here.
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 
 APP_DIR := crates/jatayu-app
 UI_DIR  := ui
+
+# The Tauri CLI is the npm package pinned in ui/package.json -- the same one
+# the release workflow runs. `npm exec` finds ui/'s copy from any directory,
+# and `--no` makes a missing one an error rather than a download.
+TAURI := npm --prefix $(CURDIR)/$(UI_DIR) exec --no -- tauri
 
 # Extra arguments for the targets that forward them, e.g.
 #   make test ARGS="-p jatayu-core"
@@ -29,15 +33,11 @@ help: ## Show this help
 	@echo
 	@echo "  Pass arguments with ARGS, e.g. make test ARGS=\"-p jatayu-core\""
 
-setup: ## Install prerequisites: system headers, Tauri CLI, npm packages
+setup: ## Install prerequisites: system headers, npm packages (the Tauri CLI is one)
 	@if [ "$$(uname -s)" = Linux ]; then ./scripts/setup-linux.sh; fi
 	@if [ "$$(uname -s)" = Darwin ]; then ./scripts/setup-macos.sh; fi
-	@if command -v cargo-tauri >/dev/null 2>&1; then \
-		echo "Tauri CLI: $$(cargo tauri --version)"; \
-	else \
-		cargo install tauri-cli --version '^2' --locked; \
-	fi
 	npm --prefix $(UI_DIR) install
+	@echo "Tauri CLI: $$($(TAURI) --version)"
 	@node scripts/check-node.mjs
 
 # A clean clone has no node_modules, and every target that touches the
@@ -103,12 +103,12 @@ app-deps:
 JOBS ?= 8
 
 build: $(UI_DIR)/node_modules app-deps ## Build the desktop app to run on this machine
-	cd $(APP_DIR) && CARGO_BUILD_JOBS=$(JOBS) cargo tauri build --no-bundle -- --locked
+	cd $(APP_DIR) && CARGO_BUILD_JOBS=$(JOBS) $(TAURI) build --no-bundle -- --locked
 	@echo
 	@echo "Built $(TARGET_DIR)/release/jatayu-app"
 
 dist: $(UI_DIR)/node_modules app-deps ## Build the installers the way a release does (slow)
-	cd $(APP_DIR) && CARGO_BUILD_JOBS=$(JOBS) cargo tauri build -- --profile dist --locked
+	cd $(APP_DIR) && CARGO_BUILD_JOBS=$(JOBS) $(TAURI) build -- --profile dist --locked
 	@echo
 	@echo "Installers are under $(TARGET_DIR)/dist/bundle/"
 
@@ -304,10 +304,9 @@ test-livekit: ## Run a call's media end to end against a throwaway LiveKit serve
 # only), LiveKit, and lk-jwt-service. The server name carries the proxy's
 # port, so federation goes straight to it. Speech models come from
 # MODELS_DIR, linked into a scratch data folder: by default this user's own
-# installation's, under the newest name it has -- Jatayu's, or a former
-# name's (Karma Yoga, Every Day) until a Jatayu build has carried it across.
-CALLTEST := target/calltest
-MODELS_DIR ?= $(or $(firstword $(wildcard $(foreach name,jatayu karmayoga everyday,$(HOME)/.local/share/$(name)/models))),$(HOME)/.local/share/jatayu/models)
+# installation's.
+CALLTEST := $(abspath $(TARGET_DIR))/calltest
+MODELS_DIR ?= $(HOME)/.local/share/jatayu/models
 test-call: ## Run a call to the assistant end to end: throwaway Conduit, LiveKit and token service, real speech
 	@docker rm -f jatayu-calltest-conduit jatayu-calltest-tls jatayu-calltest-livekit jatayu-calltest-jwt >/dev/null 2>&1 || true
 	@mkdir -p $(CALLTEST)/data/jatayu/models
@@ -324,7 +323,7 @@ test-call: ## Run a call to the assistant end to end: throwaway Conduit, LiveKit
 		--tmpfs /var/lib/matrix-conduit:rw,size=512m \
 		matrixconduit/matrix-conduit:v0.10.12 >/dev/null
 	@docker run -d --rm --name jatayu-calltest-tls --network host \
-		-v $(CURDIR)/$(CALLTEST)/nginx.conf:/etc/nginx/nginx.conf:ro -v $(CURDIR)/$(CALLTEST):/tls:ro \
+		-v $(CALLTEST)/nginx.conf:/etc/nginx/nginx.conf:ro -v $(CALLTEST):/tls:ro \
 		nginx:alpine >/dev/null
 	@docker run -d --rm --name jatayu-calltest-livekit --network host \
 		-e LIVEKIT_KEYS="testkey: throwaway-secret-for-tests-only-0123456789" -e NODE_IP=127.0.0.1 \
@@ -344,7 +343,7 @@ test-call: ## Run a call to the assistant end to end: throwaway Conduit, LiveKit
 			&& curl -sf -o /dev/null http://127.0.0.1:18080/healthz && break; \
 		sleep 1; \
 	done; \
-	XDG_DATA_HOME=$(CURDIR)/$(CALLTEST)/data JATAYU_TEST_SPEECH=1 \
+	XDG_DATA_HOME=$(CALLTEST)/data JATAYU_TEST_SPEECH=1 \
 	JATAYU_TEST_MATRIX_URL=http://127.0.0.1:16168 \
 	JATAYU_TEST_LIVEKIT_JWT_URL=http://127.0.0.1:18080 \
 		cargo test -p jatayu-chat --features speech --test call_live -- --ignored --nocapture $(ARGS); \
@@ -497,10 +496,10 @@ icons: ## Regenerate every icon from the masters in crates/jatayu-app/icons
 	@# The web's favicon.ico, apple-touch-icon.png and icon-maskable-512.png
 	@# are not remade here; docs/mobile.md says how they were made.
 	t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && root=$$(pwd) && cd $(APP_DIR) && \
-	cargo tauri icon icons/icons.json -o $$t/app >/dev/null && \
+	$(TAURI) icon icons/icons.json -o $$t/app >/dev/null && \
 	cp $$t/app/*.png $$t/app/icon.icns $$t/app/icon.ico icons/ && \
 	cp -r $$t/app/android/* gen/android/app/src/main/res/ && \
-	cargo tauri icon icons/icon.svg -o $$t/png --png 16,32,48,128,192,512 >/dev/null && \
+	$(TAURI) icon icons/icon.svg -o $$t/png --png 16,32,48,128,192,512 >/dev/null && \
 	for s in 16 32 48 128; do cp $$t/png/$${s}x$${s}.png $$root/extensions/browser/icons/icon-$$s.png; done && \
 	cp $$t/png/192x192.png $$root/$(UI_DIR)/public/icon-192.png && \
 	cp $$t/png/512x512.png $$root/$(UI_DIR)/public/icon-512.png
@@ -512,7 +511,7 @@ icons: ## Regenerate every icon from the masters in crates/jatayu-app/icons
 	@# either way.
 	@if [ "$$(uname -s)" = Darwin ]; then \
 		t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
-		(cd $(APP_DIR) && cargo tauri icon icons/icon-ios.svg -o $$t/out >/dev/null) && \
+		(cd $(APP_DIR) && $(TAURI) icon icons/icon-ios.svg -o $$t/out >/dev/null) && \
 		swift scripts/flatten-png.swift '#161a4d' $$t/out/ios/*.png && \
 		cp $$t/out/ios/*.png $(APP_DIR)/gen/apple/Assets.xcassets/AppIcon.appiconset/; \
 	else \

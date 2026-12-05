@@ -39,7 +39,7 @@ The step is a line from the \"Next steps\" of the person's meeting notes, \
 written as \"**Owner:** what they will do\". Decide whether the person given \
 under person is the one who will do it. Mine: the owner is them -- their \
 name, an email address of theirs, or \"You\" or \"Me\" -- or it is theirs \
-together with others (\"Hari and Priya\"). Not mine: it names somebody else, \
+together with others (\"Sam and Petra\"). Not mine: it names somebody else, \
 even somebody who shares their first name, a team or group that does not name \
 them, or nobody (\"Unassigned\").";
 
@@ -277,19 +277,19 @@ mod tests {
     async fn only_the_owners_steps_are_proposed_and_a_second_pass_adds_nothing() {
         let (_dir, vault) = vault();
         let profile = Profile {
-            first_name: "Hari".into(),
-            last_name: "Govardhanam".into(),
+            first_name: "Sam".into(),
+            last_name: "Weatherby".into(),
             ..Default::default()
         };
         vault.save_profile(&profile).unwrap();
         let note = NoteId::new();
         let body = "\
 ## Next steps
-- **Hari:** send the draft, by 12 May 2026
-- **Priya:** review it, by Friday
+- **Sam:** send the draft, by 12 May 2026
+- **Petra:** review it, by Friday
 - **Unassigned:** book the room
 ";
-        let others = vec!["Priya Raman".to_string()];
+        let others = vec!["Petra Raman".to_string()];
         let events = crate::events::Silent;
         let made = from_note(
             &vault,
@@ -340,10 +340,10 @@ mod tests {
         let body = "\
 ## Next steps
 - **You:** Send Acme the revised pricing deck, by Fri 8 May
-- **Priya:** Review the pricing deck, by Mon 11 May
+- **Petra:** Review the pricing deck, by Mon 11 May
 - **Unassigned (offered by someone on the call):** Book the room
 ";
-        let others = vec!["Priya Raman".to_string()];
+        let others = vec!["Petra Raman".to_string()];
         let events = crate::events::Silent;
         from_note(
             &vault,

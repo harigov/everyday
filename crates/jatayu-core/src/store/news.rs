@@ -417,40 +417,40 @@ fn unsupported() -> Error {
 /// Associated data bound into a record's ciphertext. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their id.
 pub fn source_aad(id: NewsSourceId) -> Vec<u8> {
-    format!("everyday.news_source.v1:{id}").into_bytes()
+    format!("jatayu.news_source.v1:{id}").into_bytes()
 }
 
 pub fn story_aad(id: StoryId) -> Vec<u8> {
-    format!("everyday.story.v1:{id}").into_bytes()
+    format!("jatayu.story.v1:{id}").into_bytes()
 }
 
 /// A body is bound to its story's id under a label of its own, so a body row
 /// can never be passed off as the story row it belongs to, or the reverse.
 pub fn story_body_aad(id: StoryId) -> Vec<u8> {
-    format!("everyday.story_body.v1:{id}").into_bytes()
+    format!("jatayu.story_body.v1:{id}").into_bytes()
 }
 
 /// Fetch state is keyed by its source's id, under a label of its own.
 pub fn fetch_state_aad(id: NewsSourceId) -> Vec<u8> {
-    format!("everyday.news_fetch.v1:{id}").into_bytes()
+    format!("jatayu.news_fetch.v1:{id}").into_bytes()
 }
 
 /// The Feed's settings: one row, one label.
 pub fn feed_settings_aad() -> Vec<u8> {
-    b"karmayoga.feed_settings.v1".to_vec()
+    b"jatayu.feed_settings.v1".to_vec()
 }
 
 pub fn queue_entry_aad(id: QueueEntryId) -> Vec<u8> {
-    format!("karmayoga.queue_entry.v1:{id}").into_bytes()
+    format!("jatayu.queue_entry.v1:{id}").into_bytes()
 }
 
 pub fn consumption_aad(id: ConsumptionId) -> Vec<u8> {
-    format!("karmayoga.consumption.v1:{id}").into_bytes()
+    format!("jatayu.consumption.v1:{id}").into_bytes()
 }
 
 /// A rank is keyed by the thing it ranks ([`ContentRef::key`]).
 pub fn rank_aad(what: &ContentRef) -> Vec<u8> {
-    format!("karmayoga.rank.v1:{}", what.key()).into_bytes()
+    format!("jatayu.rank.v1:{}", what.key()).into_bytes()
 }
 
 #[cfg(test)]

@@ -63,12 +63,12 @@ test("parseConnectionCode takes padded base64 and a device name beyond ASCII", (
     JSON.stringify({
       endpoint: "http://[::1]:7399",
       token: "x",
-      device: "Hari’s laptop",
+      device: "Sam’s laptop",
     }),
   ).toString("base64url");
   const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
   const got = L.parseConnectionCode(PREFIX + padded);
-  assert.equal(got.device, "Hari’s laptop");
+  assert.equal(got.device, "Sam’s laptop");
   assert.equal(got.loopback, true);
 });
 
@@ -79,27 +79,8 @@ test("parseConnectionCode leaves device empty when the code has none", () => {
   assert.equal(got.device, "");
 });
 
-test("parseConnectionCode reads a code made under a former name", () => {
-  const value = {
-    endpoint: "http://127.0.0.1:7399",
-    token: "tok",
-    device: "desk",
-  };
-  const body = Buffer.from(JSON.stringify(value)).toString("base64url");
-  const want = { ...value, loopback: true };
-  assert.deepEqual(L.FORMER_CODE_PREFIXES, [
-    "karmayoga-screentime:",
-    "everyday-screentime:",
-  ]);
-  for (const prefix of L.FORMER_CODE_PREFIXES) {
-    assert.deepEqual(L.parseConnectionCode(prefix + body), want);
-  }
-  // A former prefix is still checked like the current one.
-  assert.throws(
-    () => L.parseConnectionCode("karmayoga-screentime:%%%"),
-    /damaged/,
-  );
-  // And the refusal names only the current one.
+test("parseConnectionCode refuses a damaged code and names the prefix", () => {
+  assert.throws(() => L.parseConnectionCode(PREFIX + "%%%"), /damaged/);
   assert.throws(() => L.parseConnectionCode("hello"), /"jatayu-screentime:"/);
 });
 
@@ -175,7 +156,7 @@ test("originPattern gives a match pattern without the port", () => {
 // ----- hostOf ----------------------------------------------------------------
 
 test("hostOf answers the host of a web page, as the browser gave it", () => {
-  assert.equal(L.hostOf("https://github.com/harigov/everyday"), "github.com");
+  assert.equal(L.hostOf("https://example.com/jatayu"), "example.com");
   assert.equal(L.hostOf("http://example.org"), "example.org");
   assert.equal(
     L.hostOf("https://mail.google.com/mail/u/0/#inbox"),
@@ -206,7 +187,7 @@ test("hostOf answers null for anything that is not a web page", () => {
     "about:preferences",
     "about:reader?url=about:blank",
     "moz-extension://1234-5678/options.html",
-    "file:///home/hari/notes.txt",
+    "file:///home/sam/notes.txt",
     "view-source:https://example.com/",
     "data:text/html,<p>hi</p>",
     "blob:https://example.com/0f8a4c2e-1111-2222-3333-444455556666",

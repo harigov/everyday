@@ -15,9 +15,6 @@
 //! in a text editor is one of the two reasons anybody exports one; a sidecar
 //! that silently overrode that edit would make the feature a trap.
 //!
-//! An archive exported before a rename has the same folder under the name the
-//! application had then (`.karmayoga/`, `.everyday/`), and is read the same.
-//!
 //! A folder with no `.jatayu` at all — somebody's own notes, a folder
 //! dragged out of another program, an archive rezipped by a tool that dropped
 //! the dot-directory — imports from the Markdown alone. That path is not a
@@ -37,17 +34,6 @@ use std::collections::BTreeMap;
 
 /// The folder the exact bodies live in, inside a part's own folder.
 pub const SIDECAR: &str = ".jatayu/";
-
-/// [`SIDECAR`], then the sidecar folder under each former name of the
-/// application, newest first: every folder an archive may hold sidecars in.
-fn sidecar_folders() -> impl Iterator<Item = &'static str> {
-    std::iter::once(SIDECAR).chain(
-        jatayu_core::legacy::FORMERS
-            .iter()
-            .map(|former| former.export_doc_sidecar)
-            .filter(|folder| !folder.is_empty()),
-    )
-}
 
 /// What Markdown could not carry, kept beside it.
 #[derive(Serialize, Deserialize)]
@@ -213,12 +199,7 @@ pub fn read(
 
     let sidecar = fields
         .get("id")
-        .and_then(|id| {
-            // `.jatayu/`, or the folder an archive exported under a former
-            // name kept its sidecars in (`.karmayoga/`, `.everyday/`), newest
-            // first.
-            sidecar_folders().find_map(|folder| src.get(&format!("{folder}{id}.json")))
-        })
+        .and_then(|id| src.get(&format!("{SIDECAR}{id}.json")))
         .and_then(|bytes| serde_json::from_slice::<Sidecar>(bytes).ok())
         .filter(|s| s.digest == digest(&strip_front_matter(source)));
 

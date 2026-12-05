@@ -154,6 +154,7 @@ impl Service {
     /// Remember the names the wake word listens for, so that voice mode and
     /// voice typing are told to expect them too -- somebody who calls the
     /// assistant "Jarvis" says it there as well.
+    #[cfg(feature = "speech")]
     pub(crate) fn remember_wake_names(&self, names: &[String]) {
         *self.wake_names.lock().unwrap_or_else(|e| e.into_inner()) = names.to_vec();
     }
@@ -308,8 +309,8 @@ mod tests {
     const ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n\
         BEGIN:VEVENT\r\nUID:design-1\r\nDTSTART:20261125T100000Z\r\nDTEND:20261125T110000Z\r\n\
         SUMMARY:Design review with Acme\r\nLOCATION:Konark Café\\, 12 MG Road\r\n\
-        ORGANIZER;CN=Hari Govardhanam:mailto:hari@example.com\r\n\
-        ATTENDEE;CN=Priya Shah:mailto:priya@acme.com\r\nEND:VEVENT\r\n\
+        ORGANIZER;CN=Sam Weatherby:mailto:sam@example.com\r\n\
+        ATTENDEE;CN=Petra Shah:mailto:petra@acme.com\r\nEND:VEVENT\r\n\
         BEGIN:VEVENT\r\nUID:old-1\r\nDTSTART:20261120T100000Z\r\nDTEND:20261120T110000Z\r\n\
         SUMMARY:Long ago\r\nEND:VEVENT\r\n\
         BEGIN:VEVENT\r\nUID:off-1\r\nDTSTART:20261125T150000Z\r\nDTEND:20261125T160000Z\r\n\
@@ -320,12 +321,12 @@ mod tests {
         let (vault, _dir) = test_vault();
         let mut agent = vault.agent_settings().unwrap();
         // A stored name is ignored: the assistant is always Jatayu.
-        agent.name = "Karma".into();
+        agent.name = "Karla".into();
         agent.timezone = Some("UTC".into());
         vault.save_agent_settings(&agent).unwrap();
         let mut profile = vault.profile().unwrap();
-        profile.first_name = "Hari".into();
-        profile.last_name = "Govardhanam".into();
+        profile.first_name = "Sam".into();
+        profile.last_name = "Weatherby".into();
         vault.save_profile(&profile).unwrap();
         let mut meetings = vault.meeting_settings().unwrap();
         meetings.vocabulary = vec!["OKR".into(), " Tailscale ".into()];
@@ -340,21 +341,21 @@ mod tests {
         let now: Timestamp = "2026-11-24T20:00:00Z".parse().unwrap();
         let sources = gather(&vault, &["Jarvis".to_string()], now);
         assert_eq!(sources.assistant, vec!["Jatayu".to_string(), "Jarvis".to_string()]);
-        assert_eq!(sources.owner, "Hari Govardhanam");
+        assert_eq!(sources.owner, "Sam Weatherby");
         assert_eq!(sources.own, vec!["OKR".to_string(), "Tailscale".to_string()]);
         // Only the event coming up, not the one long gone or the one called off.
         assert_eq!(sources.events, vec!["Design review with Acme".to_string()]);
         assert_eq!(sources.places, vec!["Konark Café, 12 MG Road".to_string()]);
-        assert!(sources.people.contains(&"Priya Shah".to_string()), "{:?}", sources.people);
+        assert!(sources.people.contains(&"Petra Shah".to_string()), "{:?}", sources.people);
         assert!(sources.work.contains(&"Konark wheel".to_string()), "{:?}", sources.work);
 
         let told = words::expected(Occasion::Conversation, &sources);
         assert!(
-            told.prompt.starts_with("Hari Govardhanam talks to Jatayu or Jarvis."),
+            told.prompt.starts_with("Sam Weatherby talks to Jatayu or Jarvis."),
             "{}",
             told.prompt
         );
-        for word in ["Jatayu", "Jarvis", "OKR", "Tailscale", "Priya Shah", "Konark Café", "Acme"] {
+        for word in ["Jatayu", "Jarvis", "OKR", "Tailscale", "Petra Shah", "Konark Café", "Acme"] {
             assert!(told.boosted.iter().any(|w| w == word), "{word} not in {:?}", told.boosted);
         }
     }
@@ -363,7 +364,7 @@ mod tests {
     fn a_listener_does_not_keep_a_closed_vault_and_refreshes_without_waiting() {
         let (vault, _dir) = test_vault();
         let mut agent = vault.agent_settings().unwrap();
-        agent.name = "Karma".into();
+        agent.name = "Karla".into();
         vault.save_agent_settings(&agent).unwrap();
         let words = Arc::new(ExpectedWords {
             source: Source::Vault {
@@ -421,7 +422,7 @@ mod tests {
     #[test]
     fn fixed_words_are_what_was_given() {
         let expected =
-            Expected { prompt: "Talking to Karma.".into(), boosted: vec!["Karma".into()] };
+            Expected { prompt: "Talking to Karla.".into(), boosted: vec!["Karla".into()] };
         assert_eq!(*ExpectedWords::fixed(expected.clone()).current(), expected);
         assert!(ExpectedWords::none().current().is_empty());
     }

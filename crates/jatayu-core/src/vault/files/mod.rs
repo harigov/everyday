@@ -46,7 +46,6 @@
 //! - [`references`] -- which records use which files.
 //! - [`reconcile`] -- what the background reconciler calls.
 //! - [`internals`] -- the shared cataloguing and disk steps.
-//! - [`legacy`] -- pictures kept the old way, and carrying them over.
 //! - [`helpers`] -- small shared functions.
 //! - [`prepare`] -- one update checked once, applied to each file.
 
@@ -67,7 +66,6 @@ mod add;
 mod albums;
 mod helpers;
 mod internals;
-mod legacy;
 mod mirror;
 mod organise;
 mod prepare;

@@ -2895,15 +2895,15 @@ mod tests {
         // Same address, spelled differently in case -- the address is what
         // actually identifies the person, so this must match.
         assert!(attendees_overlap(
-            &strings(&["Priya Raman <priya@x.com>"]),
-            &strings(&["P. Raman <PRIYA@X.COM>"])
+            &strings(&["Petra Raman <petra@x.com>"]),
+            &strings(&["P. Raman <PETRA@X.COM>"])
         ));
         // No address on either side: falls back to the name, still
         // case-insensitively.
-        assert!(attendees_overlap(&strings(&["Priya Raman"]), &strings(&["priya raman"])));
+        assert!(attendees_overlap(&strings(&["Petra Raman"]), &strings(&["petra raman"])));
         // Different people entirely.
         assert!(!attendees_overlap(
-            &strings(&["priya@x.com"]),
+            &strings(&["petra@x.com"]),
             &strings(&["sam@x.com", "Sam Okafor"])
         ));
     }
@@ -2911,10 +2911,10 @@ mod tests {
     #[test]
     fn recent_note_for_attendees_picks_the_newest_qualifying_one() {
         let now = Timestamp::from_second(NOW_SECS).unwrap();
-        let older = recording(&["priya@x.com"], 10);
-        let newer = recording(&["priya@x.com"], 2);
+        let older = recording(&["petra@x.com"], 10);
+        let newer = recording(&["petra@x.com"], 2);
         let recordings = vec![older, newer.clone()];
-        let found = recent_note_for_attendees(&recordings, &strings(&["priya@x.com"]), now, 90);
+        let found = recent_note_for_attendees(&recordings, &strings(&["petra@x.com"]), now, 90);
         assert_eq!(found.map(|r| r.started_at), Some(newer.started_at));
     }
 
@@ -2922,17 +2922,17 @@ mod tests {
     fn recent_note_for_attendees_ignores_what_it_should() {
         let now = Timestamp::from_second(NOW_SECS).unwrap();
 
-        let mut not_done = recording(&["priya@x.com"], 1);
+        let mut not_done = recording(&["petra@x.com"], 1);
         not_done.stage = Stage::Recording;
 
-        let mut no_note = recording(&["priya@x.com"], 1);
+        let mut no_note = recording(&["petra@x.com"], 1);
         no_note.note_id = None;
 
-        let too_old = recording(&["priya@x.com"], 200);
+        let too_old = recording(&["petra@x.com"], 200);
         let different_people = recording(&["sam@x.com"], 1);
 
         let recordings = vec![not_done, no_note, too_old, different_people];
-        let found = recent_note_for_attendees(&recordings, &strings(&["priya@x.com"]), now, 90);
+        let found = recent_note_for_attendees(&recordings, &strings(&["petra@x.com"]), now, 90);
         assert!(found.is_none(), "{found:?}");
     }
 

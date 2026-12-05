@@ -1,6 +1,6 @@
 # Reminders, and tasks the assistant gives itself
 
-> **Delivered** on `bad-octopus` (Oct 27 2026). Hari's calls:
+> **Delivered** on `bad-octopus` (Oct 27 2026). The owner's calls:
 >
 > - **The reminder time lives on the task**, not in a reminders list of its
 >   own. "Remind me at five to call the dentist" is a task with a reminder.

@@ -1,6 +1,6 @@
 # Feedback: the assistant as mentor
 
-> Written 30 November 2026. Hari asked for mentoring on top of summaries and
+> Written 30 November 2026. The owner asked for mentoring on top of summaries and
 > action items: feedback that helps them improve a little every day, drawn
 > from their mail, meetings, reading and the rest of what Jatayu holds --
 > never overwhelming, always deeply thoughtful. This is the design and the
@@ -110,7 +110,7 @@ wrong one shows why it was wrong.
 
 ## Phase 2: communication, planning, follow-through and focus
 
-> Asked for on 1 December 2026, after the first build: feedback on how Hari
+> Asked for on 1 December 2026, after the first build: feedback on how the owner
 > communicates (grammar, clarity, the way they write), on planning and
 > executing, and on proactiveness -- and any other category worth it. Focus
 > was added as the fourth: the app sees meetings and screen time well enough

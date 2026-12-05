@@ -138,7 +138,7 @@ from 1) with who was invited, and some of what was said. Decide from the \
 evidence:
 - The times: a meeting the call began within a few minutes of, and that it \
   roughly filled, is likely. Joining early or running over is normal.
-- The people: invitees addressed or named in the call (\"thanks, Priya\"), or \
+- The people: invitees addressed or named in the call (\"thanks, Petra\"), or \
   the call's voices matching the number of people invited.
 - The subject: what the meeting's title says is discussed.
 - The program: a browser (\"Google Chrome\", \"Firefox\") is a Google Meet, \
@@ -348,7 +348,7 @@ mod tests {
             status: EventStatus::Confirmed,
             organizer: "Alice <alice@example.com>".into(),
             attendees: vec![
-                "Priya Raman <priya@example.com>".into(),
+                "Petra Raman <petra@example.com>".into(),
                 "Bob <bob@example.com>".into(),
             ],
             guests: Vec::new(),
@@ -447,21 +447,21 @@ mod tests {
         let request = link_request(
             s,
             "Google Chrome input",
-            "Hari",
+            "Sam",
             &found,
             &[],
-            "[00:10] Others: thanks, Priya",
+            "[00:10] Others: thanks, Petra",
         )
         .unwrap();
         assert!(request.system.contains("\"meeting\""));
         // Longest overlap first: the model sees the likelier one as 1.
         assert!(request.user.contains("1. \"Retro\""));
         assert!(request.user.contains("2. \"Planning\""));
-        assert!(request.user.contains("Priya Raman"));
+        assert!(request.user.contains("Petra Raman"));
         assert!(request.user.contains("Organiser: Alice"));
         assert!(request.user.contains("meet.google.com"));
         assert!(request.user.contains("Google Chrome input"));
-        assert!(request.user.contains("thanks, Priya"));
+        assert!(request.user.contains("thanks, Petra"));
         assert!(request.user.contains("2 minutes after its start"));
     }
 
@@ -473,7 +473,7 @@ mod tests {
         ];
         let s = span("2026-11-20T10:55:00Z", "2026-11-20T11:00:00Z");
         let found = candidates(s, &events);
-        let request = link_request(s, "Slack", "Hari", &found, &[Some(5), None], "x").unwrap();
+        let request = link_request(s, "Slack", "Sam", &found, &[Some(5), None], "x").unwrap();
         assert!(request.user.contains("ended 5 minutes before this recording began"));
         assert_eq!(request.user.matches("Already recorded").count(), 1);
         assert!(request.system.contains("already recorded"));
@@ -488,10 +488,10 @@ mod tests {
             response: Some(response),
         };
         e.guests = vec![
-            guest("Hari@Example.com", AttendeeResponse::Declined),
+            guest("Sam@Example.com", AttendeeResponse::Declined),
             guest("bob@example.com", AttendeeResponse::Accepted),
         ];
-        let owners = vec!["hari@example.com".to_string()];
+        let owners = vec!["sam@example.com".to_string()];
         assert!(declined_by_owner(&e, &owners));
         assert!(!declined_by_owner(&e, &["bob@example.com".to_string()]));
         assert!(!declined_by_owner(&e, &[]));
@@ -502,12 +502,12 @@ mod tests {
     #[test]
     fn nothing_to_ask_when_there_are_no_candidates() {
         let s = span("2026-11-20T10:02:00Z", "2026-11-20T10:40:00Z");
-        assert!(link_request(s, "Slack", "Hari", &[], &[], "").is_none());
+        assert!(link_request(s, "Slack", "Sam", &[], &[], "").is_none());
     }
 
     #[test]
     fn a_confident_answer_names_the_meeting() {
-        let answer = "{\"meeting\": 2, \"confidence\": \"high\", \"evidence\": \"Priya spoke.\"}";
+        let answer = "{\"meeting\": 2, \"confidence\": \"high\", \"evidence\": \"Petra spoke.\"}";
         assert_eq!(
             parse_link(answer, 3),
             LinkAnswer::Meeting { index: 1, confidence: Confidence::High }

@@ -597,7 +597,7 @@ struct Asked {
 /// newest message is the newest that is not a draft, as follow-ups take it: a
 /// reply the person has begun and not sent must not hide what it answers, and
 /// the account's addresses (`own`, [`own_mailboxes`]) are matched as the mail
-/// provider delivers them, so mail to `h.ari+shop@gmail.com` is not "not by
+/// provider delivers them, so mail to `s.am+shop@gmail.com` is not "not by
 /// name (a list, or bcc)", which is a strong cue for Newsletters.
 async fn ask(
     vault: &Arc<Vault>,

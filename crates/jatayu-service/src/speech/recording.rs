@@ -153,10 +153,6 @@ fn scratch_path(vault: &Vault, name: &str) -> CommandResult<PathBuf> {
         )
     })?;
     clear_stale_scratch(&dir);
-    // The folder a build under a former name decrypted recordings into
-    // (`karmayoga-transcripts`) goes whole: what is in it is somebody's
-    // recording in the clear, which nothing of today's would ever find.
-    crate::scratch::remove_former(&scratch_root(vault), SCRATCH_NAME);
     let extension = Path::new(name)
         .extension()
         .and_then(|e| e.to_str())

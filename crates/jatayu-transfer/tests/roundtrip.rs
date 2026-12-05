@@ -324,59 +324,6 @@ fn importing_the_same_archive_twice_changes_nothing_the_second_time() {
     assert_eq!(target.with_store(|s| Ok(s.all_entries()?.len())).unwrap(), before);
 }
 
-/// An archive exported under either former name: Karma Yoga's manifest was
-/// `karmayoga.json` and its sidecars were under `.karmayoga/`, Every Day's
-/// `everyday.json` and `.everyday/`. Each still imports straight into Jatayu,
-/// and exactly -- the formatting only the sidecar carries survives.
-#[test]
-fn an_archive_exported_before_either_rename_imports_exactly() {
-    let source_dir = tempfile::tempdir().unwrap();
-    let source = vault(source_dir.path());
-    fill(&source);
-    let (bytes, _) =
-        jatayu_transfer::export(&source, &Options { parts: Vec::new(), media: false }, Vec::new())
-            .unwrap();
-    let archive = zip::Reader::open(&bytes).unwrap();
-
-    for former in jatayu_core::legacy::FORMERS {
-        let files: std::collections::BTreeMap<String, Vec<u8>> = archive
-            .names()
-            .map(|name| {
-                let old = name
-                    .replace("jatayu.json", former.export_manifest)
-                    .replace(".jatayu/", former.export_doc_sidecar);
-                (old, archive.get(name).unwrap().to_vec())
-            })
-            .collect();
-        assert!(
-            files.keys().any(|n| n.contains(former.export_doc_sidecar)),
-            "no sidecar to rename for {}",
-            former.product
-        );
-        let old = zip::Reader::from_files(files);
-        assert!(old.contains(former.export_manifest) && !old.contains("jatayu.json"));
-
-        let target_dir = tempfile::tempdir().unwrap();
-        let target = vault(target_dir.path());
-        let reports = jatayu_transfer::import(&target, &old, &importable(), Mode::Skip).unwrap();
-        let problems: Vec<&String> = reports.iter().flat_map(|r| &r.problems).collect();
-        assert!(problems.is_empty(), "{}: {problems:?}", former.product);
-        target
-            .with_store(|store| {
-                let entries = store.all_entries()?;
-                assert_eq!(entries.len(), 1, "{}", former.product);
-                assert!(
-                    entries[0].body.to_markdown().contains("**rained**"),
-                    "the sidecar under {} was not read: {}",
-                    former.export_doc_sidecar,
-                    entries[0].body.to_markdown()
-                );
-                Ok(())
-            })
-            .unwrap();
-    }
-}
-
 #[test]
 fn an_edited_file_lands_on_the_record_it_came_from() {
     let dir = tempfile::tempdir().unwrap();

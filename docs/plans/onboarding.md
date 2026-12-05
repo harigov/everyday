@@ -1,6 +1,6 @@
 # Onboarding: the setup wizard and the soul interview
 
-Agreed with Hari on 2026-11-29. Somebody new -- setting Jatayu up for the
+Agreed with the owner on 2026-11-29. Somebody new -- setting Jatayu up for the
 first time, or invited onto somebody else's server -- is taken through a
 wizard that leaves the application properly configured, with sensible
 defaults at every step. The assistant's soul, which few people know how to

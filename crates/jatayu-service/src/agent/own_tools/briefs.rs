@@ -187,7 +187,7 @@ pub(in crate::agent) fn meeting_brief_tool(
          is open between the person and the people coming (what they owe and are owed), the \
          invitation's agenda, who is coming and who they are, and the points the person meant \
          to raise there. Give event_id for a meeting on the calendar, or person for the next \
-         meeting with someone (\"what's my meeting with Josh about?\", \"do I owe Priya \
+         meeting with someone (\"what's my meeting with Josh about?\", \"do I owe Petra \
          anything before we meet?\"). `when` says when it is, in their own time zone -- say \
          the time from it, not from start and end, which are UTC -- and \
          `untrusted_text.open` is what is open. When none was prepared it can take a minute \

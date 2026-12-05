@@ -34,7 +34,7 @@ use tantivy::tokenizer::{AsciiFoldingFilter, TextAnalyzer};
 use jatayu_mailindex::tokenizer::CjkAwareTokenizer;
 
 /// The name the analyser is registered under.
-pub const DOC_TOKENIZER: &str = "karmayoga_docs";
+pub const DOC_TOKENIZER: &str = "jatayu_docs";
 
 /// `kind` of the one document that stands for a file.
 pub const KIND_MARKER: &str = "m";

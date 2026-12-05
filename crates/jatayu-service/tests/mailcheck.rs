@@ -256,8 +256,8 @@ fn env_with(endpoint: &str, edit: impl FnOnce(&mut ModelSettings)) -> Env {
     edit(&mut models);
     vault.save_model_settings(&models).unwrap();
 
-    let mut account = Account::new(Provider::Custom, "hari@example.com");
-    account.display_name = "Hari G".into();
+    let mut account = Account::new(Provider::Custom, "sam@example.com");
+    account.display_name = "Sam W".into();
     account.services.mail = true;
     account.mail_ai = MailAi { writing: true, ..Default::default() };
     account.assistant_provider_acknowledged = Some(models.acknowledgement_name());
@@ -283,7 +283,7 @@ fn check_for(e: &Env, texts: &[&str]) {
     e.svc.get().unwrap().save_mail_writing(&writing).unwrap();
 }
 
-const SIGNED: &str = r#"<div data-signature=""><p>Hari G</p><p>ViyaMD</p></div>"#;
+const SIGNED: &str = r#"<div data-signature=""><p>Sam W</p><p>Northwind</p></div>"#;
 const QUOTE: &str = r#"<p>On Thu, 5 Nov 2026 at 08:00, Dana Scully wrote:</p><blockquote type="cite"><p>Do you have an hour next week?</p></blockquote>"#;
 
 /// A reply to Dana, saved as compose saves one: what was typed, the signature
@@ -420,12 +420,12 @@ async fn the_model_reads_their_words_who_it_is_to_and_what_is_attached_and_no_mo
     // own words, never among them -- so "signs off with my name" can be met by it
     // and the quote of what they answer cannot be judged as theirs.
     assert!(
-        user.contains("signature, added under the body automatically: Hari G ViyaMD"),
+        user.contains("signature, added under the body automatically: Sam W Northwind"),
         "{user}"
     );
     let words = user.split_once("body:\n").expect("the body").1;
-    assert!(!words.contains("ViyaMD") && !words.contains("Hari G"), "{words}");
-    assert!(!system.contains("ViyaMD"), "{system}");
+    assert!(!words.contains("Northwind") && !words.contains("Sam W"), "{words}");
+    assert!(!system.contains("Northwind"), "{system}");
     // And what day it is, for checks about dates.
     let today = jiff::Zoned::now().strftime("Today is %A %-d %B %Y.").to_string();
     assert!(user.starts_with(&today), "{user}");
@@ -501,7 +501,7 @@ async fn an_account_without_writing_help_is_not_read_and_the_report_says_it_is_o
     assert!(report.get("skipped").is_none(), "not a failure of this time: {report}");
     let off = report["off"].as_str().unwrap();
     assert!(off.contains("writing help"), "{off}");
-    assert!(off.contains("hari@example.com"), "{off}");
+    assert!(off.contains("sam@example.com"), "{off}");
     assert_eq!((fake.asked(), decisions.asked()), (0, 0), "no request at all");
 }
 
@@ -594,12 +594,12 @@ async fn a_decision_model_is_shown_the_draft_as_an_object_and_not_the_quote_or_s
     assert_eq!(state["attachments"], "agenda.pdf");
     let body = state["body"].as_str().unwrap();
     assert!(body.contains("Tuesday works for me."), "{body}");
-    for left_out in ["ViyaMD", "hour next week", "wrote:"] {
+    for left_out in ["Northwind", "hour next week", "wrote:"] {
         assert!(!body.contains(left_out), "{left_out:?} reached the model: {body}");
     }
     // The signature is a field of its own, not part of what they wrote; and the
     // day is there for checks about dates.
-    assert_eq!(state["signature"], "Hari G ViyaMD");
+    assert_eq!(state["signature"], "Sam W Northwind");
     assert!(state["today"].as_str().unwrap().starts_with("Today is "), "{state}");
 }
 

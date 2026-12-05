@@ -357,7 +357,7 @@ const stories: Story[] = [
     sourceId: LONGFORM,
     title: 'What the tide tables knew',
     url: 'https://longform.example/tide-tables',
-    author: 'Priya Anand',
+    author: 'Petra Anand',
     publishedAt: ago(24 * 6),
     summary:
       'Harbour masters kept their predictions in a locked drawer and a rhyme. Reading them against a century of satellite data, one oceanographer found they were wrong in exactly one way.',
@@ -1179,7 +1179,7 @@ const FRESH: Record<NewsSourceId, { title: string; summary: string; author: stri
   [LONGFORM]: [
     {
       title: 'The bell that rang itself',
-      author: 'Priya Anand',
+      author: 'Petra Anand',
       summary:
         'A village bell that rang at no hour anyone had set, and the engineer who spent a year proving why.',
     },
@@ -2790,7 +2790,7 @@ const SHOWS: Show[] = [
   {
     id: '1450107',
     title: 'Morning Rounds',
-    author: 'Dr. Priya Nair',
+    author: 'Dr. Petra Nair',
     feed: 'https://morningrounds.example/feed.xml',
     genre: 1512,
     episodes: 77,

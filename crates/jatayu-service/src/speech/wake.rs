@@ -56,11 +56,11 @@ pub struct WakeLink {
 const GREETINGS: &[&str] = &["hey", "hi", "ok", "okay", "oh"];
 
 /// The fewest letters a word of a name has, as it sounds ([`sound_of`]),
-/// before a recogniser's near miss of it counts ("Karmas" for "Karma").
+/// before a recogniser's near miss of it counts ("Karlas" for "Karla").
 /// Shorter ones must sound the same: one letter off a four-letter word is too
 /// often another word ("Jimmy" and "Timmy", "Siri" and "sir"). A near miss
-/// never changes the first letter either: "Parma" is another word, not a
-/// mishearing of "Karma".
+/// never changes the first letter either: "Parla" is another word, not a
+/// mishearing of "Karla".
 const NEAR_MISS_FROM: usize = 5;
 
 /// Whether `transcript` -- one utterance, as the recogniser wrote it --
@@ -109,8 +109,8 @@ fn sounds_alike(said: &str, name: &str) -> bool {
 }
 
 /// A word, lower case, as it sounds -- near enough that the ways a recogniser
-/// spells one name meet: "Jimmy", "Jimmie" and "Jimi" are all `jimy`, "Carma"
-/// is `karma` and "Selia" is `selia` like "Celia". A "c" is the "k" it sounds
+/// spells one name meet: "Jimmy", "Jimmie" and "Jimi" are all `jimy`, "Carla"
+/// is `karla` and "Selia" is `selia` like "Celia". A "c" is the "k" it sounds
 /// like before a, o or u and the "s" before e, i or y, a doubled letter is
 /// one, and a last "ie", "ey" or "i" is the "y" it sounds like. Applied to the
 /// name as much as to what was heard, so it only ever makes two spellings of
@@ -286,11 +286,11 @@ mod tests {
 
     #[test]
     fn a_longer_name_may_be_heard_a_letter_off_and_a_short_one_may_not() {
-        let karma = names(&["Karma"]);
-        assert_eq!(heard("Carma, start a timer", &karma).as_deref(), Some("start a timer"));
-        assert_eq!(heard("Karmas, hello", &karma).as_deref(), Some("hello"));
-        assert_eq!(heard("Comma, hello", &karma), None, "two letters off");
-        assert_eq!(heard("Parma, hello", &karma), None, "never the first letter");
+        let karla = names(&["Karla"]);
+        assert_eq!(heard("Carla, start a timer", &karla).as_deref(), Some("start a timer"));
+        assert_eq!(heard("Karlas, hello", &karla).as_deref(), Some("hello"));
+        assert_eq!(heard("Cola, hello", &karla), None, "two letters off");
+        assert_eq!(heard("Parla, hello", &karla), None, "never the first letter");
         assert_eq!(heard("Seri, type hello", &names(&["Siri"])), None);
     }
 
@@ -306,7 +306,7 @@ mod tests {
         assert_eq!(heard("Jimmy, go", &names(&["Jimi"])).as_deref(), Some("go"));
         // A soft "c" heard as the "s" it sounds like, a hard one as "k".
         assert_eq!(heard("Selia, go", &names(&["Celia"])).as_deref(), Some("go"));
-        assert_eq!(heard("Carma, go", &names(&["Karma"])).as_deref(), Some("go"));
+        assert_eq!(heard("Carla, go", &names(&["Karla"])).as_deref(), Some("go"));
     }
 
     #[test]
@@ -337,8 +337,8 @@ mod tests {
             ("jimmy", "jimy"),
             ("jimmie", "jimy"),
             ("jimi", "jimy"),
-            ("carma", "karma"),
-            ("karma", "karma"),
+            ("carla", "karla"),
+            ("karla", "karla"),
             ("siri", "siry"),
             ("timmy", "timy"),
             ("jamie", "jamy"),
@@ -358,21 +358,21 @@ mod tests {
         assert_eq!(heard("Jatayu, what's next?", &both).as_deref(), Some("what's next?"));
         assert_eq!(heard("hey Jatayu", &both).as_deref(), Some(""));
         assert_eq!(heard("Jarvis, lights", &both).as_deref(), Some("lights"));
-        assert_eq!(heard("Karma, what's next", &both), None, "half of the name");
+        assert_eq!(heard("Karla, what's next", &both), None, "half of the name");
         // A name that says "hey" itself is heard with it.
-        let hey = names(&["Hey Karma"]);
-        assert_eq!(heard("Hey Karma, go", &hey).as_deref(), Some("go"));
+        let hey = names(&["Hey Karla"]);
+        assert_eq!(heard("Hey Karla, go", &hey).as_deref(), Some("go"));
         // Nothing to listen for, nothing heard.
         assert_eq!(heard("Siri, go", &names(&["", " ", "a"])), None);
     }
 
     #[test]
     fn one_letter_apart_is_one_edit() {
-        assert!(within_one("karma", "carma"));
-        assert!(within_one("karma", "karmas"));
-        assert!(within_one("karma", "karm"));
-        assert!(within_one("karma", "karma"));
-        assert!(!within_one("karma", "comma"));
-        assert!(!within_one("karma", "ka"));
+        assert!(within_one("karla", "carla"));
+        assert!(within_one("karla", "karlas"));
+        assert!(within_one("karla", "karl"));
+        assert!(within_one("karla", "karla"));
+        assert!(!within_one("karla", "cola"));
+        assert!(!within_one("karla", "ka"));
     }
 }

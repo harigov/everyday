@@ -783,7 +783,7 @@ pub(super) fn reveal_hidden(text: &str) -> String {
 /// The most words one part of a path may have, joined by hyphens, underscores,
 /// pluses or spaces, before the address reads as a sentence rather than a
 /// page's name. `/Battle_of_Hastings` and `/how-to-get-there` are pages;
-/// `/hari-takes-metformin-and-owes-the-irs` is somebody's medicine in a path.
+/// `/sam-takes-metformin-and-owes-the-irs` is somebody's medicine in a path.
 /// Set where a page's own name rarely reaches and a message easily does:
 /// every address a page or a search handed back opens without this check, so
 /// it only ever weighs one the model wrote itself.
@@ -799,7 +799,7 @@ pub(super) const MOST_PLAIN_SEGMENTS: usize = 8;
 /// together in one part of the path, a path that is long for a page's name,
 /// one with very many parts, or any query with a value.
 /// [`webpage::carries_data`] catches codes, numbers and blobs; this catches
-/// `evil.example/hari-takes-metformin-and-owes-the-irs`, which has none of
+/// `evil.example/sam-takes-metformin-and-owes-the-irs`, which has none of
 /// them and says all of it.
 ///
 /// Used beside it wherever an address the model composed is let through

@@ -42,7 +42,6 @@ pub fn run_mail_suite(store: &dyn JournalStore) {
     merging_a_message_stored_twice_keeps_one_row_filed_in_both(store);
     pending_bodies_finds_only_unfetched_messages_newest_first(store);
     account_delete_cascades_every_mail_row(store);
-    html_stored_before_the_rename_reads_in_the_current_scheme(store);
     category_rules_and_recategorize_round_trip(store);
     correction_reaches_only_the_named_sender(store);
     corrections_for_several_senders_are_one_sweep(store);
@@ -1144,49 +1143,6 @@ fn account_delete_cascades_every_mail_row(store: &dyn JournalStore) {
         "the op must not survive"
     );
     assert!(m.attachment_blob_refs().unwrap().is_empty());
-}
-
-/// A body and a draft stored before either rename -- from Every Day, from
-/// Karma Yoga -- point their pictures at that name's scheme. Every way of reading them back -- one, a
-/// list, the open ones -- gets the current scheme, so nothing that reads a
-/// draft to hand back (undo, restore, move) shows a broken picture.
-fn html_stored_before_the_rename_reads_in_the_current_scheme(store: &dyn JournalStore) {
-    let m = mail_store(store);
-    let account = AccountId::new();
-    let mailbox = Mailbox::new(account, "INBOX", MailboxRole::Inbox);
-    m.put_mailbox(&mailbox).unwrap();
-    let msg = message(account, ThreadId::new(), "old", "a@example.com", Timestamp::now());
-    m.ingest(account, vec![IngestMessage { message: msg.clone(), mailbox: mailbox.id, uid: 1 }])
-        .unwrap();
-    let old = r#"<p>Look <img src="everyday://mail/img/m%2D1/tok"></p>"#;
-    let current = r#"<p>Look <img src="jatayu://mail/img/m%2D1/tok"></p>"#;
-    m.put_body(&Body {
-        message_id: msg.id,
-        html_sanitised: old.into(),
-        text: "Look".into(),
-        quoted_ranges: Vec::new(),
-        signature_range: None,
-        parts: Vec::new(),
-        remote_images: Vec::new(),
-    })
-    .unwrap();
-    // A draft quoting that message, with a picture pasted while the
-    // application was Karma Yoga: both former schemes, straight to Jatayu's.
-    let mut draft = Draft::new(account, "me@example.com", Origin::Person);
-    draft.body_html = format!(
-        r#"<blockquote>{old}</blockquote><img src="everyday://localhost/b1" data-blob="b1">"#
-    ) + r#"<img src="karmayoga://localhost/b2" data-blob="b2">"#;
-    m.put_draft(&draft).unwrap();
-
-    assert_eq!(m.get_body(msg.id).unwrap().html_sanitised, current);
-    let want = format!(
-        r#"<blockquote>{current}</blockquote><img src="jatayu://localhost/b1" data-blob="b1">"#
-    ) + r#"<img src="jatayu://localhost/b2" data-blob="b2">"#;
-    assert_eq!(m.get_draft(draft.id).unwrap().body_html, want);
-    assert_eq!(m.list_drafts(account).unwrap()[0].body_html, want);
-    assert_eq!(m.list_open_drafts(account).unwrap()[0].body_html, want);
-
-    cleanup_account(store, account);
 }
 
 /// Phase 7's split inbox: [`MailStore::category_rules`] starts empty,

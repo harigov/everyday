@@ -64,7 +64,7 @@ pub trait WritingStore: Send + Sync {
 
 /// Additional authenticated data for a sealed writing-assist payload.
 pub fn writing_assist_aad(id: WritingId) -> Vec<u8> {
-    format!("everyday.writing_assist.v1:{id}").into_bytes()
+    format!("jatayu.writing_assist.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

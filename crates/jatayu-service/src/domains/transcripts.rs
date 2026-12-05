@@ -89,7 +89,7 @@ fn sample_transcript(now: Timestamp) -> Transcript {
         },
         Speaker {
             key: 1,
-            label: "Priya".into(),
+            label: "Petra".into(),
             email: None,
             voiceprint_id: None,
             how: Attribution::Named,
@@ -391,7 +391,7 @@ async fn rewrite_meeting_note(
 /// sits in a position that can be told apart from ordinary prose with
 /// certainty -- the details block's own `- **Spoke:**` line, or a turn
 /// attribution such as `"Unknown 1:"` or `"Unknown 1 said"`. A real label
-/// ("Sam", "Priya") or a generic one ("You", "Others") is never rewritten in
+/// ("Sam", "Petra") or a generic one ("You", "Others") is never rewritten in
 /// the body at all, even in one of those positions: those are ordinary
 /// words as much as they are labels, and a note is prose somebody wrote in
 /// their own words, not a template this command owns. Renaming Sam to
@@ -582,7 +582,7 @@ fn is_generated_placeholder(label: &str) -> bool {
 /// a sentence about them?
 ///
 /// Two positions qualify, both written by code rather than free prose:
-/// the details block's own `- **Spoke:** Unknown 1, Priya` line, and a
+/// the details block's own `- **Spoke:** Unknown 1, Petra` line, and a
 /// turn attribution such as the transcript's own `"Unknown 1: ..."` or a
 /// summary's `"Unknown 1 said ..."`. Anything else -- "we asked Unknown 1
 /// to lead the review" -- is left alone; a false negative here costs
@@ -870,27 +870,27 @@ mod tests {
         // whatever position the word is in.
         assert_eq!(replace_label("Sam said hi", "Sam", "Samir"), "Sam said hi");
         assert_eq!(replace_label("Sam: hi", "Sam", "Samir"), "Sam: hi");
-        assert_eq!(replace_label("(Sam)", "Sam", "Priya"), "(Sam)");
-        assert_eq!(replace_label("You said hi", "You", "Priya"), "You said hi");
+        assert_eq!(replace_label("(Sam)", "Sam", "Petra"), "(Sam)");
+        assert_eq!(replace_label("You said hi", "You", "Petra"), "You said hi");
         assert_eq!(
-            replace_label("- **Spoke:** You, Others", "Others", "Priya"),
+            replace_label("- **Spoke:** You, Others", "Others", "Petra"),
             "- **Spoke:** You, Others"
         );
     }
 
     #[test]
     fn replace_label_rewrites_a_placeholder_only_where_it_names_a_speaker() {
-        assert_eq!(replace_label("Unknown 1: hello", "Unknown 1", "Priya"), "Priya: hello");
-        assert_eq!(replace_label("Unknown 1 said hello", "Unknown 1", "Priya"), "Priya said hello");
+        assert_eq!(replace_label("Unknown 1: hello", "Unknown 1", "Petra"), "Petra: hello");
+        assert_eq!(replace_label("Unknown 1 said hello", "Unknown 1", "Petra"), "Petra said hello");
         assert_eq!(
-            replace_label("- **Spoke:** Unknown 1, Sam", "Unknown 1", "Priya"),
-            "- **Spoke:** Priya, Sam"
+            replace_label("- **Spoke:** Unknown 1, Sam", "Unknown 1", "Petra"),
+            "- **Spoke:** Petra, Sam"
         );
         // Mentioned in the middle of a sentence, with neither a colon nor
         // "said" right after it: not a position this can tell apart from
         // ordinary prose, so it is left for "Rewrite summary" instead.
         assert_eq!(
-            replace_label("We asked Unknown 1 to lead the review", "Unknown 1", "Priya"),
+            replace_label("We asked Unknown 1 to lead the review", "Unknown 1", "Petra"),
             "We asked Unknown 1 to lead the review"
         );
     }
@@ -898,8 +898,8 @@ mod tests {
     #[test]
     fn replace_label_does_not_clip_a_longer_placeholder_sharing_a_prefix() {
         assert_eq!(
-            replace_label("Unknown 10 said hi to Unknown 1: hi", "Unknown 1", "Priya"),
-            "Unknown 10 said hi to Priya: hi",
+            replace_label("Unknown 10 said hi to Unknown 1: hi", "Unknown 1", "Petra"),
+            "Unknown 10 said hi to Petra: hi",
             "must not clip a longer label sharing the same prefix"
         );
     }
@@ -907,8 +907,8 @@ mod tests {
     #[test]
     fn replace_label_handles_repeats_and_an_empty_label() {
         assert_eq!(
-            replace_label("Unknown 1: a. Unknown 1: b. Unknown 1: c.", "Unknown 1", "Priya"),
-            "Priya: a. Priya: b. Priya: c."
+            replace_label("Unknown 1: a. Unknown 1: b. Unknown 1: c.", "Unknown 1", "Petra"),
+            "Petra: a. Petra: b. Petra: c."
         );
         assert_eq!(replace_label("hello", "", "x"), "hello");
     }
@@ -917,7 +917,7 @@ mod tests {
     fn present_in_order_lists_each_speaker_once_by_first_speech() {
         let t = sample_transcript(Timestamp::now());
         let present = present_in_order(&t);
-        assert_eq!(present, vec!["You".to_string(), "Priya".to_string(), "Sam".to_string()]);
+        assert_eq!(present, vec!["You".to_string(), "Petra".to_string(), "Sam".to_string()]);
     }
 
     // ---- name_speaker raises a Voiceprint change too -----------------------
@@ -1004,7 +1004,7 @@ mod tests {
         let sink = TestSink::default();
         svc.set_events(Arc::new(sink.clone()));
 
-        let args = NameSpeaker { note_id, speaker_key: 0, name: "Priya".into(), email: None };
+        let args = NameSpeaker { note_id, speaker_key: 0, name: "Petra".into(), email: None };
         name_speaker(svc, Ctx::local(), args).await.unwrap();
 
         let changes = sink.changes.lock().unwrap();
@@ -1028,7 +1028,7 @@ mod tests {
         let sink = TestSink::default();
         svc.set_events(Arc::new(sink.clone()));
 
-        let args = NameSpeaker { note_id, speaker_key: 0, name: "Priya".into(), email: None };
+        let args = NameSpeaker { note_id, speaker_key: 0, name: "Petra".into(), email: None };
         name_speaker(svc, Ctx::local(), args).await.unwrap();
 
         let changes = sink.changes.lock().unwrap();
@@ -1139,17 +1139,17 @@ mod tests {
         settings.voiceprints = true;
         vault.save_meeting_settings(&settings).unwrap();
 
-        let priya = voiceprint_named("Priya", None);
-        vault.save_voiceprint(&priya).unwrap();
+        let petra = voiceprint_named("Petra", None);
+        vault.save_voiceprint(&petra).unwrap();
 
         let note_id = NoteId::new();
         let transcript = transcript_with_unnamed_speaker(note_id);
         vault.save_transcript(&transcript).unwrap();
 
-        let args = NameSpeaker { note_id, speaker_key: 0, name: "Priya".into(), email: None };
+        let args = NameSpeaker { note_id, speaker_key: 0, name: "Petra".into(), email: None };
         name_speaker(svc, Ctx::local(), args).await.unwrap();
 
-        assert_eq!(vault.voiceprint(priya.id).unwrap().samples, 2, "the only candidate is used");
+        assert_eq!(vault.voiceprint(petra.id).unwrap().samples, 2, "the only candidate is used");
         assert_eq!(vault.voiceprints().unwrap().len(), 1, "no new voiceprint created");
     }
 }

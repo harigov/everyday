@@ -209,7 +209,7 @@ fn body_names_invalid_key(body: &[u8]) -> bool {
 /// What Gemini is asked, which is the same every time but for the language and
 /// the hints. Gemini writes; it does not only hear. So the names it is given
 /// are said to be a spelling aid, not part of the clip, and never to be
-/// written unless they were said -- a recogniser that is handed "Priya" and
+/// written unless they were said -- a recogniser that is handed "Petra" and
 /// "Ana Ruiz" will otherwise put them over a noise, or into a meeting nobody
 /// of that name was in. A clip with nobody speaking is no segments at all, and
 /// the sounds that are not words (music, laughter) are not written down.
@@ -411,12 +411,12 @@ mod tests {
     fn hints_are_folded_into_the_instruction_text() {
         let hints = Hints {
             language: Some("fr".into()),
-            prompt: "Design sync, with Priya".into(),
+            prompt: "Design sync, with Petra".into(),
             ..Hints::default()
         };
         let text = instructions(&hints);
         assert!(text.contains("fr"));
-        assert!(text.contains("Priya"));
+        assert!(text.contains("Petra"));
         assert!(text.to_lowercase().contains("speaker"));
     }
 

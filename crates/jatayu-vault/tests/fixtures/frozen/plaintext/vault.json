@@ -1,10 +1,11 @@
 {
-  "format": 1,
+  "format": 2,
   "name": "My Journal",
   "backend": "sqlite",
   "cipher": "none",
-  "createdAt": "2026-10-13T00:29:56.084687221Z",
+  "createdAt": "2026-12-05T00:04:35.046866862Z",
   "autoLockSeconds": 900,
   "migratedLock": true,
-  "forgetKeySeconds": 0
+  "forgetKeySeconds": 0,
+  "vaultId": "cd8bc7e8-a55e-46ce-aaf6-27a2daaf99b5"
 }

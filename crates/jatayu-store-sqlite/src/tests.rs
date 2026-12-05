@@ -4,8 +4,7 @@
 //! against this backend both encrypted and not, which is what makes "the
 //! rest of the app never learns which store is in use" a checked claim
 //! rather than an aspiration. The rest are about *this* backend: what it
-//! keeps in the clear, what it seals, and what its migrations do to a
-//! database written by an earlier version.
+//! keeps in the clear, what it seals, and which schema versions it opens.
 
 use super::{DB_FILENAME, MEDIA_DIRNAME, SqliteFactory, SqliteStore};
 use jatayu_core::calendar::Event;
@@ -17,7 +16,7 @@ use jatayu_core::meeting::{
 };
 use jatayu_core::model::Entry;
 use jatayu_core::note::Note;
-use jatayu_core::packstore::{PackRef, PackStore, run_pack_store_suite};
+use jatayu_core::packstore::{PackRef, run_pack_store_suite};
 use jatayu_core::search::SearchScope;
 use jatayu_core::store::BackendRegistry;
 use jatayu_core::store::calendars::{CalendarStore, EventQuery};
@@ -25,7 +24,6 @@ use jatayu_core::store::conformance;
 use jatayu_core::store::mail::{IngestMessage, MailStore, ThreadFilter};
 use jatayu_core::store::meetings::MeetingStore;
 use jatayu_core::store::notes::NoteStore;
-use jatayu_core::store::purpose::PurposeStore;
 use jatayu_core::store::secrets::SecretStore;
 use jatayu_core::store::tasks::{TaskQuery, TaskSort, TaskStore};
 use jatayu_core::store::trackers::{ReadingQuery, TrackerStore};
@@ -313,70 +311,6 @@ fn undated_tasks_sort_last_on_both_paths() {
     assert_eq!(titles, ["soon", "someday"], "both paths must agree on undated tasks");
 }
 
-#[test]
-fn a_version_1_database_gains_the_task_tables_without_losing_entries() {
-    // The migration people will actually run: a vault written before the
-    // todo app existed, opened by a build that has it.
-    let dir = tempfile::tempdir().unwrap();
-    let j = Journal::new("Written under v1");
-    let mut e = Entry::new(j.id, "UTC");
-    e.body = RichDoc::from_plain_text("this must survive the migration");
-
-    {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        store.put_journal(&j).unwrap();
-        store.put_entry(&e).unwrap();
-    }
-    // Rewind to the world as version 1 left it: the task tables gone and the
-    // recorded version behind.
-    {
-        let conn = raw(dir.path());
-        conn.execute_batch("DROP TABLE tasks; DROP TABLE projects; DROP TABLE time_blocks;")
-            .unwrap();
-        conn.pragma_update(None, "user_version", 1i64).unwrap();
-    }
-
-    let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-    assert_eq!(
-        store.get_entry(e.id).unwrap().body.plain_text(),
-        "this must survive the migration",
-        "migrating must not disturb what was already there"
-    );
-    assert_eq!(store.get_journal(j.id).unwrap().name, "Written under v1");
-
-    let t = Task::new("and the new tables must work");
-    store.put_task(&t).unwrap();
-    assert_eq!(store.get_task(t.id).unwrap(), t);
-}
-
-#[test]
-fn a_version_2_database_gains_the_calendar_tables_without_losing_tasks() {
-    // The next migration people will actually run: a vault written
-    // before the calendar existed, opened by a build that has it.
-    let dir = tempfile::tempdir().unwrap();
-    let t = Task::new("this must survive the migration");
-
-    {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        store.put_task(&t).unwrap();
-    }
-    {
-        let conn = raw(dir.path());
-        conn.execute_batch("DROP TABLE events; DROP TABLE calendars;").unwrap();
-        conn.pragma_update(None, "user_version", 2i64).unwrap();
-    }
-
-    let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-    assert_eq!(store.get_task(t.id).unwrap(), t, "migrating must not disturb the todo app");
-
-    let cal = jatayu_core::calendar::Calendar::subscribed(
-        "and the new tables must work",
-        "https://example.com/x.ics",
-    );
-    store.put_calendar(&cal).unwrap();
-    assert_eq!(store.get_calendar(cal.id).unwrap(), cal);
-}
-
 /// A minimal event for the tests below; the shared suite covers the rest.
 fn an_event(calendar_id: jatayu_core::CalendarId, title: &str, location: &str) -> Event {
     Event {
@@ -500,7 +434,7 @@ fn hidden_calendars_are_excluded_by_the_visible_only_query() {
 }
 
 #[test]
-fn reopening_does_not_re_run_the_migration() {
+fn a_fresh_database_opens_at_the_baseline_and_reopening_keeps_it() {
     let dir = tempfile::tempdir().unwrap();
     for _ in 0..3 {
         drop(SqliteStore::open(ctx(dir.path(), true)).unwrap());
@@ -508,19 +442,32 @@ fn reopening_does_not_re_run_the_migration() {
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
+        assert_eq!(v, 1);
     }
 }
 
 #[test]
 fn a_database_from_a_newer_build_is_refused_rather_than_written_to() {
-    // The store used to return `Ok` for any version at or above its own,
-    // which meant an older build opened a newer vault, skipped every
-    // migration step and wrote into a schema it did not understand.
+    // Opening a schema the code does not know would write into a shape it
+    // does not understand.
     let dir = tempfile::tempdir().unwrap();
     drop(SqliteStore::open(ctx(dir.path(), true)).unwrap());
     raw(dir.path()).pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
     let Err(err) = SqliteStore::open(ctx(dir.path(), true)) else {
         panic!("a newer schema version must be refused");
+    };
+    assert_eq!(err.code(), "unsupported_version");
+}
+
+#[test]
+fn a_version_40_database_is_refused() {
+    // The schema before the baseline: such a vault goes through the
+    // upgrade tool, never straight into this build.
+    let dir = tempfile::tempdir().unwrap();
+    drop(SqliteStore::open(ctx(dir.path(), true)).unwrap());
+    raw(dir.path()).pragma_update(None, "user_version", 40i64).unwrap();
+    let Err(err) = SqliteStore::open(ctx(dir.path(), true)) else {
+        panic!("a version-40 database must be refused");
     };
     assert_eq!(err.code(), "unsupported_version");
 }
@@ -1053,43 +1000,6 @@ fn deleting_a_tracker_takes_only_its_own_readings() {
     assert_eq!(left[0].tracker_id, kept);
 }
 
-#[test]
-fn a_version_4_database_gains_the_readings_table_without_losing_entries() {
-    // The migration people will actually run: a vault written before
-    // tracking existed, opened by a build that has it. Readings arrive at
-    // version 5 because the library took version 4 first -- the numbering
-    // is a queue, and joining it in the wrong place would mean a vault
-    // migrated by one build silently skipping the other's tables.
-    let dir = tempfile::tempdir().unwrap();
-    let journal = Journal::new("Health");
-    let mut entry = Entry::new(journal.id, "UTC");
-    entry.body = RichDoc::from_plain_text("written before there were trackers");
-
-    {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        store.put_journal(&journal).unwrap();
-        store.put_entry(&entry).unwrap();
-    }
-    {
-        let conn = raw(dir.path());
-        conn.execute_batch("DROP TABLE readings;").unwrap();
-        conn.pragma_update(None, "user_version", 4i64).unwrap();
-    }
-
-    let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-    assert_eq!(store.get_entry(entry.id).unwrap(), entry, "migrating must not disturb the journal");
-    // A journal written by the older build has neither key, and both must
-    // deserialise as "none" rather than as a failure.
-    let back = store.get_journal(journal.id).unwrap();
-    assert!(back.trackers.is_empty());
-    assert!(back.shown_trackers.is_empty());
-
-    let t = jatayu_core::TrackerId::new();
-    let reading = Reading::on(t, a_day(1), 1.0).in_journal(journal.id);
-    store.put_reading(&reading).unwrap();
-    assert_eq!(store.get_reading(reading.id).unwrap(), reading);
-}
-
 // ---- the read pool ------------------------------------------------------
 
 /// A read must not wait behind an unrelated read.
@@ -1183,80 +1093,6 @@ fn the_database_file_contains_no_readable_note_text() {
 }
 
 #[test]
-fn a_version_7_database_gains_notes_without_losing_goals() {
-    // The migration people will actually run: a vault written before notes,
-    // the profile and the assistant's routines existed, opened by a build
-    // that has them.
-    let dir = tempfile::tempdir().unwrap();
-    let area = jatayu_core::purpose::Area::new("this must survive the migration");
-
-    {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        store.put_area(&area).unwrap();
-    }
-    // Rewind to the world as version 7 left it: the new tables gone and the
-    // recorded version behind.
-    {
-        let conn = raw(dir.path());
-        conn.execute_batch(
-            "DROP TABLE notes; DROP TABLE profile;
-             DROP TABLE routines; DROP TABLE routine_runs;",
-        )
-        .unwrap();
-        conn.pragma_update(None, "user_version", 7i64).unwrap();
-    }
-
-    let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-    assert_eq!(
-        store.get_area(area.id).unwrap().name,
-        "this must survive the migration",
-        "migrating must not disturb what was already there"
-    );
-
-    let note = Note::written("and the new table must work", "with a body");
-    store.put_note(&note).unwrap();
-    assert_eq!(store.get_note(note.id).unwrap(), note);
-}
-
-#[test]
-fn a_version_8_database_gains_mails_groundwork_without_losing_notes() {
-    // The migration people will actually run once mail lands: a vault
-    // written before this phase existed, opened by a build that has it.
-    let dir = tempfile::tempdir().unwrap();
-    let note = Note::written("this must survive the migration", "body");
-
-    {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        store.put_note(&note).unwrap();
-    }
-    // Rewind to the world as version 8 left it: the new tables gone and the
-    // recorded version behind.
-    {
-        let conn = raw(dir.path());
-        conn.execute_batch("DROP TABLE record_secrets; DROP TABLE mail_packs;").unwrap();
-        conn.pragma_update(None, "user_version", 8i64).unwrap();
-    }
-
-    let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-    assert_eq!(
-        store.get_note(note.id).unwrap().title,
-        "this must survive the migration",
-        "migrating must not disturb what was already there"
-    );
-
-    // The new tables must work: a secret round trips through `record_secrets`...
-    store.put_secret("account", "acc-1", b"a token").unwrap();
-    assert_eq!(
-        store.get_secret("account", "acc-1").unwrap().as_deref(),
-        Some(b"a token".as_slice())
-    );
-
-    // ...and `mail_packs` takes rows through `TablePacks`.
-    let refs = TablePacks::new(&store).append_batch("acc-1", &[b"raw message".as_slice()]).unwrap();
-    assert_eq!(TablePacks::new(&store).read(&refs[0]).unwrap(), b"raw message");
-}
-
-#[test]
 fn a_secret_sealed_for_one_owner_cannot_be_opened_under_another() {
     // The conformance suite checks this through the trait; this reaches
     // underneath it, the way `a_database_written_under_one_key_does_not_open_under_another`
@@ -1298,210 +1134,6 @@ fn the_table_backed_pack_store_passes_the_shared_conformance_suite() {
     let dir = tempfile::tempdir().unwrap();
     let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
     run_pack_store_suite(&TablePacks::new(&store), "acc-conformance");
-}
-
-/// A thread you replied to, on a vault written before a reply counted: it moves
-/// up the lists it is filed in, but for Trash, Spam and Drafts. A thread with
-/// something newer than the reply stays by that, and replaying the step (a
-/// process that died before recording the version does) changes nothing.
-#[test]
-fn a_version_19_database_moves_threads_you_replied_to_up_the_list() {
-    let dir = tempfile::tempdir().unwrap();
-    let account = AccountId::new();
-    let inbox = Mailbox::new(account, "INBOX", MailboxRole::Inbox);
-    let sent = Mailbox::new(account, "Sent", MailboxRole::Sent);
-    let trash = Mailbox::new(account, "Trash", MailboxRole::Trash);
-    let start = jiff::Timestamp::from_second(1_790_000_000).unwrap();
-    let hours = |n: i64| start + jiff::SignedDuration::from_hours(n);
-    let message = |thread: ThreadId, at: i64| Message {
-        id: MailMessageId::new(),
-        account_id: account,
-        thread_id: thread,
-        message_id_header: format!("<{}@example.com>", MailMessageId::new()),
-        date: hours(at),
-        from: Address::new("Somebody", "somebody@example.com"),
-        to: vec![Address::bare("me@example.com")],
-        cc: Vec::new(),
-        bcc: Vec::new(),
-        reply_to: Vec::new(),
-        subject: "Plans".into(),
-        snippet: String::new(),
-        flags: MessageFlags::default(),
-        labels: Vec::new(),
-        has_attachments: false,
-        size: 128,
-        category: None,
-        category_source: CategorySource::Rules,
-        pack: PackRef { account: account.to_string(), pack: PackId::new(), offset: 0, len: 0 },
-        gmail: None,
-        invite: None,
-        unsubscribe: None,
-    };
-    let (answered, quiet, answered_back, trashed, sent_only) =
-        (ThreadId::new(), ThreadId::new(), ThreadId::new(), ThreadId::new(), ThreadId::new());
-    {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        store.put_mailbox(&inbox).unwrap();
-        store.put_mailbox(&sent).unwrap();
-        store.put_mailbox(&trash).unwrap();
-        let filed = [
-            (answered, 0, &inbox, 1),
-            (answered, 2, &sent, 1),
-            (quiet, 1, &inbox, 2),
-            (answered_back, 3, &sent, 2),
-            (answered_back, 4, &inbox, 3),
-            (trashed, 0, &trash, 1),
-            (trashed, 5, &sent, 3),
-            (sent_only, 6, &sent, 4),
-        ];
-        let ingest: Vec<IngestMessage> = filed
-            .into_iter()
-            .map(|(thread, at, mailbox, uid)| IngestMessage {
-                message: message(thread, at),
-                mailbox: mailbox.id,
-                uid,
-            })
-            .collect();
-        store.ingest(account, ingest).unwrap();
-    }
-
-    // What an earlier build left of the one row this rule has moved since.
-    let rewind = || {
-        let conn = raw(dir.path());
-        conn.execute(
-            "UPDATE thread_mailboxes SET last_date_us = ?1
-             WHERE thread_id = ?2 AND mailbox_id = ?3",
-            rusqlite::params![
-                hours(0).as_microsecond(),
-                answered.to_string(),
-                inbox.id.to_string()
-            ],
-        )
-        .unwrap();
-        conn.pragma_update(None, "user_version", 19i64).unwrap();
-    };
-    let listed = |mailbox: &Mailbox| -> Vec<(ThreadId, jiff::Timestamp)> {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        let page = store.list_threads(mailbox.id, &ThreadFilter::default(), None, 50).unwrap();
-        page.threads.iter().map(|t| (t.id, t.last_date)).collect()
-    };
-    let check = || {
-        assert_eq!(
-            listed(&inbox),
-            vec![(answered_back, hours(4)), (answered, hours(2)), (quiet, hours(1))],
-            "moved by the reply, or kept by something newer"
-        );
-        assert_eq!(listed(&trash), vec![(trashed, hours(0))], "Trash keeps to its own dates");
-        assert_eq!(
-            listed(&sent),
-            vec![
-                (sent_only, hours(6)),
-                (trashed, hours(5)),
-                (answered_back, hours(3)),
-                (answered, hours(2))
-            ],
-            "Sent is already in this order"
-        );
-    };
-
-    rewind();
-    check();
-
-    // Replayed over itself, as a crash before the version is recorded leaves it.
-    raw(dir.path()).pragma_update(None, "user_version", 19i64).unwrap();
-    check();
-}
-
-/// The list's Starred and Attachments filters on a vault written before they
-/// had columns of their own to read: what is already starred or attached is
-/// found without any of it being touched again, and replaying the step (a
-/// process that died before recording the version does) changes nothing.
-#[test]
-fn a_version_18_database_fills_in_the_starred_and_attachment_columns() {
-    let dir = tempfile::tempdir().unwrap();
-    let account = AccountId::new();
-    let mailbox = Mailbox::new(account, "INBOX", MailboxRole::Inbox);
-    let message = |subject: &str, attachment: bool| Message {
-        id: MailMessageId::new(),
-        account_id: account,
-        thread_id: ThreadId::new(),
-        message_id_header: format!("<{subject}@example.com>"),
-        date: jiff::Timestamp::now(),
-        from: Address::new("Somebody", "somebody@example.com"),
-        to: vec![Address::bare("me@example.com")],
-        cc: Vec::new(),
-        bcc: Vec::new(),
-        reply_to: Vec::new(),
-        subject: subject.into(),
-        snippet: String::new(),
-        flags: MessageFlags::default(),
-        labels: Vec::new(),
-        has_attachments: attachment,
-        size: 128,
-        category: None,
-        category_source: CategorySource::Rules,
-        pack: PackRef { account: account.to_string(), pack: PackId::new(), offset: 0, len: 0 },
-        gmail: None,
-        invite: None,
-        unsubscribe: None,
-    };
-    let (plain, starred, attached) =
-        (message("plain", false), message("starred", false), message("attached", true));
-    let threads = (plain.thread_id, starred.thread_id, attached.thread_id);
-    {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        store.put_mailbox(&mailbox).unwrap();
-        let ingest: Vec<IngestMessage> = [plain, starred.clone(), attached]
-            .into_iter()
-            .enumerate()
-            .map(|(i, message)| IngestMessage { message, mailbox: mailbox.id, uid: i as u32 + 1 })
-            .collect();
-        store.ingest(account, ingest).unwrap();
-        let mut flags = starred.flags;
-        flags.flagged = true;
-        store.set_message_flags(starred.id, flags).unwrap();
-    }
-
-    let rewind = || {
-        let conn = raw(dir.path());
-        conn.execute_batch(
-            "CREATE TABLE thread_mailboxes_old (
-                 thread_id TEXT NOT NULL, mailbox_id TEXT NOT NULL,
-                 last_date_us INTEGER NOT NULL, unread INTEGER NOT NULL DEFAULT 0,
-                 PRIMARY KEY (thread_id, mailbox_id));
-             INSERT INTO thread_mailboxes_old
-                 SELECT thread_id, mailbox_id, last_date_us, unread FROM thread_mailboxes;
-             DROP TABLE thread_mailboxes;
-             ALTER TABLE thread_mailboxes_old RENAME TO thread_mailboxes;",
-        )
-        .unwrap();
-        conn.pragma_update(None, "user_version", 18i64).unwrap();
-    };
-    let check = || {
-        let store = SqliteStore::open(ctx(dir.path(), true)).unwrap();
-        let listed = |filter: ThreadFilter| -> Vec<ThreadId> {
-            let page = store.list_threads(mailbox.id, &filter, None, 50).unwrap();
-            page.threads.iter().map(|t| t.id).collect()
-        };
-        assert_eq!(
-            listed(ThreadFilter { starred: Some(true), ..Default::default() }),
-            vec![threads.1]
-        );
-        assert_eq!(
-            listed(ThreadFilter { has_attachments: Some(true), ..Default::default() }),
-            vec![threads.2]
-        );
-        assert_eq!(listed(ThreadFilter::default()).len(), 3, "nothing was lost in the rebuild");
-    };
-
-    rewind();
-    check();
-
-    // Replayed over itself, as a crash before the version is recorded leaves it.
-    let conn = raw(dir.path());
-    conn.pragma_update(None, "user_version", 18i64).unwrap();
-    drop(conn);
-    check();
 }
 
 /// A draft on the server seldom carries `\Seen`, and used to make its thread

@@ -190,18 +190,6 @@ pub enum Command {
     /// models and keys, and an administrator's token.
     #[command(subcommand)]
     Admin(AdminCmd),
-    /// Carry an installation made under an earlier name -- Karma Yoga, or
-    /// Every Day before it -- across: its settings and data folders, moved
-    /// to their new names, with links left at the old ones.
-    ///
-    /// Any command, and the app, does this by itself before it reads a
-    /// folder; this says what happened, or with `--dry-run` what would,
-    /// without doing any of it.
-    Migrate {
-        /// Report each step without taking it.
-        #[arg(long)]
-        dry_run: bool,
-    },
     /// Run one of the assistant's tools, with no model in the loop.
     ///
     /// The same verbs the assistant has, for a script or a keyboard shortcut.
@@ -265,8 +253,6 @@ pub enum Command {
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
-    /// Attach a file to an entry.
-    Attach { id: String, file: PathBuf },
     /// Delete an entry.
     Delete { id: String },
     /// Write your data out in formats other programs read.

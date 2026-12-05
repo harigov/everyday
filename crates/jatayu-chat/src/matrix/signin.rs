@@ -157,13 +157,7 @@ async fn restore_saved(
 
     let client = build_client(setup, link).await?;
     match restore(&client, session, wanted).await {
-        Ok(bot) => {
-            // In the background: a label is not worth holding the bot's
-            // start for, and a slow homeserver would.
-            let renaming = client.clone();
-            tokio::spawn(async move { rename_old_device(&renaming).await });
-            Ok(SignedIn { client, bot, new_session: None })
-        }
+        Ok(bot) => Ok(SignedIn { client, bot, new_session: None }),
         Err(RestoreFailure::Failed(error)) => Err(error),
         Err(RestoreFailure::Unusable(sentence)) => {
             tracing::warn!(bot = %link.user_id, "the saved Matrix session was refused: {sentence}");
@@ -172,43 +166,6 @@ async fn restore_saved(
             Err(ChatError::NeedsSignIn(sentence))
         }
     }
-}
-
-/// A bot a build under a former name signed in (Every Day's, or Karma
-/// Yoga's) is listed in its owner's devices under that name's
-/// [`jatayu_core::legacy::Former::matrix_device_name`]; renamed straight to
-/// [`DEVICE_NAME`] on the first restore that finds it so. Best effort and
-/// bounded: all a failure leaves behind is a label, tried again next start.
-async fn rename_old_device(client: &Client) {
-    let Some(device) = client.device_id().map(ToOwned::to_owned) else { return };
-    let rename = async {
-        let listed = client.devices().await.ok()?;
-        let named_old = listed
-            .devices
-            .iter()
-            .any(|d| d.device_id == device && is_a_former_name(d.display_name.as_deref()));
-        if named_old {
-            match client.rename_device(&device, DEVICE_NAME).await {
-                Ok(_) => {
-                    tracing::info!(%device, "renamed the bot's Matrix device to {DEVICE_NAME}")
-                }
-                Err(e) => tracing::warn!(%device, "could not rename the bot's Matrix device: {e}"),
-            }
-        }
-        Some(())
-    };
-    let _ = tokio::time::timeout(Duration::from_secs(10), rename).await;
-}
-
-/// Whether a device's display name is one a build under a former name gave
-/// the bot. Only those exact names: one the owner chose for it themselves is
-/// theirs, and stays.
-fn is_a_former_name(display_name: Option<&str>) -> bool {
-    display_name.is_some_and(|name| {
-        jatayu_core::legacy::FORMERS.iter().any(|former| {
-            !former.matrix_device_name.is_empty() && former.matrix_device_name == name
-        })
-    })
 }
 
 /// Drop the saved session from the secret, and write that down.
@@ -418,16 +375,6 @@ mod tests {
             tokens: SessionTokens { access_token: "token".into(), refresh_token: None },
         };
         serde_json::to_value(session).unwrap()
-    }
-
-    #[test]
-    fn the_bot_is_renamed_from_either_former_name_and_from_nothing_else() {
-        assert!(is_a_former_name(Some("Karma Yoga assistant")));
-        assert!(is_a_former_name(Some("Every Day assistant")));
-        assert!(!is_a_former_name(Some(DEVICE_NAME)), "already renamed");
-        assert!(!is_a_former_name(Some("My bot")), "a name the owner chose");
-        assert!(!is_a_former_name(Some("")));
-        assert!(!is_a_former_name(None));
     }
 
     #[test]

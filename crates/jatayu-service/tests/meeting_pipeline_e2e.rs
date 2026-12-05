@@ -138,7 +138,7 @@ enum Speaker {
 }
 
 /// A short design-sync call, three people: the owner (mic track) and two
-/// attendees, Priya and Sam, on the system track.
+/// attendees, Petra and Sam, on the system track.
 ///
 /// Only two Piper voices are cached in this environment
 /// (`en_US-amy-medium`, `en_US-ryan-high`), one short of the three
@@ -146,7 +146,7 @@ enum Speaker {
 /// what the test actually exercises: the owner's mic segments never enter
 /// the embedding or clustering pipeline at all (mic is always the owner, no
 /// inference), so Amy being reused there cannot make Sam's *system-track*
-/// cluster look like the owner's. What it does need to prove -- that Priya
+/// cluster look like the owner's. What it does need to prove -- that Petra
 /// (Ryan) and Sam (Amy) cluster as two acoustically distinct voices on the
 /// system track -- is exactly what two genuinely different voice actors
 /// gives us, which is what matters for `Attribution::Unknown` to come back
@@ -157,7 +157,7 @@ const SCRIPT: &[(Speaker, &str)] = &[
         "Thanks for joining, let's talk through the launch plan for the new pricing page.",
     ),
     (
-        Speaker::Other(Voice::Ryan, "Priya"),
+        Speaker::Other(Voice::Ryan, "Petra"),
         "Design is done on my side. The only open question is whether we ship the annual discount at launch, or hold it back a week.",
     ),
     (
@@ -170,12 +170,12 @@ const SCRIPT: &[(Speaker, &str)] = &[
     ),
     (Speaker::Other(Voice::Amy, "Sam"), "Yes, I will have numbers by Thursday morning."),
     (
-        Speaker::Other(Voice::Ryan, "Priya"),
+        Speaker::Other(Voice::Ryan, "Petra"),
         "I will get the launch email drafted this week, so it is ready whichever day we pick.",
     ),
     (Speaker::Owner, "Sounds good. What is still open after that?"),
     (
-        Speaker::Other(Voice::Ryan, "Priya"),
+        Speaker::Other(Voice::Ryan, "Petra"),
         "We have not decided who announces it in the public changelog.",
     ),
     (
@@ -500,14 +500,14 @@ async fn run_once(
         others.iter().map(|s| &s.label).collect::<Vec<_>>()
     );
     assert!(!others.is_empty(), "[{label}] expected at least one non-owner speaker");
-    // The ideal outcome is two distinct voices -- Priya and Sam clustered
+    // The ideal outcome is two distinct voices -- Petra and Sam clustered
     // apart -- but this asserts only what a flaky VAD/clustering pass on
     // synthetic speech can be promised: somebody spoke on the system track,
     // and the owner never got merged into it. A misattribution here (one
     // cluster instead of two) is reported, not hidden by a looser check.
     if others.len() < 2 {
         eprintln!(
-            "[{label}] NOTE: expected two distinct system speakers (Priya, Sam) but only {} \
+            "[{label}] NOTE: expected two distinct system speakers (Petra, Sam) but only {} \
              cluster(s) were found -- see this test's own report for whether this run's \
              clustering merged them.",
             others.len()

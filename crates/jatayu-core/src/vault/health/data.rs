@@ -491,8 +491,7 @@ impl Vault {
     }
 
     /// A reading typed in here: filed under the source "Jatayu"
-    /// ([`MANUAL_SOURCE`]; readings typed in before the rename keep
-    /// "Karma Yoga", and [`crate::health::chunk::typed_here`] knows both). A
+    /// ([`MANUAL_SOURCE`]; see [`crate::health::chunk::typed_here`]). A
     /// blood pressure is typed as one reading and makes two samples, the
     /// diastolic from `second`. A value no such reading could have is
     /// refused rather than filed, since a person is there to correct it.

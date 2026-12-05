@@ -8,7 +8,7 @@
 //! page counts itself), shows the microphone's level, and has one box with two
 //! uses: a line to write down -- "Budget is $40k", the thing they want in the
 //! notes whatever the transcript makes of it -- and a question about the
-//! meeting so far ("what did Priya say the date was?"), answered from what has
+//! meeting so far ("what did Petra say the date was?"), answered from what has
 //! been transcribed. The last few lines written and the last two questions are
 //! on the card, so a person can see their note went in and read the answer.
 //! "Stop and write notes" stops it as the tray does. Mute silences this
@@ -1179,8 +1179,8 @@ mod tests {
     fn a_note_is_on_the_card_at_once_with_its_minute_and_only_the_last_three_show() {
         let mut live = live();
         assert_eq!(live.jot("   ", 1_060_000), None, "no words, nothing sent");
-        let first = live.jot("Ask Priya\nabout hiring", 1_000_000 + 12 * 60_000 + 5_000).unwrap();
-        assert_eq!(notes(&card(&live)), [("Ask Priya about hiring", Some("12 min"))]);
+        let first = live.jot("Ask Petra\nabout hiring", 1_000_000 + 12 * 60_000 + 5_000).unwrap();
+        assert_eq!(notes(&card(&live)), [("Ask Petra about hiring", Some("12 min"))]);
         for n in 0..3 {
             live.jot(&format!("note {n}"), 1_000_000 + (20 + n) * 60_000);
         }
@@ -1213,13 +1213,13 @@ mod tests {
     #[test]
     fn a_question_waits_for_its_answer_with_the_box_busy() {
         let mut live = live();
-        let seq = live.ask("What did Priya say the date was?").unwrap();
+        let seq = live.ask("What did Petra say the date was?").unwrap();
         let panel = card(&live);
         assert!(input(&panel).busy);
         assert_eq!(
             turns(&panel),
             [
-                (Speaker::You, "What did Priya say the date was?", false),
+                (Speaker::You, "What did Petra say the date was?", false),
                 (Speaker::Assistant, "", true),
             ]
         );

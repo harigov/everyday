@@ -33,7 +33,7 @@ use crate::zone::zone_of;
 /// How far back [`list_meeting_notes`] looks when `from` is not given. The
 /// same span `jatayu_service::scheduler`'s own "last time with these
 /// people" search uses for a routine's meeting prep, so a person asking the
-/// assistant "when did I last talk to Priya" and a routine answering the
+/// assistant "when did I last talk to Petra" and a routine answering the
 /// same question unasked agree on what "recently" means.
 const DEFAULT_HISTORY_DAYS: u32 = 90;
 
@@ -128,7 +128,7 @@ pub(super) static TOOLS: &[Tool] = &[
     },
 ];
 
-/// Whether any of `attendees` (raw strings, e.g. `"Priya Raman <priya@x.com>"`)
+/// Whether any of `attendees` (raw strings, e.g. `"Petra Raman <petra@x.com>"`)
 /// contains `needle` -- already trimmed and lower-cased by the caller -- in
 /// its name or its address. A substring of the raw string covers both: an
 /// attendee's own text already holds whichever of the two exists.
@@ -349,8 +349,8 @@ mod tests {
     #[test]
     fn attendee_matching_is_case_insensitive_on_name_or_address() {
         let attendees =
-            vec!["Priya Raman <priya@x.com>".to_string(), "Sam Okafor <sam@x.com>".to_string()];
-        assert!(attendee_matches(&attendees, "priya"));
+            vec!["Petra Raman <petra@x.com>".to_string(), "Sam Okafor <sam@x.com>".to_string()];
+        assert!(attendee_matches(&attendees, "petra"));
         assert!(attendee_matches(&attendees, "sam@x.com"));
         assert!(!attendee_matches(&attendees, "nobody"));
     }
@@ -393,7 +393,7 @@ mod tests {
             .collect();
         let speaker = Speaker {
             key: 0,
-            label: format!("Priya{hidden}\u{200B}"),
+            label: format!("Petra{hidden}\u{200B}"),
             email: None,
             voiceprint_id: None,
             how: Attribution::Named,
@@ -401,7 +401,7 @@ mod tests {
             embedding_model: String::new(),
         };
         let json = speaker_json(&speaker);
-        assert_eq!(json["untrusted_text"]["label"], "Priya", "{json}");
+        assert_eq!(json["untrusted_text"]["label"], "Petra", "{json}");
         assert!(json.get("label").is_none(), "a label is only ever under untrusted_text: {json}");
         assert_eq!(json["how"], "named");
         assert_eq!(heard("a\u{202E}b"), "ab");

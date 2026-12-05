@@ -1013,20 +1013,6 @@
     },
     {
       "args": [],
-      "changes": {
-        "kind": "file",
-        "op": "created"
-      },
-      "effect": "write",
-      "name": "bring_in_attachments",
-      "orScope": null,
-      "returns": "LegacyReport",
-      "scope": "files",
-      "sensitive": false,
-      "streams": false
-    },
-    {
-      "args": [],
       "changes": null,
       "effect": "read",
       "name": "calendar_providers",
@@ -11337,26 +11323,6 @@
     {
       "args": [
         {
-          "name": "key",
-          "required": false,
-          "type": "string | null"
-        }
-      ],
-      "changes": {
-        "kind": "settings",
-        "op": "updated"
-      },
-      "effect": "write",
-      "name": "set_transcriber_key",
-      "orScope": null,
-      "returns": "MeetingSettingsView",
-      "scope": "meetings",
-      "sensitive": false,
-      "streams": false
-    },
-    {
-      "args": [
-        {
           "name": "path",
           "required": false,
           "type": "string"
@@ -12762,5 +12728,5 @@
       "streams": false
     }
   ],
-  "protocol": 2
+  "protocol": 3
 }

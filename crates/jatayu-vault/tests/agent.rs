@@ -558,9 +558,8 @@ fn moving_a_model_to_fewer_places_keeps_the_mail_acknowledgements() {
     assert_eq!(vault.account(account.id).unwrap().assistant_provider_acknowledged, None);
 }
 
-/// Reading the models never writes them: the carry-over from the assistant's
-/// settings happens once, at unlock, and a lock and unlock later leaves a
-/// saved record exactly as it was.
+/// Reading the models never writes them: a lock and unlock leaves a saved
+/// record exactly as it was.
 #[test]
 fn unlocking_again_leaves_saved_models_alone() {
     let dir = tempfile::tempdir().unwrap();

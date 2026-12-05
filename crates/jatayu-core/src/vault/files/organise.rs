@@ -635,22 +635,16 @@ impl Vault {
     }
 
     /// Delete what has been lying about for longer than `older_than` of the
-    /// plaintext this vault keeps outside the files folder, and the old
-    /// build's leftovers: decrypted copies of sealed files, and the staging
-    /// files of sealed uploads nobody finished (both in private folders in the
-    /// cache directory), and the files folder's own `open` folder, which an
-    /// older build used for copies and which is emptied completely, since
-    /// nothing legitimate is kept there now. Answers how many things went.
+    /// plaintext this vault keeps outside the files folder: decrypted copies
+    /// of sealed files, and the staging files of sealed uploads nobody
+    /// finished (both in private folders in the cache directory). Answers how
+    /// many things went.
     ///
     /// This vault's own only; [`Vault::sweep_left_behind_plaintext`] looks
     /// wider.
     pub fn sweep_open_copies(&self, older_than: std::time::Duration) -> Result<u32> {
-        let mut swept = self.open_copies().sweep(older_than)?;
-        swept += self.upload_staging().sweep(older_than)?;
-        if let Ok(Some(folder)) = self.files_folder() {
-            swept += folder.sweep_open(std::time::Duration::ZERO).unwrap_or(0);
-        }
-        Ok(swept)
+        let swept = self.open_copies().sweep(older_than)?;
+        Ok(swept + self.upload_staging().sweep(older_than)?)
     }
 
     /// Delete every decrypted copy of a sealed file and every staged sealed

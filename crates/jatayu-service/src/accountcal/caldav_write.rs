@@ -1737,8 +1737,8 @@ mod tests {
         RRULE:FREQ=WEEKLY;COUNT=6\r\n\
         SEQUENCE:0\r\n\
         SUMMARY:Standup\r\n\
-        ORGANIZER;CN=Hari:mailto:hari@example.com\r\n\
-        ATTENDEE;CN=Sam;PARTSTAT=ACCEPTED:mailto:sam@example.com\r\n\
+        ORGANIZER;CN=Sam:mailto:sam@example.com\r\n\
+        ATTENDEE;CN=Dana;PARTSTAT=ACCEPTED:mailto:dana@example.com\r\n\
         END:VEVENT\r\n\
         END:VCALENDAR\r\n";
 
@@ -1771,7 +1771,7 @@ mod tests {
         SEQUENCE:2\r\n\
         ORGANIZER;CN=Boss:mailto:boss@example.com\r\n\
         ATTENDEE;CN=Boss;PARTSTAT=ACCEPTED:mailto:boss@example.com\r\n\
-        ATTENDEE;CN=Hari;PARTSTAT=TENTATIVE:mailto:Hari@Example.com\r\n\
+        ATTENDEE;CN=Sam;PARTSTAT=TENTATIVE:mailto:Sam@Example.com\r\n\
         END:VEVENT\r\n\
         END:VCALENDAR\r\n";
 
@@ -1781,8 +1781,8 @@ mod tests {
     }
 
     fn me() -> Me {
-        let mut account = Account::new(Provider::ICloud, "hari@example.com");
-        account.display_name = "Hari".into();
+        let mut account = Account::new(Provider::ICloud, "sam@example.com");
+        account.display_name = "Sam".into();
         Me::of(&account)
     }
 
@@ -1853,7 +1853,7 @@ mod tests {
             end: at(date(2026, 10, 5), 9, 30, NY),
             all_day: false,
             tz: NY.into(),
-            attendees: vec![Attendee { name: "Sam".into(), ..Attendee::new("sam@example.com") }],
+            attendees: vec![Attendee { name: "Dana".into(), ..Attendee::new("dana@example.com") }],
             recurrence: Some(Recurrence {
                 weekdays: vec![Weekday::Monday, Weekday::Wednesday],
                 until: Some(date(2026, 12, 31)),
@@ -1874,8 +1874,8 @@ mod tests {
             "SEQUENCE:0",
             "LOCATION:Room 2\\, the small one",
             "DESCRIPTION:Agenda: budget\\, hiring\\; then\\nwhatever is left",
-            "ORGANIZER;CN=Hari:mailto:hari@example.com",
-            "ATTENDEE;CN=Sam;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:sam@example.com",
+            "ORGANIZER;CN=Sam:mailto:sam@example.com",
+            "ATTENDEE;CN=Dana;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:dana@example.com",
             "BEGIN:VTIMEZONE",
             "TZID:America/New_York",
         ] {
@@ -1915,7 +1915,7 @@ mod tests {
                 .iter()
                 .map(|guest| (guest.email.as_str(), guest.name.as_str()))
                 .collect::<Vec<_>>(),
-            vec![("sam@example.com", "Sam")],
+            vec![("dana@example.com", "Dana")],
         );
     }
 
@@ -1976,7 +1976,7 @@ mod tests {
         assert!(text.contains("RECURRENCE-ID;TZID=America/New_York:20261012T090000"), "{text}");
         assert!(text.contains("DTSTART;TZID=America/New_York:20261012T100000"), "{text}");
         assert!(
-            text.contains("ATTENDEE;CN=Sam;PARTSTAT=ACCEPTED:mailto:sam@example.com"),
+            text.contains("ATTENDEE;CN=Dana;PARTSTAT=ACCEPTED:mailto:dana@example.com"),
             "a guest who already answered keeps the answer: {text}"
         );
         let revised = text.matches("SEQUENCE:1").count();
@@ -2110,8 +2110,8 @@ mod tests {
         assert_eq!(
             editable.draft.attendees,
             vec![Attendee {
-                email: "Hari@Example.com".into(),
-                name: "Hari".into(),
+                email: "Sam@Example.com".into(),
+                name: "Sam".into(),
                 response: Some(AttendeeResponse::Tentative),
             }],
             "the organiser's own ATTENDEE line is not a guest"

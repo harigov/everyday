@@ -434,11 +434,11 @@ mod tests {
         for i in 0..40u64 {
             partial.push(said(Track::System, 300_000 + i * 10_000, &format!("filler {i}")));
         }
-        partial.push(said(Track::System, 800_000, "Thanks, Priya, that helps."));
+        partial.push(said(Track::System, 800_000, "Thanks, Petra, that helps."));
         partial.sort_by_key(|s| std::cmp::Reverse(s.start_ms));
-        let text = excerpt_of(&partial, "Hari", &["priya".to_string()], 6_000);
-        assert!(text.starts_with("[00:01] Hari: Morning all."));
-        assert!(text.contains("Others: Thanks, Priya"));
+        let text = excerpt_of(&partial, "Sam", &["petra".to_string()], 6_000);
+        assert!(text.starts_with("[00:01] Sam: Morning all."));
+        assert!(text.contains("Others: Thanks, Petra"));
         assert!(text.contains("[...]"));
         assert!(!text.contains("filler 5"));
         // The neighbour before the name is kept with it.

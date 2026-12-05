@@ -567,7 +567,7 @@ async fn another_change_without_what_to_change_types_nothing() {
 #[tokio::test]
 async fn write_that_types_a_message_of_the_kind_asked_for_and_hands_it_back_for_a_follow_up() {
     let message =
-        "Hi Sam,\n\nI'm not feeling well today, and I'll reach out tomorrow.\n\nBest,\nHari";
+        "Hi Sam,\n\nI'm not feeling well today, and I'll reach out tomorrow.\n\nBest,\nSam";
     let model = fake_model(Script::new(
         &[(
             "write_message",

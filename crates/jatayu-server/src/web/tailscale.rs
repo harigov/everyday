@@ -337,7 +337,7 @@ mod tests {
     fn status_reads_the_fields_web_access_needs() {
         let status: Status = serde_json::from_str(
             r#"{"BackendState":"Running","Self":{"DNSName":"box.tail1.ts.net.",
-                "TailscaleIPs":["100.70.65.114","fd7a:115c:a1e0::a901:4197"],"UserID":42},
+                "TailscaleIPs":["100.64.0.5","fd7a:115c:a1e0::5"],"UserID":42},
                 "CertDomains":["box.tail1.ts.net"]}"#,
         )
         .unwrap();

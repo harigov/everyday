@@ -65,7 +65,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Pinned: changing it changes every story's dedupe key, which would make
 /// every feed's whole backlog arrive again as new.
-pub const NEWS_KEY_LABEL: &str = "everyday.news.key.v1";
+pub const NEWS_KEY_LABEL: &str = "jatayu.news.key.v1";
 
 // ── Sources ──────────────────────────────────────────────────────────────
 

@@ -43,12 +43,10 @@ use std::fmt::Write as _;
 
 /// What every exported event's `UID` ends in.
 ///
-/// Still the application's old name, and on purpose: a calendar program that
-/// imported an earlier export knows each event by this `UID`, and a new
-/// spelling would make every event in the next import a duplicate of itself.
-/// An identity already handed out, like the labels records are sealed under,
-/// not a name to keep current.
-const UID_DOMAIN: &str = "everyday";
+/// Never change it: a calendar program that imported an earlier export knows
+/// each event by this `UID`, and a new spelling would make every event in the
+/// next import a duplicate of itself.
+const UID_DOMAIN: &str = "jatayu";
 
 /// Builds one `VCALENDAR`.
 pub struct Ics {
@@ -286,51 +284,6 @@ mod tests {
             Some("Europe/London"),
             "the zone the record was kept in, carried separately"
         );
-    }
-
-    /// A file exported under either former name -- Karma Yoga's
-    /// `X-KARMAYOGA-*`, Every Day's `X-EVERYDAY-*` -- still comes back with
-    /// the publisher's uid and the zone the record was kept in.
-    #[test]
-    fn a_calendar_exported_before_either_rename_reads_back_the_same() {
-        let mut ics = Ics::new("Work");
-        ics.event(&write_test_event());
-        let current = ics.finish();
-        for former in crate::legacy::FORMERS {
-            let old = former.ics_uid.trim_end_matches("UID");
-            let text = current.replace("X-JATAYU-", old);
-            assert!(text.contains(former.ics_uid) && text.contains(former.ics_tz));
-            assert!(!text.contains("X-JATAYU-"));
-
-            let parsed = parse(&text);
-            assert_eq!(parsed.events[0].uid, "uid-1", "{}", former.product);
-            assert_eq!(
-                parsed.events[0].display_tz.as_deref(),
-                Some("Europe/London"),
-                "{}",
-                former.product
-            );
-        }
-    }
-
-    /// No exporter wrote two spellings of the same property, but if a file
-    /// has them the newest name wins, whichever comes first in the file.
-    #[test]
-    fn the_newest_spelling_of_a_property_wins() {
-        let mut ics = Ics::new("Work");
-        ics.event(&write_test_event());
-        let text = ics.finish();
-        let with = |lines: &str| text.replacen("END:VEVENT", &format!("{lines}END:VEVENT"), 1);
-
-        // An older name after the current one changes nothing.
-        let parsed = parse(&with("X-EVERYDAY-UID:old\r\nX-KARMAYOGA-TZ:Asia/Kolkata\r\n"));
-        assert_eq!(parsed.events[0].uid, "uid-1");
-        assert_eq!(parsed.events[0].display_tz.as_deref(), Some("Europe/London"));
-
-        // Between the two former names, Karma Yoga's is the newer.
-        let only_old = text.replace("X-JATAYU-UID", "X-EVERYDAY-UID");
-        let both = only_old.replacen("END:VEVENT", "X-KARMAYOGA-UID:newer\r\nEND:VEVENT", 1);
-        assert_eq!(parse(&both).events[0].uid, "newer");
     }
 
     /// The instant survives the trip, and so does the zone it is shown in.

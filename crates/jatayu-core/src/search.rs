@@ -807,7 +807,7 @@ mod tests {
         let mut note = Note::new("Design sync");
         note.body = RichDoc::from_plain_text("nothing much written by hand");
         let mut idx = SearchIndex::default();
-        idx.insert_note_with_extra(&note, "Priya: let's ship on Friday");
+        idx.insert_note_with_extra(&note, "Petra: let's ship on Friday");
 
         assert_eq!(idx.search("friday", 10).len(), 1, "transcript words must be findable");
         let hit = &idx.search("friday", 10)[0];

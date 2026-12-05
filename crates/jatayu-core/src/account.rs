@@ -271,10 +271,7 @@ pub const MAX_SIGNATURE_BYTES: usize = 8_000;
 /// iCloud, Fastmail or Yahoo, or a plain one for a self-hosted server that
 /// has no OAuth story at all.
 // `rename_all` names the variants, `rename_all_fields` the fields inside
-// them. Without the second, `client_id` went out in snake_case against an
-// interface sending `clientId`, and no OAuth account -- Google, Microsoft --
-// could be saved at all ("missing field `client_id`"). The aliases keep any
-// record sealed in the old spelling readable.
+// them: the interface sends `clientId`, not `client_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -285,11 +282,8 @@ pub enum AuthMethod {
         /// to be visible in a redirect URL -- but kept on the record rather
         /// than in `AccountSecret` because it is configuration, not a
         /// credential: knowing it lets nobody sign in as anybody.
-        #[serde(alias = "client_id")]
         client_id: String,
-        #[serde(alias = "auth_url")]
         auth_url: String,
-        #[serde(alias = "token_url")]
         token_url: String,
         scopes: Vec<String>,
     },
@@ -1047,15 +1041,6 @@ mod tests {
             "what the interface sends and reads"
         );
         assert_eq!(serde_json::from_value::<AuthMethod>(wire).unwrap(), auth);
-
-        let sealed = serde_json::json!({
-            "type": "oAuth",
-            "client_id": "id",
-            "auth_url": "https://a",
-            "token_url": "https://t",
-            "scopes": ["s"],
-        });
-        assert_eq!(serde_json::from_value::<AuthMethod>(sealed).unwrap(), auth);
     }
 
     #[test]

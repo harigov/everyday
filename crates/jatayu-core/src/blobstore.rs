@@ -17,7 +17,7 @@
 //! # The container format
 //!
 //! ```text
-//!   magic "EVDB" | ver u8 | rsv u8 | chunk u32 | overhead u32 | len u64 | pad
+//!   magic "JTYB" | ver u8 | rsv u8 | chunk u32 | overhead u32 | len u64 | pad
 //!   chunk 0 sealed
 //!   chunk 1 sealed
 //!   ...
@@ -54,7 +54,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const MAGIC: &[u8; 4] = b"EVDB";
+const MAGIC: &[u8; 4] = b"JTYB";
 const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 24;
 
@@ -63,7 +63,7 @@ pub const HEADER_LEN: usize = 24;
 pub const CHUNK_SIZE: u32 = 256 * 1024;
 
 fn chunk_aad(id: BlobId, index: u64, count: u64) -> Vec<u8> {
-    format!("everyday.blob.v1:{id}:{index}/{count}").into_bytes()
+    format!("jatayu.blob.v1:{id}:{index}/{count}").into_bytes()
 }
 
 /// How many chunks a payload of `plain_len` bytes occupies.
@@ -104,7 +104,7 @@ pub fn address(cipher: &dyn Cipher, bytes: &[u8]) -> BlobId {
 }
 
 /// The [`Cipher::derive_subkey`] label for [`address`].
-const BLOB_ADDRESS_LABEL: &str = "everyday 2026-10 blob address v1";
+const BLOB_ADDRESS_LABEL: &str = "jatayu 2026-10 blob address v1";
 
 /// [`address`], for a payload that arrives in pieces: feed the hasher every
 /// piece in order and what it finalises to is the id `address` gives the
@@ -639,7 +639,7 @@ mod tests {
     /// every stored blob a new address.
     #[test]
     fn blob_address_label_is_pinned() {
-        assert_eq!(BLOB_ADDRESS_LABEL, "everyday 2026-10 blob address v1");
+        assert_eq!(BLOB_ADDRESS_LABEL, "jatayu 2026-10 blob address v1");
     }
 
     fn store(dir: &Path, encrypted: bool) -> FileBlobStore {
@@ -683,7 +683,7 @@ mod tests {
         // to reproduce, and 64 zero hex digits is checkable by inspection.
         let id = BlobId([0u8; 32]);
         let zeros = "0".repeat(64);
-        assert_eq!(chunk_aad(id, 3, 9), format!("everyday.blob.v1:{zeros}:3/9").into_bytes());
+        assert_eq!(chunk_aad(id, 3, 9), format!("jatayu.blob.v1:{zeros}:3/9").into_bytes());
     }
 
     fn pseudorandom(n: usize) -> Vec<u8> {

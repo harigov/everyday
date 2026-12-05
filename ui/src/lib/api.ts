@@ -1480,9 +1480,6 @@ export const api = {
   /** Prepare the brief for an event now, or again. Gathers, then asks the
    *  medium model to write it up; may take several seconds. */
   prepareMeetingBrief: (eventId: EventId) => call('prepareMeetingBrief', { eventId }),
-  // `setTranscriberKey` is gone from here, though the command stays for older
-  // clients: the speech model's key is set on its card in Settings → Models,
-  // through `setModelKey('speech', …)`.
   /** Renders with the real model -- may be slow, and may fail. */
   previewMeetingTemplate: (body: string) => call('previewMeetingTemplate', { body }),
   /** Probe the platform's speech model, as saved in Settings → Models. Rejects
@@ -3132,8 +3129,6 @@ export const api = {
   deleteAlbum: (id: AlbumId) => call('deleteAlbum', { id }),
   addToAlbum: (id: AlbumId, files: FileId[]) => call('addToAlbum', { id, files }),
   removeFromAlbum: (id: AlbumId, files: FileId[]) => call('removeFromAlbum', { id, files }),
-  /** Move pictures kept inside entries, notes and messages into the folder. */
-  bringInAttachments: () => call('bringInAttachments', {}),
   saveMailPartToFiles: (messageId: string, part: string, dir?: string) =>
     call('saveMailPartToFiles', { messageId, part, dir }),
   restoreFileFromBackup: (id: FileId) => call('restoreFileFromBackup', { id }),

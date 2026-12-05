@@ -168,47 +168,6 @@ fn a_tracker_saved_with_nonsense_in_it_is_tidied_on_the_way_in() {
     assert_eq!(vault.save_tracker(&nameless).unwrap_err().code(), "invalid");
 }
 
-#[test]
-fn definitions_left_inside_a_journal_are_moved_once_and_then_left_alone() {
-    // The one migration in the application that cannot be a SQL step:
-    // the definitions are inside a sealed journal payload, and nothing
-    // running against the database can read a word of it.
-    let dir = tempfile::tempdir().unwrap();
-    let vault = vault(dir.path());
-
-    let mut journal = jatayu_core::Journal::new("Health");
-    let old = jatayu_core::Tracker::new("Sertraline", jatayu_core::TrackerKind::Dose);
-    let old_id = old.id;
-    journal.trackers.push(old);
-    vault.save_journal(&journal).unwrap();
-
-    // A reading written against it before the move, which must still
-    // resolve afterwards.
-    let day = jiff::civil::Date::constant(2026, 3, 14);
-    let reading = jatayu_core::Reading::on(old_id, day, 50.0);
-    // Saved through the store rather than the vault, because the vault
-    // refuses a reading whose tracker it cannot find -- which is the
-    // state a pre-migration vault is in.
-    vault.with_store(|s| s.trackers().expect("a tracking backend").put_reading(&reading)).unwrap();
-
-    assert_eq!(vault.migrate_journal_trackers().unwrap(), 1);
-
-    let moved = vault.tracker(old_id).expect("the definition is a record now");
-    assert_eq!(moved.name, "Sertraline");
-    let after = vault.journal(journal.id).unwrap();
-    assert!(after.trackers.is_empty(), "the old field is emptied as it is read");
-    assert!(after.shows(old_id), "and the journal keeps drawing its chip");
-    assert_eq!(vault.reading(reading.id).unwrap().value, 50.0);
-
-    // Idempotent: a second run finds nothing to do, and cannot undo the
-    // edits made to what the first one moved.
-    let mut edited = vault.tracker(old_id).unwrap();
-    edited.name = "Sertraline 50".into();
-    vault.save_tracker(&edited).unwrap();
-    assert_eq!(vault.migrate_journal_trackers().unwrap(), 0);
-    assert_eq!(vault.tracker(old_id).unwrap().name, "Sertraline 50");
-}
-
 // ---- derived trackers ------------------------------------------------------
 //
 // A tracker whose readings are worked out from records the vault already

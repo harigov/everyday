@@ -107,9 +107,9 @@ Everything later depends on this. Each item is a test that passes on today's
 literally, one line per value, with no derivation from enum names:
 
 - every `*_aad` function's output for a fixed id, all ~40 labels
-  (`everyday.task.v1:<id>`, `everyday.run.v1:…`, `everyday.log.v1:…`,
-  `everyday.kind.v1:…`, `everyday.op.v1:…`, `everyday.message.v1:…`,
-  `everyday.mail_message.v1:…`, and the singleton labels)
+  (`jatayu.task.v1:<id>`, `jatayu.run.v1:…`, `jatayu.log.v1:…`,
+  `jatayu.kind.v1:…`, `jatayu.op.v1:…`, `jatayu.message.v1:…`,
+  `jatayu.mail_message.v1:…`, and the singleton labels)
 - `store-sql`'s `RecordKind::as_str` values (the `purposes.record_kind` column)
 - `record_secrets.owner_kind` values
 - `Purpose` kind column strings (`purpose.rs` `kind_str`)
@@ -412,7 +412,7 @@ A PR in this plan merges only when all of these are true:
 - [ ] Any UI change: a headless before/after screenshot of the affected app in
       mock mode.
 - [ ] Known flakes are not "fixed" by the refactor or blamed on it:
-  - `format.test` fails in the evening in Pacific time (UTC date vs local
+  - `format.test` fails in the evening in a timezone behind UTC (UTC date vs local
     "Today")
   - `meetings_spool` intermittently reports "expected a failure: Null"
 

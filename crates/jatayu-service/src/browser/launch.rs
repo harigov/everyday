@@ -402,21 +402,12 @@ pub fn launch_in(
 /// Remove profiles left behind by a process that has gone -- one that
 /// crashed, or quit with a browser open -- and any of ours older than a day.
 /// A profile's name carries the id of the process that made it.
-///
-/// A profile a build under a former name left (`karmayoga-browser-…`,
-/// `everyday-browser-…`) is swept by the same rules: one whose process still
-/// runs is some other copy's session, and is left to it.
 fn sweep(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     let day = std::time::Duration::from_secs(24 * 60 * 60);
-    let prefixes: Vec<&str> = std::iter::once(PROFILE_PREFIX)
-        .chain(crate::scratch::former_prefixes(PROFILE_PREFIX))
-        .collect();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(rest) =
-            name.to_str().and_then(|n| prefixes.iter().find_map(|prefix| n.strip_prefix(prefix)))
-        else {
+        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(PROFILE_PREFIX)) else {
             continue;
         };
         let owner = rest.split('-').next().and_then(|pid| pid.parse::<u32>().ok());
@@ -465,23 +456,6 @@ mod tests {
         assert!(ours.exists());
         assert!(!gone.exists());
         assert!(other.exists());
-    }
-
-    /// A profile a build under either former name left is swept like one of
-    /// ours: gone with its process, kept while that still runs.
-    #[test]
-    fn a_profile_a_former_name_left_is_swept_the_same_way() {
-        let root = tempfile::tempdir().unwrap();
-        let gone = |prefix: &str| root.path().join(format!("{prefix}{}-a", i32::MAX - 1));
-        let (karma_yoga, every_day) = (gone("karmayoga-browser-"), gone("everyday-browser-"));
-        let running = root.path().join(format!("karmayoga-browser-{}-b", std::process::id()));
-        for dir in [&karma_yoga, &every_day, &running] {
-            std::fs::create_dir(dir).unwrap();
-        }
-        sweep(root.path());
-        assert!(!karma_yoga.exists());
-        assert!(!every_day.exists());
-        assert!(running.exists(), "its process is still running");
     }
 
     /// Nothing the deployment configured for the server reaches a page's

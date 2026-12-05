@@ -1,6 +1,6 @@
 # Voice assistant reliability: waking, ending, hearing, typing
 
-Hari's four complaints about the voice assistant (Nov 23 2026), what was
+The owner's four complaints about the voice assistant (Nov 23 2026), what was
 behind each, and the fix. The sessions are voice mode's
 (`jatayu_service::voice::session`), opened by the window, the talk key or
 the wake word (`jatayu-app` `talk/`, `wake.rs`).
@@ -128,11 +128,11 @@ refused the keyboard, and nothing was typed.
 
 ## 5. Writing by voice (Nov 24 2026)
 
-Hari's follow-up: select text anywhere and say "improve this", "simplify
+The owner's follow-up: select text anywhere and say "improve this", "simplify
 this", "make this concise", "correct the grammar" or any other change; and
 "write that I'm not feeling well and will reach out tomorrow" for a proper
-message in his voice. "Type" is his exact words; "write" is a message made
-properly, shaped by whether he says email, Slack or message.
+message in their voice. "Type" is their exact words; "write" is a message made
+properly, shaped by whether they say email, Slack or message.
 
 - **Reading the selection without focus** (`portal::copy_selection`): the
   RemoteDesktop session with the clipboard presses **Ctrl+Insert** -- copy in
@@ -149,7 +149,7 @@ properly, shaped by whether he says email, Slack or message.
 - **The writing** (`deskwrite`): a rewrite is writing help's own editor
   prompt and layout check on the medium model (new `WritingAction::Simplify`
   and `Custom` with `WritingAssist::instruction`); a message is written in
-  his voice from mail's voice machinery (style guide, learned notes, his own
+  their voice from mail's voice machinery (style guide, learned notes, their own
   "how I sound") where an account allows writing, plainly warm otherwise,
   with kind rules: an email has a greeting and sign-off, a chat message and a
   text have none. Both kept as `WritingAssist` records like the popup's.

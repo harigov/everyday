@@ -35,9 +35,9 @@ use std::sync::Arc;
 use jatayu_core::Vault;
 use jatayu_core::files::disk;
 use jatayu_core::files::{
-    Album, AlbumView, FileEntry, FileFilter, FileOrigin, FilePage, FileQuery, FileSort, FileStatus,
-    FileStorage, FileUpdate, FileUse, FilesFacets, FilesSettings, FilesUsage, FolderListing,
-    FolderState, ImportOptions, LegacyReport, LegacySummary, ScanReport, UploadTicket,
+    Album, AlbumView, FileEntry, FileOrigin, FilePage, FileQuery, FileStatus, FileStorage,
+    FileUpdate, FileUse, FilesFacets, FilesSettings, FilesUsage, FolderListing, FolderState,
+    ImportOptions, ScanReport, UploadTicket,
 };
 use jatayu_core::id::{AlbumId, FileId, MailMessageId};
 use jiff::Timestamp;
@@ -68,8 +68,6 @@ pub struct FilesStatus {
     pub scanning: bool,
     pub last_scan: Option<Timestamp>,
     pub last_report: Option<ScanReport>,
-    /// Pictures and files still kept the old way, inside records.
-    pub legacy: LegacySummary,
     /// Whether this caller is the shell on the vault's own machine, and so
     /// may pick files by path (`import_files`) and open them in another
     /// program. A paired device or a browser uploads instead.
@@ -321,7 +319,6 @@ fn status_of(vault: &Vault, local: bool) -> jatayu_core::Result<FilesStatus> {
             scanning: false,
             last_scan: None,
             last_report: None,
-            legacy: LegacySummary::default(),
             local,
             seals_everything: jatayu_core::host::is_multi_user(),
         });
@@ -335,38 +332,9 @@ fn status_of(vault: &Vault, local: bool) -> jatayu_core::Result<FilesStatus> {
         scanning: files::task::scanning(vault),
         last_scan: last.as_ref().map(|(at, _)| *at),
         last_report: last.map(|(_, report)| report),
-        legacy: legacy_summary(vault)?,
         local,
         seals_everything: jatayu_core::host::is_multi_user(),
     })
-}
-
-/// How many pictures are still kept the old way, counted once per vault per
-/// process and remembered: counting opens every entry, note and message,
-/// which on a large vault is seconds, and the Files app reads its status on
-/// every visit. The number only ever falls -- a vault with a catalog keeps
-/// every new picture in it -- so the one thing that changes it,
-/// [`bring_in_attachments`], forgets the count ([`forget_legacy_summary`]).
-fn legacy_summary(vault: &Vault) -> jatayu_core::Result<LegacySummary> {
-    let key = vault.path().to_path_buf();
-    if let Some(known) = legacy_counts().get(&key) {
-        return Ok(known.clone());
-    }
-    let summary = vault.legacy_attachments()?;
-    legacy_counts().insert(key, summary.clone());
-    Ok(summary)
-}
-
-fn forget_legacy_summary(vault: &Vault) {
-    legacy_counts().remove(vault.path());
-}
-
-fn legacy_counts()
--> std::sync::MutexGuard<'static, std::collections::HashMap<std::path::PathBuf, LegacySummary>> {
-    static COUNTS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, LegacySummary>>,
-    > = std::sync::OnceLock::new();
-    COUNTS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 async fn files_status(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<FilesStatus> {
@@ -867,44 +835,6 @@ async fn remove_from_album(svc: Arc<Service>, ctx: Ctx, args: AlbumFiles) -> Com
     .await
 }
 
-/// Bring pictures and files kept the old way, inside entries, notes and
-/// messages, into the files folder. Answers when they are written; what they
-/// say about themselves is read, and their thumbnails drawn, afterwards.
-async fn bring_in_attachments(
-    svc: Arc<Service>,
-    _ctx: Ctx,
-    _args: Nothing,
-) -> CommandResult<LegacyReport> {
-    let vault = svc.require_unlocked()?;
-    let (report, created) = {
-        let vault = vault.clone();
-        blocking(move || {
-            let report = vault.bring_in_attachments();
-            forget_legacy_summary(&vault);
-            let report = report?;
-            // The files it made are the newest the catalog has.
-            let created: Vec<FileId> = if report.files == 0 {
-                Vec::new()
-            } else {
-                let query = FileQuery {
-                    filter: FileFilter {
-                        sort: FileSort::Added,
-                        descending: true,
-                        limit: Some(report.files),
-                        ..FileFilter::default()
-                    },
-                    ..FileQuery::default()
-                };
-                vault.files(&query)?.files.into_iter().map(|f| f.id).collect()
-            };
-            Ok((report, created))
-        })
-        .await?
-    };
-    files::probe_later(&svc, &vault, created);
-    Ok(report)
-}
-
 /// Keep a mail attachment as a file. Reads mail, so wants `Mail` as well as
 /// `Files`.
 async fn save_mail_part_to_files(
@@ -1290,12 +1220,6 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: AlbumFiles, returns: "void",
         signature: &[("id", "string", true), ("files", "string[]", true)],
         run: remove_from_album,
-    },
-    command! {
-        name: "bring_in_attachments", scope: Files, effect: Write,
-        change: File / Created,
-        args: Nothing, returns: "LegacyReport", signature: &[],
-        run: bring_in_attachments,
     },
     command! {
         name: "save_mail_part_to_files", scope: Files, effect: Write,

@@ -34,13 +34,6 @@
 //! adding it would have cleared every account's tick the day somebody chose
 //! a transcriber, for a destination no mail goes to -- and it is counted only
 //! where a key may be kept for it: [`crate::llm::ModelSettings::all_endpoints`].
-//!
-//! # Carried over once
-//!
-//! A vault from before this kept the choice in
-//! [`crate::meeting::MeetingSettings`] and its key under a secret of its own.
-//! Both are moved at unlock, by `Vault::carry_over_speech`, and
-//! [`crate::meeting::MeetingSettings::speech_moved`] records that they were.
 
 pub mod words;
 
@@ -296,10 +289,7 @@ impl std::fmt::Debug for SpeechAccess {
 #[serde(rename_all = "camelCase")]
 pub enum LocalVoice {
     /// Gradium's Phonon 31M: English, the [`PHONON_SPEAKERS`], many times
-    /// quicker than it speaks on a CPU. Settings saved while the voice here
-    /// was Supertonic 3 (`supertonic3`, retired once Supertone stopped
-    /// maintaining it) read as this, keeping their speaker number.
-    #[serde(alias = "supertonic3")]
+    /// quicker than it speaks on a CPU.
     Phonon,
     /// hexgrad's Kokoro 82M v1.0: English, the [`KOKORO_SPEAKERS`], a few
     /// times quicker than it speaks on a CPU. Slower than Phonon and a larger
@@ -344,9 +334,7 @@ impl LocalVoice {
 /// Phonon's English speakers, by the names Gradium gives them, in the order
 /// a [`SynthesiserConfig::Local`]'s `speaker` counts them, the first the
 /// default: twelve American voices, then thirteen British. The first ten are
-/// five women and then five men because Supertonic's ten were five higher
-/// voices and then five lower, so a speaker number saved for it lands on a
-/// voice of the same kind. Each is one file in the voice's download, named
+/// five women and then five men. Each is one file in the voice's download, named
 /// for it in lower case. The settings pane's list
 /// (`ui/src/components/ModelsPanel.svelte`) is in the same order, which a
 /// test in `jatayu-service` holds it to.
@@ -807,24 +795,6 @@ mod tests {
         assert!(TranscriberConfig::OpenAi { model: "gpt-4o-transcribe".into() }.validate().is_ok());
         // Not downloaded yet is not a reason to refuse: it is chosen first.
         assert!(TranscriberConfig::Local { model: LocalModel::WhisperTurbo }.validate().is_ok());
-    }
-
-    #[test]
-    fn a_voice_saved_as_supertonic_reads_as_phonon_with_its_speaker() {
-        let saved = serde_json::json!({ "type": "local", "voice": "supertonic3", "speaker": 7 });
-        let read: SynthesiserConfig = serde_json::from_value(saved).unwrap();
-        assert_eq!(read, SynthesiserConfig::Local { voice: LocalVoice::Phonon, speaker: 7 });
-        assert_eq!(serde_json::to_value(&read).unwrap()["voice"], "phonon");
-    }
-
-    /// Supertonic's speakers 0-4 were its higher voices and 5-9 its lower
-    /// ones; the speakers they become are women and men the same way round.
-    #[test]
-    fn a_supertonic_speaker_becomes_a_voice_of_the_same_kind() {
-        let women = ["Harper", "Everly", "Hadley", "Delia", "Juniper"];
-        let men = ["Miles", "Preston", "Trevor", "Easton", "Micah"];
-        assert_eq!(PHONON_SPEAKERS[..5], women);
-        assert_eq!(PHONON_SPEAKERS[5..10], men);
     }
 
     #[test]

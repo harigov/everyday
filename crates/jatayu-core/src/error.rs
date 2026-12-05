@@ -24,7 +24,15 @@ pub enum Error {
     #[error("no vault found at {0}")]
     NoVault(PathBuf),
 
-    #[error("unsupported vault format version {found} (this build understands up to {supported})")]
+    #[error(
+        "unsupported vault version {found} (this build reads version {supported}){}",
+        if *found < *supported {
+            "; this vault was made before Jatayu 1.0 -- upgrade it once with `jatayu-upgrade`, \
+             built from the source (see the README; vaults kept in SQLite only)"
+        } else {
+            "; it was made by a newer Jatayu"
+        }
+    )]
     UnsupportedVaultVersion { found: u32, supported: u32 },
 
     #[error("unknown storage backend {0:?}")]

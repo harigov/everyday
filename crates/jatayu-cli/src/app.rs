@@ -13,13 +13,6 @@ use crate::{mcp_pipe, verbs::prompt_password};
 use jatayu_core::{Error, Result};
 
 pub fn run(cli: Cli) -> Result<()> {
-    // Before anything resolves a folder: resolving one is what carries an
-    // installation made under an earlier name across, and a dry run has to
-    // look first.
-    if let Command::Migrate { dry_run } = &cli.command {
-        return verbs::migrate(*dry_run);
-    }
-
     // A server holding several people's vaults, and the verbs that run it.
     // Dispatched before any single vault is looked for: there is none, and
     // that is the point -- each person's vault is theirs, opened when they
@@ -190,7 +183,6 @@ pub fn run(cli: Cli) -> Result<()> {
         }
         Command::Show { id, json } => verbs::show(&vault, &id, json),
         Command::Search { query, limit } => verbs::search(&vault, &query.join(" "), limit),
-        Command::Attach { id, file } => verbs::attach(&vault, &id, &file),
         Command::Delete { id } => verbs::delete(&vault, &id),
         Command::Export { path, parts, no_media, list } => {
             verbs::export(&vault, path.as_deref(), parts, !no_media, list)
@@ -217,7 +209,6 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Serve { .. } => unreachable!("handled above"),
         Command::Mcp { .. } => unreachable!("handled above"),
         Command::Users(_) | Command::Admin(_) => unreachable!("handled above"),
-        Command::Migrate { .. } => unreachable!("handled above"),
         Command::Do { name, arguments, list, confirm_destructive } => {
             verbs::run_tool(vault, name, &arguments, list, confirm_destructive)
         }

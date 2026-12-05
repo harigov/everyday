@@ -70,7 +70,7 @@ const TEAM: Person[] = [
     status: 'accepted',
     organizer: true,
   }),
-  person('Priya Raman', 'priya@jatayu.example', {
+  person('Petra Raman', 'petra@jatayu.example', {
     detail: 'Design · on your team',
     status: 'tentative',
   }),
@@ -93,13 +93,13 @@ const SAMPLES: Record<string, () => Panel> = {
     kind: 'meeting',
     tone: 'attention',
     kicker: 'Meeting in 5 min',
-    title: 'Product sync with Josh and Priya',
+    title: 'Product sync with Josh and Petra',
     meter: false,
     busy: false,
     blocks: [
       {
         type: 'event',
-        title: 'Product sync with Josh and Priya',
+        title: 'Product sync with Josh and Petra',
         when: '10:00–10:30',
         date: 'Today',
         place: 'Room 4',
@@ -124,7 +124,7 @@ const SAMPLES: Record<string, () => Panel> = {
             detail: 'With Josh Miller',
             check: { action: 'done:mock-1', done: false },
           },
-          { text: 'Send Priya the offsite dates', check: { action: 'done:mock-2', done: true } },
+          { text: 'Send Petra the offsite dates', check: { action: 'done:mock-2', done: true } },
         ],
       },
       {
@@ -308,7 +308,7 @@ const SAMPLES: Record<string, () => Panel> = {
     kind: 'meeting',
     tone: 'listening',
     kicker: 'Taking notes',
-    title: 'Product sync with Josh and Priya',
+    title: 'Product sync with Josh and Petra',
     meter: true,
     busy: false,
     blocks: [
@@ -319,7 +319,7 @@ const SAMPLES: Record<string, () => Panel> = {
         folded: false,
         items: [
           { text: 'Josh: Q3 numbers final by Friday', detail: 'At 3 min' },
-          { text: 'Priya to shortlist offsite venues', detail: 'At 9 min' },
+          { text: 'Petra to shortlist offsite venues', detail: 'At 9 min' },
         ],
       },
       {
@@ -392,9 +392,9 @@ const SAMPLES: Record<string, () => Panel> = {
     blocks: [
       {
         type: 'note',
-        title: 'Product sync with Josh and Priya',
+        title: 'Product sync with Josh and Petra',
         excerpt:
-          'Agreed to freeze the Q3 numbers by Friday. The offsite moves to March; Priya shortlists venues. Both design roles open next week.',
+          'Agreed to freeze the Q3 numbers by Friday. The offsite moves to March; Petra shortlists venues. Both design roles open next week.',
         detail: 'In Notes · a 28-minute meeting',
       },
       {
@@ -410,7 +410,7 @@ const SAMPLES: Record<string, () => Panel> = {
           {
             id: 'p2',
             title: 'Shortlist three offsite venues',
-            detail: 'Priya Raman',
+            detail: 'Petra Raman',
             due: 'Next Wed',
             state: 'pending',
           },
@@ -438,8 +438,8 @@ const SAMPLES: Record<string, () => Panel> = {
     blocks: [
       {
         type: 'quote',
-        label: 'To Priya Raman · Offsite dates',
-        text: 'Hi Priya,\n\nThe offsite is moving to 12–13 March. Could you shortlist three venues near the station by next Wednesday?\n\nThanks,\nSam',
+        label: 'To Petra Raman · Offsite dates',
+        text: 'Hi Petra,\n\nThe offsite is moving to 12–13 March. Could you shortlist three venues near the station by next Wednesday?\n\nThanks,\nSam',
       },
     ],
     actions: [
@@ -524,7 +524,7 @@ const SAMPLES: Record<string, () => Panel> = {
     kind: 'meeting',
     tone: 'neutral',
     kicker: 'Notes stopped',
-    title: 'Product sync with Josh and Priya',
+    title: 'Product sync with Josh and Petra',
     body: 'Stopped by mistake? Resume carries on the same note.',
     meter: false,
     busy: false,
@@ -550,7 +550,7 @@ const SAMPLES: Record<string, () => Panel> = {
         text:
           'Morning! Two things before your 10:00. Your 2pm with Josh now overlaps the gym block you keep on Tuesdays, and the ' +
           'dentist moved to 4, so the afternoon is tight. I can move the gym to 6, or skip ' +
-          'it today and add a walk after lunch instead.\n\nAlso, Priya asked for the Q3 ' +
+          'it today and add a walk after lunch instead.\n\nAlso, Petra asked for the Q3 ' +
           'numbers by Friday; the draft is in your Files. Want me to move the gym to 6?',
       },
       {
@@ -578,7 +578,7 @@ const SAMPLES: Record<string, () => Panel> = {
       'on the fourth floor, and starts half an hour later than it said',
     body:
       'Bring the draft roadmap and the hiring plan. Josh will run the first half on the ' +
-      'numbers; Priya takes the second on what ships next quarter, and wants a decision on ' +
+      'numbers; Petra takes the second on what ships next quarter, and wants a decision on ' +
       'the offsite before the end. The call link is the same as before, for anyone not in ' +
       'the office that day.',
     meter: false,
@@ -603,7 +603,7 @@ const SAMPLES: Record<string, () => Panel> = {
           said('you', 'What’s left on my plate today?'),
           said(
             'assistant',
-            'Three things: the Q3 numbers for Josh, Priya’s offsite dates, and Lena at 4 pm.',
+            'Three things: the Q3 numbers for Josh, Petra’s offsite dates, and Lena at 4 pm.',
           ),
           said('you', 'Move the one with Lena to tomorrow and', true),
         ],
@@ -643,7 +643,7 @@ const SAMPLES: Record<string, () => Panel> = {
       {
         type: 'conversation',
         turns: [
-          said('you', 'When did Priya last write about the offsite?'),
+          said('you', 'When did Petra last write about the offsite?'),
           said('assistant', '', true),
         ],
       },
@@ -1130,7 +1130,7 @@ export function mockSource(search: string): PanelSource {
                   ? { ...block, turns: block.turns.filter((t) => t.text !== '') }
                   : block,
               ),
-              [said('assistant', 'So far: Priya will send the venues by Wednesday.')],
+              [said('assistant', 'So far: Petra will send the venues by Wednesday.')],
             ),
             'note',
             (input) => ({ ...input, busy: false }),

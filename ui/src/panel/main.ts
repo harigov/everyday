@@ -4,7 +4,6 @@
 // writing help's popup: the main window may be closed or on another workspace,
 // and the panel has to be on screen anyway. See
 // `crates/jatayu-app/src/panel/`.
-import '../lib/legacy'
 import '../styles/fonts.css'
 import '../styles/theme.css'
 import '../styles/themes.css'

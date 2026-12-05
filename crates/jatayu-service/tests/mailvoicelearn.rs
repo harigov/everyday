@@ -176,7 +176,7 @@ fn ago(hours: i64) -> Timestamp {
     now() - SignedDuration::from_hours(hours)
 }
 
-const OWN: &str = "hari@example.com";
+const OWN: &str = "sam@example.com";
 
 struct Env {
     svc: Arc<Service>,
@@ -300,7 +300,7 @@ async fn their_replies_are_read_beside_what_they_answered_and_what_was_offered()
     );
     answered(
         &e,
-        Address::new("Sam Lee", "sam@example.com"),
+        Address::new("Sam Lee", "lee@example.com"),
         "Lunch next week? I'm free Tuesday or Wednesday.",
         "Wednesday works. Noon?",
         20,

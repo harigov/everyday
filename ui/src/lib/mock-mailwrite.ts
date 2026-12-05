@@ -224,7 +224,7 @@ const LEARNED_NOTES = [
   'Declining: says no plainly, once, with one reason and no apology.',
   'Scheduling: turns down times before 10 and offers a time instead of asking for one.',
   'Thanking: signs off "Thanks" with colleagues and with nothing at all with family.',
-  'Everything else: replies are short, two or three sentences, opening with the first name ("Priya,"), never "Hope you are well".',
+  'Everything else: replies are short, two or three sentences, opening with the first name ("Petra,"), never "Hope you are well".',
 ]
 
 /** `learn_from_replies`: refused, saying why, as the real pass is when

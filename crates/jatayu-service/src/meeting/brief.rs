@@ -1612,8 +1612,8 @@ mod tests {
         let (svc, vault, _dir) = env();
         vault
             .save_profile(&jatayu_core::Profile {
-                first_name: "Hari".into(),
-                last_name: "Govardhanam".into(),
+                first_name: "Sam".into(),
+                last_name: "Weatherby".into(),
                 ..Default::default()
             })
             .unwrap();
@@ -1627,8 +1627,8 @@ mod tests {
              - Decided: no paid placements for now\n\
              - Open: who owns the migration\n\n\
              ## Next steps\n\
-             - **Hari Govardhanam:** Send Acme the revised pricing deck, by Fri 21 Nov\n\
-             - **Hari Govardhanam:** Book the room\n\
+             - **Sam Weatherby:** Send Acme the revised pricing deck, by Fri 21 Nov\n\
+             - **Sam Weatherby:** Book the room\n\
              - **Josh Smith:** Get legal sign-off\n",
         );
         // Accepting the note's task proposal made this one; the room was booked.
@@ -1719,7 +1719,7 @@ mod tests {
         enable(&vault, settings(false));
         let calendar = account_calendar(&vault);
         let soon = meeting(calendar.id, 5 * 60, &["Josh Smith <josh@acme.com>"]);
-        let started = meeting(calendar.id, -60, &["Priya <priya@acme.com>"]);
+        let started = meeting(calendar.id, -60, &["Petra <petra@acme.com>"]);
         seed(&vault, &soon);
         seed(&vault, &started);
         let fake = Arc::new(Fake::default());

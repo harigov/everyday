@@ -17,7 +17,7 @@
 //!   breath or a chair creaking is what ends up here as often as speech.
 //! - **What it was told is never handed on as what was said.** Qwen3-ASR,
 //!   given a clip it could not make out, has written its whole prompt --
-//!   "Hari talks to Karma. Coming up: Dentist." -- in the place of the
+//!   "Sam talks to Jatayu. Coming up: Dentist." -- in the place of the
 //!   words, over audio loud enough to pass for speech, and the conversation
 //!   showed it as the person's turn. A recogniser that read its prompt and
 //!   wrote it back over clear sound ([`Expected::read_back_in`]) hears the
@@ -146,7 +146,7 @@ fn faint(samples: &[i16]) -> bool {
 /// writes over near-silence. An utterance the detector heard clearly is
 /// somebody talking, and its words stay even when they are the prompt's --
 /// "Cancel the design review with Acme" while that review is coming up, or
-/// "Karma: start a timer" with the assistant's name in front like a label. A
+/// "Karla: start a timer" with the assistant's name in front like a label. A
 /// recogniser that was only told words to boost (Parakeet) cannot read
 /// anything back at all.
 fn words(segments: &[RawSegment], prompt: &str, read_prompt: bool, quiet: bool) -> String {
@@ -504,27 +504,27 @@ mod tests {
         assert_eq!(asked[0].1.prompt, "");
     }
 
-    fn karma() -> Expected {
+    fn karla() -> Expected {
         Expected {
-            prompt: "Hari talks to Karma. People: Priya Shah.".into(),
-            boosted: vec!["Karma".into(), "Priya Shah".into()],
+            prompt: "Sam talks to Jatayu. People: Petra Shah.".into(),
+            boosted: vec!["Karla".into(), "Petra Shah".into()],
         }
     }
 
     #[tokio::test]
     async fn the_words_to_expect_go_with_the_audio() {
-        let script = Scripted::new(vec![segment("Karma, call Priya", 0)]);
-        let heard = hearing_expecting(&script, None, karma()).hear(&loud(1_000)).await.unwrap();
-        assert_eq!(heard, "Karma, call Priya");
+        let script = Scripted::new(vec![segment("Karla, call Petra", 0)]);
+        let heard = hearing_expecting(&script, None, karla()).hear(&loud(1_000)).await.unwrap();
+        assert_eq!(heard, "Karla, call Petra");
         let asked = script.asked.lock().unwrap();
-        assert_eq!(asked[0].1.prompt, karma().prompt);
-        assert_eq!(asked[0].1.boosted, karma().boosted);
+        assert_eq!(asked[0].1.prompt, karla().prompt);
+        assert_eq!(asked[0].1.boosted, karla().boosted);
     }
 
     #[tokio::test]
     async fn the_words_to_expect_read_back_over_silence_are_not_words() {
-        let script = Scripted::new(vec![segment("People: Priya Shah.", 0)]);
-        let heard = hearing_expecting(&script, None, karma()).hear(&silent(1_000)).await.unwrap();
+        let script = Scripted::new(vec![segment("People: Petra Shah.", 0)]);
+        let heard = hearing_expecting(&script, None, karla()).hear(&silent(1_000)).await.unwrap();
         assert_eq!(heard, "");
     }
 
@@ -579,9 +579,9 @@ mod tests {
         // Said out loud, the prompt's own words are somebody talking: a
         // command about the review that is coming up, the name used like a
         // label in front of a request.
-        let prompt = "Hari talks to Karma. Coming up: Design review with Acme.";
+        let prompt = "Sam talks to Jatayu. Coming up: Design review with Acme.";
         let expected = Expected { prompt: prompt.into(), boosted: Vec::new() };
-        for said in ["Cancel design review with Acme", "Karma: start a timer"] {
+        for said in ["Cancel design review with Acme", "Karla: start a timer"] {
             let script = Scripted::new(vec![segment(said, 0)]);
             let heard = hearing_expecting(&script, None, expected.clone())
                 .hear(&loud(1_000))
@@ -597,40 +597,40 @@ mod tests {
         // over sound loud enough to be speech, and the conversation showed
         // it as the person's turn.
         let script = Scripted::reading(
-            "Hari talks to Karma. People: Priya Shah. How is the weather today?",
+            "Sam talks to Jatayu. People: Petra Shah. How is the weather today?",
             "How is the weather today?",
         );
-        let heard = hearing_expecting(&script, None, karma()).hear(&loud(1_000)).await.unwrap();
+        let heard = hearing_expecting(&script, None, karla()).hear(&loud(1_000)).await.unwrap();
         assert_eq!(heard, "How is the weather today?");
         let asked = script.asked.lock().unwrap();
         assert_eq!(asked.len(), 2);
-        assert_eq!(asked[0].1.prompt, karma().prompt);
+        assert_eq!(asked[0].1.prompt, karla().prompt);
         assert_eq!((asked[1].1.prompt.as_str(), asked[1].1.boosted.len()), ("", 0));
     }
 
     #[tokio::test]
     async fn over_near_silence_a_read_back_is_cleaned_as_before_and_not_heard_again() {
         // The prompt and nothing else goes.
-        let script = Scripted::reading("Hari talks to Karma.", "Thanks.");
-        let heard = hearing_expecting(&script, None, karma()).hear(&silent(1_000)).await.unwrap();
+        let script = Scripted::reading("Sam talks to Jatayu.", "Thanks.");
+        let heard = hearing_expecting(&script, None, karla()).hear(&silent(1_000)).await.unwrap();
         assert_eq!(heard, "");
         assert_eq!(script.calls.load(Ordering::SeqCst), 1, "not asked again over silence");
         // With words of its own, the line stays: nothing said is thrown away
         // for the prompt's words in it.
-        let said = "Hari talks to Karma. Remind me to call mum at five.";
+        let said = "Sam talks to Jatayu. Remind me to call mum at five.";
         let script = Scripted::reading(said, "unused");
-        let heard = hearing_expecting(&script, None, karma()).hear(&silent(1_000)).await.unwrap();
+        let heard = hearing_expecting(&script, None, karla()).hear(&silent(1_000)).await.unwrap();
         assert_eq!(heard, said);
         assert_eq!(script.calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
     fn a_read_back_is_heard_again_only_over_clear_sound() {
-        let told = karma();
-        assert_eq!(judge("Call Priya Shah.", &told, false), Heard::Words);
-        assert_eq!(judge("Hari talks to Karma.", &told, false), Heard::Again);
-        assert_eq!(judge("Hari talks to Karma.", &told, true), Heard::Words);
-        assert_eq!(judge("Hari talks to Karma.", &Expected::default(), false), Heard::Words);
+        let told = karla();
+        assert_eq!(judge("Call Petra Shah.", &told, false), Heard::Words);
+        assert_eq!(judge("Sam talks to Jatayu.", &told, false), Heard::Again);
+        assert_eq!(judge("Sam talks to Jatayu.", &told, true), Heard::Words);
+        assert_eq!(judge("Sam talks to Jatayu.", &Expected::default(), false), Heard::Words);
     }
 
     /// Writes the prompt back when told it, and fails when told nothing.
@@ -653,7 +653,7 @@ mod tests {
             let told = !hints.prompt.is_empty();
             Box::pin(async move {
                 if told {
-                    Ok(vec![segment("Hari talks to Karma. Call Priya Shah.", 0)])
+                    Ok(vec![segment("Sam talks to Jatayu. Call Petra Shah.", 0)])
                 } else {
                     Err(crate::error::CommandError::new("unavailable", "429"))
                 }
@@ -666,20 +666,20 @@ mod tests {
         let hearing = RemoteUtterances {
             transcriber: Arc::new(FailsAgain),
             language: None,
-            words: ExpectedWords::fixed(karma()),
+            words: ExpectedWords::fixed(karla()),
         };
         let heard = hearing.hear(&loud(1_000)).await.unwrap();
-        assert_eq!(heard, "Hari talks to Karma. Call Priya Shah.");
+        assert_eq!(heard, "Sam talks to Jatayu. Call Petra Shah.");
     }
 
     #[test]
     fn only_a_recogniser_that_read_the_prompt_can_read_it_back() {
-        let line = [segment("People: Priya Shah.", 0)];
-        let prompt = karma().prompt;
+        let line = [segment("People: Petra Shah.", 0)];
+        let prompt = karla().prompt;
         assert_eq!(words(&line, &prompt, true, true), "", "read back over silence");
         // Parakeet was told words to boost, not this prompt: what it wrote
         // over the same quiet is its own.
-        assert_eq!(words(&line, &prompt, false, true), "People: Priya Shah.");
+        assert_eq!(words(&line, &prompt, false, true), "People: Petra Shah.");
     }
 
     /// A segment from `start_ms` to `end_ms` that the server was `sure` of,

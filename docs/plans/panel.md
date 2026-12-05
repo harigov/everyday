@@ -204,7 +204,7 @@ laid by the supervisor; ask rather than edit.
 
 # The panel, second version (Nov 26 2026)
 
-Hari's asks: the panel (meeting card, voice typing, talk key) reimagined from
+The owner's asks: the panel (meeting card, voice typing, talk key) reimagined from
 first principles -- themed like the app, plainly *ours*, structured (an event
 drawn as an event, a task as a task, a note as a note; who said what kept
 apart; the mode and the tool at work shown), movable (dragged out of the way,
@@ -323,7 +323,7 @@ Used in the app process and, unchanged, in the child process.
     `x11_get_server_time`), then `webview.set_focus()`; release
     `set_accept_focus(false)`.
   - Wayland in-process fallback: GNOME already gives the window the keyboard.
-* **macOS full-screen** (Hari: there was a bug where the panel did not show
+* **macOS full-screen** (the owner: there was a bug where the panel did not show
   over full-screen apps; `overlay::float_over_full_screen` is the fix): keep
   calling it on the built window; after it, never call
   `set_always_on_top(false)`, `set_visible_on_all_workspaces(false)`,
@@ -546,7 +546,7 @@ adversarial read) changed these, on top of what is described above:
 
 ## Stuck, cut off, tall, slow and unclosable (Nov 30 2026)
 
-Hari reported the panel stuck (Stop and write notes would not press, nothing
+The owner reported the panel stuck (Stop and write notes would not press, nothing
 on the panel answered), the assistant's messages cut off with no way to read
 the rest, a recording card six rows tall, mail cards whose time sometimes did
 not go down and was slow when it did, and no way to put a card away.
@@ -593,7 +593,7 @@ not go down and was slow when it did, and no way to put a card away.
 
 ### A conversation stays up between the answer and the reply (Dec 2026)
 
-Hari: when the assistant reaches out on the panel and he answers, the panel
+The owner: when the assistant reaches out on the panel and the owner answers, the panel
 went away at once and came back a few seconds later with the reply. Each
 round of `proactive::contact::desk_conversation` was its own card: the press
 took it down, the turn ran, and the reply was a new card.

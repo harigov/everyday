@@ -489,56 +489,6 @@ impl Vault {
         self.wrote(RecordKind::Reading, reading.id);
         Ok(())
     }
-
-    /// Move the tracker definitions a pre-v7 vault kept inside its journals
-    /// into the trackers table, once.
-    ///
-    /// This is the one migration in the application that cannot be a SQL
-    /// step, and the reason is the whole design working as intended: the
-    /// definitions are inside a sealed journal payload, and no migration
-    /// running against the database can read a word of it. Only something
-    /// holding the data key can, which means it happens here, on unlock,
-    /// inside the write claim.
-    ///
-    /// Idempotent by construction. A journal's old list is cleared as it is
-    /// moved, so a second run finds nothing to do; and a tracker whose id is
-    /// already in the table is skipped rather than overwritten, so a vault
-    /// interrupted half way through does not lose the edits made to the half
-    /// that landed.
-    ///
-    /// Returns how many definitions were moved.
-    pub fn migrate_journal_trackers(&self) -> Result<usize> {
-        if !self.supports_trackers() || !self.is_writable() {
-            return Ok(0);
-        }
-        let journals = self.journals()?;
-        if journals.iter().all(|j| j.trackers.is_empty()) {
-            return Ok(0);
-        }
-        let existing: Vec<TrackerId> =
-            self.with_trackers(|t| t.list_trackers())?.into_iter().map(|t| t.id).collect();
-
-        let mut moved = 0;
-        for mut journal in journals {
-            if journal.trackers.is_empty() {
-                continue;
-            }
-            for tracker in std::mem::take(&mut journal.trackers) {
-                // A journal that drew a chip for it keeps drawing one: the
-                // move must be invisible, and the strip is the only thing
-                // anybody would notice.
-                journal.show(tracker.id);
-                if existing.contains(&tracker.id) {
-                    continue;
-                }
-                self.with_trackers(|t| t.put_tracker(&tracker))?;
-                moved += 1;
-            }
-            journal.touch();
-            self.save_journal(&journal)?;
-        }
-        Ok(moved)
-    }
 }
 
 /// One tracker, and each of its targets measured over its current period.

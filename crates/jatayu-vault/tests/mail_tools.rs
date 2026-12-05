@@ -462,7 +462,7 @@ fn a_draft_the_assistant_writes_carries_the_signature_and_keeps_it_when_rewritte
     let dir = tempfile::tempdir().unwrap();
     let v = vault(dir.path());
     let mut account = seed_account(&v, true);
-    account.signature_html = "<p>Hari G</p>".into();
+    account.signature_html = "<p>Sam W</p>".into();
     v.save_account(&account).unwrap();
     let ctx = ctx(&v, Some(Caller::Mcp { client: "claude".into() }), None);
 
@@ -481,7 +481,7 @@ fn a_draft_the_assistant_writes_carries_the_signature_and_keeps_it_when_rewritte
     let id: jatayu_core::id::DraftId = draft_id.parse().unwrap();
     assert_eq!(
         v.draft(id).unwrap().body_html,
-        r#"<p>hi</p><div data-signature=""><p>Hari G</p></div>"#
+        r#"<p>hi</p><div data-signature=""><p>Sam W</p></div>"#
     );
 
     tools::dispatch(
@@ -492,7 +492,7 @@ fn a_draft_the_assistant_writes_carries_the_signature_and_keeps_it_when_rewritte
     .expect("mcp may edit by default");
     assert_eq!(
         v.draft(id).unwrap().body_html,
-        r#"<p>hello</p><div data-signature=""><p>Hari G</p></div>"#
+        r#"<p>hello</p><div data-signature=""><p>Sam W</p></div>"#
     );
 }
 

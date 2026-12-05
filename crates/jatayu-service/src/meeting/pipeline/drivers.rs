@@ -867,15 +867,15 @@ mod notice_tests {
 ## Budget
 - **Decided:** the budget is $40k, because hiring slipped
 
-1. Priya owns the migration
+1. Petra owns the migration
 - a third line nobody reads
 
 ## Next steps
-- **Hari:** send the deck
+- **Sam:** send the deck
 ";
         assert_eq!(
             glance(answer).as_deref(),
-            Some("Decided: the budget is $40k, because hiring slipped\nPriya owns the migration")
+            Some("Decided: the budget is $40k, because hiring slipped\nPetra owns the migration")
         );
     }
 
@@ -929,11 +929,11 @@ code
 
     #[test]
     fn the_note_keeps_the_owners_words_last_and_only_when_there_are_some() {
-        let body = "## Next steps\n- **Hari:** send the deck\n".to_string();
+        let body = "## Next steps\n- **Sam:** send the deck\n".to_string();
         assert_eq!(with_own_notes(body.clone(), &[]), body, "nothing written, nothing added");
         let notes = [RecordingNote { at_ms: 180_000, text: "Budget is $40k".into() }];
         let kept = with_own_notes(body, &notes);
-        let expected = "## Next steps\n- **Hari:** send the deck\n\n\
+        let expected = "## Next steps\n- **Sam:** send the deck\n\n\
                         ## Your notes\n\n- **3 min** Budget is $40k";
         assert_eq!(kept, expected);
         // The proposals are read from the next steps, which stop at it.

@@ -228,18 +228,12 @@ pub struct AccountSyncCursor {
     /// the event was created or last edited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expanded_through: Option<Date>,
-    /// Written by a sync that reads [`Event::alerts`] -- every sync since
-    /// they existed, which sets it in [`crate::vault::Vault::sync_account_calendar`]
-    /// rather than in each adapter. A cursor without it was left by an older
-    /// sync whose events have no alerts and whose token would only ever
-    /// re-list what changed since, so unlock throws such a cursor away once
-    /// and the next sync lists the whole window again. See
-    /// `Vault::carry_over_alert_resync`.
+    /// Written by every sync, which reads [`Event::alerts`]: set in
+    /// [`crate::vault::Vault::sync_account_calendar`] rather than in each
+    /// adapter, so a cursor says what the events it listed carry.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reads_alerts: bool,
-    /// The same, for [`Event::guests`]: written by every sync since events
-    /// carried their guests' answers, and a cursor without it is thrown away
-    /// once at unlock so the whole window is listed again.
+    /// The same, for [`Event::guests`] and their answers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reads_guests: bool,
 }
@@ -416,12 +410,6 @@ pub const DEFAULT_REFRESH_MINUTES: u32 = 60;
 /// A calendar with a reminder due is checked just before it besides (see the
 /// service's calendar refresher), so this is how fresh the rest of the week is.
 pub const DEFAULT_ACCOUNT_REFRESH_MINUTES: u32 = 5;
-
-/// Defaults account calendars were created with before
-/// [`DEFAULT_ACCOUNT_REFRESH_MINUTES`]: an hour, then fifteen minutes. A
-/// calendar at one of these is one nobody chose, since nothing in the interface
-/// sets the interval, and unlock moves it on.
-pub const EARLIER_ACCOUNT_REFRESH_MINUTES: &[u32] = &[DEFAULT_REFRESH_MINUTES, 15];
 
 /// Calendar accents. The journal palette, so one vault has one set of colours.
 pub const DEFAULT_CALENDAR_COLORS: &[&str] = crate::model::DEFAULT_JOURNAL_COLORS;

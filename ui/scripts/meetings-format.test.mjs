@@ -131,7 +131,7 @@ assert.equal(draftStageLabel({ type: 'done' }), null)
     { key: 0, label: 'You', how: { type: 'owner' } },
     { key: 1, label: 'Unknown 1', how: { type: 'unknown' } },
     { key: 2, label: 'Unknown 2', how: { type: 'unknown' } },
-    { key: 3, label: 'Priya', how: { type: 'named' } },
+    { key: 3, label: 'Petra', how: { type: 'named' } },
     { key: 4, label: 'Sam', how: { type: 'matched', score: 0.9 } },
     { key: 5, label: 'Guess', how: { type: 'inferred' } },
     { key: 6, label: 'Unknown 6', how: { type: 'unknown' } },

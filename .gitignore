@@ -12,3 +12,11 @@
 .DS_Store
 # Python's compiled caches, from `scripts/wakeword`.
 __pycache__/
+# Secrets and signing material never belong in the tree.
+.env*
+*.keystore
+*.jks
+*.p12
+*.pem
+*.mobileprovision
+key.properties

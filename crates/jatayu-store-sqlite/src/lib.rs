@@ -83,7 +83,7 @@ impl StoreFactory for SqliteFactory {
     /// main database is a fault, said plainly.
     fn check_at_rest_copy(&self, root: &Path) -> Result<Vec<String>> {
         let mut faults = Vec::new();
-        let main = locate_db(root);
+        let main = root.join(DB_FILENAME);
         let mut databases = vec![main.clone()];
         for file in list_files(root, STORE_PREFIX, &|path| {
             is_the_database_or_a_log(
@@ -111,18 +111,6 @@ impl StoreFactory for SqliteFactory {
     }
 }
 
-/// Where the database is in a store directory that is not open: the current
-/// name, or an earlier one not yet renamed -- [`db_file`] for a process that
-/// does not hold the vault, which never renames anything. Pure: it looks and
-/// touches nothing.
-fn locate_db(root: &Path) -> PathBuf {
-    let current = root.join(DB_FILENAME);
-    if current.exists() {
-        return current;
-    }
-    former_database(root).unwrap_or(current)
-}
-
 /// Stage a store directory that is not open for a backup: a consistent copy
 /// of its database and a listing of everything else under it, exactly what
 /// [`SqliteDriver::backup_job`]'s job makes for one that is, and needing no
@@ -130,7 +118,7 @@ fn locate_db(root: &Path) -> PathBuf {
 /// disk already. `root` is the store's own directory (`<vault>/store`);
 /// `staging` an empty directory the caller makes and removes.
 pub fn stage_at_rest(root: &Path, staging: &Path) -> Result<Vec<StagedFile>> {
-    stage_for_backup(&locate_db(root), root, staging)
+    stage_for_backup(&root.join(DB_FILENAME), root, staging)
 }
 
 /// `PRAGMA quick_check` on the database at `path`, opened read-only.
@@ -155,124 +143,11 @@ pub struct SqliteStore;
 impl SqliteStore {
     pub fn open(ctx: StoreContext) -> Result<SqlStore> {
         std::fs::create_dir_all(&ctx.root).map_err(|e| Error::io(&ctx.root, e))?;
-        let db_path = db_file(&ctx);
+        let db_path = ctx.root.join(DB_FILENAME);
         let conn = connect(&db_path)?;
         let media = Media::files(ctx.root.join(MEDIA_DIRNAME), ctx.cipher.clone())?;
         SqlStore::open(Arc::new(SqliteDriver { db_path }), Box::new(SqliteConn(conn)), media, &ctx)
     }
-}
-
-/// The database file, carried across from a name it had before: Karma
-/// Yoga's `karmayoga.db` or Every Day's `everyday.db`
-/// ([`jatayu_core::legacy::Former::sqlite_db_filename`]), newest first.
-///
-/// A vault that went through both renames has both: the first left
-/// `everyday.db` as a link to `karmayoga.db`, which is the database. Only a
-/// name that is the database itself is carried -- a file, or a link to
-/// somewhere other than these names, a database kept on another disk, which
-/// moves as the link it is ([`former_database`]). Carrying the link to
-/// another name instead would leave `jatayu.db` a link to `karmayoga.db`, the
-/// wrong way round, and look for the log beside the link rather than the
-/// database. A link to another name keeps working through the link this
-/// leaves.
-///
-/// Renamed only by a process that holds the vault (see
-/// [`StoreContext::exclusive`]); one that does not reads the file where it
-/// is. And only once nothing lives in a file named after the old one: the
-/// write-ahead log is folded into the database first, and the rename is put
-/// off -- the old name kept for this open -- if that cannot finish, or if a
-/// `-wal` or `-shm` is still there afterwards, which means another
-/// connection somewhere still has the file open. A later open tries again.
-///
-/// A relative link is left at the old name, as the folders get one: an old
-/// build started again opens the same database through it rather than
-/// creating an empty one beside it. SQLite follows the link and keeps its
-/// `-wal` and `-shm` beside the real file, so both builds share one log.
-fn db_file(ctx: &StoreContext) -> PathBuf {
-    let current = ctx.root.join(DB_FILENAME);
-    if current.exists() {
-        return current;
-    }
-    let Some(old) = former_database(&ctx.root) else { return current };
-    if !ctx.exclusive {
-        return old;
-    }
-    match rename_legacy_db(&old, &current) {
-        Ok(()) => {
-            tracing::info!(from = %old.display(), to = %current.display(), "renamed the vault's database");
-            current
-        }
-        Err(why) => {
-            tracing::warn!(path = %old.display(), "kept the database's old name for now: {why}");
-            old
-        }
-    }
-}
-
-/// Every name the database has had, this one first.
-fn database_names() -> impl Iterator<Item = &'static str> {
-    std::iter::once(DB_FILENAME)
-        .chain(jatayu_core::legacy::FORMERS.iter().map(|former| former.sqlite_db_filename))
-        .filter(|name| !name.is_empty())
-}
-
-/// The newest earlier name in the store's folder that is the database
-/// itself: a file, or a link that leads somewhere and names none of the
-/// database's other names in this folder. A link to another of them is an
-/// alias -- the link the first rename left, `everyday.db -> karmayoga.db` --
-/// and never the thing to carry.
-fn former_database(store: &Path) -> Option<PathBuf> {
-    let store_dir = store.canonicalize().ok();
-    let is_alias = |link: &Path| {
-        let Ok(target) = std::fs::read_link(link) else { return false };
-        let target = store.join(target);
-        let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else { return false };
-        dir.canonicalize().ok() == store_dir
-            && link.file_name() != Some(name)
-            && database_names().any(|other| name == other)
-    };
-    jatayu_core::legacy::FORMERS
-        .iter()
-        .map(|former| former.sqlite_db_filename)
-        .filter(|name| !name.is_empty())
-        .map(|name| store.join(name))
-        .find(|path| match path.symlink_metadata() {
-            Ok(meta) if meta.file_type().is_file() => true,
-            Ok(meta) if meta.file_type().is_symlink() => path.exists() && !is_alias(path),
-            _ => false,
-        })
-}
-
-fn rename_legacy_db(old: &Path, current: &Path) -> std::result::Result<(), String> {
-    // Beside the database itself, which is where SQLite keeps them when the
-    // old name is a link. Built from the path's own bytes, not its display
-    // form, which is lossy for a path that is not UTF-8 and would check the
-    // wrong files.
-    let real = old.canonicalize().unwrap_or_else(|_| old.to_path_buf());
-    let side = |suffix: &str| sibling(&real, suffix);
-    {
-        let conn = rusqlite::Connection::open(old).map_err(|e| e.to_string())?;
-        conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
-        // `busy` is 1 when a reader elsewhere kept the log from being
-        // emptied; the rename waits for a quieter open.
-        let busy: i64 = conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
-            .map_err(|e| e.to_string())?;
-        if busy != 0 {
-            return Err("another connection is reading it".into());
-        }
-    }
-    // The last connection to close deletes both; either still being there
-    // means this was not the last.
-    if side("-wal").exists() || side("-shm").exists() {
-        return Err("another connection still has it open".into());
-    }
-    std::fs::rename(old, current).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    if let Err(e) = std::os::unix::fs::symlink(DB_FILENAME, old) {
-        tracing::warn!(path = %old.display(), "no link left at the database's old name: {e}");
-    }
-    Ok(())
 }
 
 /// One connection, configured the way every connection to this file must be.
@@ -536,15 +411,13 @@ fn gigabytes(bytes: u64) -> String {
 /// the vault's.
 const STORE_PREFIX: &str = "store";
 
-/// The database under any name it has had -- read from an earlier one
-/// until its rename has happened, so that file is the database, copied once,
-/// not a second database beside it -- and any database's log or journal, by
-/// a path relative to the store's directory. Each database is copied through
+/// The database, and any database's log or journal, by a path relative to
+/// the store's directory. Each database is copied through
 /// SQLite, which takes in its log; a log copied as a file would be a second,
 /// torn version of the same pages.
 fn is_the_database_or_a_log(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    database_names().any(|database| path == database)
+    path == DB_FILENAME
         || name.ends_with("-wal")
         || name.ends_with("-shm")
         || name.ends_with("-journal")
@@ -747,14 +620,6 @@ mod at_rest_tests {
     }
 
     #[test]
-    fn the_database_is_found_under_its_current_name_first() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(locate_db(dir.path()), dir.path().join(DB_FILENAME));
-        plain_database(&dir.path().join(DB_FILENAME));
-        assert_eq!(locate_db(dir.path()), dir.path().join(DB_FILENAME));
-    }
-
-    #[test]
     fn staging_a_closed_store_copies_the_database_and_lists_what_is_beside_it() {
         let vault = tempfile::tempdir().unwrap();
         let root = vault.path().join("store");
@@ -802,9 +667,6 @@ mod tests;
 
 #[cfg(test)]
 mod keyset_tests;
-
-#[cfg(all(test, unix))]
-mod legacy_tests;
 
 #[cfg(test)]
 mod mail_scale;

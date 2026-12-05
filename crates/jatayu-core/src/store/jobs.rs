@@ -113,7 +113,7 @@ pub trait JobStore: Send + Sync {
 
 /// Additional authenticated data for a sealed job payload.
 pub fn job_aad(id: JobId) -> Vec<u8> {
-    format!("everyday.job.v1:{id}").into_bytes()
+    format!("jatayu.job.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]
@@ -379,7 +379,7 @@ mod tests {
     fn a_job_is_sealed_under_a_label_of_its_own() {
         let id = JobId::new();
         let label = String::from_utf8(job_aad(id)).unwrap();
-        assert_eq!(label, format!("everyday.job.v1:{id}"));
+        assert_eq!(label, format!("jatayu.job.v1:{id}"));
 
         // The same uuid under a routine run's label is a different string, so
         // a job's ciphertext cannot be opened as a run (or the other way

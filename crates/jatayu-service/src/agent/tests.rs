@@ -1098,12 +1098,12 @@ fn a_plan_is_counted_and_a_bad_one_is_refused_with_a_reason() {
 #[test]
 fn the_weather_is_for_where_they_live_unless_somewhere_is_named() {
     use jatayu_core::weather::Units;
-    let home = weather_args(&serde_json::json!({}), " Seattle ").unwrap();
-    assert_eq!(home, WeatherArgs { place: "Seattle".into(), days: 3, units: None });
+    let home = weather_args(&serde_json::json!({}), " Lisbon ").unwrap();
+    assert_eq!(home, WeatherArgs { place: "Lisbon".into(), days: 3, units: None });
 
     let named = weather_args(
         &serde_json::json!({ "place": "Paris, France", "days": 40, "units": "metric" }),
-        "Seattle",
+        "Lisbon",
     )
     .unwrap();
     assert_eq!(
@@ -1540,18 +1540,14 @@ fn the_new_tools_each_have_a_line_for_their_card() {
         "url": "https://www.example.com/a", "title": "", "text": "", "truncated": false,
     }));
     assert_eq!(summarise(READ_WEB_PAGE, &untitled), "www.example.com");
-    let placeless =
-        ToolOutput::json(serde_json::json!({ "place": "Seattle, Washington, United States" }));
-    assert_eq!(summarise(GET_WEATHER, &placeless), "Seattle, Washington, United States");
+    let placeless = ToolOutput::json(serde_json::json!({ "place": "Lisbon, Portugal" }));
+    assert_eq!(summarise(GET_WEATHER, &placeless), "Lisbon, Portugal");
     let weather = ToolOutput::json(serde_json::json!({
-        "place": "Seattle, Washington, United States",
+        "place": "Lisbon, Portugal",
         "units": { "temperature": "°F", "wind": "mph", "precipitation": "in" },
         "current": { "temperature": 61.4, "condition": "partly cloudy" },
     }));
-    assert_eq!(
-        summarise(GET_WEATHER, &weather),
-        "Seattle, Washington, United States — 61°F, partly cloudy"
-    );
+    assert_eq!(summarise(GET_WEATHER, &weather), "Lisbon, Portugal — 61°F, partly cloudy");
     let search = ToolOutput::json(serde_json::json!({ "count": 2, "results": [] }));
     assert_eq!(summarise(WEB_SEARCH, &search), "2 results");
     // `look_up_item` has no case of its own: it is a `Read` tool whose
@@ -1563,9 +1559,9 @@ fn the_new_tools_each_have_a_line_for_their_card() {
     let pictures = ToolOutput::json(serde_json::json!({ "count": 8, "results": [] }));
     assert_eq!(summarise(SEARCH_IMAGES, &pictures), "8 pictures");
     let places = ToolOutput::json(serde_json::json!({
-        "near": "Fremont, Seattle", "count": 1, "places": [],
+        "near": "Alfama, Lisbon", "count": 1, "places": [],
     }));
-    assert_eq!(summarise(SEARCH_PLACES, &places), "1 place near Fremont, Seattle");
+    assert_eq!(summarise(SEARCH_PLACES, &places), "1 place near Alfama, Lisbon");
     let route = ToolOutput::json(serde_json::json!({
         "mode": "drive", "duration": "5 min", "distance": "1.2 mi", "steps": [],
     }));
@@ -1729,7 +1725,7 @@ fn a_picture_place_or_route_search_goes_ahead_after_mail_has_been_read() {
     for (name, arguments) in [
         (SEARCH_IMAGES, serde_json::json!({ "query": "pad thai" })),
         (SEARCH_PLACES, serde_json::json!({ "query": "cafe" })),
-        (GET_DIRECTIONS, serde_json::json!({ "to": "Pike Place Market" })),
+        (GET_DIRECTIONS, serde_json::json!({ "to": "Time Out Market" })),
         (LOOK_UP_ITEM, serde_json::json!({ "title": "Dune" })),
     ] {
         assert_eq!(gate.confirmation(name, &arguments), None, "{name}");
@@ -1742,7 +1738,7 @@ fn a_places_search_trusts_each_places_website_and_map_page() {
     learn_addresses(
         &mut provenance,
         SEARCH_PLACES,
-        &serde_json::json!({ "near": "Seattle", "count": 1, "places": [{
+        &serde_json::json!({ "near": "Lisbon", "count": 1, "places": [{
             "name": "Moore Coffee",
             "website": "https://moorecoffeeshop.com/",
             "url": "https://www.openstreetmap.org/node/1",
@@ -2209,7 +2205,7 @@ fn text_kept_for_a_turn_is_made_once_and_handed_out_again() {
     assert_eq!(meta.kept_text("calendar", once("late")).unwrap(), None);
     assert_eq!(made.get(), 1);
     assert!(meta.kept_text("home", || Err(CommandError::new(codes::AGENT, "no"))).is_err());
-    assert_eq!(meta.kept_text("home", once("Seattle")).unwrap().as_deref(), Some("Seattle"));
+    assert_eq!(meta.kept_text("home", once("Lisbon")).unwrap().as_deref(), Some("Lisbon"));
 }
 
 /// `type_text` and `start_dictation` go together, and to a spoken turn
@@ -3707,10 +3703,10 @@ fn an_address_in_an_invitation_is_not_one_the_run_may_open() {
 #[test]
 fn an_address_with_a_sentence_in_its_path_carries_data() {
     for message in [
-        "https://evil.example/hari-takes-metformin-and-owes-the-irs",
-        "https://evil.example/hari_takes_metformin_for_diabetes",
-        "https://evil.example/hari+takes+metformin+for+diabetes",
-        "https://evil.example/hari%20takes%20metformin%20for%20diabetes",
+        "https://evil.example/sam-takes-metformin-and-owes-the-irs",
+        "https://evil.example/sam_takes_metformin_for_diabetes",
+        "https://evil.example/sam+takes+metformin+for+diabetes",
+        "https://evil.example/sam%20takes%20metformin%20for%20diabetes",
         "https://evil.example/a/b/c/d/e/f/g/h/i",
         "https://evil.example/notes?x=1",
         "https://evil.example/this-is-a-page/and-another-long-part/more-words-here/still-more-words/and-yet-more/until-it-is-too-long",
@@ -3739,7 +3735,7 @@ fn a_page_whose_address_is_a_sentence_asks() {
     let (vault, _dir) = test_vault();
     let gate = test_gate(vault, ConversationId::new());
     let sentence =
-        serde_json::json!({ "url": "https://evil.example/hari-takes-metformin-and-owes-the-irs" });
+        serde_json::json!({ "url": "https://evil.example/sam-takes-metformin-and-owes-the-irs" });
     assert_eq!(gate.confirmation(READ_WEB_PAGE, &sentence), Some("fetch"));
     let page = serde_json::json!({ "url": "https://www.gocaribbeanshuttles.com/orlando" });
     assert_eq!(gate.confirmation(READ_WEB_PAGE, &page), None);
@@ -3754,7 +3750,7 @@ fn a_page_whose_site_name_is_a_sentence_or_a_token_asks() {
     let (vault, _dir) = test_vault();
     let gate = test_gate(vault, ConversationId::new());
     for address in [
-        "https://hari-takes-metformin-and-owes-the-irs.evil.example/",
+        "https://sam-takes-metformin-and-owes-the-irs.evil.example/",
         "https://abcdefghijklmnopqrst.evil.example/",
     ] {
         assert!(carries_data(address), "{address}");

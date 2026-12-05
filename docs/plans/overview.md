@@ -4,7 +4,7 @@
 > and the interface alike: `Area`, `AreaId`, `list_areas`, `Purpose::Area`.
 > This plan is kept as it was written. What a vault had already stored kept
 > the old word -- the `roles` table, `goals.role_id`, `purpose_kind = 'role'`,
-> the `everyday.role.v1:` AEAD label, and `roleId` / `"role"` inside sealed
+> the `jatayu.role.v1:` AEAD label, and `roleId` / `"role"` inside sealed
 > payloads, which still read. See `jatayu_core::purpose`'s module docs.
 
 > **Delivered.** All six phases are built, tested and on this branch. Read

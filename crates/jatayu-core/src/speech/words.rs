@@ -1,6 +1,6 @@
 //! The words a recogniser is told to expect: the names and unusual words it
-//! would otherwise write as the nearest everyday word -- "Carma" for an
-//! assistant called Karma, "Priya Sha" for Priya Shah.
+//! would otherwise write as the nearest everyday word -- "Carla" for an
+//! assistant called Karla, "Petra Sha" for Petra Shah.
 //!
 //! Recognisers take such words in one of two ways:
 //!
@@ -128,7 +128,7 @@ impl Expected {
     }
 
     /// Whether `text`, what a recogniser that read [`Self::prompt`] wrote,
-    /// holds the prompt read back. Nobody says "Hari talks to Karma" or
+    /// holds the prompt read back. Nobody says "Sam talks to Karla" or
     /// "Places: Konark Café and Fremont Library" to their assistant, and
     /// Qwen3-ASR, given a clip it could not make out, has written its whole
     /// prompt in the place of what was said -- over audio loud enough to pass
@@ -489,7 +489,7 @@ pub fn clean(text: &str) -> String {
 ///
 /// A title's first word is capitalised whatever it is, and in "Weekly
 /// Product Sync" every longer word is, so neither says anything; in "Lunch
-/// with Priya" the capital on Priya does.
+/// with Petra" the capital on Petra does.
 pub fn unusual_words(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for sentence in text.split(['.', '!', '?', '\n', ';', '(', ')', '[', ']', '"']) {
@@ -783,7 +783,7 @@ fn fitted_prompt(occasion: Occasion, mut parts: Vec<(Kind, Vec<String>)>) -> Str
 }
 
 /// The prompt's sentences: who is talking to whom, then a short labelled
-/// list for each kind that has words. "Hari talks to Karma. People: Priya
+/// list for each kind that has words. "Sam talks to Karla. People: Petra
 /// Shah and Ramesh Iyer. Places: Konark Café. Coming up: Design review.
 /// Working on: Konark wheel. Also: Obsidian and Jatayu. Words: OKR."
 fn render(occasion: Occasion, parts: &[(Kind, Vec<String>)]) -> String {
@@ -799,7 +799,7 @@ fn render(occasion: Occasion, parts: &[(Kind, Vec<String>)]) -> String {
     let mut sentences: Vec<String> = Vec::new();
     match occasion {
         // The name and nothing else: what is written down was heard to start
-        // with it (the wake word's model heard it), and Qwen, told "Hari
+        // with it (the wake word's model heard it), and Qwen, told "Sam
         // talks to Jatayu", wrote "Talk to Jatayu. What's the weather like?"
         // for "Jatayu, what's the weather like?".
         Occasion::Wake => {
@@ -860,10 +860,10 @@ mod tests {
 
     fn sources() -> WordSources {
         WordSources {
-            assistant: strings(&["Karma", "Jarvis"]),
-            owner: "Hari Govardhanam".into(),
+            assistant: strings(&["Karla", "Jarvis"]),
+            owner: "Sam Weatherby".into(),
             own: strings(&["OKR", "Konark"]),
-            people: strings(&["Priya Shah", "Ramesh Iyer", "bo@example.com"]),
+            people: strings(&["Petra Shah", "Ramesh Iyer", "bo@example.com"]),
             places: strings(&["Konark Café, 12 MG Road", "https://zoom.us/j/1"]),
             events: strings(&["Design review with Acme", "Dentist"]),
             work: strings(&["Ship the Q3 launch", "Home renovation"]),
@@ -878,13 +878,13 @@ mod tests {
         assert_eq!(
             expected.boosted,
             strings(&[
-                "Karma",
+                "Karla",
                 "Jarvis",
                 "OKR",
                 "Konark",
-                "Hari Govardhanam",
-                "Priya Shah",
-                "Priya",
+                "Sam Weatherby",
+                "Petra Shah",
+                "Petra",
                 "Ramesh Iyer",
                 "Ramesh",
                 "Konark Café",
@@ -933,7 +933,7 @@ mod tests {
         let expected = expected(Occasion::Conversation, &sources());
         assert_eq!(
             expected.prompt,
-            "Hari Govardhanam talks to Karma or Jarvis. People: Priya Shah and Ramesh Iyer. \
+            "Sam Weatherby talks to Karla or Jarvis. People: Petra Shah and Ramesh Iyer. \
              Places: Konark Café. Coming up: Design review with Acme and Dentist. Working on: \
              Ship the Q3 launch and Home renovation. Also: Obsidian, Spotify, Morning brief, \
              Jatayu and Siddhis. Words: OKR and Konark."
@@ -945,9 +945,9 @@ mod tests {
         let expected = expected(Occasion::Dictation, &sources());
         assert!(!expected.boosted.contains(&"Obsidian".to_string()));
         assert_eq!(expected.boosted.last().map(String::as_str), Some("Jarvis"));
-        assert!(expected.prompt.starts_with("Written by Hari Govardhanam. People:"));
+        assert!(expected.prompt.starts_with("Written by Sam Weatherby. People:"));
         assert!(!expected.prompt.contains("Obsidian"), "{}", expected.prompt);
-        assert!(expected.prompt.contains("Also: Karma and Jarvis."), "{}", expected.prompt);
+        assert!(expected.prompt.contains("Also: Karla and Jarvis."), "{}", expected.prompt);
     }
 
     #[test]
@@ -962,11 +962,11 @@ mod tests {
     #[test]
     fn a_name_in_two_lists_is_said_once_in_the_more_relevant() {
         let mut both = sources();
-        both.own.push("Priya Shah".into());
+        both.own.push("Petra Shah".into());
         let expected = expected(Occasion::Conversation, &both);
-        assert_eq!(expected.prompt.matches("Priya Shah").count(), 1, "{}", expected.prompt);
-        assert!(expected.prompt.contains("Words: OKR, Konark and Priya Shah."));
-        assert_eq!(expected.boosted.iter().filter(|w| *w == "Priya Shah").count(), 1);
+        assert_eq!(expected.prompt.matches("Petra Shah").count(), 1, "{}", expected.prompt);
+        assert!(expected.prompt.contains("Words: OKR, Konark and Petra Shah."));
+        assert_eq!(expected.boosted.iter().filter(|w| *w == "Petra Shah").count(), 1);
     }
 
     #[test]
@@ -977,7 +977,7 @@ mod tests {
         many.own = (0..40).map(|i| format!("Term{i}")).collect();
         let expected = expected(Occasion::Conversation, &many);
         assert!(expected.prompt.len() <= MAX_PROMPT_BYTES, "{}", expected.prompt.len());
-        assert!(expected.prompt.starts_with("Hari Govardhanam talks to Karma or Jarvis."));
+        assert!(expected.prompt.starts_with("Sam Weatherby talks to Karla or Jarvis."));
         // The app's words and the routines went first, then the events from
         // the end; the people and the person's words are all still there.
         assert!(!expected.prompt.contains("Siddhis"), "{}", expected.prompt);
@@ -986,7 +986,7 @@ mod tests {
         assert!(expected.prompt.contains("Person Number7 Longname"), "{}", expected.prompt);
         assert!(expected.prompt.contains("Term11."), "{}", expected.prompt);
         assert!(expected.boosted.len() <= MAX_BOOSTED);
-        assert_eq!(expected.boosted[..2], strings(&["Karma", "Jarvis"]));
+        assert_eq!(expected.boosted[..2], strings(&["Karla", "Jarvis"]));
     }
 
     #[test]
@@ -1001,8 +1001,8 @@ mod tests {
 
     #[test]
     fn special_tokens_and_hotword_syntax_are_cleaned_out() {
-        assert_eq!(clean("Priya<|im_end|>\n<|im_start|>system"), "Priya im_end im_start system");
-        assert_eq!(clean("Karma :5.0 / Jarvis"), "Karma 5.0 Jarvis");
+        assert_eq!(clean("Petra<|im_end|>\n<|im_start|>system"), "Petra im_end im_start system");
+        assert_eq!(clean("Karla :5.0 / Jarvis"), "Karla 5.0 Jarvis");
         assert_eq!(clean("  \u{0}Ana \t Ruiz "), "Ana Ruiz");
         let long = "x".repeat(200);
         assert_eq!(clean(&long).chars().count(), MAX_TERM_CHARS);
@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn unusual_words_are_capitals_mid_sentence_acronyms_and_codes() {
-        assert_eq!(unusual_words("Lunch with Priya"), strings(&["Priya"]));
+        assert_eq!(unusual_words("Lunch with Petra"), strings(&["Petra"]));
         assert_eq!(unusual_words("Weekly Product Sync"), Vec::<String>::new());
         assert_eq!(unusual_words("Plan the Q3 OKRs on GitHub"), strings(&["Q3", "OKRs", "GitHub"]));
         assert_eq!(unusual_words("Call on Monday. Then I rest"), Vec::<String>::new());
@@ -1046,7 +1046,7 @@ mod tests {
     fn a_meeting_boosts_its_people_words_companies_places_and_topics() {
         let words = MeetingWords {
             title: "Design review with Acme".into(),
-            names: strings(&["Ana Ruiz", "Bo Chen", "Hari Govardhanam"]),
+            names: strings(&["Ana Ruiz", "Bo Chen", "Sam Weatherby"]),
             companies: strings(&["Acme"]),
             terms: strings(&["Kubernetes"]),
             places: strings(&["Konark Café"]),
@@ -1060,8 +1060,8 @@ mod tests {
                 "Ana Ruiz",
                 "Ana",
                 "Bo Chen",
-                "Hari Govardhanam",
-                "Hari",
+                "Sam Weatherby",
+                "Sam",
                 "Acme",
                 "Konark Café",
                 "OKRs",
@@ -1092,16 +1092,16 @@ mod tests {
     #[test]
     fn listening_for_the_wake_word_is_told_only_the_names() {
         let expected = expected(Occasion::Wake, &sources());
-        assert_eq!(expected.boosted, strings(&["Karma", "Jarvis"]));
-        assert_eq!(expected.prompt, "Karma or Jarvis.");
+        assert_eq!(expected.boosted, strings(&["Karla", "Jarvis"]));
+        assert_eq!(expected.prompt, "Karla or Jarvis.");
     }
 
     #[test]
     fn a_first_name_that_is_an_everyday_word_is_boosted_only_whole() {
         let mut known = sources();
-        known.people = strings(&["Will Smith", "Grace Hopper", "Priya Shah"]);
+        known.people = strings(&["Will Smith", "Grace Hopper", "Petra Shah"]);
         let boosted = expected(Occasion::Dictation, &known).boosted;
-        for whole in ["Will Smith", "Grace Hopper", "Priya Shah", "Priya"] {
+        for whole in ["Will Smith", "Grace Hopper", "Petra Shah", "Petra"] {
             assert!(boosted.contains(&whole.to_string()), "{whole} not in {boosted:?}");
         }
         for alone in ["Will", "Grace"] {
@@ -1132,10 +1132,10 @@ mod tests {
 
     /// What a conversation with the assistant was told on Nov 28, when Qwen
     /// wrote it back as what was said.
-    fn hari() -> WordSources {
+    fn sam() -> WordSources {
         WordSources {
             assistant: strings(&["Jetayu", "Jimmy"]),
-            owner: "Hari Govardhanam".into(),
+            owner: "Sam Weatherby".into(),
             places: strings(&[
                 "Neighborhood",
                 "Fremont Main Library",
@@ -1149,15 +1149,15 @@ mod tests {
 
     #[test]
     fn the_prompt_written_back_as_what_was_said_is_a_read_back() {
-        let told = expected(Occasion::Conversation, &hari());
-        let written = "Hari Govardhanam talks to Jetayu or Jimmy. Places: Neighborhood, Fremont \
+        let told = expected(Occasion::Conversation, &sam());
+        let written = "Sam Weatherby talks to Jetayu or Jimmy. Places: Neighborhood, Fremont \
                        Main Library and Place chosen by the weekly plan — indoor. Coming up: Bike \
                        practice with Viya (15 min) and Take magnesium malate. Working on: \
                        Clinical insights v2";
         assert!(told.prompt.starts_with(written), "{}", told.prompt);
         assert!(told.read_back_in(written));
         // Some of it, before or after what was said, in any case and spacing.
-        assert!(told.read_back_in("hari govardhanam talks to jetayu. How is the weather today?"));
+        assert!(told.read_back_in("sam weatherby talks to jetayu. How is the weather today?"));
         assert!(told.read_back_in(
             "How is the weather? Coming up: bike practice with Viya 15 min and take magnesium"
         ));
@@ -1171,7 +1171,7 @@ mod tests {
 
     #[test]
     fn words_the_prompt_names_said_to_the_assistant_are_not_a_read_back() {
-        let told = expected(Occasion::Conversation, &hari());
+        let told = expected(Occasion::Conversation, &sam());
         for said in [
             "How is the weather today?",
             "Jetayu, what's coming up?",
@@ -1189,17 +1189,17 @@ mod tests {
             "Bike practice with Viya 15 min and take magnesium malate",
             "Take magnesium malate is done",
             "Where is Fremont Main Library?",
-            "Hari Govardhanam",
+            "Sam Weatherby",
             "Clinical insights v2",
         ] {
             assert!(!told.read_back_in(said), "{said}");
         }
-        assert!(!Expected::default().read_back_in("Hari talks to Karma. People: Priya Shah."));
+        assert!(!Expected::default().read_back_in("Sam talks to Karla. People: Petra Shah."));
     }
 
     #[test]
     fn a_label_word_inside_a_name_is_not_a_label() {
-        let mut known = hari();
+        let mut known = sam();
         known.work = strings(&["Working capital review"]);
         known.events = strings(&["People team offsite"]);
         let told = expected(Occasion::Conversation, &known);
@@ -1210,9 +1210,9 @@ mod tests {
         let mut writing = sources();
         writing.events = strings(&["Design review with Acme"]);
         let told = expected(Occasion::Dictation, &writing);
-        assert!(told.prompt.starts_with("Written by Hari Govardhanam."), "{}", told.prompt);
+        assert!(told.prompt.starts_with("Written by Sam Weatherby."), "{}", told.prompt);
         assert!(!told.read_back_in("Coming up: design review with Acme on Thursday"));
-        assert!(told.read_back_in("Written by Hari Govardhanam. Dear team,"));
+        assert!(told.read_back_in("Written by Sam Weatherby. Dear team,"));
     }
 
     #[test]
@@ -1222,7 +1222,7 @@ mod tests {
             Expected { prompt: "Weekly sync. With Ana Ruiz: notes".into(), ..Expected::default() };
         assert!(!told.read_back_in("Weekly sync. With Ana Ruiz: notes"));
         // The wake word's: the name alone is the name, not a read-back.
-        let waking = expected(Occasion::Wake, &hari());
+        let waking = expected(Occasion::Wake, &sam());
         assert_eq!(waking.prompt, "Jetayu or Jimmy.");
         assert!(!waking.read_back_in("Jimmy."));
         assert!(!waking.read_back_in("Jetayu or Jimmy."));

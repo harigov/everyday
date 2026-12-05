@@ -360,7 +360,7 @@ mod tests {
 
         let from = Address::new("Sam", "sam@example.com");
         let quoted = quote_reply(
-            &with_signature("<p>Sounds good.</p><p>Thanks!</p>", "<p>Hari</p>"),
+            &with_signature("<p>Sounds good.</p><p>Thanks!</p>", "<p>Sam</p>"),
             &from,
             Timestamp::UNIX_EPOCH,
             "<p>Their</p><p>words</p>",
@@ -485,36 +485,36 @@ mod tests {
         assert_eq!(signature_block("   "), "");
         assert_eq!(signature_block("<p></p><p> </p>"), "");
         assert_eq!(blank_with_signature("<p><br></p>"), "");
-        assert_eq!(signature_block("<p>Hari</p>"), r#"<div data-signature=""><p>Hari</p></div>"#);
-        assert_eq!(signature_block("Hari"), r#"<div data-signature="">Hari</div>"#);
+        assert_eq!(signature_block("<p>Sam</p>"), r#"<div data-signature=""><p>Sam</p></div>"#);
+        assert_eq!(signature_block("Sam"), r#"<div data-signature="">Sam</div>"#);
     }
 
     #[test]
     fn a_new_draft_starts_with_a_line_to_write_on_above_the_signature() {
         assert_eq!(
-            blank_with_signature("<p>Hari</p>"),
-            r#"<p></p><div data-signature=""><p>Hari</p></div>"#
+            blank_with_signature("<p>Sam</p>"),
+            r#"<p></p><div data-signature=""><p>Sam</p></div>"#
         );
         assert_eq!(
-            with_signature("<p>Yes.</p>", "<p>Hari</p>"),
-            r#"<p>Yes.</p><div data-signature=""><p>Hari</p></div>"#
+            with_signature("<p>Yes.</p>", "<p>Sam</p>"),
+            r#"<p>Yes.</p><div data-signature=""><p>Sam</p></div>"#
         );
         assert_eq!(with_signature("<p>Yes.</p>", ""), "<p>Yes.</p>");
     }
 
     #[test]
     fn a_replaced_body_keeps_the_signature_above_any_quote() {
-        let old = r#"<p>Old.</p><div data-signature=""><p>Hari</p></div><p>On Mon, Sam wrote:</p><blockquote type="cite"><p>Hi</p></blockquote>"#;
+        let old = r#"<p>Old.</p><div data-signature=""><p>Sam</p></div><p>On Mon, Sam wrote:</p><blockquote type="cite"><p>Hi</p></blockquote>"#;
         assert_eq!(
             carry_signature(old, "<p>New.</p>"),
-            r#"<p>New.</p><div data-signature=""><p>Hari</p></div>"#
+            r#"<p>New.</p><div data-signature=""><p>Sam</p></div>"#
         );
         assert_eq!(
             carry_signature(
                 old,
                 "<p>New.</p><p>On Mon, Sam wrote:</p><blockquote><p>Hi</p></blockquote>"
             ),
-            r#"<p>New.</p><div data-signature=""><p>Hari</p></div><p>On Mon, Sam wrote:</p><blockquote><p>Hi</p></blockquote>"#
+            r#"<p>New.</p><div data-signature=""><p>Sam</p></div><p>On Mon, Sam wrote:</p><blockquote><p>Hi</p></blockquote>"#
         );
     }
 
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(carry_signature("<p>Old.</p>", "<p>New.</p>"), "<p>New.</p>");
         // Already carrying one.
         let new = r#"<p>New.</p><div data-signature=""><p>Other</p></div>"#;
-        assert_eq!(carry_signature(r#"<div data-signature=""><p>Hari</p></div>"#, new), new);
+        assert_eq!(carry_signature(r#"<div data-signature=""><p>Sam</p></div>"#, new), new);
         // Only a quote has one: somebody else's, not this draft's.
         let quoted = r#"<p>Old.</p><p>On Mon, Sam wrote:</p><blockquote><div data-signature=""><p>Sam</p></div></blockquote>"#;
         assert_eq!(carry_signature(quoted, "<p>New.</p>"), "<p>New.</p>");
@@ -532,30 +532,30 @@ mod tests {
 
     #[test]
     fn a_line_quoted_back_above_the_signature_is_not_the_quote() {
-        let old = r#"<blockquote>your point</blockquote><p>Agreed.</p><div data-signature=""><p>Hari</p></div>"#;
+        let old = r#"<blockquote>your point</blockquote><p>Agreed.</p><div data-signature=""><p>Sam</p></div>"#;
         assert_eq!(
             carry_signature(old, "<p>New.</p>"),
-            r#"<p>New.</p><div data-signature=""><p>Hari</p></div>"#
+            r#"<p>New.</p><div data-signature=""><p>Sam</p></div>"#
         );
         // Under a blockquote with nobody's name on it, and still found again by
         // the next rewrite.
         let once = carry_signature(old, "<blockquote>your point</blockquote><p>New.</p>");
         assert_eq!(
             once,
-            r#"<blockquote>your point</blockquote><p>New.</p><div data-signature=""><p>Hari</p></div>"#
+            r#"<blockquote>your point</blockquote><p>New.</p><div data-signature=""><p>Sam</p></div>"#
         );
         assert_eq!(
             carry_signature(&once, "<p>Newer.</p>"),
-            r#"<p>Newer.</p><div data-signature=""><p>Hari</p></div>"#
+            r#"<p>Newer.</p><div data-signature=""><p>Sam</p></div>"#
         );
     }
 
     #[test]
     fn a_signature_block_ends_at_its_own_closing_tag() {
-        let old = r#"<div data-signature=""><div>Hari</div><div>CEO</div></div><p>after</p>"#;
+        let old = r#"<div data-signature=""><div>Sam</div><div>CEO</div></div><p>after</p>"#;
         assert_eq!(
             carry_signature(old, "<p>New.</p>"),
-            r#"<p>New.</p><div data-signature=""><div>Hari</div><div>CEO</div></div>"#
+            r#"<p>New.</p><div data-signature=""><div>Sam</div><div>CEO</div></div>"#
         );
     }
 

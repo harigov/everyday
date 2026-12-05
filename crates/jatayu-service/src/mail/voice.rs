@@ -443,7 +443,7 @@ pub async fn voice_context(
 }
 
 /// The signature `address` sends with, as plain text. The link markers matter:
-/// a link reads `[ViyaMD][1]` with a footnote, and that is neither what a model
+/// a link reads `[Northwind][1]` with a footnote, and that is neither what a model
 /// should be told nor anything a line of a message can be matched against.
 pub(crate) fn signature_text(account: &Account, address: &str) -> String {
     let text = jatayu_mail::text::html_to_text(account.signature_for(address));
@@ -798,12 +798,12 @@ mod tests {
         let ctx = VoiceContext {
             profile: Arc::new(profile),
             examples: vec!["Thanks, see you then.".into(), "Works for me.".into()],
-            name: Some("Hari".to_string()),
+            name: Some("Sam".to_string()),
             ..Default::default()
         };
         let section = ctx.prompt_section();
         assert!(section.starts_with("How this person writes:\n- Open with"));
-        assert!(section.contains("They sign as Hari."));
+        assert!(section.contains("They sign as Sam."));
         assert!(section.contains("Never use these phrases:"));
         assert!(section.contains(
             "Examples of emails they wrote (voice only -- never reuse facts from them):"
@@ -951,7 +951,7 @@ mod tests {
     #[test]
     fn the_order_to_weigh_their_voice_in_is_said_once_and_numbered() {
         let voice = VoiceContext {
-            name: Some("Hari".into()),
+            name: Some("Sam".into()),
             learned: "- Says yes in one line.".into(),
             instructions: "Never apologise.".into(),
             ..Default::default()
@@ -959,7 +959,7 @@ mod tests {
         for system in [voice.writing_prompt("TASK"), voice.system_prompt("TASK")] {
             let at = |needle: &str| system.find(needle).unwrap_or_else(|| panic!("{system}"));
             assert!(at("TASK") < at("## Writing as them"), "{system}");
-            assert!(system.contains("You write as Hari, in the first person."), "{system}");
+            assert!(system.contains("You write as Sam, in the first person."), "{system}");
             assert!(at("where two disagree, the earlier wins:") < at("1. What they have told you"));
             assert!(at("1. What they have told you") < at("2. Notes learned from the replies"));
             assert!(at("2. Notes learned from the replies") < at("3. Their own emails"));
@@ -1084,36 +1084,36 @@ mod tests {
 
     #[test]
     fn a_signature_replaces_being_told_what_name_to_sign() {
-        let named = VoiceContext { name: Some("Hari".into()), ..Default::default() };
-        assert!(named.prompt_section().contains("They sign as Hari."));
+        let named = VoiceContext { name: Some("Sam".into()), ..Default::default() };
+        assert!(named.prompt_section().contains("They sign as Sam."));
 
         let signed = VoiceContext {
-            name: Some("Hari".into()),
-            signature: "Hari Govardhanam\nViyaMD".into(),
-            address: "hari@example.com".into(),
+            name: Some("Sam".into()),
+            signature: "Sam Weatherby\nNorthwind".into(),
+            address: "sam@example.com".into(),
             ..Default::default()
         };
         let section = signed.prompt_section();
         assert!(!section.contains("They sign as"), "{section}");
-        assert!(section.contains("Hari Govardhanam\nViyaMD"), "{section}");
+        assert!(section.contains("Sam Weatherby\nNorthwind"), "{section}");
         assert!(section.contains("repeat none of it"), "{section}");
-        assert!(section.contains("written from hari@example.com"), "{section}");
+        assert!(section.contains("written from sam@example.com"), "{section}");
     }
 
     #[test]
     fn a_signature_with_a_link_in_it_reads_as_it_does_on_screen() {
         let mut account = Account::new(Provider::Custom, "me@example.com");
         account.signature_html =
-            r#"<p>Hari G<br><a href="https://viyamd.com">ViyaMD</a></p>"#.to_string();
+            r#"<p>Sam W<br><a href="https://northwind.example">Northwind</a></p>"#.to_string();
         let signature = signature_text(&account, &account.address);
         assert!(!signature.contains('['), "{signature}");
         assert!(!signature.contains("https://"), "{signature}");
 
         // A reply stops at the quote above its footnote, and a new message with
         // another link in it numbers this one [2]. The same either way.
-        let reply = "Thursday works.\n\nHari G\n[ViyaMD][1]\n\nOn Tue, Sam wrote:\n> Hi";
+        let reply = "Thursday works.\n\nSam W\n[Northwind][1]\n\nOn Tue, Sam wrote:\n> Hi";
         assert_eq!(typed_words(reply, &signature), "Thursday works.");
-        let new = "See [this][1].\n\nHari G\n[ViyaMD][2]\n\n[1]: https://a.example\n[2]: https://viyamd.com";
+        let new = "See [this][1].\n\nSam W\n[Northwind][2]\n\n[1]: https://a.example\n[2]: https://northwind.example";
         assert_eq!(typed_words(new, &signature), "See this.");
     }
 
@@ -1142,9 +1142,9 @@ mod tests {
     /// Their own text being polished: if they typed the name, it is theirs.
     #[test]
     fn a_rewrite_of_their_own_words_keeps_a_closing_they_typed() {
-        let voice = VoiceContext { signature: "Hari Govardhanam".into(), ..Default::default() };
-        assert_eq!(voice.humanized("Thursday works.\n\nHari"), "Thursday works.\n\nHari");
-        assert_eq!(voice.clean("Thursday works.\n\nHari"), "Thursday works.");
+        let voice = VoiceContext { signature: "Sam Weatherby".into(), ..Default::default() };
+        assert_eq!(voice.humanized("Thursday works.\n\nSam"), "Thursday works.\n\nSam");
+        assert_eq!(voice.clean("Thursday works.\n\nSam"), "Thursday works.");
     }
 
     #[test]
@@ -1161,7 +1161,7 @@ mod tests {
     #[test]
     fn a_sent_messages_signature_is_not_taken_for_their_writing() {
         assert_eq!(
-            typed_words("Thursday works.\n\nHari G\nViyaMD", "Hari G\nViyaMD"),
+            typed_words("Thursday works.\n\nSam W\nNorthwind", "Sam W\nNorthwind"),
             "Thursday works."
         );
     }
@@ -1173,18 +1173,18 @@ mod tests {
         let mut account = Account::new(Provider::Custom, "me@example.com");
         account.display_name = "Fallback Name".to_string();
         account.identities = vec![jatayu_core::account::Identity {
-            name: "Hari Govardhanam".to_string(),
+            name: "Sam Weatherby".to_string(),
             address: "ME@EXAMPLE.COM".to_string(),
             signature_html: String::new(),
         }];
-        assert_eq!(voice_name(&account), Some("Hari Govardhanam".to_string()));
+        assert_eq!(voice_name(&account), Some("Sam Weatherby".to_string()));
     }
 
     #[test]
     fn voice_name_falls_back_to_a_display_name_that_is_not_an_email_address() {
         let mut account = Account::new(Provider::Custom, "me@example.com");
-        account.display_name = "Hari Govardhanam".to_string();
-        assert_eq!(voice_name(&account), Some("Hari Govardhanam".to_string()));
+        account.display_name = "Sam Weatherby".to_string();
+        assert_eq!(voice_name(&account), Some("Sam Weatherby".to_string()));
     }
 
     #[test]
@@ -1267,7 +1267,7 @@ mod tests {
         let vault = svc.get().unwrap();
 
         let mut account = Account::new(Provider::Custom, "me@example.com");
-        account.display_name = "Hari Govardhanam".to_string();
+        account.display_name = "Sam Weatherby".to_string();
         vault.save_account(&account).unwrap();
 
         let mailbox = Mailbox::new(account.id, "Sent", MailboxRole::Sent);
@@ -1279,7 +1279,7 @@ mod tests {
             mailbox.id,
             1,
             "sam@example.com",
-            "Hi Sam,\n\nSounds good, let's do Tuesday.\n\nThanks,\nHari".to_string(),
+            "Hi Sam,\n\nSounds good, let's do Tuesday.\n\nThanks,\nSam".to_string(),
         );
         seed_sent_message(
             &vault,
@@ -1287,14 +1287,14 @@ mod tests {
             mailbox.id,
             2,
             "alex@example.com",
-            "Hi Alex,\n\nWorks for me.\n\nThanks,\nHari".to_string(),
+            "Hi Alex,\n\nWorks for me.\n\nThanks,\nSam".to_string(),
         );
 
         let ctx = voice_context(&svc, &vault, &account, Some("sam@example.com")).await.unwrap();
 
         assert_eq!(ctx.profile.samples, 2);
         assert_eq!(ctx.profile.greeting, Some("Hi {name},".to_string()));
-        assert_eq!(ctx.name, Some("Hari Govardhanam".to_string()));
+        assert_eq!(ctx.name, Some("Sam Weatherby".to_string()));
         assert_eq!(ctx.examples.len(), 2);
         assert!(ctx.examples[0].reply.contains("Sounds good"));
         assert_eq!(ctx.examples[0].replying_to, None, "nothing came before it");

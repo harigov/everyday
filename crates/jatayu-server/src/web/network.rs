@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn only_tailscales_own_ranges_are_in_range() {
-        for ok in ["100.64.0.1", "100.127.255.254", "100.70.65.114", "fd7a:115c:a1e0::1"] {
+        for ok in ["100.64.0.1", "100.127.255.254", "100.64.0.5", "fd7a:115c:a1e0::1"] {
             assert!(in_tailnet_range(ok.parse().unwrap()), "{ok}");
         }
         // The edges of the CGNAT block, a LAN, loopback, Docker's bridge, a
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn a_mapped_ipv4_address_is_judged_as_the_address_it_carries() {
-        assert!(in_tailnet_range("::ffff:100.70.65.114".parse().unwrap()));
+        assert!(in_tailnet_range("::ffff:100.64.0.5".parse().unwrap()));
         assert!(!in_tailnet_range("::ffff:127.0.0.1".parse().unwrap()));
     }
 

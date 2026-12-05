@@ -16,7 +16,7 @@
   import { foundServerLink } from './onboarding/setup-helpers'
   import { friendlyDate } from '../lib/format'
   import { isoDate } from '../lib/time'
-  import { isPairingLink, parseEnrollLink } from '../lib/legacy'
+  import { isPairingLink, parseEnrollLink } from '../lib/pairing'
   import Icon from './Icon.svelte'
 
   /** Drawn in Settings → Vault → Sharing rather than on the setup screen: a
@@ -45,10 +45,6 @@
    *  a phone. */
   let desk = $state(hasShell && !mobileShell)
 
-  // A link copied under a former name (`karmayoga://pair?`, `everyday://pair?`)
-  // is let through too: the shell reads every spelling and says what is wrong
-  // with a link it cannot use, so this only keeps the button off for text that
-  // is plainly not a link at all.
   // Servers found nearby. Asking is a few seconds of looking, so it starts
   // when the screen opens and the list fills in; it never connects by itself.
   const canFind = (hasShell && !mobileShell) || isMock

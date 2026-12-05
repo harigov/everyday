@@ -19,3 +19,5 @@ tracing.workspace = true
 jatayu-core = { workspace = true, features = ["testing"] }
 jatayu-store-sql = { workspace = true, features = ["testing"] }
 tempfile = "3"
+# The schema golden files are JSON.
+serde_json.workspace = true

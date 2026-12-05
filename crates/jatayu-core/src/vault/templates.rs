@@ -1,11 +1,9 @@
 //! Templates: the shapes an entry, a note or a meeting's notes start from.
 //!
 //! Stored beside notes -- see `crate::store::notes`'s module docs -- so a
-//! backend that holds notes holds these. What is worth reading here is the
-//! read path: [`Vault::templates`] moves the meeting settings' own templates
-//! into the table the first time anything asks (see
-//! [`Vault::migrate_meeting_templates`]), so every reader -- the Templates
-//! list, a new entry, a recording being written up -- sees one list.
+//! backend that holds notes holds these. A new vault is given the meeting
+//! starter when it is created (see `Vault::create`), so every reader -- the
+//! Templates list, a new entry, a recording being written up -- sees one list.
 
 use super::Vault;
 use super::session::Domain;
@@ -31,27 +29,8 @@ impl Vault {
     }
 
     /// Every template, oldest first.
-    ///
-    /// The meeting settings' templates are moved in first if they have not
-    /// been yet. A vault that cannot be written to -- another process holds
-    /// it -- cannot move them, and lists them anyway, merged in for the
-    /// reading. The built-in starter is brought up to date if it was never
-    /// edited, as it always was.
     pub fn templates(&self) -> Result<Vec<Template>> {
-        if let Err(e) = self.migrate_meeting_templates() {
-            // Not fatal: what is lost is the old list, not this one.
-            tracing::warn!(error = %e, "could not move the meeting templates");
-        }
-        let mut all = self.with_templates(|n| n.list_templates())?;
-        if !self.is_writable() {
-            for legacy in self.unmoved_meeting_templates()? {
-                if !all.iter().any(|t| t.id == legacy.id) {
-                    all.push(legacy);
-                }
-            }
-        }
-        crate::meeting::template::upgrade_starter(&mut all);
-        Ok(all)
+        self.with_templates(|n| n.list_templates())
     }
 
     pub fn template(&self, id: TemplateId) -> Result<Template> {
@@ -64,10 +43,6 @@ impl Vault {
     pub fn save_template(&self, template: &Template) -> Result<()> {
         self.writable()?;
         template.validate()?;
-        // Moved first, so a template saved into a vault that has not yet
-        // moved its meeting templates cannot be followed by a move that
-        // writes an older copy of the same id over it.
-        self.migrate_meeting_templates()?;
         self.with_templates(|n| n.put_template(template))?;
         self.wrote(RecordKind::Template, template.id);
         Ok(())
@@ -79,7 +54,6 @@ impl Vault {
     /// [`template::for_meeting`].
     pub fn delete_template(&self, id: TemplateId) -> Result<()> {
         self.writable()?;
-        self.migrate_meeting_templates()?;
         self.keep_template(id)?;
         self.with_templates(|n| n.delete_template(id))?;
         self.wrote(RecordKind::Template, id);

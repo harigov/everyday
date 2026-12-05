@@ -116,12 +116,7 @@ pub trait AgentStore: Send + Sync {
     /// off — and making every caller unwrap that would put the default in
     /// four places instead of one.
     ///
-    /// Implementations return the record exactly as decoded, including the
-    /// `legacy_*` fields. A payload written before the models became
-    /// application settings still names its model in here, and it cannot be
-    /// migrated where every other shape change in this store is -- a
-    /// migration step is handed a connection, not the cipher -- so it is
-    /// carried over by [`AgentSettings::legacy_models`] after decryption.
+    /// Implementations return the record exactly as decoded.
     fn settings(&self) -> Result<AgentSettings>;
 
     fn put_settings(&self, settings: &AgentSettings) -> Result<()>;
@@ -294,19 +289,19 @@ pub trait AgentStore: Send + Sync {
 /// Associated data binding a conversation's ciphertext to its row. See
 /// [`entry_aad`](super::entry_aad).
 pub fn conversation_aad(id: ConversationId) -> Vec<u8> {
-    format!("everyday.conversation.v1:{id}").into_bytes()
+    format!("jatayu.conversation.v1:{id}").into_bytes()
 }
 
 pub fn message_aad(id: MessageId) -> Vec<u8> {
-    format!("everyday.message.v1:{id}").into_bytes()
+    format!("jatayu.message.v1:{id}").into_bytes()
 }
 
 pub fn memory_aad(id: MemoryId) -> Vec<u8> {
-    format!("everyday.memory.v1:{id}").into_bytes()
+    format!("jatayu.memory.v1:{id}").into_bytes()
 }
 
 pub fn skill_aad(id: SkillId) -> Vec<u8> {
-    format!("everyday.skill.v1:{id}").into_bytes()
+    format!("jatayu.skill.v1:{id}").into_bytes()
 }
 
 /// Associated data for the settings record.
@@ -318,18 +313,18 @@ pub fn skill_aad(id: SkillId) -> Vec<u8> {
 /// the database, so a stored API key cannot be made to decrypt as a
 /// configuration or the reverse.
 pub fn settings_aad() -> Vec<u8> {
-    b"everyday.agent-settings.v1".to_vec()
+    b"jatayu.agent-settings.v1".to_vec()
 }
 
 pub fn secret_aad() -> Vec<u8> {
-    b"everyday.agent-secret.v1".to_vec()
+    b"jatayu.agent-secret.v1".to_vec()
 }
 
 /// Associated data for the chat links record: constant, for the reason
 /// [`settings_aad`] is, and distinct from it and from [`secret_aad`] so that
 /// none of the three singleton rows can stand in for another.
 pub fn chat_settings_aad() -> Vec<u8> {
-    b"everyday.chat-settings.v1".to_vec()
+    b"jatayu.chat-settings.v1".to_vec()
 }
 
 #[cfg(test)]

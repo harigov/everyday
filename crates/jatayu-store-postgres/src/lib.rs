@@ -167,13 +167,6 @@ impl PostgresStore {
         // name a database per machine -- a local one for development, the
         // hosted one otherwise -- without rewriting its header.
         let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-        if let Some(old_env) = old_url_env(&|name| set(name).is_some()) {
-            // Falling back to the header's URL would open whatever database
-            // that names, which may not be the one this was meant to reach.
-            return Err(Error::Invalid(format!(
-                "{old_env} is set, but this build reads {URL_ENV}: rename it and try again"
-            )));
-        }
         let url = match set(URL_ENV) {
             Some(url) => url,
             None => ctx.settings.require(BackendSettings::URL, BACKEND_ID)?.to_string(),
@@ -188,83 +181,14 @@ impl PostgresStore {
         let mut config: postgres::Config = url.parse().map_err(Error::backend)?;
         require_tls_off_this_machine(&mut config);
 
-        let (schema, first) = match named {
-            Some(_) => (schema, None),
-            None => {
-                let (schema, client) = default_schema(&config)?;
-                (schema, Some(client))
-            }
-        };
         let driver = PostgresDriver { config, schema };
-        let conn = match first {
-            Some(client) => driver.adopt(client)?,
-            None => driver.session()?,
-        };
+        let conn = driver.session()?;
 
         // On this disk, beside the vault, as SQLite's are: see the module
         // docs.
         let media = Media::files(ctx.root.join(MEDIA_DIRNAME), ctx.cipher.clone())?;
         SqlStore::open(Arc::new(driver), Box::new(conn), media, &ctx)
     }
-}
-
-/// An earlier name's connection URL variable
-/// ([`jatayu_core::legacy::Former::database_url_env`]), if one is set while
-/// [`URL_ENV`] is not: refused rather than read, so a variable that stopped
-/// being read is said out loud instead of a vault quietly opening whatever
-/// its header names. `is_set` says whether a variable has a value.
-fn old_url_env(is_set: &dyn Fn(&str) -> bool) -> Option<&'static str> {
-    if is_set(URL_ENV) {
-        return None;
-    }
-    jatayu_core::legacy::FORMERS
-        .iter()
-        .map(|former| former.database_url_env)
-        .find(|name| !name.is_empty() && is_set(name))
-}
-
-/// The schema a vault that names none keeps its tables in, and the
-/// connection that asked -- which becomes the store's first session, so the
-/// question costs one query rather than one more connection. See
-/// [`choose_schema`].
-fn default_schema(config: &postgres::Config) -> Result<(String, postgres::Client)> {
-    let names: Vec<&str> = std::iter::once(DEFAULT_SCHEMA)
-        .chain(jatayu_core::legacy::FORMERS.iter().map(|former| former.postgres_schema))
-        .filter(|name| !name.is_empty())
-        .collect();
-    let mut client = config.clone().connect(tls()?).map_err(Error::backend)?;
-    let present: Vec<String> = client
-        .query(
-            "SELECT nspname::text FROM pg_namespace WHERE nspname::text = ANY($1::text[])",
-            &[&names],
-        )
-        .map_err(Error::backend)?
-        .iter()
-        .map(|row| row.get(0))
-        .collect();
-    Ok((choose_schema(&present).to_string(), client))
-}
-
-/// Of the schemas `present` in the database, the one a vault that names none
-/// uses: [`DEFAULT_SCHEMA`] if it is there, else the newest earlier name's
-/// default ([`jatayu_core::legacy::Former::postgres_schema`]) that is -- a
-/// vault made by a Karma Yoga or an Every Day build, whose tables are in the
-/// schema that was the default then -- and [`DEFAULT_SCHEMA`] when none is.
-///
-/// An earlier name's schema is read where it is and never renamed: a
-/// database can be shared by several machines, and one renaming it would
-/// leave every other -- an older build among them -- creating an empty
-/// schema under the old name and writing there.
-fn choose_schema(present: &[String]) -> &'static str {
-    let has = |name: &str| present.iter().any(|p| p == name);
-    if has(DEFAULT_SCHEMA) {
-        return DEFAULT_SCHEMA;
-    }
-    jatayu_core::legacy::FORMERS
-        .iter()
-        .map(|former| former.postgres_schema)
-        .find(|name| !name.is_empty() && has(name))
-        .unwrap_or(DEFAULT_SCHEMA)
 }
 
 /// Say something useful about the one Supabase footgun.
@@ -418,12 +342,7 @@ impl PostgresDriver {
     /// hands out has to run it -- a pooled reader that skipped it would look
     /// in `public` and answer that the vault is empty.
     fn session(&self) -> Result<PgConn> {
-        let client = self.config.clone().connect(tls()?).map_err(Error::backend)?;
-        self.adopt(client)
-    }
-
-    /// A connection already made, set up as a session of this store.
-    fn adopt(&self, mut client: postgres::Client) -> Result<PgConn> {
+        let mut client = self.config.clone().connect(tls()?).map_err(Error::backend)?;
         let schema = &self.schema;
         client
             .batch_execute(&format!(
@@ -746,33 +665,6 @@ impl ToSql for Bind<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_vault_from_before_a_rename_keeps_the_schema_its_tables_are_in() {
-        let present = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        assert_eq!(choose_schema(&present(&[])), DEFAULT_SCHEMA);
-        assert_eq!(choose_schema(&present(&["everyday"])), "everyday");
-        assert_eq!(choose_schema(&present(&["karmayoga"])), "karmayoga");
-        // Both: the newer name's is the one a Karma Yoga build was writing.
-        assert_eq!(choose_schema(&present(&["everyday", "karmayoga"])), "karmayoga");
-        // Anything under the new name wins over every earlier one.
-        assert_eq!(choose_schema(&present(&["everyday", "karmayoga", "jatayu"])), DEFAULT_SCHEMA);
-        assert_eq!(choose_schema(&present(&["public"])), DEFAULT_SCHEMA);
-    }
-
-    #[test]
-    fn an_earlier_names_url_variable_is_refused_unless_the_new_one_is_set() {
-        let only = |set: &'static [&'static str]| move |name: &str| set.contains(&name);
-        assert_eq!(old_url_env(&only(&[])), None);
-        assert_eq!(old_url_env(&only(&["KARMAYOGA_DATABASE_URL"])), Some("KARMAYOGA_DATABASE_URL"));
-        assert_eq!(old_url_env(&only(&["EVERYDAY_DATABASE_URL"])), Some("EVERYDAY_DATABASE_URL"));
-        assert_eq!(
-            old_url_env(&only(&["EVERYDAY_DATABASE_URL", "KARMAYOGA_DATABASE_URL"])),
-            Some("KARMAYOGA_DATABASE_URL"),
-            "the newest is named"
-        );
-        assert_eq!(old_url_env(&only(&["KARMAYOGA_DATABASE_URL", URL_ENV])), None);
-    }
 
     /// What TLS mode a URL ends up connecting with.
     fn mode_for(url: &str) -> postgres::config::SslMode {

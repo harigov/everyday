@@ -8,7 +8,7 @@ const { initialsOf, avatarColor, accountColor, AVATAR_COLORS, ACCOUNT_COLORS } =
 
 // ── initials ──────────────────────────────────────────────────────────
 
-assert.equal(initialsOf('Priya Raman', 'priya@example.com'), 'PR', 'first and last name')
+assert.equal(initialsOf('Petra Raman', 'petra@example.com'), 'PR', 'first and last name')
 assert.equal(initialsOf('Prof. Kemi Adeyemi', 'k@example.com'), 'PA', 'first and last word')
 assert.equal(initialsOf('CP Comboios', 'tickets@cp.example'), 'CC')
 assert.equal(initialsOf('GitHub', 'notifications@github.com'), 'G', 'one word, one letter')
@@ -20,9 +20,9 @@ assert.equal(initialsOf('  ', ''), '?', 'nothing to take a letter from')
 
 // ── colours ───────────────────────────────────────────────────────────
 
-const c = avatarColor('priya@example.com')
+const c = avatarColor('petra@example.com')
 assert.ok(AVATAR_COLORS.includes(c), 'an avatar colour comes from the palette')
-assert.equal(avatarColor(' Priya@Example.com '), c, 'the same address is the same colour')
+assert.equal(avatarColor(' Petra@Example.com '), c, 'the same address is the same colour')
 assert.equal(
   new Set(['a@x', 'b@x', 'c@x', 'd@x', 'e@x', 'f@x'].map(avatarColor)).size > 1,
   true,

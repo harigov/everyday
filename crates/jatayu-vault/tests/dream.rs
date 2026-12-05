@@ -58,7 +58,7 @@ fn the_day_digest_reads_tasks_and_entries_from_yesterday() {
     created.created_at = ts("2026-09-15T08:00:00Z");
     vault.save_task(&created).unwrap();
 
-    let mut completed = Task::new("Reply to Priya");
+    let mut completed = Task::new("Reply to Petra");
     completed.status = TaskStatus::Done;
     completed.completed_at = Some(ts("2026-09-15T18:00:00Z"));
     // Keep it out of "created" too, so the two lists are tested apart.
@@ -88,7 +88,7 @@ fn the_day_digest_reads_tasks_and_entries_from_yesterday() {
     let d = dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
     assert!(!d.is_empty());
     assert_eq!(d.tasks_created, vec!["Book the dentist".to_string()]);
-    assert_eq!(d.tasks_completed, vec!["Reply to Priya".to_string()]);
+    assert_eq!(d.tasks_completed, vec!["Reply to Petra".to_string()]);
     assert_eq!(d.tasks_overdue, vec!["Renew the passport".to_string()]);
     assert_eq!(d.entries.len(), 1, "their entry, and not the assistant's own note");
     assert!(d.entries[0].contains("A quiet Tuesday"));

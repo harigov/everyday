@@ -185,10 +185,10 @@ function fillPlaceholders(body: string): string {
     start: '10:00',
     end: '10:30',
     duration: '30 minutes',
-    organizer: 'Priya Iyer',
-    attendees: 'You, Priya Iyer, Sam Okafor',
-    present: 'You, Priya Iyer',
-    calendar: 'Priya — Work',
+    organizer: 'Petra Iyer',
+    attendees: 'You, Petra Iyer, Sam Okafor',
+    present: 'You, Petra Iyer',
+    calendar: 'Petra — Work',
   }
   return body.replace(/\{\{(\w+)\}\}/g, (m, name: string) => values[name] ?? m)
 }
@@ -416,9 +416,9 @@ let voiceprints: VoiceprintInfo[] = [
     updatedAt: minutesAgo(60 * 24 * 2),
   },
   {
-    id: 'vp-priya',
-    name: 'Priya Iyer',
-    email: 'priya@example.com',
+    id: 'vp-petra',
+    name: 'Petra Iyer',
+    email: 'petra@example.com',
     isOwner: false,
     model: 'v1',
     samples: 2,
@@ -503,10 +503,10 @@ function sampleEvent(overrides: Partial<EventRef> = {}): EventRef {
     start: minutesAgo(45),
     end: minutesAgo(15),
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    organizer: 'priya@example.com',
-    attendees: ['you@example.com', 'priya@example.com', 'sam@example.com'],
+    organizer: 'petra@example.com',
+    attendees: ['you@example.com', 'petra@example.com', 'sam@example.com'],
     joinUrl: 'https://meet.google.com/abc-defg-hij',
-    calendarName: 'Priya — Work',
+    calendarName: 'Petra — Work',
     ...overrides,
   }
 }
@@ -521,10 +521,10 @@ const doneNote: Note = {
     content: [
       { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Summary' }] },
       ...para(
-        'Priya and Sam walked through the new onboarding flow. The empty state was the main sticking point; everything else is close to ready.',
+        'Petra and Sam walked through the new onboarding flow. The empty state was the main sticking point; everything else is close to ready.',
       ),
       { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Decisions' }] },
-      ...para('Ship the simplified empty state — agreed by Priya and you.'),
+      ...para('Ship the simplified empty state — agreed by Petra and you.'),
       { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Action items' }] },
       ...para('Sam — mock up the empty state — by Friday.'),
     ],
@@ -542,9 +542,9 @@ function doneTranscript(): Transcript {
     { key: 0, label: 'You', how: { type: 'owner' } },
     {
       key: 1,
-      label: 'Priya Iyer',
-      email: 'priya@example.com',
-      voiceprintId: 'vp-priya',
+      label: 'Petra Iyer',
+      email: 'petra@example.com',
+      voiceprintId: 'vp-petra',
       how: { type: 'matched', score: 0.91 },
     },
     { key: 2, label: 'Unknown 1', how: { type: 'unknown' } },
@@ -1123,7 +1123,7 @@ export function mockTriggerMeetingOffer(automatic: boolean): void {
     title: 'Design sync',
     start: new Date().toISOString(),
     end: minutesFromNow(30),
-    calendarName: 'Priya — Work',
+    calendarName: 'Petra — Work',
     app: null,
     // Half of them have a link, so both button layouts can be seen.
     joinUrl: counter % 2 === 0 ? 'https://meet.google.com/abc-defg-hij' : null,
@@ -1179,7 +1179,7 @@ export function mockTriggerMicOffer(withEvent: boolean): void {
     title: 'Design sync',
     start: new Date().toISOString(),
     end: minutesFromNow(30),
-    calendarName: 'Priya — Work',
+    calendarName: 'Petra — Work',
     joinUrl: null,
   })
 }

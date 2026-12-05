@@ -1,6 +1,6 @@
 # Unsubscribing, and mail that is not a newsletter
 
-What Hari asked for on Nov 26 2026:
+What the owner asked for on Nov 26 2026:
 
 > Add support for unsubscribing to emails. It should be possible for
 > newsletters, email bulk cleanup, or individual emails. Also add bulk

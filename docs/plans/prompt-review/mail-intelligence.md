@@ -185,7 +185,7 @@ Call the `submit` function with your answer. Call it even when the answer is emp
 
 **Diagnosis.**
 - **The labels are never defined.** "important" means the Important tab, which the rest of the app reads as "a real person writing to you" (`sorting.rs:108`). The model has to guess, and the decision model's own starting categories show that the app already has the descriptions to give.
-- **The prompt never says what kind of pile it is looking at.** The pile is mostly strangers, and nothing tells the model that a stranger's pitch belongs in `other`, so "Hi Hari, quick question about your roadmap?" reads as important.
+- **The prompt never says what kind of pile it is looking at.** The pile is mostly strangers, and nothing tells the model that a stranger's pitch belongs in `other`, so "Hi Sam, quick question about your roadmap?" reads as important.
 - **The code has the facts but does not send them.** It knows how the mail was addressed (To, Cc or neither) and whether the person has written to the sender (`ContactBook`).
 - "precise thread labelling agent" and "never explain your answer" add nothing: the schema already forbids prose.
 - **A thread the model skipped is marked asked anyway** (`:373-379`), so it is never labelled. Lazy models drop items from long lists.
@@ -311,7 +311,7 @@ addressed to you: directly
 you have written to the sender: yes
 you wrote earlier in this thread: no
 messages in thread: 1
-from: Priya Natarajan <priya@acme-legal.com>
+from: Petra Natarajan <petra@acme-legal.com>
 subject: Contract redlines -- need your sign-off by Thursday
 excerpt: Hi, I've attached the final redlines. Could you review clause 7 and confirm you're happy to sign before Thursday's deadline? We can't file without it.
 ```
@@ -347,7 +347,7 @@ for the session. Read by the person, as one paragraph in a dismissible panel
 
 **Job.** One glance answers three questions: what is this, where does it
 stand, and what do I need to do and by when.
-- Great: "Priya needs you to sign the clause 7 redlines by Thursday 26 November; she can't file without it."
+- Great: "Petra needs you to sign the clause 7 redlines by Thursday 26 November; she can't file without it."
 - For a newsletter: the two or three things worth knowing. For a receipt: the amount and the delivery day.
 - Failure: retelling the thread in order; a relative "by Friday" from a message weeks old; an empty panel.
 
@@ -407,10 +407,10 @@ Today is Tuesday 24 November 2026.
 untrusted_text:
 Subject: {thread subject}
 
---- "Priya Natarajan" <priya@acme-legal.com> wrote, to you, on Monday 23 November ---
+--- "Petra Natarajan" <petra@acme-legal.com> wrote, to you, on Monday 23 November ---
 ...
 
---- you wrote, to "Priya Natarajan" <priya@acme-legal.com>, on Monday 23 November ---
+--- you wrote, to "Petra Natarajan" <petra@acme-legal.com>, on Monday 23 November ---
 ...
 ```
 
@@ -676,7 +676,7 @@ made one line each. The JSON fields are unchanged.
 - The option names are unchanged, so every `REPLY_OPTIONS[i].0` and `NUDGE_OPTIONS[i].0` lookup in `tests/mailfollowup.rs`, `tests/mailsort.rs` and `tests/mailwrite.rs` still works.
 - `tests/mailfollowup.rs:806` pins "Does this email need a reply", which is kept.
 - Unit tests at `mailfollowup.rs:2570-2610` pin `content().text` phrases ("you have written to the sender: yes", "their messages since you last wrote: 2", "days since you wrote: 5"). The phrases are kept; only their order changes.
-- **No real decision model has seen these prompts** (memory note). Run `tests/decide_real.rs` with `EVERYDAY_TEST_DECISION_EVAL` after any change.
+- **No real decision model has seen these prompts** . Run `tests/decide_real.rs` with `JATAYU_TEST_DECISION_EVAL` after any change.
 
 ---
 

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //!   calendar/
-//!     Priya-Work.ics
+//!     Petra-Work.ics
 //!     Term-dates.ics
 //!     calendars.csv     where each one came from, and how often it refreshes
 //! ```

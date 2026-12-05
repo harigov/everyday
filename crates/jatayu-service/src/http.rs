@@ -93,7 +93,7 @@ const MAX_REDIRECTS: usize = 5;
 /// and a stranger's remote image each send their own, on purpose -- see
 /// those call sites.
 pub const USER_AGENT: &str =
-    concat!("Jatayu/", env!("CARGO_PKG_VERSION"), " (+https://github.com/jatayu-app)");
+    concat!("Jatayu/", env!("CARGO_PKG_VERSION"), " (+", env!("CARGO_PKG_REPOSITORY"), ")");
 
 /// The browser-shaped agent a page is fetched under to be read: many sites
 /// refuse a bare product name before they serve anything at all. Still says
@@ -101,7 +101,9 @@ pub const USER_AGENT: &str =
 pub const BROWSER_USER_AGENT: &str = concat!(
     "Mozilla/5.0 (compatible; Jatayu/",
     env!("CARGO_PKG_VERSION"),
-    "; +https://github.com/jatayu-app)"
+    "; +",
+    env!("CARGO_PKG_REPOSITORY"),
+    ")"
 );
 
 /// The code for a request that failed in transport: [`codes::UNREACHABLE`]

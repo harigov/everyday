@@ -43,15 +43,6 @@ pub struct Journal {
     /// trackers.
     #[serde(default)]
     pub shown_trackers: Vec<TrackerId>,
-    /// Definitions written by a build before trackers became vault records.
-    ///
-    /// Read once, on unlock, moved into the trackers table, and then left
-    /// empty forever. It is kept — rather than dropped, which `serde` would
-    /// do silently — so that the move can happen at all: this field is the
-    /// only place those definitions exist, and they are inside a sealed
-    /// payload that no SQL migration can read.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trackers: Vec<Tracker>,
     /// Which template each day's entry starts from: a default, and rules for
     /// particular days. See [`JournalTemplates`].
     #[serde(default, skip_serializing_if = "JournalTemplates::is_empty")]
@@ -84,7 +75,6 @@ impl Journal {
             description: String::new(),
             sort_order: 0,
             shown_trackers: Vec::new(),
-            trackers: Vec::new(),
             templates: JournalTemplates::default(),
             assistant: false,
             created_at: now,

@@ -20,7 +20,7 @@ pub struct Turn {
 /// A candidate person: an attendee string, and their voiceprint if any.
 #[derive(Debug, Clone)]
 pub struct Candidate {
-    /// As the calendar gave it: "Priya Raman <priya@x.com>", or just an address.
+    /// As the calendar gave it: "Petra Raman <petra@x.com>", or just an address.
     pub attendee: String,
     pub voiceprint: Option<Voiceprint>,
     /// They said they would not come. Only a lean: see
@@ -730,16 +730,16 @@ mod tests {
     #[test]
     fn parse_attendee_handles_every_shape() {
         assert_eq!(
-            parse_attendee("Priya Raman <priya@x.com>"),
-            (Some("Priya Raman".to_string()), Some("priya@x.com".to_string()))
+            parse_attendee("Petra Raman <petra@x.com>"),
+            (Some("Petra Raman".to_string()), Some("petra@x.com".to_string()))
         );
         assert_eq!(
-            parse_attendee("\"Raman, Priya\" <p@x.com>"),
-            (Some("Raman, Priya".to_string()), Some("p@x.com".to_string()))
+            parse_attendee("\"Raman, Petra\" <p@x.com>"),
+            (Some("Raman, Petra".to_string()), Some("p@x.com".to_string()))
         );
         assert_eq!(parse_attendee("mailto:p@x.com"), (None, Some("p@x.com".to_string())));
         assert_eq!(parse_attendee("p@x.com"), (None, Some("p@x.com".to_string())));
-        assert_eq!(parse_attendee("Priya Raman"), (Some("Priya Raman".to_string()), None));
+        assert_eq!(parse_attendee("Petra Raman"), (Some("Petra Raman".to_string()), None));
         assert_eq!(parse_attendee(""), (None, None));
     }
 

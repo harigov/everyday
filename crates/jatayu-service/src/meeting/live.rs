@@ -320,9 +320,9 @@ mod tests {
 
     #[test]
     fn a_note_is_stamped_with_how_far_into_the_recording_it_was_written() {
-        let typed = "  Ask Priya\nabout   the budget ";
+        let typed = "  Ask Petra\nabout   the budget ";
         let note = note_for(&recording(), typed, at(10_000 + 754)).unwrap();
-        assert_eq!(note.text, "Ask Priya about the budget", "one line, trimmed");
+        assert_eq!(note.text, "Ask Petra about the budget", "one line, trimmed");
         assert_eq!(note.at_ms, 754_000);
         // A clock that has gone backwards puts it at the start.
         assert_eq!(note_for(&recording(), "x", at(9_000)).unwrap().at_ms, 0);

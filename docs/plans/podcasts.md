@@ -1,7 +1,7 @@
 # Podcasts, Up Next, and the Feed's memory
 
-Hari's ask (Nov 22 2026): the Feed becomes his single source of curated
-information and his memory of everything he consumed.
+The owner's ask (Nov 22 2026): the Feed becomes their single source of curated
+information and their memory of everything they consume.
 
 - Browse and subscribe to podcasts (audio, and video where it is easy) and to
   RSS feeds.

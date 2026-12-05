@@ -130,35 +130,35 @@ pub trait MoneyStore: Send + Sync {
 /// Associated data bound into a record's ciphertext. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their id.
 pub fn bank_link_aad(id: BankLinkId) -> Vec<u8> {
-    format!("everyday.bank_link.v1:{id}").into_bytes()
+    format!("jatayu.bank_link.v1:{id}").into_bytes()
 }
 
 /// A link's sync state, under a label of its own so it can never be passed
 /// off as the link.
 pub fn link_state_aad(id: BankLinkId) -> Vec<u8> {
-    format!("everyday.bank_link_state.v1:{id}").into_bytes()
+    format!("jatayu.bank_link_state.v1:{id}").into_bytes()
 }
 
 pub fn bank_account_aad(id: BankAccountId) -> Vec<u8> {
-    format!("everyday.bank_account.v1:{id}").into_bytes()
+    format!("jatayu.bank_account.v1:{id}").into_bytes()
 }
 
 /// A snapshot is bound to its account *and* its day, so one day's balance
 /// cannot be moved to another.
 pub fn balance_aad(account: BankAccountId, day: Date) -> Vec<u8> {
-    format!("everyday.balance.v1:{account}:{day}").into_bytes()
+    format!("jatayu.balance.v1:{account}:{day}").into_bytes()
 }
 
 pub fn txn_aad(id: TxnId) -> Vec<u8> {
-    format!("everyday.txn.v1:{id}").into_bytes()
+    format!("jatayu.txn.v1:{id}").into_bytes()
 }
 
 pub fn money_category_aad(id: MoneyCategoryId) -> Vec<u8> {
-    format!("everyday.money_category.v1:{id}").into_bytes()
+    format!("jatayu.money_category.v1:{id}").into_bytes()
 }
 
 pub fn money_rule_aad(id: MoneyRuleId) -> Vec<u8> {
-    format!("everyday.money_rule.v1:{id}").into_bytes()
+    format!("jatayu.money_rule.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

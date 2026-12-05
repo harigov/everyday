@@ -39,7 +39,7 @@
 //! ...
 //!
 //! --- spoken ---
-//! Good morning, Hari. ...
+//! Good morning, Sam. ...
 //! ```
 //!
 //! The `{section}` after a heading is what lets the interface draw each
@@ -466,7 +466,7 @@ impl BriefSection {
             }
             BriefSection::Goals if weekly => {
                 "Their goals as the week starts, the ones that matter most to them first -- a \
-                 goal's notes may say how much it matters (a tier, a priority); go by that. For \
+                 goal's notes may say how much it matters, as a priority; go by that. For \
                  each one worth a line: where it stands (when it was last touched, what is due on \
                  it this week, a project under it with nothing moving) and the one step this week \
                  that would move it, on a day with room. Then the targets: which are short of \
@@ -2314,7 +2314,7 @@ time set aside, the meeting that needs a document read first, the reply someone 
 before you see them, the free stretch worth protecting, rain at the hour of the walk. That is \
 why they read a brief instead of their calendar. Leave out what they cannot act on and would \
 not miss; leave a section out entirely when it has nothing worth saying.\n\
-- Specific: times, names, numbers. \"The 2 pm with Priya about the Acme renewal\", never \"a \
+- Specific: times, names, numbers. \"The 2 pm with Petra about the Acme renewal\", never \"a \
 meeting this afternoon\".\n\
 - True: every fact comes from the digest or from what you read. Never invent one, never guess \
 at a relationship, and never make an excerpt say more than it says.\n\
@@ -4145,7 +4145,7 @@ mod tests {
         let text = "Here it is.\n\n# A light Saturday: two meetings after lunch.\n\n\
                     ## Your day {schedule}\n- **2 pm** Acme renewal\n\n\
                     ## Due today {tasks}\nThe grant report.\n\n\
-                    --- spoken ---\nGood morning, Hari. Two meetings today.";
+                    --- spoken ---\nGood morning, Sam. Two meetings today.";
         let parsed = parse(text);
         assert_eq!(parsed.headline, "A light Saturday: two meetings after lunch.");
         assert_eq!(parsed.parts.len(), 2);
@@ -4153,7 +4153,7 @@ mod tests {
         assert_eq!(parsed.parts[0].title, "Your day");
         assert_eq!(parsed.parts[0].body, "- **2 pm** Acme renewal");
         assert_eq!(parsed.parts[1].section, Some(BriefSection::Tasks));
-        assert_eq!(parsed.spoken, "Good morning, Hari. Two meetings today.");
+        assert_eq!(parsed.spoken, "Good morning, Sam. Two meetings today.");
     }
 
     #[test]
@@ -4287,12 +4287,12 @@ mod tests {
             length: BriefLength::Short,
             podcast: None,
         };
-        let prompt = instructions(&spec, "Hari");
+        let prompt = instructions(&spec, "Sam");
         let weather = prompt.find("\"Weather\" {weather}").unwrap();
         let schedule = prompt.find("\"Your day\" {schedule}").unwrap();
         assert!(weather < schedule);
         assert!(!prompt.contains("{tasks}"));
-        assert!(prompt.contains("Hari's morning brief"));
+        assert!(prompt.contains("Sam's morning brief"));
         assert!(prompt.contains(SPOKEN_MARKER));
     }
 
@@ -4300,9 +4300,9 @@ mod tests {
 
     #[test]
     fn a_brief_is_told_what_it_is_for_which_digest_to_believe_and_how_to_lead() {
-        let morning = instructions(&BriefSpec::new(BriefKind::Morning), "Hari");
+        let morning = instructions(&BriefSpec::new(BriefKind::Morning), "Sam");
         // What it is for comes first, and says it is not the calendar again.
-        assert!(morning.starts_with("You are writing Hari's morning brief:"), "{morning}");
+        assert!(morning.starts_with("You are writing Sam's morning brief:"), "{morning}");
         assert!(morning.contains("It is not a copy of their calendar or their task list"));
         // Which of the digest is the app's and which other people's, and that
         // reading a note or thread is allowed, a few times, and writing is not.
@@ -4352,7 +4352,7 @@ mod tests {
             (BriefKind::Evening, "how today went and the one thing tomorrow needs"),
             (BriefKind::Weekly, "the shape of the week and the one thing that matters most in it"),
         ] {
-            let text = instructions(&BriefSpec::new(kind), "Hari");
+            let text = instructions(&BriefSpec::new(kind), "Sam");
             // Once in the principles, once in the shape the answer takes.
             assert_eq!(text.matches(scope).count(), 2, "{kind:?}: {text}");
             assert!(
@@ -4361,9 +4361,9 @@ mod tests {
                 ))
             );
         }
-        let evening = instructions(&BriefSpec::new(BriefKind::Evening), "Hari");
+        let evening = instructions(&BriefSpec::new(BriefKind::Evening), "Sam");
         assert!(evening.contains("settle what slipped (tomorrow, later, or drop it)"), "{evening}");
-        let weekly = instructions(&BriefSpec::new(BriefKind::Weekly), "Hari");
+        let weekly = instructions(&BriefSpec::new(BriefKind::Weekly), "Sam");
         assert!(weekly.contains("the few outcomes that would make it a good week"), "{weekly}");
         assert!(weekly.contains("It takes the place of today's morning brief"));
     }
@@ -4372,7 +4372,7 @@ mod tests {
     fn the_spoken_half_leads_with_the_bottom_line() {
         assert!(SPOKEN_RULES.contains("then say the bottom line"));
         assert!(SPOKEN_RULES.contains("at about the length asked"));
-        let text = instructions(&BriefSpec::new(BriefKind::Morning), "Hari");
+        let text = instructions(&BriefSpec::new(BriefKind::Morning), "Sam");
         assert!(text.ends_with(SPOKEN_RULES), "the spoken rules close the prompt");
     }
 
@@ -4397,7 +4397,7 @@ mod tests {
         // most first, and where the time went.
         assert!(BriefSection::Week.guidance(BriefKind::Weekly).contains("one to three outcomes"));
         let goals = BriefSection::Goals.guidance(BriefKind::Weekly);
-        assert!(goals.contains("a tier, a priority"), "{goals}");
+        assert!(goals.contains("as a priority; go by that"), "{goals}");
         assert!(goals.contains("a project under it with nothing moving"));
         let review = BriefSection::Review.guidance(BriefKind::Weekly);
         assert!(review.contains("where the time went by area"), "{review}");
@@ -4418,13 +4418,13 @@ mod tests {
 
     #[test]
     fn a_bottom_line_between_the_headline_and_the_first_section_is_kept_as_the_intro() {
-        let answer = "# The **2 pm with Priya** is the day.\n\n\
+        let answer = "# The **2 pm with Petra** is the day.\n\n\
                       - Read the Acme renewal draft before 2 pm.\n\
                       - Reply to Tom, who has waited three days.\n\n\
                       ## Your day {schedule}\nTwo meetings.\n\n\
-                      --- spoken ---\nGood morning, Hari. Two things today.";
+                      --- spoken ---\nGood morning, Sam. Two things today.";
         let parsed = parse(answer);
-        assert_eq!(parsed.headline, "The **2 pm with Priya** is the day.");
+        assert_eq!(parsed.headline, "The **2 pm with Petra** is the day.");
         assert_eq!(parsed.parts.len(), 2);
         assert_eq!(parsed.parts[0].section, None);
         assert_eq!(parsed.parts[0].title, "");
@@ -4442,7 +4442,7 @@ mod tests {
             digest: BriefDigest::default(),
         };
         let md = brief.markdown();
-        assert!(md.starts_with("# The **2 pm with Priya** is the day.\n\n- Read the Acme"), "{md}");
+        assert!(md.starts_with("# The **2 pm with Petra** is the day.\n\n- Read the Acme"), "{md}");
         assert!(md.contains("\n\n## Your day\n\nTwo meetings."), "{md}");
     }
 
@@ -4599,7 +4599,7 @@ mod tests {
 
     #[test]
     fn the_podcast_ranks_stories_by_what_matters_to_them_and_repeats_only_the_main_point() {
-        let one = instructions(&BriefSpec::new(BriefKind::Podcast), "Hari");
+        let one = instructions(&BriefSpec::new(BriefKind::Podcast), "Sam");
         assert!(one.contains("from what matters most to them -- their work, their goals"), "{one}");
         assert!(one.contains("to what matters least, never source by source"));
         assert!(
@@ -4680,7 +4680,7 @@ mod tests {
         let weekly = BriefSpec::new(BriefKind::Weekly);
         assert!(weekly.validate().is_ok());
         assert_eq!(weekly.length, BriefLength::Long);
-        assert!(instructions(&weekly, "Hari").contains("Hari's weekly brief"));
+        assert!(instructions(&weekly, "Sam").contains("Sam's weekly brief"));
         assert_eq!(BriefKind::parse("week"), Some(BriefKind::Weekly));
     }
 
@@ -4845,8 +4845,8 @@ mod tests {
     fn the_podcast_prompt_says_how_long_and_who_speaks() {
         let mut spec = BriefSpec::new(BriefKind::Podcast);
         spec.podcast.as_mut().unwrap().minutes = 20;
-        let one = instructions(&spec, "Hari");
-        assert!(one.contains("Hari's daily podcast"), "{one}");
+        let one = instructions(&spec, "Sam");
+        assert!(one.contains("Sam's daily podcast"), "{one}");
         assert!(one.contains("3000 words"), "{one}");
         assert!(one.contains("20 minutes"), "{one}");
         assert!(one.contains(SPOKEN_MARKER));
@@ -4857,13 +4857,13 @@ mod tests {
 
         spec.podcast.as_mut().unwrap().speakers =
             vec![ScriptSpeaker::new("maya", "Maya"), ScriptSpeaker::new("leo", "Leo")];
-        let two = instructions(&spec, "Hari");
+        let two = instructions(&spec, "Sam");
         assert!(two.contains("a conversation between Maya, Leo"), "{two}");
         assert!(two.contains("\"Maya: \""), "{two}");
         assert!(!two.contains("for one narrator"));
         // One named speaker is still one narrator.
         spec.podcast.as_mut().unwrap().speakers = vec![ScriptSpeaker::new("maya", "Maya")];
-        assert!(instructions(&spec, "Hari").contains("for one narrator"));
+        assert!(instructions(&spec, "Sam").contains("for one narrator"));
     }
 
     #[test]
@@ -4917,7 +4917,7 @@ mod tests {
             day: Some(date(2026, 11, 22)),
             made_at: Some(at(date(2026, 11, 22), 6, 0)),
             zone: "UTC".into(),
-            first_name: "Hari".into(),
+            first_name: "Sam".into(),
             podcast: Some(PodcastDigest {
                 minutes: 15,
                 words: 2_250,
@@ -4940,7 +4940,7 @@ mod tests {
         };
         let md = digest.to_markdown();
         assert!(md.starts_with("# Daily podcast digest for Sunday 22 November 2026"), "{md}");
-        assert!(md.contains("Their first name: Hari"));
+        assert!(md.contains("Their first name: Sam"));
         assert!(
             md.contains(
                 "## Stories to cover (3), newest first, arrived since Saturday 21 November, 06:00"

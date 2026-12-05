@@ -150,21 +150,11 @@ them.
   model. A recogniser not yet downloaded is fine to save: it is chosen first
   and downloaded on the same card. A choice carried over is written without
   these rules and says why it cannot be used when it is next asked for.
-- **Carried over once, at unlock.** `Vault::carry_over_speech`, beside
-  `carry_over_models` and on its terms: one exclusive section, nothing
-  written over a speech model already chosen, and every writer of the models
-  or the meeting settings runs it first. The key is filed under the speech
-  model's endpoint unless the map already holds one there (then the map's is
-  kept, logged at info), the old secret deleted, and
-  `MeetingSettings.speech_moved` set -- owned by the vault, so no save can
-  clear it. A process that cannot write reads the old choice and key in
-  place. A vault with nothing to move is not written to.
-- **The old fields still read.** `MeetingSettings`' `transcriber`,
-  `useAssistantKey` and `language` are `legacy_*` now, left out of a row once
-  empty, and never written from what a caller sends. `set_transcriber_key`
-  stays as a deprecated alias that files its key under the speech endpoint,
-  asking for the `Agent` scope as `set_model_key` does, since that key may be
-  the assistant's too.
+- **Carried over once, at unlock** (until 1.0, which dropped the carry-over once
+  every remaining vault had been moved): the old choice and key were filed under
+  the speech model's endpoint and the meeting settings' copy retired.
+- **The old fields** (`transcriber`, `useAssistantKey`, `language` in the
+  meeting settings) were read until 1.0 and are now ignored.
 - **The downloads stay `Meetings`-scoped.** `speech_models` and its siblings
   move files beside the vault and touch no key, so a client allowed to set
   meeting notes up keeps them; the card simply calls them from Models.

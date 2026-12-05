@@ -1235,7 +1235,7 @@ mod tests {
             "end": { "dateTime": "2026-09-16T09:30:00.0000000", "timeZone": "UTC" },
             "attendees": [
                 { "type": "required", "status": { "response": "accepted" },
-                  "emailAddress": { "name": "Priya Raman", "address": "priya@example.com" } },
+                  "emailAddress": { "name": "Petra Raman", "address": "petra@example.com" } },
                 { "type": "optional", "status": { "response": "tentativelyAccepted" },
                   "emailAddress": { "name": "", "address": "bob@example.com" } },
                 { "type": "required", "status": { "response": "declined" },
@@ -1251,7 +1251,7 @@ mod tests {
         assert_eq!(
             guests,
             vec![
-                ("priya@example.com", Some(AttendeeResponse::Accepted)),
+                ("petra@example.com", Some(AttendeeResponse::Accepted)),
                 ("bob@example.com", Some(AttendeeResponse::Tentative)),
                 ("dev@example.com", Some(AttendeeResponse::Declined)),
             ]

@@ -360,11 +360,7 @@ impl MailStore for SqlStore {
                 &vals![message_id.to_string()],
             )?
             .ok_or_else(|| jatayu_core::error::Error::not_found("body", message_id))?;
-        let mut body: Body = self.unseal(&body_aad(message_id), &sealed)?;
-        // Stored before the rename, it names the old scheme; every reader
-        // gets the current one. See `jatayu_core::legacy::current_scheme`.
-        jatayu_core::legacy::move_to_current_scheme(&mut body.html_sanitised);
-        Ok(body)
+        self.unseal(&body_aad(message_id), &sealed)
     }
 
     // ---- drafts ------------------------------------------------------------
@@ -374,7 +370,7 @@ impl MailStore for SqlStore {
     }
 
     fn get_draft(&self, id: DraftId) -> Result<Draft> {
-        self.get(id).map(current_scheme)
+        self.get(id)
     }
 
     fn list_drafts(&self, account: AccountId) -> Result<Vec<Draft>> {
@@ -382,7 +378,7 @@ impl MailStore for SqlStore {
             "SELECT id, data FROM drafts WHERE account_id = ?1 ORDER BY updated_us DESC",
             &vals![account.to_string()],
         )?;
-        Ok(self.collect(rows, draft_aad)?.into_iter().map(current_scheme).collect())
+        self.collect(rows, draft_aad)
     }
 
     fn list_open_drafts(&self, account: AccountId) -> Result<Vec<Draft>> {
@@ -391,7 +387,7 @@ impl MailStore for SqlStore {
              ORDER BY updated_us DESC",
             &vals![account.to_string()],
         )?;
-        Ok(self.collect(rows, draft_aad)?.into_iter().map(current_scheme).collect())
+        self.collect(rows, draft_aad)
     }
 
     fn list_live_drafts(&self, account: AccountId, sent_since: Timestamp) -> Result<Vec<Draft>> {
@@ -401,7 +397,7 @@ impl MailStore for SqlStore {
              ORDER BY updated_us DESC",
             &vals![account.to_string(), to_us(sent_since)],
         )?;
-        Ok(self.collect(rows, draft_aad)?.into_iter().map(current_scheme).collect())
+        self.collect(rows, draft_aad)
     }
 
     fn delete_draft(&self, id: DraftId) -> Result<()> {
@@ -1330,10 +1326,3 @@ const BLOB_REFS_PAGE: u32 = 200;
 /// Past this many uids, [`MailStore::stored_flags`] reads the mailbox's whole
 /// list once rather than in `IN` chunks.
 const STORED_FLAGS_WHOLE_MAILBOX: usize = 2_000;
-
-/// A draft written before the rename names the old scheme in its HTML; every
-/// reader gets the current one. See `jatayu_core::legacy::current_scheme`.
-fn current_scheme(mut draft: Draft) -> Draft {
-    jatayu_core::legacy::move_to_current_scheme(&mut draft.body_html);
-    draft
-}

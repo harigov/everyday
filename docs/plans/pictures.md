@@ -12,7 +12,7 @@ drop) or from their phone over a Matrix chat link, and ask about it.
 
 ## Decisions
 
-- **Kept for as long as the conversation is.** Hari expects something like a
+- **Kept for as long as the conversation is.** The owner expects something like a
   hundred pictures a year. At a few hundred kilobytes each once made small,
   that is tens of megabytes a year in the sealed blob store, which is not
   worth a retention policy. A picture is deleted when its conversation is:

@@ -140,6 +140,74 @@ pub trait Cipher: Send + Sync + std::fmt::Debug {
     /// manage: the label is public, the derivation is one-way, and the same
     /// vault key with a different label can never be mistaken for this one.
     fn derive_subkey(&self, label: &str) -> SecretKey;
+
+    /// What a derivation that is not a subkey starts from -- a namespace a
+    /// stable id is hashed under. `label` itself, unless this vault pinned
+    /// something else under it (see [`Pinned`]).
+    fn derivation_input(&self, label: &str) -> Vec<u8> {
+        label.as_bytes().to_vec()
+    }
+}
+
+/// Derivation inputs a vault keeps, by the label today's code asks with.
+///
+/// A key is 32 bytes; anything else is a namespace ([`Cipher::derivation_input`]).
+/// Each value is wiped when it is dropped, like [`SecretKey`]: the pinned
+/// subkeys are keys of this vault's data.
+pub type Pins = std::collections::BTreeMap<String, zeroize::Zeroizing<Vec<u8>>>;
+
+/// A vault's cipher with some derivations pinned.
+///
+/// A vault made before Jatayu 1.0 derived its subkeys -- the blob address
+/// key, the keyed lookup tokens, the mail pack key -- and its Gmail thread
+/// ids under labels spelled in the application's earlier names, and the
+/// results are baked into what it stored: file names, clear lookup columns,
+/// ids. When such a vault is upgraded, the upgrade records each of those
+/// derived values here, under the label today's code asks with, so that
+/// every derivation comes out exactly as it did, without one old name in the
+/// code. A vault made by 1.0 or later pins nothing and is never wrapped.
+#[derive(Debug)]
+pub struct Pinned {
+    inner: std::sync::Arc<dyn Cipher>,
+    pins: Pins,
+}
+
+impl Pinned {
+    pub fn new(inner: std::sync::Arc<dyn Cipher>, pins: Pins) -> Self {
+        Self { inner, pins }
+    }
+}
+
+impl Cipher for Pinned {
+    fn id(&self) -> &'static str {
+        self.inner.id()
+    }
+
+    fn is_encrypting(&self) -> bool {
+        self.inner.is_encrypting()
+    }
+
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
+        self.inner.seal(aad, plaintext)
+    }
+
+    fn open(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
+        self.inner.open(aad, sealed)
+    }
+
+    fn derive_subkey(&self, label: &str) -> SecretKey {
+        match self.pins.get(label).and_then(|b| <[u8; KEY_LEN]>::try_from(b.as_slice()).ok()) {
+            Some(key) => SecretKey::from_bytes(key),
+            None => self.inner.derive_subkey(label),
+        }
+    }
+
+    fn derivation_input(&self, label: &str) -> Vec<u8> {
+        match self.pins.get(label) {
+            Some(bytes) => bytes.to_vec(),
+            None => self.inner.derivation_input(label),
+        }
+    }
 }
 
 /// XChaCha20-Poly1305. Wire format is `nonce (24) || ciphertext || tag (16)`.
@@ -371,7 +439,7 @@ pub fn random_salt() -> [u8; SALT_LEN] {
 }
 
 /// Domain separator for the wrapped-DEK ciphertext.
-const WRAP_AAD: &[u8] = b"everyday.vault.dek.v1";
+const WRAP_AAD: &[u8] = b"jatayu.vault.dek.v1";
 
 pub fn wrap_key(kek: &SecretKey, dek: &SecretKey) -> Result<Vec<u8>> {
     AeadCipher::new(kek).seal(WRAP_AAD, dek.expose())
@@ -413,7 +481,7 @@ mod tests {
 
     #[test]
     fn wrap_aad_is_pinned() {
-        assert_eq!(WRAP_AAD, b"everyday.vault.dek.v1");
+        assert_eq!(WRAP_AAD, b"jatayu.vault.dek.v1");
     }
 
     #[test]
@@ -546,11 +614,11 @@ mod tests {
         let a = AeadCipher::new(&key());
         let b = AeadCipher::new(&SecretKey::from_bytes([9u8; KEY_LEN]));
 
-        let packs_1 = a.derive_subkey("everyday.mail.packstore.v1");
-        let packs_2 = a.derive_subkey("everyday.mail.packstore.v1");
+        let packs_1 = a.derive_subkey("jatayu.mail.packstore.v1");
+        let packs_2 = a.derive_subkey("jatayu.mail.packstore.v1");
         assert_eq!(packs_1.expose(), packs_2.expose(), "deriving twice must agree");
 
-        let index = a.derive_subkey("everyday.mail.searchindex.v1");
+        let index = a.derive_subkey("jatayu.mail.searchindex.v1");
         assert_ne!(packs_1.expose(), index.expose(), "labels must not collide");
         assert_ne!(
             packs_1.expose(),
@@ -558,7 +626,7 @@ mod tests {
             "a subkey must not equal the key it was derived from"
         );
 
-        let other_packs = b.derive_subkey("everyday.mail.packstore.v1");
+        let other_packs = b.derive_subkey("jatayu.mail.packstore.v1");
         assert_ne!(
             packs_1.expose(),
             other_packs.expose(),

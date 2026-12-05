@@ -35,7 +35,7 @@ mod support;
 
 const ASKED: &str = "What is on my calendar tomorrow morning?";
 const FIRST: &str = "You have the dentist at nine in the morning.";
-const SECOND: &str = "After that you are meeting Priya for coffee at eleven.";
+const SECOND: &str = "After that you are meeting Petra for coffee at eleven.";
 const THIRD: &str = "The afternoon is completely free, so you could go for a long walk.";
 
 fn enabled() -> bool {

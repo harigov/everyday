@@ -789,11 +789,11 @@ mod tests {
     /// names and terms it was told to expect.
     #[test]
     fn a_dictation_is_given_the_names_and_terms_they_are_likely_to_use() {
-        let words: Vec<String> = ["Priya Shah", "Jatayu", "Siddhis"].map(String::from).into();
-        let user = dictation_prompt("send priya a note", Some("Slack"), &words);
+        let words: Vec<String> = ["Petra Shah", "Jatayu", "Siddhis"].map(String::from).into();
+        let user = dictation_prompt("send petra a note", Some("Slack"), &words);
         assert!(
             user.contains(
-                "Names and terms they are likely to use, for spelling only: Priya Shah, Jatayu, \
+                "Names and terms they are likely to use, for spelling only: Petra Shah, Jatayu, \
                  Siddhis."
             ),
             "{user}"
@@ -803,7 +803,7 @@ mod tests {
         let likely = user.find("Names and terms").unwrap();
         let transcript = user.find("The transcript:").unwrap();
         assert!(place < likely && likely < transcript, "{user}");
-        assert!(user.ends_with("send priya a note"), "{user}");
+        assert!(user.ends_with("send petra a note"), "{user}");
         assert!(DICTATION_SYSTEM.contains("names and terms they are likely to use"));
         assert!(DICTATION_SYSTEM.contains("never type a name from it that was not said"));
     }
@@ -813,10 +813,10 @@ mod tests {
         assert_eq!(likely_words_line(&[]), None);
         assert_eq!(likely_words_line(&["  ".to_string()]), None);
         let words: Vec<String> =
-            ["Priya\nShah", "priya shah", "  Siddhis ", ""].map(String::from).into();
+            ["Petra\nShah", "petra shah", "  Siddhis ", ""].map(String::from).into();
         assert_eq!(
             likely_words_line(&words).as_deref(),
-            Some("Names and terms they are likely to use, for spelling only: Priya Shah, Siddhis.")
+            Some("Names and terms they are likely to use, for spelling only: Petra Shah, Siddhis.")
         );
         let many: Vec<String> = (0..100).map(|n| format!("Name{n}")).collect();
         let line = likely_words_line(&many).unwrap();

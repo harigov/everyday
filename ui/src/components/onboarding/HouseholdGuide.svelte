@@ -41,7 +41,7 @@
   <div class="inputs">
     <label class="field-label">
       Your sign-in name
-      <input class="field" bind:value={handle} placeholder="for example, hari" spellcheck="false" />
+      <input class="field" bind:value={handle} placeholder="for example, sam" spellcheck="false" />
     </label>
     <label class="field-label">
       Server folder

@@ -789,10 +789,6 @@ await files.rescan()
 assert.notEqual(files.status.lastScan, scanned)
 assert.equal(files.busy, false)
 assert.equal(toast('files-scan').title, 'Nothing has changed.')
-assert.equal(files.status.legacy.files, 17)
-await files.bringInAttachments()
-assert.equal(files.status.legacy.files, 0, 'the old attachments are in')
-assert.equal(toast('files-brought-in').title, 'Brought in 17 files (96.0 MB).')
 
 // ── a list longer than a page ────────────────────────────────────────
 

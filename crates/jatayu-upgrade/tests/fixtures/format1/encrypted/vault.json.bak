@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "name": "My Journal",
+  "backend": "sqlite",
+  "cipher": "xchacha20poly1305",
+  "kdf": {
+    "memoryKib": 8,
+    "iterations": 1,
+    "lanes": 1
+  },
+  "salt": "8b3f71cca6fcb5b363367fef4ad8ac94",
+  "wrappedKey": "282a476ed339a4b4bff1931952abe718a7fed7620cfb8275128e891d0b9184745b940471e51b422dc440ef723025c23a7883ab2908ea13c7255b8fd1f01f3ec3bf83f20018058028",
+  "createdAt": "2026-12-04T23:03:35.384348711Z",
+  "autoLockSeconds": 900,
+  "migratedLock": true,
+  "keyCheck": "82e47b3ee6660351436e0e15c7bf90d7b54e8c99f0f8faf1d91a19230dd177a02ce985050b65a18e45b31f17672b951beb0fd4cb7c530ed1bac74d8432",
+  "forgetKeySeconds": 0,
+  "vaultId": "2dcd0f8c-6117-4596-ab2d-39109b362c1a"
+}

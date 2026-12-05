@@ -63,7 +63,7 @@ assert.equal(growth.loaded, true)
 assert.ok(growth.view, 'the view is held')
 assert.equal(growth.view.on, false, 'feedback needs the assistant dreaming')
 assert.equal(growth.live.length, 0, 'nothing is live while it is off')
-assert.equal(growth.hintFor(['priya@example.com']), null, 'no hint while it is off')
+assert.equal(growth.hintFor(['petra@example.com']), null, 'no hint while it is off')
 
 const first = growth.view
 await growth.load()
@@ -78,7 +78,7 @@ assert.equal(growth.view.current.id, 'g-3')
 assert.equal(growth.view.focus.length, 2)
 
 // hintFor: case-insensitive, nothing for an unknown address or none at all.
-assert.equal(growth.hintFor(['PRIYA@Example.com'])?.id, 'g-3')
+assert.equal(growth.hintFor(['PETRA@Example.com'])?.id, 'g-3')
 assert.equal(growth.hintFor(['sam@example.com'])?.id, 'g-2', 'a note being tried is live too')
 assert.equal(growth.hintFor(['nobody@example.com']), null)
 assert.equal(growth.hintFor([]), null)
@@ -97,7 +97,7 @@ assert.equal(growth.view.current ?? null, null, 'an answered note is no longer t
 assert.equal(growth.answering, null, 'the buttons are free again')
 await growth.respond('g-3', 'notForMe')
 assert.equal(growth.view.recent.find((n) => n.id === 'g-3')?.status, 'dismissed')
-assert.equal(growth.hintFor(['priya@example.com']), null, 'a dismissed note is no hint')
+assert.equal(growth.hintFor(['petra@example.com']), null, 'a dismissed note is no hint')
 
 // newest wins: two live notes about one person.
 await growth.respond('g-2', 'stillTrying')

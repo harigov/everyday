@@ -79,7 +79,7 @@ mod writing;
 pub use backup::{AtRestStaged, BACKUP_STAGING_DIRNAME};
 pub use device_key::{DEVICE_UNLOCK_LABEL, DeviceWrap, device_unlock_aad};
 pub use files::UploadState;
-pub use header::{KeySlot, SLOT_RECOVERY, VaultHeader};
+pub use header::{KeySlot, SLOT_RECOVERY, VaultHeader, seal_pins};
 pub use listening::{MAX_AUTOFILL, MAX_CRITERIA, MAX_CRITERION_CHARS, QueuePlace};
 pub(crate) use recovery::data_key_from_recovery;
 pub use recovery::{RECOVERY_LABEL, RecoveryCode};
@@ -151,8 +151,12 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 /// Header format version. Bumped only for breaking changes; readers refuse
-/// anything newer rather than guessing.
-pub const FORMAT_VERSION: u32 = 1;
+/// anything else rather than guessing.
+///
+/// Format 2 is Jatayu 1.0's: every value is sealed under a `jatayu.*` label.
+/// A format-1 vault (made before 1.0) is refused with a pointer to the
+/// one-shot upgrade, never read.
+pub const FORMAT_VERSION: u32 = 2;
 
 pub const HEADER_FILENAME: &str = "vault.json";
 
@@ -382,15 +386,13 @@ impl Vault {
                         salt: Some(crate::hex::encode(&salt)),
                         wrapped_key: Some(crate::hex::encode(&wrapped)),
                         backend_settings: None,
-                        // Made by a build that has both timers, so there is
-                        // nothing to carry across.
-                        migrated_lock: Some(true),
                         key_check: Some(seal_key_check(&dek)?),
                         created_at: Timestamp::now(),
                         auto_lock_seconds: cfg.auto_lock_seconds,
                         forget_key_seconds: cfg.forget_key_seconds,
                         vault_id: Some(uuid::Uuid::new_v4()),
                         slots: Vec::new(),
+                        pins: None,
                         extra: Default::default(),
                     },
                     Some(dek),
@@ -406,7 +408,6 @@ impl Vault {
                     salt: None,
                     wrapped_key: None,
                     backend_settings: None,
-                    migrated_lock: Some(true),
                     // Nothing to check: an unencrypted vault has no key.
                     key_check: None,
                     created_at: Timestamp::now(),
@@ -414,6 +415,7 @@ impl Vault {
                     forget_key_seconds: cfg.forget_key_seconds,
                     vault_id: Some(uuid::Uuid::new_v4()),
                     slots: Vec::new(),
+                    pins: None,
                     extra: Default::default(),
                 },
                 None,
@@ -473,6 +475,13 @@ impl Vault {
             remove_partial_vault(root, held_the_lock);
             return Err(e);
         }
+        // A new vault starts with the meeting notes template, so a recording
+        // has a shape to be written up in and the Templates list is not empty.
+        if vault.supports_templates()
+            && let Err(e) = vault.save_template(&crate::meeting::template::starter())
+        {
+            tracing::warn!(error = %e, "could not add the starter meeting template");
+        }
         Ok(vault)
     }
 
@@ -501,14 +510,14 @@ impl Vault {
     }
 
     fn open_inner(root: &Path, registry: Arc<BackendRegistry>, activate: bool) -> Result<Self> {
-        let mut header = read_header(root)?;
+        let header = read_header(root)?;
         // Before the vault is claimed or anything is written, and before an
         // unencrypted-looking header activates the store with no key.
         header::refuse_downgrade(root, &header)?;
         // And before the vault is claimed: a server shared by several people
         // does not open one with no password on its say-so.
         refuse_unencrypted_on_server(&header)?;
-        if header.format > FORMAT_VERSION {
+        if header.format != FORMAT_VERSION {
             return Err(Error::UnsupportedVaultVersion {
                 found: header.format,
                 supported: FORMAT_VERSION,
@@ -523,37 +532,6 @@ impl Vault {
                 path = %root.display(),
                 "vault is open for writing elsewhere; opening read-only"
             );
-        }
-
-        // A vault written before the lock was split into two.
-        //
-        // `auto_lock_seconds` used to drop the key; it now hides a screen, and
-        // the timer that drops the key is `forget_key_seconds`. Somebody who
-        // had set fifteen minutes had set fifteen minutes for *the key*, and
-        // an upgrade that silently turned that into "never" would have made
-        // their vault less careful than they left it. So the old value is
-        // carried across, once, on the first open by a build that knows about
-        // both. Zero is honoured as zero -- "never" was already sayable.
-        //
-        // *After* the write lock, and only while holding it. This ran before
-        // it and wrote the header regardless, which made a read-only open a
-        // writing one: `jatayu list` in a terminal would read the header,
-        // and a moment later write its own stale copy back over whatever the
-        // open window had done in between -- a `change_password` landing in
-        // that window leaves the new salt and wrapped key overwritten by the
-        // old pair, and the new password no longer opens the vault. Every
-        // other header write in this file is gated on `writable()`; this is
-        // the same gate, taken before there is a `self` to ask.
-        if write_lock.is_some()
-            && header.forget_key_seconds == 0
-            && header.auto_lock_seconds > 0
-            && header.migrated_lock.is_none()
-        {
-            header.forget_key_seconds = header.auto_lock_seconds;
-            header.migrated_lock = Some(true);
-            // Best effort: a failure here is retried on the next open, and
-            // nothing below depends on it having landed.
-            let _ = write_header(root, &header);
         }
 
         let encrypted = header.is_encrypted();

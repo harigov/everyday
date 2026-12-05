@@ -156,18 +156,9 @@ pub fn forget(id: &str) -> CommandResult<()> {
 
 #[cfg(not(target_os = "android"))]
 fn delete_token(id: &str) {
-    for service in std::iter::once(SERVICE).chain(former_services()) {
-        if let Ok(entry) = keyring::Entry::new(service, id) {
-            let _ = entry.delete_credential();
-        }
+    if let Ok(entry) = keyring::Entry::new(SERVICE, id) {
+        let _ = entry.delete_credential();
     }
-}
-
-/// The keychain services a build under a former name filed its tokens
-/// under -- its bundle id -- newest first.
-#[cfg(not(target_os = "android"))]
-fn former_services() -> impl Iterator<Item = &'static str> {
-    jatayu_core::legacy::FORMERS.into_iter().map(|f| f.bundle_id).filter(|s| !s.is_empty())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -176,35 +167,12 @@ pub fn token(id: &str) -> CommandResult<String> {
     let entry = keyring::Entry::new(SERVICE, id).map_err(keychain_unavailable)?;
     match entry.get_password() {
         Ok(token) => Ok(token),
-        Err(keyring::Error::NoEntry) => carry_over(id).ok_or_else(|| {
-            CommandError::new(
-                "unauthorized",
-                "the token for this connection is not in your keychain any more. Pair again.",
-            )
-        }),
+        Err(keyring::Error::NoEntry) => Err(CommandError::new(
+            "unauthorized",
+            "the token for this connection is not in your keychain any more. Pair again.",
+        )),
         Err(other) => Err(keychain_unavailable(other)),
     }
-}
-
-/// A token a build under a former name (Karma Yoga, Every Day) filed under
-/// its own service, filed again under this one, straight from whichever
-/// name has it, newest first. Once the new entry is written, every former
-/// name's entry for the connection goes: an older one beside a newer one is
-/// the same pairing's, left by a rename that could not delete it.
-#[cfg(not(target_os = "android"))]
-fn carry_over(id: &str) -> Option<String> {
-    let token = former_services().find_map(|service| {
-        let entry = keyring::Entry::new(service, id).ok()?;
-        entry.get_password().ok().filter(|t| !t.is_empty())
-    })?;
-    if put_token(id, &token).is_ok() {
-        for service in former_services() {
-            if let Ok(old) = keyring::Entry::new(service, id) {
-                let _ = old.delete_credential();
-            }
-        }
-    }
-    Some(token)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -541,14 +509,6 @@ mod tests {
             &paired("a", "Journal", "10.0.0.2:7397", ""),
             &paired("b", "Journal", "10.0.0.2:7397", "")
         ));
-    }
-
-    #[cfg(not(target_os = "android"))]
-    #[test]
-    fn tokens_are_looked_for_under_every_former_name_newest_first() {
-        let services: Vec<_> = former_services().collect();
-        assert_eq!(services, ["app.karmayogi.KarmaYoga", "app.everyday.journal"]);
-        assert!(!services.contains(&SERVICE));
     }
 
     #[test]

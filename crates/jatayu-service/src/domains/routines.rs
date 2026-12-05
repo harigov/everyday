@@ -299,7 +299,7 @@ fn sweep_instructions(pass: Pass) -> String {
          Your last message goes to my phone. If nothing needs me, it is exactly: \
          {NOTHING_TO_REPORT}\n\
          Otherwise write at most five short lines: what needs me first, what you have \
-         already done about it (\"Drafted a reply to Priya about the Acme renewal; it is in \
+         already done about it (\"Drafted a reply to Petra about the Acme renewal; it is in \
          Drafts.\"), and the one thing I must decide. No account of how you found it out and \
          no list of what was fine."
     )

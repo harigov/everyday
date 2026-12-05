@@ -1,6 +1,3 @@
-// First: preferences kept under Karma Yoga's or Every Day's name move to
-// Jatayu's before any store reads its own. See `lib/legacy.ts`.
-import './lib/legacy'
 import './styles/app.css'
 import { mount } from 'svelte'
 import App from './App.svelte'

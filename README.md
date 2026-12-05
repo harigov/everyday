@@ -12,88 +12,53 @@ iCalendar and CSV you can walk away with.
 
 <!-- Screenshots live in docs/ once you have run the app. -->
 
-## Coming from Karma Yoga or Every Day
+> **Alpha.** This is version 1.0.0-alpha.1, for friends and family. Expect
+> rough edges, and expect things to change between alphas. **Back up your
+> vault** before you rely on it: copy its folder somewhere else (or set up
+> [Backups](#backups)), because an alpha is exactly when a bug can cost you
+> data.
 
-This application was called Every Day until 14 November 2026, then Karma
-Yoga, and is Jatayu now. The first time a Jatayu build starts, it carries an
-existing installation across by itself, from whichever name it has — straight
-to Jatayu, newest name first, never one rename after the other — and nothing
-inside the vault is rewritten. Quit the old app first: while it, or anything
-else, still has the old folders open, Jatayu leaves them where they are, uses
-them in place, and tries again next launch. `jatayu migrate --dry-run` shows
-what would move without moving it; `jatayu migrate` moves it now.
+## Installing
 
-**What moves on first launch**
+Releases are on the GitHub releases page. The builds are not signed with an
+Apple or Microsoft certificate yet, so each system asks you to say you mean it
+once:
 
-- **Folders.** The settings and data folders are renamed in place, from
-  `~/.config/karmayoga` and `~/.local/share/karmayoga` (or the `everyday`
-  ones, on a machine that never ran Karma Yoga) to `~/.config/jatayu` and
-  `~/.local/share/jatayu` — the same move on macOS and Windows, under each
-  platform's own names. A link is left at each old path, and the pointer to
-  the last vault is updated. The `everyday` links the first rename left
-  behind are never moved themselves (that would leave Jatayu pointing back at
-  Karma Yoga); they go on working through the new link.
-- **The database file.** `store/karmayoga.db` (or `store/everyday.db`)
-  becomes `store/jatayu.db` once nothing has it open, its log folded in first,
-  with a link left at the old name.
-- **Remembered preferences.** The webview's folder moves to the new bundle id
-  and the interface renames its own preferences, so the theme, the layout and
-  the rest come back as they were. When both old names hold one, Karma Yoga's
-  wins.
-- **The keychain.** The entry that opens the vault by itself is filed again
-  under Jatayu's name and the old one removed.
-- **The GNOME Shell extension.** `screentime@karmayogi.app` (or
-  `screentime@everyday.journal`) is replaced by `screentime@jatayu.app`.
-- **The files folder.** It stays where it is, under the name it has — its
-  path is a setting, and a sync tool or a backup may know it by that name —
-  but the application's own folder inside it, `.karmayoga`, becomes `.jatayu`,
-  and `.stignore` is rewritten to match. To rename the folder itself, move it
-  with your file manager and choose its new place in Settings → Files.
-- **Backups.** A backup destination Karma Yoga made is recognised as the same
-  repository; new copies join it, and `jatayu restore` reads the old ones.
-- **Smaller things.** The Matrix bot's device name, the hours screen time
-  counted under the old app's ids, and pictures in mail and Feed stories
-  stored with the old address scheme all carry across on first use. Old export
-  archives (`karmayoga.json`, `everyday.json`), `.ics` files and Markdown
-  sidecars still import. The server keeps its certificate, so the GNOME
-  collector, MCP clients and computers paired with this one stay paired.
+- **macOS** (Apple silicon). Open the `.dmg`, drag Jatayu to Applications, then
+  right-click it and choose **Open** the first time. If macOS still refuses,
+  run `xattr -dr com.apple.quarantine /Applications/Jatayu.app` and open it
+  again.
+- **Windows.** Run the `.msi` or the `-setup.exe`. SmartScreen warns about an
+  unknown publisher: choose **More info**, then **Run anyway**.
+- **Linux.** A `.deb`, an `.rpm` and an AppImage. They need glibc 2.38 or
+  newer (Ubuntu 24.04, Fedora 39, Debian 13 and later).
 
-**What is kept on purpose**
+Checking a download is described under [Build it](#build-it).
 
-- **Encryption labels.** Records are sealed under labels that still say
-  `everyday.` and `karmayoga.`, and always will: they are inputs to the
-  cipher, not names, and changing one would mean decrypting and resealing
-  every record to change bytes nobody reads.
-- **Search indexes.** The mail and documents indexes registered their
-  tokenizers as `everyday_*` and `karmayoga_docs`; the names are part of a
-  schema already written into each index.
-- **Calendar event ids.** Events written to `.ics` keep the `@everyday`
-  suffix on their uids, because other calendars already know them by it; a
-  new suffix would make every event a duplicate.
-- **A Postgres schema.** A Postgres vault that named no schema keeps its
-  tables in `karmayoga` or `everyday`, wherever they are, and is read there:
-  another machine may share the database.
+## Upgrading a vault made before 1.0
 
-**What you redo by hand**
+Vaults made by builds before 1.0 use an older on-disk format that Jatayu 1.0
+refuses to open (it says so, and names this tool). A separate tool brings one
+across, once. It is not part of the release downloads; build it from this
+repository:
 
-- **Global keys on GNOME.** The desktop knows the shortcuts by app id, and
-  the id changed, so GNOME asks once more to bind the command palette, writing
-  help, voice typing and the talk key. Writing help and voice typing may ask
-  once more for the desktop's permission to read a selection or type.
-- **macOS permissions.** The bundle id changed, so macOS asks again for the
-  microphone and anything else Karma Yoga had been allowed.
-- **The phone app.** It is a new app as far as the phone is concerned:
-  install it, and pair it again from Settings → Vault → Share on the network.
-  Its preferences start afresh.
-- **The browser extension.** If the browser installs the renamed add-on as a
-  new one (Firefox does: its id changed), paste a new connection code from
-  Settings → Screen time.
-- **The launcher.** Run `make desktop-entry` to replace the old launcher and
-  icons, and pin the new one to the dock if the old pin went with it.
-- **Names you type.** The command line is `jatayu` (it was `karmayoga`, and
-  before that `everyday`). Environment variables start `JATAYU_`; one still
-  set under an old prefix is named in a warning at startup. An MCP client
-  configured with `karmayoga mcp` or `everyday mcp` needs `jatayu mcp`.
+```sh
+cargo build --release -p jatayu-upgrade
+# quit Jatayu first (window, tray, any `jatayu serve`), then:
+./target/release/jatayu-upgrade upgrade --vault <dir> --dry-run   # build and verify a copy beside it
+rm -rf <dir>.upgrade-new                                           # the dry run's copy, once you have looked
+./target/release/jatayu-upgrade upgrade --vault <dir>             # the real thing
+```
+
+It asks for the vault's password (the new format wraps the key again; a
+`--keychain` key is accepted for `--dry-run` only), writes the upgraded vault
+into `<dir>.upgrade-new`, checks every value against the original, and only
+then puts it in place, keeping the original untouched as `<dir>.pre-1.0`.
+It needs free space about the size of the vault's `store/` folder. The mail
+search index and the documents cache are rebuilt in the background afterwards,
+and a recovery code, if there was one, has to be made again. `jatayu-upgrade
+scan --vault <dir>` reads a vault and reports what it holds without changing
+anything. The default vault is `~/.local/share/jatayu` on Linux.
 
 ## Why this stack
 
@@ -1811,14 +1776,11 @@ In the todo app, picking a goal lists the **projects filed under it**, the way
 picking a project lists its tasks; a project picked from there opens its own.
 "What this is all for" is still the page of every goal, grouped by area.
 
-Areas were called **roles** until November 2026. Nothing a vault held was
-rewritten for the rename, so the old word survives wherever it was stored:
+Areas were called **roles** earlier on, and storage still uses the old word:
 the `roles` table and `goals.role_id`, the `role` in `purposes.purpose_kind`,
-the AEAD label `everyday.role.v1:<id>`, and `roleId` and `"type": "role"`
-inside sealed payloads written before it, which still read. Exports from
-before the rename import as they always did. Schema version 34 marks it, so a
-build from before the rename refuses a vault this one has opened rather than
-half-reading records it has saved since.
+the AEAD label `jatayu.role.v1:<id>`, and `roleId` and `"type": "role"` inside
+sealed payloads, which still read. Exports that spell it that way import as
+they always did.
 
 **Neither of them is a project.** A project is a body of work with tasks
 under it; a goal is the reason work exists. Most goals have no project at all
@@ -3334,10 +3296,10 @@ has held backups, finding nothing there is a failure, not a fresh start.
 ```sh
 jatayu backups status                         # where, how often, how it went
 jatayu backups run                            # now, to the destination Settings chose
-jatayu backups run --to s3://bucket/kyoga     # or somewhere else, once
+jatayu backups run --to s3://bucket/jatayu     # or somewhere else, once
 jatayu backups list                           # the copies kept
 jatayu backups verify --read                  # every piece there, and the newest read back
-jatayu restore gs://bucket/kyoga ~/restored --config
+jatayu restore gs://bucket/jatayu ~/restored --config
 ```
 
 `restore` needs no vault -- it is for the day there is none -- and lays the
@@ -3493,8 +3455,9 @@ The parts of the design that exist only to keep data:
 
 * **GC will not collect anything young.** See the note under the CLI above.
 
-* **A newer schema is refused.** An older build opening a database from a
-  newer one used to skip every migration and write into a shape it did not
+* **A vault of another format or schema is refused.** A build opens only the
+  vault format and database schema it was made for, and says which tool to
+  use when a vault is older, rather than writing into a shape it does not
   understand.
 
 * **One writer at a time.** Opening a vault takes an exclusive OS lock on the
@@ -3548,13 +3511,13 @@ its own schema.
 
 ### Prerequisites
 
-- Rust 1.85+ (2024 edition)
-- Node 22.12+ (see `ui/.nvmrc`)
+- Rust 1.96+ (2024 edition); `rust-toolchain.toml` pins 1.99, which rustup installs for you
+- Node 24 (see `ui/.nvmrc`)
 
 ### Run it
 
 ```sh
-make setup    # WebKitGTK and Vulkan headers on Linux, CMake on macOS, Tauri CLI, npm packages
+make setup    # WebKitGTK and Vulkan headers on Linux, CMake on macOS, npm packages (the Tauri CLI is one of them)
 make run      # the desktop app, with hot reload
 ```
 
@@ -3594,7 +3557,8 @@ the link fails (LNK2038) if the rest is not.
 
 To check a downloaded release: `sha256sum -c SHA256SUMS.txt --ignore-missing`
 confirms the bytes match the list published beside them, and
-`gh attestation verify <file> --repo harigov/everyday` confirms GitHub's
+`gh attestation verify <file> --repo <owner>/<repo>` (the repository the
+release page belongs to) confirms GitHub's
 signed record that this repository's release workflow built that exact file.
 The second is the one that means something if the release page itself were
 tampered with, since the checksum list sits next to the installers.
@@ -3649,7 +3613,7 @@ jatayu export ~/journal.zip         # Markdown, iCalendar and CSV; no Jatayu for
 jatayu import ~/journal.zip         # and back again, after saying what it found
 jatayu backup ~/vault-copy          # the vault itself, still sealed
 jatayu backups run                  # a backup to where Settings → Backup says
-jatayu restore s3://bucket/kyoga ~/restored      # and back from one
+jatayu restore s3://bucket/jatayu ~/restored      # and back from one
 jatayu backend                      # what the storage backend is set to
 jatayu check                        # look for storage-level damage
 jatayu serve --pair                 # serve this vault to other machines
@@ -3981,7 +3945,7 @@ instead.
 The core, the SQL backend and both its drivers, the vault lifecycle, search,
 the media pipeline, notes, the todo app, the calendar, the library, tracking,
 areas and goals, accounts, mail, calendars that sign in, the assistant's
-routines, the Feed, and the CLI are implemented and tested — 1,404 tests, plus the
+routines, the Feed, and the CLI are implemented and tested — thousands of tests, plus the
 shared backend conformance suite (run against SQLite always and against a
 real Postgres server on demand, and covering all thirteen domains)
 and twenty-seven dependency-free interface suites: the quick-add grammar,
@@ -4090,7 +4054,7 @@ does at runtime can change that.
 Installing the package fixes it:
 
     make dist
-    sudo dpkg -i "target/dist/bundle/deb/Jatayu_0.1.0_amd64.deb"
+    sudo dpkg -i "target/dist/bundle/deb/Jatayu_1.0.0-alpha.1_amd64.deb"
 
 To keep a locally built binary and still get the icon and the right name in
 the dock and the overview:

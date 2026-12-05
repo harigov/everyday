@@ -13,7 +13,7 @@
 import type { DictationEnd, DictationEvent, DictationState } from './types'
 import { VaultError } from './types'
 
-const PHRASE = 'Tell Priya that Thursday works for me, and ask her to send the agenda beforehand'
+const PHRASE = 'Tell Petra that Thursday works for me, and ask her to send the agenda beforehand'
 
 /** Before anything is heard, and between one word and the next. */
 const LISTEN_MS = 400

@@ -826,12 +826,12 @@ async fn somebody_with_no_card_is_noted_as_said_and_an_address_is_kept() {
     let out = run(
         &vault,
         "add_talking_point",
-        json!({ "person": "Priya Raman <priya@x.example>", "point": "Ask for the deck" }),
+        json!({ "person": "Petra Raman <petra@x.example>", "point": "Ask for the deck" }),
     );
-    assert_eq!(out["with"], "Priya Raman");
+    assert_eq!(out["with"], "Petra Raman");
     assert!(out.get("note").is_none() && out.get("email").is_none());
     let task = vault.task(out["id"].as_str().unwrap().parse().unwrap()).unwrap();
-    assert_eq!(task.raise_with[0].email.as_deref(), Some("priya@x.example"));
+    assert_eq!(task.raise_with[0].email.as_deref(), Some("petra@x.example"));
     assert_eq!(task.raise_with[0].contact, None);
 }
 
@@ -841,10 +841,10 @@ async fn talking_points_are_listed_by_person() {
     let vault = svc.get().unwrap();
     let calendar = account_calendar(&vault);
     let event =
-        meeting(calendar.id, 2 * 3600, &["Josh Smith <josh@acme.com>", "Priya <priya@x.example>"]);
+        meeting(calendar.id, 2 * 3600, &["Josh Smith <josh@acme.com>", "Petra <petra@x.example>"]);
     seed_event(&vault, &event);
     run(&vault, "add_talking_point", json!({ "person": "Josh", "point": "Budget" }));
-    run(&vault, "add_talking_point", json!({ "person": "Priya", "point": "The deck" }));
+    run(&vault, "add_talking_point", json!({ "person": "Petra", "point": "The deck" }));
     run(&vault, "add_talking_point", json!({ "person": "Sam", "point": "The roof" }));
     vault.save_task(&Task::new("An ordinary task")).unwrap();
 

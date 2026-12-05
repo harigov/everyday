@@ -36,10 +36,8 @@
 //! `models/`. Models are neither secret nor per-vault, so they sit beside
 //! vaults rather than inside one -- a vault backup must not silently grow by
 //! 500 MB because a recogniser happened to be installed. Asked of the vault
-//! crate rather than built here, because that is where an installation
-//! under a former name (Every Day's, or Karma Yoga's) is carried across
-//! before anything answers: a models folder made under the new name first
-//! would leave the old one, and the vault in it, behind.
+//! crate rather than built here, so that the models folder and the vault
+//! agree on where the machine's data lives.
 //!
 //! # Whether a model is installed
 //!
@@ -1199,7 +1197,6 @@ pub fn start_download(id: &str) -> Result<(), String> {
         match outcome {
             Ok(()) => {
                 registry().lock().unwrap().remove(spec.id);
-                forget_retired(spec.id).await;
             }
             Err(Outcome::Cancelled) => {
                 registry().lock().unwrap().remove(spec.id);
@@ -1210,29 +1207,6 @@ pub fn start_download(id: &str) -> Result<(), String> {
         }
     });
     Ok(())
-}
-
-/// Models this application no longer offers, by their old catalogue id, and
-/// the one that replaced each. Nothing lists a retired model any more, so
-/// nothing in settings could delete its folder; it goes once its replacement
-/// has downloaded, and not before, so that a failed download leaves nobody
-/// with neither.
-const RETIRED: &[(&str, &str)] = &[("supertonic3", "phonon")];
-
-async fn forget_retired(installed: &str) {
-    for (retired, by) in RETIRED {
-        if *by != installed {
-            continue;
-        }
-        let dir = models_dir().join(retired);
-        match tokio::fs::remove_dir_all(&dir).await {
-            Ok(()) => tracing::info!(model = retired, "removed a model no longer offered"),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                tracing::warn!(model = retired, error = %e, "could not remove a retired model")
-            }
-        }
-    }
 }
 
 /// Ask `id`'s download to stop, if one is running. Takes effect at the next
@@ -1853,14 +1827,6 @@ mod tests {
         // The models, and the engine that runs them.
         assert_eq!(catalogue_of(ModelKind::Image).count(), LocalImageModel::ALL.len() + 1);
         assert_eq!(spec(SD_CLI_ID).map(|s| s.kind), Some(ModelKind::Image));
-    }
-
-    #[test]
-    fn a_retired_model_is_not_offered_and_its_replacement_is() {
-        for (retired, by) in RETIRED {
-            assert!(spec(retired).is_none(), "{retired} is retired but still offered");
-            assert!(spec(by).is_some(), "{retired}'s replacement {by} is not offered");
-        }
     }
 
     #[test]

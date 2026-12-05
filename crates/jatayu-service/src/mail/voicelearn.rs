@@ -913,8 +913,8 @@ mod tests {
             &theirs,
             "Could you send the deck?\n\nOn Mon, Me <me@example.com> wrote:\n> earlier",
             &reply,
-            "Done.\n\nHari G\nViyaMD\n\nOn Tue, Sam wrote:\n> Could you send the deck?",
-            "Hari G\nViyaMD",
+            "Done.\n\nSam W\nNorthwind\n\nOn Tue, Sam wrote:\n> Could you send the deck?",
+            "Sam W\nNorthwind",
             Some(&offered),
         )
         .unwrap();

@@ -49,22 +49,7 @@ fn assert_blob_bytes(vault: &jatayu_core::Vault, generation: u128) {
     assert!(held, "generation {generation:x}'s attachment blob");
 }
 
-/// How the copy's database is named before it is opened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
-enum Layout {
-    /// As the fixture was written.
-    AsWritten,
-    /// As Karma Yoga left a vault that Every Day made: the database renamed
-    /// to `karmayoga.db`, and `everyday.db` a relative link to it.
-    RenamedByKarmaYoga,
-}
-
-fn is_file(path: &Path) -> bool {
-    path.symlink_metadata().is_ok_and(|m| m.file_type().is_file())
-}
-
-fn run(name: &str, password: Option<&str>, layout: Layout) {
+fn run(name: &str, password: Option<&str>) {
     let fixture = fixtures_dir().join(name);
     assert!(
         fixture.is_dir(),
@@ -75,47 +60,10 @@ fn run(name: &str, password: Option<&str>, layout: Layout) {
     let work = tempfile::tempdir().unwrap();
     jatayu_core::fsutil::copy_tree(&fixture, work.path()).unwrap();
 
-    let store = work.path().join("store");
-    #[cfg(unix)]
-    if layout == Layout::RenamedByKarmaYoga {
-        std::fs::rename(store.join("everyday.db"), store.join("karmayoga.db")).unwrap();
-        std::os::unix::fs::symlink("karmayoga.db", store.join("everyday.db")).unwrap();
-    }
-    #[cfg(not(unix))]
-    assert_eq!(layout, Layout::AsWritten, "the other layouts are made of links");
-
-    // A fixture written before the renames has the database under an
-    // earlier name -- `everyday.db`, or `karmayoga.db` once laid out as Karma
-    // Yoga left it -- which opening it, holding the vault, moves straight to
-    // the new one. One regenerated since has the new name already.
-    let database_was =
-        ["karmayoga.db", "everyday.db"].into_iter().find(|name| is_file(&store.join(name)));
     let vault = jatayu_vault::open(work.path()).unwrap();
     if let Some(password) = password {
         vault.unlock(Some(password)).unwrap();
     }
-    assert!(is_file(&store.join("jatayu.db")), "the database was not renamed");
-    for old in ["everyday.db", "karmayoga.db"] {
-        for log in ["-wal", "-shm"] {
-            let old = format!("{old}{log}");
-            assert!(!store.join(&old).exists(), "{old} is still there after the rename");
-        }
-    }
-    // What is left at the old name is a link to the new one, for an old
-    // build started again; a link an earlier rename left is as it was, and
-    // leads there through it.
-    #[cfg(unix)]
-    {
-        let link = |name: &str| std::fs::read_link(store.join(name)).ok();
-        if let Some(was) = database_was {
-            assert_eq!(link(was).as_deref(), Some(Path::new("jatayu.db")), "{was}");
-        }
-        if layout == Layout::RenamedByKarmaYoga {
-            assert_eq!(link("everyday.db").as_deref(), Some(Path::new("karmayoga.db")));
-            assert!(store.join("everyday.db").canonicalize().unwrap().ends_with("jatayu.db"));
-        }
-    }
-    let _ = database_was;
 
     let dump1 = support::dump::dump(&vault);
     support::compare(
@@ -155,21 +103,12 @@ fn run(name: &str, password: Option<&str>, layout: Layout) {
 
 #[test]
 fn an_encrypted_vault_from_before_reads_back_the_same() {
-    run("encrypted", Some(ENCRYPTED_PASSWORD), Layout::AsWritten);
+    run("encrypted", Some(ENCRYPTED_PASSWORD));
 }
 
 #[test]
 fn a_plaintext_vault_from_before_reads_back_the_same() {
-    run("plaintext", None, Layout::AsWritten);
-}
-
-/// The owner's vault: made by Every Day, carried across by Karma Yoga, and
-/// opened now by Jatayu -- whose database moves from `karmayoga.db`, the
-/// file, never from `everyday.db`, the link to it.
-#[test]
-#[cfg(unix)]
-fn a_vault_karma_yoga_carried_across_reads_back_the_same() {
-    run("encrypted", Some(ENCRYPTED_PASSWORD), Layout::RenamedByKarmaYoga);
+    run("plaintext", None);
 }
 
 /// Never open the checked-in fixture directly -- a bug in this test finding
@@ -181,22 +120,9 @@ fn a_vault_karma_yoga_carried_across_reads_back_the_same() {
 fn the_checked_in_fixtures_are_left_alone() {
     for name in ["encrypted", "plaintext"] {
         let dir = fixtures_dir().join(name);
-        // Whichever name the database was written under, nothing beside it
-        // -- a log, a lock, or a renamed copy, which would mean it had been
-        // opened in place.
-        let renamed_in_place = Path::new(&dir).join("store/everyday.db").exists()
-            && Path::new(&dir).join("store/jatayu.db").exists();
-        assert!(!renamed_in_place, "{name}'s checked-in fixture was opened in place");
-        for leftover in [
-            "store/everyday.db-wal",
-            "store/everyday.db-shm",
-            "store/karmayoga.db",
-            "store/karmayoga.db-wal",
-            "store/karmayoga.db-shm",
-            "store/jatayu.db-wal",
-            "store/jatayu.db-shm",
-            "vault.lock",
-        ] {
+        // Nothing beside the database -- a log or a lock -- which would mean
+        // it had been opened in place.
+        for leftover in ["store/jatayu.db-wal", "store/jatayu.db-shm", "vault.lock"] {
             assert!(
                 !Path::new(&dir).join(leftover).exists(),
                 "{name}'s checked-in fixture has a {leftover} it should not: something opened \

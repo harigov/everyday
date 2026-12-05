@@ -18,7 +18,7 @@
 //!
 //! - **No title, ever.** The report carries none, and nothing here reads a
 //!   timeline, which can.
-//! - **No device name unless asked.** "laptop" is harmless; "Hari's work
+//! - **No device name unless asked.** "laptop" is harmless; "Sam's work
 //!   MacBook" says where somebody works. `by_device` is the one way to see
 //!   them, for "how much was on my laptop?".
 //! - **Minutes, not seconds.** Rounded to the nearest whole minute: the
@@ -109,7 +109,7 @@ fn run_screen_time(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
                 ));
                 // Still answer, narrowed to a key nothing has, so the shape
                 // of the reply -- zeros -- says the same as the note.
-                query.item = Some(format!("app:{}", crate::legacy::screen_app_id(raw)));
+                query.item = Some(format!("app:{}", raw.trim().to_lowercase()));
             }
         }
     }

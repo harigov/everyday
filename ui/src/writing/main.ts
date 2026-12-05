@@ -1,5 +1,3 @@
-// First, before the theme is read: see `lib/legacy.ts`.
-import '../lib/legacy'
 import '../styles/fonts.css'
 import '../styles/theme.css'
 import '../styles/themes.css'

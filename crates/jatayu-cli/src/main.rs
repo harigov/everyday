@@ -44,11 +44,6 @@ fn main() -> std::process::ExitCode {
     // process holding the vault's key. Starts nothing until a document is read.
     #[cfg(unix)]
     jatayu_service::infer::enable_parse();
-    // A setting under an earlier name's prefix (`KARMAYOGA_`, `EVERYDAY_`)
-    // is read by nothing; say so rather than let it stop working in silence.
-    for (old, new) in jatayu_core::legacy::old_environment() {
-        eprintln!("warning: {old} is no longer read; it is {new} now");
-    }
     let cli = Cli::parse();
     match app::run(cli) {
         Ok(()) => std::process::ExitCode::SUCCESS,

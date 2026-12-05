@@ -53,7 +53,7 @@ const OUTLOOK_WEB =
   '<b>To:</b> Me<br><b>Subject:</b> Hello</div><div>The earlier message.</div>'
 
 const GMAIL =
-  '<div dir="ltr">Sounds great, see you then.<br clear="all"><div>Priya</div></div><br>' +
+  '<div dir="ltr">Sounds great, see you then.<br clear="all"><div>Petra</div></div><br>' +
   '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Thu, Oct 29, 2026 at 9:00 AM ' +
   'Tom &lt;tom@example.com&gt; wrote:<br></div><blockquote class="gmail_quote" ' +
   'style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204)">' +
@@ -124,9 +124,9 @@ assert.equal(
   assert.equal(read(thunderbird).hasHistory, false, 'Thunderbird posts underneath by default')
 
   const signature =
-    '<div dir="ltr">Yes.</div><div class="gmail_extra"><div class="gmail_signature">Priya</div>' +
+    '<div dir="ltr">Yes.</div><div class="gmail_extra"><div class="gmail_signature">Petra</div>' +
     '<div class="gmail_quote">On Thu, Oct 29, 2026 Tom wrote:<blockquote>Old.</blockquote></div></div>'
-  assert.ok(shows(signature).includes('Priya'), 'a signature above the quote stays')
+  assert.ok(shows(signature).includes('Petra'), 'a signature above the quote stays')
   assert.ok(!shows(signature).includes('Old.'))
 
   const elsewhere =
@@ -1195,7 +1195,7 @@ assert.ok(!quoteDocument('<p style="color:#000">x</p>', true).includes('color:#0
   assert.equal(firstName(person('Josh Grischkan')), 'Josh')
   assert.equal(firstName(person('Cook, Dustin')), 'Dustin', 'Outlook directory order')
   assert.equal(firstName(person('"Dana Lee"')), 'Dana', 'quotes a header kept')
-  assert.equal(firstName(person('', 'priya@example.com')), 'priya', 'no name given')
+  assert.equal(firstName(person('', 'petra@example.com')), 'petra', 'no name given')
   assert.equal(firstName(person('The Economist')), 'The Economist', 'not a person')
   assert.equal(firstName(person('Dr. Lee')), 'Dr. Lee', 'a title is not a name')
   assert.equal(firstName(person('Stripe, Inc.')), 'Stripe', 'a company, not Inc.')
@@ -1204,7 +1204,7 @@ assert.ok(!quoteDocument('<p style="color:#000">x</p>', true).includes('color:#0
   assert.equal(firstName(person('Bank of America')), 'Bank of America')
   assert.equal(firstName(person('Google Calendar')), 'Google Calendar')
 
-  const me = person('Hari G', 'me@example.com')
+  const me = person('Sam W', 'me@example.com')
   const own = new Set(['me@example.com'])
   assert.equal(peopleLine([person('John Rosenthal'), me], own), 'John & Me')
   assert.equal(peopleLine([me, person('John R')], own), 'John & Me', 'the reader goes last')
@@ -1233,7 +1233,7 @@ for (const [stored, want, why] of [
   [
     'Josh, Let us go with Tuesday. Dustin **From: **Josh Grischkan <josh@example.com> **Sent: **Fri',
     'Josh, Let us go with Tuesday. Dustin',
-    "the shape in Hari's inbox",
+    "the shape in Sam's inbox",
   ],
   ['Fine. From: Tom <t@e.com> Sent: Monday To: Me', 'Fine.', 'a plain Outlook header'],
   ['Fine. On Thu, Oct 29, Tom <t@e.com> wrote: earlier', 'Fine.', 'a Gmail header'],
@@ -1241,11 +1241,11 @@ for (const [stored, want, why] of [
   ['Thanks **so** much', 'Thanks so much', 'bold markers go wherever they are'],
   ['From: here, the road is long', 'From: here, the road is long', 'the word on its own stays'],
   ['I was on holiday when you wrote: lovely', 'I was on holiday when you wrote: lovely', 'prose'],
-  ['Hi Hari, [Forge][1] is at [Pier 27][2]!', 'Hi Hari, Forge is at Pier 27!', 'link markers go'],
+  ['Hi Sam, [Forge][1] is at [Pier 27][2]!', 'Hi Sam, Forge is at Pier 27!', 'link markers go'],
   ['See [1] and [the notes]', 'See [1] and [the notes]', 'brackets of their own stay'],
   [
-    'Hi Hari, [Forge][1] is on! [1]: https://forge.example/x [2]: https://pier.example/y',
-    'Hi Hari, Forge is on!',
+    'Hi Sam, [Forge][1] is on! [1]: https://forge.example/x [2]: https://pier.example/y',
+    'Hi Sam, Forge is on!',
     'the addresses the markers point to go too',
   ],
   ['Hi [Forge][1] [1]: https://forge.exa…', 'Hi Forge', 'a footnote cut off'],

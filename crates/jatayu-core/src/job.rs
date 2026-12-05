@@ -1403,7 +1403,7 @@ mod tests {
 
     #[test]
     fn a_watch_with_no_end_given_stops_after_eight_hours() {
-        assert_eq!(DEFAULT_WATCH_HOURS, 8, "Hari's call, 20 November");
+        assert_eq!(DEFAULT_WATCH_HOURS, 8, "the owner's call, 20 November");
         let job = watch();
         assert_eq!(job.rules.until, Some(t(0) + eight_hours()));
 

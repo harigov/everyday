@@ -1942,7 +1942,7 @@ fn copy_named(
     id
 }
 
-/// What Hari saw: a reply being written showed in its own thread as a draft
+/// What Sam saw: a reply being written showed in its own thread as a draft
 /// card, there one moment and gone the next. Every upload of a draft names
 /// it in its `Message-ID`, so any copy of it -- an older upload still stored,
 /// one synced before the draft heard where it landed -- is that draft's: in
@@ -2134,7 +2134,7 @@ async fn make_send_due(svc: &Arc<Service>, id: DraftId) {
     vault.update_op(&op).unwrap();
 }
 
-/// What Hari saw: "Sending…", then the draft back, and no word of why.
+/// What Sam saw: "Sending…", then the draft back, and no word of why.
 #[tokio::test]
 async fn a_send_that_fails_for_good_keeps_why_on_the_draft_and_says_so() {
     let (svc, _dir) = service();
@@ -2232,10 +2232,10 @@ async fn mail_goes_out_under_the_name_of_the_address_it_is_from() {
     let (svc, _dir) = service();
     let vault = svc.get().unwrap();
     let mut account = Account::new(Provider::Custom, "me@example.com");
-    account.display_name = "Hari G".into();
+    account.display_name = "Sam W".into();
     account.identities.push(jatayu_core::account::Identity {
-        name: "Hari at work".into(),
-        address: "hari@work.example".into(),
+        name: "Sam at work".into(),
+        address: "sam@work.example".into(),
         signature_html: String::new(),
     });
     let account_id = account.id;
@@ -2246,16 +2246,16 @@ async fn mail_goes_out_under_the_name_of_the_address_it_is_from() {
     queued_send(&svc, account_id).await;
     drain_outbox(&svc, account_id, &mut session, &sender).await.unwrap();
     let raw = String::from_utf8_lossy(&sender.raw.lock().unwrap()).to_string();
-    assert!(raw.contains("From: \"Hari G\" <me@example.com>"), "{raw}");
+    assert!(raw.contains("From: \"Sam W\" <me@example.com>"), "{raw}");
 
     let mut draft = call(&svc, "new_draft", json!({ "account": account_id })).await;
-    draft["identity"] = json!("hari@work.example");
+    draft["identity"] = json!("sam@work.example");
     draft["to"] = json!([{ "name": "", "email": "bob@example.com" }]);
     call(&svc, "save_draft", json!({ "draft": draft.clone() })).await;
     make_send_due(&svc, draft["id"].as_str().unwrap().parse().unwrap()).await;
     drain_outbox(&svc, account_id, &mut session, &sender).await.unwrap();
     let raw = String::from_utf8_lossy(&sender.raw.lock().unwrap()).to_string();
-    assert!(raw.contains("From: \"Hari at work\" <hari@work.example>"), "{raw}");
+    assert!(raw.contains("From: \"Sam at work\" <sam@work.example>"), "{raw}");
 }
 
 #[tokio::test]

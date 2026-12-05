@@ -220,19 +220,17 @@ jobs:
       # Checked against the SHA-256 pinned in the script on a cache hit too,
       # so a poisoned cache entry fails here rather than being linked.
       - name: Download and check the sherpa-onnx native library
-        run: scripts/sherpa-archives.sh ~/.cache/sherpa-onnx-archives "${{ steps.sherpa.outputs.archive }}"
+        run: |
+          scripts/sherpa-archives.sh ~/.cache/sherpa-onnx-archives "${{ steps.sherpa.outputs.archive }}"
+          echo "SHERPA_ONNX_ARCHIVE_DIR=$HOME/.cache/sherpa-onnx-archives" >> "$GITHUB_ENV"
 
       - name: Formatting
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        env:
-          SHERPA_ONNX_ARCHIVE_DIR: /home/runner/.cache/sherpa-onnx-archives
         run: cargo clippy --locked -p jatayu-service --all-targets --features speech,decisions -- -D warnings
 
       - name: Tests
-        env:
-          SHERPA_ONNX_ARCHIVE_DIR: /home/runner/.cache/sherpa-onnx-archives
         run: cargo test --locked -p jatayu-service --features speech,decisions
 
   ui:

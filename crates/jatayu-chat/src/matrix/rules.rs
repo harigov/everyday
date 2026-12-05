@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn a_plain_reaction_still_answers_and_an_encrypted_one_must_come_from_a_trusted_device() {
         let list = trusted(&["PHONE"]);
-        // Hari's decision: a reaction in plain text is taken as it always was.
+        // Decision: a reaction in plain text is taken as it always was.
         assert_eq!(judge_reaction(Arrival::Plain, &list), Welcome::Accepted);
         assert_eq!(judge_reaction(Arrival::Plain, &TrustedDevices::default()), Welcome::Accepted);
         // One that arrived encrypted names its device, and it must be trusted.

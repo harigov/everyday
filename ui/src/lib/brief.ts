@@ -388,7 +388,7 @@ export function briefOf(run: Pick<RoutineRun, 'brief'> | null | undefined): Brie
   return run?.brief ?? null
 }
 
-/** "Good morning, Hari", by the hour it is. */
+/** "Good morning, Sam", by the hour it is. */
 export function greeting(firstName: string, now = new Date()): string {
   const hour = now.getHours()
   const part = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'

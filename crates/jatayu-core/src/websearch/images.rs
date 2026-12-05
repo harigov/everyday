@@ -375,22 +375,22 @@ mod tests {
     /// Commons' answer, trimmed: out of order on purpose, as a generator's
     /// pages can be, with a sound file among the pictures.
     const COMMONS: &str = r#"{"batchcomplete":true,"query":{"pages":[
-        {"pageid":2,"ns":6,"title":"File:Seattle from Space Needle June 2018 003.jpg","index":2,
+        {"pageid":2,"ns":6,"title":"File:Lisbon from Castelo de São Jorge 003.jpg","index":2,
          "imageinfo":[{"size":4010101,"width":6000,"height":4000,
-           "thumburl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Seattle_from_Space_Needle_June_2018_003.jpg/960px-Seattle_from_Space_Needle_June_2018_003.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+           "thumburl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a9/Lisbon_from_Castelo_de_S%C3%A3o_Jorge_003.jpg/960px-Lisbon_from_Castelo_de_S%C3%A3o_Jorge_003.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
            "thumbwidth":960,"thumbheight":640,
-           "url":"https://upload.wikimedia.org/wikipedia/commons/f/fd/Seattle_from_Space_Needle_June_2018_003.jpg",
-           "descriptionurl":"https://commons.wikimedia.org/wiki/File:Seattle_from_Space_Needle_June_2018_003.jpg",
+           "url":"https://upload.wikimedia.org/wikipedia/commons/a/a9/Lisbon_from_Castelo_de_S%C3%A3o_Jorge_003.jpg",
+           "descriptionurl":"https://commons.wikimedia.org/wiki/File:Lisbon_from_Castelo_de_S%C3%A3o_Jorge_003.jpg",
            "mime":"image/jpeg","extmetadata":{}}]},
-        {"pageid":1,"ns":6,"title":"File:SpaceNeedleTopClose.jpg","index":1,
+        {"pageid":1,"ns":6,"title":"File:Torre de Belém April 2009-4a.jpg","index":1,
          "imageinfo":[{"size":720827,"width":2860,"height":2672,
-           "thumburl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/SpaceNeedleTopClose.jpg/960px-SpaceNeedleTopClose.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+           "thumburl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Torre_de_Bel%C3%A9m_April_2009-4a.jpg/960px-Torre_de_Bel%C3%A9m_April_2009-4a.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
            "thumbwidth":960,"thumbheight":897,
-           "url":"https://upload.wikimedia.org/wikipedia/commons/7/77/SpaceNeedleTopClose.jpg",
-           "descriptionurl":"https://commons.wikimedia.org/wiki/File:SpaceNeedleTopClose.jpg",
+           "url":"https://upload.wikimedia.org/wikipedia/commons/3/3b/Torre_de_Bel%C3%A9m_April_2009-4a.jpg",
+           "descriptionurl":"https://commons.wikimedia.org/wiki/File:Torre_de_Bel%C3%A9m_April_2009-4a.jpg",
            "mime":"image/jpeg",
-           "extmetadata":{"ObjectName":{"value":"Space Needle, top","source":"commons-desc-page"}}}]},
-        {"pageid":3,"ns":6,"title":"File:Space Needle tour.ogg","index":3,
+           "extmetadata":{"ObjectName":{"value":"Belém Tower, west face","source":"commons-desc-page"}}}]},
+        {"pageid":3,"ns":6,"title":"File:Belem Tower tour.ogg","index":3,
          "imageinfo":[{"thumburl":"https://upload.wikimedia.org/x.ogg","mime":"audio/ogg"}]}
     ]}}"#;
 
@@ -400,26 +400,26 @@ mod tests {
         assert_eq!(found.len(), 2, "the sound file is not a picture: {found:#?}");
 
         let first = &found[0];
-        assert_eq!(first.title, "Space Needle, top", "the file's own name for itself");
+        assert_eq!(first.title, "Belém Tower, west face", "the file's own name for itself");
         assert_eq!(
             first.image_url,
-            "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/SpaceNeedleTopClose.jpg/960px-SpaceNeedleTopClose.jpg",
+            "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Torre_de_Bel%C3%A9m_April_2009-4a.jpg/960px-Torre_de_Bel%C3%A9m_April_2009-4a.jpg",
             "the scaled copy, without the campaign tags"
         );
         assert_eq!(
             first.thumbnail_url,
-            "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/77/SpaceNeedleTopClose.jpg/330px-SpaceNeedleTopClose.jpg"
+            "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Torre_de_Bel%C3%A9m_April_2009-4a.jpg/330px-Torre_de_Bel%C3%A9m_April_2009-4a.jpg"
         );
         assert_eq!(
             first.page_url,
-            "https://commons.wikimedia.org/wiki/File:SpaceNeedleTopClose.jpg"
+            "https://commons.wikimedia.org/wiki/File:Torre_de_Bel%C3%A9m_April_2009-4a.jpg"
         );
         assert_eq!((first.width, first.height), (Some(960), Some(897)));
         assert_eq!(first.site, "commons.wikimedia.org");
         assert_eq!(first.source, "commons");
 
         assert_eq!(
-            found[1].title, "Seattle from Space Needle June 2018 003",
+            found[1].title, "Lisbon from Castelo de São Jorge 003",
             "no name of its own: the file's, without the extension"
         );
     }
@@ -437,9 +437,9 @@ mod tests {
         assert!(bing.contains("&count=5&"));
         assert!(bing.contains("adlt=moderate"));
 
-        let commons = ImageSource::Commons.url("space needle", 500).unwrap();
+        let commons = ImageSource::Commons.url("belem tower", 500).unwrap();
         assert!(commons.starts_with("https://commons.wikimedia.org/w/api.php?"));
-        assert!(commons.contains("gsrsearch=space%20needle&"));
+        assert!(commons.contains("gsrsearch=belem%20tower&"));
         assert!(commons.contains(&format!("gsrlimit={MAX_IMAGES}&")), "the limit is capped");
 
         assert!(ImageSource::Bing.url("   ", 5).is_err());

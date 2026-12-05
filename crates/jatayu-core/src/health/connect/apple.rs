@@ -452,7 +452,7 @@ fn sleep_stage(value: &str) -> Option<SleepStage> {
     })
 }
 
-/// An attribute's value, unescaped (`Hari&apos;s` is `Hari's`). One that
+/// An attribute's value, unescaped (`Sam&apos;s` is `Sam's`). One that
 /// uses an entity the file never declared is kept as written.
 ///
 /// Decoded and unescaped, not "normalised": quick-xml's normalising read
@@ -878,10 +878,10 @@ mod tests {
     /// did: quick-xml's normalising read would have made the break a space.
     #[test]
     fn an_attribute_keeps_its_line_breaks_and_is_unescaped() {
-        let mut reader = Reader::from_str("<r note=\"Hari&apos;s\nsecond line\" odd=\"&nope;\"/>");
+        let mut reader = Reader::from_str("<r note=\"Sam&apos;s\nsecond line\" odd=\"&nope;\"/>");
         let Ok(Event::Empty(e)) = reader.read_event() else { panic!("an element") };
         let decoder = reader.decoder();
-        assert_eq!(attr(&e, decoder, b"note").as_deref(), Some("Hari's\nsecond line"));
+        assert_eq!(attr(&e, decoder, b"note").as_deref(), Some("Sam's\nsecond line"));
         assert_eq!(attr(&e, decoder, b"odd").as_deref(), Some("&nope;"), "kept as written");
     }
 
@@ -938,7 +938,7 @@ mod tests {
             r#"{DTD}<HealthData locale="en_US">
  <ExportDate value="2023-11-02 09:00:00 -0700"/>
  <Me HKCharacteristicTypeIdentifierBiologicalSex="HKBiologicalSexNotSet"/>
- <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Hari&apos;s Apple Watch" sourceVersion="10.1" unit="count" creationDate="2023-11-01 08:06:00 -0700" startDate="2023-11-01 08:00:00 -0700" endDate="2023-11-01 08:05:00 -0700" value="312"/>
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Sam&apos;s Apple Watch" sourceVersion="10.1" unit="count" creationDate="2023-11-01 08:06:00 -0700" startDate="2023-11-01 08:00:00 -0700" endDate="2023-11-01 08:05:00 -0700" value="312"/>
  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Apple Watch" unit="count/min" creationDate="2023-11-01 08:11:00 -0700" startDate="2023-11-01 08:10:00 -0700" endDate="2023-11-01 08:10:00 -0700" value="72">
   <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="0"/>
  </Record>
@@ -990,7 +990,7 @@ mod tests {
         assert_eq!(steps.metric, Metric::Steps);
         assert_eq!(steps.value, 312.0);
         assert_eq!(steps.unit, "count");
-        assert_eq!(steps.source, "Hari's Apple Watch", "entities are unescaped");
+        assert_eq!(steps.source, "Sam's Apple Watch", "entities are unescaped");
         assert_eq!(steps.start, at("2023-11-01T15:00:00Z"));
         assert_eq!(steps.end, at("2023-11-01T15:05:00Z"));
         assert_eq!(steps.offset_min, -420);

@@ -206,7 +206,7 @@ impl Profile {
 
 /// Additional authenticated data for the sealed profile row.
 pub fn profile_aad() -> Vec<u8> {
-    b"everyday.profile.v1".to_vec()
+    b"jatayu.profile.v1".to_vec()
 }
 
 #[cfg(test)]
@@ -216,14 +216,14 @@ mod tests {
 
     const TODAY: Date = date(2026, 9, 9);
 
-    fn hari() -> Profile {
+    fn sam() -> Profile {
         Profile {
-            first_name: "Hari".into(),
-            last_name: "Govardhanam".into(),
+            first_name: "Sam".into(),
+            last_name: "Weatherby".into(),
             born: Some(date(1985, 3, 14)),
             gender: "male".into(),
-            location: "Seattle".into(),
-            about: "Software, two children, sailing at weekends".into(),
+            location: "Lisbon".into(),
+            about: "Software, one daughter, learning to sail".into(),
             updated_at: None,
         }
     }
@@ -237,14 +237,14 @@ mod tests {
 
     #[test]
     fn the_sentence_names_the_person_and_their_age() {
-        let said = hari().describe(TODAY).expect("something to say");
-        assert!(said.starts_with("Its owner is Hari Govardhanam"), "{said}");
+        let said = sam().describe(TODAY).expect("something to say");
+        assert!(said.starts_with("Its owner is Sam Weatherby"), "{said}");
         assert!(
             said.contains("41 years old"),
             "the age is computed, not left to the model: {said}"
         );
-        assert!(said.contains("who lives in Seattle"), "{said}");
-        assert!(said.ends_with("sailing at weekends."), "a full stop is added: {said}");
+        assert!(said.contains("who lives in Lisbon"), "{said}");
+        assert!(said.ends_with("learning to sail."), "a full stop is added: {said}");
     }
 
     #[test]
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn the_basics_are_a_sex_and_an_age_and_nothing_that_names_the_person() {
-        assert_eq!(hari().basics(TODAY).as_deref(), Some("male, 41"));
+        assert_eq!(sam().basics(TODAY).as_deref(), Some("male, 41"));
         let only_age = Profile { born: Some(date(1985, 3, 14)), ..Profile::default() };
         assert_eq!(only_age.basics(TODAY).as_deref(), Some("41"));
         let only_gender = Profile { gender: " female ".into(), ..Profile::default() };

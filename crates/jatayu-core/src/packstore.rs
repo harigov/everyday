@@ -486,7 +486,7 @@ impl CompactionResult {
 /// one cannot be copied over the other -- or read at the wrong offset after
 /// some future bug got the arithmetic wrong -- and have it open.
 pub fn pack_aad(pack: PackId, offset: u64) -> Vec<u8> {
-    format!("everyday.mailpack.v1:{pack}:{offset}").into_bytes()
+    format!("jatayu.mailpack.v1:{pack}:{offset}").into_bytes()
 }
 
 /// Append-only pack files beside wherever a local vault keeps its media.

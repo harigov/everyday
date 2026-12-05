@@ -608,7 +608,7 @@ mod tests {
     const SAID: &str = "write that I am not feeling well and that I will reach out tomorrow";
 
     fn user(kind: MessageKind, to: Option<&str>) -> String {
-        compose_user(kind, to, SAID, None, Some("Hari"), None)
+        compose_user(kind, to, SAID, None, Some("Sam"), None)
     }
 
     #[test]
@@ -649,7 +649,7 @@ mod tests {
         let user = user(MessageKind::Email, Some("Sam"));
         assert!(user.starts_with("Message: an email to Sam."), "{user}");
         assert!(user.contains("sign-off with their name"), "{user}");
-        assert!(user.contains("They sign as Hari."), "{user}");
+        assert!(user.contains("They sign as Sam."), "{user}");
     }
 
     #[test]
@@ -721,13 +721,13 @@ mod tests {
     #[test]
     fn what_they_said_comes_last_whatever_else_is_in_the_prompt() {
         let voice = VoiceContext {
-            name: Some("Hari Govardhanam".into()),
-            examples: vec!["Hi Dana,\n\nThanks!\n\nBest,\nHari".into()],
+            name: Some("Sam Weatherby".into()),
+            examples: vec!["Hi Dana,\n\nThanks!\n\nBest,\nSam".into()],
             ..VoiceContext::default()
         };
         for kind in KINDS {
             for voice in [None, Some(&voice)] {
-                let user = compose_user(kind, Some("Sam"), SAID, voice, Some("Hari"), None);
+                let user = compose_user(kind, Some("Sam"), SAID, voice, Some("Sam"), None);
                 assert!(user.ends_with(&format!("What they said:\n{SAID}")), "{kind:?}: {user}");
                 assert_eq!(user.matches("What they said:").count(), 1, "{kind:?}");
             }
@@ -761,11 +761,11 @@ mod tests {
     fn with_a_voice_it_is_the_persons_rules_and_examples_and_the_warm_ones() {
         let voice = fit_voice(
             VoiceContext {
-                name: Some("Hari Govardhanam".into()),
-                address: "hari@example.com".into(),
-                signature: "Hari G.\nViyaMD".into(),
+                name: Some("Sam Weatherby".into()),
+                address: "sam@example.com".into(),
+                signature: "Sam W.\nNorthwind".into(),
                 instructions: "Never use exclamation marks.".into(),
-                examples: vec!["Hi Dana,\n\nSee you Friday.\n\nBest,\nHari".into()],
+                examples: vec!["Hi Dana,\n\nSee you Friday.\n\nBest,\nSam".into()],
                 ..VoiceContext::default()
             },
             MessageKind::Email,
@@ -773,7 +773,7 @@ mod tests {
         );
         let system = compose_system(MessageKind::Email, Some("Sam"), Some(&voice));
         assert!(system.contains("## Writing as them"), "their rules: {system}");
-        assert!(system.contains("You write as Hari Govardhanam"), "{system}");
+        assert!(system.contains("You write as Sam Weatherby"), "{system}");
         assert!(
             system.contains("never curt, unless they have told you otherwise"),
             "the warm ones: {system}"
@@ -789,23 +789,23 @@ mod tests {
         let user = compose_user(MessageKind::Email, Some("Sam"), SAID, Some(&voice), None, None);
         assert!(user.contains("Examples of emails they wrote"), "{user}");
         assert!(user.contains("See you Friday."), "{user}");
-        assert!(user.contains("They sign as Hari Govardhanam."), "{user}");
+        assert!(user.contains("They sign as Sam Weatherby."), "{user}");
         assert!(!user.contains("signature goes under"), "no signature block is added: {user}");
-        assert!(!user.contains("ViyaMD"), "{user}");
-        assert!(!user.contains("hari@example.com"), "which account it goes out of is unknown");
+        assert!(!user.contains("Northwind"), "{user}");
+        assert!(!user.contains("sam@example.com"), "which account it goes out of is unknown");
     }
 
     #[test]
     fn a_chat_message_borrows_their_words_but_not_their_emails_openings_and_closings() {
         let voice = fit_voice(
             VoiceContext {
-                name: Some("Hari Govardhanam".into()),
-                address: "hari@example.com".into(),
-                signature: "Hari G.".into(),
+                name: Some("Sam Weatherby".into()),
+                address: "sam@example.com".into(),
+                signature: "Sam W.".into(),
                 ..VoiceContext::default()
             },
             MessageKind::Chat,
-            Some("Hari".into()),
+            Some("Sam".into()),
         );
         assert_eq!(voice.name, None, "nothing to sign");
         assert!(voice.address.is_empty());
@@ -817,19 +817,19 @@ mod tests {
         );
         let user = compose_user(MessageKind::Chat, None, SAID, Some(&voice), None, None);
         assert!(!user.contains("They sign as"), "{user}");
-        assert!(!user.contains("hari@example.com"), "{user}");
+        assert!(!user.contains("sam@example.com"), "{user}");
     }
 
     #[test]
     fn an_email_with_no_name_in_the_account_signs_with_the_profiles() {
         let bare = VoiceContext { signature: "x".into(), ..VoiceContext::default() };
-        let voice = fit_voice(bare.clone(), MessageKind::Email, Some("Hari".into()));
-        assert_eq!(voice.name.as_deref(), Some("Hari"));
+        let voice = fit_voice(bare.clone(), MessageKind::Email, Some("Sam".into()));
+        assert_eq!(voice.name.as_deref(), Some("Sam"));
         assert!(voice.signature.is_empty());
         // The account's own is the better one.
-        let named = VoiceContext { name: Some("Hari Govardhanam".into()), ..bare };
-        let voice = fit_voice(named, MessageKind::Email, Some("Hari".into()));
-        assert_eq!(voice.name.as_deref(), Some("Hari Govardhanam"));
+        let named = VoiceContext { name: Some("Sam Weatherby".into()), ..bare };
+        let voice = fit_voice(named, MessageKind::Email, Some("Sam".into()));
+        assert_eq!(voice.name.as_deref(), Some("Sam Weatherby"));
     }
 
     // ---- the application that has the keyboard -------------------------------

@@ -921,8 +921,8 @@ mod tests {
             others: who.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect(),
             mine,
         };
-        let priya = [("priya@x.com", "Priya")];
-        let mut seeds: Vec<Seed> = (0..11).map(|i| seed(&priya, i < 2)).collect();
+        let petra = [("petra@x.com", "Petra")];
+        let mut seeds: Vec<Seed> = (0..11).map(|i| seed(&petra, i < 2)).collect();
         seeds.extend((0..3).map(|_| seed(&[("sam@x.com", "")], true)));
         // Two threads with one person is not enough to say anything.
         seeds.extend((0..2).map(|_| seed(&[("lee@x.com", "Lee")], false)));
@@ -930,7 +930,7 @@ mod tests {
         seeds.push(seed(&[("a@x", "A"), ("b@x", "B"), ("c@x", "C"), ("d@x", "D")], true));
         let people = reach(&seeds, REACH_MIN_THREADS, REACH_SHOWN);
         assert_eq!(people.len(), 2);
-        assert_eq!(reach_line(&people[0]), "- you started 2 of 11 threads with Priya");
+        assert_eq!(reach_line(&people[0]), "- you started 2 of 11 threads with Petra");
         // Nobody is shown without a name: the address stands in.
         assert_eq!(reach_line(&people[1]), "- you started 3 of 3 threads with sam@x.com");
         // A name seen later replaces the bare address.
@@ -967,24 +967,24 @@ mod tests {
     #[test]
     fn others_in_the_room_leave_out_the_person_and_are_named_once() {
         let owner = Owner {
-            addresses: ["hari@x.com".to_string()].into_iter().collect(),
-            name: "Hari Govardhanam".into(),
+            addresses: ["sam@x.com".to_string()].into_iter().collect(),
+            name: "Sam Weatherby".into(),
         };
         let guests = vec![
-            ("Hari G".to_string(), Some("hari@x.com".to_string())),
-            ("Hari Kumar".to_string(), Some("hk@y.com".to_string())),
+            ("Sam W".to_string(), Some("sam@x.com".to_string())),
+            ("Sam Kumar".to_string(), Some("hk@y.com".to_string())),
             (String::new(), None),
         ];
         let speakers = vec![
-            ("Hari Govardhanam".to_string(), None),
+            ("Sam Weatherby".to_string(), None),
             ("You".to_string(), None),
-            ("hari kumar".to_string(), None),
-            ("Priya".to_string(), None),
+            ("sam kumar".to_string(), None),
+            ("Petra".to_string(), None),
         ];
         let others = others_named(&guests, &speakers, &owner);
-        assert_eq!(others, ["Hari Kumar", "Priya"]);
-        // A bare "Hari" is therefore not the person's own step.
-        assert!(!assigned_to_owner("Hari", &owner, &others));
-        assert!(assigned_to_owner("Hari", &owner, &["Priya"]));
+        assert_eq!(others, ["Sam Kumar", "Petra"]);
+        // A bare "Sam" is therefore not the person's own step.
+        assert!(!assigned_to_owner("Sam", &owner, &others));
+        assert!(assigned_to_owner("Sam", &owner, &["Petra"]));
     }
 }

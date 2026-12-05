@@ -53,15 +53,12 @@ use std::collections::BTreeMap;
 /// never backed up. (Decrypted copies of sealed files opened in another
 /// program, and the staging of an upload that will be sealed, are not here:
 /// see [`disk::OpenCopies`] and [`disk::UploadStaging`].)
-///
-/// A folder set up while the application was Karma Yoga has `.karmayoga`
-/// instead, which [`disk::Folder::carry_over`] renames to this.
 pub const INTERNAL_DIR: &str = ".jatayu";
 
 /// The files folder's name when nobody chose one: `~/Jatayu`. Only a new
-/// folder is given it. One set up before is wherever the settings say it is
-/// (a person's `~/Karma Yoga` stays there), because the path is theirs, and
-/// other programs -- a sync tool, a photo library -- know it by that path.
+/// folder is given it. One set up before is wherever the settings say it is,
+/// because the path is theirs, and other programs -- a sync tool, a photo
+/// library -- know it by that path.
 pub const DEFAULT_FOLDER_NAME: &str = "Jatayu";
 
 /// How long a trashed file is kept before the sweep deletes it for good,
@@ -204,8 +201,8 @@ pub enum FileOrigin {
     /// Written by a routine or a background job.
     Jobs,
     /// A clinical document or a meal's photograph kept by Health. Always
-    /// sealed when Health adds it (Hari's call: what a clinician gave
-    /// somebody stays in the vault), and out of the assistant's file tools,
+    /// sealed when Health adds it (what a clinician gave somebody stays
+    /// in the vault), and out of the assistant's file tools,
     /// which have Health's own gates to answer to instead.
     Health,
     /// Kept by the Feed: a podcast episode downloaded, its transcript, an
@@ -1242,33 +1239,6 @@ pub struct MovedFile {
 pub struct AppliedScan {
     pub report: ScanReport,
     pub to_probe: Vec<FileId>,
-}
-
-/// Pictures and files kept the old way -- sealed blobs inside journal
-/// entries, notes and assistant messages -- that could be brought into the
-/// files folder.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacySummary {
-    pub entries: u32,
-    pub notes: u32,
-    pub messages: u32,
-    /// Distinct blobs among them.
-    pub files: u32,
-    pub bytes: u64,
-}
-
-/// What bringing them in did.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacyReport {
-    pub files: u32,
-    pub bytes: u64,
-    pub entries: u32,
-    pub notes: u32,
-    pub messages: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub errors: Vec<String>,
 }
 
 #[cfg(test)]

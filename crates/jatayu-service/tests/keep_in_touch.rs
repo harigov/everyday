@@ -218,7 +218,7 @@ async fn nothing_runs_while_it_is_switched_off() {
 
 #[tokio::test]
 async fn what_the_writer_meant_to_do_is_proposed_for_somebody_on_the_shelf_and_nobody_else() {
-    // "Ghost" is not in the entry, and "Priya" is on nobody's shelf. Ravi was
+    // "Ghost" is not in the entry, and "Petra" is on nobody's shelf. Ravi was
     // called, which is a catch-up and nothing to be told to do.
     let fake = fake_model(json!({
         "people": [{ "name": "Ravi", "via": "call", "note": "the move" }],
@@ -226,14 +226,14 @@ async fn what_the_writer_meant_to_do_is_proposed_for_somebody_on_the_shelf_and_n
             { "name": "Ravi", "reason": "meant to call again" },
             { "name": "Asha", "reason": "meant to call her" },
             { "name": "Ghost", "reason": "not in the entry" },
-            { "name": "Priya", "reason": "interview on Friday" },
+            { "name": "Petra", "reason": "interview on Friday" },
         ],
     }))
     .await;
     let (svc, _dir, ravi) = env_with_entry(
         &fake.endpoint,
         true,
-        "Called Ravi about the move. Should call Asha soon. Priya has her interview on Friday.",
+        "Called Ravi about the move. Should call Asha soon. Petra has her interview on Friday.",
     );
     let vault = svc.get().unwrap();
     let shelf = vault.kinds().unwrap().into_iter().find(|k| k.slug == CONTACT_SLUG).unwrap();

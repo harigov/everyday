@@ -106,8 +106,8 @@ const CUT_LINK_WORDS = /\[+([^[\]]+…)$/
 // ── Sender-list formatting ─────────────────────────────────────────────
 
 /**
- * Who is on a list, in one line: "Priya Raman" for one, "Priya Raman, Tom
- * Fenwick" for a couple, "Priya Raman, Tom Fenwick +3" past that. A thread row
+ * Who is on a list, in one line: "Petra Raman" for one, "Petra Raman, Tom
+ * Fenwick" for a couple, "Petra Raman, Tom Fenwick +3" past that. A thread row
  * says it its own way, see `threadPeople`.
  *
  * Falls back to the address when a participant has no display name, which a
@@ -150,7 +150,7 @@ const NOT_A_GIVEN_NAME = /^(?:the|a|an|my|your|our|team|mr|mrs|ms|mx|dr|prof|sir
 const NOT_A_PERSON =
   /(?:^|\s)(?:of|and|for|the|at|&|bank|team|support|calendar|notifications?|news|newsletter|billing|services?|updates|alerts|security|group|labs|university|college|foundation|company|customer|sales|help|info|noreply|no-reply|mail|mailer|digest|community)(?:\s|$)/i
 
-/** "John & Me", "Dustin, Priya & Me", "Dustin, Priya, Tom, Ana +3": everybody a
+/** "John & Me", "Dustin, Petra & Me", "Dustin, Petra, Tom, Ana +3": everybody a
  *  message went to, the reader last, because that is where a reader looks. */
 export function peopleLine(
   people: readonly MailAddress[],
@@ -556,8 +556,8 @@ export function waitingSinceLabel(since: string, now = new Date()): string {
 /**
  * Who a nudge would chase, for the banner: the people your last message went
  * to -- its To, or its Cc when the To was only you -- by first name, or by
- * address for somebody who gave none. "Priya", "Priya or Tom", "Priya, Tom or
- * Ana", "Priya, Tom or 3 others". Empty when it went to nobody but you.
+ * address for somebody who gave none. "Petra", "Petra or Tom", "Petra, Tom or
+ * Ana", "Petra, Tom or 3 others". Empty when it went to nobody but you.
  */
 export function nudgeRecipients(
   message: Pick<MailMessage, 'to' | 'cc'>,

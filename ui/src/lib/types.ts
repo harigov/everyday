@@ -84,13 +84,6 @@ export interface Journal {
    * setting: which chips this page offers.
    */
   shownTrackers: TrackerId[]
-  /**
-   * Definitions written by a build before trackers became vault records.
-   *
-   * Moved out on first read and then empty forever. Present only so the
-   * move can happen at all.
-   */
-  trackers?: Tracker[]
   /** Which template each day's entry starts from. Absent for a blank page. */
   templates?: JournalTemplates
   /**
@@ -4426,7 +4419,7 @@ export interface AirQualityReport {
 /** What the `weather` command, and the assistant's `get_weather` tool,
  *  answer with. */
 export interface WeatherReport {
-  /** "Seattle, Washington, United States". */
+  /** "Lisbon, Portugal". */
   place: string
   latitude: number
   longitude: number
@@ -7690,23 +7683,6 @@ export interface ScanReport {
   errors?: string[]
 }
 
-export interface LegacySummary {
-  entries: number
-  notes: number
-  messages: number
-  files: number
-  bytes: number
-}
-
-export interface LegacyReport {
-  files: number
-  bytes: number
-  entries: number
-  notes: number
-  messages: number
-  errors?: string[]
-}
-
 /** `files_status`. */
 export interface FilesStatus {
   supported: boolean
@@ -7716,7 +7692,6 @@ export interface FilesStatus {
   scanning: boolean
   lastScan: string | null
   lastReport: ScanReport | null
-  legacy: LegacySummary
   /** This caller is the shell on the vault's own machine: it may pick files
    *  by path and open them in another program. */
   local: boolean

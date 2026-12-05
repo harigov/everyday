@@ -1249,7 +1249,7 @@ pub(crate) fn device_name() -> String {
 /// devices at two in the morning will recognise. Not an identifier of any kind:
 /// it is shown to the person who owns both machines and to nobody else.
 ///
-/// On a Mac, the name it goes by in its own Sharing settings ("Hari's
+/// On a Mac, the name it goes by in its own Sharing settings ("Sam's
 /// MacBook Air") rather than the host name made from it. Neither `HOSTNAME`
 /// nor /etc/hostname exists on a Mac or on Windows, so before the system's
 /// own host name was the last resort every one of them was "A computer".

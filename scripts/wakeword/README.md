@@ -5,7 +5,7 @@ make it again or for another name. The app side is `speech::spotter` and
 `speech::wake::spawn_spotted`; the design and the numbers are in
 `docs/plans/wake-word.md`, "Jatayu's own model".
 
-Everything below ran on one desktop (20 cores, an 8 GB RTX 3070 shared with
+Everything below ran on one desktop (a 20-thread CPU, an 8 GB desktop GPU shared with
 the running app) in about three hours, most of it generating voices and
 downloading. The data stays outside the repo (about 30 GB).
 

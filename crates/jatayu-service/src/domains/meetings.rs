@@ -34,13 +34,12 @@
 
 use super::Nothing;
 use crate::command;
-use crate::ctx::{Ctx, Scope};
+use crate::ctx::Ctx;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::meeting::{live, spool, watch};
 use crate::service::{Service, blocking};
 use base64::Engine;
 use jatayu_core::id::EventId;
-use jatayu_core::llm::ModelSlot;
 use jatayu_core::meeting::{
     MeetingSettings, Recording, RecordingNote, Stage, Track, TranscriberConfig, Transcript,
     Voiceprint,
@@ -58,12 +57,6 @@ use std::sync::Arc;
 #[serde(rename_all = "camelCase")]
 pub struct SaveMeetingSettings {
     pub settings: MeetingSettings,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetTranscriberKey {
-    pub key: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -508,32 +501,6 @@ async fn save_meeting_settings(
     .await
 }
 
-/// Deprecated: the speech model's key is set on its card in Settings →
-/// Models, by `set_model_key` with `tier: "speech"`. Kept so a client built
-/// before the move goes on working: a key is filed where that would file it
-/// -- under the speech model's endpoint -- and no key forgets the one there.
-///
-/// Asks for the assistant's scope as well as meetings', which the command
-/// table cannot say: that endpoint's key is shared with every model at the
-/// same address -- an OpenAI key is the assistant's too -- and replacing it
-/// is what `set_model_key` needs `Agent` for.
-async fn set_transcriber_key(
-    svc: Arc<Service>,
-    ctx: Ctx,
-    args: SetTranscriberKey,
-) -> CommandResult<MeetingSettingsView> {
-    ctx.require(Scope::Agent)?;
-    let vault = svc.require()?;
-    blocking(move || {
-        match args.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-            Some(key) => vault.set_model_key(ModelSlot::Speech, key)?,
-            None => vault.clear_model_key(ModelSlot::Speech)?,
-        }
-        Ok(view(&vault, vault.meeting_settings()?)?)
-    })
-    .await
-}
-
 async fn list_recordings(
     svc: Arc<Service>,
     _ctx: Ctx,
@@ -824,20 +791,6 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: SaveMeetingSettings, returns: "MeetingSettingsView",
         signature: &[("settings", "MeetingSettings", true)],
         run: save_meeting_settings,
-    },
-    command! {
-        // Deprecated, for clients from before the speech model: see the
-        // function. `set_model_key` with `tier: "speech"` is the real door.
-        name: "set_transcriber_key", scope: Meetings, effect: Write,
-        change: Settings / Updated,
-        args: SetTranscriberKey, returns: "MeetingSettingsView",
-        // `Option<String>` accepts the key being left out of the object
-        // entirely, not only `null` -- serde does not require an `Option`
-        // field's key to be present -- so `required` here has to say `false`
-        // to match what `SetTranscriberKey` actually accepts, the same
-        // check `tests/surface.rs` runs against every command's struct.
-        signature: &[("key", "string | null", false)],
-        run: set_transcriber_key,
     },
     command! {
         name: "list_recordings", scope: Meetings, effect: Read,
@@ -1134,40 +1087,6 @@ mod tests {
         assert!(shown.remote);
         assert_eq!(shown.speech.unwrap().transcriber, openai("gpt-4o-transcribe"));
         assert_eq!(vault.speech_access().unwrap().key.as_deref(), Some("sk-openai"));
-    }
-
-    /// The deprecated command files its key where the speech model's card
-    /// would, asks for the assistant's scope to do it, and has nowhere to
-    /// put one before a speech model is chosen.
-    #[tokio::test]
-    async fn set_transcriber_key_files_the_key_under_the_speech_models_endpoint() {
-        let (svc, _dir, vault) = service();
-        let key = |k: Option<&str>| SetTranscriberKey { key: k.map(str::to_string) };
-
-        let err = set_transcriber_key(svc.clone(), Ctx::local(), key(Some("sk-x"))).await;
-        assert!(err.is_err(), "no speech model, so no endpoint to file it under");
-
-        choose_speech(&vault, TranscriberConfig::Google { model: "gemini-2.5-flash".into() });
-        let meetings_only = Ctx { scopes: vec![Scope::Meetings], ..Ctx::local() };
-        let err =
-            set_transcriber_key(svc.clone(), meetings_only, key(Some("g-key"))).await.unwrap_err();
-        assert_eq!(err.code, codes::FORBIDDEN);
-
-        let shown =
-            set_transcriber_key(svc.clone(), Ctx::local(), key(Some(" g-key "))).await.unwrap();
-        assert!(shown.has_key);
-        assert_eq!(vault.speech_access().unwrap().key.as_deref(), Some("g-key"));
-        assert!(
-            vault
-                .model_settings_and_keyed()
-                .unwrap()
-                .1
-                .contains(&jatayu_core::speech::GOOGLE_ENDPOINT.to_string())
-        );
-
-        let shown = set_transcriber_key(svc, Ctx::local(), key(None)).await.unwrap();
-        assert!(!shown.has_key);
-        assert!(vault.speech_access().is_err(), "Google needs its key");
     }
 
     #[test]

@@ -555,8 +555,8 @@ mod tests {
         // The recogniser left the name out of a call the spotter was sure
         // of: what was written is the request, "I'm" and all.
         assert_eq!(
-            without_greeting("I'm running late, tell Priya"),
-            "I'm running late, tell Priya"
+            without_greeting("I'm running late, tell Petra"),
+            "I'm running late, tell Petra"
         );
         assert_eq!(without_greeting("Um, I'm cold"), "I'm cold");
     }

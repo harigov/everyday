@@ -1,5 +1,5 @@
 //! The files catalog, on both databases: `files`, `file_refs`, `albums`,
-//! `album_files` and the `files_settings` singleton (schema v29). See
+//! `album_files` and the `files_settings` singleton. See
 //! [`jatayu_core::store::files`] for the rules an implementation keeps
 //! and which columns stay readable, and `schema.rs`'s `v29` for the tables.
 //!
@@ -131,7 +131,7 @@ const IN_CHUNK: usize = 500;
 const MAX_FILTER_IDS: usize = 30_000;
 
 /// The label of the subkey a plain file's tokens are made under.
-const TOKEN_LABEL: &str = "karmayoga.files.token.v1";
+const TOKEN_LABEL: &str = "jatayu.files.token.v1";
 
 /// Keyed hashes of a plain file's path, folder and contents: what the
 /// `path_key`, `dir_key` and `hash_key` columns hold. See the module docs.
@@ -1017,7 +1017,7 @@ impl FilesStore for SqlStore {
 mod tests {
     use super::*;
     use crate::dialect::Dialect;
-    use crate::schema::steps;
+    use crate::schema::baseline;
     use jatayu_core::files::{FileOrigin, FileStatus, MediaInfo, PropValue};
     use jiff::Timestamp;
 
@@ -1025,15 +1025,14 @@ mod tests {
     /// label; changing it would orphan every one already stored.
     #[test]
     fn token_label_is_pinned() {
-        assert_eq!(TOKEN_LABEL, "karmayoga.files.token.v1");
+        assert_eq!(TOKEN_LABEL, "jatayu.files.token.v1");
     }
 
     /// The columns the schema declares for `table`, in order, `id` and
     /// `data` left out -- the list [`Record::columns`] has to match.
     fn declared(table: &str) -> Vec<String> {
         let head = format!("CREATE TABLE IF NOT EXISTS {table} (");
-        let ddl = steps(Dialect::Sqlite)
-            .concat()
+        let ddl = baseline(Dialect::Sqlite)
             .into_iter()
             .find(|sql| sql.contains(&head))
             .unwrap_or_else(|| panic!("no CREATE TABLE for {table}"));

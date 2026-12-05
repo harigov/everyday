@@ -76,7 +76,7 @@ fn source(connector: &str) -> (HealthSourceId, Value) {
     let source = json!({
         "id": id,
         "connector": connector,
-        "name": "Hari's iPhone",
+        "name": "Sam's iPhone",
         "createdAt": now,
         "updatedAt": now,
     });
@@ -106,7 +106,7 @@ fn steps_push() -> Value {
     json!({ "data": { "metrics": [{
         "name": "step_count",
         "units": "count",
-        "data": [{ "date": when, "qty": 120, "source": "Hari's Apple Watch" }],
+        "data": [{ "date": when, "qty": 120, "source": "Sam's Apple Watch" }],
     }]}})
 }
 

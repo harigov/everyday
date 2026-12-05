@@ -8,7 +8,7 @@
 //! are worth mentioning. `jatayu_service::maps` opens the connections and
 //! hands the bytes back here. It is the split [`crate::weather`] and
 //! [`crate::websearch`] make, for their reason: "the bus said it left at four
-//! in the afternoon to somebody in Seattle" is a test in this file rather
+//! in the afternoon to somebody in Lisbon" is a test in this file rather
 //! than a network capture.
 //!
 //! # Why these providers
@@ -98,7 +98,7 @@ pub const MAX_OPTIONS: usize = 4;
 pub const SEARCH_RADII_KM: [f64; 2] = [3.0, 15.0];
 
 /// How far around the start the far end of a route is preferred, in
-/// kilometres: "Trader Joe's" is the one in town, not the first of five
+/// kilometres: "Pingo Doce" is the one in town, not the first of five
 /// hundred.
 const BIAS_RADIUS_KM: f64 = 25.0;
 
@@ -140,7 +140,7 @@ impl Point {
         )
     }
 
-    /// `47.620500,-122.349300`: how Transitous takes a place.
+    /// `38.707600,-9.136500`: how Transitous takes a place.
     fn pair(self) -> String {
         format!("{:.6},{:.6}", self.latitude, self.longitude)
     }
@@ -150,7 +150,7 @@ impl Point {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Located {
     pub point: Point,
-    /// What to call it back to them: "Pike Place Market, Seattle".
+    /// What to call it back to them: "Time Out Market, Lisbon".
     pub label: String,
     /// ISO 3166-1 alpha-2, upper case, and empty when the geocoder did not
     /// say. Decides the customary units -- see [`Units::customary_in`].
@@ -268,7 +268,7 @@ pub struct FoundPlace {
     /// What OpenStreetMap says it is: "Cafe", "Fast food", "Pharmacy".
     #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
     pub kind: String,
-    /// "407 Cedar Street, Seattle".
+    /// "15 Rua do Arsenal, Lisbon".
     #[serde(skip_serializing_if = "String::is_empty")]
     pub address: String,
     /// How far from where the search was centred, in the place's customary
@@ -575,16 +575,16 @@ pub struct Transit {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TransitOption {
     /// Leaving, in the local time where the trip starts: "09:00", or
-    /// "Tue 20 Oct, 09:00" when it is not today there.
+    /// "Tue 20 Oct, 17:00" when it is not today there.
     pub depart: String,
     /// Arriving, likewise, in the local time where it ends.
     pub arrive: String,
     pub duration: String,
     pub duration_minutes: u64,
     pub transfers: u64,
-    /// Each leg as a sentence: "Walk 8 min (560 m) to Wall St & 5th Ave",
-    /// "Bus 131 towards Burien, 09:08 from Wall St & 5th Ave to 3rd Ave &
-    /// Virginia St (arrive 09:11)".
+    /// Each leg as a sentence: "Walk 8 min (560 m) to Rua do Ouro",
+    /// "Bus 714 towards Algés, 17:08 from Rua do Ouro to Cais do Sodré
+    /// (arrive 17:11)".
     pub steps: Vec<String>,
 }
 
@@ -1057,8 +1057,8 @@ fn street_line(address: Option<&Value>) -> String {
 
 /// The town a place is in, for a label: the first of city, town, village and
 /// so on that is not the place's own name -- falling back to the state and
-/// the country, so that "Seattle" is labelled "Seattle, Washington" rather
-/// than "Seattle, Seattle".
+/// the country, so that "Lisbon" is labelled "Lisbon, Portugal" rather
+/// than "Lisbon, Lisbon".
 fn locality(address: Option<&Value>, head: &str) -> Option<String> {
     let address = address?;
     ["city", "town", "village", "hamlet", "municipality", "state", "country"]
@@ -1156,11 +1156,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The Space Needle, which every fixture below is measured from.
-    const NEEDLE: Point = Point { latitude: 47.6205, longitude: -122.3493 };
+    /// The Praça do Comércio, which every fixture below is measured from.
+    const PRACA: Point = Point { latitude: 38.7076, longitude: -9.1365 };
 
-    fn seattle() -> TimeZone {
-        TimeZone::get("America/Los_Angeles").unwrap()
+    fn lisbon() -> TimeZone {
+        TimeZone::get("Europe/Lisbon").unwrap()
     }
 
     fn at(s: &str) -> Timestamp {
@@ -1168,7 +1168,7 @@ mod tests {
     }
 
     fn place_at(label: &str, point: Point) -> Located {
-        Located { point, label: label.into(), country_code: "US".into() }
+        Located { point, label: label.into(), country_code: "PT".into() }
     }
 
     /// Percent-decoding, for reading back what [`route_url`] encoded.
@@ -1193,48 +1193,48 @@ mod tests {
 
     /// Three cafes as Nominatim sent them, out of distance order, the
     /// bookkeeping fields cut.
-    const CAFES: &str = r#"[{"osm_type":"node","osm_id":2397493590,"lat":"47.6096516","lon":"-122.3404808","category":"amenity","type":"cafe","addresstype":"amenity","name":"Mr Waffle","display_name":"Mr Waffle, 1526, 1st Avenue, West Edge, Belltown, Seattle, King County, Washington, 98101, United States","address":{"amenity":"Mr Waffle","house_number":"1526","road":"1st Avenue","neighbourhood":"West Edge","suburb":"Belltown","city":"Seattle","county":"King County","state":"Washington","ISO3166-2-lvl4":"US-WA","postcode":"98101","country":"United States","country_code":"us"},"extratags":{"check_date":"2025-10-07"}},
-        {"osm_type":"node","osm_id":2327596943,"lat":"47.6179341","lon":"-122.3475939","category":"amenity","type":"cafe","addresstype":"amenity","name":"Tilikum Place Cafe","display_name":"Tilikum Place Cafe, 407, Cedar Street, Belltown, Seattle, King County, Washington, 98121, United States","address":{"amenity":"Tilikum Place Cafe","house_number":"407","road":"Cedar Street","suburb":"Belltown","city":"Seattle","county":"King County","state":"Washington","ISO3166-2-lvl4":"US-WA","postcode":"98121","country":"United States","country_code":"us"},"extratags":{"phone":"+1-206-282-4830","website":"https://www.tilikumplacecafe.com/","opening_hours":"Th-Fr 10:00-14:00,17:00-21:00; Sa 09:00-14:00,17:00-21:00; Su 09:00-14:00"}},
-        {"osm_type":"node","osm_id":2327652050,"lat":"47.6167902","lon":"-122.3466978","category":"amenity","type":"cafe","addresstype":"amenity","name":"La Parisienne","display_name":"La Parisienne, 2507, 4th Avenue, Belltown, Seattle, King County, Washington, 98121, United States","address":{"amenity":"La Parisienne","house_number":"2507","road":"4th Avenue","suburb":"Belltown","city":"Seattle","county":"King County","state":"Washington","ISO3166-2-lvl4":"US-WA","postcode":"98121","country":"United States","country_code":"us"},"extratags":{"shop":"bakery","contact:phone":"+1-206-728-1874","cuisine":"french;coffee_shop","website":"laparisienneseattle.com","opening_hours":"Mo-Fr 07:00-18:00; Sa 07:00-17:00; Su,PH off"}},
-        {"osm_type":"node","osm_id":2327652050,"lat":"47.6167902","lon":"-122.3466978","type":"cafe","name":"La Parisienne","display_name":"La Parisienne, 2507, 4th Avenue"}]"#;
+    const CAFES: &str = r#"[{"osm_type":"node","osm_id":2397493590,"lat":"38.7140000","lon":"-9.1225000","category":"amenity","type":"cafe","addresstype":"amenity","name":"Café do Largo","display_name":"Café do Largo, 80, Rua dos Remédios, Alfama, Santa Maria Maior, Lisbon, Lisboa, 1100-448, Portugal","address":{"amenity":"Café do Largo","house_number":"80","road":"Rua dos Remédios","suburb":"Alfama","city_district":"Santa Maria Maior","city":"Lisbon","county":"Lisboa","ISO3166-2-lvl6":"PT-11","postcode":"1100-448","country":"Portugal","country_code":"pt"},"extratags":{"check_date":"2025-10-07"}},
+        {"osm_type":"node","osm_id":2327596943,"lat":"38.7098000","lon":"-9.1388000","category":"amenity","type":"cafe","addresstype":"amenity","name":"Café Arsenal","display_name":"Café Arsenal, 15, Rua do Arsenal, Baixa, Santa Maria Maior, Lisbon, Lisboa, 1100-038, Portugal","address":{"amenity":"Café Arsenal","house_number":"15","road":"Rua do Arsenal","suburb":"Baixa","city_district":"Santa Maria Maior","city":"Lisbon","county":"Lisboa","ISO3166-2-lvl6":"PT-11","postcode":"1100-038","country":"Portugal","country_code":"pt"},"extratags":{"phone":"+351-21-346-0000","website":"https://www.cafearsenal.example/","opening_hours":"Th-Fr 10:00-14:00,17:00-21:00; Sa 09:00-14:00,17:00-21:00; Su 09:00-14:00"}},
+        {"osm_type":"node","osm_id":2327652050,"lat":"38.7090000","lon":"-9.1420000","category":"amenity","type":"cafe","addresstype":"amenity","name":"Pastelaria Doce Tejo","display_name":"Pastelaria Doce Tejo, 224, Rua Bernardino Costa, Cais do Sodré, Misericórdia, Lisbon, Lisboa, 1200-001, Portugal","address":{"amenity":"Pastelaria Doce Tejo","house_number":"224","road":"Rua Bernardino Costa","suburb":"Cais do Sodré","city_district":"Misericórdia","city":"Lisbon","county":"Lisboa","ISO3166-2-lvl6":"PT-11","postcode":"1200-001","country":"Portugal","country_code":"pt"},"extratags":{"shop":"bakery","contact:phone":"+351-21-347-0000","cuisine":"portuguese;coffee_shop","website":"pastelariadocetejo.example","opening_hours":"Mo-Fr 07:00-18:00; Sa 07:00-17:00; Su,PH off"}},
+        {"osm_type":"node","osm_id":2327652050,"lat":"38.7090000","lon":"-9.1420000","type":"cafe","name":"Pastelaria Doce Tejo","display_name":"Pastelaria Doce Tejo, 224, Rua Bernardino Costa"}]"#;
 
     #[test]
     fn places_come_back_nearest_first_with_what_osm_knows_about_each() {
-        let found = parse_places(CAFES, NEEDLE, Units::Metric, 8).unwrap();
+        let found = parse_places(CAFES, PRACA, Units::Metric, 8).unwrap();
         let names: Vec<&str> = found.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(
             names,
-            ["Tilikum Place Cafe", "La Parisienne", "Mr Waffle"],
+            ["Café Arsenal", "Pastelaria Doce Tejo", "Café do Largo"],
             "nearest first, and the second copy of the same node is dropped"
         );
 
-        let tilikum = &found[0];
-        assert_eq!(tilikum.kind, "Cafe");
-        assert_eq!(tilikum.address, "407 Cedar Street, Seattle");
-        assert_eq!(tilikum.distance, "310 m");
-        assert_eq!(tilikum.phone, "+1-206-282-4830");
-        assert_eq!(tilikum.website, "https://www.tilikumplacecafe.com/");
-        assert!(tilikum.opening_hours.starts_with("Th-Fr 10:00-14:00"));
-        assert_eq!(tilikum.url, "https://www.openstreetmap.org/node/2327596943");
+        let arsenal = &found[0];
+        assert_eq!(arsenal.kind, "Cafe");
+        assert_eq!(arsenal.address, "15 Rua do Arsenal, Lisbon");
+        assert_eq!(arsenal.distance, "320 m");
+        assert_eq!(arsenal.phone, "+351-21-346-0000");
+        assert_eq!(arsenal.website, "https://www.cafearsenal.example/");
+        assert!(arsenal.opening_hours.starts_with("Th-Fr 10:00-14:00"));
+        assert_eq!(arsenal.url, "https://www.openstreetmap.org/node/2327596943");
 
-        let parisienne = &found[1];
-        assert_eq!(parisienne.phone, "+1-206-728-1874", "from contact:phone");
+        let doce_tejo = &found[1];
+        assert_eq!(doce_tejo.phone, "+351-21-347-0000", "from contact:phone");
         assert_eq!(
-            parisienne.website, "https://laparisienneseattle.com",
+            doce_tejo.website, "https://pastelariadocetejo.example",
             "a bare host made openable"
         );
-        assert_eq!(parisienne.cuisine, "french, coffee shop");
+        assert_eq!(doce_tejo.cuisine, "portuguese, coffee shop");
         assert_eq!(found[2].distance, "1.4 km");
     }
 
     #[test]
     fn a_places_distance_is_in_the_units_given_and_empty_fields_are_not_sent() {
-        let found = parse_places(CAFES, NEEDLE, Units::Imperial, 2).unwrap();
+        let found = parse_places(CAFES, PRACA, Units::Imperial, 2).unwrap();
         assert_eq!(found.len(), 2, "the limit is kept");
         assert_eq!(found[0].distance, "0.2 mi");
         assert_eq!(found[1].distance, "0.3 mi");
 
-        let waffle = parse_places(CAFES, NEEDLE, Units::Imperial, 8).unwrap().remove(2);
+        let waffle = parse_places(CAFES, PRACA, Units::Imperial, 8).unwrap().remove(2);
         let sent = serde_json::to_value(&waffle).unwrap();
         assert_eq!(sent["type"], "Cafe");
         assert!(sent.get("phone").is_none() && sent.get("opening_hours").is_none(), "{sent}");
@@ -1243,24 +1243,24 @@ mod tests {
 
     #[test]
     fn a_search_that_found_nothing_is_empty_and_a_refusal_is_an_error() {
-        assert!(parse_places("[]", NEEDLE, Units::Metric, 8).unwrap().is_empty());
+        assert!(parse_places("[]", PRACA, Units::Metric, 8).unwrap().is_empty());
         let refused = r#"{"error":{"code":400,"message":"Nothing to search for."}}"#;
-        let err = parse_places(refused, NEEDLE, Units::Metric, 8).unwrap_err();
+        let err = parse_places(refused, PRACA, Units::Metric, 8).unwrap_err();
         assert!(err.to_string().contains("Nothing to search for."), "{err}");
-        assert!(parse_places("<html>", NEEDLE, Units::Metric, 8).is_err());
+        assert!(parse_places("<html>", PRACA, Units::Metric, 8).is_err());
     }
 
     #[test]
     fn a_geocoded_place_is_labelled_with_its_town_and_carries_its_country() {
-        let body = r#"[{"osm_type":"way","osm_id":363400641,"lat":"47.6093968","lon":"-122.3414102","category":"landuse","type":"retail","name":"Pike Place Market","display_name":"Pike Place Market, 85, Belltown, Seattle, King County, Washington, 98101, United States","address":{"retail":"Pike Place Market","house_number":"85","suburb":"Belltown","city":"Seattle","county":"King County","state":"Washington","postcode":"98101","country":"United States","country_code":"us"}}]"#;
+        let body = r#"[{"osm_type":"way","osm_id":363400641,"lat":"38.7069500","lon":"-9.1459800","category":"amenity","type":"marketplace","name":"Time Out Market","display_name":"Time Out Market, Avenida 24 de Julho, Cais do Sodré, Misericórdia, Lisbon, Lisboa, 1200-479, Portugal","address":{"marketplace":"Time Out Market","road":"Avenida 24 de Julho","suburb":"Cais do Sodré","city_district":"Misericórdia","city":"Lisbon","county":"Lisboa","postcode":"1200-479","country":"Portugal","country_code":"pt"}}]"#;
         let found = parse_geocode(body).unwrap().unwrap();
-        assert_eq!(found.label, "Pike Place Market, Seattle");
-        assert_eq!(found.country_code, "US");
-        assert!((found.point.latitude - 47.6093968).abs() < 1e-9);
+        assert_eq!(found.label, "Time Out Market, Lisbon");
+        assert_eq!(found.country_code, "PT");
+        assert!((found.point.latitude - 38.70695).abs() < 1e-9);
 
-        // A city is not "Seattle, Seattle".
-        let city = r#"[{"lat":"47.6038321","lon":"-122.330062","name":"Seattle","display_name":"Seattle, King County, Washington, United States","address":{"city":"Seattle","county":"King County","state":"Washington","country":"United States","country_code":"us"}}]"#;
-        assert_eq!(parse_geocode(city).unwrap().unwrap().label, "Seattle, Washington");
+        // A city is not "Lisbon, Lisbon".
+        let city = r#"[{"lat":"38.7077507","lon":"-9.1365919","name":"Lisbon","display_name":"Lisbon, Lisboa, Portugal","address":{"city":"Lisbon","municipality":"Lisbon","county":"Lisboa","country":"Portugal","country_code":"pt"}}]"#;
+        assert_eq!(parse_geocode(city).unwrap().unwrap().label, "Lisbon, Portugal");
 
         // An address has no name of its own: its first line stands in.
         let street = r#"[{"lat":"51.5","lon":"-0.12","name":"","display_name":"10, Downing Street, London","address":{"house_number":"10","road":"Downing Street","city":"London","country_code":"gb"}}]"#;
@@ -1271,43 +1271,42 @@ mod tests {
 
     #[test]
     fn the_addresses_carry_the_words_a_box_around_the_point_and_nothing_else() {
-        let plain = geocode_url("  Pike   Place Market ", None).unwrap();
+        let plain = geocode_url("  Time   Out Market ", None).unwrap();
         assert!(
-            plain
-                .starts_with("https://nominatim.openstreetmap.org/search?q=Pike%20Place%20Market&")
+            plain.starts_with("https://nominatim.openstreetmap.org/search?q=Time%20Out%20Market&")
         );
         assert!(!plain.contains("viewbox"));
-        let biased = geocode_url("Trader Joe's", Some(NEEDLE)).unwrap();
+        let biased = geocode_url("Pingo Doce", Some(PRACA)).unwrap();
         assert!(biased.contains("&viewbox=") && biased.ends_with("&bounded=0"), "{biased}");
         assert!(geocode_url("   ", None).is_err());
 
-        let near = places_url("cafe", NEEDLE, Area::Within(3.0), 8).unwrap();
+        let near = places_url("cafe", PRACA, Area::Within(3.0), 8).unwrap();
         assert!(
             near.contains("q=cafe&") && near.contains("&limit=16&") && near.ends_with("&bounded=1")
         );
-        let anywhere = places_url("cafe", NEEDLE, Area::Anywhere, 30).unwrap();
+        let anywhere = places_url("cafe", PRACA, Area::Anywhere, 30).unwrap();
         assert!(
             anywhere.contains(&format!("&limit={}&", MAX_PLACES * 2))
                 && anywhere.ends_with("&bounded=0")
         );
     }
 
-    /// A drive from the Space Needle to Pike Place Market, as Valhalla
+    /// A drive from the Praça do Comércio to the Time Out Market, as Valhalla
     /// answered it, the route's shape cut.
-    const DRIVE: &str = r#"{"trip":{"legs":[{"maneuvers":[{"type":1,"instruction":"Drive northeast.","time":62.236,"length":0.121,"travel_mode":"drive"},{"type":10,"instruction":"Turn right onto 5th Avenue North.","time":3.866,"length":0.019,"travel_mode":"drive"},{"type":10,"instruction":"Turn right onto Broad Street.","time":48.449,"length":0.46,"travel_mode":"drive"},{"type":15,"instruction":"Turn left onto 2nd Avenue.","time":119.488,"length":1.116,"travel_mode":"drive"},{"type":10,"instruction":"Turn right onto Stewart Street.","time":36.184,"length":0.194,"travel_mode":"drive"},{"type":10,"instruction":"Turn right onto Pike Place.","time":5.554,"length":0.009,"travel_mode":"drive"},{"type":4,"instruction":"You have arrived at your destination.","time":0.0,"length":0.0,"travel_mode":"drive"}],"summary":{"time":275.779,"length":1.919}}],"summary":{"time":275.779,"length":1.919},"status_message":"Found route between points","status":0,"units":"kilometers","language":"en-US"}}"#;
+    const DRIVE: &str = r#"{"trip":{"legs":[{"maneuvers":[{"type":1,"instruction":"Drive west.","time":62.236,"length":0.121,"travel_mode":"drive"},{"type":10,"instruction":"Turn left onto Rua do Arsenal.","time":3.866,"length":0.019,"travel_mode":"drive"},{"type":10,"instruction":"Turn right onto Rua Bernardino Costa.","time":48.449,"length":0.46,"travel_mode":"drive"},{"type":15,"instruction":"Turn left onto Avenida 24 de Julho.","time":119.488,"length":1.116,"travel_mode":"drive"},{"type":10,"instruction":"Turn right onto Rua da Boavista.","time":36.184,"length":0.194,"travel_mode":"drive"},{"type":10,"instruction":"Turn right onto Rua Nova do Carvalho.","time":5.554,"length":0.009,"travel_mode":"drive"},{"type":4,"instruction":"You have arrived at your destination.","time":0.0,"length":0.0,"travel_mode":"drive"}],"summary":{"time":275.779,"length":1.919}}],"summary":{"time":275.779,"length":1.919},"status_message":"Found route between points","status":0,"units":"kilometers","language":"en-US"}}"#;
 
-    const MARKET: Point = Point { latitude: 47.6097, longitude: -122.3422 };
+    const MARKET: Point = Point { latitude: 38.7069, longitude: -9.1460 };
 
     #[test]
     fn a_route_is_its_planners_own_turns_with_how_far_each_goes() {
-        let from = place_at("Space Needle, Seattle", NEEDLE);
-        let to = place_at("Pike Place Market, Seattle", MARKET);
+        let from = place_at("Praça do Comércio, Lisbon", PRACA);
+        let to = place_at("Time Out Market, Lisbon", MARKET);
         let route = parse_route(DRIVE, Mode::Drive, &from, &to, Units::Metric).unwrap();
         assert_eq!(route.distance, "1.9 km");
         assert_eq!(route.duration, "5 min");
         assert_eq!(route.duration_minutes, 5);
-        assert_eq!(route.steps[0], "Drive northeast. (120 m)");
-        assert_eq!(route.steps[3], "Turn left onto 2nd Avenue. (1.1 km)");
+        assert_eq!(route.steps[0], "Drive west. (120 m)");
+        assert_eq!(route.steps[3], "Turn left onto Avenida 24 de Julho. (1.1 km)");
         assert_eq!(
             route.steps.last().unwrap(),
             "You have arrived at your destination.",
@@ -1317,12 +1316,12 @@ mod tests {
         assert_eq!(
             route.map_url,
             "https://www.openstreetmap.org/directions?engine=fossgis_valhalla_car\
-             &route=47.62050%2C-122.34930%3B47.60970%2C-122.34220"
+             &route=38.70760%2C-9.13650%3B38.70690%2C-9.14600"
         );
 
         let imperial = parse_route(DRIVE, Mode::Drive, &from, &to, Units::Imperial).unwrap();
         assert_eq!(imperial.distance, "1.2 mi");
-        assert_eq!(imperial.steps[0], "Drive northeast. (400 ft)");
+        assert_eq!(imperial.steps[0], "Drive west. (400 ft)");
 
         let sent = serde_json::to_value(&route).unwrap();
         assert_eq!(sent["mode"], "drive");
@@ -1337,7 +1336,7 @@ mod tests {
             "summary": { "time": 36000.0, "length": 900.0 },
         }})
         .to_string();
-        let from = place_at("A", NEEDLE);
+        let from = place_at("A", PRACA);
         let to = place_at("B", MARKET);
         let route = parse_route(&body, Mode::Cycle, &from, &to, Units::Metric).unwrap();
         assert_eq!(route.steps.len(), MAX_STEPS);
@@ -1354,7 +1353,7 @@ mod tests {
             error_reason(body).as_deref(),
             Some("Path distance exceeds the max distance limit: 1500000 meters")
         );
-        let from = place_at("A", NEEDLE);
+        let from = place_at("A", PRACA);
         let err = parse_route(body, Mode::Drive, &from, &from, Units::Metric).unwrap_err();
         assert!(err.to_string().contains("max distance limit"), "{err}");
         assert_eq!(
@@ -1366,45 +1365,45 @@ mod tests {
 
     #[test]
     fn the_route_planner_is_asked_in_kilometres_for_the_right_kind_of_trip() {
-        let url = route_url(NEEDLE, MARKET, Mode::Walk);
+        let url = route_url(PRACA, MARKET, Mode::Walk);
         assert!(url.starts_with("https://valhalla1.openstreetmap.de/route?json="));
         let asked: Value =
             serde_json::from_str(&unescape(url.split_once("json=").unwrap().1)).unwrap();
         assert_eq!(asked["costing"], "pedestrian");
         assert_eq!(asked["units"], "kilometers");
-        assert_eq!(asked["locations"][1]["lat"], 47.6097);
+        assert_eq!(asked["locations"][1]["lat"], 38.7069);
     }
 
-    /// Two ways by bus from the Space Needle to Pike Place Market, and the
+    /// Two ways by bus from the Praça do Comércio to the Time Out Market, and the
     /// walk, as Transitous answered, each leg's line geometry cut.
-    const BUSES: &str = r#"{"itineraries":[{"duration":1020,"startTime":"2026-10-20T16:03:00Z","endTime":"2026-10-20T16:20:00Z","transfers":0,"legs":[{"mode":"WALK","from":{"name":"START","lat":47.6205,"lon":-122.3493,"tz":"America/Los_Angeles","departure":"2026-10-20T16:03:00Z"},"to":{"name":"Denny Way & 2nd Ave N","lat":47.61851500000001,"lon":-122.351715,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:09:00Z"},"duration":360,"startTime":"2026-10-20T16:03:00Z","endTime":"2026-10-20T16:09:00Z","realTime":false,"distance":360.0},{"mode":"BUS","from":{"name":"Denny Way & 2nd Ave N","lat":47.61851500000001,"lon":-122.351715,"tz":"America/Los_Angeles","departure":"2026-10-20T16:09:00Z"},"to":{"name":"3rd Ave & Virginia St","lat":47.61244,"lon":-122.34111000000001,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:14:00Z"},"duration":300,"startTime":"2026-10-20T16:09:00Z","endTime":"2026-10-20T16:14:00Z","realTime":false,"headsign":"Downtown Seattle","agencyName":"Metro Transit","routeShortName":"1","routeLongName":"","displayName":"1","cancelled":false},{"mode":"WALK","from":{"name":"3rd Ave & Virginia St","lat":47.61244,"lon":-122.34111000000001,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:14:00Z","departure":"2026-10-20T16:14:00Z"},"to":{"name":"END","lat":47.6097,"lon":-122.3422,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:20:00Z"},"duration":360,"startTime":"2026-10-20T16:14:00Z","endTime":"2026-10-20T16:20:00Z","realTime":false,"distance":416.0}]},
-        {"duration":1020,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:17:00Z","transfers":0,"legs":[{"mode":"WALK","from":{"name":"START","lat":47.6205,"lon":-122.3493,"tz":"America/Los_Angeles","departure":"2026-10-20T16:00:00Z"},"to":{"name":"Wall St & 5th Ave","lat":47.617504,"lon":-122.34527,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:08:00Z"},"duration":480,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:08:00Z","realTime":false,"distance":562.0},{"mode":"BUS","from":{"name":"Wall St & 5th Ave","lat":47.617504,"lon":-122.34527,"tz":"America/Los_Angeles","departure":"2026-10-20T16:08:00Z"},"to":{"name":"3rd Ave & Virginia St","lat":47.61244,"lon":-122.34111000000001,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:11:00Z"},"duration":180,"startTime":"2026-10-20T16:08:00Z","endTime":"2026-10-20T16:11:00Z","realTime":false,"headsign":"Burien Transit Center Highland Park","agencyName":"Metro Transit","routeShortName":"131","routeLongName":"","displayName":"131","cancelled":false},{"mode":"WALK","from":{"name":"3rd Ave & Virginia St","lat":47.61244,"lon":-122.34111000000001,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:11:00Z","departure":"2026-10-20T16:11:00Z"},"to":{"name":"END","lat":47.6097,"lon":-122.3422,"tz":"America/Los_Angeles","arrival":"2026-10-20T16:17:00Z"},"duration":360,"startTime":"2026-10-20T16:11:00Z","endTime":"2026-10-20T16:17:00Z","realTime":false,"distance":416.0}]}],
-        "direct":[{"duration":1404,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:23:00Z","transfers":0,"legs":[{"mode":"WALK","from":{"name":"START","lat":47.6205,"lon":-122.3493,"departure":"2026-10-20T16:00:00Z"},"to":{"name":"END","lat":47.6097,"lon":-122.3422,"arrival":"2026-10-20T16:23:00Z"},"duration":1404,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:23:00Z","realTime":false,"distance":1662.0}]}]}"#;
+    const BUSES: &str = r#"{"itineraries":[{"duration":1020,"startTime":"2026-10-20T16:03:00Z","endTime":"2026-10-20T16:20:00Z","transfers":0,"legs":[{"mode":"WALK","from":{"name":"START","lat":38.7076,"lon":-9.1365,"tz":"Europe/Lisbon","departure":"2026-10-20T16:03:00Z"},"to":{"name":"Rua do Arsenal","lat":38.7092,"lon":-9.1396,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:09:00Z"},"duration":360,"startTime":"2026-10-20T16:03:00Z","endTime":"2026-10-20T16:09:00Z","realTime":false,"distance":360.0},{"mode":"BUS","from":{"name":"Rua do Arsenal","lat":38.7092,"lon":-9.1396,"tz":"Europe/Lisbon","departure":"2026-10-20T16:09:00Z"},"to":{"name":"Cais do Sodré","lat":38.7081,"lon":-9.1433,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:14:00Z"},"duration":300,"startTime":"2026-10-20T16:09:00Z","endTime":"2026-10-20T16:14:00Z","realTime":false,"headsign":"Cais do Sodré","agencyName":"Carris","routeShortName":"728","routeLongName":"","displayName":"728","cancelled":false},{"mode":"WALK","from":{"name":"Cais do Sodré","lat":38.7081,"lon":-9.1433,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:14:00Z","departure":"2026-10-20T16:14:00Z"},"to":{"name":"END","lat":38.7069,"lon":-9.1460,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:20:00Z"},"duration":360,"startTime":"2026-10-20T16:14:00Z","endTime":"2026-10-20T16:20:00Z","realTime":false,"distance":416.0}]},
+        {"duration":1020,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:17:00Z","transfers":0,"legs":[{"mode":"WALK","from":{"name":"START","lat":38.7076,"lon":-9.1365,"tz":"Europe/Lisbon","departure":"2026-10-20T16:00:00Z"},"to":{"name":"Rua do Ouro","lat":38.7088,"lon":-9.1388,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:08:00Z"},"duration":480,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:08:00Z","realTime":false,"distance":562.0},{"mode":"BUS","from":{"name":"Rua do Ouro","lat":38.7088,"lon":-9.1388,"tz":"Europe/Lisbon","departure":"2026-10-20T16:08:00Z"},"to":{"name":"Cais do Sodré","lat":38.7081,"lon":-9.1433,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:11:00Z"},"duration":180,"startTime":"2026-10-20T16:08:00Z","endTime":"2026-10-20T16:11:00Z","realTime":false,"headsign":"Algés Estação","agencyName":"Carris","routeShortName":"714","routeLongName":"","displayName":"714","cancelled":false},{"mode":"WALK","from":{"name":"Cais do Sodré","lat":38.7081,"lon":-9.1433,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:11:00Z","departure":"2026-10-20T16:11:00Z"},"to":{"name":"END","lat":38.7069,"lon":-9.1460,"tz":"Europe/Lisbon","arrival":"2026-10-20T16:17:00Z"},"duration":360,"startTime":"2026-10-20T16:11:00Z","endTime":"2026-10-20T16:17:00Z","realTime":false,"distance":416.0}]}],
+        "direct":[{"duration":1404,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:23:00Z","transfers":0,"legs":[{"mode":"WALK","from":{"name":"START","lat":38.7076,"lon":-9.1365,"departure":"2026-10-20T16:00:00Z"},"to":{"name":"END","lat":38.7069,"lon":-9.1460,"arrival":"2026-10-20T16:23:00Z"},"duration":1404,"startTime":"2026-10-20T16:00:00Z","endTime":"2026-10-20T16:23:00Z","realTime":false,"distance":1662.0}]}]}"#;
 
     fn bus_ends() -> (Located, Located) {
-        (place_at("Space Needle, Seattle", NEEDLE), place_at("Pike Place Market, Seattle", MARKET))
+        (place_at("Praça do Comércio, Lisbon", PRACA), place_at("Time Out Market, Lisbon", MARKET))
     }
 
     #[test]
     fn transit_options_are_soonest_first_in_the_stops_own_local_time() {
         let (from, to) = bus_ends();
-        // The same morning in Seattle, so no date is written.
+        // The same afternoon in Lisbon, so no date is written.
         let now = at("2026-10-20T15:00:00Z");
         let trip =
-            parse_transit(BUSES, When::Now, &from, &to, Units::Metric, &seattle(), now).unwrap();
+            parse_transit(BUSES, When::Now, &from, &to, Units::Metric, &lisbon(), now).unwrap();
         assert_eq!(trip.options.len(), 2);
         let first = &trip.options[0];
-        assert_eq!((first.depart.as_str(), first.arrive.as_str()), ("09:00", "09:17"));
+        assert_eq!((first.depart.as_str(), first.arrive.as_str()), ("17:00", "17:17"));
         assert_eq!(first.duration, "17 min");
         assert_eq!(first.duration_minutes, 17);
         assert_eq!(first.transfers, 0);
         assert_eq!(
             first.steps,
             [
-                "Walk 8 min (560 m) to Wall St & 5th Ave",
-                "Bus 131 towards Burien Transit Center Highland Park, 09:08 from Wall St & 5th Ave \
-                 to 3rd Ave & Virginia St (arrive 09:11)",
-                "Walk 6 min (420 m) to Pike Place Market, Seattle",
+                "Walk 8 min (560 m) to Rua do Ouro",
+                "Bus 714 towards Algés Estação, 17:08 from Rua do Ouro \
+                 to Cais do Sodré (arrive 17:11)",
+                "Walk 6 min (420 m) to Time Out Market, Lisbon",
             ]
         );
         assert_eq!(trip.walking_all_the_way.as_deref(), Some("23 min"));
@@ -1417,9 +1416,9 @@ mod tests {
         let (from, to) = bus_ends();
         let now = at("2026-10-18T15:00:00Z");
         let trip =
-            parse_transit(BUSES, When::Now, &from, &to, Units::Imperial, &seattle(), now).unwrap();
-        assert_eq!(trip.options[0].depart, "Tue 20 Oct, 09:00");
-        assert_eq!(trip.options[0].steps[0], "Walk 8 min (0.3 mi) to Wall St & 5th Ave");
+            parse_transit(BUSES, When::Now, &from, &to, Units::Imperial, &lisbon(), now).unwrap();
+        assert_eq!(trip.options[0].depart, "Tue 20 Oct, 17:00");
+        assert_eq!(trip.options[0].steps[0], "Walk 8 min (0.3 mi) to Rua do Ouro");
     }
 
     #[test]
@@ -1427,9 +1426,9 @@ mod tests {
         let (from, to) = bus_ends();
         let now = at("2026-10-20T15:00:00Z");
         let by = When::ArriveBy(at("2026-10-20T16:18:00Z"));
-        let trip = parse_transit(BUSES, by, &from, &to, Units::Metric, &seattle(), now).unwrap();
-        assert_eq!(trip.options.len(), 1, "the one arriving 09:20 is too late");
-        assert_eq!(trip.options[0].arrive, "09:17");
+        let trip = parse_transit(BUSES, by, &from, &to, Units::Metric, &lisbon(), now).unwrap();
+        assert_eq!(trip.options.len(), 1, "the one arriving 17:20 is too late");
+        assert_eq!(trip.options[0].arrive, "17:17");
     }
 
     #[test]
@@ -1438,7 +1437,7 @@ mod tests {
         let now = at("2026-10-20T15:00:00Z");
         let empty = r#"{"itineraries":[],"direct":[]}"#;
         let trip =
-            parse_transit(empty, When::Now, &from, &to, Units::Metric, &seattle(), now).unwrap();
+            parse_transit(empty, When::Now, &from, &to, Units::Metric, &lisbon(), now).unwrap();
         assert!(trip.options.is_empty());
         assert!(trip.note.as_deref().unwrap().contains("open data"));
         assert_eq!(trip.walking_all_the_way, None);
@@ -1446,29 +1445,29 @@ mod tests {
 
     #[test]
     fn transitous_is_asked_for_the_time_and_which_end_of_it_matters() {
-        let now = transit_url(NEEDLE, MARKET, When::Now);
+        let now = transit_url(PRACA, MARKET, When::Now);
         assert!(now.starts_with(
-            "https://api.transitous.org/api/v1/plan?fromPlace=47.620500,-122.349300\
-             &toPlace=47.609700,-122.342200&"
+            "https://api.transitous.org/api/v1/plan?fromPlace=38.707600,-9.136500\
+             &toPlace=38.706900,-9.146000&"
         ));
         assert!(!now.contains("time="));
-        let by = transit_url(NEEDLE, MARKET, When::ArriveBy(at("2026-10-20T16:00:00Z")));
+        let by = transit_url(PRACA, MARKET, When::ArriveBy(at("2026-10-20T16:00:00Z")));
         assert!(by.ends_with("&time=2026-10-20T16%3A00%3A00Z&arriveBy=true"), "{by}");
-        let leave = transit_url(NEEDLE, MARKET, When::DepartAt(at("2026-10-20T16:00:00Z")));
+        let leave = transit_url(PRACA, MARKET, When::DepartAt(at("2026-10-20T16:00:00Z")));
         assert!(leave.contains("&time=") && !leave.contains("arriveBy"));
     }
 
     #[test]
     fn a_time_given_is_read_in_their_own_zone() {
         let now = at("2026-10-20T15:00:00Z");
-        let zone = seattle();
-        assert_eq!(parse_when("2026-10-20T09:00", &zone, now), Ok(at("2026-10-20T16:00:00Z")));
-        assert_eq!(parse_when("2026-10-20 09:00", &zone, now), Ok(at("2026-10-20T16:00:00Z")));
-        assert_eq!(parse_when("09:30", &zone, now), Ok(at("2026-10-20T16:30:00Z")), "today");
-        // It is eight in the morning there. Half an hour ago is still this
-        // morning -- somebody running late -- and two hours ago is tomorrow's.
-        assert_eq!(parse_when("07:30", &zone, now), Ok(at("2026-10-20T14:30:00Z")));
-        assert_eq!(parse_when("06:00", &zone, now), Ok(at("2026-10-21T13:00:00Z")), "tomorrow");
+        let zone = lisbon();
+        assert_eq!(parse_when("2026-10-20T17:00", &zone, now), Ok(at("2026-10-20T16:00:00Z")));
+        assert_eq!(parse_when("2026-10-20 17:00", &zone, now), Ok(at("2026-10-20T16:00:00Z")));
+        assert_eq!(parse_when("17:30", &zone, now), Ok(at("2026-10-20T16:30:00Z")), "today");
+        // It is four in the afternoon there. Half an hour ago is still this
+        // afternoon -- somebody running late -- and two hours ago is tomorrow's.
+        assert_eq!(parse_when("15:30", &zone, now), Ok(at("2026-10-20T14:30:00Z")));
+        assert_eq!(parse_when("14:00", &zone, now), Ok(at("2026-10-21T13:00:00Z")), "tomorrow");
         assert_eq!(parse_when("2026-10-20T09:00:00Z", &zone, now), Ok(at("2026-10-20T09:00:00Z")));
         assert!(parse_when("next tuesday", &zone, now).unwrap_err().contains("2026-10-20T09:00"));
     }
@@ -1476,18 +1475,18 @@ mod tests {
     #[test]
     fn directions_start_at_home_by_car_unless_told_otherwise() {
         let now = at("2026-10-20T15:00:00Z");
-        let zone = seattle();
+        let zone = lisbon();
         let asked =
-            directions_args(&json!({ "to": " Pike  Place Market " }), "Seattle, WA", &zone, now)
+            directions_args(&json!({ "to": " Time  Out Market " }), "Lisbon, Portugal", &zone, now)
                 .unwrap();
-        assert_eq!(asked.from, "Seattle, WA");
-        assert_eq!(asked.to, "Pike Place Market");
+        assert_eq!(asked.from, "Lisbon, Portugal");
+        assert_eq!(asked.to, "Time Out Market");
         assert_eq!(asked.mode, Mode::Drive);
         assert_eq!(asked.when, When::Now);
         assert_eq!(asked.units, None);
 
         let bus = directions_args(
-            &json!({ "to": "x", "from": "y", "mode": "bus", "arrive_by": "09:00", "units": "metric" }),
+            &json!({ "to": "x", "from": "y", "mode": "bus", "arrive_by": "17:00", "units": "metric" }),
             "",
             &zone,
             now,
@@ -1501,9 +1500,9 @@ mod tests {
     #[test]
     fn directions_arguments_that_cannot_be_used_say_what_to_do_instead() {
         let now = at("2026-10-20T15:00:00Z");
-        let zone = seattle();
+        let zone = lisbon();
         let err = |args: Value, home: &str| directions_args(&args, home, &zone, now).unwrap_err();
-        assert!(err(json!({}), "Seattle").contains("`to` is required"));
+        assert!(err(json!({}), "Lisbon").contains("`to` is required"));
         assert!(err(json!({ "to": "x" }), "  ").contains("Settings \u{2192} About You"));
         assert!(
             err(json!({ "to": "x", "mode": "teleport" }), "home")
@@ -1519,14 +1518,14 @@ mod tests {
 
     #[test]
     fn a_search_for_places_looks_around_home_unless_told_otherwise() {
-        let asked = places_args(&json!({ "query": "cafe" }), "Seattle, WA").unwrap();
+        let asked = places_args(&json!({ "query": "cafe" }), "Lisbon, Portugal").unwrap();
         assert_eq!(
             asked,
-            PlacesArgs { query: "cafe".into(), near: "Seattle, WA".into(), limit: 8 }
+            PlacesArgs { query: "cafe".into(), near: "Lisbon, Portugal".into(), limit: 8 }
         );
         let named =
-            places_args(&json!({ "query": "cafe", "near": "Ballard", "limit": 500 }), "x").unwrap();
-        assert_eq!((named.near.as_str(), named.limit), ("Ballard", MAX_PLACES));
+            places_args(&json!({ "query": "cafe", "near": "Alfama", "limit": 500 }), "x").unwrap();
+        assert_eq!((named.near.as_str(), named.limit), ("Alfama", MAX_PLACES));
         assert!(
             places_args(&json!({ "query": " " }), "x").unwrap_err().contains("`query` is required")
         );
@@ -1553,9 +1552,9 @@ mod tests {
 
     #[test]
     fn a_distance_between_two_points_is_measured_over_the_ground() {
-        let km = NEEDLE.distance_km(Point { latitude: 47.6179341, longitude: -122.3475939 });
-        assert!((km - 0.3127).abs() < 0.001, "{km}");
-        assert_eq!(NEEDLE.distance_km(NEEDLE), 0.0);
+        let km = PRACA.distance_km(Point { latitude: 38.7098, longitude: -9.1388 });
+        assert!((km - 0.3157).abs() < 0.001, "{km}");
+        assert_eq!(PRACA.distance_km(PRACA), 0.0);
     }
 
     #[test]

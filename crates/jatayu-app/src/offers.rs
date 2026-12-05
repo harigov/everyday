@@ -590,7 +590,7 @@ const NOTICE_LINE_CHARS: usize = 100;
 const NOTICE_TOPIC_CHARS: usize = 56;
 
 /// The one line of a brief a notification has room for: who is coming and the
-/// first thing worth knowing -- "With Josh, Priya · Agenda: Q3 budget".
+/// first thing worth knowing -- "With Josh, Petra · Agenda: Q3 budget".
 ///
 /// What the person promised to raise comes before anything else, because it is
 /// theirs; what is open between them and these people before the agenda,
@@ -3590,7 +3590,7 @@ mod tests {
         brief.talking_points = vec![point("Talk about the Q3 budget", "Josh", false)];
         brief.open = vec!["You owe Josh the revised deck".into()];
         brief.agenda = vec!["Budget".into(), "Hiring".into()];
-        brief.people = vec![person("Josh", "Head of design at Acme"), person("Priya", "")];
+        brief.people = vec![person("Josh", "Head of design at Acme"), person("Petra", "")];
         brief.context = vec!["Last met on 3 November about the launch.".into()];
         let card = draw(CardPhase::Join, &p, Some(&brief));
         assert_eq!(
@@ -3633,7 +3633,7 @@ mod tests {
             },
             MeetingBriefPerson {
                 response: Some(AttendeeResponse::Declined),
-                ..person("Priya", "")
+                ..person("Petra", "")
             },
             person("Sam", ""),
             person("  ", "nobody"),
@@ -3645,7 +3645,7 @@ mod tests {
             seen,
             [
                 ("Josh", Some(crate::panel::Rsvp::Accepted)),
-                ("Priya", Some(crate::panel::Rsvp::Declined)),
+                ("Petra", Some(crate::panel::Rsvp::Declined)),
                 ("Sam", None),
             ],
             "a nameless entry is nobody to draw"
@@ -3932,23 +3932,23 @@ mod tests {
         let p = payload();
         let mut brief = brief_for(&p);
         assert_eq!(brief_line(&brief), None, "nothing to say");
-        brief.people = vec![person("Josh", "x"), person("Priya", "")];
-        assert_eq!(brief_line(&brief).as_deref(), Some("With Josh, Priya"));
+        brief.people = vec![person("Josh", "x"), person("Petra", "")];
+        assert_eq!(brief_line(&brief).as_deref(), Some("With Josh, Petra"));
         brief.agenda = vec!["".into(), "Q3 budget".into(), "Hiring".into()];
         assert_eq!(
             brief_line(&brief).as_deref(),
-            Some("With Josh, Priya \u{b7} Agenda: Q3 budget")
+            Some("With Josh, Petra \u{b7} Agenda: Q3 budget")
         );
         brief.summary = Some("Settle the budget.".into());
         assert_eq!(
             brief_line(&brief).as_deref(),
-            Some("With Josh, Priya \u{b7} Agenda: Q3 budget"),
+            Some("With Josh, Petra \u{b7} Agenda: Q3 budget"),
             "the agenda before the summary"
         );
         brief.agenda.clear();
         assert_eq!(
             brief_line(&brief).as_deref(),
-            Some("With Josh, Priya \u{b7} Settle the budget.")
+            Some("With Josh, Petra \u{b7} Settle the budget.")
         );
     }
 
@@ -3981,9 +3981,9 @@ mod tests {
     fn a_notification_carries_the_brief_under_what_it_already_says() {
         let p = payload();
         let mut brief = brief_for(&p);
-        brief.people = vec![person("Josh", ""), person("Priya", "")];
+        brief.people = vec![person("Josh", ""), person("Petra", "")];
         brief.agenda = vec!["Q3 budget".into()];
-        let line = "With Josh, Priya \u{b7} Agenda: Q3 budget";
+        let line = "With Josh, Petra \u{b7} Agenda: Q3 budget";
 
         let ask = notice_text(&p, Some(&brief));
         assert_eq!(ask.body, format!("Work \u{b7} starting now\n{line}"));

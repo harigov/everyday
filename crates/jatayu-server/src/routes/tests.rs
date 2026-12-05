@@ -103,11 +103,8 @@ mod status_tests {
     }
 }
 
-/// The headers a copy of the app from before a rename sends: read under every
-/// name they have had, so a phone updated after its computer -- or before it
-/// -- is answered, or told which side to update, rather than told it said
-/// nothing.
-mod former_header_tests {
+/// The headers the two ends speak under.
+mod header_tests {
     use crate::routes::*;
     use axum::http::HeaderValue;
 
@@ -118,13 +115,11 @@ mod former_header_tests {
     }
 
     #[test]
-    fn the_protocol_is_read_under_every_name_it_had() {
+    fn the_protocol_is_read_and_a_different_one_names_both_numbers() {
         let protocol = PROTOCOL.to_string();
-        for name in ["x-jatayu-protocol", "x-karmayoga-protocol", "x-everyday-protocol"] {
-            assert!(check_protocol(&with(name, &protocol)).is_ok(), "{name}");
-        }
+        assert!(check_protocol(&with("x-jatayu-protocol", &protocol)).is_ok());
         let older = (PROTOCOL + 7).to_string();
-        let Err(Failure(refused)) = check_protocol(&with("x-karmayoga-protocol", &older)) else {
+        let Err(Failure(refused)) = check_protocol(&with("x-jatayu-protocol", &older)) else {
             panic!("a different protocol was accepted");
         };
         assert!(
@@ -139,17 +134,8 @@ mod former_header_tests {
     }
 
     #[test]
-    fn the_current_name_wins_over_a_former_one() {
-        let mut headers = with("x-jatayu-protocol", &PROTOCOL.to_string());
-        headers.insert("x-karmayoga-protocol", HeaderValue::from_static("0"));
-        assert!(check_protocol(&headers).is_ok());
-    }
-
-    #[test]
-    fn a_writes_id_is_read_under_every_name_it_had() {
+    fn a_writes_id_is_read_from_its_header() {
         assert_eq!(request_id(&with("x-jatayu-request", "a")).as_deref(), Some("a"));
-        assert_eq!(request_id(&with("x-karmayoga-request", "b")).as_deref(), Some("b"));
-        assert_eq!(request_id(&with("x-everyday-request", "c")).as_deref(), Some("c"));
         assert_eq!(request_id(&HeaderMap::new()), None);
     }
 }

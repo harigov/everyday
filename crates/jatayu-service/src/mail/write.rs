@@ -1381,8 +1381,8 @@ mod tests {
     #[test]
     fn a_suggested_reply_does_not_repeat_the_signature_under_it() {
         let voice =
-            VoiceContext { signature: "Hari Govardhanam\nViyaMD".into(), ..Default::default() };
-        let answer = replies_answer(&[("Yes", "Thursday works.\n\nThanks,\nHari")]);
+            VoiceContext { signature: "Sam Weatherby\nNorthwind".into(), ..Default::default() };
+        let answer = replies_answer(&[("Yes", "Thursday works.\n\nThanks,\nSam")]);
         assert_eq!(parse_replies(&answer, &voice)[0].body_text, "Thursday works.\n\nThanks,");
     }
 
@@ -1502,7 +1502,7 @@ mod tests {
 
     #[test]
     fn a_fix_with_words_of_their_own_is_a_rewrite_in_their_voice() {
-        let voice = VoiceContext { name: Some("Hari".into()), ..Default::default() };
+        let voice = VoiceContext { name: Some("Sam".into()), ..Default::default() };
         let (system, user) = improve_prompts(
             ImproveMode::Fix,
             Some("make it sound less annoyed"),
@@ -1511,7 +1511,7 @@ mod tests {
         );
         assert!(system.contains("## Writing as them"), "{system}");
         assert!(user.starts_with("Instruction: make it sound less annoyed"), "{user}");
-        assert!(user.contains("They sign as Hari."), "{user}");
+        assert!(user.contains("They sign as Sam."), "{user}");
     }
 
     #[test]

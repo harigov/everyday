@@ -7,9 +7,6 @@
 // browser already holds a value under one of these exact strings, and
 // renaming a key without carrying its value across would lose it. A vault's
 // worth of remembered widths and view choices is not worth a tidier spelling.
-// (The two renames these keys have had -- `everyday`, then `karmayoga`, both
-// now `jatayu` -- are carried across by `legacy.ts`, straight from either,
-// before anything reads them.)
 //
 // What this file does fix is the six or so lines every site repeated around
 // that string: read it, decide whether what came back still means anything,

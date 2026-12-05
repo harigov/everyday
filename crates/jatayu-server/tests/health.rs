@@ -33,7 +33,7 @@ fn push_body() -> Value {
                 "data": [{
                     "date": "2026-11-14 08:00:00 -0800",
                     "qty": 120,
-                    "source": "Hari's iPhone",
+                    "source": "Sam's iPhone",
                 }],
             }],
         },
@@ -136,7 +136,7 @@ impl Sharing {
             .save_health_source(&HealthSource {
                 id,
                 connector: Connector::HealthAutoExport,
-                name: "Hari's iPhone".into(),
+                name: "Sam's iPhone".into(),
                 paused,
                 status: Default::default(),
                 token_id: String::new(),

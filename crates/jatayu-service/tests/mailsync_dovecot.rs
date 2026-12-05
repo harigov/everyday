@@ -131,7 +131,7 @@ fn invite_message(
          DTSTART:20260901T100000Z\r\n\
          DTEND:20260901T103000Z\r\n\
          DTSTAMP:20260820T090000Z\r\n\
-         ORGANIZER;CN=Priya Patel:mailto:{organizer_email}\r\n\
+         ORGANIZER;CN=Petra Patel:mailto:{organizer_email}\r\n\
          UID:{uid}\r\n\
          ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;\
          CN=Jatayu Tester:mailto:{attendee_email}\r\n\
@@ -967,7 +967,7 @@ async fn an_invitation_is_parsed_and_a_reply_is_delivered() {
         "You're invited: Standup",
         &invite_message_id,
         &uid,
-        "priya@example.com",
+        "petra@example.com",
         "jatayu@example.com",
     );
     seed_session.append(&invite_folder, &raw, Flags::NONE).await.expect("APPEND the invitation");
@@ -1003,7 +1003,7 @@ async fn an_invitation_is_parsed_and_a_reply_is_delivered() {
     assert_eq!(invite.method, jatayu_core::mail::InviteMethod::Request);
     assert_eq!(invite.uid, uid);
     assert_eq!(invite.summary, "Standup");
-    assert_eq!(invite.organizer.email, "priya@example.com");
+    assert_eq!(invite.organizer.email, "petra@example.com");
     assert_eq!(
         invite.my_response,
         Some(jatayu_core::mail::AttendeeResponse::NeedsAction),

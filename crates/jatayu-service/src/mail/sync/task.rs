@@ -305,7 +305,10 @@ where
         identities,
     };
     let mut labels = LabelMailboxes::new(&vault, account_id);
-    let mut threads = ThreadIndex::new();
+    let mut threads = match ThreadIndex::for_vault(&vault) {
+        Ok(threads) => threads,
+        Err(e) => return Err(unavailable(&e.to_string())),
+    };
     // `sync_account`'s way of waking this task early -- see
     // `StatusRegistry::nudge`.
     let mut nudged = statuses.subscribe(account_id);

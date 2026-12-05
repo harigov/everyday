@@ -162,11 +162,11 @@ pub trait CalendarStore: Send + Sync {
 /// Associated data bound into a calendar's ciphertext. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their id.
 pub fn calendar_aad(id: CalendarId) -> Vec<u8> {
-    format!("everyday.calendar.v1:{id}").into_bytes()
+    format!("jatayu.calendar.v1:{id}").into_bytes()
 }
 
 pub fn event_aad(id: EventId) -> Vec<u8> {
-    format!("everyday.event.v1:{id}").into_bytes()
+    format!("jatayu.event.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

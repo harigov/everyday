@@ -136,8 +136,8 @@ design; the wire format is what FluffyChat 2.11.5's own source sends.
 - In Settings → Models, choose a speech model and a voice, as for voice mode.
   Without them a call is refused with a sentence saying so.
 - The homeserver needs a LiveKit SFU and `lk-jwt-service`, and has to say
-  where the token service is. On Hari's server (runtipi's Conduit app) they
-  are extra services in `user-config/migrated/matrix-conduit/docker-compose.yml`:
+  where the token service is. They are extra services beside the homeserver
+  (for example in its docker-compose file):
   - LiveKit with signalling through Traefik at `/livekit/sfu` and media on
     7891/tcp and 7892/udp at the tailnet address (`NODE_IP`);
   - the token service at `/livekit/jwt`, with the tailnet name pointed at the

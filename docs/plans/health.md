@@ -70,7 +70,7 @@ A plan, written 15 November 2026 against `9ec8f366`. A twelfth app, **Health**
 (`health` in code), fusing what Apple Fitness, Apple Health and MyFitnessPal
 each do, aimed at living with a chronic condition.
 
-## Decisions (Hari's)
+## Decisions (the owner's)
 
 - **One app**, with sections in its sidebar: Today, Activity, Sleep, Vitals,
   Nutrition, Medications, Conditions, Records. Managing a condition needs
@@ -235,7 +235,7 @@ shapes; this is the map.
 ### Core (`jatayu_core::health`)
 
 - `mod.rs` -- every record and DTO. Records (each a `RecordKind`, sealed,
-  `everyday.<word>.v1:<id>`): `HealthSource`, `Workout`, `Medication`,
+  `jatayu.<word>.v1:<id>`): `HealthSource`, `Workout`, `Medication`,
   `Dose`, `Condition`, `LabResult`, `HealthDocument`, `Allergy`, `Food`,
   `Meal`. Not records: `SeriesDay` / `SeriesSummary` (samples), `HealthSettings`
   (singleton).
@@ -252,7 +252,7 @@ shapes; this is the map.
   ingest helpers `file_source_doses` / `file_documents`.
 - `tracker.rs` -- `TrackerSource::Health { metric, stat }`; readings are a
   metric's day under the stat, an `InRange` share as a percentage.
-- Keyed hashes under the subkey `karmayoga.health.key.v1`: series (of
+- Keyed hashes under the subkey `jatayu.health.key.v1`: series (of
   `Metric::key()`), workout keys (activity|start|end), dose keys.
 - Food-lookup keys: one sealed secret, owner `("health-keys", "vault")`.
 

@@ -56,9 +56,9 @@ use crate::mail::sync::status::StatusRegistry;
 use crate::service::Service;
 
 /// Domain separator for the pack store's subkey -- see the module docs.
-const PACKSTORE_KEY_LABEL: &str = "everyday.mail.packstore.v1";
+const PACKSTORE_KEY_LABEL: &str = "jatayu.mail.packstore.v1";
 /// Domain separator for the search index's subkey.
-const SEARCHINDEX_KEY_LABEL: &str = "everyday.mail.searchindex.v1";
+const SEARCHINDEX_KEY_LABEL: &str = "jatayu.mail.searchindex.v1";
 
 /// How much decrypted tantivy segment data [`MailIndex`] keeps warm in
 /// memory beyond what its open searcher already holds. See that crate's
@@ -641,13 +641,12 @@ pub(crate) mod tests {
     use jiff::Timestamp;
 
     /// Mail's storage keys are derived under these labels. They are inputs to
-    /// the cipher, not names -- the `everyday` in them stays through the
-    /// rename for exactly that reason -- and a different label would leave
+    /// the cipher, not names: a different label would leave
     /// every packed message and the search index unreadable.
     #[test]
     fn the_storage_key_labels_are_pinned() {
-        assert_eq!(PACKSTORE_KEY_LABEL, "everyday.mail.packstore.v1");
-        assert_eq!(SEARCHINDEX_KEY_LABEL, "everyday.mail.searchindex.v1");
+        assert_eq!(PACKSTORE_KEY_LABEL, "jatayu.mail.packstore.v1");
+        assert_eq!(SEARCHINDEX_KEY_LABEL, "jatayu.mail.searchindex.v1");
     }
     use jatayu_core::MailQuery;
     use jatayu_core::account::{Account, Provider};

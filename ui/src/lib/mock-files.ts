@@ -48,7 +48,6 @@ import type {
   FolderInfo,
   FolderListing,
   FolderState,
-  LegacyReport,
   MediaInfo,
   RefOwner,
   ScanReport,
@@ -94,7 +93,6 @@ const VAULT_COMMANDS = new Set([
   'delete_album',
   'add_to_album',
   'remove_from_album',
-  'bring_in_attachments',
   'save_mail_part_to_files',
   'restore_file_from_backup',
 ])
@@ -966,7 +964,6 @@ interface Store {
   unused: Set<string>
   settings: FilesSettings
   folder: FolderState
-  legacy: { entries: number; notes: number; messages: number; files: number; bytes: number }
   lastScan: string | null
   lastReport: ScanReport | null
   uploads: Map<string, UploadSession>
@@ -1192,7 +1189,6 @@ function build(): Store {
       catalogueFiles: true,
     },
     folder,
-    legacy: { entries: 9, notes: 3, messages: 4, files: 17, bytes: 96 * MB },
     lastScan: '2026-11-15T07:30:00Z',
     lastReport: {
       added: 2,
@@ -1448,7 +1444,6 @@ function filesStatus(): FilesStatus {
     scanning: false,
     lastScan: s.lastScan,
     lastReport: s.lastReport,
-    legacy: { ...s.legacy },
     local: flavour() !== 'remote',
     sealsEverything: false,
   }
@@ -2221,17 +2216,6 @@ export function mockFilesInvoke(cmd: string, args: Record<string, unknown>): unk
         members.filter((m) => !gone.has(m)),
       )
       return undefined
-    }
-    case 'bring_in_attachments': {
-      const report: LegacyReport = {
-        files: s.legacy.files,
-        bytes: s.legacy.bytes,
-        entries: s.legacy.entries,
-        notes: s.legacy.notes,
-        messages: s.legacy.messages,
-      }
-      s.legacy = { entries: 0, notes: 0, messages: 0, files: 0, bytes: 0 }
-      return report
     }
     case 'save_mail_part_to_files': {
       const name = `attachment-${str(args.part) || '1'}.pdf`

@@ -761,21 +761,6 @@ impl<'a> Part<'a> {
     }
 }
 
-/// The manifest file at an archive's root: `jatayu.json`, or, for an
-/// archive exported under a former name, that name's (`karmayoga.json`,
-/// `everyday.json`), newest first.
-///
-/// One that reads but does not parse is passed over for an older name's
-/// rather than letting a stray file hide the real one; none of the three is
-/// required at all (see [`inspect`]).
-fn manifest_bytes(archive: &zip::Reader) -> Option<&[u8]> {
-    std::iter::once(MANIFEST)
-        .chain(jatayu_core::legacy::FORMERS.iter().map(|former| former.export_manifest))
-        .filter(|name| !name.is_empty())
-        .filter_map(|name| archive.get(name))
-        .find(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).is_ok())
-}
-
 /// The manifest's name at an archive's root.
 const MANIFEST: &str = "jatayu.json";
 
@@ -790,7 +775,7 @@ pub fn inspect(archive: &zip::Reader) -> Result<Manifest> {
         return Err(Error::Invalid("this archive is empty".into()));
     }
     let stated =
-        manifest_bytes(archive).and_then(|bytes| serde_json::from_slice::<Manifest>(bytes).ok());
+        archive.get(MANIFEST).and_then(|bytes| serde_json::from_slice::<Manifest>(bytes).ok());
     let mut manifest = stated.unwrap_or_else(Manifest::unstated);
 
     // A format newer than this build understands is not the same problem as
@@ -1027,46 +1012,6 @@ mod tests {
         w.add("jatayu.json", manifest_json.as_bytes()).unwrap();
         let bytes = w.finish().unwrap();
         zip::Reader::open(&bytes).unwrap()
-    }
-
-    /// An archive with these files beside a note, read back.
-    fn archive_of(files: &[(&str, &[u8])]) -> zip::Reader {
-        let mut w = zip::Writer::new(Vec::new(), jiff::civil::date(2026, 9, 10).at(9, 0, 0, 0));
-        w.add("notes/A-note.md", b"# A note\n").unwrap();
-        for (name, bytes) in files {
-            w.add(name, bytes).unwrap();
-        }
-        zip::Reader::open(&w.finish().unwrap()).unwrap()
-    }
-
-    /// An archive exported under either former name -- Karma Yoga's
-    /// `karmayoga.json`, Every Day's `everyday.json` -- has its manifest read.
-    #[test]
-    fn inspect_reads_the_manifest_of_an_archive_exported_before_either_rename() {
-        for former in jatayu_core::legacy::FORMERS {
-            let stated = format!(
-                r#"{{"application":"{}","formatVersion":999999,"parts":[]}}"#,
-                former.product
-            );
-            let archive = archive_of(&[(former.export_manifest, stated.as_bytes())]);
-            // Refused for its version, which it can only be if its manifest
-            // was read: an archive with none is never refused.
-            let err = inspect(&archive).unwrap_err().to_string();
-            assert!(err.contains("999999"), "{}: {err}", former.product);
-        }
-    }
-
-    /// The newest name's manifest is the one read when an archive somehow
-    /// has two, and one that is not JSON does not hide an older one that is.
-    #[test]
-    fn the_newest_readable_manifest_is_the_one_believed() {
-        let newer = br#"{"application":"Jatayu","formatVersion":999999,"parts":[]}"#;
-        let older = br#"{"application":"Karma Yoga","formatVersion":1,"parts":[]}"#;
-        let both = archive_of(&[(MANIFEST, newer), ("karmayoga.json", older)]);
-        assert!(inspect(&both).unwrap_err().to_string().contains("999999"));
-
-        let broken = archive_of(&[(MANIFEST, b"not json"), ("karmayoga.json", newer)]);
-        assert!(inspect(&broken).unwrap_err().to_string().contains("999999"));
     }
 
     #[test]

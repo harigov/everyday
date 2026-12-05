@@ -730,10 +730,10 @@ mod tests {
     #[test]
     fn the_patient_is_a_sex_and_an_age_and_not_a_name() {
         let profile = Profile {
-            first_name: "Hari".into(),
+            first_name: "Sam".into(),
             born: Some(date(1985, 3, 14)),
             gender: "male".into(),
-            location: "Seattle".into(),
+            location: "Lisbon".into(),
             ..Profile::default()
         };
         let who = patient(&profile, date(2026, 11, 15));

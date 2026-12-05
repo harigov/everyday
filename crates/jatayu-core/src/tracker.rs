@@ -267,11 +267,11 @@ pub enum Standing {
 
 /// How much, over which period: the intention a tracker is measured against.
 ///
-/// One shape for what used to be two fields. A daily `target` ("30 minutes")
-/// was `Target { min: 30, per: Day }`, and a `cadence` ("three times a
-/// week") was `Target { min: 3, per: Week, tally: Days }` — and the two
-/// between them could not say "at most an hour of TV a day", "between one
-/// and two hours of piano a week" or "twelve books this year".
+/// One shape for every kind of aim: a daily amount ("30 minutes") is
+/// `Target { min: 30, per: Day }`, "three times a week" is
+/// `Target { min: 3, per: Week, tally: Days }`, and it also says "at most an
+/// hour of TV a day", "between one and two hours of piano a week" or
+/// "twelve books this year".
 ///
 /// A bound is inclusive at both ends and at least one is required. A
 /// maximum of zero is a real bound ("no TV at all"); a minimum of zero is
@@ -570,7 +570,7 @@ impl TrackerSource {
 /// [`Journal::shown_trackers`](crate::model::Journal::shown_trackers).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", from = "TrackerRecord")]
+#[serde(rename_all = "camelCase")]
 pub struct Tracker {
     pub id: TrackerId,
     pub name: String,
@@ -643,110 +643,6 @@ pub struct Tracker {
     pub sort_order: i32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-/// A tracker as it is read, which is not quite how it is written.
-///
-/// Every field of [`Tracker`], plus the two a tracker had before
-/// [`targets`](Tracker::targets): a daily `target` number and a `cadence`
-/// of times per period. A record written by an older build still has them
-/// in its sealed payload, and [`From`] folds them into targets — the
-/// cadence first, since it was what drove the habit's streak, then the
-/// daily amount — so nothing an older build recorded is lost, and nothing
-/// downstream of deserialisation ever sees the old shape. They are never
-/// written back.
-///
-/// Deserialisation is the one place every reader passes through: the
-/// vault, a backend's own listing, an archive import, a command from the
-/// interface. Folding anywhere later would leave one of those behind.
-///
-/// Built field by field in [`From`], so a field added to [`Tracker`] and
-/// forgotten here is a compile error rather than a field that silently
-/// never loads.
-#[derive(Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-struct TrackerRecord {
-    id: TrackerId,
-    name: String,
-    kind: TrackerKind,
-    #[serde(default)]
-    icon: String,
-    #[serde(default)]
-    color: String,
-    #[serde(default)]
-    unit: String,
-    #[serde(default = "one")]
-    default_value: f64,
-    #[serde(default = "default_scale_max")]
-    scale_max: f64,
-    #[serde(default)]
-    on_calendar: bool,
-    #[serde(default)]
-    purpose: Option<crate::purpose::Purpose>,
-    #[serde(default)]
-    source: TrackerSource,
-    #[serde(default)]
-    targets: Vec<Target>,
-    #[serde(default)]
-    karma: Option<i32>,
-    #[serde(default)]
-    archived: bool,
-    #[serde(default)]
-    sort_order: i32,
-    created_at: Timestamp,
-    updated_at: Timestamp,
-    /// Before targets: a daily amount.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    target: Option<f64>,
-    /// Before targets: `{ times, per }`, a count of days with a reading.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    cadence: Option<LegacyCadence>,
-}
-
-#[derive(Deserialize)]
-struct LegacyCadence {
-    times: u32,
-    #[serde(default)]
-    per: Period,
-}
-
-impl From<TrackerRecord> for Tracker {
-    fn from(r: TrackerRecord) -> Self {
-        let mut targets = r.targets;
-        // Only when the record has no targets of its own: a record with both
-        // was written by something that knew about targets, and its targets
-        // are the ones it meant.
-        if targets.is_empty() {
-            if let Some(c) = r.cadence.filter(|c| c.times > 0) {
-                targets.push(Target::days(c.times, c.per));
-            }
-            if let Some(t) = r.target.filter(|t| t.is_finite() && *t > 0.0) {
-                targets.push(Target::at_least(t, Period::Day));
-            }
-        }
-        Tracker {
-            id: r.id,
-            name: r.name,
-            kind: r.kind,
-            icon: r.icon,
-            color: r.color,
-            unit: r.unit,
-            default_value: r.default_value,
-            scale_max: r.scale_max,
-            on_calendar: r.on_calendar,
-            purpose: r.purpose,
-            source: r.source,
-            targets,
-            karma: r.karma,
-            archived: r.archived,
-            sort_order: r.sort_order,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
-        }
-    }
 }
 
 fn one() -> f64 {
@@ -1282,49 +1178,6 @@ mod tests {
         assert_eq!(Target::at_most(60.0, Period::Day).describe("min"), "at most 60 min a day");
         assert_eq!(Target::days(3, Period::Week).describe("min"), "at least 3 days a week");
         assert_eq!(Target::days(1, Period::Day).describe(""), "every day");
-    }
-
-    #[test]
-    fn an_old_record_keeps_its_cadence_and_its_daily_goal_as_targets() {
-        // What a tracker looked like before targets: a daily amount and
-        // three times a week, both in its sealed payload. Neither may be
-        // lost, and the cadence comes first because it drove the streak.
-        let old = serde_json::json!({
-            "id": TrackerId::new(),
-            "name": "Run",
-            "kind": "amount",
-            "unit": "min",
-            "target": 30.0,
-            "cadence": { "times": 3, "per": "week" },
-            "createdAt": "2026-01-01T00:00:00Z",
-            "updatedAt": "2026-01-01T00:00:00Z",
-        });
-        let t: Tracker = serde_json::from_value(old).unwrap();
-        assert_eq!(
-            t.targets,
-            vec![Target::days(3, Period::Week), Target::at_least(30.0, Period::Day)]
-        );
-
-        // ...and the old names are never written back.
-        let back = serde_json::to_value(&t).unwrap();
-        assert!(back.get("target").is_none() && back.get("cadence").is_none());
-        let again: Tracker = serde_json::from_value(back).unwrap();
-        assert_eq!(again, t, "a second round trip changes nothing");
-    }
-
-    #[test]
-    fn a_record_with_targets_ignores_whatever_old_fields_it_still_carries() {
-        let json = serde_json::json!({
-            "id": TrackerId::new(),
-            "name": "TV",
-            "kind": "amount",
-            "target": 30.0,
-            "targets": [{ "max": 60.0, "per": "day", "tally": "value" }],
-            "createdAt": "2026-01-01T00:00:00Z",
-            "updatedAt": "2026-01-01T00:00:00Z",
-        });
-        let t: Tracker = serde_json::from_value(json).unwrap();
-        assert_eq!(t.targets, vec![Target::at_most(60.0, Period::Day)]);
     }
 
     #[test]

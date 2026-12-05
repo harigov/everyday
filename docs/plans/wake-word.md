@@ -20,14 +20,14 @@ sooner, and the card says to.
 
 ## One wake word (Nov 28 2026)
 
-Hari, Nov 28: "I want to remove user's ability to change the wake word so
+The owner, Nov 28: "I want to remove user's ability to change the wake word so
 that we can ship one wake word identification solution that works for
 everyone." The wake word is "Jatayu" (`speech::wake::NAME`), heard by the
 model trained on it (below), for everybody; Settings no longer has a box for
 names, and `wake.json`'s old `names` is read past and not written back. The
 recogniser's way of hearing a name -- every utterance near the microphone
 written down and the name looked for at its start -- is gone with it: it
-missed names the recogniser did not know (Parakeet wrote Hari's "Jimmy" as
+missed names the recogniser did not know (Parakeet wrote "Jimmy" as
 "De mim" four times in five), and it wrote down everything said near the
 computer. The rest of this document describes that way where it says so;
 `heard` and its sound matching remain, to find the name at the start of what
@@ -61,7 +61,7 @@ no longer writes down everything the microphone hears.
   time with three pools of two, so the window moving by one 80 ms step moves
   each layer by whole rows, and each layer keeps the rows it still needs and
   works out only the new ones -- the same numbers as embedding all 76 frames
-  afresh, at 0.49 ms a step (0.6% of one core, release build, i7-12700F).
+  afresh, at 0.49 ms a step (0.6% of one core, release build, a desktop CPU).
   tract ran the same network at 9.4 ms a step and was dropped.
 - **How it wakes.** `wake::spawn_spotted` (`speech/wake/spotted.rs`, a
   build with `speech`): every block goes to the voice detector and, inline,
@@ -151,7 +151,7 @@ no longer writes down everything the microphone hears.
   said. With Qwen writing "um" as "I'm" taken as a filler too, 119 of 120
   woke, the name alone 57 of 57, the request right 59 of 62. Parakeet's
   numbers did not move.
-- **Not tried:** Hari's own voice and room, a real microphone, macOS,
+- **Not tried:** The owner's own voice and room, a real microphone, macOS,
   Windows and phones (the code is pure Rust and shared). Licences of what it was trained on: THIRD-PARTY-
   NOTICES entry 69.
 
@@ -172,7 +172,7 @@ no longer writes down everything the microphone hears.
   know a name writes it the way it sounds, so both sides are compared as
   sounds (`wake::sound_of`): doubled letters once, a "c" as "k" before a, o
   or u and as "s" before e, i or y, a last "ie", "ey" or "i" as "y".
-  "Jimmie" and "Jimi" are "Jimmy"; "Carma" is "Karma". A soft "g" stays: no
+  "Jimmie" and "Jimi" are "Jimmy"; "Carla" is "Karla". A soft "g" stays: no
   recogniser wrote "Gimmy" for "Jimmy", and "Gimmie" is "gimme". A word of
   five letters or more may also be one letter off ("Karmas"), though never
   the first letter. Measured on 616 sentences of sound-alikes, this woke on 1
@@ -238,7 +238,7 @@ A scratch probe (not committed) spoke six lines in Phonon and in Kokoro into
 the real listener (`Service::wake_open`, the speech kit's detector and
 Parakeet): "Siri, type I won't be available tomorrow. I can attend the meeting
 on Friday." woke it with the whole request; "Hey Siri, what's on my calendar
-this afternoon?" and "Karma, remind me to call Josh at five." woke it; "Siri."
+this afternoon?" and "Karla, remind me to call Josh at five." woke it; "Siri."
 woke it with nothing after; "I asked Siri about it yesterday" and "That was
 really good karma, I think" did not. 12 of 12, after the tail above (11 before).
 

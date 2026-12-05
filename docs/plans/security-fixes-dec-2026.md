@@ -1,7 +1,7 @@
 # Security fixes, December 2026
 
 The fixes from the Dec 1 2026 security review (report at
-`/tmp/jatayu-sec/report.md`), as agreed with Hari. Built by parallel agents
+`/tmp/jatayu-sec/report.md`), as agreed with the owner. Built by parallel agents
 against a contract that is already committed (`git show HEAD --stat`):
 
 - `jatayu_core::agent::tools`: `Keeps`, `Hears`, `Recoverable` and the
@@ -328,7 +328,7 @@ Owns: `jatayu-server/src/discovery.rs`, `jatayu-server/src/web/tailscale.rs`,
   'tailnet' | 'tailnet-other' | 'lan'`, or an `owned` flag -- report the wire
   change); `Connect.svelte` `pick()` gives one-tap pairing only to owned
   tailnet peers and treats the rest like LAN (needs the pairing link with the
-  fingerprint). Hari's server is owned/untagged, so it keeps one-tap.
+  fingerprint). The owner's server is owned/untagged, so it keeps one-tap.
 - Desk link: one `DeskPolicy::allows(&DeskCall) -> Result<(), &str>` in
   `jatayu-app/src/desk`, used by the local path **and** `desk_link.rs`
   `answer()`: Launch only ids in the desktop's own app list; open only
@@ -388,7 +388,7 @@ catalogue and add the two tools to `NOT_OVER_MCP`), new
 - `docs/plans/trash.md`: the design (from `jatayu_core::trash`'s module doc),
   the kinds in and out, retention, restore semantics, and the accepted risk
   that dream-written picture/prepared steps are not treated as a stranger's
-  words (Hari's call, Dec 1 2026).
+  words (the owner's call, Dec 1 2026).
 
 ### trash-notes-journal / trash-tasks-purpose / trash-agent-library / trash-health-money / trash-events
 

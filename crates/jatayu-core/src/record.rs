@@ -64,7 +64,7 @@ pub enum RecordKind {
     Tracker,
     Reading,
     /// A part of a life -- `Area` the type, `"role"` in its AEAD label, the
-    /// word areas went by until November 2026. See [`RecordKind::aad_word`].
+    /// word storage spells it with. See [`RecordKind::aad_word`].
     Area,
     Goal,
     Routine,
@@ -146,7 +146,7 @@ pub enum RecordKind {
 }
 
 impl RecordKind {
-    /// The word inside `everyday.<word>.v1:<id>` — the label a record's
+    /// The word inside `jatayu.<word>.v1:<id>` — the label a record's
     /// ciphertext is bound to. Pinned, for a fixed id, in
     /// `crates/jatayu-core/tests/pinned_strings.rs`; this is the second
     /// place that spelling has to be typed out, in
@@ -168,13 +168,11 @@ impl RecordKind {
             RecordKind::Log => "log",
             RecordKind::Tracker => "tracker",
             RecordKind::Reading => "reading",
-            // Legacy: areas were roles when the first of them was sealed, and
-            // the label bound into every one of those ciphertexts says so.
+            // An area's label says `role`, the word storage spells it with.
             RecordKind::Area => "role",
             RecordKind::Goal => "goal",
             RecordKind::Routine => "routine",
-            // Legacy: a `RoutineRun`'s aad has always been
-            // `everyday.run.v1:<id>`, not `routine_run`.
+            // A `RoutineRun`'s aad is `jatayu.run.v1:<id>`, not `routine_run`.
             RecordKind::RoutineRun => "run",
             RecordKind::Job => "job",
             RecordKind::Proposal => "proposal",
@@ -184,8 +182,8 @@ impl RecordKind {
             RecordKind::Skill => "skill",
             RecordKind::Account => "account",
             RecordKind::Mailbox => "mailbox",
-            // Legacy: sealed as `mail_message`, distinct from the
-            // assistant's own `message`.
+            // Sealed as `mail_message`, distinct from the assistant's own
+            // `message`.
             RecordKind::MailMessage => "mail_message",
             RecordKind::Thread => "thread",
             RecordKind::Draft => "draft",
@@ -286,12 +284,8 @@ impl RecordKind {
     }
 
     /// The literal `record_secrets.owner_kind` this kind's per-record
-    /// secrets are filed under, where one exists. Only accounts have one
-    /// today — see `jatayu_core::account::ACCOUNT_SECRET_OWNER_KIND` — an
-    /// older build's transcriber key is filed under `"transcriber"`, which
-    /// is not a `RecordKind` at all, until unlock moves it into the model
-    /// keys (see
-    /// `jatayu_core::vault::meetings::TRANSCRIBER_SECRET_OWNER_KIND`).
+    /// secrets are filed under, where one exists: accounts (see
+    /// `jatayu_core::account::ACCOUNT_SECRET_OWNER_KIND`) and bank links.
     pub fn secret_owner(self) -> Option<&'static str> {
         match self {
             RecordKind::Account => Some("account"),
@@ -542,7 +536,7 @@ mod tests {
     fn check<R: RecordDescriptor>(rid: R::Id) {
         assert_eq!(
             R::aad(rid),
-            format!("everyday.{}.v1:{rid}", R::KIND.aad_word()).into_bytes(),
+            format!("jatayu.{}.v1:{rid}", R::KIND.aad_word()).into_bytes(),
             "{:?}",
             R::KIND
         );

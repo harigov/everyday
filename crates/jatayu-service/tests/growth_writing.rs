@@ -310,7 +310,7 @@ async fn follow_through_alone_reads_for_promises_and_drops_the_patterns() {
 
 // ---- mail ------------------------------------------------------------------
 
-const OWN: &str = "hari@example.com";
+const OWN: &str = "sam@example.com";
 static UID: AtomicU32 = AtomicU32::new(1);
 
 fn ago(hours: i64) -> Timestamp {

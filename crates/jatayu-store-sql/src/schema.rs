@@ -1,9 +1,9 @@
-//! The database schema, and the migrations that reach it.
+//! The database schema, and how a fresh database gets it.
 //!
 //! Kept apart from the query code so that "what shape is the database" is one
 //! file you can read start to finish, rather than three constants buried
-//! between two hundred lines of `SELECT`. Each domain was added by a numbered
-//! step that leaves the ones before it alone -- see [`migrate`].
+//! between two hundred lines of `SELECT`. The schema is one baseline -- see
+//! [`baseline`] and [`migrate`] -- assembled from one function per domain.
 //!
 //! # Two databases, one schema
 //!
@@ -14,20 +14,17 @@
 //! nullability, defaults, foreign keys and every index are identical, which
 //! is what lets one set of queries run against both.
 //!
-//! The steps are also numbered identically, so a Postgres database created
-//! today is at the same version a SQLite one written a year ago reaches. That
-//! matters for the obvious reason -- one `SCHEMA_VERSION` constant, one place
-//! to bump -- and for a less obvious one: it keeps a vault's records portable
-//! between the two, because there is only ever one shape they can be in.
+//! One `SCHEMA_VERSION` keeps a vault's records portable between the two,
+//! because there is only ever one shape they can be in.
 
 use crate::conn::Sql;
 use crate::dialect::Dialect;
 use jatayu_core::error::{Error, Result};
 
-/// Schema the code in this crate expects. Bumped by adding a step below.
-pub const SCHEMA_VERSION: i64 = 40;
+/// Schema the code in this crate expects: the baseline, generation 1.
+pub const SCHEMA_VERSION: i64 = 1;
 
-/// How a driver remembers which step a database has reached.
+/// How a driver remembers which schema a database has.
 ///
 /// SQLite has `PRAGMA user_version`, a free 32-bit integer in the file
 /// header. Postgres has nothing of the kind, so its driver keeps a
@@ -38,347 +35,108 @@ pub trait VersionStore {
     fn set_schema_version(&self, conn: &mut dyn Sql, version: i64) -> Result<()>;
 }
 
-/// Bring the database up to [`SCHEMA_VERSION`].
+/// Give a database the schema this crate expects.
 ///
-/// Stepped rather than all-or-nothing: a vault written by an earlier build has
-/// records in it, so a step *adds* its domain's tables beside whatever is
-/// already there rather than recreating the database. Every step after the
-/// first is one domain arriving -- see the `vN` functions below, which say
-/// which -- and none of them touches a table an earlier step made.
+/// A fresh database (version 0) gets the whole [`baseline`] in one
+/// transaction and is then marked [`SCHEMA_VERSION`]; one already at that
+/// version is left alone.
 ///
-/// Each step is idempotent and runs in its own transaction, and the recorded
-/// version is only advanced once they all land.
+/// Any other version is refused rather than opened. Nothing here can know what
+/// a different schema looks like, and the failure is silent in the worst way:
+/// every query still parses against whatever columns happen to remain, and
+/// writes land in a shape the code did not expect. `Vault::open` makes the
+/// same check against the header's format version; the store is the one layer
+/// that would otherwise open anything.
 pub fn migrate(
     conn: &mut dyn crate::conn::Connection,
     dialect: Dialect,
     versions: &dyn VersionStore,
 ) -> Result<()> {
     let version = versions.schema_version(conn)?;
-    // A database from a *newer* build is refused rather than opened.
-    //
-    // Nothing here can know what a later version did to the schema, and the
-    // failure is silent in the worst way: the steps below are all skipped,
-    // every query still parses against whatever columns happen to remain,
-    // and writes land in a shape the newer build did not expect. `Vault::open`
-    // already makes exactly this check against the header's format version;
-    // the store had been the one layer that would open anything.
-    if version > SCHEMA_VERSION {
+    if version == SCHEMA_VERSION {
+        return Ok(());
+    }
+    if version != 0 {
         return Err(Error::UnsupportedVaultVersion {
             found: version as u32,
             supported: SCHEMA_VERSION as u32,
         });
     }
-    if version == SCHEMA_VERSION {
-        return Ok(());
-    }
 
-    for (index, statements) in steps(dialect).into_iter().enumerate() {
-        let step_version = index as i64 + 1;
-        if version >= step_version {
-            continue;
+    let mut tx = conn.begin()?;
+    // Two processes opening one fresh Postgres database at once must not
+    // both create it: the second waits here for the first's commit, then
+    // finds the version set and stops. SQLite's file lock already does this.
+    if dialect == Dialect::Postgres {
+        tx.execute("SELECT pg_advisory_xact_lock(7378196233)", &[])?;
+        match versions.schema_version(&mut *tx)? {
+            0 => {}
+            SCHEMA_VERSION => return tx.commit(),
+            // Somebody else made it in the meantime, at a schema this build
+            // does not read: the same refusal as before the lock.
+            other => {
+                return Err(Error::UnsupportedVaultVersion {
+                    found: other as u32,
+                    supported: SCHEMA_VERSION as u32,
+                });
+            }
         }
-        let mut tx = conn.begin()?;
-        for sql in &statements {
-            tx.execute(sql, &[])?;
-        }
-        tx.commit()?;
     }
-    versions.set_schema_version(conn, SCHEMA_VERSION)
+    for sql in baseline(dialect) {
+        tx.execute(&sql, &[])?;
+    }
+    // In the same transaction, so a crash leaves either nothing or a
+    // database that says what it is.
+    versions.set_schema_version(&mut *tx, SCHEMA_VERSION)?;
+    tx.commit()
 }
 
-/// Every migration step, in order. Index 0 is version 1.
-pub fn steps(d: Dialect) -> Vec<Vec<String>> {
-    vec![
-        v1(d),
-        v2(d),
-        v3(d),
-        v4(d),
-        v5(d),
-        v6(d),
-        v7(d),
-        v8(d),
-        v9(d),
-        v10(d),
-        v11(d),
-        v12(d),
-        v13(d),
-        v14(d),
-        v15(d),
-        v16(d),
-        v17(d),
-        v18(d),
-        v19(d),
-        v20(),
-        v21(d),
-        v22(d),
-        v23(d),
-        v24(d),
-        v25(d),
-        v26(),
-        v27(d),
-        v28(d),
-        v29(d),
-        v30(d),
-        v31(d),
-        v32(d),
-        v33(d),
-        v34(),
-        v35(d),
-        v36(),
-        v37(d),
-        v38(d),
-        v39(d),
-        v40(d),
+/// Every statement that creates the schema, in order.
+pub fn baseline(d: Dialect) -> Vec<String> {
+    [
+        journal(d),
+        tasks(d),
+        calendar(d),
+        library(d),
+        tracking(d),
+        assistant(d),
+        purpose(d),
+        notes_profile_routines(d),
+        mail(d),
+        meeting_notes(d),
+        proposals(d),
+        skills(d),
+        chat(d),
+        feed(d),
+        jobs(d),
+        models(d),
+        writing_help(d),
+        mail_sorting(d),
+        mail_writing(d),
+        keep_in_touch(d),
+        money(d),
+        mail_message_keys(),
+        screen_time(d),
+        mail_draft_recount(),
+        templates(d),
+        backups(d),
+        files(d),
+        health(d),
+        connections(d),
+        mail_voice_learning(d),
+        karma_book(d),
+        feed_memory(d),
+        mail_hot_indexes(),
+        assistant_book(d),
+        setup_progress(d),
+        trash(d),
+        notices(d),
     ]
+    .concat()
 }
 
-/// Version 40: notices -- `jatayu_core::notice`: everything the assistant
-/// tells the person, through one router. One singleton with two sealed
-/// halves, on `connections`' pattern: `settings`, the person's standing
-/// requests and choices, and `log`, what the router saw and where it went.
-/// Written by different hands, so neither may carry a stale copy of the
-/// other over it. Nothing in the clear. Additive.
-fn v40(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![format!(
-        "CREATE TABLE IF NOT EXISTS notices (
-             id          {int} PRIMARY KEY CHECK (id = 1),
-             settings    {blob},
-             log         {blob}
-         )"
-    )]
-}
-
-/// Version 39: Recently deleted -- `jatayu_core::trash`: what a delete
-/// removed, kept sealed for the retention period so it can be put back. In
-/// the clear only when it was deleted, which the hourly sweep is queried by;
-/// the summary a list shows and the payload that restores it are sealed
-/// apart. Additive.
-fn v39(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![
-        format!(
-            "CREATE TABLE IF NOT EXISTS trash (
-                 id          TEXT  PRIMARY KEY NOT NULL,
-                 deleted_us  {int} NOT NULL,
-                 summary     {blob} NOT NULL,
-                 data        {blob} NOT NULL
-             )"
-        ),
-        "CREATE INDEX IF NOT EXISTS trash_by_deleted ON trash (deleted_us)".into(),
-    ]
-}
-
-/// Version 38: the setup wizard's record -- `jatayu_core::setup::SetupProgress`:
-/// how far the wizard got, what the interview was told and which apps are
-/// switched off. One sealed row on [`v33`]'s pattern. Nothing in the clear.
-/// Additive.
-fn v38(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![format!(
-        "CREATE TABLE IF NOT EXISTS setup_progress (
-             id          {int} PRIMARY KEY CHECK (id = 1),
-             data        {blob} NOT NULL
-         )"
-    )]
-}
-
-/// Version 37: the assistant's book --
-/// `jatayu_core::agent::proactive::AssistantBook`: the person's priorities and
-/// pauses, the note the assistant keeps on their life, each time it reached
-/// them and what came of it, and each day's first and last sign of the
-/// person. One sealed row on [`v33`]'s pattern. Nothing in the clear.
-/// Additive.
-fn v37(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![format!(
-        "CREATE TABLE IF NOT EXISTS assistant_book (
-             id          {int} PRIMARY KEY CHECK (id = 1),
-             data        {blob} NOT NULL
-         )"
-    )]
-}
-
-/// Version 36: two indexes mail's hot reads were missing. Nothing in the
-/// clear that was not already.
-///
-/// - `mail_messages_by_account_date`: one account's messages by date --
-///   `messages_between`, which the Feed's newsletters, the Overview's mail
-///   cards and keep-in-touch read a window of, walked every message of the
-///   account and sorted it. It replaces `mail_messages_by_account`, every one
-///   of whose questions (`account_id = ?`, the account cascade among them) its
-///   first column answers.
-/// - `threads_by_id_snooze_cat`: what a thread list asks of each row it
-///   joins -- not snoozed, of a category -- answered from the index, so a
-///   row that does not qualify is passed over without reading the sealed
-///   thread beside it, and category counts never read a thread at all. The
-///   order of the columns is what lets the planner use it for both.
-///
-/// Additive but for the index it replaces.
-fn v36() -> Vec<String> {
-    vec![
-        "CREATE INDEX IF NOT EXISTS mail_messages_by_account_date \
-         ON mail_messages (account_id, date_us)"
-            .into(),
-        "DROP INDEX IF EXISTS mail_messages_by_account".into(),
-        "CREATE INDEX IF NOT EXISTS threads_by_id_snooze_cat \
-         ON threads (id, snoozed_until_us, category)"
-            .into(),
-    ]
-}
-
-/// Version 35: podcasts, Up Next, and the Feed's memory of what was read
-/// and heard -- see `docs/plans/podcasts.md` and
-/// `jatayu_core::news::listening`.
-///
-/// - `news_story_files`: the stories that link files (an episode downloaded,
-///   a transcript, an article kept), one row each, with whether one of them
-///   is the downloaded episode -- what clean-up looks at. Clear, so the references
-///   table and clean-up can find them without decrypting every story, and so
-///   expiry can leave them alone. A side table rather than a column on
-///   `news_stories` for [`v6`]'s reason: `ADD COLUMN` cannot be written
-///   idempotently in SQL both engines accept.
-/// - `feed_settings`: one sealed row, on [`v32`]'s pattern.
-/// - `feed_queue`, `feed_consumed`, `feed_ranks`: one row per thing, keyed
-///   in the clear by `jatayu_core::news::ContentRef::key` (`story:<id>`,
-///   `file:<id>`, `item:<id>` -- an id and nothing else). The queue's order
-///   and a consumption's last time are clear for their `ORDER BY`.
-///
-/// Additive.
-fn v35(d: Dialect) -> Vec<String> {
-    let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
-    vec![
-        format!(
-            "CREATE TABLE IF NOT EXISTS news_story_files (
-                 story_id    TEXT    PRIMARY KEY NOT NULL,
-                 media       {boolean} NOT NULL DEFAULT {f}
-             )"
-        ),
-        format!(
-            "CREATE TABLE IF NOT EXISTS feed_settings (
-                 id          {int} PRIMARY KEY CHECK (id = 1),
-                 data        {blob} NOT NULL
-             )"
-        ),
-        format!(
-            "CREATE TABLE IF NOT EXISTS feed_queue (
-                 id          TEXT    PRIMARY KEY NOT NULL,
-                 target      TEXT    NOT NULL UNIQUE,
-                 sort_order  {int} NOT NULL,
-                 added_us    {int} NOT NULL,
-                 data        {blob} NOT NULL
-             )"
-        ),
-        "CREATE INDEX IF NOT EXISTS feed_queue_by_order ON feed_queue (sort_order, added_us)"
-            .into(),
-        format!(
-            "CREATE TABLE IF NOT EXISTS feed_consumed (
-                 id          TEXT    PRIMARY KEY NOT NULL,
-                 target      TEXT    NOT NULL UNIQUE,
-                 last_us     {int} NOT NULL,
-                 finished    {boolean} NOT NULL DEFAULT {f},
-                 data        {blob} NOT NULL
-             )"
-        ),
-        "CREATE INDEX IF NOT EXISTS feed_consumed_by_time ON feed_consumed (last_us)".into(),
-        format!(
-            "CREATE TABLE IF NOT EXISTS feed_ranks (
-                 target      TEXT    PRIMARY KEY NOT NULL,
-                 ranked_us   {int} NOT NULL,
-                 data        {blob} NOT NULL
-             )"
-        ),
-    ]
-}
-
-/// Version 34: roles became areas. No statement: the tables keep their names
-/// (see `purpose.rs`'s module docs for why) and nothing already stored is
-/// rewritten. What changes is what a sealed payload may say from here on --
-/// a goal's or a calendar's `areaId`, a purpose's `"type": "area"` -- which a
-/// build from before the rename cannot read. The step exists to move the
-/// version past what such a build accepts, so it refuses the vault outright,
-/// as [`migrate`] refuses any newer database, rather than opening it and
-/// failing on every list that holds a record this build has saved since.
-fn v34() -> Vec<String> {
-    Vec::new()
-}
-
-/// Version 33: Karma's book -- `jatayu_core::karma::KarmaBook`, the day
-/// Karma started. One sealed row, on [`v32`]'s pattern. Karma itself is
-/// worked out from the other records whenever it is asked for, so this is
-/// all there is to keep. Nothing in the clear. Additive.
-fn v33(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![format!(
-        "CREATE TABLE IF NOT EXISTS karma_book (
-             id          {int} PRIMARY KEY CHECK (id = 1),
-             data        {blob} NOT NULL
-         )"
-    )]
-}
-
-/// Version 32: what writing help has learned from the replies the person
-/// sent -- `jatayu_core::mail::learning`. One sealed row, the way
-/// [`v21`]'s `mail_writing` is, and beside it rather than inside it: that row
-/// is the person's, saved whole from Settings, and this one is mostly written
-/// by a background pass, so neither may carry a stale copy of the other over
-/// it. Nothing in the clear. Additive.
-fn v32(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![format!(
-        "CREATE TABLE IF NOT EXISTS mail_voice_learning (
-             id          {int} PRIMARY KEY CHECK (id = 1),
-             data        {blob} NOT NULL
-         )"
-    )]
-}
-
-/// Version 31: connections -- the MCP servers the assistant may use. See
-/// `docs/plans/connections.md` and `jatayu_core::connection`.
-///
-/// One singleton with two sealed halves, on `backup_settings`' pattern:
-/// `settings`, the person's list, and `states`, what the runtime learned
-/// (each server's tools, the last error). Written by different hands, so
-/// neither may carry a stale copy of the other over it. Nothing in the
-/// clear. Each connection's credentials are a `record_secrets` row under
-/// owner kind `connection`. Additive.
-fn v31(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![format!(
-        "CREATE TABLE IF NOT EXISTS connections (
-             id          {int} PRIMARY KEY CHECK (id = 1),
-             settings    {blob},
-             states      {blob}
-         )"
-    )]
-}
-
-/// The `blobs` table, for a backend that keeps attachments in the database.
-///
-/// Deliberately outside the numbered steps above, because it is not part of
-/// the record schema: it belongs to the media layer, exactly as the `media/`
-/// directory belongs to [`FileBlobStore`](jatayu_core::FileBlobStore) and
-/// is created by it on open rather than by a migration. A SQLite vault never
-/// has this table; a Postgres one creates it the first time it is opened.
-pub fn blobs_table(d: Dialect) -> Vec<String> {
-    let (blob, int) = (d.blob(), d.int());
-    vec![
-        format!(
-            "CREATE TABLE IF NOT EXISTS blobs (
-                 id          TEXT    PRIMARY KEY NOT NULL,
-                 byte_len    {int} NOT NULL,
-                 created_us  {int} NOT NULL,
-                 data        {blob} NOT NULL
-             )"
-        ),
-        // Garbage collection asks "what is old enough to delete", which is a
-        // scan of this column and nothing else.
-        "CREATE INDEX IF NOT EXISTS blobs_by_age ON blobs (created_us)".into(),
-    ]
-}
-
-/// Version 1: the journal domain.
-fn v1(d: Dialect) -> Vec<String> {
+/// The journal domain.
+fn journal(d: Dialect) -> Vec<String> {
     let (blob, int, boolean) = (d.blob(), d.int(), d.boolean());
     let f = d.bool_default(false);
     vec![
@@ -401,10 +159,8 @@ fn v1(d: Dialect) -> Vec<String> {
                  -- Vestigial. An entry could once be pinned to the top of
                  -- the list; that affordance was wrong for a record of days
                  -- and has been removed, so nothing writes or reads this
-                 -- column any more. It stays because a step never edits an
-                 -- earlier one: dropping it here would give a new vault a
-                 -- different shape from every vault already in existence,
-                 -- which is the one thing this file promises does not happen.
+                 -- column any more. It stays because the column is part of
+                 -- the shape the baseline golden pins.
                  pinned      {boolean} NOT NULL DEFAULT {f},
                  data        {blob} NOT NULL,
                  summary     {blob} NOT NULL
@@ -422,7 +178,7 @@ fn v1(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 2: the task domain -- projects, tasks and time blocks.
+/// The task domain -- projects, tasks and time blocks.
 ///
 /// No foreign keys between the three, deliberately. `project_id` and
 /// `parent_id` are plain columns because the cascades this domain wants are
@@ -432,7 +188,7 @@ fn v1(d: Dialect) -> Vec<String> {
 /// payload; the columns beside it are a denormalised copy for the indexes).
 /// Keeping the whole cascade in one place in Rust is what stops half of it
 /// drifting.
-fn v2(d: Dialect) -> Vec<String> {
+fn tasks(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![
         format!(
@@ -491,7 +247,7 @@ fn v2(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 3: the calendar domain -- subscriptions and their events.
+/// The calendar domain -- subscriptions and their events.
 ///
 /// `events` *does* carry a foreign key, unlike the task tables, and for the
 /// reason those do not: here the cascade the database offers is exactly the
@@ -503,7 +259,7 @@ fn v2(d: Dialect) -> Vec<String> {
 /// Lisbon while standing in the middle of it, so the window test is an
 /// overlap -- `end_date >= from AND local_date <= to` -- and both sides of it
 /// need an index to sit on.
-fn v3(d: Dialect) -> Vec<String> {
+fn calendar(d: Dialect) -> Vec<String> {
     let (blob, int, boolean) = (d.blob(), d.int(), d.boolean());
     let (f, t) = (d.bool_default(false), d.bool_default(true));
     vec![
@@ -538,7 +294,7 @@ fn v3(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 4: the library domain -- shelves, the things on them, and the log.
+/// The library domain -- shelves, the things on them, and the log.
 ///
 /// Foreign keys, as the calendar tables have and the task tables do not, and
 /// for the calendar's reason: here the cascade the database offers is exactly
@@ -555,7 +311,7 @@ fn v3(d: Dialect) -> Vec<String> {
 /// addresses, cover ids and the *names of the shelves themselves* are all
 /// sealed -- so the database says that somebody rated eleven things highly
 /// in March and never what any of them were.
-fn v4(d: Dialect) -> Vec<String> {
+fn library(d: Dialect) -> Vec<String> {
     let (blob, int, boolean) = (d.blob(), d.int(), d.boolean());
     let (f, t) = (d.bool_default(false), d.bool_default(true));
     vec![
@@ -610,7 +366,7 @@ fn v4(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 5: the tracking domain -- the readings a journal's trackers made.
+/// The tracking domain -- the readings a journal's trackers made.
 ///
 /// One table, and no table for the trackers themselves: a `Tracker` is a
 /// setting of a journal and is saved inside that journal's sealed payload,
@@ -642,13 +398,13 @@ fn v4(d: Dialect) -> Vec<String> {
 /// | `readings_by_day` | "everything on these seven days" -- the calendar |
 /// | `readings_by_journal` | "this journal, today" -- the chips under an entry |
 /// | `readings_by_entry` | detaching readings from an entry being deleted |
-fn v5(d: Dialect) -> Vec<String> {
+fn tracking(d: Dialect) -> Vec<String> {
     let (blob, int, real) = (d.blob(), d.int(), d.real());
     vec![
         format!(
             "CREATE TABLE IF NOT EXISTS readings (
                  id          TEXT    PRIMARY KEY NOT NULL,
-                 journal_id  TEXT    NOT NULL,
+                 journal_id  TEXT,
                  tracker_id  TEXT    NOT NULL,
                  entry_id    TEXT,
                  local_date  TEXT    NOT NULL,
@@ -669,11 +425,11 @@ fn v5(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 6: the assistant -- its configuration, its threads, and what it
+/// The assistant -- its configuration, its threads, and what it
 /// was asked to remember.
 ///
-/// The clear/sealed split every other version of this schema makes does not
-/// appear here, and its absence is the design. Versions 4 and 5 keep
+/// The clear/sealed split every other domain of this schema makes does not
+/// appear here, and its absence is the design. The library and the readings keep
 /// `status`, `rating`, `local_date` and `value` readable because an index on
 /// them is what makes a shelf or a chart one query instead of a full
 /// decrypt. Nothing in this domain is ever asked that sort of question: the
@@ -702,7 +458,7 @@ fn v5(d: Dialect) -> Vec<String> {
 /// `source_id` is not a column here at all: it lives inside the sealed
 /// payload, where a foreign key cannot reach it and try to enforce the
 /// cascade this domain does not want.
-fn v6(d: Dialect) -> Vec<String> {
+fn assistant(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![
         format!(
@@ -756,29 +512,22 @@ fn v6(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 7: purpose -- the roles you play, the goals under them, and the
+/// Purpose -- the roles you play, the goals under them, and the
 /// pointer every other record now carries.
 ///
 /// Roles are called areas now. The tables, columns and the `role` kind below
-/// keep the old word, for the reasons given in `purpose.rs`'s module docs:
-/// a step never edits an earlier one, and renaming a table is not something a
-/// re-runnable step can do in SQL both engines accept.
+/// keep the old word, for the reasons given in `purpose.rs`'s module docs.
 ///
 /// The pointer is a **side table** rather than a pair of columns on each of
 /// the five tables that can carry one, and that is worth explaining because
 /// two columns on `tasks` would obviously be faster to read.
 ///
-/// Every step in this file is additive and idempotent: `CREATE TABLE IF NOT
-/// EXISTS` and nothing else. That is not a stylistic preference, it is what
-/// makes [`migrate`] safe to re-run, and it has to be re-runnable because the
-/// recorded version is only advanced once *every* step has landed -- so a
-/// process that dies between a step's commit and that final write replays the
-/// step on the next open. `ALTER TABLE ... ADD COLUMN` cannot be written
-/// idempotently in SQL both engines accept: Postgres has `IF NOT EXISTS` and
-/// SQLite does not, and a step that differs between the two dialects is
-/// exactly what `the_two_dialects_agree_about_everything_but_types` exists to
-/// prevent. So the pointer goes in a table of its own, where creating it is
-/// `IF NOT EXISTS` like everything else here.
+/// Every statement in this file is a `CREATE ... IF NOT EXISTS` and the
+/// schema is never altered afterwards: `ALTER TABLE ... ADD COLUMN` cannot be
+/// written idempotently in SQL both engines accept, and a statement that
+/// differs between the two dialects is exactly what
+/// `the_two_dialects_agree_about_everything_but_types` exists to prevent. So
+/// the pointer goes in a table of its own.
 ///
 /// The cost is three index lookups in
 /// [`time_by_purpose`](jatayu_core::store::purpose::PurposeStore::time_by_purpose)
@@ -799,18 +548,18 @@ fn v6(d: Dialect) -> Vec<String> {
 /// that `entries.local_date` is an index over what the entry says. Reading
 /// one task never touches it. Only the reports do.
 ///
-/// `trackers` is the other half of a change that started in version 5. The
-/// readings have been a table since then; their definitions were a field
-/// inside the sealed journal record, which is what made a tracker belong to
-/// one journal. Here they become records of their own, so a habit can be the
-/// measure of a goal and can be shown on whichever journals you like.
+/// `trackers` are records of their own rather than a field inside a sealed
+/// journal, so a habit can be the measure of a goal and can be shown on
+/// whichever journals you like. A reading therefore need not name a journal:
+/// one logged from the Overview comes from no journal page at all, and
+/// `readings.journal_id` is nullable.
 ///
 /// The clear/sealed split is the usual one. What the new tables leave
 /// readable is what an index is built from -- which role a goal is under,
 /// its status, its horizon, the ordering, the archived flag. Every word is
 /// sealed. The file can say that goal `7f3a` is active under role `91c0`
 /// and took three hours on Tuesday; it cannot say that `91c0` is "parent".
-fn v7(d: Dialect) -> Vec<String> {
+fn purpose(d: Dialect) -> Vec<String> {
     let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
     vec![
         format!(
@@ -867,72 +616,12 @@ fn v7(d: Dialect) -> Vec<String> {
              )"
         ),
         "CREATE INDEX IF NOT EXISTS trackers_by_order ON trackers (sort_order, created_us)".into(),
-        // `readings`, rebuilt so a reading need not name a journal.
-        //
-        // Version 5 declared `journal_id` `NOT NULL` because a tracker was a
-        // field inside one journal's sealed record, so a reading always had
-        // one. Trackers are their own records from this version on, and a
-        // reading logged from the Overview -- from no journal page at all --
-        // has no journal to name. SQLite cannot drop a `NOT NULL`, so the
-        // column is widened the only way it can be.
-        //
-        // This is the one place in the file that does not merely add, and it
-        // is still idempotent, which is what the rest of the file's rule
-        // actually asks for. Replayed against a database where it has
-        // already run: the create is a no-op on a table that was renamed
-        // away and so is made afresh, the insert copies out of the current
-        // `readings`, the drop takes it, and the rename puts the copy back
-        // -- the same state again. The interrupted-halfway case cannot
-        // arise, because the whole step is one transaction and DDL is
-        // transactional in both engines.
-        //
-        // Postgres would accept `ALTER COLUMN ... DROP NOT NULL` and does
-        // not get it: one shape of the schema in both engines is worth more
-        // than one statement saved, and the drift guard below is what keeps
-        // that true.
-        format!(
-            "CREATE TABLE IF NOT EXISTS readings_v7 (
-                 id          TEXT    PRIMARY KEY NOT NULL,
-                 journal_id  TEXT,
-                 tracker_id  TEXT    NOT NULL,
-                 entry_id    TEXT,
-                 local_date  TEXT    NOT NULL,
-                 at_us       {int},
-                 value       {real} NOT NULL,
-                 created_us  {int} NOT NULL,
-                 updated_us  {int} NOT NULL,
-                 data        {blob} NOT NULL
-             )",
-            real = d.real()
-        ),
-        // Every column named on both sides, so a later reordering of one
-        // cannot silently shift the data into the wrong columns.
-        "INSERT INTO readings_v7
-             (id, journal_id, tracker_id, entry_id, local_date, at_us, value,
-              created_us, updated_us, data)
-         SELECT id, journal_id, tracker_id, entry_id, local_date, at_us, value,
-                created_us, updated_us, data
-         FROM readings"
-            .into(),
-        "DROP TABLE IF EXISTS readings".into(),
-        "ALTER TABLE readings_v7 RENAME TO readings".into(),
-        // Rebuilt after the copy rather than before it: a bulk insert into
-        // an unindexed table is one append per row instead of four B-tree
-        // updates.
-        "CREATE INDEX IF NOT EXISTS readings_by_tracker
-             ON readings (tracker_id, local_date, at_us)"
-            .into(),
-        "CREATE INDEX IF NOT EXISTS readings_by_day ON readings (local_date, at_us)".into(),
-        "CREATE INDEX IF NOT EXISTS readings_by_journal ON readings (journal_id, local_date)"
-            .into(),
-        "CREATE INDEX IF NOT EXISTS readings_by_entry ON readings (entry_id)".into(),
     ]
 }
 
-/// Version 8: notes, the profile, and the assistant's routines.
+/// Notes, the profile, and the assistant's routines.
 ///
-/// Three additions and one singleton, all `CREATE TABLE IF NOT EXISTS`, so
-/// the step replays like every step since version 4.
+/// Three additions and one singleton.
 ///
 /// `notes` is writing that is not a day: a title, a body, tags, and no
 /// journal and no date, because the day a recipe was typed is not how
@@ -962,7 +651,7 @@ fn v7(d: Dialect) -> Vec<String> {
 /// for and every word the assistant said about it. So the file can say that
 /// a routine ran at seven this morning and that nobody has read the result,
 /// and never that the routine is called "Morning brief".
-fn v8(d: Dialect) -> Vec<String> {
+fn notes_profile_routines(d: Dialect) -> Vec<String> {
     let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
     vec![
         format!(
@@ -1014,21 +703,13 @@ fn v8(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 9: mail's groundwork, laid down ahead of the domain itself.
+/// Mail's tables, and the groundwork beside them that is not about mail alone.
 ///
-/// `docs/plans/mail.md` calls this phase 0 -- "the part of this plan that is
-/// not about mail at all" -- and its schema section says the rule this step
-/// follows: every later phase of that plan adds its tables to this same
-/// step, so a vault passes through one "mail exists now" migration rather
-/// than a fresh version for each phase, the way version 4 folded shelves,
-/// items and the log into a single arrival rather than three. Phase 0 laid
-/// two tables here because two things earlier work needs regardless of
-/// whether mail itself ever ships: a secret store that is not a singleton,
-/// and somewhere for a Postgres vault to put raw messages that is not a row
-/// per attachment-sized blob. Phase 1 -- accounts -- adds two more, on the
-/// same reasoning: an account is not mail either, and the calendar's
-/// "other people's calendars" phase (6) needs it regardless of whether the
-/// mail app it was built alongside ever ships to everyone.
+/// `docs/plans/mail.md` calls the groundwork phase 0: a secret store that is
+/// not a singleton, and somewhere for a Postgres vault to put raw messages
+/// that is not a row per attachment-sized blob. Accounts are not mail either:
+/// the calendar's "other people's calendars" needs them regardless of
+/// whether the mail app ever ships to everyone.
 ///
 /// `record_secrets` generalises the singleton `agent_secret` above -- a
 /// credential keyed by *who it belongs to* (`owner_kind`, `owner_id`,
@@ -1049,13 +730,10 @@ fn v8(d: Dialect) -> Vec<String> {
 /// `blobs_table` makes for attachments and for the same reason: the database
 /// is on this machine, so a file the filesystem already buffers and syncs is
 /// cheaper than a column WAL-logging the same bytes twice. Unlike
-/// `blobs_table`, this table *is* one of the numbered steps rather than
-/// created on open -- the plan's own schema section lists it there, and
-/// keeping it out would need a second "does this table exist" check
-/// (`blobs_table`'s reason for existing) for a backend split that is
-/// per-*domain* here, not per-driver: every vault, on either database, ends
-/// up with the same tables after this step, and it is only mail's own store
-/// that chooses whether to ever write a row into this particular one. `seq`
+/// `blobs_table`, this table is part of the baseline rather than created on
+/// open: every vault, on either database, has the same tables, and it is only
+/// mail's own store that chooses whether to ever write a row into this
+/// particular one. `seq`
 /// is a per-account arrival order, for whenever something later wants packs
 /// back in the order they were written rather than by id; `id` is what a
 /// `PackRef` actually names, and it is what `read` looks a row up by.
@@ -1068,17 +746,14 @@ fn v8(d: Dialect) -> Vec<String> {
 /// enough, to make a clear column worth what it would leak. Its secret --
 /// the refresh token or password `AuthMethod` needs -- is never in this
 /// table at all; it lives in `record_secrets` above, under owner kind
-/// `"account"`, exactly like every other per-record credential this step
-/// introduced.
+/// `"account"`, exactly like every other per-record credential.
 ///
-/// Phase 2 (and the draft/outbox records of phase 3) add the rest of this
-/// step: `mailboxes`, `mail_messages`, `message_mailboxes`, `threads`,
-/// `thread_mailboxes`, `bodies`, `drafts` and `ops` -- eight tables, all in
-/// the one migration this domain gets, per this function's own rule that a
-/// domain arrives once rather than a fresh version per phase. `messages` was
-/// not free to reuse -- version 6 already named the assistant's conversation
-/// turns that -- so the mail table is `mail_messages` throughout.
-/// `hidden_thread_mailboxes`, a ninth, joined later still additively: a
+/// Phase 2 (and the draft/outbox records of phase 3) add the rest:
+/// `mailboxes`, `mail_messages`, `message_mailboxes`, `threads`,
+/// `thread_mailboxes`, `bodies`, `drafts` and `ops` -- eight tables.
+/// `messages` was not free to reuse -- the assistant's conversation turns are
+/// named that -- so the mail table is `mail_messages` throughout.
+/// `hidden_thread_mailboxes` is a ninth: a
 /// marker table, not a mapping of its own, that says which
 /// `(thread, mailbox)` pairs an optimistic archive/trash/move has asked to
 /// have hidden from that mailbox's list ahead of the server confirming it
@@ -1086,13 +761,11 @@ fn v8(d: Dialect) -> Vec<String> {
 /// why this exists apart from `message_mailboxes`, which stays exactly as
 /// it was until the op actually executes.
 ///
-/// Three more singletons-by-shape joined later still, one per later phase,
-/// each additive for the same reason: `mail_remote_image_settings` (phase 2,
+/// Three more singletons-by-shape, one per later phase:
+/// `mail_remote_image_settings` (phase 2,
 /// the standing remote-image allow-list), `mail_contacts` (phase 4, address
 /// autocomplete), and `mail_category_rules` (phase 7, the split inbox's
-/// per-account corrections). None of the three needed its own schema
-/// version -- a table this step's own rule already allows to arrive whenever
-/// its domain does, not a fresh migration for each.
+/// per-account corrections).
 ///
 /// The sync cursors the plan's schema section lists separately
 /// (`uidvalidity`, the highest uid, `highestmodseq`) live on `mailboxes`
@@ -1123,7 +796,7 @@ fn v8(d: Dialect) -> Vec<String> {
 /// exists now, alongside `accounts` itself, because `AccountStore::
 /// delete_account` promises today to clear it, and a promise about a table
 /// that does not exist yet is not a promise this crate can keep.
-fn v9(d: Dialect) -> Vec<String> {
+fn mail(d: Dialect) -> Vec<String> {
     let (blob, int, boolean) = (d.blob(), d.int(), d.boolean());
     let f = d.bool_default(false);
     vec![
@@ -1179,10 +852,8 @@ fn v9(d: Dialect) -> Vec<String> {
         // Every mailbox of one account -- what `list_mailboxes` reads, and
         // what an account's cascade deletes by.
         "CREATE INDEX IF NOT EXISTS mailboxes_by_account ON mailboxes (account_id)".into(),
-        // Named `mail_messages`, not `messages` -- version 6 already claimed
-        // that name for the assistant's conversation turns, and `IF NOT
-        // EXISTS` would otherwise silently keep *that* table's shape here,
-        // leaving every column below unrecognised.
+        // Named `mail_messages`, not `messages` -- the assistant's
+        // conversation turns already claimed that name.
         format!(
             "CREATE TABLE IF NOT EXISTS mail_messages (
                  id               TEXT    PRIMARY KEY NOT NULL,
@@ -1204,20 +875,13 @@ fn v9(d: Dialect) -> Vec<String> {
         // scans to recount a thread without decrypting it.
         "CREATE INDEX IF NOT EXISTS mail_messages_by_thread ON mail_messages (thread_id, date_us)"
             .into(),
-        // What an account's cascade deletes by, and what
-        // `attachment_blob_refs` would otherwise have to join `mailboxes`
-        // to find.
-        "CREATE INDEX IF NOT EXISTS mail_messages_by_account ON mail_messages (account_id)".into(),
         // `remap_packs`' own lookup, once per moved frame during
         // compaction: `WHERE account_id = ? AND pack_id = ? AND
-        // pack_offset = ? AND pack_len = ?`. Without this, only
-        // `mail_messages_by_account` narrows it at all, so compacting one
+        // pack_offset = ? AND pack_len = ?`. Without this, only the
+        // account-and-date index narrows it at all, so compacting one
         // pack -- tens of thousands of remapped frames -- means that many
         // full scans of the account's every message, inside the one write
-        // transaction that also holds the vault's single writer. Version 9
-        // is unreleased (see this file's own module docs), so this lands in
-        // the same step that created the table rather than as a later
-        // migration.
+        // transaction that also holds the vault's single writer.
         "CREATE INDEX IF NOT EXISTS mail_messages_by_pack \
          ON mail_messages (account_id, pack_id, pack_offset)"
             .into(),
@@ -1275,6 +939,8 @@ fn v9(d: Dialect) -> Vec<String> {
                  mailbox_id    TEXT NOT NULL,
                  last_date_us  {int} NOT NULL,
                  unread        {int} NOT NULL DEFAULT 0,
+                 starred       {boolean} NOT NULL DEFAULT {f},
+                 has_attachments  {boolean} NOT NULL DEFAULT {f},
                  PRIMARY KEY (thread_id, mailbox_id)
              )"
         ),
@@ -1341,9 +1007,7 @@ fn v9(d: Dialect) -> Vec<String> {
         // bare `Message`) -- see `jatayu-store-sql::mail::mod`'s `Record`
         // impl for `Op`, which is the one place this column is filled in,
         // and this crate's own module docs for why it exists at all: an
-        // `OpTarget` is sealed, and version 9 is unreleased, so adding a
-        // clear column to this step rather than reaching for a full
-        // migration is the cheaper and equally correct fix.
+        // `OpTarget` is sealed.
         "CREATE INDEX IF NOT EXISTS ops_by_thread ON ops (thread_id, not_before_us DESC)".into(),
         // The standing remote-image allow-list --
         // `jatayu_core::mail::RemoteImageSettings` -- a one-row singleton in
@@ -1382,10 +1046,10 @@ fn v9(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 10: meeting notes -- recordings, transcripts, voiceprints, and
+/// Meeting notes -- recordings, transcripts, voiceprints, and
 /// the settings that decide what gets recorded. See
 /// `docs/plans/meeting-notes.md` and `jatayu_core::meeting`'s own module
-/// docs for the design; this step is the storage half of it.
+/// docs for the design; this is the storage half of it.
 ///
 /// `meeting_settings` is a fourth singleton on the shape `agent_settings`,
 /// `profile` and `mail_remote_image_settings` already are -- a `CHECK` pins
@@ -1429,7 +1093,7 @@ fn v9(d: Dialect) -> Vec<String> {
 /// benefit from that would not also be a reason to decrypt them anyway, so
 /// `MeetingStore::list_voiceprints` returns everything and lets the caller
 /// sort what it has just decrypted.
-fn v10(d: Dialect) -> Vec<String> {
+fn meeting_notes(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![
         format!(
@@ -1471,17 +1135,17 @@ fn v10(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 11: proposals -- work the assistant prepared and did not do. See
+/// Proposals -- work the assistant prepared and did not do. See
 /// `docs/plans/dreaming.md` and `jatayu_core::proposal`.
 ///
-/// Additive, like every step since 7. In the clear: the kind of record, the
+/// In the clear: the kind of record, the
 /// day it would be drawn on (so a calendar week finds its ghosts the way it
 /// finds `time_blocks`, by `target_date`), when it was made and when it
 /// expires, where it stands, and whether it has been looked at. Everything
 /// that says what the proposal *is* stays sealed. `outcome` leads the main
 /// index because every read that matters -- the ghosts, the sweep, the count
 /// -- asks for pending rows first.
-fn v11(d: Dialect) -> Vec<String> {
+fn proposals(d: Dialect) -> Vec<String> {
     let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
     vec![
         format!(
@@ -1504,11 +1168,11 @@ fn v11(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 12: skills -- processes the assistant was given for a certain
+/// Skills -- processes the assistant was given for a certain
 /// kind of request. See `jatayu_core::agent::Skill`'s module docs,
 /// "Skills, and progressive disclosure".
 ///
-/// One table, on the exact shape `routines` already is (`v8`, above): no
+/// One table, on the exact shape `routines` already is (`routines`): no
 /// clear/sealed split at all beyond the two timestamps every table in this
 /// file carries. A scheduler has to pick the due routine out of a whole
 /// table before it has decrypted anything, and still gets nothing to filter
@@ -1519,7 +1183,7 @@ fn v11(d: Dialect) -> Vec<String> {
 /// `memories` already does for its three origins. So the database records
 /// only that some number of processes exist and when they were touched,
 /// never their names, their descriptions or whether they are switched on.
-fn v12(d: Dialect) -> Vec<String> {
+fn skills(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
         "CREATE TABLE IF NOT EXISTS skills (
@@ -1531,22 +1195,22 @@ fn v12(d: Dialect) -> Vec<String> {
     )]
 }
 
-/// Version 13: chat -- the links through which the assistant answers a chat
+/// Chat -- the links through which the assistant answers a chat
 /// service, so a phone can reach it. See `docs/plans/chat.md` and
 /// `jatayu_core::chat`.
 ///
-/// One table, and it is `meeting_settings` (`v10`, above) again: a singleton
+/// One table, and it is `meeting_settings` again: a singleton
 /// pinned to one row by a `CHECK`, holding every link as a single sealed
 /// record. Nothing is in the clear -- not a homeserver's address, not the
 /// account the bot signs in as, not whose messages it answers -- because the
 /// only question ever asked of it is "all of them", on unlock and when
 /// somebody opens Settings → Chat, and neither can use an index. What a link
 /// signs in with is not here at all: it is sealed per link in `record_secrets`
-/// (`v9`), under the owner kind `"chat"`. And which chat a conversation came
+/// (`mail`), under the owner kind `"chat"`. And which chat a conversation came
 /// from is no new column on `conversations` either, for the reason `run_id`
 /// is not one: it is read only after the row is open, and the history list
 /// opens every row for its title anyway.
-fn v13(d: Dialect) -> Vec<String> {
+fn chat(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
         "CREATE TABLE IF NOT EXISTS chat_settings (
@@ -1556,11 +1220,11 @@ fn v13(d: Dialect) -> Vec<String> {
     )]
 }
 
-/// Version 14: the Feed -- the sources somebody follows, what the refresher
+/// The Feed -- the sources somebody follows, what the refresher
 /// learned about each, the stories they brought, and those stories' bodies.
 /// See `docs/plans/feed.md` and `jatayu_core::news`.
 ///
-/// Additive, like every step since 7. Four tables, because four things here
+/// Four tables, because four things here
 /// are written by different hands at different rates:
 ///
 /// - `news_sources` is what a person chose, and nothing a refresh learns is
@@ -1582,7 +1246,7 @@ fn v13(d: Dialect) -> Vec<String> {
 ///
 /// The unique `(source_id, dedupe_key)` index is what makes a refresh
 /// idempotent: an insert that collides is a story already stored.
-fn v14(d: Dialect) -> Vec<String> {
+fn feed(d: Dialect) -> Vec<String> {
     let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
     vec![
         format!(
@@ -1640,17 +1304,17 @@ fn v14(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 15: background jobs -- work the assistant took on because a
+/// Background jobs -- work the assistant took on because a
 /// question needed more time than a turn. See `docs/plans/jobs.md` and
 /// `jatayu_core::job`.
 ///
-/// Additive. One table. In the clear: when a job was asked for and whether
+/// One table. In the clear: when a job was asked for and whether
 /// anybody has looked at it, which is what the list and the count on the app
 /// bar are ordered by. Sealed: its kind and question, where it stands, the
 /// conversation it came from, and everything it said -- so the file can say
 /// that the assistant was asked something at three and nobody has read the
 /// answer, and never what, or whether it worked.
-fn v15(d: Dialect) -> Vec<String> {
+fn jobs(d: Dialect) -> Vec<String> {
     let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
     vec![
         format!(
@@ -1667,18 +1331,18 @@ fn v15(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 16: the models -- which model each size of work runs on, and
+/// The models -- which model each size of work runs on, and
 /// where. See `jatayu_core::llm`.
 ///
-/// One table, and it is `profile` (`v8`) again: a singleton pinned to one
+/// One table, and it is `profile` (`notes_profile_routines`) again: a singleton pinned to one
 /// row by a `CHECK`, holding one sealed record, nothing in the clear. Not a
 /// column on `agent_settings`, because the models stopped being the
 /// assistant's -- research and the quick asks run on them too. Their keys are
-/// not here either: each is sealed per endpoint in `record_secrets` (`v9`),
+/// not here either: each is sealed per endpoint in `record_secrets` (`mail`),
 /// under the owner kind `"model-endpoint"`, and the one `agent_secret` held
 /// is moved there the first time an unlocked vault reads this row and finds
 /// it missing.
-fn v16(d: Dialect) -> Vec<String> {
+fn models(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
         "CREATE TABLE IF NOT EXISTS model_settings (
@@ -1688,14 +1352,14 @@ fn v16(d: Dialect) -> Vec<String> {
     )]
 }
 
-/// Version 17: writing help -- every time the writing shortcut was used over
+/// Writing help -- every time the writing shortcut was used over
 /// text selected in another application, and what came of it. See
 /// `docs/plans/writing-tools.md` and `jatayu_core::writing`.
 ///
-/// Additive. One table. In the clear: only when it was asked, which is what
+/// One table. In the clear: only when it was asked, which is what
 /// the history is ordered by. Sealed: the text that was selected, where,
 /// what was asked of it, what came back and whether it was used.
-fn v17(d: Dialect) -> Vec<String> {
+fn writing_help(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![
         format!(
@@ -1709,17 +1373,17 @@ fn v17(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 18: mail sorting -- the categories a decision model sorts mail
+/// Mail sorting -- the categories a decision model sorts mail
 /// into, as somebody wrote them. See `jatayu_core::mail::sorting`.
 ///
 /// One singleton, in the shape `mail_remote_image_settings` and
-/// `mail_contacts` already are (`v9`): one row, pinned by a `CHECK`, holding
+/// `mail_contacts` already are (`mail`): one row, pinned by a `CHECK`, holding
 /// one sealed record, nothing in the clear -- not even how many categories
 /// there are. Which category a thread was sorted into is sealed inside the
 /// thread's own record rather than a column here or on `threads`: it is
 /// what a row draws, never what a list is filtered by, and the tab a thread
 /// is filed under is already the clear `category` it has always had.
-fn v18(d: Dialect) -> Vec<String> {
+fn mail_sorting(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
         "CREATE TABLE IF NOT EXISTS mail_sorting (
@@ -1729,81 +1393,9 @@ fn v18(d: Dialect) -> Vec<String> {
     )]
 }
 
-/// Version 19: whether a thread is starred or has an attachment, on the rows
-/// a mailbox's list pages over -- what the list's Starred and Attachments
-/// filters read, the way Unread reads `unread` beside them.
-///
-/// Nothing new in the clear: `mail_messages` already holds both, as `flags` and
-/// `has_attachments`, and asking it per row is what this replaces. That table
-/// is large and the answer is scattered through it, so a filter matching little
-/// walked most of a mailbox's rows there, which on a cold disk is a read per
-/// thread. These rows are small and read in order.
-///
-/// Both are of the whole thread, so every mailbox's row says the same thing.
-///
-/// A rebuild rather than `ADD COLUMN` for the reason [`v7`]'s are: `readings`
-/// there is the same shape of step, with the same note on why replaying it is
-/// safe. The two sub-selects are not correlated, so each reads `mail_messages`
-/// through once rather than once per row.
-fn v19(d: Dialect) -> Vec<String> {
-    let (int, boolean, f) = (d.int(), d.boolean(), d.bool_default(false));
-    vec![
-        format!(
-            "CREATE TABLE IF NOT EXISTS thread_mailboxes_v19 (
-                 thread_id        TEXT NOT NULL,
-                 mailbox_id       TEXT NOT NULL,
-                 last_date_us     {int} NOT NULL,
-                 unread           {int} NOT NULL DEFAULT 0,
-                 starred          {boolean} NOT NULL DEFAULT {f},
-                 has_attachments  {boolean} NOT NULL DEFAULT {f},
-                 PRIMARY KEY (thread_id, mailbox_id)
-             )"
-        ),
-        "INSERT INTO thread_mailboxes_v19
-             (thread_id, mailbox_id, last_date_us, unread, starred, has_attachments)
-         SELECT thread_id, mailbox_id, last_date_us, unread,
-                thread_id IN (SELECT thread_id FROM mail_messages WHERE flags & 4 != 0),
-                thread_id IN (SELECT thread_id FROM mail_messages WHERE has_attachments)
-         FROM thread_mailboxes"
-            .into(),
-        "DROP TABLE IF EXISTS thread_mailboxes".into(),
-        "ALTER TABLE thread_mailboxes_v19 RENAME TO thread_mailboxes".into(),
-        "CREATE INDEX IF NOT EXISTS thread_mailboxes_by_mailbox \
-         ON thread_mailboxes (mailbox_id, last_date_us DESC, thread_id)"
-            .into(),
-    ]
-}
-
-/// Version 20: a reply moves a thread up the lists it is filed in.
-///
-/// `thread_mailboxes.last_date_us` was the newest message filed in the mailbox,
-/// and is now that or the newest the person sent in the thread, whichever is
-/// later, except in Trash, Spam and Drafts: see `recompute_thread_mailboxes`,
-/// which only reaches a thread the next time something is written to it. This
-/// brings the rest up to date.
-///
-/// Safe to replay: a row this has already moved is no longer older than what
-/// was sent. Only threads with something in Sent are read through, since this
-/// runs while the vault is opening.
-fn v20() -> Vec<String> {
-    let sent = "SELECT MAX(m.date_us) FROM mail_messages m \
-         JOIN message_mailboxes mm ON mm.message_id = m.id \
-         JOIN mailboxes mb ON mb.id = mm.mailbox_id \
-         WHERE m.thread_id = thread_mailboxes.thread_id AND mb.role = 'sent'";
-    vec![format!(
-        "UPDATE thread_mailboxes SET last_date_us = ({sent}) \
-         WHERE thread_id IN (SELECT m.thread_id FROM mail_messages m \
-             JOIN message_mailboxes mm ON mm.message_id = m.id \
-             JOIN mailboxes mb ON mb.id = mm.mailbox_id WHERE mb.role = 'sent') \
-           AND mailbox_id NOT IN \
-             (SELECT id FROM mailboxes WHERE role IN ('trash', 'spam', 'drafts')) \
-           AND last_date_us < ({sent})"
-    )]
-}
-
-/// Version 21: Settings → Mail writing, what the person has said about how
-/// mail is written for them. One sealed row, the way [`v18`]'s is.
-fn v21(d: Dialect) -> Vec<String> {
+/// Settings → Mail writing, what the person has said about how
+/// mail is written for them. One sealed row, the way [`mail_sorting`]'s is.
+fn mail_writing(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
         "CREATE TABLE IF NOT EXISTS mail_writing (
@@ -1813,13 +1405,13 @@ fn v21(d: Dialect) -> Vec<String> {
     )]
 }
 
-/// Version 22: two sealed singletons, on the pattern of `mail_contacts`.
+/// Two sealed singletons, on the pattern of `mail_contacts`.
 ///
 /// `keep_in_touch` is [`jatayu_core::keepintouch::KeepInTouch`]: the settings
 /// and what a pass remembers between runs. `proposal_traces` is what is left of
 /// the proposals nobody accepted once they are deleted after a week, which is
 /// what keeps the weekly dream's stop list able to see past that week.
-fn v22(d: Dialect) -> Vec<String> {
+fn keep_in_touch(d: Dialect) -> Vec<String> {
     let (int, blob) = (d.int(), d.blob());
     ["keep_in_touch", "proposal_traces"]
         .into_iter()
@@ -1834,12 +1426,12 @@ fn v22(d: Dialect) -> Vec<String> {
         .collect()
 }
 
-/// Version 23: Money -- the banks somebody linked, the accounts they brought
+/// Money -- the banks somebody linked, the accounts they brought
 /// or that are kept by hand, each account's balance day by day, the
 /// transactions, and the categories and rules that sort them. See
 /// `docs/plans/money.md` and `jatayu_core::money`.
 ///
-/// Additive. Seven tables, because seven things here are written by
+/// Seven tables, because seven things here are written by
 /// different hands at different rates, as the Feed's four are:
 ///
 /// - `money_links`: one sign-in at a bank. In the clear: its order and the
@@ -1861,7 +1453,7 @@ fn v22(d: Dialect) -> Vec<String> {
 /// The unique `(account_id, dedupe_key)` index is what makes a sync and an
 /// import idempotent. Days are `YYYY-MM-DD` text, which sorts as dates do in
 /// both dialects.
-fn v23(d: Dialect) -> Vec<String> {
+fn money(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![
         format!(
@@ -1939,7 +1531,7 @@ fn v23(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 24: finding a message already stored by its `Message-ID`.
+/// Finding a message already stored by its `Message-ID`.
 ///
 /// Sync matched a message seen in a second mailbox (Gmail's Sent and All
 /// Mail are the same message) only against what the running sync task had
@@ -1949,7 +1541,7 @@ fn v23(d: Dialect) -> Vec<String> {
 /// telling nothing to anyone without its key. `mail_keyed_accounts` names the
 /// accounts whose existing messages have been keyed and their duplicates
 /// merged, which happens once.
-fn v24(_d: Dialect) -> Vec<String> {
+fn mail_message_keys() -> Vec<String> {
     vec![
         "CREATE TABLE IF NOT EXISTS mail_message_keys (
              account_id  TEXT NOT NULL,
@@ -1967,12 +1559,12 @@ fn v24(_d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 25: Screen time -- which app or site had somebody's attention,
+/// Screen time -- which app or site had somebody's attention,
 /// on which machine, and when; the labels a person gives apps and sites; the
 /// categories those are filed under; and the settings. See
 /// `docs/plans/screentime.md` and `jatayu_core::screentime`.
 ///
-/// Additive. Four tables:
+/// Four tables:
 ///
 /// - `screen_spans`: one unbroken run of one app or site. Not a record kind
 ///   -- written by the thousand a day, never edited -- but sealed the same
@@ -1991,7 +1583,7 @@ fn v24(_d: Dialect) -> Vec<String> {
 ///   decrypting the list, which is a few hundred rows at most.
 /// - `screen_categories`: their order and timestamps.
 /// - `screen_settings`: a singleton on `meeting_settings`' shape.
-fn v25(d: Dialect) -> Vec<String> {
+fn screen_time(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![
         format!(
@@ -2032,11 +1624,11 @@ fn v25(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 26: the accounts whose thread unread counts have been recomputed
+/// The accounts whose thread unread counts have been recomputed
 /// since a draft stopped counting as unread (`recount_draft_unread` in
 /// `mail::write`), so the scan that finds them runs once, as
-/// `mail_keyed_accounts` makes [`v24`]'s keying run once. Additive.
-fn v26() -> Vec<String> {
+/// `mail_keyed_accounts` makes [`mail_message_keys`]'s keying run once.
+fn mail_draft_recount() -> Vec<String> {
     vec![
         "CREATE TABLE IF NOT EXISTS mail_draft_recounted_accounts (
              account_id  TEXT PRIMARY KEY NOT NULL
@@ -2045,14 +1637,12 @@ fn v26() -> Vec<String> {
     ]
 }
 
-/// Version 27: templates -- the shapes a journal entry, a note or a
-/// meeting's notes start from (`jatayu_core::template`). Meeting templates
-/// used to be a list inside the sealed meeting settings; they move here on
-/// first read, which no SQL step can do because only something holding the
-/// key can open those settings. One table on the shape `skills` has (`v12`):
+/// Templates -- the shapes a journal entry, a note or a
+/// meeting's notes start from (`jatayu_core::template`). One table on the
+/// shape `skills` has:
 /// nothing in the clear but the two timestamps, because a template's name
 /// and text say what somebody writes about every day.
-fn v27(d: Dialect) -> Vec<String> {
+fn templates(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
         "CREATE TABLE IF NOT EXISTS templates (
@@ -2064,13 +1654,13 @@ fn v27(d: Dialect) -> Vec<String> {
     )]
 }
 
-/// Version 28: backups -- where copies of the vault go, how often, and what
+/// Backups -- where copies of the vault go, how often, and what
 /// became of the last one (`jatayu_core::backup`). One singleton pinned to
-/// one row, as `model_settings` (`v16`) is, with nothing in the clear, and
+/// one row, as `model_settings` (`models`) is, with nothing in the clear, and
 /// two sealed columns rather than one: a run records its outcome in
 /// `status` while somebody may be saving `settings`, and neither must be
-/// able to overwrite the other. Either can be absent. Additive.
-fn v28(d: Dialect) -> Vec<String> {
+/// able to overwrite the other. Either can be absent.
+fn backups(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![format!(
         "CREATE TABLE IF NOT EXISTS backup_settings (
@@ -2081,11 +1671,11 @@ fn v28(d: Dialect) -> Vec<String> {
     )]
 }
 
-/// Version 29: Files -- the catalog of what is in the files folder and what
+/// Files -- the catalog of what is in the files folder and what
 /// is sealed in the vault, which records refer to which files, albums, and
 /// the settings. See `docs/plans/files.md` and `jatayu_core::files`.
 ///
-/// Additive. Five tables:
+/// Five tables:
 ///
 /// - `files`: one row per file, sealed whole in `data` under its id. What is
 ///   in the clear is what an index is built from, and splits in two by
@@ -2127,7 +1717,7 @@ fn v28(d: Dialect) -> Vec<String> {
 ///
 /// No foreign keys, as nowhere else in this schema: the store deletes a
 /// file's references and memberships in the same transaction as the file.
-fn v29(d: Dialect) -> Vec<String> {
+fn files(d: Dialect) -> Vec<String> {
     let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
     vec![
         format!(
@@ -2199,15 +1789,14 @@ fn v29(d: Dialect) -> Vec<String> {
     ]
 }
 
-/// Version 30: Health (`jatayu_core::health`). Samples are not records:
+/// Health (`jatayu_core::health`). Samples are not records:
 /// `health_series` holds one row per metric per UTC day, keyed by a keyed
 /// hash of the metric (never its name -- "this vault measures glucose" is
 /// a diagnosis) and the day, with two sealed payloads, the samples and the
 /// small summary range reads open instead. Every other table is a record
 /// table on the usual shape, with only ids, times, a dose's medication, a
 /// lab's or document's date and the keyed dedupe keys in the clear.
-/// Additive.
-fn v30(d: Dialect) -> Vec<String> {
+fn health(d: Dialect) -> Vec<String> {
     let (blob, int) = (d.blob(), d.int());
     vec![
         format!(
@@ -2331,14 +1920,246 @@ fn v30(d: Dialect) -> Vec<String> {
     ]
 }
 
+/// Connections -- the MCP servers the assistant may use. See
+/// `docs/plans/connections.md` and `jatayu_core::connection`.
+///
+/// One singleton with two sealed halves, on `backup_settings`' pattern:
+/// `settings`, the person's list, and `states`, what the runtime learned
+/// (each server's tools, the last error). Written by different hands, so
+/// neither may carry a stale copy of the other over it. Nothing in the
+/// clear. Each connection's credentials are a `record_secrets` row under
+/// owner kind `connection`.
+fn connections(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS connections (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             settings    {blob},
+             states      {blob}
+         )"
+    )]
+}
+
+/// What writing help has learned from the replies the person
+/// sent -- `jatayu_core::mail::learning`. One sealed row, the way
+/// [`mail_writing`]'s `mail_writing` is, and beside it rather than inside it: that row
+/// is the person's, saved whole from Settings, and this one is mostly written
+/// by a background pass, so neither may carry a stale copy of the other over
+/// it. Nothing in the clear.
+fn mail_voice_learning(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS mail_voice_learning (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             data        {blob} NOT NULL
+         )"
+    )]
+}
+
+/// Karma's book -- `jatayu_core::karma::KarmaBook`, the day
+/// Karma started. One sealed row, on [`mail_voice_learning`]'s pattern. Karma itself is
+/// worked out from the other records whenever it is asked for, so this is
+/// all there is to keep. Nothing in the clear.
+fn karma_book(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS karma_book (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             data        {blob} NOT NULL
+         )"
+    )]
+}
+
+/// Podcasts, Up Next, and the Feed's memory of what was read
+/// and heard -- see `docs/plans/podcasts.md` and
+/// `jatayu_core::news::listening`.
+///
+/// - `news_story_files`: the stories that link files (an episode downloaded,
+///   a transcript, an article kept), one row each, with whether one of them
+///   is the downloaded episode -- what clean-up looks at. Clear, so the references
+///   table and clean-up can find them without decrypting every story, and so
+///   expiry can leave them alone. A side table rather than a column on
+///   `news_stories` for [`assistant`]'s reason: `ADD COLUMN` cannot be written
+///   idempotently in SQL both engines accept.
+/// - `feed_settings`: one sealed row, on [`mail_voice_learning`]'s pattern.
+/// - `feed_queue`, `feed_consumed`, `feed_ranks`: one row per thing, keyed
+///   in the clear by `jatayu_core::news::ContentRef::key` (`story:<id>`,
+///   `file:<id>`, `item:<id>` -- an id and nothing else). The queue's order
+///   and a consumption's last time are clear for their `ORDER BY`.
+fn feed_memory(d: Dialect) -> Vec<String> {
+    let (blob, int, boolean, f) = (d.blob(), d.int(), d.boolean(), d.bool_default(false));
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS news_story_files (
+                 story_id    TEXT    PRIMARY KEY NOT NULL,
+                 media       {boolean} NOT NULL DEFAULT {f}
+             )"
+        ),
+        format!(
+            "CREATE TABLE IF NOT EXISTS feed_settings (
+                 id          {int} PRIMARY KEY CHECK (id = 1),
+                 data        {blob} NOT NULL
+             )"
+        ),
+        format!(
+            "CREATE TABLE IF NOT EXISTS feed_queue (
+                 id          TEXT    PRIMARY KEY NOT NULL,
+                 target      TEXT    NOT NULL UNIQUE,
+                 sort_order  {int} NOT NULL,
+                 added_us    {int} NOT NULL,
+                 data        {blob} NOT NULL
+             )"
+        ),
+        "CREATE INDEX IF NOT EXISTS feed_queue_by_order ON feed_queue (sort_order, added_us)"
+            .into(),
+        format!(
+            "CREATE TABLE IF NOT EXISTS feed_consumed (
+                 id          TEXT    PRIMARY KEY NOT NULL,
+                 target      TEXT    NOT NULL UNIQUE,
+                 last_us     {int} NOT NULL,
+                 finished    {boolean} NOT NULL DEFAULT {f},
+                 data        {blob} NOT NULL
+             )"
+        ),
+        "CREATE INDEX IF NOT EXISTS feed_consumed_by_time ON feed_consumed (last_us)".into(),
+        format!(
+            "CREATE TABLE IF NOT EXISTS feed_ranks (
+                 target      TEXT    PRIMARY KEY NOT NULL,
+                 ranked_us   {int} NOT NULL,
+                 data        {blob} NOT NULL
+             )"
+        ),
+    ]
+}
+
+/// Two indexes for mail's hot reads. Nothing in the clear that was not
+/// already.
+///
+/// - `mail_messages_by_account_date`: one account's messages by date --
+///   `messages_between`, which the Feed's newsletters, the Overview's mail
+///   cards and keep-in-touch read a window of, walked every message of the
+///   account and sorted it. Its first column also answers every
+///   `account_id = ?` question, the account cascade among them.
+/// - `threads_by_id_snooze_cat`: what a thread list asks of each row it
+///   joins -- not snoozed, of a category -- answered from the index, so a
+///   row that does not qualify is passed over without reading the sealed
+///   thread beside it, and category counts never read a thread at all. The
+///   order of the columns is what lets the planner use it for both.
+fn mail_hot_indexes() -> Vec<String> {
+    vec![
+        "CREATE INDEX IF NOT EXISTS mail_messages_by_account_date \
+         ON mail_messages (account_id, date_us)"
+            .into(),
+        "CREATE INDEX IF NOT EXISTS threads_by_id_snooze_cat \
+         ON threads (id, snoozed_until_us, category)"
+            .into(),
+    ]
+}
+
+/// The assistant's book --
+/// `jatayu_core::agent::proactive::AssistantBook`: the person's priorities and
+/// pauses, the note the assistant keeps on their life, each time it reached
+/// them and what came of it, and each day's first and last sign of the
+/// person. One sealed row on [`karma_book`]'s pattern. Nothing in the clear.
+fn assistant_book(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS assistant_book (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             data        {blob} NOT NULL
+         )"
+    )]
+}
+
+/// The setup wizard's record -- `jatayu_core::setup::SetupProgress`:
+/// how far the wizard got, what the interview was told and which apps are
+/// switched off. One sealed row on [`karma_book`]'s pattern. Nothing in the clear.
+fn setup_progress(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS setup_progress (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             data        {blob} NOT NULL
+         )"
+    )]
+}
+
+/// Recently deleted -- `jatayu_core::trash`: what a delete
+/// removed, kept sealed for the retention period so it can be put back. In
+/// the clear only when it was deleted, which the hourly sweep is queried by;
+/// the summary a list shows and the payload that restores it are sealed
+/// apart.
+fn trash(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS trash (
+                 id          TEXT  PRIMARY KEY NOT NULL,
+                 deleted_us  {int} NOT NULL,
+                 summary     {blob} NOT NULL,
+                 data        {blob} NOT NULL
+             )"
+        ),
+        "CREATE INDEX IF NOT EXISTS trash_by_deleted ON trash (deleted_us)".into(),
+    ]
+}
+
+/// Notices -- `jatayu_core::notice`: everything the assistant
+/// tells the person, through one router. One singleton with two sealed
+/// halves, on `connections`' pattern: `settings`, the person's standing
+/// requests and choices, and `log`, what the router saw and where it went.
+/// Written by different hands, so neither may carry a stale copy of the
+/// other over it. Nothing in the clear.
+fn notices(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![format!(
+        "CREATE TABLE IF NOT EXISTS notices (
+             id          {int} PRIMARY KEY CHECK (id = 1),
+             settings    {blob},
+             log         {blob}
+         )"
+    )]
+}
+
+/// The `blobs` table, for a backend that keeps attachments in the database.
+///
+/// Deliberately outside the [`baseline`], because it is not part of
+/// the record schema: it belongs to the media layer, exactly as the `media/`
+/// directory belongs to [`FileBlobStore`](jatayu_core::FileBlobStore) and
+/// is created by it on open rather than by a migration. A SQLite vault never
+/// has this table; a Postgres one creates it the first time it is opened.
+pub fn blobs_table(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS blobs (
+                 id          TEXT    PRIMARY KEY NOT NULL,
+                 byte_len    {int} NOT NULL,
+                 created_us  {int} NOT NULL,
+                 data        {blob} NOT NULL
+             )"
+        ),
+        // Garbage collection asks "what is old enough to delete", which is a
+        // scan of this column and nothing else.
+        "CREATE INDEX IF NOT EXISTS blobs_by_age ON blobs (created_us)".into(),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn every_version_has_a_step() {
-        assert_eq!(steps(Dialect::Sqlite).len() as i64, SCHEMA_VERSION);
-        assert_eq!(steps(Dialect::Postgres).len() as i64, SCHEMA_VERSION);
+    fn the_baseline_is_one_list_of_creates_in_both_dialects() {
+        // Nothing but `CREATE`: no data moves, no rebuilds, no drops. A fresh
+        // database is the only thing that ever runs it.
+        for d in [Dialect::Sqlite, Dialect::Postgres] {
+            let statements = baseline(d);
+            assert!(statements.len() > 100);
+            for sql in &statements {
+                assert!(sql.trim_start().starts_with("CREATE "), "not a create: {sql}");
+            }
+        }
     }
 
     #[test]
@@ -2346,9 +2167,8 @@ mod tests {
         // The check that keeps the schemas from drifting: strip the type
         // words out of both and what is left must be identical, table for
         // table, column for column, index for index.
-        let normalise = |sqls: Vec<Vec<String>>| {
-            sqls.concat()
-                .join("\n")
+        let normalise = |sqls: Vec<String>| {
+            sqls.join("\n")
                 .replace("BYTEA", "@blob")
                 .replace("BLOB", "@blob")
                 .replace("DOUBLE PRECISION", "@real")
@@ -2364,7 +2184,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        assert_eq!(normalise(steps(Dialect::Sqlite)), normalise(steps(Dialect::Postgres)));
+        assert_eq!(normalise(baseline(Dialect::Sqlite)), normalise(baseline(Dialect::Postgres)));
     }
 
     #[test]
@@ -2374,7 +2194,7 @@ mod tests {
         // is the part most likely to grow a CHECK constraint with prose in
         // it, so it is checked here; the domain queries are checked by
         // running the conformance suite against both dialects.
-        for sql in steps(Dialect::Postgres).concat().iter().chain(&blobs_table(Dialect::Postgres)) {
+        for sql in baseline(Dialect::Postgres).iter().chain(&blobs_table(Dialect::Postgres)) {
             assert!(!sql.contains('?'), "DDL must not contain a question mark: {sql}");
         }
     }
@@ -2386,7 +2206,7 @@ mod tests {
         // place in the trash and a sealed file has none. Both dialects say
         // it the same way, which the test above already holds them to.
         for d in [Dialect::Sqlite, Dialect::Postgres] {
-            let index = v29(d)
+            let index = files(d)
                 .into_iter()
                 .find(|sql| sql.contains("files_by_path"))
                 .expect("an index on a file's path");
@@ -2404,7 +2224,7 @@ mod tests {
         // The clear-column policy in `jatayu_core::store::files`, as the
         // table states it: what only a plain file has is nullable, and what
         // every file has is not.
-        let files = v29(Dialect::Sqlite).remove(0);
+        let files = files(Dialect::Sqlite).remove(0);
         let column = |name: &str| {
             files
                 .lines()
@@ -2434,8 +2254,8 @@ mod tests {
     fn the_blobs_table_is_not_part_of_the_record_schema() {
         // It belongs to the media layer and is created on open, so a vault
         // that keeps its attachments in files never grows one. If it ever
-        // moves into a numbered step, this fails and says to think again.
-        let ddl = steps(Dialect::Postgres).concat().join(" ");
+        // moves into the baseline, this fails and says to think again.
+        let ddl = baseline(Dialect::Postgres).join(" ");
         assert!(!ddl.contains("blobs"));
     }
 }

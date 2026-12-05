@@ -1142,11 +1142,11 @@
             ]
           },
           "readsAlerts": {
-            "description": "Written by a sync that reads [`Event::alerts`] -- every sync since\nthey existed, which sets it in [`crate::vault::Vault::sync_account_calendar`]\nrather than in each adapter. A cursor without it was left by an older\nsync whose events have no alerts and whose token would only ever\nre-list what changed since, so unlock throws such a cursor away once\nand the next sync lists the whole window again. See\n`Vault::carry_over_alert_resync`.",
+            "description": "Written by every sync, which reads [`Event::alerts`]: set in\n[`crate::vault::Vault::sync_account_calendar`] rather than in each\nadapter, so a cursor says what the events it listed carry.",
             "type": "boolean"
           },
           "readsGuests": {
-            "description": "The same, for [`Event::guests`]: written by every sync since events\ncarried their guests' answers, and a cursor without it is thrown away\nonce at unlock so the whole window is listed again.",
+            "description": "The same, for [`Event::guests`] and their answers.",
             "type": "boolean"
           },
           "recurringHrefs": {
@@ -2983,7 +2983,7 @@
           },
           {
             "const": "health",
-            "description": "A clinical document or a meal's photograph kept by Health. Always\nsealed when Health adds it (Hari's call: what a clinician gave\nsomebody stays in the vault), and out of the assistant's file tools,\nwhich have Health's own gates to answer to instead.",
+            "description": "A clinical document or a meal's photograph kept by Health. Always\nsealed when Health adds it (what a clinician gave somebody stays\nin the vault), and out of the assistant's file tools,\nwhich have Health's own gates to answer to instead.",
             "type": "string"
           },
           {
@@ -3530,7 +3530,7 @@
           },
           {
             "const": "health",
-            "description": "A clinical document or a meal's photograph kept by Health. Always\nsealed when Health adds it (Hari's call: what a clinician gave\nsomebody stays in the vault), and out of the assistant's file tools,\nwhich have Health's own gates to answer to instead.",
+            "description": "A clinical document or a meal's photograph kept by Health. Always\nsealed when Health adds it (what a clinician gave somebody stays\nin the vault), and out of the assistant's file tools,\nwhich have Health's own gates to answer to instead.",
             "type": "string"
           },
           {
@@ -5579,289 +5579,6 @@
         },
         "type": "object"
       },
-      "Metric": {
-        "oneOf": [
-          {
-            "enum": [
-              "steps",
-              "walking_running_distance",
-              "cycling_distance",
-              "swimming_distance",
-              "active_energy",
-              "basal_energy",
-              "exercise_time",
-              "stand_time",
-              "flights_climbed",
-              "time_in_daylight",
-              "heart_rate",
-              "resting_heart_rate",
-              "walking_heart_rate",
-              "heart_rate_recovery",
-              "vo2_max",
-              "respiratory_rate",
-              "oxygen_saturation",
-              "weight",
-              "body_fat",
-              "lean_body_mass",
-              "bmi",
-              "height",
-              "waist_circumference",
-              "body_temperature",
-              "blood_pressure_systolic",
-              "blood_pressure_diastolic",
-              "blood_glucose",
-              "insulin_basal",
-              "insulin_bolus",
-              "dietary_energy",
-              "dietary_carbs",
-              "dietary_protein",
-              "dietary_fat",
-              "dietary_fiber",
-              "dietary_sugar",
-              "dietary_sodium",
-              "dietary_caffeine",
-              "water",
-              "mindful_minutes"
-            ],
-            "type": "string"
-          },
-          {
-            "const": "stand_hour",
-            "description": "One sample per hour stood in (value 1), Apple's stand ring.",
-            "type": "string"
-          },
-          {
-            "const": "heart_rate_variability",
-            "description": "SDNN, milliseconds -- what Apple Watch measures.",
-            "type": "string"
-          },
-          {
-            "const": "wrist_temperature",
-            "description": "The wrist's temperature while asleep, °C, as Apple Watch records it.",
-            "type": "string"
-          },
-          {
-            "const": "sleep_stage",
-            "description": "A category metric: each sample is one stretch of one\n[`SleepStage`](super::SleepStage), its value the stage's\n[`code`](super::SleepStage::code).",
-            "type": "string"
-          }
-        ]
-      },
-      "Period": {
-        "description": "The calendar span a [`Target`] is counted over.\n\nCalendar-aligned rather than rolling: \"this week\" starts on the week's\nfirst day and \"this year\" on the first of January, because that is how\npeople plan, and a rolling seven days never says when it starts over.\nWhich day a week starts on is a setting of the interface, so anything\nhere that needs it takes it as a parameter.",
-        "enum": [
-          "day",
-          "week",
-          "month",
-          "quarter",
-          "year"
-        ],
-        "type": "string"
-      },
-      "Purpose": {
-        "description": "What a record is *for*.\n\nPointing at an area directly is not a degraded case of pointing at a goal.\nReading to a child at bedtime serves family and no particular outcome, and\nan hour of it should count against that area rather than against nothing\nat all.",
-        "oneOf": [
-          {
-            "properties": {
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "type": {
-                "const": "goal",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "id"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Tagged `\"role\"` in every sealed payload written before areas were\nrenamed from roles, which the alias reads.",
-            "properties": {
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "type": {
-                "const": "area",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "id"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "Stat": {
-        "description": "How a series query adds samples up.",
-        "oneOf": [
-          {
-            "description": "The metric's own default ([`metric::MetricInfo::stat`]).",
-            "properties": {
-              "type": {
-                "const": "auto",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "sum",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "mean",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "min",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "max",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "last",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "count",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Share of covered time (or of readings, for a series without\ndurations) inside `low..=high`, 0..=1. Whole canonical units, so the\nenum stays `Eq` for [`crate::tracker::TrackerSource`].",
-            "properties": {
-              "high": {
-                "format": "int32",
-                "type": "integer"
-              },
-              "low": {
-                "format": "int32",
-                "type": "integer"
-              },
-              "type": {
-                "const": "inRange",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "low",
-              "high"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "Tally": {
-        "description": "What a [`Target`] counts within its period.",
-        "oneOf": [
-          {
-            "const": "value",
-            "description": "The period's value under the tracker's [`Aggregate`]: minutes summed,\ndoses summed, severity averaged. \"At most an hour of TV a day.\"",
-            "type": "string"
-          },
-          {
-            "const": "days",
-            "description": "Days in the period with something recorded. \"Run three times a\nweek\" — where a 25-minute run and a 60-minute one are both a run.\n\nThe only tally a [`Check`](TrackerKind::Check) has, since a tick has\nno value worth adding up.",
-            "type": "string"
-          }
-        ]
-      },
-      "Target": {
-        "description": "How much, over which period: the intention a tracker is measured against.\n\nOne shape for what used to be two fields. A daily `target` (\"30 minutes\")\nwas `Target { min: 30, per: Day }`, and a `cadence` (\"three times a\nweek\") was `Target { min: 3, per: Week, tally: Days }` — and the two\nbetween them could not say \"at most an hour of TV a day\", \"between one\nand two hours of piano a week\" or \"twelve books this year\".\n\nA bound is inclusive at both ends and at least one is required. A\nmaximum of zero is a real bound (\"no TV at all\"); a minimum of zero is\nno bound and is dropped by [`normalize`](Target::normalize).",
-        "properties": {
-          "max": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "min": {
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "per": {
-            "$ref": "#/$defs/Period",
-            "default": "day"
-          },
-          "tally": {
-            "$ref": "#/$defs/Tally",
-            "default": "value"
-          },
-          "tiny": {
-            "description": "The tiny version: a value below `min` that still counts as keeping\nthe target -- five minutes of a thirty-minute walk, one page of\ntwenty. Counts as a hit for streaks, consistency and Karma, so a hard\nday keeps the habit alive instead of breaking it. Only for a target\nwith a `min`; below it, and above zero. See\n`docs/plans/behaviour-change.md`.",
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
       "TemplateRule": {
         "description": "One of a journal's rules: on these days, this template.",
         "properties": {
@@ -5878,229 +5595,6 @@
           "template"
         ],
         "type": "object"
-      },
-      "Tracker": {
-        "description": "A thing you have decided to record.\n\nA record of its own in the vault, like a library\n[`Kind`](crate::library::Kind) — not a field inside one journal. It was\nthe latter until the purpose domain arrived, and the change is what lets\na habit be the *measure* of a goal: \"meditate daily\" cannot belong to\nyour work journal or your personal one, it belongs to you, and a habits\nview had to reach through every journal to find it.\n\nWhich journals draw its chip is a per-journal choice, held in\n[`Journal::shown_trackers`](crate::model::Journal::shown_trackers).",
-        "properties": {
-          "archived": {
-            "default": false,
-            "type": "boolean"
-          },
-          "color": {
-            "default": "",
-            "type": "string"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "defaultValue": {
-            "default": 1.0,
-            "format": "double",
-            "type": "number"
-          },
-          "icon": {
-            "default": "",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "karma": {
-            "default": null,
-            "format": "int32",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "kind": {
-            "$ref": "#/$defs/TrackerKind"
-          },
-          "name": {
-            "type": "string"
-          },
-          "onCalendar": {
-            "default": false,
-            "type": "boolean"
-          },
-          "purpose": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Purpose"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "scaleMax": {
-            "default": 10.0,
-            "format": "double",
-            "type": "number"
-          },
-          "sortOrder": {
-            "default": 0,
-            "format": "int32",
-            "type": "integer"
-          },
-          "source": {
-            "$ref": "#/$defs/TrackerSource",
-            "default": {
-              "type": "manual"
-            }
-          },
-          "targets": {
-            "default": [],
-            "items": {
-              "$ref": "#/$defs/Target"
-            },
-            "type": "array"
-          },
-          "unit": {
-            "default": "",
-            "type": "string"
-          },
-          "updatedAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "kind",
-          "createdAt",
-          "updatedAt"
-        ],
-        "type": "object"
-      },
-      "TrackerKind": {
-        "description": "What sort of thing is being recorded.\n\nA closed set of four, chosen to cover what a day actually produces: a\nthing you did or didn't do, a substance you took, a symptom you felt, and\na quantity you accumulated. User-defined kinds were considered and\nrejected for the reason [`TaskStatus`](crate::task::TaskStatus) is closed\ntoo — an open set makes cross-journal analysis unanswerable, and the\nescape hatch for anything unusual is [`Amount`](TrackerKind::Amount) with\na unit of your choosing.",
-        "oneOf": [
-          {
-            "const": "check",
-            "description": "Done or not done. Habits: floss, walk the dog, no phone in bed.",
-            "type": "string"
-          },
-          {
-            "const": "dose",
-            "description": "Something taken, in a dose. Medication and supplements.\n\nSeveral a day is normal and each is its own reading, so \"did I take\nthe second one\" is answerable and the day's total is a sum.",
-            "type": "string"
-          },
-          {
-            "const": "scale",
-            "description": "Something felt, on a `0..=scale_max` severity scale. Pain, symptoms,\nmood. Several a day is normal here too — a headache that eases is two\nreadings, not one overwritten.",
-            "type": "string"
-          },
-          {
-            "const": "amount",
-            "description": "A quantity. Minutes exercised, pages read, glasses of water.",
-            "type": "string"
-          }
-        ]
-      },
-      "TrackerSource": {
-        "description": "Where a tracker's numbers come from.\n\nMost trackers are [`Manual`](TrackerSource::Manual): somebody records a\nreading. The others are *derived*: their readings are computed, at query\ntime, from records the vault already keeps, which is what lets \"twelve\nbooks this year\" or \"an hour or two of piano a week\" be a tracker with a\ntarget like any other — charted, streaked and asked about by the\nassistant through the same calls — without anybody writing the same\nfact down twice.\n\nDerived readings are never stored, so they cannot go stale when a block\nis moved or a finish date corrected, and they cannot be written: the\nvault refuses a reading against a derived tracker.",
-        "oneOf": [
-          {
-            "description": "Readings are recorded by hand. Everything before this existed.",
-            "properties": {
-              "type": {
-                "const": "manual",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Minutes of actual time blocks filed under the tracker's own\n[`purpose`](Tracker::purpose), by the block's own pointer or its\ntask's or project's — the chain the balance report follows. A\ntracker filed under an area counts that area's goals too.",
-            "properties": {
-              "type": {
-                "const": "time",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Library items got to the end of — a finish or a re-read — counted on\nthe day of the log entry. Every shelf when `kind_id` is `None`.\n\nCounted by shelf rather than by what is filed under the goal:\n\"twelve books this year\" means every book, and nobody should have to\nfile each one to have it count.",
-            "properties": {
-              "kindId": {
-                "format": "uuid",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "type": {
-                "const": "finished",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Minutes of screen time per day, from the Screen time app: every app\nand site when both are `None`, else one category's, or one app's or\nsite's by its item key (`site:youtube.com`, see\n[`crate::screentime::item_key`]). Counted in this machine's time\nzone.\n\nBy key rather than by label id: a label can be reset or deleted, a\nkey is what the app or site *is*, so the goal keeps counting whatever\nhappens to its label. A category that is deleted leaves the tracker\ncounting nothing -- `Vault::delete_screen_category` refuses while one\nmeasures it.\n\n\"Under an hour of social a day\" is a max target on one of these.",
-            "properties": {
-              "category": {
-                "format": "uuid",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "item": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "type": {
-                "const": "screenTime",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "One value a day from the Health app: a metric's day under `stat` --\nsteps summed, resting heart rate averaged, the share of glucose in\nrange -- in the metric's canonical unit, counted in this machine's\ntime zone. \"8,000 steps a day\" and \"time in range above 70%\" are\ntargets on one of these.",
-            "properties": {
-              "metric": {
-                "$ref": "#/$defs/Metric"
-              },
-              "stat": {
-                "$ref": "#/$defs/Stat",
-                "default": {
-                  "type": "auto"
-                }
-              },
-              "type": {
-                "const": "health",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "metric"
-            ],
-            "type": "object"
-          }
-        ]
       },
       "When": {
         "description": "When a [`TemplateRule`] applies. Weekdays are ISO-numbered: 1 is Monday,\n7 is Sunday.",
@@ -6286,13 +5780,6 @@
       "templates": {
         "$ref": "#/$defs/JournalTemplates",
         "description": "Which template each day's entry starts from: a default, and rules for\nparticular days. See [`JournalTemplates`]."
-      },
-      "trackers": {
-        "description": "Definitions written by a build before trackers became vault records.\n\nRead once, on unlock, moved into the trackers table, and then left\nempty forever. It is kept — rather than dropped, which `serde` would\ndo silently — so that the move can happen at all: this field is the\nonly place those definitions exist, and they are inside a sealed\npayload that no SQL migration can read.",
-        "items": {
-          "$ref": "#/$defs/Tracker"
-        },
-        "type": "array"
       },
       "updatedAt": {
         "format": "date-time",
@@ -17796,7 +17283,7 @@
         ]
       },
       "Target": {
-        "description": "How much, over which period: the intention a tracker is measured against.\n\nOne shape for what used to be two fields. A daily `target` (\"30 minutes\")\nwas `Target { min: 30, per: Day }`, and a `cadence` (\"three times a\nweek\") was `Target { min: 3, per: Week, tally: Days }` — and the two\nbetween them could not say \"at most an hour of TV a day\", \"between one\nand two hours of piano a week\" or \"twelve books this year\".\n\nA bound is inclusive at both ends and at least one is required. A\nmaximum of zero is a real bound (\"no TV at all\"); a minimum of zero is\nno bound and is dropped by [`normalize`](Target::normalize).",
+        "description": "How much, over which period: the intention a tracker is measured against.\n\nOne shape for every kind of aim: a daily amount (\"30 minutes\") is\n`Target { min: 30, per: Day }`, \"three times a week\" is\n`Target { min: 3, per: Week, tally: Days }`, and it also says \"at most an\nhour of TV a day\", \"between one and two hours of piano a week\" or\n\"twelve books this year\".\n\nA bound is inclusive at both ends and at least one is required. A\nmaximum of zero is a real bound (\"no TV at all\"); a minimum of zero is\nno bound and is dropped by [`normalize`](Target::normalize).",
         "properties": {
           "max": {
             "format": "double",
@@ -17962,10 +17449,12 @@
     "properties": {
       "archived": {
         "default": false,
+        "description": "Retired: kept for its history, gone from the day's chips.\n\nThe alternative — deleting the tracker — would take a year of\nreadings with it, which is the wrong answer to \"I stopped taking\nthis in March\".",
         "type": "boolean"
       },
       "color": {
         "default": "",
+        "description": "`#rrggbb`. Unlike the calendar — where colour is spoken for — a\ntracker's colour is its own identity in a row of chips.",
         "type": "string"
       },
       "createdAt": {
@@ -17974,11 +17463,13 @@
       },
       "defaultValue": {
         "default": 1.0,
+        "description": "What the input prefills, and the step its plus/minus buttons take:\nthe usual dose, the usual session. Ignored by\n[`Check`](TrackerKind::Check).",
         "format": "double",
         "type": "number"
       },
       "icon": {
         "default": "",
+        "description": "A name from the interface's tracker icon set, e.g. `pill`. Unknown\nnames fall back to a dot rather than to nothing, so a vault written\nby a later build with more icons still draws.",
         "type": "string"
       },
       "id": {
@@ -17986,7 +17477,7 @@
         "type": "string"
       },
       "karma": {
-        "default": null,
+        "description": "Karma on a day this counts, signed: positive for a habit being built,\nearned on a day it is kept; negative for one being broken -- a drink,\na cigarette -- lost on a day it happens (or, with a daily maximum, a\nday over it). `None` is [`crate::karma::default_points`], `Some(0)`\nis \"nothing either way\". Held to ±[`crate::karma::HABIT_LIMIT`].",
         "format": "int32",
         "type": [
           "integer",
@@ -18001,6 +17492,7 @@
       },
       "onCalendar": {
         "default": false,
+        "description": "Draw this tracker's readings on the calendar.\n\nOff by default, and per tracker rather than per kind, because the\nquestion it answers is \"is the *time* of this real?\". A migraine at\n14:20 belongs on a grid. \"Flossed\", ticked at bedtime for the whole\nday, is a pin at an hour that means nothing.",
         "type": "boolean"
       },
       "purpose": {
@@ -18012,26 +17504,26 @@
             "type": "null"
           }
         ],
-        "default": null
+        "description": "What this measures, if it measures a goal.\n\nA run tracker under \"run 10k without stopping\" is evidence the goal\nis alive in a way no task can be: the goal has no work under it and\nnever will, and the only thing that says it is being pursued is that\nthe number keeps arriving."
       },
       "scaleMax": {
         "default": 10.0,
+        "description": "Top of the severity range for a [`Scale`](TrackerKind::Scale).",
         "format": "double",
         "type": "number"
       },
       "sortOrder": {
         "default": 0,
+        "description": "Manual ordering within the journal.",
         "format": "int32",
         "type": "integer"
       },
       "source": {
         "$ref": "#/$defs/TrackerSource",
-        "default": {
-          "type": "manual"
-        }
+        "description": "Where the readings come from. See [`TrackerSource`]."
       },
       "targets": {
-        "default": [],
+        "description": "What this is meant to come to, if anything: \"at least 3 days a\nweek\", \"at most 60 min a day\", \"at least 12 a year\".\n\nEmpty means nothing is asked of it — a dose is taken when it is\ntaken and a symptom is felt when it is felt, and neither has a\nstreak. More than one is allowed, because \"run 30 minutes, three\ntimes a week\" is two targets: an amount a day and days a week. The\nfirst is the one a view with room for one draws.",
         "items": {
           "$ref": "#/$defs/Target"
         },
@@ -18039,6 +17531,7 @@
       },
       "unit": {
         "default": "",
+        "description": "Shown after the value: `mg`, `min`, `pages`. Empty for a check.",
         "type": "string"
       },
       "updatedAt": {
@@ -18193,7 +17686,7 @@
             "type": "integer"
           },
           "label": {
-            "description": "\"Priya Raman\", \"Unknown 1\", or the owner's name.",
+            "description": "\"Petra Raman\", \"Unknown 1\", or the owner's name.",
             "type": "string"
           },
           "voiceprintId": {

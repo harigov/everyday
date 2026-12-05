@@ -1064,7 +1064,7 @@ pub mod samples {
             (
                 "Needs you",
                 message(
-                    "Priya Natarajan <priya@acme-legal.com>",
+                    "Petra Natarajan <petra@acme-legal.com>",
                     "to",
                     "Contract redlines -- need your sign-off by Thursday",
                     "Hi, I've attached the final redlines. Could you review clause 7 and confirm \

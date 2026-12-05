@@ -170,7 +170,7 @@ fn full_source() -> HealthSource {
     HealthSource {
         id: HealthSourceId::new(),
         connector: Connector::HealthAutoExport,
-        name: "Hari's iPhone".into(),
+        name: "Sam's iPhone".into(),
         paused: true,
         status: SourceStatus {
             last_received_at: Some(t(10)),
@@ -1118,7 +1118,7 @@ fn a_source_round_trips_every_field(health: &dyn HealthStore) {
     // Replaced by id: a paused source resumed, what it heard forgotten.
     full.paused = false;
     full.status = SourceStatus::default();
-    full.name = "Hari's other iPhone".into();
+    full.name = "Sam's other iPhone".into();
     full.updated_at = t(20);
     health.put_source(&full).unwrap();
     assert_eq!(health.list_sources().unwrap().len(), 2, "put must not duplicate");
@@ -2060,7 +2060,7 @@ fn garbage_collection_keeps_what_health_holds(store: &dyn JournalStore, health: 
 }
 
 fn unicode_survives_a_health_round_trip(health: &dyn HealthStore) {
-    let mut source = source("Hari\u{2019}s \u{7b14}\u{8bb0}\u{672c} \u{231a}", 0);
+    let mut source = source("Sam\u{2019}s \u{7b14}\u{8bb0}\u{672c} \u{231a}", 0);
     source.status.devices = vec!["\u{1f4f1} iPhone".into()];
     health.put_source(&source).unwrap();
     assert_eq!(health.get_source(source.id).unwrap(), source);
@@ -2104,12 +2104,12 @@ fn unicode_survives_a_health_round_trip(health: &dyn HealthStore) {
     assert_eq!(health.workout_by_key("k-\u{6d41}").unwrap(), Some(run.clone()));
 
     let mut day = row("\u{6d41}", d(1), 61.0);
-    day.data.sources = vec!["Hari\u{2019}s \u{231a}".into()];
+    day.data.sources = vec!["Sam\u{2019}s \u{231a}".into()];
     put_rows(health, std::slice::from_ref(&day));
     assert_eq!(health.series_days("\u{6d41}", d(1), d(1)).unwrap(), vec![day.data.clone()]);
 
     let settings = HealthSettings {
-        priority: vec!["Hari\u{2019}s \u{231a}".into(), "\u{1f4f1}".into()],
+        priority: vec!["Sam\u{2019}s \u{231a}".into(), "\u{1f4f1}".into()],
         ..HealthSettings::default()
     };
     health.put_health_settings(&settings).unwrap();

@@ -1101,21 +1101,11 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 /// An app id as the tables key it: lower-case, trimmed, and the ids to try
-/// in turn -- as given, then without a trailing `.exe` or `.desktop`, then,
-/// for this application under an id it had under either former name (Every
-/// Day's, Karma Yoga's: [`crate::legacy::screen_app_id`]), its id now, so the
-/// hours spent in it then are filed and named as they are today. The tables
-/// list only the current ids; every former one reaches them through here.
+/// in turn -- as given, then without a trailing `.exe` or `.desktop`.
 fn app_ids(app: &str) -> impl Iterator<Item = String> {
     let id = app.trim().to_lowercase();
     let bare = id.strip_suffix(".exe").or_else(|| id.strip_suffix(".desktop")).map(str::to_string);
-    let renamed = |from: &str| {
-        let now = crate::legacy::screen_app_id(from);
-        (now != from).then_some(now)
-    };
-    let renamed_id = renamed(&id);
-    let renamed_bare = bare.as_deref().and_then(renamed);
-    std::iter::once(id).chain(bare).chain(renamed_id).chain(renamed_bare)
+    std::iter::once(id).chain(bare)
 }
 
 fn lookup(table: &'static [(&'static str, &'static str)], key: &str) -> Option<&'static str> {
@@ -1273,20 +1263,12 @@ mod tests {
         }
     }
 
-    /// This application, under any id either former name gave it on any
-    /// platform, is suggested and named as it is now.
+    /// This application is suggested and named as Jatayu, however the id is cased.
     #[test]
-    fn this_application_under_a_former_id_is_suggested_and_named_as_now() {
-        let now = (suggest("app:jatayu-app"), friendly_name("jatayu-app"));
-        assert_eq!(now, (Some("utilities"), Some("Jatayu")));
-        for former in crate::legacy::FORMERS {
-            for (old, _) in former.screen_app_ids {
-                assert_eq!(suggest(&format!("app:{old}")), now.0, "{old}");
-                assert_eq!(friendly_name(old), now.1, "{old}");
-            }
-        }
-        for old in ["KarmaYoga-App", "karmayoga-app.desktop", "app.karmayogi.KarmaYoga"] {
-            assert_eq!(friendly_name(old), Some("Jatayu"), "{old}");
+    fn this_application_is_suggested_and_named() {
+        for id in ["jatayu-app", "Jatayu-App", "jatayu-app.desktop"] {
+            assert_eq!(suggest(&format!("app:{id}")), Some("utilities"), "{id}");
+            assert_eq!(friendly_name(id), Some("Jatayu"), "{id}");
         }
     }
 

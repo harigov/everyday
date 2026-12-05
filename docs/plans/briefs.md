@@ -17,7 +17,7 @@ handful of things, and the prompt asks for each of them:
   first; what is merely good to know comes last; what cannot be acted on and
   would not be missed is left out. A section with nothing worth saying is
   left out, never filled with "nothing today".
-- **Specific.** Times, names and numbers. "The 2 pm with Priya (the Acme
+- **Specific.** Times, names and numbers. "The 2 pm with Petra (the Acme
   renewal)" rather than "a meeting this afternoon".
 - **People, prepared for.** Who they are, when you last met or wrote, what
   was left open, and one thing worth remembering going in -- and nothing

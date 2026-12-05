@@ -100,7 +100,7 @@ A great morning brief tells the owner:
 
 Every claim in it is grounded in the digest, it can be read in two to five minutes, and the spoken version sounds natural.
 
-The weekly brief should connect the week to the owner's **areas and goals**. The owner has seven life areas: Family, Friends, Fun, Growth, Health, Money, Work. Their goals carry "Tier 1/2" as the first words of the notes. Ongoing goals are trackers with targets, filed under an area. Delegated work is a project tagged `delegated`. They asked the assistant to "keep me focused and honest" (memory note *hari-goal-system-nov-2026*).
+The weekly brief should connect the week to the owner's **areas and goals**. The person has life areas such as Family, Friends, Fun, Growth, Health, Money and Work, and their goals may carry "Tier 1/2" as the first words of the notes. Ongoing goals are trackers with targets, filed under an area. Delegated work is a project tagged `delegated`. They asked the assistant to "keep me focused and honest".
 
 A failed brief looks like any of these:
 - the calendar and the task list restated, section by section;
@@ -144,7 +144,7 @@ You are writing {who}'s morning brief: what a first-rate chief of staff would ha
 How a great brief reads:
 - The bottom line first. The headline says how full the day is and the one thing that matters most, in one plain sentence.
 - Prioritised, not exhaustive: what needs a decision or preparation first, what is merely good to know last. Leave out what they cannot act on and would not miss.
-- Specific: times, names, numbers. "The 2 pm with Priya about the Acme renewal", never "a meeting this afternoon". Every fact comes from the digest or from what you read; never invent one, and never guess at a relationship.
+- Specific: times, names, numbers. "The 2 pm with Petra about the Acme renewal", never "a meeting this afternoon". Every fact comes from the digest or from what you read; never invent one, and never guess at a relationship.
 - Notice what the lists alone do not say -- that is the reason a person reads a brief instead of their calendar: back-to-back meetings with no break for lunch, a deadline with no time set aside, a free stretch worth protecting, rain at the hour of a walk.
 - Warm, direct and brief, like a trusted colleague. No filler, no "I hope", no apologies for what is missing, no mention of the digest, the app or yourself.
 - Times as people say them in writing: 9:30, 2 pm. Use their own titles for meetings and tasks, shortened when long.
@@ -248,7 +248,7 @@ The digest below was gathered by the app a moment ago from their calendar, conta
 How a great brief reads:
 - Bottom line first. The headline is one plain sentence -- {headline_scope} -- with that one thing in bold. Then, before any section, the bottom line: one to three short lines, each a decision to make or something to prepare or protect, most important first, with its reason in a few words. Leave the bottom line out when there is nothing to decide.
 - Judgement, not inventory. Say what each fact means for them: the clash, the deadline with no time set aside, the meeting that needs a document read first, the reply someone is waiting on before you see them, the free stretch worth protecting, rain at the hour of the walk. That is why they read a brief instead of their calendar. Leave out what they cannot act on and would not miss; leave a section out entirely when it has nothing worth saying.
-- Specific: times, names, numbers. "The 2 pm with Priya about the Acme renewal", never "a meeting this afternoon".
+- Specific: times, names, numbers. "The 2 pm with Petra about the Acme renewal", never "a meeting this afternoon".
 - True: every fact comes from the digest or from what you read. Never invent one, never guess at a relationship, and never make an excerpt say more than it says.
 - Fresh: the last brief's headline and tidbit are in the digest. Do not reuse the tidbit; repeat a point only if it still matters, and then say what has changed.
 - Warm, direct and brief, like a trusted colleague: no filler, no "I hope", no apologies for what is missing, no mention of the digest, the app or yourself, and no lecture.
@@ -338,8 +338,8 @@ The spoken brief is read aloud by a voice, so write it for the ear: no headings,
 
 ### 1.7 Tests and strings to update
 - brief.rs tests:
-  - `instructions(...)` must still contain "Hari's morning brief", `SPOKEN_MARKER`, and no "{tasks}" (brief.rs tests ~3610). The proposal keeps all three.
-  - "Hari's weekly brief" (~3673) is kept.
+  - `instructions(...)` must still contain "Sam's morning brief", `SPOKEN_MARKER`, and no "{tasks}" (brief.rs tests ~3610). The proposal keeps all three.
+  - "Sam's weekly brief" (~3673) is kept.
   - The parse fixtures do not change.
 - vault tests/brief.rs: the digest strings (`## Today, so far`, `## Last seven days`, `## The week ahead, …`, `CLASHES`, `day(s) late`) are kept. `d.previous.is_some_and(|p| p.contains("Yesterday"))` still holds.
 - service tests/brief.rs: checks `BEGIN TEXT WRITTEN BY SOMEBODY ELSE` and the summary format. These are unchanged.
@@ -366,7 +366,7 @@ The spoken brief is read aloud by a voice, so write it for the ear: no headings,
 - Replace the ear bullet's "The thing that matters said once plainly and once again in other words." with `Each topic's main point said once plainly and, where it is easy to miss, once again in other words.`
 - Change the digest line at brief.rs:1792 to `"{n} more arrived than fit in {m} minutes."`
 
-**Tests:** brief.rs ~3826–3863 pins "Hari's daily podcast", "3000 words", "20 minutes", "for one narrator", "headline", and the conversation form. vault tests/brief.rs:535 pins `"9 more arrived than fit in 5 minutes"`, which still holds.
+**Tests:** brief.rs ~3826–3863 pins "Sam's daily podcast", "3000 words", "20 minutes", "for one narrator", "headline", and the conversation form. vault tests/brief.rs:535 pins `"9 more arrived than fit in 5 minutes"`, which still holds.
 
 ---
 

@@ -49,10 +49,10 @@ assert.deepEqual(
   b.blankDestination('gcs', {
     type: 's3',
     bucket: 'my-backups',
-    prefix: 'hari',
+    prefix: 'sam',
     credentials: 'stored',
   }),
-  { type: 'gcs', bucket: 'my-backups', prefix: 'hari', credentialsFile: null },
+  { type: 'gcs', bucket: 'my-backups', prefix: 'sam', credentialsFile: null },
   'a bucket typed under the wrong provider comes along',
 )
 assert.equal(
@@ -67,7 +67,7 @@ assert.deepEqual(
   b.normalizeDestination({
     type: 's3',
     bucket: ' my-backups ',
-    prefix: '/jatayu/hari/ ',
+    prefix: '/jatayu/sam/ ',
     region: '  ',
     endpoint: 'https://acct.r2.cloudflarestorage.com/',
     credentials: 'thisComputer',
@@ -75,7 +75,7 @@ assert.deepEqual(
   {
     type: 's3',
     bucket: 'my-backups',
-    prefix: 'jatayu/hari',
+    prefix: 'jatayu/sam',
     region: null,
     endpoint: 'https://acct.r2.cloudflarestorage.com',
     profile: null,

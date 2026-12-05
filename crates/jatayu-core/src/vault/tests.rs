@@ -491,34 +491,6 @@ fn journals_come_back_in_sidebar_order() {
 }
 
 #[test]
-fn a_vault_from_before_the_split_keeps_the_timeout_it_was_left_with() {
-    // `auto_lock_seconds` used to drop the key. It now hides a screen, and
-    // an upgrade that silently turned fifteen minutes into "never" would
-    // have made somebody's vault less careful than they left it.
-    let dir = tempfile::tempdir().unwrap();
-    let reg = registry();
-    {
-        let v = Vault::create(dir.path(), cfg(Some("pw")), reg.clone()).unwrap();
-        let mut header = v.header();
-        header.auto_lock_seconds = 900;
-        header.forget_key_seconds = 0;
-        header.migrated_lock = None;
-        write_header(dir.path(), &header).unwrap();
-    }
-
-    let v = Vault::open(dir.path(), reg.clone()).unwrap();
-    assert_eq!(v.header().forget_key_seconds, 900, "carried across on the first open");
-    assert_eq!(v.header().auto_lock_seconds, 900, "and the screen keeps its own");
-
-    // And "never", chosen afterwards, is not overruled the next time.
-    v.unlock(Some("pw")).unwrap();
-    v.set_forget_key(0).unwrap();
-    drop(v);
-    let v = Vault::open(dir.path(), reg).unwrap();
-    assert_eq!(v.header().forget_key_seconds, 0, "a choice is a choice, including zero");
-}
-
-#[test]
 fn forgetting_the_key_is_off_by_default() {
     let dir = tempfile::tempdir().unwrap();
     let v = Vault::create(dir.path(), cfg(Some("pw")), registry()).unwrap();

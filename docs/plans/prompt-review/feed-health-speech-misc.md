@@ -2,7 +2,7 @@
 
 Reviewer's area: the Feed (ranking, summaries, podcast articles, Listen, podcast transcription hints), Health (lab extraction, meal photos, visit brief), speech recognition biasing (Gemini, OpenAI, Qwen3-ASR, word lists, hotwords), the two picture tools, the MCP server's instructions, and `Profile::describe`.
 
-Read-only review. Line numbers are for the worktree at `round-alpacka` (main at f4e9acea). The memory notes say none of the Feed prompts (article, summary, listen) and none of the picture tools have been tried on a real model. The recogniser word lists were measured once (see §13).
+Read-only review. Line numbers are for the worktree at `round-alpacka` (main at f4e9acea). None of the Feed prompts (article, summary, listen) and none of the picture tools have been tried on a real model. The recogniser word lists were measured once (see §13).
 
 ## Contents
 
@@ -657,7 +657,7 @@ Why: units and out-of-range marks become facts instead of guesses, arithmetic mo
 ```
 Transcribe this audio clip verbatim. Label each distinct speaker "Speaker 1", "Speaker 2" and so on, used consistently for the whole clip. Give every segment's start and end as seconds from the start of this audio clip, not a wall-clock time. Write down only what was actually said -- do not summarise, translate or add anything.[ The spoken language is {language}.][ For context, and to help spell names correctly: {hints.prompt}]
 ```
-`{hints.prompt}` is, for example, "Weekly sync. With Ana Ruiz and Bo Chen of Acme. In Konark Café. We talk about Kubernetes and OKRs." (a meeting), or "Hari Govardhanam talks to Karma or Jarvis. People: Priya Shah… Words: OKR." (voice).
+`{hints.prompt}` is, for example, "Weekly sync. With Ana Ruiz and Bo Chen of Acme. In Konark Café. We talk about Kubernetes and OKRs." (a meeting), or "Sam Weatherby talks to Jatayu. People: Petra Shah… Words: OKR." (voice).
 
 ### Diagnosis (judged on recogniser biasing)
 1. **Inserted names (asked about directly).** Gemini is a generative model. Told the names "to help spell names correctly", with no rule that they may not be said, it can write a listed name over an unclear word or a noise. In a meeting it may even put the invitees' names into the text. Nothing in the instruction marks the hint list as *possible* words rather than *expected* ones.
@@ -676,7 +676,7 @@ If no one speaks in the clip, return no segments.[ The speech is in {language}.]
 These names and words may come up; if you hear one, spell it this way. They are a spelling aid, not part of the clip: never write one that was not said. {hints.prompt}]
 ```
 ### Tests to update
-`hints_are_folded_into_the_instruction_text` checks that the instructions contain "fr", "Priya" and "speaker" (lowercase). All still hold.
+`hints_are_folded_into_the_instruction_text` checks that the instructions contain "fr", "Petra" and "speaker" (lowercase). All still hold.
 
 ---
 
@@ -692,8 +692,8 @@ These names and words may come up; if you hear one, spell it this way. They are 
 `speech/qwen.rs:109-140`: `<|im_start|>system\n{context(expected.prompt)}<|im_end|>\n<|im_start|>user\n{audio marker}<|im_end|>\n<|im_start|>assistant\n`, then `language {Name}<asr_text>` when the language is known. `context()` removes `<`, `>`, `|` and control characters, joins everything onto one line, and caps it at 500 bytes on a word boundary.
 
 ### Diagnosis
-- The system-turn context follows Qwen's toolkit. The memory note records a measured gain: 23 of 44 names right without it, 40 of 44 with it (Qwen 0.6B, Kokoro-voiced test set). The model card's example format is `Vocabulary: a, b, c.`, while ours is labelled sentences. Both are plausible; ours is measured. Keep it.
-- **Wake-word risk.** For `Occasion::Wake` the context is just "Hari Govardhanam talks to Karma or Jarvis." That primes the name as a vocative at the start of an utterance, the one place `wake::heard` looks. Over a cough or TV noise, a single hallucinated "Karma." survives cleaning: `clean_line` drops a prompt read-back only at two or more prompt words (`hallucination.rs:114`, `MIN_ECHO_TOKENS = 2`), and "hey Karma" has only one. The result is a false wake. See §13 for the fix.
+- The system-turn context follows Qwen's toolkit. A measured gain was recorded: 23 of 44 names right without it, 40 of 44 with it (Qwen 0.6B, Kokoro-voiced test set). The model card's example format is `Vocabulary: a, b, c.`, while ours is labelled sentences. Both are plausible; ours is measured. Keep it.
+- **Wake-word risk.** For `Occasion::Wake` the context is just "Sam Weatherby talks to Jatayu." That primes the name as a vocative at the start of an utterance, the one place `wake::heard` looks. Over a cough or TV noise, a single hallucinated "Karma." survives cleaning: `clean_line` drops a prompt read-back only at two or more prompt words (`hallucination.rs:114`, `MIN_ECHO_TOKENS = 2`), and "hey Karma" has only one. The result is a false wake. See §13 for the fix.
 
 ---
 
@@ -706,17 +706,17 @@ These names and words may come up; if you hear one, spell it this way. They are 
 - Cleaning: `core/meeting/hallucination.rs:81-110`. Wake matcher: `speech/wake.rs:66+`.
 
 ### What each recogniser is told (examples, from the tests)
-- Conversation: "Hari Govardhanam talks to Karma or Jarvis. People: Priya Shah and Ramesh Iyer. Places: Konark Café. Coming up: Design review with Acme and Dentist. Working on: Ship the Q3 launch and Home renovation. Also: Obsidian, Spotify, Morning brief, Jatayu and Siddhis. Words: OKR and Konark." Up to 40 boosts: names, first names, unusual title words, apps.
-- Wake: "Hari Govardhanam talks to Karma or Jarvis." Boosts are the assistant's names only.
-- Dictation: "Written by Hari Govardhanam. People: … Also: Karma and Jarvis. Words: …"
+- Conversation: "Sam Weatherby talks to Jatayu. People: Petra Shah and Ramesh Iyer. Places: Konark Café. Coming up: Design review with Acme and Dentist. Working on: Ship the Q3 launch and Home renovation. Also: Obsidian, Spotify, Morning brief, Jatayu and Siddhis. Words: OKR and Konark." Up to 40 boosts: names, first names, unusual title words, apps.
+- Wake: "Sam Weatherby talks to Jatayu." Boosts are the assistant's names only.
+- Dictation: "Written by Sam Weatherby. People: … Also: Jatayu. Words: …"
 
 ### Diagnosis (false insertions, asked about directly)
 The design is careful. It boosts at most 40 words, needs at least 3 letters, boosts an everyday first name only as part of the whole name (`EVERYDAY_NAMES`), boosts only the unusual words of titles, cleans special-token and hotword syntax, drops prompt read-backs over faint audio, and refreshes every 10 minutes. Measured on Parakeet: 17 of 44 names right without boosts, 29 of 44 with them, and no plain sentence changed. That was only 16 plain utterances, a small sample for a false-insertion claim. Gaps:
 
 1. **App names skip the everyday-word filter.** `Kind::Apps => sources.apps.clone()` (`words.rs:514`) boosts the five apps used most this week, whatever they are called. Screen-time names are often everyday words: Files, Terminal, Settings, Music, Notes, Mail, Signal, Teams. A boost of 2.0 on them spends budget on words Parakeet already hears and nudges near-sounds towards them ("nodes" → "Notes", "teems" → "Teams"). The module's own rule ("An everyday word is one it already hears well, and every boosted word is a chance to hear it where something else was said") is not applied here. **Fix (S):** boost an app only when its name has an internal capital or a digit, has two or more words, or is not in a small everyday list. Keep every app in the prompt for prompt-reading recognisers.
 2. **False wakes through prompt readers.** See §12. **Fix (M):** in the wake path, do not accept a woken utterance whose audio was faint (`is_faint`) when the recogniser read a prompt. That needs `faint` carried on `LiveEvent::Transcribed`. Alternatively, send prompt readers no context for `Occasion::Wake` and rely on `sound_of` and the near-miss match, which already tolerate misspellings. **Measure first.** Run the `expected_words_real` harness with negative audio (TV speech; utterances starting "calmer", "karmic", "Carmen", "car mart") and count wakes, with and without the wake prompt and boost.
-3. **Parakeet boost on the wake names all day.** `BOOST = 2.0` on "Karma" while listening to everything raises false wakes on TV (the memory note says so). Because the matcher is spelling-tolerant, a lower wake-only boost (around 1.0) may keep recall. That is an experiment to run, not a change to make blind.
-4. **The owner's first name is boosted alone in meetings** (`push_name` gives the owner as "Hari"). It sounds like "hurry" and "Harry". The risk is low (people do say the owner's name, and `respell` is timid). Note it, no change.
+3. **Parakeet boost on the wake names all day.** `BOOST = 2.0` on "Jatayu" while listening to everything raises false wakes on TV (observed). Because the matcher is spelling-tolerant, a lower wake-only boost (around 1.0) may keep recall. That is an experiment to run, not a change to make blind.
+4. **The owner's first name is boosted alone in meetings** (`push_name` gives the owner as "Sam"). It is short and easy to mishear. The risk is low (people do say the owner's name, and `respell` is timid). Note it, no change.
 5. **The privacy flag is already raised with the owner.** With a remote recogniser, every voice utterance carries the day's people, events, projects and apps in its prompt. That is not a prompt-quality issue, but it is worth restating next to these changes.
 
 ### Tests to update
@@ -751,7 +751,7 @@ Draw something that explains visually -- a diagram, a flowchart, a timeline, a c
 `{how}` is "Prefer SVG: it is drawn at once and is shorter to write. Use HTML for a layout that is mostly text -- wrapping paragraphs, a table, cards in a flex or grid layout; it is laid out `width` CSS pixels wide (800 by default), as tall as its content, drawn at twice that for sharp text, with the browser's default 8px body margin unless you style it." when HTML can be drawn, otherwise "Only SVG can be drawn on this computer."
 
 ### Diagnosis
-1. **The image model's statelessness is not explained.** The commonest failure in assistant image generation is a follow-up such as "make it bluer" or "now with my dog", where the assistant sends "same but bluer". The image model has no memory, no conversation, and no idea who "my dog" or "Priya" is. The description never says this.
+1. **The image model's statelessness is not explained.** The commonest failure in assistant image generation is a follow-up such as "make it bluer" or "now with my dog", where the assistant sends "same but bluer". The image model has no memory, no conversation, and no idea who "my dog" or "Petra" is. The description never says this.
 2. **Subject first.** "subject, setting, composition…" lists the parts but does not put the subject first. Long prompts lose emphasis at the end, and gpt-image-1 and FLUX both reward leading with the subject.
 3. **Keep what was asked.** There is no rule to keep the person's stated details exactly while filling gaps. Assistants often "improve" a request away from what was asked.
 4. **No rule against invented data** in `draw_illustration`. The assistant can draw a chart with plausible but made-up numbers. It should use only numbers from the conversation or tools.
@@ -833,18 +833,18 @@ It is the owner's call whether every token should learn their first name. The ti
 `core/src/profile.rs:140-175`. Its only caller is `core/src/agent.rs:1352-1356`, which wraps it in `<about_the_person>` on one line (`prompt_line`). It goes into every assistant turn's system prompt.
 
 ### Current output (examples)
-- "Its owner is Hari Govardhanam, 41, male, in Seattle. In their words: Software, two children, sailing at weekends."
+- "Its owner is Sam Weatherby, 41, male, in Lisbon. In their words: Software, one daughter, learning to sail."
 - "Its owner is Alex."
 - "Its owner is someone who has not given a name, in Chennai."
 
 ### Diagnosis
 It is fine for its job: age is computed, not guessed, the about paragraph is framed as the person's words and fenced against injection, and an empty profile adds nothing. Small issues:
 1. A bare "41" between commas is easy to read past. "41 years old" costs two tokens.
-2. "in Seattle" does not say it is where they live. The tool description calls it "roughly where they live … what get_weather reads". "lives in" makes the model use it for local questions without assuming the person is there right now.
+2. "in Lisbon" does not say it is where they live. The tool description calls it "roughly where they live … what get_weather reads". "lives in" makes the model use it for local questions without assuming the person is there right now.
 3. **The real gap is reuse, not wording.** The profile reaches only the main assistant. The visit brief has no age or sex (§8), lab extraction cannot pick an age- or sex-specific range (§6), and the MCP client does not know the owner (§16).
 
 ### Proposal (S)
-Change `describe` to produce "Its owner is Hari Govardhanam, 41 years old, male, who lives in Seattle. In their words: …", and for a nameless profile "Its owner is someone who has not given a name, who lives in Chennai." Add a small helper for the health features:
+Change `describe` to produce "Its owner is Sam Weatherby, 41 years old, male, who lives in Lisbon. In their words: …", and for a nameless profile "Its owner is someone who has not given a name, who lives in Chennai." Add a small helper for the health features:
 ```rust
 /// "male, 41" -- what a clinical reader needs, or None.
 pub fn basics(&self, today: Date) -> Option<String>
@@ -852,8 +852,8 @@ pub fn basics(&self, today: Date) -> Option<String>
 
 ### Tests to update
 - `profile.rs` `a_nameless_profile_is_described_without_inventing_one`: the prefix "Its owner is someone who has not given a name, in Chennai" changes.
-- `agent.rs:1851`: `contains("Its owner is Hari, 41, in Seattle.")` changes.
-- `the_sentence_names_the_person_and_their_age` (prefix, "41", "in Seattle", the ending) and `a_profile_with_only_a_name_still_says_something` still pass.
+- `agent.rs:1851`: `contains("Its owner is Sam, 41, in Lisbon.")` changes.
+- `the_sentence_names_the_person_and_their_age` (prefix, "41", "in Lisbon", the ending) and `a_profile_with_only_a_name_still_says_something` still pass.
 
 ---
 

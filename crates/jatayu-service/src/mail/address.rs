@@ -26,7 +26,7 @@ pub(crate) fn own_mailboxes(account: &Account) -> HashSet<String> {
 }
 
 /// Whether `email` is one of `own` ([`own_mailboxes`]) as the mail provider
-/// delivers it: `h.ari+lists@googlemail.com` is `hari@gmail.com`.
+/// delivers it: `s.am+lists@googlemail.com` is `sam@gmail.com`.
 pub(crate) fn is_own(email: &str, own: &HashSet<String>) -> bool {
     own.contains(&crate::arrivals::mailbox_key(email))
 }

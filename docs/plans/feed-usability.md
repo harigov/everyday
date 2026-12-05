@@ -1,6 +1,6 @@
 # Feed usability: one list of feeds, an episode's tabs, clean-up, and automation
 
-Four things Hari asked for on Nov 22 2026, after the podcasts work
+Four things the owner asked for on Nov 22 2026, after the podcasts work
 (`docs/plans/podcasts.md`) merged:
 
 1. **One list on the left.** Every newsletter -- "The Download", "TLDR",

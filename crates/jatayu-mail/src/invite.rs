@@ -126,7 +126,7 @@ pub fn parse_invite(calendar_bytes: &[u8], my_addresses: &[String]) -> Option<In
 /// time -- only `UID`, `SEQUENCE`, `DTSTAMP`, `ORGANIZER` and the replying
 /// `ATTENDEE` are -- but every real sender this application has been tested
 /// against (Google, Outlook, Apple Mail) includes them anyway, precisely so
-/// the *receiving* client can draw its own banner ("Hari has accepted")
+/// the *receiving* client can draw its own banner ("Sam has accepted")
 /// without first correlating the reply against the request it answers by
 /// `UID` alone. This mirrors that, and is also what lets [`parse_invite`]
 /// read a `REPLY` this function built back into an [`Invite`] whole -- see
@@ -462,18 +462,18 @@ mod tests {
     const ALLDAY: &str = include_str!("../tests/fixtures/invites/allday.ics");
     const RECURRING: &str = include_str!("../tests/fixtures/invites/recurring.ics");
 
-    fn hari() -> Vec<String> {
-        vec!["hari@example.com".to_string()]
+    fn sam() -> Vec<String> {
+        vec!["sam@example.com".to_string()]
     }
 
     #[test]
     fn a_google_request_is_read_with_its_own_response_and_organizer() {
-        let invite = parse_invite(GOOGLE_REQUEST.as_bytes(), &hari()).expect("parses");
+        let invite = parse_invite(GOOGLE_REQUEST.as_bytes(), &sam()).expect("parses");
         assert_eq!(invite.method, InviteMethod::Request);
         assert_eq!(invite.uid, "google-standup-001@google.com");
         assert_eq!(invite.summary, "Standup");
-        assert_eq!(invite.organizer.email, "priya@example.com");
-        assert_eq!(invite.organizer.name, "Priya Patel");
+        assert_eq!(invite.organizer.email, "petra@example.com");
+        assert_eq!(invite.organizer.name, "Petra Patel");
         assert!(!invite.all_day);
         assert_eq!(invite.location.as_deref(), Some("Meet: https://meet.example.com/standup"));
         assert_eq!(invite.attendees.len(), 2);
@@ -485,10 +485,10 @@ mod tests {
 
     #[test]
     fn an_outlook_request_resolves_a_windows_tzid_from_its_own_embedded_vtimezone() {
-        let invite = parse_invite(OUTLOOK_REQUEST.as_bytes(), &hari()).expect("parses");
+        let invite = parse_invite(OUTLOOK_REQUEST.as_bytes(), &sam()).expect("parses");
         assert_eq!(invite.method, InviteMethod::Request);
         assert_eq!(invite.summary, "Budget review");
-        assert_eq!(invite.organizer.email, "priya@example.com");
+        assert_eq!(invite.organizer.email, "petra@example.com");
         // 14:00 "Pacific Standard Time" on 2026-07-01 is daylight (UTC-7): 21:00 UTC.
         assert_eq!(invite.start.to_string(), "2026-07-01T21:00:00Z");
         assert_eq!(invite.end.to_string(), "2026-07-01T22:00:00Z");
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn an_apple_request_is_read_the_same_way() {
-        let invite = parse_invite(APPLE_REQUEST.as_bytes(), &hari()).expect("parses");
+        let invite = parse_invite(APPLE_REQUEST.as_bytes(), &sam()).expect("parses");
         assert_eq!(invite.method, InviteMethod::Request);
         assert_eq!(invite.summary, "Dinner with the team");
         assert_eq!(invite.location.as_deref(), Some("The Anchor, 12 Riverside"));
@@ -505,14 +505,14 @@ mod tests {
 
     #[test]
     fn a_cancel_is_read_as_the_cancel_method() {
-        let invite = parse_invite(CANCEL.as_bytes(), &hari()).expect("parses");
+        let invite = parse_invite(CANCEL.as_bytes(), &sam()).expect("parses");
         assert_eq!(invite.method, InviteMethod::Cancel);
         assert_eq!(invite.uid, "google-standup-001@google.com");
     }
 
     #[test]
     fn an_all_day_event_is_flagged_and_lands_on_utc_midnight() {
-        let invite = parse_invite(ALLDAY.as_bytes(), &hari()).expect("parses");
+        let invite = parse_invite(ALLDAY.as_bytes(), &sam()).expect("parses");
         assert!(invite.all_day);
         assert_eq!(invite.start.to_string(), "2026-08-12T00:00:00Z");
         // DTEND is the exclusive end date, per iCalendar -- the day after.
@@ -521,7 +521,7 @@ mod tests {
 
     #[test]
     fn a_recurring_event_keeps_its_rrule_as_text_and_starts_at_its_first_occurrence() {
-        let invite = parse_invite(RECURRING.as_bytes(), &hari()).expect("parses");
+        let invite = parse_invite(RECURRING.as_bytes(), &sam()).expect("parses");
         assert_eq!(invite.recurrence.as_deref(), Some("FREQ=WEEKLY;COUNT=6"));
         assert_eq!(invite.summary, "Weekly standup");
         // 09:00 America/New_York on 2026-03-02 (before the DST change) is 14:00 UTC.
@@ -549,7 +549,7 @@ mod tests {
         let vevent = |n: usize| {
             format!(
                 "BEGIN:VEVENT\r\nUID:flood-{n}@example.com\r\nDTSTART:20261005T090000Z\r\n\
-                 DTEND:20261005T093000Z\r\nRRULE:{rule}\r\nORGANIZER:mailto:priya@example.com\r\n\
+                 DTEND:20261005T093000Z\r\nRRULE:{rule}\r\nORGANIZER:mailto:petra@example.com\r\n\
                  SUMMARY:Flood\r\nEND:VEVENT\r\n"
             )
         };
@@ -559,7 +559,7 @@ mod tests {
         );
 
         let started = std::time::Instant::now();
-        let invite = parse_invite(ics.as_bytes(), &hari()).expect("parses");
+        let invite = parse_invite(ics.as_bytes(), &sam()).expect("parses");
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
 
@@ -576,12 +576,12 @@ mod tests {
     #[test]
     fn a_message_with_no_method_is_not_an_invitation() {
         let ics = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:x@example.com\nDTSTART:20260101T100000Z\nSUMMARY:No method\nEND:VEVENT\nEND:VCALENDAR\n";
-        assert!(parse_invite(ics.as_bytes(), &hari()).is_none());
+        assert!(parse_invite(ics.as_bytes(), &sam()).is_none());
     }
 
     #[test]
     fn nonsense_bytes_are_not_an_invitation() {
-        assert!(parse_invite(b"not a calendar at all", &hari()).is_none());
+        assert!(parse_invite(b"not a calendar at all", &sam()).is_none());
     }
 
     #[test]
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn a_reply_round_trips_the_uid_and_the_new_partstat() {
-        let responder = Address::new("Hari Govardhanam", "hari@example.com");
+        let responder = Address::new("Sam Weatherby", "sam@example.com");
         let ics =
             build_reply(GOOGLE_REQUEST.as_bytes(), &responder, AttendeeResponse::Accepted, None)
                 .expect("builds");
@@ -603,14 +603,14 @@ mod tests {
         assert!(text.contains("METHOD:REPLY"), "{text}");
         assert!(text.contains("UID:google-standup-001@google.com"), "{text}");
         assert!(text.contains("PARTSTAT=ACCEPTED"), "{text}");
-        assert!(text.contains("mailto:hari@example.com"), "{text}");
+        assert!(text.contains("mailto:sam@example.com"), "{text}");
         // Only the responder's own ATTENDEE -- never the organiser's.
         assert_eq!(text.matches("ATTENDEE").count(), 1, "{text}");
 
         // And it reads back as an invitation of its own, in the shape a
         // REPLY actually is.
         let read_back =
-            parse_invite(&ics, &["hari@example.com".to_string()]).expect("the reply parses");
+            parse_invite(&ics, &["sam@example.com".to_string()]).expect("the reply parses");
         assert_eq!(read_back.method, InviteMethod::Reply);
         assert_eq!(read_back.uid, "google-standup-001@google.com");
         assert_eq!(read_back.attendees.len(), 1);
@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn a_reply_carries_the_sequence_and_an_optional_comment() {
-        let responder = Address::bare("hari@example.com");
+        let responder = Address::bare("sam@example.com");
         let ics = build_reply(
             OUTLOOK_REQUEST.as_bytes(),
             &responder,
@@ -635,7 +635,7 @@ mod tests {
 
     #[test]
     fn a_blank_comment_is_not_written_at_all() {
-        let responder = Address::bare("hari@example.com");
+        let responder = Address::bare("sam@example.com");
         let ics = build_reply(
             GOOGLE_REQUEST.as_bytes(),
             &responder,
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn building_a_reply_to_nonsense_bytes_is_none_not_a_panic() {
-        let responder = Address::bare("hari@example.com");
+        let responder = Address::bare("sam@example.com");
         assert!(
             build_reply(b"not a calendar", &responder, AttendeeResponse::Accepted, None).is_none()
         );

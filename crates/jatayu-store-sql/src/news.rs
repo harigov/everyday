@@ -750,14 +750,7 @@ impl NewsStore for SqlStore {
             "SELECT data FROM news_bodies WHERE story_id = ?1",
             &vals![story.to_string()],
         )?;
-        let body: Option<StoryBody> =
-            sealed.map(|sealed| self.unseal(&story_body_aad(story), &sealed)).transpose()?;
-        // Stored before the rename, it names the old scheme; every reader
-        // gets the current one. See `jatayu_core::legacy::current_scheme`.
-        Ok(body.map(|mut body| {
-            jatayu_core::legacy::move_to_current_scheme(&mut body.html);
-            body
-        }))
+        sealed.map(|sealed| self.unseal(&story_body_aad(story), &sealed)).transpose()
     }
 
     fn put_body(&self, body: &StoryBody) -> Result<()> {

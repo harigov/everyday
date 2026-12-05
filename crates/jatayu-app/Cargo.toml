@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 
 [lib]
 # Tauri builds mobile targets from a library, so the app lives in `lib.rs`
@@ -78,10 +79,6 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 cpal = "0.18"
 # Resampling lives in `jatayu_service::speech::resample`, shared with
 # calls; `audio::resample` re-exports it.
-# WAV in and out for `capture::FileSink` -- the sink the capture spike
-# (`examples/capture.rs`) and `capture`'s own tests write chunks through
-# instead of the service. Not on the path anything shipped takes: the real
-# sink sends PCM straight to `append_recording_chunk`, never a file.
 # Echo cancellation and noise suppression for talking to the assistant: a pure
 # Rust port of WebRTC's audio processing, so the assistant does not hear itself
 # through the speakers. See `src/voice`.
@@ -198,19 +195,11 @@ enigo = "0.6"
 arboard = "3"
 
 [dev-dependencies]
-# The capture spike (`examples/capture.rs`) drives rubato itself, to compare
-# against what `audio::resample` (now `jatayu_service::speech::resample`)
-# makes of the same audio.
-rubato = "4"
-audioadapter-buffers = "4"
 # `protocol.rs`'s mail route tests build their URLs from a real
 # `sanitize::sanitize` call rather than a hand-assembled string, so the
 # routing they check is the exact shape the sync engine seals into a body.
 # Test-only: nothing in the shipped binary parses a message's HTML itself.
 jatayu-mail.workspace = true
-# The capture spike (`examples/capture.rs`) only; nothing shipped bails out
-# through `anyhow`.
-anyhow = "1"
 # `tests/meeting_e2e.rs` runs a tiny local OpenAI-compatible HTTP stub for
 # the assistant's chat-completions call, the same reason `jatayu-service`
 # already carries this as a dev-dependency for its own transcriber tests.

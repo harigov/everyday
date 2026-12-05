@@ -97,7 +97,7 @@ app". An unattended run (a routine, a job) may not restore at all.
 
 ## Accepted risks
 
-- **Dream-written steps are not treated as a stranger's words** (Hari's call,
+- **Dream-written steps are not treated as a stranger's words** (the owner's call,
   Dec 1 2026). A picture or a prepared step the nightly dream wrote may have been
   shaped by something a stranger said earlier; it is not marked as untrusted when
   restored. The dream's output is held to the same standing as anything else it

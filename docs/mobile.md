@@ -105,7 +105,7 @@ adb shell wm density 480     # a 360 px wide phone; `wm density reset` after
 
 **A vault to pair with**: `scripts/phone-test-vault.sh` makes a throwaway
 vault with something in every app and serves it with a pairing link, all
-under `~/.cache/ky-android/testserver` so nothing touches your own vault or
+under `~/.cache/jatayu-phone-test/testserver` so nothing touches your own vault or
 settings. On the emulator, `adb reverse tcp:7397 tcp:7397` makes the link's
 `127.0.0.1:7397` this machine's. The password is `phone-test-pass`.
 

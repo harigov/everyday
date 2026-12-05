@@ -1128,7 +1128,7 @@ fn a_meeting(svc: &Arc<Service>, minutes: i64, title: &str) -> jatayu_core::Even
         tz: "UTC".into(),
         all_day: false,
         status: jatayu_core::EventStatus::Confirmed,
-        organizer: "Priya Raman".into(),
+        organizer: "Petra Raman".into(),
         attendees: vec!["Sam Weatherby".into()],
         guests: Vec::new(),
         url: String::new(),
@@ -1151,7 +1151,7 @@ fn a_meeting(svc: &Arc<Service>, minutes: i64, title: &str) -> jatayu_core::Even
 
 #[tokio::test]
 async fn a_meeting_inside_the_window_is_prepared_for_once() {
-    let model = fake_model(says("Priya called it; you last spoke in March.")).await;
+    let model = fake_model(says("Petra called it; you last spoke in March.")).await;
     let (svc, _dir) = service(&model.endpoint);
     let vault = svc.get().unwrap();
     if !vault.supports_calendars() {

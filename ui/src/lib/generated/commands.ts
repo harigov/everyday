@@ -184,7 +184,6 @@ import type {
   LabResultId,
   LabTrend,
   Latest,
-  LegacyReport,
   LibraryStats,
   LinkCheck,
   LinkStart,
@@ -432,7 +431,7 @@ import type {
 } from '../types'
 
 /** The command surface this build of the interface was generated against. */
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 /** What each command takes and gives back. */
 export interface Commands {
@@ -543,7 +542,6 @@ export interface Commands {
   benchmarkDecisionModel: { args: { id: string }; result: DecisionBenchmark }
   benchmarkSpeechModel: { args: { id: string }; result: ModelBenchmark }
   briefs: { args: { kind?: BriefKind | null; limit?: number | null }; result: RoutineRun[] }
-  bringInAttachments: { args: Record<string, never>; result: LegacyReport }
   calendarProviders: { args: Record<string, never>; result: ProviderInfo[] }
   cancelAppleImport: { args: Record<string, never>; result: boolean }
   cancelBackup: { args: Record<string, never>; result: BackupView }
@@ -1312,7 +1310,6 @@ export interface Commands {
   setThisComputer: { args: { on: boolean }; result: void }
   setThreadCategory: { args: { threads: ThreadId[]; category: MailCategory }; result: void }
   setThreadPriority: { args: { threads: ThreadId[]; priority: boolean }; result: void }
-  setTranscriberKey: { args: { key?: string | null }; result: MeetingSettingsView }
   setUpFilesFolder: { args: { path?: string }; result: FilesStatus }
   settleWritingAssist: { args: { id: WritingId; outcome: WritingOutcome }; result: WritingAssist }
   setupProgress: { args: Record<string, never>; result: SetupProgress | null }
@@ -1447,7 +1444,6 @@ export const COMMAND_NAMES = {
   benchmarkDecisionModel: 'benchmark_decision_model',
   benchmarkSpeechModel: 'benchmark_speech_model',
   briefs: 'briefs',
-  bringInAttachments: 'bring_in_attachments',
   calendarProviders: 'calendar_providers',
   cancelAppleImport: 'cancel_apple_import',
   cancelBackup: 'cancel_backup',
@@ -1970,7 +1966,6 @@ export const COMMAND_NAMES = {
   setThisComputer: 'set_this_computer',
   setThreadCategory: 'set_thread_category',
   setThreadPriority: 'set_thread_priority',
-  setTranscriberKey: 'set_transcriber_key',
   setUpFilesFolder: 'set_up_files_folder',
   settleWritingAssist: 'settle_writing_assist',
   setupProgress: 'setup_progress',
@@ -2103,7 +2098,6 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'benchmark_decision_model',
   'benchmark_speech_model',
   'briefs',
-  'bring_in_attachments',
   'calendar_providers',
   'cancel_apple_import',
   'cancel_backup',
@@ -2625,7 +2619,6 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'set_this_computer',
   'set_thread_category',
   'set_thread_priority',
-  'set_transcriber_key',
   'set_up_files_folder',
   'settle_writing_assist',
   'setup_progress',
@@ -2741,7 +2734,6 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'begin_oauth_sign_in',
   'begin_recording',
   'begin_upload',
-  'bring_in_attachments',
   'cancel_apple_import',
   'cancel_backup',
   'cancel_bank_link',
@@ -3024,7 +3016,6 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'set_this_computer',
   'set_thread_category',
   'set_thread_priority',
-  'set_transcriber_key',
   'set_up_files_folder',
   'settle_writing_assist',
   'shrink_cover',
@@ -3095,7 +3086,6 @@ export const CHANGE_KINDS = {
   attach_oauth_sign_in: 'account',
   await_connection_sign_in: 'settings',
   begin_recording: 'recording',
-  bring_in_attachments: 'file',
   cancel_apple_import: 'healthSample',
   cancel_decision_model_download: 'settings',
   cancel_image_model_download: 'settings',
@@ -3346,7 +3336,6 @@ export const CHANGE_KINDS = {
   set_this_computer: 'calendar',
   set_thread_category: 'thread',
   set_thread_priority: 'thread',
-  set_transcriber_key: 'settings',
   set_up_files_folder: 'settings',
   sign_out_connection: 'settings',
   snooze: 'thread',

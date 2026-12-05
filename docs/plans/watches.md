@@ -1,7 +1,7 @@
 # Watches, projects and updates: background work that keeps in touch
 
 Written 20 November 2026 against `83484a3c`, on `thin-wombat`. The first
-section records what Hari decided in conversation and is settled. The rest is
+section records what the owner decided in conversation and is settled. The rest is
 the design the code follows.
 
 ## What this is
@@ -27,7 +27,7 @@ background work. It gains:
 There is also **one router** for anything a job has to say:
 `Service::deliver_update`, in `crate::reach`.
 
-## Decisions already made (Hari, 20 Nov 2026)
+## Decisions already made (the owner, 20 Nov 2026)
 
 - **A watch lasts 8 hours by default** (`DEFAULT_WATCH_HOURS`), unless the
   person says otherwise.

@@ -142,7 +142,7 @@ fn fill(vault: &Vault) -> Filled {
 
         let source: jatayu_core::health::HealthSource = make(json!({
             "id": HealthSourceId::new(), "connector": "healthAutoExport",
-            "name": "Hari's iPhone", "paused": false,
+            "name": "Sam's iPhone", "paused": false,
             "status": { "lastError": "the vault was locked", "devices": ["Apple Watch"] },
             "tokenId": TOKEN_ID, "createdAt": T0, "updatedAt": T0,
         }));
@@ -423,7 +423,7 @@ fn health_comes_back_whole_but_for_what_the_phone_brings_again() {
         assert!(!written.contains(secret), "{secret} is in the archive");
     }
     let sources = text(&archive, "health/sources.json");
-    assert!(sources.contains("Hari's iPhone") && sources.contains("healthAutoExport"));
+    assert!(sources.contains("Sam's iPhone") && sources.contains("healthAutoExport"));
     assert!(!sources.contains("tokenId") && !sources.contains("lastError"), "{sources}");
     // A cell that would run as a formula is text, and a text that was
     // quoted gets its quotes doubled.

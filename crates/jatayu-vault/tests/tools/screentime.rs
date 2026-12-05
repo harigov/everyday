@@ -20,7 +20,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
-const DEVICE: &str = "Hari's work MacBook";
+const DEVICE: &str = "Sam's work MacBook";
 const TITLE: &str = "SECRET-TITLE quarterly numbers.xlsx";
 
 fn beat(kind: SpanKind, app: &str, host: &str, at: Timestamp, from: i64, to: i64) -> Heartbeat {

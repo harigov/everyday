@@ -153,21 +153,21 @@ pub trait FilesStore: Send + Sync {
 
 /// Associated data bound into a record's ciphertext. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their id.
-/// In the `everyday.<word>.v1` family every record kind's label is in,
-/// whatever the application is called -- see [`RecordKind::aad_word`].
+/// Every record kind's label is in the `jatayu.<word>.v1` family -- see
+/// [`RecordKind::aad_word`].
 ///
 /// [`RecordKind::aad_word`]: crate::record::RecordKind::aad_word
 pub fn file_aad(id: FileId) -> Vec<u8> {
-    format!("everyday.file.v1:{id}").into_bytes()
+    format!("jatayu.file.v1:{id}").into_bytes()
 }
 
 pub fn album_aad(id: AlbumId) -> Vec<u8> {
-    format!("everyday.album.v1:{id}").into_bytes()
+    format!("jatayu.album.v1:{id}").into_bytes()
 }
 
 /// The settings singleton.
 pub fn files_settings_aad() -> Vec<u8> {
-    b"karmayoga.files-settings.v1".to_vec()
+    b"jatayu.files-settings.v1".to_vec()
 }
 
 #[cfg(test)]

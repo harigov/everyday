@@ -232,7 +232,7 @@ assert.ok(!/[+/]/.test(code.slice(CONNECTION_PREFIX.length)), 'the url-safe alph
 assert.deepEqual(parseConnectionCode(code), conn)
 assert.deepEqual(parseConnectionCode(`  ${code}\n`), conn, 'whitespace from a paste is ignored')
 {
-  const fancy = { ...conn, device: 'Hari’s läptop' }
+  const fancy = { ...conn, device: 'Sam’s läptop' }
   const round = parseConnectionCode(CONNECTION_PREFIX + base64Url(JSON.stringify(fancy)))
   assert.deepEqual(round, fancy, 'a name in any script survives')
 }

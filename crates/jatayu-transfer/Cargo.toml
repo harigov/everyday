@@ -12,7 +12,6 @@ jatayu-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 jiff.workspace = true
-uuid.workspace = true
 tracing.workspace = true
 # Deflate for the archive, and its checksum. Neither is a new dependency:
 # both were already in the tree, so the archive costs this crate two `use`

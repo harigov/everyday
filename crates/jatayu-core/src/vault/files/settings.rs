@@ -82,23 +82,9 @@ impl Vault {
 
     /// The files folder, when it has been set up.
     ///
-    /// The folder is kept where the settings say, whatever it is called: a
-    /// person's `~/Karma Yoga` stays `~/Karma Yoga`. What is renamed is the
-    /// application's own folder inside it, `.karmayoga` to [`INTERNAL_DIR`]
-    /// ([`Folder::carry_over`]), here, before anything looks for the marker
-    /// -- but only by a vault that can write, which no older build can have
-    /// open at the same time. A vault opened read-only leaves it as it is,
-    /// and the folder still reads as there.
+    /// The folder is kept where the settings say, whatever it is called.
     pub fn files_folder(&self) -> Result<Option<Folder>> {
         let folder = self.files_settings()?.folder.map(Folder::new);
-        if let Some(folder) = &folder
-            && self.write_lock.is_some()
-            && let Err(e) = folder.carry_over()
-        {
-            // Not fatal here: the folder still reads as there under the old
-            // name, and setting it up tries again and says what went wrong.
-            tracing::warn!(error = %e, "could not carry the files folder's own things across");
-        }
         Ok(folder)
     }
 

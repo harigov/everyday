@@ -32,8 +32,8 @@
 //!
 //! # Matching a place
 //!
-//! Open-Meteo's geocoder matches *names*, not addresses: "Seattle" finds
-//! Seattle, and "Seattle, WA" finds nothing at all, because no place is
+//! Open-Meteo's geocoder matches *names*, not addresses: "Lisbon" finds
+//! Lisbon, and "Lisbon, Portugal" finds nothing at all, because no place is
 //! called that. People write the second. So [`lookups`] tries the whole
 //! string first -- a place whose name really does contain a comma loses
 //! nothing -- and then the part before the first comma, with everything
@@ -211,7 +211,7 @@ pub struct Place {
 }
 
 impl Place {
-    /// "Seattle, Washington, United States" -- the name, the region and the
+    /// "Portland, Oregon, United States" -- the name, the region and the
     /// country, leaving out whichever are missing or repeat the one before
     /// ("Singapore, Singapore" is one place said twice).
     pub fn label(&self) -> String {
@@ -236,9 +236,9 @@ impl Place {
         if same(&self.admin1) || same(&self.country) || same(&self.country_code) {
             return true;
         }
-        // "WA" is Washington, but only in the United States: a two-letter
+        // "OR" is Oregon, but only in the United States: a two-letter
         // qualifier is read as a state only where states are what admin1
-        // holds, so "Perth, WA" is not taken to mean Washington.
+        // holds, so "Perth, WA" is not taken to mean a US state.
         if self.country_code.eq_ignore_ascii_case("US")
             && let Some(state) = us_state(q)
             && self.admin1.trim().eq_ignore_ascii_case(state)
@@ -308,7 +308,7 @@ pub fn forecast_url(place: &Place, days: u8, units: Units) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
-    /// "Seattle, Washington, United States". See [`Place::label`].
+    /// "Portland, Oregon, United States". See [`Place::label`].
     pub place: String,
     pub latitude: f64,
     pub longitude: f64,
@@ -674,9 +674,9 @@ mod tests {
     }"#;
 
     const FORECAST: &str = r#"{
-        "latitude": 47.6, "longitude": -122.33, "generationtime_ms": 0.1,
-        "utc_offset_seconds": -25200, "timezone": "America/Los_Angeles",
-        "timezone_abbreviation": "PDT", "elevation": 56.0,
+        "latitude": 38.72, "longitude": -9.13, "generationtime_ms": 0.1,
+        "utc_offset_seconds": 3600, "timezone": "Europe/Lisbon",
+        "timezone_abbreviation": "WEST", "elevation": 28.0,
         "current_units": {"time": "iso8601", "temperature_2m": "°F"},
         "current": {"time": "2026-10-04T10:15", "interval": 900, "temperature_2m": 57.6,
                     "apparent_temperature": 55.2, "relative_humidity_2m": 71,
@@ -693,17 +693,31 @@ mod tests {
             "wind_speed_10m_max": [9.2, 11.0, 12.5],
             "wind_gusts_10m_max": [22.0, 24.1, 19.4],
             "wind_direction_10m_dominant": [14, 185, 6],
-            "sunrise": ["2026-10-04T07:12", "2026-10-05T07:13", "2026-10-06T07:15"],
-            "sunset": ["2026-10-04T18:42", "2026-10-05T18:40"]
+            "sunrise": ["2026-10-04T07:29", "2026-10-05T07:30", "2026-10-06T07:31"],
+            "sunset": ["2026-10-04T19:12", "2026-10-05T19:10"]
         }
     }"#;
 
-    fn seattle() -> Place {
+    fn lisbon() -> Place {
         Place {
-            name: "Seattle".into(),
-            latitude: 47.60621,
-            longitude: -122.33207,
-            admin1: "Washington".into(),
+            name: "Lisbon".into(),
+            latitude: 38.71667,
+            longitude: -9.13333,
+            admin1: "Lisbon".into(),
+            country: "Portugal".into(),
+            country_code: "PT".into(),
+            timezone: "Europe/Lisbon".into(),
+        }
+    }
+
+    /// A place in the United States, where a state's postal abbreviation
+    /// is a way to name its region.
+    fn portland() -> Place {
+        Place {
+            name: "Portland".into(),
+            latitude: 45.52345,
+            longitude: -122.67621,
+            admin1: "Oregon".into(),
             country: "United States".into(),
             country_code: "US".into(),
             timezone: "America/Los_Angeles".into(),
@@ -717,11 +731,11 @@ mod tests {
         assert_eq!(bare[0].name, "Paris");
         assert!(bare[0].qualifiers.is_empty());
 
-        let qualified = lookups("Seattle,  WA");
+        let qualified = lookups("Portland,  OR");
         assert_eq!(qualified.len(), 2, "the whole string first, then the name before the comma");
-        assert_eq!(qualified[0].name, "Seattle, WA");
-        assert_eq!(qualified[1].name, "Seattle");
-        assert_eq!(qualified[1].qualifiers, vec!["WA".to_string()]);
+        assert_eq!(qualified[0].name, "Portland, OR");
+        assert_eq!(qualified[1].name, "Portland");
+        assert_eq!(qualified[1].qualifiers, vec!["OR".to_string()]);
 
         let several = lookups("Springfield, Illinois, USA");
         assert_eq!(several[1].qualifiers, vec!["Illinois".to_string(), "USA".to_string()]);
@@ -783,8 +797,8 @@ mod tests {
 
     #[test]
     fn a_two_letter_state_is_only_a_state_in_the_united_states() {
-        // Western Australia is also "WA". The qualifier is not read as
-        // Washington for a place outside the US, so it matches nothing here
+        // Western Australia is also "WA". The qualifier is not read as a
+        // US state for a place outside the US, so it matches nothing here
         // and the first result stands rather than being skipped for one
         // in the wrong country.
         let perth = Place {
@@ -792,30 +806,32 @@ mod tests {
             admin1: "Western Australia".into(),
             country: "Australia".into(),
             country_code: "AU".into(),
-            ..seattle()
+            ..portland()
         };
         assert!(!perth.answers_to("WA"));
-        assert!(seattle().answers_to("WA"));
-        assert!(seattle().answers_to("wa."));
+        assert!(portland().answers_to("OR"));
+        assert!(portland().answers_to("or."));
+        assert!(!portland().answers_to("WA"));
     }
 
     #[test]
     fn a_label_skips_what_is_missing_and_what_repeats() {
-        assert_eq!(seattle().label(), "Seattle, Washington, United States");
+        assert_eq!(portland().label(), "Portland, Oregon, United States");
+        assert_eq!(lisbon().label(), "Lisbon, Portugal", "the region repeats the name");
         let singapore = Place {
             name: "Singapore".into(),
             admin1: String::new(),
             country: "Singapore".into(),
-            ..seattle()
+            ..lisbon()
         };
         assert_eq!(singapore.label(), "Singapore");
     }
 
     #[test]
     fn the_forecast_url_asks_for_every_variable_in_the_right_units() {
-        let metric = forecast_url(&seattle(), 3, Units::Metric);
+        let metric = forecast_url(&lisbon(), 3, Units::Metric);
         assert!(metric.starts_with(
-            "https://api.open-meteo.com/v1/forecast?latitude=47.60621&longitude=-122.33207&current="
+            "https://api.open-meteo.com/v1/forecast?latitude=38.71667&longitude=-9.13333&current="
         ));
         assert!(metric.contains(
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,\
@@ -829,21 +845,21 @@ mod tests {
         assert!(metric.ends_with("&timezone=auto&forecast_days=3"));
         assert!(!metric.contains("fahrenheit"));
 
-        let imperial = forecast_url(&seattle(), 40, Units::Imperial);
+        let imperial = forecast_url(&lisbon(), 40, Units::Imperial);
         assert!(imperial.contains("&forecast_days=16&"), "clamped to what the API serves");
         assert!(
             imperial.ends_with(
                 "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
             )
         );
-        assert!(forecast_url(&seattle(), 0, Units::Metric).contains("&forecast_days=1"));
+        assert!(forecast_url(&lisbon(), 0, Units::Metric).contains("&forecast_days=1"));
     }
 
     #[test]
     fn a_forecast_reads_into_a_report_with_words_for_codes() {
-        let report = parse_forecast(FORECAST, &seattle(), Units::Imperial).unwrap();
-        assert_eq!(report.place, "Seattle, Washington, United States");
-        assert_eq!(report.timezone, "America/Los_Angeles");
+        let report = parse_forecast(FORECAST, &lisbon(), Units::Imperial).unwrap();
+        assert_eq!(report.place, "Lisbon, Portugal");
+        assert_eq!(report.timezone, "Europe/Lisbon");
         assert_eq!(report.units.temperature, "°F");
         assert_eq!(report.units.wind, "mph");
         assert_eq!(report.units.precipitation, "in");
@@ -865,7 +881,7 @@ mod tests {
         assert_eq!(report.days[1].precipitation, Some(0.31));
         assert_eq!(report.days[0].high, Some(61.2));
         assert_eq!(report.days[0].low, Some(49.8));
-        assert_eq!(report.days[0].sunset.as_deref(), Some("2026-10-04T18:42"));
+        assert_eq!(report.days[0].sunset.as_deref(), Some("2026-10-04T19:12"));
         assert_eq!(report.days[0].wind_max, Some(9.2));
         assert_eq!(report.days[0].wind_gusts_max, Some(22.0));
         assert_eq!(report.days[0].wind_direction_dominant, Some(14));
@@ -878,13 +894,13 @@ mod tests {
         // A null code and a short column are missing values, not lost days.
         assert_eq!(report.days[2].condition, "unknown");
         assert_eq!(report.days[2].sunset, None);
-        assert_eq!(report.days[2].sunrise.as_deref(), Some("2026-10-06T07:15"));
+        assert_eq!(report.days[2].sunrise.as_deref(), Some("2026-10-06T07:31"));
         assert_eq!(report.air_quality, None, "only the service layer ever sets this");
     }
 
     #[test]
     fn the_report_serialises_in_camel_case() {
-        let report = parse_forecast(FORECAST, &seattle(), Units::Metric).unwrap();
+        let report = parse_forecast(FORECAST, &lisbon(), Units::Metric).unwrap();
         let json = serde_json::to_value(&report).unwrap();
         for key in
             ["place", "latitude", "longitude", "timezone", "units", "current", "days", "airQuality"]
@@ -935,7 +951,7 @@ mod tests {
     fn an_error_body_becomes_a_sentence() {
         let body =
             r#"{"error": true, "reason": "Forecast days is invalid. Allowed range 0 to 16."}"#;
-        let err = parse_forecast(body, &seattle(), Units::Metric).unwrap_err();
+        let err = parse_forecast(body, &lisbon(), Units::Metric).unwrap_err();
         assert!(err.to_string().contains("Allowed range"), "got {err}");
         assert_eq!(
             error_reason(body).as_deref(),

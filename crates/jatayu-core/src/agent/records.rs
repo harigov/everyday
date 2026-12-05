@@ -9,7 +9,6 @@
 use super::{desk, sites};
 use crate::error::{Error, Result};
 use crate::id::{ConversationId, MemoryId, MessageId, SkillId};
-use crate::llm::{LLMConfig, LLMModelConfig, LLMProviderConfig, ModelSettings, Provider};
 use crate::quick::QuickPolicy;
 use crate::timestamped::Timestamped;
 use jiff::Timestamp;
@@ -114,41 +113,8 @@ pub struct AgentSettings {
     /// Not a single switch, because "AI features: on" is not consent to
     /// having the day's prose read. Empty means every ask whose default is
     /// on — see [`QuickPolicy`].
-    ///
-    /// Read under its old name too: this was `quickJobs` until "job" was
-    /// wanted for the assistant's background work, and a vault written
-    /// before the rename must not have every switch quietly reset.
-    #[serde(default, alias = "quickJobs")]
+    #[serde(default)]
     pub quick_asks: QuickPolicy,
-    /// Where the models were before they became application settings --
-    /// see [`crate::llm`]. The four `legacy_*` fields are the three shapes
-    /// this record has stored a model in, newest first.
-    ///
-    /// Read, never written: `skip_serializing` means a save rewrites the
-    /// record without them. They are folded into a [`ModelSettings`] by
-    /// [`AgentSettings::legacy_models`], which
-    /// [`Vault::model_settings`](crate::Vault::model_settings) calls the
-    /// first time it finds no models saved -- a sealed payload cannot be
-    /// migrated in SQL, because a migration step is handed a connection and
-    /// not the cipher -- and [`Vault::save_agent_settings`] makes sure that
-    /// has happened before a save can drop them.
-    ///
-    /// Public only because a private field would break
-    /// `..Default::default()` in every crate that builds one of these, which
-    /// is most of them.
-    #[serde(default, rename = "providerConfig", skip_serializing)]
-    pub legacy_provider: Option<LLMProviderConfig>,
-    /// The assistant's model, from when it was the assistant's setting.
-    #[serde(default, rename = "assistantModel", skip_serializing)]
-    pub legacy_assistant_model: Option<LLMModelConfig>,
-    /// The quick model, from when it was the assistant's setting. `null`
-    /// and absent both mean there was none, which is what they meant then.
-    #[serde(default, rename = "quickModel", skip_serializing)]
-    pub legacy_quick_model: Option<LLMModelConfig>,
-    /// The shape from before the endpoint and the model were separate
-    /// records, when one model was the only model.
-    #[serde(default, rename = "model", skip_serializing)]
-    pub legacy_model: Option<LegacyModelConfig>,
     /// The person's own instructions: personality, preferences, house style,
     /// anything they want true of every reply. Prepended to the assistant's
     /// own operating instructions rather than replacing them — see
@@ -160,8 +126,7 @@ pub struct AgentSettings {
     /// operating manual the model is already given, restated worse, and a
     /// field labelled "soul" collects temperament. The key keeps the older
     /// name because it is sealed into every payload that has one, and a
-    /// rename would be a migration handed a connection rather than a cipher
-    /// — the same problem [`legacy_model`](Self::legacy_model) documents.
+    /// rename would be a migration handed a connection rather than a cipher.
     pub instructions: String,
     /// Whether a destructive tool call stops and asks first.
     ///
@@ -440,10 +405,6 @@ impl Default for AgentSettings {
             name: String::new(),
             companion: Companion::default_companion(),
             quick_asks: QuickPolicy::default(),
-            legacy_provider: None,
-            legacy_assistant_model: None,
-            legacy_quick_model: None,
-            legacy_model: None,
             instructions: String::new(),
             confirm_destructive: true,
             confirm_web: true,
@@ -604,64 +565,6 @@ impl AgentSettings {
     pub fn now(&self) -> jiff::Zoned {
         jiff::Timestamp::now().to_zoned(self.zone())
     }
-
-    /// The models this record named before they became application
-    /// settings, or `None` if it named none.
-    ///
-    /// Every shape it has had, newest first: `providerConfig` with
-    /// `assistantModel` and `quickModel`, and before those `model`, when one
-    /// model was the only one. A record holding both (which nothing writes,
-    /// but a hand-edited or half-migrated one could) keeps the newer answer.
-    /// The quick model shared the assistant's endpoint, so it is given the
-    /// same one here; the large model did not exist, so it is not set and
-    /// research goes on running on the assistant's model, as it did.
-    pub fn legacy_models(&self) -> Option<ModelSettings> {
-        let old = self.legacy_model.as_ref();
-        let connection = self.legacy_provider.clone().or_else(|| {
-            old.map(|m| LLMProviderConfig { provider: m.provider, base_url: m.base_url.clone() })
-        });
-        let assistant = self.legacy_assistant_model.clone().or_else(|| {
-            old.map(|m| LLMModelConfig {
-                model: m.model.clone(),
-                temperature: m.temperature,
-                max_tokens: m.max_tokens,
-                reasoning_effort: None,
-            })
-        });
-        if connection.is_none() && assistant.is_none() && self.legacy_quick_model.is_none() {
-            return None;
-        }
-        let connection = connection.unwrap_or_default();
-        Some(ModelSettings {
-            large: None,
-            medium: LLMConfig {
-                connection: connection.clone(),
-                model: assistant.unwrap_or_else(LLMModelConfig::assistant),
-            },
-            small: self.legacy_quick_model.clone().map(|model| LLMConfig { connection, model }),
-            decision: None,
-            speech: None,
-            voice: None,
-            image: None,
-        })
-    }
-}
-
-/// The shape [`AgentSettings`] stored its model in before the endpoint and
-/// the model became separate records. Deserialised, never written.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacyModelConfig {
-    #[serde(default)]
-    pub provider: Provider,
-    #[serde(default)]
-    pub model: String,
-    #[serde(default)]
-    pub base_url: Option<String>,
-    #[serde(default)]
-    pub temperature: Option<f64>,
-    #[serde(default)]
-    pub max_tokens: Option<u32>,
 }
 
 /// Who said something.

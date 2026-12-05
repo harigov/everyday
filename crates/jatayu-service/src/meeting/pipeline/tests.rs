@@ -210,13 +210,13 @@ fn event_with(attendees: Vec<&str>) -> EventRef {
 
 #[test]
 fn candidates_exclude_the_owners_own_address() {
-    let event = event_with(vec!["Priya Raman <priya@x.com>", "me@example.com"]);
+    let event = event_with(vec!["Petra Raman <petra@x.com>", "me@example.com"]);
     let mut owner = jatayu_core::meeting::people::Owner::default();
     owner.addresses.insert("me@example.com".to_string());
     let invitees = invitees_of(Some(&event), &owner);
     let candidates = candidates_for(&invitees, &[], false, "model");
     assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].attendee, "Priya Raman <priya@x.com>");
+    assert_eq!(candidates[0].attendee, "Petra Raman <petra@x.com>");
 }
 
 #[test]
@@ -242,16 +242,16 @@ fn voiceprint(name: &str, email: Option<&str>, model: &str) -> Voiceprint {
 
 #[test]
 fn a_voiceprint_from_a_different_model_is_never_matched() {
-    let vp = voiceprint("Priya", Some("priya@x.com"), "old-model");
-    let found = find_voiceprint("Priya Raman <priya@x.com>", &[vp], "new-model");
+    let vp = voiceprint("Petra", Some("petra@x.com"), "old-model");
+    let found = find_voiceprint("Petra Raman <petra@x.com>", &[vp], "new-model");
     assert!(found.is_none());
 }
 
 #[test]
 fn a_voiceprint_matches_by_email_then_falls_back_to_name() {
-    let by_email = voiceprint("Priya R", Some("priya@x.com"), "m");
-    let found = find_voiceprint("Priya Raman <priya@x.com>", &[by_email], "m");
-    assert_eq!(found.unwrap().name, "Priya R");
+    let by_email = voiceprint("Petra R", Some("petra@x.com"), "m");
+    let found = find_voiceprint("Petra Raman <petra@x.com>", &[by_email], "m");
+    assert_eq!(found.unwrap().name, "Petra R");
 
     let by_name = voiceprint("Bob", None, "m");
     let found = find_voiceprint("Bob", &[by_name], "m");
@@ -261,22 +261,22 @@ fn a_voiceprint_matches_by_email_then_falls_back_to_name() {
 #[test]
 fn only_the_owners_addresses_on_the_invite_name_a_company() {
     let mut owner = jatayu_core::meeting::people::Owner::default();
-    owner.addresses.insert("me@viyamd.com".to_string());
+    owner.addresses.insert("me@northwind.example".to_string());
     owner.addresses.insert("me@sideproject.io".to_string());
-    let event = event_with(vec!["Priya Raman <priya@x.com>", "Me <me@viyamd.com>"]);
+    let event = event_with(vec!["Petra Raman <petra@x.com>", "Me <me@northwind.example>"]);
     let present = owner_on_invite(&owner, Some(&event));
     assert_eq!(present.addresses.len(), 1);
-    assert!(present.addresses.contains("me@viyamd.com"));
+    assert!(present.addresses.contains("me@northwind.example"));
     assert!(owner_on_invite(&owner, None).addresses.is_empty());
 }
 
 #[test]
 fn a_room_voice_that_sounds_like_the_owner_is_folded_into_the_owner() {
     use jatayu_core::meeting::identify::Cluster;
-    let mut owner = voiceprint("Hari", None, "m");
+    let mut owner = voiceprint("Sam", None, "m");
     owner.is_owner = true;
     owner.centroids = vec![vec![1.0, 0.0]];
-    let priya = voiceprint("Priya", None, "m");
+    let petra = voiceprint("Petra", None, "m");
     let cluster = |turns: Vec<usize>, centroid: Vec<f32>, vp: Option<&Voiceprint>, how| Cluster {
         turns,
         centroid,
@@ -292,7 +292,7 @@ fn a_room_voice_that_sounds_like_the_owner_is_folded_into_the_owner() {
         // Somebody else entirely.
         cluster(vec![2], vec![0.0, 1.0], None, Attribution::Unknown),
         // Close to the owner, but another voiceprint matched it: stays apart.
-        cluster(vec![4], vec![0.7, 0.7], Some(&priya), Attribution::Matched { score: 0.7 }),
+        cluster(vec![4], vec![0.7, 0.7], Some(&petra), Attribution::Matched { score: 0.7 }),
     ];
     let folded = fold_into_owner(clusters, &owner);
     assert_eq!(folded.len(), 3);
@@ -407,7 +407,7 @@ fn seed_recording(
         end: "2026-09-16T14:30:00Z".parse().unwrap(),
         tz: "Europe/London".into(),
         organizer: String::new(),
-        attendees: vec!["Priya Raman <priya@example.com>".into()],
+        attendees: vec!["Petra Raman <petra@example.com>".into()],
         guests: Vec::new(),
         join_url: String::new(),
         calendar_name: "Work".into(),
@@ -747,11 +747,11 @@ async fn the_recognisers_prompt_read_back_never_reaches_the_transcript() {
     let source: Arc<dyn AudioSource> = audio.clone();
     let hints = Hints {
         language: None,
-        prompt: "Design sync. With Priya Raman of Example.".into(),
+        prompt: "Design sync. With Petra Raman of Example.".into(),
         ..Hints::default()
     };
     for (reply, kept) in
-        [("Design sync. With Priya Raman.", false), ("Priya, can you send the deck?", true)]
+        [("Design sync. With Petra Raman.", false), ("Petra, can you send the deck?", true)]
     {
         let mut recording = vault.recording(id).unwrap();
         recording.partial.clear();
@@ -952,11 +952,11 @@ impl Summariser for ScriptedSummariser {
     ) -> crate::speech::transcribe::BoxFuture<'a, CommandResult<String>> {
         self.asked.lock().unwrap().push((system.to_string(), user.to_string()));
         let answer = if system.contains("who is speaking") {
-            // Odd labels are Priya, even ones Bob, and one guess at a
+            // Odd labels are Petra, even ones Bob, and one guess at a
             // stranger the invite does not have.
             let mut list = Vec::new();
             for n in 1..=24 {
-                let name = if n % 2 == 1 { "Priya Raman" } else { "Bob Lee" };
+                let name = if n % 2 == 1 { "Petra Raman" } else { "Bob Lee" };
                 list.push(format!(
                     r#"{{"label": "Unknown {n}", "name": "{name}", "confidence": "high"}}"#
                 ));
@@ -968,7 +968,7 @@ impl Summariser for ScriptedSummariser {
         } else {
             "## Summary\nThe pricing page moves to May.\n\n## Key points\n- Ready.\n\n\
              ## Decisions\n- May.\n\n## Action items\n| Owner | Action | Due |\n|---|---|---|\n\
-             | Priya Raman | Ship it | |\n\n## Open questions\nNothing recorded.\n"
+             | Petra Raman | Ship it | |\n\n## Open questions\nNothing recorded.\n"
                 .to_string()
         };
         Box::pin(async move { Ok(answer) })
@@ -997,7 +997,7 @@ async fn a_five_person_call_split_into_many_voices_comes_back_as_the_people_invi
     };
     let mut event = event_with(Vec::new());
     event.guests = vec![
-        guest("priya@x.com", "Priya Raman", AttendeeResponse::Accepted),
+        guest("petra@x.com", "Petra Raman", AttendeeResponse::Accepted),
         guest("bob@x.com", "Bob Lee", AttendeeResponse::Accepted),
         guest("dev@x.com", "Dev Patel", AttendeeResponse::Declined),
         guest("eve@x.com", "", AttendeeResponse::NeedsAction),
@@ -1039,7 +1039,7 @@ async fn a_five_person_call_split_into_many_voices_comes_back_as_the_people_invi
     let note_id = recording.note_id.unwrap();
     let transcript = vault.transcript_for_note(note_id).unwrap().unwrap();
     let labels: Vec<&str> = transcript.speakers.iter().map(|s| s.label.as_str()).collect();
-    assert_eq!(labels, vec!["You", "Priya Raman", "Bob Lee"], "{:#?}", transcript.speakers);
+    assert_eq!(labels, vec!["You", "Petra Raman", "Bob Lee"], "{:#?}", transcript.speakers);
 
     let asked = summariser.asked.lock().unwrap();
     let resolve = &asked.iter().find(|(system, _)| system.contains("who is speaking")).unwrap().1;
@@ -1055,9 +1055,9 @@ async fn a_five_person_call_split_into_many_voices_comes_back_as_the_people_invi
     assert_eq!(note.title, "Design sync: Pricing page slips to May");
     assert_eq!(note.tags, vec!["meeting".to_string()]);
     let body = note.body.to_markdown();
-    assert!(body.contains("**Spoke:** Priya Raman, Bob Lee, You"), "{body}");
+    assert!(body.contains("**Spoke:** Petra Raman, Bob Lee, You"), "{body}");
     assert!(body.contains("**Also invited:** Dev Patel (declined), Eve (no answer)"), "{body}");
-    assert_eq!(body.matches("Priya Raman").count(), 2, "spoke once, owns one action: {body}");
+    assert_eq!(body.matches("Petra Raman").count(), 2, "spoke once, owns one action: {body}");
 }
 
 /// Without local speech, everybody on the other end is one undifferentiated
@@ -1068,7 +1068,7 @@ async fn without_local_speech_the_other_end_stays_others() {
     let (_dir, vault) = test_vault();
     let mut recording = Recording::new(
         "Design sync",
-        Some(event_with(vec!["Priya Raman <priya@x.com>", "Bob Lee <bob@x.com>"])),
+        Some(event_with(vec!["Petra Raman <petra@x.com>", "Bob Lee <bob@x.com>"])),
         vault.meeting_template(None).id,
     );
     recording.stage = Stage::Summarising;
@@ -1100,7 +1100,7 @@ async fn without_local_speech_the_other_end_stays_others() {
 #[tokio::test]
 async fn a_repeating_meeting_tags_every_note_with_its_name() {
     let (_dir, vault) = test_vault();
-    let event = event_with(vec!["Priya Raman <priya@x.com>"]);
+    let event = event_with(vec!["Petra Raman <petra@x.com>"]);
 
     let first_note = jatayu_core::Note::written("Design sync", "earlier");
     vault.save_note(&first_note, None).unwrap();
@@ -1151,7 +1151,7 @@ async fn without_the_model_too_many_voices_fold_into_others() {
     let (_dir, vault) = test_vault();
     let mut recording = Recording::new(
         "Design sync",
-        Some(event_with(vec!["Priya Raman <priya@x.com>", "Bob Lee <bob@x.com>"])),
+        Some(event_with(vec!["Petra Raman <petra@x.com>", "Bob Lee <bob@x.com>"])),
         vault.meeting_template(None).id,
     );
     recording.stage = Stage::Summarising;
@@ -1790,7 +1790,7 @@ async fn a_draft_the_person_wrote_in_keeps_their_title_and_their_words() {
     let seen = Arc::new(Seen::default());
     super::draft::ensure_draft(&vault, id, seen.as_ref()).await.unwrap();
     let draft = vault.recording(id).unwrap().note_id.unwrap();
-    edit_note(&vault, draft, "My own title", "Ask Priya about the launch date");
+    edit_note(&vault, draft, "My own title", "Ask Petra about the launch date");
     let spoken = vault.recording(id).unwrap().partial;
 
     run_all(&vault, &audio, id, Arc::new(FakeSummariser), &seen).await.unwrap();
@@ -1798,11 +1798,11 @@ async fn a_draft_the_person_wrote_in_keeps_their_title_and_their_words() {
     let note = vault.note(draft).unwrap();
     let body = note.body.to_markdown();
     assert_eq!(note.title, "My own title");
-    assert!(body.contains("Ask Priya about the launch date"), "{body}");
+    assert!(body.contains("Ask Petra about the launch date"), "{body}");
     assert!(!super::draft::has_marker(&body), "{body}");
     let summary = body.find("## Summary").expect(&body);
     let rule = body.find("\n---\n").expect(&body);
-    let theirs = body.find("Ask Priya").unwrap();
+    let theirs = body.find("Ask Petra").unwrap();
     assert!(summary < rule && rule < theirs, "summary, a rule, then their text: {body}");
     assert_eq!(vault.recording(id).unwrap().note_id, Some(draft));
 
@@ -1816,7 +1816,7 @@ async fn a_draft_the_person_wrote_in_keeps_their_title_and_their_words() {
     do_summarise_and_write(&vault, &source, id, &FakeSummariser, seen.as_ref()).await.unwrap();
     let again = vault.note(draft).unwrap().body.to_markdown();
     assert_eq!(again.matches("## Summary").count(), 1, "{again}");
-    assert_eq!(again.matches("Ask Priya about the launch date").count(), 1, "{again}");
+    assert_eq!(again.matches("Ask Petra about the launch date").count(), 1, "{again}");
 }
 
 #[tokio::test]
@@ -1922,7 +1922,7 @@ async fn a_step_given_to_nobody_who_was_there_is_unassigned() {
     let id = seed_identifying(&vault, &audio);
     let seen = Arc::new(Seen::default());
     let summariser = Arc::new(Recorder {
-        answer: "## Next steps\n- **Zed Zane:** book the room\n- **Priya:** send the deck\n".into(),
+        answer: "## Next steps\n- **Zed Zane:** book the room\n- **Petra:** send the deck\n".into(),
         asked: Mutex::new(Vec::new()),
     });
 
@@ -1935,7 +1935,7 @@ async fn a_step_given_to_nobody_who_was_there_is_unassigned() {
         "{body}"
     );
     assert!(!body.contains("Zed Zane"), "{body}");
-    assert!(body.contains("Priya"), "an invitee keeps their step: {body}");
+    assert!(body.contains("Petra"), "an invitee keeps their step: {body}");
 }
 
 /// Two recordings of one meeting: the second, `later_by` after the first

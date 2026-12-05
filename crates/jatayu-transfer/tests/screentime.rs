@@ -113,7 +113,7 @@ fn fill(vault: &Vault) -> Filled {
     editing.name = "Terminal".into();
     editing.title = FORMULA.into();
     let mut mail = span("firefox", SpanKind::Site, "Firefox", "mail.google.com", 600, 900);
-    mail.title = "Inbox (3) - hari@example.com".into();
+    mail.title = "Inbox (3) - sam@example.com".into();
     let code = span("firefox", SpanKind::Site, "Firefox", "github.com", 900, 1_500);
 
     with(vault, |s| {

@@ -653,10 +653,7 @@ mod tests {
             Req::RecTranscribe {
                 handle: 42,
                 language: Some("en".into()),
-                expected: WireExpected {
-                    prompt: "Names: Hari".into(),
-                    boosted: vec!["Hari".into()],
-                },
+                expected: WireExpected { prompt: "Names: Sam".into(), boosted: vec!["Sam".into()] },
                 mode: RecMode::Utterance,
             },
             Req::RecTranscribe {

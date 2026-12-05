@@ -362,7 +362,7 @@ mod tests {
         let mut config = PhoneConfig {
             usage: true,
             guard: true,
-            device: "Hari's phone".into(),
+            device: "Sam's phone".into(),
             usage_cursor_ms: 1_764_000_000_000,
             usage_open_from_ms: Some(1_763_990_000_000),
             usage_clip_ms: 1_763_000_000_000,

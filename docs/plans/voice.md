@@ -68,7 +68,7 @@ goes into the same thread as what is typed.
   half a second, then a low swell, every 1.6 s, faded out when it stops. Never
   while the person talks, while anything plays or is held, or while the
   assistant waits on them (a question, a card).
-- **Words first, then the pulse** (Nov 23 2026). Hari found the pulse alone
+- **Words first, then the pulse** (Nov 23 2026). The owner found the pulse alone
   mechanical: a person says "let me see" or "let me check your calendar". So
   the session says a few words of its own (`voice::phrases`), and the pulse is
   for a wait that goes on after them:
@@ -147,7 +147,7 @@ goes into the same thread as what is typed.
   podcast joins as much as fits in a line. Listen does not join: the reader
   shows and skips by sentence.
 - **Clips as long as the voice can keep up with, the same rule for every
-  voice** (Nov 24 2026). Hari still heard a reply as a list read out. Three
+  voice** (Nov 24 2026). The owner still heard a reply as a list read out. Three
   things kept clips short, and each is now one rule for all voices rather
   than a setting per voice:
   - *Twice the clip ahead* was a guess at the slowest voice. Every voice now
@@ -260,7 +260,7 @@ meant to be built on them without new plumbing.
 ### Words to expect
 
 A recogniser hears a name it does not know as the nearest everyday word:
-"Carma" for an assistant called Karma, "Priya Sha" for Priya Shah. So every
+"Carla" for an assistant called Karla, "Petra Sha" for Petra Shah. So every
 recogniser that can be told is told the words it is likely to hear.
 `jatayu_core::speech::words` decides which words, how many and in what form,
 and `speech::expect` gathers them from the vault.
@@ -285,7 +285,7 @@ and `speech::expect` gathers them from the vault.
   unusual; a video call ("Microsoft Teams Meeting", "Zoom") is not a place.
 - **Two forms.** Qwen3-ASR reads a short prompt in its system turn, and so do
   OpenAI's and Google's servers: a few labelled sentences, at most 500 bytes
-  ("Hari talks to Karma. People: Priya Shah. Words: OKR."). Parakeet boosts
+  ("the owner talks to Jatayu. People: Petra Shah. Words: OKR."). Parakeet boosts
   words as it decodes (sherpa-onnx hotwords, which need its beam search): names
   and unusual words only, at most 40, since an everyday word is one it already
   hears well and every boosted word is a chance to hear it where it was not

@@ -95,7 +95,7 @@ for (const [what, data] of [
   ['HTML with no picture in it', paste({ 'text/html': '<hr><br>' })],
   ['empty HTML', paste({ 'text/html': '' })],
   ['a picture named in a comment', paste({ 'text/html': '<!-- <img src="a.png"> -->' })],
-  ['a file manager copy', paste({ 'text/uri-list': 'file:///home/hari/a.png' })],
+  ['a file manager copy', paste({ 'text/uri-list': 'file:///home/sam/a.png' })],
   ['a format of no interest', paste({ 'application/x-thing': 'x' })],
 ]) {
   assert.equal(mayBePicture(event(data)), false, `${what} is not a picture`)

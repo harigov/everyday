@@ -85,20 +85,20 @@ pub trait ScreenTimeStore: Send + Sync {
 /// Associated data bound into a record's ciphertext. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their id.
 pub fn screen_span_aad(id: ScreenSpanId) -> Vec<u8> {
-    format!("everyday.screen_span.v1:{id}").into_bytes()
+    format!("jatayu.screen_span.v1:{id}").into_bytes()
 }
 
 pub fn screen_app_aad(id: ScreenAppId) -> Vec<u8> {
-    format!("everyday.screen_app.v1:{id}").into_bytes()
+    format!("jatayu.screen_app.v1:{id}").into_bytes()
 }
 
 pub fn screen_category_aad(id: ScreenCategoryId) -> Vec<u8> {
-    format!("everyday.screen_category.v1:{id}").into_bytes()
+    format!("jatayu.screen_category.v1:{id}").into_bytes()
 }
 
 /// The settings singleton.
 pub fn screen_settings_aad() -> Vec<u8> {
-    b"everyday.screen-settings.v1".to_vec()
+    b"jatayu.screen-settings.v1".to_vec()
 }
 
 #[cfg(test)]

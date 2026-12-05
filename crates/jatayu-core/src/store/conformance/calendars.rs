@@ -120,7 +120,7 @@ fn events_round_trip_every_field(store: &dyn CalendarStore) {
     event.title = "Quarterly review".into();
     event.description = "Bring the numbers.\nAll of them.".into();
     event.location = "Room 4, second floor".into();
-    event.organizer = "Priya Raman".into();
+    event.organizer = "Petra Raman".into();
     event.url = "https://example.com/meet/abc".into();
     event.status = EventStatus::Tentative;
     event.busy = false;

@@ -64,7 +64,7 @@ fn routine_round_trips_every_field(store: &dyn JournalStore) {
     assert_eq!(r.list_routines().unwrap().len(), 1);
 
     let mut run = RoutineRun::new(&routine, Some(Timestamp::now()));
-    run.subject = Some("the 3pm with Priya".into());
+    run.subject = Some("the 3pm with Petra".into());
     run.summary = "Three things are due and one is overdue.".into();
     run.steps = 4;
     run.finish(Outcome::Done, run.summary.clone());

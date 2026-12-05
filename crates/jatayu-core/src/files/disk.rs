@@ -32,21 +32,9 @@
 //! `INTERNAL_DIR/folder.json`, written by [`Folder::set_up`]. Its presence is
 //! what tells a folder that is there from an empty mount point where a
 //! locked encrypted volume would be. See [`Folder::state`].
-//!
-//! # A folder set up under a former name
-//!
-//! While this application was Karma Yoga the internal folder was
-//! `.karmayoga`. [`Folder::carry_over`] renames it to [`INTERNAL_DIR`] the
-//! first time a build that can write finds it, `.stignore` included; until
-//! then (a vault opened read-only) the old marker still says the folder is
-//! there, and a trashed file -- whose sealed record names its place as
-//! `.karmayoga/trash/<id>/<name>` -- is found under either name.
-
 use super::{FolderState, INTERNAL_DIR, MAX_NAME_LEN};
 use crate::error::{Error, Result};
 use crate::id::FileId;
-use crate::legacy::FORMERS;
-use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -58,35 +46,14 @@ pub const MARKER: &str = "folder.json";
 /// Syncthing's ignore file, at the top of a shared folder.
 const STIGNORE: &str = ".stignore";
 
-/// The comment above the line [`Folder::ensure_ignored`] writes. Under a
-/// former name it was the same sentence with that name in it
-/// ([`former_note`]).
+/// The comment above the line [`Folder::ensure_ignored`] writes.
 const IGNORE_NOTE: &str = "// Jatayu keeps its trash and uploads in progress here; they stay \
                            on this computer.";
 
-/// The internal folder's name under each former name of the application
-/// that had a files folder, newest first.
-fn former_internal_dirs() -> impl Iterator<Item = &'static str> {
-    FORMERS.iter().map(|former| former.files_internal_dir).filter(|dir| !dir.is_empty())
-}
-
-/// [`INTERNAL_DIR`], then every former name of it: every name a trashed
-/// file's recorded path can begin with.
-fn every_internal_dir() -> impl Iterator<Item = &'static str> {
-    std::iter::once(INTERNAL_DIR).chain(former_internal_dirs())
-}
-
-/// Whether `name` is the internal folder's name now or under a former name,
-/// in any case (the names are refused however a filesystem that ignores
-/// case would spell them).
+/// Whether `name` is the internal folder's name, in any case (the name is
+/// refused however a filesystem that ignores case would spell it).
 fn is_internal_name(name: &str) -> bool {
-    every_internal_dir().any(|dir| name.eq_ignore_ascii_case(dir))
-}
-
-/// The comment the application wrote above its `.stignore` line while it
-/// was called `product`.
-fn former_note(product: &str) -> String {
-    IGNORE_NOTE.replacen("Jatayu", product, 1)
+    name.eq_ignore_ascii_case(INTERNAL_DIR)
 }
 
 /// Files being written, before they are linked into place.
@@ -95,11 +62,6 @@ const TRASH: &str = "trash";
 /// Plain uploads in progress, one staging file each. A sealed upload is not
 /// staged here: see [`UploadStaging`].
 const UPLOADS: &str = "uploads";
-/// Where decrypted copies of sealed files used to be kept, opened in another
-/// program. They are kept outside the folder now ([`OpenCopies`]); the name
-/// stays so that what an older build left here is found and swept
-/// ([`Folder::sweep_open`]).
-const OPEN: &str = "open";
 
 /// How much is read, hashed and written at a time. A whole film is never in
 /// memory.
@@ -210,15 +172,6 @@ impl Folder {
         }
         match fs::metadata(self.root.join(INTERNAL_DIR).join(MARKER)) {
             Ok(_) => None,
-            // A folder set up under a former name that has not been carried
-            // across yet ([`Folder::carry_over`]) is there all the same.
-            Err(e)
-                if e.kind() == ErrorKind::NotFound
-                    && former_internal_dirs()
-                        .any(|dir| self.root.join(dir).join(MARKER).is_file()) =>
-            {
-                None
-            }
             Err(e) if e.kind() == ErrorKind::NotFound => expect_files.then(|| {
                 format!(
                     "The folder is there, but none of Jatayu's own files are in it, as \
@@ -232,12 +185,7 @@ impl Folder {
     /// Create the folder if need be, and write the marker and the internal
     /// folders, and make sure Syncthing leaves [`INTERNAL_DIR`] alone
     /// ([`Folder::ensure_ignored`]).
-    ///
-    /// A former name's internal folder is carried across first
-    /// ([`Folder::carry_over`]): setting up a fresh one beside it would
-    /// strand its trash and stop it ever being carried.
     pub fn set_up(&self) -> Result<()> {
-        self.carry_over()?;
         fs::create_dir_all(&self.root).map_err(|e| Error::io(&self.root, e))?;
         let internal = self.root.join(INTERNAL_DIR);
         // Owner-only, for what is in them: an upload on its way to being
@@ -261,57 +209,9 @@ impl Folder {
         self.ensure_ignored()
     }
 
-    /// Carry the application's own folder across from a former name: when
-    /// [`INTERNAL_DIR`] is not there but a former name's is (`.karmayoga`,
-    /// from when this was Karma Yoga), rename that into place -- marker,
-    /// trash, uploads and all -- and put right the `.stignore` line that
-    /// named it. Answers the name it was carried from, or `None` when there
-    /// was nothing to carry.
-    ///
-    /// A rename inside the folder, never a copy: the trash may hold films.
-    /// Only a real folder is carried. A link under a former name is left
-    /// alone, as anything under [`INTERNAL_DIR`] that leads out of the
-    /// folder is refused anyway; and where both names are there, neither is
-    /// touched, and a trashed file is still found under the name its record
-    /// gives. Creates nothing, so a folder that is not there -- a drive not
-    /// connected -- stays exactly as it is, to be carried when it is back.
-    ///
-    /// Run by [`Folder::set_up`], and by the vault each time it hands out
-    /// the folder to a process that can write to it, so it happens before
-    /// anything looks for the marker. Cheap when there is nothing to do: one
-    /// look at whether [`INTERNAL_DIR`] is there.
-    pub fn carry_over(&self) -> Result<Option<&'static str>> {
-        let current = self.root.join(INTERNAL_DIR);
-        match current.symlink_metadata() {
-            Ok(_) => return Ok(None),
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-            Err(e) => return Err(Error::io(&current, e)),
-        }
-        for old in former_internal_dirs() {
-            let from = self.root.join(old);
-            let Ok(meta) = from.symlink_metadata() else { continue };
-            if !meta.is_dir() {
-                continue;
-            }
-            fs::rename(&from, &current).map_err(|e| Error::io(&from, e))?;
-            sync_dir(&self.root);
-            // At once, not at the reconciler's next pass: until the line is
-            // there, Syncthing would see the trash under its new name.
-            self.ensure_ignored()?;
-            return Ok(Some(old));
-        }
-        Ok(None)
-    }
-
     /// Make sure the folder's `.stignore` names [`INTERNAL_DIR`]: written
     /// whole when there is none, and the one line added to the end of one
     /// that lacks it, everything already in it left as it was.
-    ///
-    /// The line and comment a former name wrote (`.karmayoga`, and the
-    /// sentence above it) are changed to the current ones in place -- but
-    /// only once that folder is gone from the files folder, so a former
-    /// internal folder that is still there (not yet carried across) is never
-    /// left for Syncthing to copy.
     ///
     /// Not optional, even in somebody else's file. `INTERNAL_DIR` holds what
     /// must never leave this computer -- uploads half received, the trash
@@ -326,19 +226,7 @@ impl Folder {
         let path = self.root.join(STIGNORE);
         match fs::read_to_string(&path) {
             Ok(text) => {
-                let gone = |dir: &str| {
-                    matches!(self.root.join(dir).symlink_metadata(),
-                             Err(e) if e.kind() == ErrorKind::NotFound)
-                };
                 let named = |text: &str| text.lines().any(|line| line.trim() == INTERNAL_DIR);
-                if let Cow::Owned(mut tidied) = retire_former_lines(&text, &gone) {
-                    if !named(&tidied) {
-                        let gap =
-                            if tidied.is_empty() || tidied.ends_with('\n') { "" } else { "\n" };
-                        tidied.push_str(&format!("{gap}{IGNORE_NOTE}\n{INTERNAL_DIR}\n"));
-                    }
-                    return fs::write(&path, tidied).map_err(|e| Error::io(&path, e));
-                }
                 if named(&text) {
                     return Ok(());
                 }
@@ -403,15 +291,9 @@ impl Folder {
     /// A path under [`INTERNAL_DIR`], checked like any other: the folder's
     /// own internals are no exception to never following a link out.
     fn internal(&self, parts: &[&str]) -> Result<PathBuf> {
-        self.internal_in(INTERNAL_DIR, parts)
-    }
-
-    /// [`Folder::internal`], under `dir`: the current internal folder's name
-    /// or a former one's.
-    fn internal_in(&self, dir: &str, parts: &[&str]) -> Result<PathBuf> {
-        let mut path = self.root.join(dir);
+        let mut path = self.root.join(INTERNAL_DIR);
         path.extend(parts.iter().copied());
-        self.guarded(path, dir)
+        self.guarded(path, INTERNAL_DIR)
     }
 
     /// Where a trashed file is: `INTERNAL_DIR/trash/<id>`.
@@ -423,26 +305,9 @@ impl Folder {
     /// Where the trashed file `trashed` (recorded as `rel`) is now, and the
     /// trash folder it is in.
     ///
-    /// In [`INTERNAL_DIR`]'s trash, whatever name its record was written
-    /// under: [`Folder::carry_over`] brings a former name's trash along with
-    /// the rest. Only a file recorded under a former name and not found
-    /// there is looked for under that name still, for a folder that was
-    /// never carried across (opened read-only, or one that has both).
     fn trashed(&self, trashed: &Trashed<'_>, rel: &str) -> Result<(PathBuf, PathBuf)> {
         let dir = self.trash_dir(trashed.id)?;
         let file = self.guarded(dir.join(trashed.name), rel)?;
-        if trashed.dir != INTERNAL_DIR && file.symlink_metadata().is_err() {
-            let id = trashed.id.to_string();
-            let old = self.internal_in(trashed.dir, &[TRASH, id.as_str()]).and_then(|old_dir| {
-                let old = self.guarded(old_dir.join(trashed.name), rel)?;
-                Ok((old_dir, old))
-            });
-            if let Ok((old_dir, old)) = old
-                && old.symlink_metadata().is_ok()
-            {
-                return Ok((old_dir, old));
-            }
-        }
         Ok((dir, file))
     }
 
@@ -737,10 +602,6 @@ impl Folder {
 
     /// Move a trashed file back to `to` (which must be free; the caller picks
     /// it with [`Folder::unique_path`]). Removes the emptied trash folder.
-    ///
-    /// `trashed` may be a path recorded under a former name of the internal
-    /// folder (`.karmayoga/trash/<id>/<name>`): the file is looked for where
-    /// [`Folder::carry_over`] put it.
     pub fn restore(&self, trashed: &str, to: &str) -> Result<()> {
         let Some(parsed) = parse_trashed(trashed) else {
             return Err(Error::Invalid(format!("{trashed:?} is not a path in the trash")));
@@ -939,20 +800,6 @@ impl Folder {
             a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name))
         });
         Ok(items)
-    }
-
-    /// Delete what an older build left in `INTERNAL_DIR/open`: decrypted
-    /// copies of sealed files, which it kept here inside the folder a sync
-    /// tool may be sharing. Newer builds keep them in [`OpenCopies`], and
-    /// nothing is written here any more, so this is for clearing out what
-    /// was. Answers how many went.
-    ///
-    /// A copy's age is that of the newest thing in it, so one somebody is
-    /// still saving changes to is not pulled from under them; pass
-    /// `Duration::ZERO` to clear all of them.
-    pub fn sweep_open(&self, older_than: Duration) -> Result<u32> {
-        let dir = self.internal(&[OPEN])?;
-        sweep_dir(&dir, older_than, |meta| !meta.file_type().is_symlink())
     }
 }
 
@@ -1183,23 +1030,10 @@ impl UploadStaging {
     }
 }
 
-/// Whether `name` is one of [`sweep_scratch_everywhere`]'s folders: a
-/// [`OpenCopies`] or [`UploadStaging`] place, under the current name or as
-/// a former name of the application called it (`karmayoga-open-…`).
-///
-/// A former name's places belong to a vault path that is gone (the vault's
-/// folder was renamed with the application) and nothing will name them
-/// again; decrypted copies in them must still be swept.
+/// Whether `name` is one of [`sweep_scratch_everywhere`]'s folders: an
+/// [`OpenCopies`] or [`UploadStaging`] place.
 fn is_scratch_name(name: &str) -> bool {
-    let kinds = [OPEN_COPIES_PREFIX, STAGING_PREFIX];
-    if kinds.iter().any(|prefix| name.starts_with(prefix)) {
-        return true;
-    }
-    // `-open-`, `-staging-`: what follows the application's name in each.
-    let suffixes = kinds.map(|prefix| prefix.trim_start_matches("jatayu"));
-    FORMERS.iter().flat_map(|former| former.scratch_prefixes.iter()).any(|prefix| {
-        suffixes.iter().any(|suffix| prefix.ends_with(suffix)) && name.starts_with(prefix)
-    })
+    [OPEN_COPIES_PREFIX, STAGING_PREFIX].iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// Delete what is older than `older_than` from *every* private folder of
@@ -1210,8 +1044,7 @@ fn is_scratch_name(name: &str) -> bool {
 /// A vault's own folders are named by a hash of its path, and a vault that was
 /// moved, renamed or deleted has folders nothing will ever name again; a crash
 /// leaves them too, and the hourly sweep only looks at the vault that is open.
-/// This finds them by their prefix, a former name's included
-/// (`karmayoga-open-…`). A folder is looked into only if it is a
+/// This finds them by their prefix. A folder is looked into only if it is a
 /// real folder (not a link) that is owner-only, which is what this program
 /// makes: one that somebody else made is either unreadable to us or too open
 /// to be ours, and is left alone. What is in a folder is judged by age as it
@@ -1677,63 +1510,19 @@ fn path_err(e: Error, path: &Path) -> Error {
 /// A trashed file's recorded path, taken apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Trashed<'a> {
-    /// The internal folder's name the path was recorded under: [`INTERNAL_DIR`]
-    /// or a former name's (sealed records keep the path they were given).
-    dir: &'static str,
     id: FileId,
     name: &'a str,
 }
 
-/// The path a trashed file has: `INTERNAL_DIR/trash/<file id>/<name>`, or
-/// the same under a former name of the internal folder, and nothing else.
+/// The path a trashed file has: `INTERNAL_DIR/trash/<file id>/<name>`, and
+/// nothing else.
 fn parse_trashed(rel: &str) -> Option<Trashed<'_>> {
-    let (dir, rest) = every_internal_dir()
-        .find_map(|dir| Some((dir, rel.strip_prefix(dir)?.strip_prefix('/')?)))?;
+    let rest = rel.strip_prefix(INTERNAL_DIR)?.strip_prefix('/')?;
     let (id, name) = rest.strip_prefix(TRASH)?.strip_prefix('/')?.split_once('/')?;
     // Only the one spelling of an id, so that two paths cannot name one
     // trashed file.
     let id = FileId::parse(id).ok().filter(|parsed| parsed.to_string() == id)?;
-    (check_segment(name).is_ok() && !name.contains('/')).then_some(Trashed { dir, id, name })
-}
-
-/// `text`, a `.stignore`, with the lines a former name wrote for its internal
-/// folder -- the folder's name and the comment above it -- changed to the
-/// current ones, for each former folder `gone` says is no longer in the files
-/// folder. A line the current name already has is dropped rather than
-/// written twice. Borrowed when nothing changed.
-fn retire_former_lines<'a>(text: &'a str, gone: &dyn Fn(&str) -> bool) -> Cow<'a, str> {
-    let retiring: Vec<_> = FORMERS
-        .iter()
-        .filter(|former| !former.files_internal_dir.is_empty() && gone(former.files_internal_dir))
-        .map(|former| (former.files_internal_dir, former_note(former.product)))
-        .collect();
-    if retiring.is_empty() {
-        return Cow::Borrowed(text);
-    }
-    let mut has_dir = text.lines().any(|line| line.trim() == INTERNAL_DIR);
-    let mut has_note = text.lines().any(|line| line.trim() == IGNORE_NOTE);
-    let mut out = String::with_capacity(text.len());
-    let mut changed = false;
-    for line in text.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\n', '\r']);
-        let ending = &line[body.len()..];
-        let trimmed = body.trim();
-        let (now, had) = if retiring.iter().any(|(dir, _)| trimmed == *dir) {
-            (INTERNAL_DIR, &mut has_dir)
-        } else if retiring.iter().any(|(_, note)| trimmed == note.as_str()) {
-            (IGNORE_NOTE, &mut has_note)
-        } else {
-            out.push_str(line);
-            continue;
-        };
-        changed = true;
-        if !*had {
-            *had = true;
-            out.push_str(now);
-            out.push_str(ending);
-        }
-    }
-    if changed { Cow::Owned(out) } else { Cow::Borrowed(text) }
+    (check_segment(name).is_ok() && !name.contains('/')).then_some(Trashed { id, name })
 }
 
 /// A file's modification time as microseconds since the epoch; 0 where the
@@ -1789,9 +1578,8 @@ pub fn validate_rel(rel: &str) -> Result<String> {
     for segment in rel.split('/') {
         check_segment(segment).map_err(|why| Error::Invalid(format!("{rel:?}: {why}")))?;
     }
-    // A former name's internal folder too: until it is carried across it
-    // holds the trash, and nothing may be put in it or taken out but by
-    // this module.
+    // The internal folder holds the trash: nothing may be put in it or
+    // taken out but by this module.
     if rel.split('/').next().is_some_and(is_internal_name) {
         return Err(Error::Invalid(format!("{rel:?} is where Jatayu keeps its own things")));
     }
@@ -2298,8 +2086,8 @@ mod tests {
         for dir in [TMP, TRASH, UPLOADS] {
             assert!(root.join(INTERNAL_DIR).join(dir).is_dir(), "{dir}");
         }
-        // Decrypted copies are not kept in the folder any more.
-        assert!(!root.join(INTERNAL_DIR).join(OPEN).exists());
+        // Decrypted copies are never kept in the folder.
+        assert!(!root.join(INTERNAL_DIR).join("open").exists());
         let marker: serde_json::Value =
             serde_json::from_slice(&fs::read(root.join(INTERNAL_DIR).join(MARKER)).unwrap())
                 .unwrap();
@@ -3262,16 +3050,6 @@ mod tests {
         assert_eq!(sweep_scratch_everywhere(&tmp.path().join("absent"), hour).unwrap(), 0);
     }
 
-    #[test]
-    fn what_an_older_build_left_in_the_folders_open_folder_is_cleared() {
-        let (_tmp, folder) = folder();
-        let legacy = folder.root().join(INTERNAL_DIR).join(OPEN).join("old-id");
-        fs::create_dir_all(&legacy).unwrap();
-        fs::write(legacy.join("passport.pdf"), b"decrypted").unwrap();
-        assert_eq!(folder.sweep_open(Duration::ZERO).unwrap(), 1);
-        assert!(!legacy.exists());
-    }
-
     #[cfg(unix)]
     #[test]
     fn internal_folders_and_staging_files_are_owner_only_but_placed_files_are_ordinary() {
@@ -3306,190 +3084,56 @@ mod tests {
         assert_eq!(mode(&internal.join(UPLOADS)), 0o700);
     }
 
-    // ---- a folder set up under a former name ------------------------------
+    // ---- trash paths ----------------------------------------------------
 
-    /// A files folder laid out as Karma Yoga left it on the owner's machine:
-    /// `.karmayoga/` with the marker, the trash (one file in it), uploads
-    /// and tmp, and a `.stignore` with the person's own line and the two
-    /// lines Karma Yoga wrote. Answers the root and the trashed file's
-    /// recorded path, which is what its sealed record holds.
-    fn karma_yoga_folder(tmp: &TempDir) -> (PathBuf, String) {
-        let root = tmp.path().join("Karma Yoga");
-        let old = root.join(".karmayoga");
-        for dir in [TMP, TRASH, UPLOADS] {
-            fs::create_dir_all(old.join(dir)).unwrap();
-        }
-        fs::write(old.join(MARKER), r#"{"karmayoga":1,"createdAt":"2026-11-21T18:38:00Z"}"#)
-            .unwrap();
+    /// A trashed file's recorded path, as `trash` answers it: read, restored
+    /// and removed by that path.
+    #[test]
+    fn a_trashed_file_is_found_by_its_recorded_path() {
+        let (_tmp, folder) = folder();
+        folder.write_bytes("old.epub", b"pages").unwrap();
         let id = FileId::new();
-        fs::create_dir_all(old.join(TRASH).join(id.to_string())).unwrap();
-        fs::write(old.join(TRASH).join(id.to_string()).join("old.epub"), b"pages").unwrap();
-        fs::write(
-            root.join(".stignore"),
-            "*.part\n// Karma Yoga keeps its trash and uploads in progress here; they stay on \
-             this computer.\n.karmayoga\n",
-        )
-        .unwrap();
-        fs::create_dir_all(root.join("Feed")).unwrap();
-        (root, format!(".karmayoga/trash/{id}/old.epub"))
-    }
-
-    #[test]
-    fn a_folder_set_up_as_karma_yoga_is_carried_across_whole() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (root, trashed) = karma_yoga_folder(&tmp);
-        let folder = Folder::new(&root);
-
-        // Before: the old marker says the folder is there.
-        assert!(folder.state(true).is_available());
-
-        assert_eq!(folder.carry_over().unwrap(), Some(".karmayoga"));
-        assert!(!root.join(".karmayoga").exists(), "moved, not copied");
-        assert!(root.join(INTERNAL_DIR).join(MARKER).is_file());
-        for dir in [TMP, TRASH, UPLOADS] {
-            assert!(root.join(INTERNAL_DIR).join(dir).is_dir(), "{dir}");
-        }
-        assert!(folder.state(true).is_available());
-
-        // The person's line stays; Karma Yoga's two become Jatayu's, in place.
-        let stignore = fs::read_to_string(root.join(".stignore")).unwrap();
-        assert_eq!(stignore, format!("*.part\n{IGNORE_NOTE}\n{INTERNAL_DIR}\n"));
-
-        // The trashed file's record still says `.karmayoga/...`; it is found
-        // and brought back from where it was carried to.
+        let trashed = folder.trash("old.epub", id).unwrap();
         assert_eq!(folder.stat(&trashed).unwrap().unwrap().size, 5);
-        folder.restore(&trashed, "Books/old.epub").unwrap();
-        assert_eq!(fs::read(root.join("Books/old.epub")).unwrap(), b"pages");
-        assert!(fs::read_dir(root.join(INTERNAL_DIR).join(TRASH)).unwrap().next().is_none());
-
-        // A second time there is nothing to do, and nothing changes.
-        assert_eq!(folder.carry_over().unwrap(), None);
-        assert_eq!(fs::read_to_string(root.join(".stignore")).unwrap(), stignore);
-    }
-
-    /// Setting a folder up never makes a fresh internal folder beside a
-    /// former one: that would strand its trash and stop it being carried.
-    #[test]
-    fn set_up_carries_a_former_folder_across_first() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (root, trashed) = karma_yoga_folder(&tmp);
-        let marker = fs::read(root.join(".karmayoga").join(MARKER)).unwrap();
-        Folder::new(&root).set_up().unwrap();
-        assert!(!root.join(".karmayoga").exists());
-        assert_eq!(fs::read(root.join(INTERNAL_DIR).join(MARKER)).unwrap(), marker);
-        assert!(Folder::new(&root).stat(&trashed).unwrap().is_some());
-    }
-
-    /// A link under the former name is not carried, and a folder that has
-    /// both names is left as it is -- its trashed files still found under
-    /// the name their records give, and the old name still ignored by
-    /// Syncthing for as long as it is there.
-    #[test]
-    fn a_link_or_a_folder_with_both_names_is_left_alone() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (root, trashed) = karma_yoga_folder(&tmp);
-        let folder = Folder::new(&root);
-        fs::create_dir_all(root.join(INTERNAL_DIR)).unwrap();
-        assert_eq!(folder.carry_over().unwrap(), None);
-        assert!(root.join(".karmayoga").join(MARKER).is_file());
         assert_eq!(folder.read_range(&trashed, 0, 100).unwrap(), b"pages");
-
-        folder.ensure_ignored().unwrap();
-        let stignore = fs::read_to_string(root.join(".stignore")).unwrap();
-        assert!(stignore.lines().any(|l| l == ".karmayoga"), "{stignore}");
-        assert!(stignore.lines().any(|l| l == INTERNAL_DIR), "{stignore}");
-
-        folder.remove(&trashed).unwrap();
-        assert!(folder.stat(&trashed).unwrap().is_none());
+        folder.restore(&trashed, "Books/old.epub").unwrap();
+        assert_eq!(fs::read(folder.root().join("Books/old.epub")).unwrap(), b"pages");
         assert!(
-            fs::read_dir(root.join(".karmayoga").join(TRASH)).unwrap().next().is_none(),
-            "the emptied trash folder under the old name goes too"
+            fs::read_dir(folder.root().join(INTERNAL_DIR).join(TRASH)).unwrap().next().is_none()
         );
-
-        #[cfg(unix)]
-        {
-            let other = tempfile::tempdir().unwrap();
-            let (root, _) = karma_yoga_folder(&other);
-            let real = other.path().join("elsewhere");
-            fs::rename(root.join(".karmayoga"), &real).unwrap();
-            std::os::unix::fs::symlink(&real, root.join(".karmayoga")).unwrap();
-            assert_eq!(Folder::new(&root).carry_over().unwrap(), None);
-            assert!(root.join(".karmayoga").symlink_metadata().unwrap().file_type().is_symlink());
-            assert!(!root.join(INTERNAL_DIR).exists());
-        }
-    }
-
-    /// Nothing is created where the folder is not: a drive not connected is
-    /// carried across when it is back.
-    #[test]
-    fn carrying_over_a_folder_that_is_not_there_creates_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let folder = Folder::new(tmp.path().join("gone"));
-        assert_eq!(folder.carry_over().unwrap(), None);
-        assert!(!folder.root().exists());
     }
 
     #[test]
-    fn a_trashed_path_under_any_name_of_the_internal_folder_is_understood() {
+    fn only_the_internal_folders_trash_paths_are_understood() {
         let id = FileId::new();
         let current = format!(".jatayu/trash/{id}/a.jpg");
-        let former = format!(".karmayoga/trash/{id}/a.jpg");
-        assert_eq!(parse_trashed(&current), Some(Trashed { dir: INTERNAL_DIR, id, name: "a.jpg" }));
-        assert_eq!(parse_trashed(&former), Some(Trashed { dir: ".karmayoga", id, name: "a.jpg" }));
+        assert_eq!(parse_trashed(&current), Some(Trashed { id, name: "a.jpg" }));
         for not in [
-            format!(".everyday/trash/{id}/a.jpg"),
-            format!(".karmayogax/trash/{id}/a.jpg"),
-            format!("karmayoga/trash/{id}/a.jpg"),
-            format!(".karmayoga/tmp/{id}/a.jpg"),
+            format!(".jatayux/trash/{id}/a.jpg"),
+            format!("jatayu/trash/{id}/a.jpg"),
+            format!(".jatayu/tmp/{id}/a.jpg"),
         ] {
             assert_eq!(parse_trashed(&not), None, "{not}");
         }
     }
 
-    /// The former internal folder is as closed to callers as the current one
-    /// while it may still be there holding the trash.
+    /// The internal folder is closed to callers as a path and as a name.
     #[test]
-    fn a_former_internal_folders_name_is_refused_as_a_path_and_a_name() {
-        for bad in [".karmayoga", ".karmayoga/trash/x", ".KarmaYoga/folder.json"] {
+    fn the_internal_folders_name_is_refused_as_a_path_and_a_name() {
+        for bad in [".jatayu", ".jatayu/trash/x", ".Jatayu/folder.json"] {
             assert!(matches!(validate_rel(bad), Err(Error::Invalid(_))), "{bad:?}");
         }
-        assert!(validate_rel("a/.karmayoga").is_ok());
-        assert!(validate_name(".karmayoga").is_err());
-        assert!(validate_name(".everyday").is_ok(), "Every Day had no files folder");
-        assert!(is_skipped(".karmayoga"));
+        assert!(validate_rel("a/.jatayu").is_ok());
+        assert!(validate_name(".jatayu").is_err());
+        assert!(is_skipped(".jatayu"));
     }
 
     #[test]
-    fn a_former_stignore_line_is_retired_only_once_its_folder_is_gone() {
-        let old = "a\r\n// Karma Yoga keeps its trash and uploads in progress here; they stay on \
-                   this computer.\r\n.karmayoga\r\nb";
-        // Still there: kept as it is.
-        assert!(matches!(retire_former_lines(old, &|_| false), Cow::Borrowed(_)));
-        // Gone: the comment and the line become the current ones, endings kept.
-        assert_eq!(
-            retire_former_lines(old, &|_| true),
-            format!("a\r\n{IGNORE_NOTE}\r\n{INTERNAL_DIR}\r\nb")
-        );
-        // Already there under the new name: the old lines are dropped, not doubled.
-        let both = format!(".karmayoga\n{INTERNAL_DIR}\n");
-        assert_eq!(retire_former_lines(&both, &|_| true), format!("{INTERNAL_DIR}\n"));
-        // Nobody else's line is touched.
-        assert!(matches!(retire_former_lines("*.tmp\n", &|_| true), Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn scratch_places_under_a_former_name_are_swept_and_nothing_else_of_theirs() {
-        for ours in [
-            "jatayu-open-ab12",
-            "jatayu-staging-ab12",
-            "karmayoga-open-ab12",
-            "karmayoga-staging-ab12",
-        ] {
+    fn scratch_places_are_swept_and_nothing_else_of_theirs() {
+        for ours in ["jatayu-open-ab12", "jatayu-staging-ab12"] {
             assert!(is_scratch_name(ours), "{ours}");
         }
-        for theirs in
-            ["karmayoga-docs-ab12", "karmayoga-browser-1", "everyday-browser-1", "open-ab12"]
-        {
+        for theirs in ["jatayu-docs-ab12", "jatayu-browser-1", "open-ab12"] {
             assert!(!is_scratch_name(theirs), "{theirs}");
         }
     }

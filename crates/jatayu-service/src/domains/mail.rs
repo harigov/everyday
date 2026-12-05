@@ -1190,7 +1190,7 @@ impl InviteResponse {
         }
     }
 
-    /// The body line's own verb -- "Hari has accepted: Standup".
+    /// The body line's own verb -- "Sam has accepted: Standup".
     fn verb(self) -> &'static str {
         match self {
             InviteResponse::Accepted => "accepted",
@@ -2779,10 +2779,10 @@ mod tests {
 
     #[test]
     fn a_reply_goes_only_to_an_organiser_the_message_came_from() {
-        let from = Address::new("Priya", "Priya@Example.com");
+        let from = Address::new("Petra", "Petra@Example.com");
         // The same address, in another case, and a colleague on the same domain.
         assert!(
-            refuse_a_reply_to_a_stranger(&from, &Address::new("", "priya@example.com")).is_ok()
+            refuse_a_reply_to_a_stranger(&from, &Address::new("", "petra@example.com")).is_ok()
         );
         assert!(refuse_a_reply_to_a_stranger(&from, &Address::new("", "room@example.com")).is_ok());
         // A free-mail domain is nobody's own: two Gmail users are strangers.
@@ -2800,7 +2800,7 @@ mod tests {
             .unwrap_err();
         let said = err.to_string();
         assert!(
-            said.contains("victim@elsewhere.org") && said.contains("priya@example.com"),
+            said.contains("victim@elsewhere.org") && said.contains("petra@example.com"),
             "{said}"
         );
         // No organiser at all is not a recipient.

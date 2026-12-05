@@ -108,7 +108,7 @@ pub struct MeetingWords {
     /// People's names: the invitees', then the owner's.
     pub names: Vec<String>,
     /// Companies, from work email addresses. Their capitals are a guess
-    /// ("Viyamd" for a company that writes itself "ViyaMD"): an address has
+    /// ("Northwind" for a company that writes itself "NorthWind"): an address has
     /// none of its own.
     pub companies: Vec<String>,
     /// The person's own list, from Settings, spelled as they typed it.
@@ -330,7 +330,7 @@ pub(crate) fn and_list(items: &[&str]) -> String {
 /// term they typed wins over a company spelled the same but for its
 /// capitals, which is then not listed again. Companies are listed apart,
 /// as their addresses spell them, because an address has no capitals: the
-/// model is told so, rather than told to write "Viyamd" for ViyaMD.
+/// model is told so, rather than told to write "Northwind" for NorthWind.
 pub fn spelling_line(words: &MeetingWords) -> String {
     let right =
         unique(words.terms.iter().chain(&words.names).chain(&words.places).chain(&words.topics));
@@ -382,7 +382,7 @@ pub fn ordinary_words<'a>(texts: impl IntoIterator<Item = &'a str>) -> HashSet<S
 /// start a sentence (where every word has a capital: "Right, let's start"
 /// is never "Wright"), is not in `ordinary` (see [`ordinary_words`]), is not
 /// already one of the meeting's words whatever its capitals -- a right
-/// "ViyaMD" is not made the address's "Viyamd" -- is not one of them with an
+/// "NorthWind" is not made the address's "Northwind" -- is not one of them with an
 /// "s" on, and is exactly one edit (a letter added, dropped, changed, or two
 /// neighbours swapped) from one of them, both having at least
 /// [`MIN_RESPELL`] letters. Single-word terms and companies are tried first,
@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(company_of("ana@acme-labs.co.uk").as_deref(), Some("Acme-Labs"));
         assert_eq!(company_of("bo@north-wind.io").as_deref(), Some("North-Wind"));
         assert_eq!(company_of("li@shop.com.au").as_deref(), Some("Shop"));
-        assert_eq!(company_of("Hari@ViyaMD.com").as_deref(), Some("Viyamd"));
+        assert_eq!(company_of("Sam@Northwind.com").as_deref(), Some("Northwind"));
     }
 
     #[test]
@@ -662,12 +662,12 @@ mod tests {
         // Every new HashSet iterates in its own order; the companies must not.
         for _ in 0..20 {
             let me = owner(
-                "Hari Govardhanam",
-                &["hari@viyamd.com", "hari@zeta.io", "hari@alpha.dev", "hari@gmail.com"],
+                "Sam Weatherby",
+                &["sam@northwind.example", "sam@zeta.io", "sam@alpha.dev", "sam@gmail.com"],
             );
             let w = meeting_words("", &[invitee("Ana Ruiz", Some("ana@acme.com"))], &me, &[]);
-            assert_eq!(w.companies, ["Acme", "Alpha", "Viyamd", "Zeta"]);
-            assert_eq!(w.names, ["Ana Ruiz", "Hari Govardhanam"]);
+            assert_eq!(w.companies, ["Acme", "Alpha", "Northwind", "Zeta"]);
+            assert_eq!(w.names, ["Ana Ruiz", "Sam Weatherby"]);
         }
     }
 
@@ -799,12 +799,12 @@ mod tests {
 
     #[test]
     fn the_spelling_line_trusts_typed_names_but_not_an_address_s_capitals() {
-        let w = titled("x", &["Ann Lee"], &["Viyamd"], &["Kubernetes"]);
+        let w = titled("x", &["Ann Lee"], &["Northwind"], &["Kubernetes"]);
         assert_eq!(
             spelling_line(&w),
             "- Spelling: speech recognition mishears names and unusual words. \
              These are spelled right: Kubernetes, Ann Lee. \
-             Companies, as their email addresses spell them (the capitals may differ): Viyamd. \
+             Companies, as their email addresses spell them (the capitals may differ): Northwind. \
              Where the transcript has a word that sounds like one of these, \
              write it as spelled here."
         );
@@ -916,8 +916,8 @@ mod tests {
 
     #[test]
     fn respell_leaves_a_right_spelling_as_written_whatever_its_capitals() {
-        let text = "ViyaMD ships. VIYAMD and Viyamd too.";
-        assert_eq!(respell(text, &words(&[], &["Viyamd"], &[]), &HashSet::new()), text);
+        let text = "NorthWind ships. NORTHWIND and Northwind too.";
+        assert_eq!(respell(text, &words(&[], &["Northwind"], &[]), &HashSet::new()), text);
         // One of the meeting's words exactly is not pulled toward another
         // one letter off it that is tried first.
         let w = words(&["Marcos Diaz"], &[], &["Marco"]);

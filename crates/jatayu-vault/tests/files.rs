@@ -18,9 +18,9 @@ use jatayu_core::files::{
 };
 use jatayu_core::richtext::RichDoc;
 use jatayu_core::{
-    Attachment, Conversation, Entry, Error, FileEntry, FileFilter, FileId, FileKind, FileOrigin,
-    FileQuery, FileStatus, FileStorage, FileUpdate, FilesSettings, FolderState, ImportOptions,
-    Journal, MediaInfo, MediaKind, Message, Note, Vault,
+    Conversation, Entry, Error, FileEntry, FileFilter, FileId, FileKind, FileOrigin, FileQuery,
+    FileStatus, FileUpdate, FilesSettings, FolderState, ImportOptions, Journal, MediaInfo, Message,
+    Note, Vault,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
@@ -1680,8 +1680,7 @@ fn another_program_opens_a_plain_file_in_place_and_a_sealed_one_from_a_private_c
     // The plain file where it always was, and no unencrypted copy of the
     // sealed one anywhere in the folder, internal part included.
     assert_eq!(w.listing(), vec!["p.txt".to_string()]);
-    let legacy = w.at(".jatayu/open");
-    assert!(!legacy.exists() || std::fs::read_dir(&legacy).unwrap().next().is_none());
+    assert!(!w.at(".jatayu/open").exists());
 }
 
 #[cfg(unix)]
@@ -1698,20 +1697,12 @@ fn the_decrypted_copy_of_a_sealed_file_is_readable_by_its_owner_alone() {
 }
 
 #[test]
-fn decrypted_copies_are_swept_when_stale_and_so_is_what_an_older_build_left_in_the_folder() {
+fn decrypted_copies_are_swept_when_stale() {
     let w = world();
     let secret = w.vault.import_bytes(b"secret", "s.txt", &sealed(FileOrigin::Files)).unwrap();
     let copy = w.vault.open_file_copy(secret.id).unwrap();
     // A copy opened just now is not stale.
     assert_eq!(w.vault.sweep_open_copies(std::time::Duration::from_secs(86_400)).unwrap(), 0);
-    assert!(copy.exists());
-
-    // An older build kept them in the folder's own `open` folder.
-    let legacy = w.at(".jatayu/open/old-id");
-    std::fs::create_dir_all(&legacy).unwrap();
-    std::fs::write(legacy.join("passport.pdf"), b"decrypted").unwrap();
-    assert_eq!(w.vault.sweep_open_copies(std::time::Duration::from_secs(86_400)).unwrap(), 1);
-    assert!(!legacy.exists());
     assert!(copy.exists());
 
     // Everything older than nothing goes.
@@ -1811,212 +1802,4 @@ fn plaintext_an_earlier_run_left_is_cleared_by_the_one_that_holds_the_vault() {
     assert_eq!(w.vault.sweep_left_behind_plaintext(hour).unwrap(), 2);
     assert!(!copy.exists() && !staged.exists());
     assert_eq!(w.vault.sweep_left_behind_plaintext(hour).unwrap(), 0);
-}
-
-// ---- bringing the old attachments in -----------------------------------------------
-
-/// A blob of this vault, and the attachment that describes it.
-fn legacy_blob(w: &World, bytes: &[u8], filename: &str, mime: &str, caption: &str) -> Attachment {
-    let blob = w.vault.put_blob(bytes).unwrap();
-    Attachment {
-        blob,
-        kind: MediaKind::from_mime(mime),
-        mime: mime.into(),
-        filename: filename.into(),
-        byte_len: bytes.len() as u64,
-        width: Some(2),
-        height: Some(2),
-        duration_ms: None,
-        caption: caption.into(),
-    }
-}
-
-fn media_node(a: &Attachment) -> serde_json::Value {
-    json!({ "type": "media", "attrs": {
-        "blob": a.blob.to_hex(), "kind": "image", "mime": a.mime, "filename": a.filename, "caption": ""
-    } })
-}
-
-#[test]
-fn old_attachments_come_into_the_folder_and_the_records_refer_to_files() {
-    let w = world();
-    let journal = a_journal(&w);
-    let png =
-        legacy_blob(&w, b"\x89PNG\r\n\x1a\n inline", "harbour.png", "image/png", "boats at dawn");
-    let pdf = legacy_blob(&w, b"%PDF-1.4 attached", "ticket.pdf", "application/pdf", "");
-    let note_pic = legacy_blob(&w, b"\x89PNG\r\n\x1a\n for a note", "sketch.png", "image/png", "");
-    let chat_pic = legacy_blob(&w, b"\xff\xd8\xff\xe0 chat picture", "", "image/jpeg", "");
-
-    // An entry with one picture in its body and one the body never showed.
-    let mut entry = Entry::new(journal.id, "UTC");
-    entry.local_date = jiff::civil::date(2020, 3, 5);
-    entry.created_at = ts("2020-03-05T09:00:00Z");
-    entry.updated_at = ts("2020-03-05T09:30:00Z");
-    entry.body = RichDoc(json!({ "type": "doc", "content": [
-        { "type": "paragraph", "content": [{ "type": "text", "text": "Harbour day" }] },
-        media_node(&png),
-    ] }));
-    entry.attachments = vec![png.clone(), pdf.clone()];
-    w.vault.overwrite_entry(&entry).unwrap();
-
-    let mut note = Note::new("Sketches");
-    note.created_at = ts("2021-01-02T09:00:00Z");
-    note.updated_at = ts("2021-01-03T09:00:00Z");
-    note.body = RichDoc(json!({ "type": "doc", "content": [media_node(&note_pic)] }));
-    note.attachments = vec![note_pic.clone()];
-    w.vault.overwrite_note(&note).unwrap();
-
-    let conversation = Conversation::new();
-    w.vault.save_conversation(&conversation).unwrap();
-    let message =
-        Message::user(conversation.id, "look at this").with_attachments(vec![chat_pic.clone()]);
-    w.vault.save_message(&message).unwrap();
-
-    let summary = w.vault.legacy_attachments().unwrap();
-    assert_eq!((summary.entries, summary.notes, summary.messages, summary.files), (1, 1, 1, 4));
-    assert_eq!(
-        summary.bytes,
-        [&png, &pdf, &note_pic, &chat_pic].iter().map(|a| a.byte_len).sum::<u64>()
-    );
-
-    let report = w.vault.bring_in_attachments().unwrap();
-    assert!(report.errors.is_empty(), "{:?}", report.errors);
-    assert_eq!((report.files, report.entries, report.notes, report.messages), (4, 1, 1, 1));
-    assert_eq!(report.bytes, summary.bytes);
-
-    // The entry: the body names files, the list is gone, the times are as they were.
-    let entry_now = w.vault.entry(entry.id).unwrap();
-    assert!(entry_now.attachments.is_empty());
-    assert_eq!((entry_now.created_at, entry_now.updated_at), (entry.created_at, entry.updated_at));
-    let text = entry_now.body.0.to_string();
-    assert!(!text.contains(&png.blob.to_hex()) && !text.contains("\"blob\""), "{text}");
-    let in_body = entry_now.body.file_refs();
-    assert_eq!(in_body.len(), 2, "the picture it showed and the file it only listed");
-    assert!(text.contains("boats at dawn"), "the caption moved into the media node");
-    let nodes = entry_now.body.0["content"].as_array().unwrap();
-    assert_eq!(nodes.len(), 3, "the listed one was put at the end");
-    assert_eq!(nodes[2]["attrs"]["filename"], "ticket.pdf");
-    assert_eq!(nodes[2]["attrs"]["kind"], "file");
-
-    // The files: in the folder by the date of the record, named for the attachment.
-    let in_journal = query(FileFilter { origin: Some(FileOrigin::Journal), ..Default::default() });
-    let mut journal_files = w.vault.files(&in_journal).unwrap().files;
-    journal_files.sort_by(|a, b| a.name.cmp(&b.name));
-    let paths: Vec<&str> = journal_files.iter().map(path_of).collect();
-    assert_eq!(paths, ["Journal/2020/03/harbour.png", "Journal/2020/03/ticket.pdf"]);
-    assert_eq!(
-        std::fs::read(w.at("Journal/2020/03/harbour.png")).unwrap(),
-        b"\x89PNG\r\n\x1a\n inline"
-    );
-    assert_eq!(journal_files[0].caption, "boats at dawn");
-    assert_eq!(journal_files[0].media.width, Some(2));
-    assert_eq!(journal_files[0].kind, FileKind::Image);
-    assert_eq!(journal_files[1].mime, "application/pdf");
-    assert_eq!(journal_files[0].modified_at, ts("2020-03-05T09:00:00Z"), "dated by its record");
-    assert_eq!(w.vault.file_uses(journal_files[0].id).unwrap().len(), 1);
-
-    // The note and the message.
-    let note_now = w.vault.note(note.id).unwrap();
-    assert!(note_now.attachments.is_empty());
-    assert_eq!(note_now.updated_at, note.updated_at);
-    let note_files = note_now.body.file_refs();
-    assert_eq!(note_files.len(), 1);
-    let sketch = w.vault.file(*note_files.iter().next().unwrap()).unwrap();
-    assert_eq!((sketch.origin, path_of(&sketch)), (FileOrigin::Notes, "Notes/sketch.png"));
-
-    let messages = w.vault.messages(conversation.id).unwrap();
-    assert_eq!(messages[0].attachments, vec![chat_pic.clone()], "the model's copy stays");
-    assert_eq!(messages[0].files.len(), 1);
-    let picture = w.vault.file(messages[0].files[0]).unwrap();
-    assert_eq!(picture.origin, FileOrigin::Assistant);
-    assert!(path_of(&picture).starts_with("Assistant/"));
-    assert!(
-        path_of(&picture).contains("/picture-"),
-        "no filename: named for the blob, {}",
-        path_of(&picture)
-    );
-    assert!(path_of(&picture).ends_with(".jpg"));
-
-    // Done is done: nothing is left to bring in, and a second run adds nothing.
-    let after = w.vault.legacy_attachments().unwrap();
-    assert_eq!((after.entries, after.notes, after.messages, after.files), (0, 0, 0, 0));
-    let again = w.vault.bring_in_attachments().unwrap();
-    assert_eq!((again.files, again.entries, again.notes, again.messages), (0, 0, 0, 0));
-    assert_eq!(w.vault.files_usage().unwrap().files, 4);
-}
-
-#[test]
-fn a_blob_two_records_hold_becomes_one_file() {
-    let w = world();
-    let journal = a_journal(&w);
-    let shared = legacy_blob(&w, b"\x89PNG\r\n\x1a\n shared", "shared.png", "image/png", "");
-    let mut entry = Entry::new(journal.id, "UTC");
-    entry.body = RichDoc(json!({ "type": "doc", "content": [media_node(&shared)] }));
-    entry.attachments = vec![shared.clone()];
-    w.vault.overwrite_entry(&entry).unwrap();
-    let mut note = Note::new("same picture");
-    note.body = RichDoc(json!({ "type": "doc", "content": [media_node(&shared)] }));
-    note.attachments = vec![shared.clone()];
-    w.vault.overwrite_note(&note).unwrap();
-
-    assert_eq!(w.vault.legacy_attachments().unwrap().files, 1);
-    let report = w.vault.bring_in_attachments().unwrap();
-    assert_eq!((report.files, report.entries, report.notes), (1, 1, 1));
-    let from_entry = w.vault.entry(entry.id).unwrap().body.file_refs();
-    let from_note = w.vault.note(note.id).unwrap().body.file_refs();
-    assert_eq!(from_entry, from_note);
-    let file = w.vault.file(*from_entry.iter().next().unwrap()).unwrap();
-    assert_eq!(w.vault.file_uses(file.id).unwrap().len(), 2);
-}
-
-#[test]
-fn an_app_whose_files_are_sealed_keeps_its_old_attachments_sealed() {
-    let w = world();
-    let settings = FilesSettings {
-        folder: Some(w.folder.display().to_string()),
-        encrypted: vec![FileOrigin::Journal],
-        ..Default::default()
-    };
-    w.vault.save_files_settings(&settings).unwrap();
-    let journal = a_journal(&w);
-    let png = legacy_blob(&w, b"\x89PNG\r\n\x1a\n private", "private.png", "image/png", "");
-    let mut entry = Entry::new(journal.id, "UTC");
-    entry.body = RichDoc(json!({ "type": "doc", "content": [media_node(&png)] }));
-    entry.attachments = vec![png.clone()];
-    w.vault.overwrite_entry(&entry).unwrap();
-
-    let report = w.vault.bring_in_attachments().unwrap();
-    assert!(report.errors.is_empty(), "{:?}", report.errors);
-    assert_eq!((report.files, report.entries), (1, 1));
-    assert!(w.listing().is_empty(), "nothing was written to the folder");
-    let id = *w.vault.entry(entry.id).unwrap().body.file_refs().iter().next().unwrap();
-    let file = w.vault.file(id).unwrap();
-    assert!(matches!(file.storage, FileStorage::Sealed { blob } if blob == png.blob));
-    assert_eq!(w.vault.read_file_range(id, 0, 100).unwrap(), b"\x89PNG\r\n\x1a\n private");
-}
-
-#[test]
-fn a_blob_the_vault_no_longer_holds_is_reported_and_its_record_left_alone() {
-    let w = world();
-    let journal = a_journal(&w);
-    let ghost = Attachment {
-        blob: jatayu_core::BlobId::of(b"never stored"),
-        kind: MediaKind::Image,
-        mime: "image/png".into(),
-        filename: "ghost.png".into(),
-        byte_len: 12,
-        width: None,
-        height: None,
-        duration_ms: None,
-        caption: String::new(),
-    };
-    let mut entry = Entry::new(journal.id, "UTC");
-    entry.body = RichDoc(json!({ "type": "doc", "content": [media_node(&ghost)] }));
-    entry.attachments = vec![ghost.clone()];
-    w.vault.overwrite_entry(&entry).unwrap();
-
-    let report = w.vault.bring_in_attachments().unwrap();
-    assert_eq!((report.files, report.entries), (0, 0));
-    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-    assert_eq!(w.vault.entry(entry.id).unwrap().attachments, vec![ghost]);
 }

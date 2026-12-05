@@ -2,7 +2,7 @@
 # the bundles to a GitHub Release.
 #
 # Cost: this repository is public, and every runner used below is a *standard*
-# GitHub-hosted runner (ubuntu-24.04, macos-latest, windows-latest). Standard
+# GitHub-hosted runner (ubuntu-24.04, macos-15, windows-2025). Standard
 # runners, and the artifact/log storage they produce, are free and unmetered
 # on public repositories. The things that do cost money are larger runners
 # (the `-4-core`/`-xlarge`/`-large` labels, and anything under an org's runner
@@ -79,6 +79,42 @@ jobs:
           version=$(node -p "require('./crates/jatayu-app/tauri.conf.json').version")
           tag=${TAG_INPUT:-v$version}
 
+          # One version, three places. A release built while they disagree
+          # would name its installers after one and report another.
+          cargo_version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)".*/\1/p;}' Cargo.toml | head -n1)
+          ui_version=$(node -p "require('./ui/package.json').version")
+          if [ "$cargo_version" != "$version" ] || [ "$ui_version" != "$version" ]; then
+            echo "::error::versions disagree: Cargo.toml workspace $cargo_version, tauri.conf.json $version, ui/package.json $ui_version" >&2
+            exit 1
+          fi
+
+          # The numbers set by hand beside it, because the stores want
+          # integers: each must be this version's, or an installer goes out
+          # under the last release's build number and is not an upgrade.
+          node - "$version" <<'NODE'
+          const fs = require("fs");
+          const version = process.argv[2];
+          const core = version.split(/[-+]/)[0];
+          const [major, minor, patch] = core.split(".").map(Number);
+          const conf = require("./crates/jatayu-app/tauri.conf.json");
+          const problems = [];
+          const wix = conf.bundle?.windows?.wix?.version ?? "";
+          if (!wix.startsWith(`${core}.`)) problems.push(`bundle.windows.wix.version ${wix || "(none)"} is not ${core}.<n>`);
+          const code = conf.bundle?.android?.versionCode;
+          const base = major * 1000000 + minor * 1000 + patch;
+          if (!(code >= base && code < base + 1000)) problems.push(`bundle.android.versionCode ${code} is not ${base}..${base + 999}`);
+          for (const k of ["iOS", "macOS"]) {
+            const b = conf.bundle?.[k]?.bundleVersion ?? "";
+            if (!/^\d+(\.\d+)*$/.test(b)) problems.push(`bundle.${k}.bundleVersion ${b || "(none)"} is not numeric`);
+          }
+          const browser = require("./extensions/browser/manifest.json");
+          if (browser.version !== core) problems.push(`extensions/browser/manifest.json version ${browser.version} is not ${core}`);
+          if ((browser.version_name ?? version) !== version) problems.push(`extensions/browser/manifest.json version_name ${browser.version_name} is not ${version}`);
+          const gnome = JSON.parse(fs.readFileSync("extensions/gnome/screentime@jatayu.app/metadata.json", "utf8"));
+          if (gnome["version-name"] !== version) problems.push(`the GNOME extension's version-name ${gnome["version-name"]} is not ${version}`);
+          if (problems.length) { for (const p of problems) console.error(`::error::${p}`); process.exit(1); }
+          NODE
+
           # Echoed to the log, not just the summary: the API does not record
           # what a workflow_dispatch was called with, so without this the only
           # evidence of the requested inputs is whichever jobs happen to run.
@@ -100,8 +136,8 @@ jobs:
           # PipeWire (0.3.48). What it builds needs glibc 2.38, which the
           # packages say in tauri.conf.json.
           linux='{"name":"linux","os":"ubuntu-24.04","bundles":"deb,rpm,appimage"}'
-          macos='{"name":"macos","os":"macos-latest","bundles":"dmg"}'
-          windows='{"name":"windows","os":"windows-latest","bundles":"msi,nsis"}'
+          macos='{"name":"macos","os":"macos-15","bundles":"dmg"}'
+          windows='{"name":"windows","os":"windows-2025","bundles":"msi,nsis"}'
 
           case "$PLATFORMS" in
             all)     include="[$linux,$macos,$windows]" ;;
@@ -387,7 +423,7 @@ jobs:
     name: Safari extension
     needs: plan
     if: ${{ inputs.platforms == 'all' || inputs.platforms == 'macos' }}
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -502,8 +538,7 @@ jobs:
           merge-multiple: true
 
       # GitHub rewrites characters it will not put in an asset name: a
-      # space in a bundle's name (there was one while the product was
-      # "Karma Yoga") silently becomes a dot on upload. Do that rename here
+      # space in a bundle's name silently becomes a dot on upload. Do that rename here
       # instead, so the names recorded in
       # SHA256SUMS.txt are the names the assets actually end up with and
       # `sha256sum -c SHA256SUMS.txt` verifies a fresh download rather than
@@ -526,7 +561,7 @@ jobs:
       # repository at this commit. It is made before anything is uploaded, so
       # a failure here publishes nothing. Anyone can check a download with
       #
-      #   gh attestation verify <file> --repo harigov/everyday
+      #   gh attestation verify <file> --repo <owner>/<repo>   # this repository
       #
       # which is stronger than SHA256SUMS.txt: that file sits beside the
       # installers, so whoever could replace one could replace the other.
@@ -596,9 +631,10 @@ jobs:
             if [ "$MODE" = draft ]; then
               flags+=(--draft)
             fi
-            # 0.x is not a stable release, whatever the tag says.
+            # 0.x and any pre-release version (1.0.0-alpha.1) is not a
+            # stable release, whatever the tag says.
             case "$VERSION" in
-              0.*) flags+=(--prerelease) ;;
+              0.*|*-*) flags+=(--prerelease) ;;
             esac
             gh release create "$TAG" "${flags[@]}" dist/*
           fi

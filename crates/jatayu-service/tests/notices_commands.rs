@@ -397,7 +397,7 @@ async fn being_away_is_set_moved_and_ended() {
 async fn a_reader_is_shown_only_the_notices_its_scopes_cover_newest_first() {
     let (svc, _dir) = support::vault::service(None);
     let t0 = Timestamp::now() - SignedDuration::from_mins(10);
-    let mail = record(&svc, "mail", "Priya asked about the lease", Some("mail"), t0);
+    let mail = record(&svc, "mail", "Petra asked about the lease", Some("mail"), t0);
     let job = record(
         &svc,
         "jobs",
@@ -422,7 +422,7 @@ async fn a_reader_is_shown_only_the_notices_its_scopes_cover_newest_first() {
 
     let all = call(&svc, "list_notices", json!({})).await;
     assert_eq!(ids(&all), vec![id(bare), id(job), id(mail)], "newest first");
-    assert_eq!(all[2]["text"], "Priya asked about the lease");
+    assert_eq!(all[2]["text"], "Petra asked about the lease");
 
     // Mail alone does not reach the notices at all: they are the assistant's.
     let mail_only = fails_as(&svc, reader(&[Scope::Mail]), "list_notices", json!({})).await;
@@ -481,7 +481,7 @@ async fn answering_a_notice_that_is_not_there_says_so() {
 async fn a_notice_outside_a_readers_scopes_cannot_be_answered_or_marked() {
     let (svc, _dir) = support::vault::service(None);
     let made = Timestamp::now() - SignedDuration::from_mins(1);
-    let notice = Notice::new("mail", "Mail", "Priya asked about the lease", Urgency::High, made)
+    let notice = Notice::new("mail", "Mail", "Petra asked about the lease", Urgency::High, made)
         .with_domain(Some("mail"))
         .with_answers(vec![NoticeAnswer::new("Draft a reply", "draft")], Some(0));
     let mail = svc.notice_delivered(notice, &[Channel::Desktop]);

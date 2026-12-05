@@ -50,15 +50,15 @@ use jatayu_core::files::FileEntry;
 use jatayu_core::fsutil;
 
 /// The subkey everything here is sealed under.
-const KEY_LABEL: &str = "karmayoga.documents.cache.v1";
+const KEY_LABEL: &str = "jatayu.documents.cache.v1";
 /// Sub-labels, so the names and the index are not sealed or named under the
 /// key a text entry is.
-const NAMES_LABEL: &str = "karmayoga.documents.cache.names.v1";
-const INDEX_LABEL: &str = "karmayoga.documents.cache.index.v1";
+const NAMES_LABEL: &str = "jatayu.documents.cache.names.v1";
+const INDEX_LABEL: &str = "jatayu.documents.cache.index.v1";
 
 /// What an entry's AAD starts with, so one sealed as a document's text can
 /// be opened as nothing else, and not under another name.
-const AAD_PREFIX: &str = "karmayoga.documents.text.v1:";
+const AAD_PREFIX: &str = "jatayu.documents.text.v1:";
 
 /// How long an entry or a leftover temporary file is spared by a sweep: a
 /// document read a moment ago, under a hash the catalog has not caught up
@@ -86,53 +86,16 @@ impl DocCache {
 
     /// Open this vault's cache, making its directories (owner-only) if they
     /// are not there. Fails when the vault is locked.
-    ///
-    /// A cache a build under a former name kept (`karmayoga-docs-…`) for
-    /// the same vault path -- a vault kept anywhere but the default folder,
-    /// whose path did not move -- is adopted, renamed into place, so nothing
-    /// is parsed again. Other former caches -- named for the default vault's
-    /// path before its folder moved, which no name today's could work out
-    /// would find -- are deleted once idle, since all they hold is made again
-    /// from the files. Neither while a build under a former name is running:
-    /// it may be using them.
     pub fn open(vault: &Vault) -> Result<Self> {
-        let busy = jatayu_vault::legacy::in_use(&[]).is_some();
-        Self::open_beside_formers(vault, busy)
-    }
-
-    /// [`DocCache::open`], told whether a former build is running.
-    fn open_beside_formers(vault: &Vault, former_running: bool) -> Result<Self> {
         let key = vault.derive_subkey(KEY_LABEL)?;
         // On a server holding several people the cache lives in the person's
         // own scratch directory -- memory-backed, wiped at lock, and theirs
         // alone, so the name needs no hash of a path in it. It is made again
-        // from the files, which is all a cache is. No former build ever made
-        // one there, so there is nothing to adopt or clear.
+        // from the files, which is all a cache is.
         if let Some(layout) = vault.layout() {
             return Self::at(layout.scratch.join(format!("{ROOT_PREFIX}user")), &key);
         }
-        let root = Self::root_for(vault.path());
-        if !former_running {
-            if !root.exists()
-                && let Some(old) = crate::scratch::former_names_of(&root, ROOT_PREFIX)
-                    .into_iter()
-                    .find(|old| old.is_dir())
-            {
-                match std::fs::rename(&old, &root) {
-                    Ok(()) => tracing::info!(
-                        from = %old.display(),
-                        "kept the documents cache a former name made for this vault"
-                    ),
-                    Err(e) => {
-                        tracing::debug!(error = %e, "could not keep a former documents cache")
-                    }
-                }
-            }
-            if let Some(base) = root.parent() {
-                crate::scratch::remove_former_idle(base, ROOT_PREFIX);
-            }
-        }
-        Self::at(root, &key)
+        Self::at(Self::root_for(vault.path()), &key)
     }
 
     /// The cache under `root`, sealed under `key`.
@@ -291,9 +254,9 @@ mod tests {
     /// rebuilt from nothing. A change here has to be on purpose.
     #[test]
     fn the_key_labels_are_pinned() {
-        assert_eq!(KEY_LABEL, "karmayoga.documents.cache.v1");
-        assert_eq!(NAMES_LABEL, "karmayoga.documents.cache.names.v1");
-        assert_eq!(INDEX_LABEL, "karmayoga.documents.cache.index.v1");
+        assert_eq!(KEY_LABEL, "jatayu.documents.cache.v1");
+        assert_eq!(NAMES_LABEL, "jatayu.documents.cache.names.v1");
+        assert_eq!(INDEX_LABEL, "jatayu.documents.cache.index.v1");
     }
     use jatayu_core::documents::{DocBlock, DocFormat};
     use jatayu_core::files::{FileKind, FileOrigin, FileStatus, FileStorage, MediaInfo};
@@ -472,36 +435,6 @@ mod tests {
         assert!(cache.get("kept").is_some());
         assert!(cache.get("gone").is_none());
         assert!(cache.get("young").is_some());
-    }
-
-    /// A cache Karma Yoga kept for this very vault path is adopted, not
-    /// parsed again; with a former build still running it is left alone.
-    #[test]
-    fn opening_keeps_the_cache_a_former_name_made_for_this_vault() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = jatayu_vault::create(
-            dir.path(),
-            jatayu_core::VaultConfig {
-                password: Some("correct horse battery".into()),
-                kdf: jatayu_core::crypto::KdfParams::insecure_fast(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let root = DocCache::root_for(dir.path());
-        let name = root.file_name().unwrap().to_str().unwrap().to_string();
-        let former = dir.path().join(name.replacen(ROOT_PREFIX, "karmayoga-docs-", 1));
-        std::fs::create_dir_all(former.join("text")).unwrap();
-        std::fs::write(former.join("text/entry"), b"sealed").unwrap();
-
-        let busy = DocCache::open_beside_formers(&vault, true).unwrap();
-        assert!(former.exists(), "a running Karma Yoga may be using it");
-        drop(busy);
-        std::fs::remove_dir_all(&root).unwrap();
-
-        let cache = DocCache::open_beside_formers(&vault, false).unwrap();
-        assert!(!former.exists());
-        assert_eq!(std::fs::read(cache.text.join("entry")).unwrap(), b"sealed");
     }
 
     #[test]

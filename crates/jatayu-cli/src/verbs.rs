@@ -8,7 +8,6 @@
 use crate::args::JournalCmd;
 use crate::format::{human_bytes, truncate};
 use jatayu_core::crypto::KdfParams;
-use jatayu_core::model::{Attachment, MediaKind};
 use jatayu_core::search::{Found, SearchScope};
 use jatayu_core::store::SortOrder;
 use jatayu_core::{
@@ -315,36 +314,6 @@ pub(crate) fn search(vault: &Vault, query: &str, limit: usize) -> Result<()> {
             println!("    {}", h.snippet.replace('\n', " "));
         }
     }
-    Ok(())
-}
-
-pub(crate) fn attach(vault: &Vault, id: &str, file: &std::path::Path) -> Result<()> {
-    let bytes = std::fs::read(file).map_err(|e| Error::io(file, e))?;
-    let mut entry = vault.entry(resolve_entry(vault, id)?)?;
-    // The version being replaced, captured before the stamp below overwrites
-    // it. Attaching is a read-modify-write, so it is exactly the shape that
-    // loses somebody else's edit if it does not check.
-    let loaded = entry.updated_at;
-
-    let mime = mime_guess::from_path(file).first_or_octet_stream().to_string();
-    let blob = vault.put_blob(&bytes)?;
-    entry.attachments.push(Attachment {
-        blob,
-        kind: MediaKind::from_mime(&mime),
-        mime,
-        filename: file
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "attachment".into()),
-        byte_len: bytes.len() as u64,
-        width: None,
-        height: None,
-        duration_ms: None,
-        caption: String::new(),
-    });
-    entry.updated_at = jiff::Timestamp::now();
-    vault.save_entry(&entry, Some(loaded))?;
-    println!("attached {} ({})", file.display(), human_bytes(bytes.len() as u64));
     Ok(())
 }
 
@@ -785,86 +754,5 @@ fn refusal(name: &str, e: jatayu_service::error::CommandError) -> Error {
         // arguments. Reporting it as `Invalid` put "invalid data:" in front of
         // a disk that was full.
         _ => Error::Backend(Box::new(e)),
-    }
-}
-
-/// `jatayu migrate`: carry an installation made under an earlier name
-/// (Karma Yoga, Every Day) across now, or with `dry_run` say what that would
-/// do -- naming whichever was found.
-pub fn migrate(dry_run: bool) -> Result<()> {
-    use jatayu_vault::legacy;
-    let report = if dry_run { legacy::preview() } else { legacy::carry_over_now() };
-    for line in migrate_lines(&report, dry_run, &legacy::former_names()) {
-        println!("{line}");
-    }
-    Ok(())
-}
-
-/// What `jatayu migrate` prints for `report`. `formers` is every earlier
-/// name, for when there was nothing to carry from any of them.
-fn migrate_lines(
-    report: &jatayu_vault::legacy::Report,
-    dry_run: bool,
-    formers: &str,
-) -> Vec<String> {
-    if report.steps.is_empty() && report.put_off.is_none() {
-        return vec![format!("Nothing to carry over from {formers}.")];
-    }
-    let from = match report.names() {
-        names if names.is_empty() => "an earlier name".to_string(),
-        names => names,
-    };
-    let mut lines = vec![match (dry_run, report.steps.is_empty()) {
-        (true, _) => format!("Carrying {from} across to Jatayu would:"),
-        (false, false) => format!("Carried {from} across to Jatayu:"),
-        (false, true) => format!("Found {from}, not carried across yet."),
-    }];
-    lines.extend(report.steps.iter().map(|step| format!("  {step}")));
-    if let Some(why) = &report.put_off {
-        lines.push(format!("put off: {why}"));
-    }
-    lines
-}
-
-#[cfg(test)]
-mod migrate_tests {
-    use super::migrate_lines;
-    use jatayu_vault::legacy::Report;
-
-    #[test]
-    fn what_migrate_says_names_what_it_found() {
-        let formers = "Karma Yoga or Every Day";
-        assert_eq!(
-            migrate_lines(&Report::default(), false, formers),
-            ["Nothing to carry over from Karma Yoga or Every Day."]
-        );
-        let moved = Report {
-            from: vec!["Karma Yoga"],
-            steps: vec!["move the Karma Yoga settings folder a to b".into()],
-            put_off: None,
-        };
-        assert_eq!(
-            migrate_lines(&moved, false, formers),
-            [
-                "Carried Karma Yoga across to Jatayu:",
-                "  move the Karma Yoga settings folder a to b"
-            ]
-        );
-        assert_eq!(
-            migrate_lines(&moved, true, formers)[0],
-            "Carrying Karma Yoga across to Jatayu would:"
-        );
-        let waiting = Report {
-            from: vec!["Every Day"],
-            steps: vec![],
-            put_off: Some("Every Day is still running (process 7); quit it first".into()),
-        };
-        assert_eq!(
-            migrate_lines(&waiting, false, formers),
-            [
-                "Found Every Day, not carried across yet.",
-                "put off: Every Day is still running (process 7); quit it first"
-            ]
-        );
     }
 }

@@ -922,9 +922,8 @@ impl ModelSettings {
     }
 
     /// [`ModelSettings::validate`], except that the speech card is checked
-    /// only if it differs from `stored`'s. A transcriber carried over from
-    /// meeting notes is stored as it was, under the rules of the build that
-    /// saved it -- and a Save that only changed Large must not be refused
+    /// only if it differs from `stored`'s. A speech card is stored as it was,
+    /// under the rules of the build that saved it -- and a Save that only changed Large must not be refused
     /// for a card nobody touched.
     pub fn validate_changed_from(&self, stored: &ModelSettings) -> Result<()> {
         let mut unchanged = self.clone();
@@ -1203,7 +1202,7 @@ impl std::fmt::Debug for DecisionAccess {
 /// is one per vault, and distinct from every other singleton's so that none
 /// of them can be swapped for another.
 pub fn model_settings_aad() -> Vec<u8> {
-    b"everyday.model-settings.v1".to_vec()
+    b"jatayu.model-settings.v1".to_vec()
 }
 
 /// The server's own models, for the slots a person on a server holding
@@ -1368,8 +1367,8 @@ mod tests {
     #[test]
     fn an_untouched_speech_card_does_not_hold_up_a_save() {
         use crate::speech::{SpeechConfig, TranscriberConfig};
-        // Carried over from an older build: plain http to the local network,
-        // which today's rules refuse.
+        // Saved under looser rules: plain http to the local network, which
+        // today's rules refuse.
         let stored = ModelSettings {
             speech: Some(SpeechConfig::new(TranscriberConfig::Compatible {
                 base_url: "http://192.168.1.5:8000/v1".into(),

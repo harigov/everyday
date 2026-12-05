@@ -54,17 +54,13 @@
 //! decryption; [`resolve`] is the same rule in Rust for callers holding the
 //! records already.
 //!
-//! # Areas were roles
+//! # Areas are stored as roles
 //!
-//! Areas were called roles until November 2026. Nothing a vault already holds
-//! was rewritten for the rename, so the old word survives wherever it was
-//! stored: the `roles` table and `goals.role_id` column, the `role` written
-//! in `purposes.purpose_kind`, the AEAD label `everyday.role.v1:<id>`, and
-//! the `roleId` field and `"role"` purpose tag inside sealed payloads written
-//! before the rename. Reading accepts both spellings; writing uses the new
-//! one wherever the old is not pinned to storage, which a build from before
-//! the rename cannot read -- schema step 34 is there so that such a build
-//! refuses the vault rather than half-opening it.
+//! Storage spells an area `role`: the `roles` table and `goals.role_id`
+//! column, the `role` written in `purposes.purpose_kind`, the AEAD label
+//! `jatayu.role.v1:<id>`, and the `roleId` field and `"role"` purpose tag
+//! inside sealed payloads. Reading accepts both spellings; writing uses
+//! the new one wherever the old is not pinned to storage.
 
 use crate::completable::Completable;
 use crate::error::{Error, Result};

@@ -189,7 +189,7 @@ typed_id!(ReadingId, "reading");
 // a goal always belongs to exactly one area, and a record that points
 // straight at an area is saying something a goal cannot say.
 //
-// Its `KIND` is still `role`, the word areas went by until November 2026 --
+// Its `KIND` is `role`, the word storage spells areas with --
 // the same word their AEAD label keeps, pinned in `tests/pinned_strings.rs`.
 typed_id!(AreaId, "role");
 typed_id!(GoalId, "goal");

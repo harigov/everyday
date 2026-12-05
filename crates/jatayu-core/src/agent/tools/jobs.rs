@@ -1798,7 +1798,7 @@ mod tests {
         let vault = nothing(dir.path());
         let ctx = ToolContext::new(&vault, Date::constant(2026, 9, 16), "UTC");
         let mut job = a_watch();
-        let draft = format!("Hi Sam, {} Thanks, Hari", "word ".repeat(150));
+        let draft = format!("Hi Sam, {} Thanks, Sam", "word ".repeat(150));
         let update = format!("Sam asked about Friday. {}", "x".repeat(400));
         let told = format!("{update}{DRAFT_MARK}{draft}\"\n\nSay \"send it\" to send it.");
         job.add_update(told.clone(), t(300), true);

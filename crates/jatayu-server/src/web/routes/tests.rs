@@ -9,7 +9,7 @@ use jatayu_core::id::UserId;
 use jatayu_service::Service;
 use tower::ServiceExt;
 
-const PEER: &str = "100.70.65.114:50000";
+const PEER: &str = "100.64.0.5:50000";
 const OTHER_DEVICE: &str = "100.96.163.56:50000";
 const PASSWORD: &str = "correct horse battery staple";
 const ORIGIN: &str = "https://box.tail.ts.net:7400";

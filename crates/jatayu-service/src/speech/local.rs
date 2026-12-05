@@ -1255,7 +1255,7 @@ mod tests {
 
     #[test]
     fn the_hotword_bonus_never_makes_a_piece_more_than_certain() {
-        let tokens = pieces(&["\u{2581}Priya", "\u{2581}Shah"]);
+        let tokens = pieces(&["\u{2581}Petra", "\u{2581}Shah"]);
         assert_eq!(confidence_of(&tokens, Some(&[0.05, 0.05])), Some(1.0));
     }
 

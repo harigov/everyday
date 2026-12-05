@@ -1396,10 +1396,10 @@ mod tests {
     fn a_task_says_which_of_its_people_are_here() {
         let mut t = Task::new("talk about the budget");
         assert!(t.raised_with(|_| true).is_empty(), "an ordinary task is for nobody");
-        t.raise_with = vec![TaskPerson::said("Josh"), TaskPerson::said("Priya")];
-        let here = t.raised_with(|p| p.name == "Priya");
+        t.raise_with = vec![TaskPerson::said("Josh"), TaskPerson::said("Petra")];
+        let here = t.raised_with(|p| p.name == "Petra");
         assert_eq!(here.len(), 1);
-        assert_eq!(here[0].name, "Priya");
+        assert_eq!(here[0].name, "Petra");
         assert!(t.raised_with(|_| false).is_empty());
     }
 

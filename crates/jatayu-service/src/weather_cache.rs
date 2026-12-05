@@ -42,7 +42,7 @@ impl WeatherCache {
         Self::default()
     }
 
-    /// Trimmed and lower-cased, so "Seattle", " seattle " and "SEATTLE"
+    /// Trimmed and lower-cased, so "Lisbon", "  lisbon " and "LISBON"
     /// share one entry rather than each paying for their own round trip.
     fn key(place: &str) -> String {
         place.trim().to_ascii_lowercase()
@@ -86,29 +86,29 @@ mod tests {
     fn a_fresh_entry_is_served_and_a_stale_one_is_not() {
         let cache = WeatherCache::new();
         let now = Timestamp::now();
-        cache.put("Seattle", now, report("Seattle"));
+        cache.put("Lisbon", now, report("Lisbon"));
 
-        assert_eq!(cache.get("Seattle", now).unwrap().place, "Seattle");
+        assert_eq!(cache.get("Lisbon", now).unwrap().place, "Lisbon");
         let just_inside = now + (TTL - SignedDuration::from_secs(1));
-        assert!(cache.get("Seattle", just_inside).is_some());
+        assert!(cache.get("Lisbon", just_inside).is_some());
         let just_outside = now + (TTL + SignedDuration::from_secs(1));
-        assert!(cache.get("Seattle", just_outside).is_none(), "aged out past the TTL");
+        assert!(cache.get("Lisbon", just_outside).is_none(), "aged out past the TTL");
     }
 
     #[test]
     fn the_key_ignores_case_and_surrounding_space() {
         let cache = WeatherCache::new();
         let now = Timestamp::now();
-        cache.put(" Seattle ", now, report("Seattle, Washington, United States"));
-        assert!(cache.get("seattle", now).is_some());
-        assert!(cache.get("SEATTLE", now).is_some());
+        cache.put(" Lisbon ", now, report("Lisbon, Portugal"));
+        assert!(cache.get("lisbon", now).is_some());
+        assert!(cache.get("LISBON", now).is_some());
     }
 
     #[test]
     fn different_places_do_not_share_an_entry() {
         let cache = WeatherCache::new();
         let now = Timestamp::now();
-        cache.put("Seattle", now, report("Seattle"));
+        cache.put("Lisbon", now, report("Lisbon"));
         assert!(cache.get("Paris", now).is_none());
     }
 
@@ -116,8 +116,8 @@ mod tests {
     fn a_later_put_replaces_the_cached_entry() {
         let cache = WeatherCache::new();
         let now = Timestamp::now();
-        cache.put("Seattle", now, report("Seattle (first)"));
-        cache.put("Seattle", now, report("Seattle (second)"));
-        assert_eq!(cache.get("Seattle", now).unwrap().place, "Seattle (second)");
+        cache.put("Lisbon", now, report("Lisbon (first)"));
+        cache.put("Lisbon", now, report("Lisbon (second)"));
+        assert_eq!(cache.get("Lisbon", now).unwrap().place, "Lisbon (second)");
     }
 }

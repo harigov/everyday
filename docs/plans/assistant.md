@@ -207,10 +207,10 @@ the assistant are all already written.
 
 `system_prompt` today says which day it is and nothing else about the
 world. It gains, in this order after the person's own instructions: the
-profile as a paragraph — *You are talking to Hari Govardhanam, 41, male,
-in Seattle. In their words: …* — with the age computed from the date of
+profile as a paragraph — *You are talking to Sam, 41, in Lisbon.
+In their words: …* — with the age computed from the date of
 birth rather than left for the model to get wrong; then *It is Tuesday
-9 September 2026, 14:05, in America/Los_Angeles*, the clock and the zone
+9 September 2026, 14:05, in Europe/Lisbon*, the clock and the zone
 passed in as one `Zoned` rather than read, for the reason `today` already
 is; then the memories; then what the person is looking at. `ToolContext`
 takes its `today` and `tz` from the same zone, so "due this week" in a
@@ -688,7 +688,7 @@ headless machine.
   section's counts.
 - `jatayu-store-sql/src/lib.rs` leak table and the `schema.rs` v8
   rationale comment.
-- `docs/PLAN-server-and-actions.md`'s *Still to do*: the local socket in
+- `docs/plans/server-and-actions.md`'s *Still to do*: the local socket in
   the desktop app is still not wired, and this plan does not wire it; say
   so beside the browser-extension line.
 

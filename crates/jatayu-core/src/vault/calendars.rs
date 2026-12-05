@@ -12,10 +12,7 @@
 
 use super::Vault;
 use super::session::Domain;
-use crate::calendar::{
-    AccountSyncCursor, Calendar, CalendarOrigin, DEFAULT_ACCOUNT_REFRESH_MINUTES,
-    EARLIER_ACCOUNT_REFRESH_MINUTES, Event, SyncReport,
-};
+use crate::calendar::{AccountSyncCursor, Calendar, CalendarOrigin, Event, SyncReport};
 use crate::error::{Error, Result};
 use crate::id::{AccountId, CalendarId, EventId};
 use crate::record::RecordKind;
@@ -34,63 +31,6 @@ impl Vault {
 
     pub fn calendars(&self) -> Result<Vec<Calendar>> {
         self.with_calendars(|c| c.list_calendars())
-    }
-
-    /// Move account calendars off the refresh intervals they were created
-    /// with before -- hourly, then every fifteen minutes, see
-    /// [`EARLIER_ACCOUNT_REFRESH_MINUTES`] -- onto
-    /// [`DEFAULT_ACCOUNT_REFRESH_MINUTES`].
-    ///
-    /// Sealed in each record, so it can only happen with the key in hand, and
-    /// unlock runs it. It needs no mark to say it has been done: nothing in the
-    /// interface sets this interval, so an account calendar at exactly an old
-    /// default is one nobody chose, and asking again costs one read of a short
-    /// list. A calendar set to manual (`0`) is left alone, as is every feed. The
-    /// calendar's `updated_at` stays as it was: nobody changed it.
-    pub(super) fn carry_over_account_refresh(&self) -> Result<()> {
-        self.writable()?;
-        if !self.supports_calendars() {
-            return Ok(());
-        }
-        for mut calendar in self.calendars()? {
-            if matches!(calendar.origin, CalendarOrigin::Account { .. })
-                && EARLIER_ACCOUNT_REFRESH_MINUTES.contains(&calendar.refresh_minutes)
-            {
-                calendar.refresh_minutes = DEFAULT_ACCOUNT_REFRESH_MINUTES;
-                self.with_calendars(|c| c.put_calendar(&calendar))?;
-                self.wrote(RecordKind::Calendar, calendar.id);
-            }
-        }
-        Ok(())
-    }
-
-    /// Throw away the sync cursor of every account calendar last synced
-    /// before events carried their alerts and their guests' answers, so the
-    /// next sync lists the whole window again and fills [`Event::alerts`]
-    /// and [`Event::guests`] in. Without it a Google or
-    /// Graph token, or a CalDAV etag list, only ever re-lists what changed,
-    /// and a weekly meeting nobody touches would never get its alerts.
-    ///
-    /// Called by unlock, like [`Vault::carry_over_account_refresh`], and needs
-    /// no mark of its own for the same reason: the sync that follows sets
-    /// [`AccountSyncCursor::reads_alerts`], and a cursor that is already empty
-    /// has nothing to throw away. `updated_at` stays as it was.
-    pub(super) fn carry_over_alert_resync(&self) -> Result<()> {
-        self.writable()?;
-        if !self.supports_calendars() {
-            return Ok(());
-        }
-        for mut calendar in self.calendars()? {
-            if matches!(calendar.origin, CalendarOrigin::Account { .. })
-                && !(calendar.account_sync.reads_alerts && calendar.account_sync.reads_guests)
-                && !calendar.account_sync.is_empty()
-            {
-                calendar.account_sync = AccountSyncCursor::default();
-                self.with_calendars(|c| c.put_calendar(&calendar))?;
-                self.wrote(RecordKind::Calendar, calendar.id);
-            }
-        }
-        Ok(())
     }
 
     pub fn calendar(&self, id: CalendarId) -> Result<Calendar> {

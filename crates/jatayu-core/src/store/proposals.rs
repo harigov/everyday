@@ -152,10 +152,10 @@ pub trait ProposalStore: Send + Sync {
 
 /// Additional authenticated data for the sealed list of traces.
 pub fn proposal_traces_aad() -> Vec<u8> {
-    b"everyday.proposal_traces.v1".to_vec()
+    b"jatayu.proposal_traces.v1".to_vec()
 }
 
 /// Additional authenticated data for a sealed proposal.
 pub fn proposal_aad(id: ProposalId) -> Vec<u8> {
-    format!("everyday.proposal.v1:{id}").into_bytes()
+    format!("jatayu.proposal.v1:{id}").into_bytes()
 }

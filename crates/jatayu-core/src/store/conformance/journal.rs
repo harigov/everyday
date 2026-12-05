@@ -532,12 +532,12 @@ fn the_owner_round_trips_and_starts_empty(store: &dyn JournalStore) {
     assert!(blank.is_empty(), "nobody has said who they are yet");
 
     let mine = Profile {
-        first_name: "Hari".into(),
-        last_name: "Govardhanam".into(),
+        first_name: "Sam".into(),
+        last_name: "Weatherby".into(),
         born: Some(date(1985, 3, 14)),
         gender: "male".into(),
-        location: "Seattle".into(),
-        about: "Software, two children, sailing at weekends".into(),
+        location: "Lisbon".into(),
+        about: "Software, one daughter, learning to sail".into(),
         updated_at: Some(Timestamp::now()),
     };
     match store.put_profile(&mine) {

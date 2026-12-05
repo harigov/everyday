@@ -216,7 +216,7 @@ fn host_label(raw: &str) -> String {
 }
 
 /// What a personal server is announced as: this machine's name, not the
-/// vault's. A vault is often named after its owner ("Hari's vault"), and an
+/// vault's. A vault is often named after its owner ("Sam's vault"), and an
 /// announcement goes to everybody on the network, unasked; the vault's name is
 /// still told to whoever asks the server itself (`/v1/hello`), as it always
 /// was once sharing is on.
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn instance_names_stay_human() {
-        assert_eq!(instance_name("  Hari's vault \n"), "Hari's vault");
+        assert_eq!(instance_name("  Sam's vault \n"), "Sam's vault");
         assert_eq!(instance_name("Café Jatayu"), "Café Jatayu");
         assert_eq!(instance_name("\u{7}\t"), "Jatayu");
         let long = "é".repeat(100);

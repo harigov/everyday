@@ -329,7 +329,7 @@ export default {
           app.remotes = [
             {
               id: 'a',
-              name: "Hari's workstation",
+              name: "Sam's workstation",
               host: '192.168.1.20:7397',
               paired: '2026-11-20',
             },

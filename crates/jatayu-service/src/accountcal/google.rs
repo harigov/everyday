@@ -1337,8 +1337,8 @@ mod tests {
         let mut item = bare_google_event("evt-1");
         assert_eq!(read(&item), Some(true), "nobody organised it");
         let organizer = |is_self| GoogleAttendee {
-            email: "priya@example.com".into(),
-            display_name: Some("Priya Raman".into()),
+            email: "petra@example.com".into(),
+            display_name: Some("Petra Raman".into()),
             is_self,
             response_status: String::new(),
             resource: false,
@@ -1358,7 +1358,7 @@ mod tests {
             "start": { "dateTime": "2026-11-05T15:00:00Z" },
             "end": { "dateTime": "2026-11-05T15:30:00Z" },
             "attendees": [
-                { "email": "priya@example.com", "displayName": "Priya Raman",
+                { "email": "petra@example.com", "displayName": "Petra Raman",
                   "responseStatus": "accepted" },
                 { "email": "bob@example.com", "responseStatus": "declined" },
                 { "email": "dev@example.com", "responseStatus": "needsAction" },
@@ -1374,7 +1374,7 @@ mod tests {
         assert_eq!(
             guests,
             vec![
-                ("priya@example.com", "Priya Raman", Some(AttendeeResponse::Accepted)),
+                ("petra@example.com", "Petra Raman", Some(AttendeeResponse::Accepted)),
                 ("bob@example.com", "", Some(AttendeeResponse::Declined)),
                 ("dev@example.com", "", Some(AttendeeResponse::NeedsAction)),
             ]

@@ -69,7 +69,7 @@ pub fn is_topics_heading(heading: &str) -> bool {
 /// install -- but not a *newly minted* one, or two installs, or a vault
 /// reopened twice, would each get a template the other does not recognise as
 /// the same one.
-const STARTER_TEMPLATE_UUID: uuid::Uuid = uuid::uuid!("01980000-0000-7000-8000-6d656574696e");
+pub const STARTER_TEMPLATE_UUID: uuid::Uuid = uuid::uuid!("01980000-0000-7000-8000-6d656574696e");
 
 /// The template a new install starts with, and what a meeting falls back to
 /// when every template offered for meetings has been deleted.
@@ -87,7 +87,7 @@ pub fn starter() -> Template {
     }
 }
 
-const STARTER_BODY: &str = "\
+pub const STARTER_BODY: &str = "\
 ## {{topics}}
 One section per topic that was discussed, most important first, each headed \
 by what it was about in a few specific words. When people took turns giving \
@@ -104,85 +104,6 @@ the thing, so it reads on its own in a to-do list. The when is a date such as \
 \"by Fri 28 Nov\" when a day was said, the words used when they were vaguer, \
 and left out when nothing was said. \"**Unassigned:**\" when nobody took it on.
 ";
-
-/// What [`STARTER_BODY`] used to be. September's repeated the title and
-/// every name the details block already gives, and listed action items as
-/// checkboxes nobody could scan; November's sorted everything into fixed
-/// buckets (Summary, Key points, Decisions...), which read worse than notes
-/// organised by topic; the third was organised by topic but left "decided"
-/// undefined and asked for next steps that only made sense inside the note.
-/// A vault whose starter template still reads exactly one of these was never
-/// edited, so [`upgrade_starter`] may swap it for the current one.
-const OLD_STARTER_BODIES: &[&str] = &[
-    "\
-# {{title}}
-{{date}}, {{start}}\u{2013}{{end}} \u{b7} {{present}}
-
-## Summary
-Three sentences: what the call was for and where it landed.
-
-## Decisions
-Bullets. Only what was actually agreed, with who agreed it.
-
-## Action items
-- [ ] Owner \u{2014} what \u{2014} by when, only if a date was said.
-
-## Open questions
-Bullets. What was raised and left unsettled.
-",
-    "\
-## Summary
-Two to four sentences: what this meeting was for, what was settled and what \
-happens next. Concrete, and without listing who attended.
-
-## Key points
-Bullets, one line each: the substance of the discussion -- facts, numbers, \
-options weighed and the reasons given.
-
-## Decisions
-Bullets. Only what was actually agreed, and who agreed it where that matters.
-
-## Action items
-A table, one row per action, with all of one person's rows together. Owner is \
-\"Unassigned\" when nobody took it on; Due only if a date was said, else blank.
-
-| Owner | Action | Due |
-|---|---|---|
-
-## Open questions
-Bullets. What was raised and left unsettled, and who follows up if anyone said.
-",
-    // The topic-organised starter of the first release, before the notes
-    // were told what "decided" means and to write next steps that read alone.
-    "\
-## {{topics}}
-One section per topic that was discussed, most important first, each headed \
-by what it was about in a few specific words. When people took turns giving \
-their own updates, a section per person. Under each, short bullets that start \
-with the point -- what was said, found, proposed or decided, and why -- \
-keeping names, numbers, dates and tools, with more detail in indented \
-bullets, and decisions and open questions said plainly in the topic they \
-belong to.
-
-## Next steps
-One bullet per thing someone said they would do after the meeting, all of \
-one person's together, as \"- **Name:** what they will do, by when\" -- the \
-when only if it was said, and \"**Unassigned:**\" when nobody took it on.
-",
-];
-
-/// Bring the starter template up to date wherever it was never edited:
-/// same id, and a body that is word for word an earlier starter's. One
-/// somebody changed is theirs, and is left alone.
-pub fn upgrade_starter(templates: &mut [Template]) {
-    for t in templates.iter_mut() {
-        if t.id == TemplateId(STARTER_TEMPLATE_UUID)
-            && OLD_STARTER_BODIES.contains(&t.body.as_str())
-        {
-            t.body = STARTER_BODY.to_string();
-        }
-    }
-}
 
 /// Replace every placeholder a meeting knows -- its own and the day's, the
 /// day being the meeting's -- and leave the rest as typed.
@@ -566,9 +487,9 @@ mod tests {
                 start: "2026-09-16T14:00:00Z".parse().unwrap(),
                 end: "2026-09-16T14:45:00Z".parse().unwrap(),
                 tz: "Europe/London".into(),
-                organizer: "Priya Raman <priya@example.com>".into(),
+                organizer: "Petra Raman <petra@example.com>".into(),
                 attendees: vec![
-                    "Priya Raman <priya@example.com>".into(),
+                    "Petra Raman <petra@example.com>".into(),
                     "bob@example.com".into(),
                     "Just A Name".into(),
                 ],
@@ -579,7 +500,7 @@ mod tests {
             }),
             started_at: None,
             ended_at: None,
-            present: vec!["Priya Raman".into(), "Bob".into()],
+            present: vec!["Petra Raman".into(), "Bob".into()],
             present_emails: Vec::new(),
             invitees: Vec::new(),
             agenda: Vec::new(),
@@ -596,13 +517,16 @@ mod tests {
 
     #[test]
     fn every_known_placeholder_is_filled() {
-        let filled = fill(OLD_STARTER_BODIES[0], &facts());
+        let filled = fill(
+            "# {{title}}\n{{date}}, {{start}}\u{2013}{{end}} \u{b7} {{present}}\n\n## Summary\n",
+            &facts(),
+        );
         assert!(!filled.contains("{{"), "{filled}");
         assert!(filled.contains("# Design sync"));
         assert!(filled.contains("16 September 2026"));
         assert!(filled.contains("15:00")); // 14:00Z is 15:00 in Europe/London (BST)
         assert!(filled.contains("15:45"));
-        assert!(filled.contains("Priya Raman, Bob"));
+        assert!(filled.contains("Petra Raman, Bob"));
 
         // That template has no {{duration}}, but the placeholder itself works.
         assert_eq!(fill("{{duration}}", &facts()), "45 min");
@@ -623,7 +547,7 @@ mod tests {
     #[test]
     fn attendees_prefer_names_and_fall_back_to_addresses() {
         let out = fill("{{attendees}}", &facts());
-        assert_eq!(out, "Priya Raman, bob@example.com, Just A Name");
+        assert_eq!(out, "Petra Raman, bob@example.com, Just A Name");
     }
 
     #[test]
@@ -724,7 +648,7 @@ mod tests {
         let mut f = facts();
         f.present_emails = vec!["bob@example.com".into()];
         f.invitees = vec![
-            invitee("Priya Raman", Some(AttendeeResponse::Accepted)),
+            invitee("Petra Raman", Some(AttendeeResponse::Accepted)),
             Invitee {
                 email: Some("bob@example.com".into()),
                 ..invitee("Bob Lee", Some(AttendeeResponse::Accepted))
@@ -733,26 +657,9 @@ mod tests {
             invitee("Eve Ng", Some(AttendeeResponse::Accepted)),
         ];
         let block = details_block(&f);
-        assert!(block.contains("- **Spoke:** Priya Raman, Bob\n"), "{block}");
+        assert!(block.contains("- **Spoke:** Petra Raman, Bob\n"), "{block}");
         assert!(block.contains("- **Also invited:** Dev Patel (declined), Eve Ng"), "{block}");
         assert!(!block.contains("**Invited:**"), "{block}");
-    }
-
-    #[test]
-    fn an_unedited_starter_is_upgraded_and_an_edited_one_is_not() {
-        let old = Template { body: OLD_STARTER_BODIES[0].to_string(), ..starter() };
-        let edited = Template { body: "## Mine\n".into(), ..starter() };
-        let other = Template {
-            id: TemplateId::new(),
-            body: OLD_STARTER_BODIES[0].to_string(),
-            name: "Copy".into(),
-            ..starter()
-        };
-        let mut templates = vec![old, edited, other];
-        upgrade_starter(&mut templates);
-        assert_eq!(templates[0].body, STARTER_BODY);
-        assert_eq!(templates[1].body, "## Mine\n");
-        assert_eq!(templates[2].body, OLD_STARTER_BODIES[0], "only the starter's own id");
     }
 
     #[test]
@@ -763,17 +670,6 @@ mod tests {
         assert_eq!(hs.last().map(String::as_str), Some("## Next steps"));
         assert!(body.contains("**Name:**"), "{body}");
         assert!(!body.contains("{{present}}"), "names are in the details block already");
-    }
-
-    #[test]
-    fn every_earlier_starter_is_upgraded() {
-        for old in OLD_STARTER_BODIES {
-            let mut templates = vec![Template { body: old.to_string(), ..starter() }];
-            upgrade_starter(&mut templates);
-            assert_eq!(templates[0].body, STARTER_BODY);
-        }
-        assert_eq!(OLD_STARTER_BODIES.len(), 3);
-        assert!(OLD_STARTER_BODIES[1].contains("| Owner | Action | Due |"));
     }
 
     #[test]

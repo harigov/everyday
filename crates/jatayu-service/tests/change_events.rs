@@ -1370,27 +1370,6 @@ async fn every_offline_write_announces_what_was_written_down() {
         json!({ "settings": serde_json::to_value(&meeting_settings).unwrap() }),
     )
     .await;
-    // The deprecated key command files its key under the speech model's
-    // endpoint, so there has to be one. Chosen straight in the vault, which
-    // announces nothing, so the snapshot is about the command alone.
-    {
-        use jatayu_core::meeting::TranscriberConfig;
-        let openai = TranscriberConfig::OpenAi { model: "gpt-4o-transcribe".into() };
-        let mut models = vault.model_settings().unwrap();
-        models.speech = Some(jatayu_core::speech::SpeechConfig::new(openai));
-        vault.save_model_settings(&models).unwrap();
-    }
-    run(&svc, &h, "set_transcriber_key", json!({ "key": "fake-key" })).await;
-    // And taken away again, straight in the vault. A speech model off this
-    // computer makes `append_recording_chunk` below start transcribing a
-    // closed chunk early, on a supervised task whose completion lands its
-    // `backgroundTask` change in whichever row happens to be running -- the
-    // race the module docs describe. With none, the chunk is only spooled.
-    {
-        let mut models = vault.model_settings().unwrap();
-        models.speech = None;
-        vault.save_model_settings(&models).unwrap();
-    }
     run(&svc, &h, "cancel_speech_model_download", json!({ "id": "nonexistent-model" })).await;
     run(&svc, &h, "cancel_decision_model_download", json!({ "id": "d3Lite" })).await;
     run(&svc, &h, "cancel_voice_model_download", json!({ "id": "phonon" })).await;
@@ -1839,9 +1818,6 @@ async fn every_offline_write_announces_what_was_written_down() {
         };
         run(&svc, &h, "restore_file_from_backup", json!({ "id": id_of("found.txt") })).await;
         run(&svc, &h, "forget_missing_files", json!({ "ids": [id_of("gone.txt")] })).await;
-
-        // Pictures and files kept the old way; this vault has none.
-        run_settled(&svc, &h, "bring_in_attachments", json!({})).await;
 
         // The trash: in, out, in and gone for good; and emptied; and a folder.
         run(&svc, &h, "trash_files", json!({ "ids": [notes_id] })).await;

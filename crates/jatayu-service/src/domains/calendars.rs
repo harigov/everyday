@@ -809,7 +809,7 @@ async fn add_calendar(
     fallback_name: &str,
 ) -> CommandResult<CalendarInfo> {
     // Name it after the publisher when the person adding it did not: Google,
-    // Outlook and Apple all set `X-WR-CALNAME`, and "Priya - Work" is a better
+    // Outlook and Apple all set `X-WR-CALNAME`, and "Petra - Work" is a better
     // name than anything a text field would have got out of someone in a hurry.
     if calendar.name.is_empty() {
         calendar.name = jatayu_core::ics::parse(&text)

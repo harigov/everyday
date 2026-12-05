@@ -102,7 +102,7 @@ async fn kokoro_says_what_it_is_given_in_every_accent() {
 
     // Words no lexicon has, a number and a sum of money, in an American and
     // a British voice of each kind.
-    const SAID: &str = "Good morning. Your meeting with Priya Govardhanam starts at 9:30, \
+    const SAID: &str = "Good morning. Your meeting with Petra Weatherby starts at 9:30, \
         and the invoice for $1,250 is still unpaid.";
     for name in ["af_heart", "am_michael", "bf_emma", "bm_george"] {
         let speaker = KOKORO_SPEAKERS.iter().position(|s| *s == name).unwrap() as u32;
@@ -114,7 +114,7 @@ async fn kokoro_says_what_it_is_given_in_every_accent() {
         keep(name, &speech);
         let text = heard(&speech).await;
         println!("{name}: {:.2}s of speech in {took:.2}s: {text}", seconds(&speech));
-        for word in ["morning", "meeting", "priya", "invoice", "unpaid"] {
+        for word in ["morning", "meeting", "petra", "invoice", "unpaid"] {
             assert!(text.contains(word), "{name} did not say {word:?}: {text}");
         }
         assert!(text.contains("nine") || text.contains("9"), "{name}: {text}");

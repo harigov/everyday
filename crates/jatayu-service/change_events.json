@@ -1911,18 +1911,6 @@
       ]
     },
     {
-      "command": "set_transcriber_key",
-      "events": [
-        {
-          "idPresent": false,
-          "idsLen": 0,
-          "kind": "settings",
-          "op": "updated",
-          "origin": "local"
-        }
-      ]
-    },
-    {
       "command": "cancel_speech_model_download",
       "events": [
         {
@@ -2750,18 +2738,6 @@
           "idsLen": 1,
           "kind": "file",
           "op": "deleted",
-          "origin": "local"
-        }
-      ]
-    },
-    {
-      "command": "bring_in_attachments",
-      "events": [
-        {
-          "idPresent": false,
-          "idsLen": 0,
-          "kind": "file",
-          "op": "created",
           "origin": "local"
         }
       ]

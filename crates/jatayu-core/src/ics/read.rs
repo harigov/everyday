@@ -279,41 +279,9 @@ fn guest_of(line: &Line) -> Option<Attendee> {
     })
 }
 
-/// How old the name `property` is spelled in: `Some(0)` for `current`,
-/// `Some(n)` for the `n`th former name, newest first
-/// ([`crate::legacy::FORMERS`]), and `None` when it is neither.
-///
-/// A file exported before a rename carries the application's own
-/// properties under the name it had then, and is still read the same.
-fn generation(
-    property: &str,
-    current: &str,
-    then: fn(&crate::legacy::Former) -> &'static str,
-) -> Option<usize> {
-    if property == current {
-        return Some(0);
-    }
-    crate::legacy::FORMERS
-        .iter()
-        .map(|former| then(former))
-        .position(|old| !old.is_empty() && old == property)
-        .map(|n| n + 1)
-}
-
-/// Keep `value` in `slot` unless what is there was read under a newer name.
-/// No exporter wrote two spellings at once, but a file edited by hand
-/// could, and the newest is the one that means what this reader means.
-fn keep_newest(
-    slot: &mut Option<String>,
-    from: &mut Option<usize>,
-    generation: usize,
-    value: &str,
-) {
-    if from.is_some_and(|had| had < generation) {
-        return;
-    }
-    *slot = Some(unescape(value).trim().to_string()).filter(|v| !v.is_empty());
-    *from = Some(generation);
+/// A property's value, unescaped and trimmed, or `None` when empty.
+fn non_empty(value: &str) -> Option<String> {
+    Some(unescape(value).trim().to_string()).filter(|v| !v.is_empty())
 }
 
 /// A `VEVENT` being assembled.
@@ -343,11 +311,6 @@ struct Draft {
     /// these two fields `None`, exactly as the extension mechanism intends.
     app_uid: Option<String>,
     app_tz: Option<String>,
-    /// Which generation of the application's name each of those two was
-    /// read under ([`generation`]), so that a newer spelling wins over an
-    /// older one whichever order a file lists them in.
-    app_uid_from: Option<usize>,
-    app_tz_from: Option<usize>,
     /// The `VALARM`s read so far, and the one being read.
     alarms: Vec<AlarmDraft>,
     alarm: Option<AlarmDraft>,
@@ -431,7 +394,7 @@ impl Draft {
             "SEQUENCE" => self.sequence = line.value.trim().parse().unwrap_or(0),
             "ORGANIZER" => {
                 // `CN` is the human name; the value is a mailto: URI. Prefer
-                // the name, because "Priya Raman" is what you want on a card
+                // the name, because "Petra Raman" is what you want on a card
                 // and "mailto:praman@example.com" is not.
                 self.organizer = line
                     .param("CN")
@@ -441,7 +404,7 @@ impl Draft {
             }
             // One line per person, so this appends rather than assigns. The
             // same `CN`-then-address rule `ORGANIZER` follows, for the same
-            // reason: "Priya Raman" is what belongs on a card.
+            // reason: "Petra Raman" is what belongs on a card.
             //
             // Duplicates are dropped, because a feed that lists somebody as
             // both an attendee and a delegate is not saying they are two
@@ -483,15 +446,9 @@ impl Draft {
             // once on the same event.
             "RDATE" => extend_capped(&mut self.rdates, split_moments(line)),
             "EXDATE" => extend_capped(&mut self.exdates, split_moments(line)),
-            // `X-JATAYU-*`, or the same two properties as a file exported
-            // under one of the application's former names spelled them.
-            name => {
-                if let Some(from) = generation(name, "X-JATAYU-UID", |f| f.ics_uid) {
-                    keep_newest(&mut self.app_uid, &mut self.app_uid_from, from, line.value);
-                } else if let Some(from) = generation(name, "X-JATAYU-TZ", |f| f.ics_tz) {
-                    keep_newest(&mut self.app_tz, &mut self.app_tz_from, from, line.value);
-                }
-            }
+            "X-JATAYU-UID" => self.app_uid = non_empty(line.value),
+            "X-JATAYU-TZ" => self.app_tz = non_empty(line.value),
+            _ => {}
         }
     }
 
@@ -1065,8 +1022,8 @@ pub(super) mod tests {
 
     #[test]
     fn the_publishers_own_name_for_the_calendar_is_read() {
-        let f = feed("X-WR-CALNAME:Priya — Work\r\nX-WR-TIMEZONE:Europe/Berlin");
-        assert_eq!(f.name.as_deref(), Some("Priya — Work"));
+        let f = feed("X-WR-CALNAME:Petra — Work\r\nX-WR-TIMEZONE:Europe/Berlin");
+        assert_eq!(f.name.as_deref(), Some("Petra — Work"));
         assert_eq!(f.tz.as_deref(), Some("Europe/Berlin"));
     }
 
@@ -1228,14 +1185,14 @@ pub(super) mod tests {
     fn attendees_are_read_by_name_where_the_feed_gives_one() {
         let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:m1\r\n\
              DTSTART:20260914T140000Z\r\nDTEND:20260914T150000Z\r\nSUMMARY:Review\r\n\
-             ORGANIZER;CN=Priya Raman:mailto:priya@example.com\r\n\
+             ORGANIZER;CN=Petra Raman:mailto:petra@example.com\r\n\
              ATTENDEE;CN=Sam Weatherby;PARTSTAT=ACCEPTED:mailto:sam@example.com\r\n\
              ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:noname@example.com\r\n\
              ATTENDEE;CN=Sam Weatherby:mailto:sam.weatherby@example.com\r\n\
              END:VEVENT\r\nEND:VCALENDAR";
         let parsed = parse(ics);
         let event = &parsed.events[0];
-        assert_eq!(event.organizer, "Priya Raman");
+        assert_eq!(event.organizer, "Petra Raman");
         assert_eq!(
             event.attendees,
             vec!["Sam Weatherby".to_string(), "noname@example.com".to_string()],

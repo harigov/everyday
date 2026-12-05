@@ -63,7 +63,7 @@ pub trait AccountStore: Send + Sync {
 /// Associated data an account's sealed payload is bound to. See
 /// [`entry_aad`](super::entry_aad) for why records are bound to their own id.
 pub fn account_aad(id: AccountId) -> Vec<u8> {
-    format!("everyday.account.v1:{id}").into_bytes()
+    format!("jatayu.account.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]
@@ -75,6 +75,6 @@ mod tests {
         let a = account_aad(AccountId::new());
         let b = account_aad(AccountId::new());
         assert_ne!(a, b);
-        assert!(String::from_utf8(a).unwrap().starts_with("everyday.account."));
+        assert!(String::from_utf8(a).unwrap().starts_with("jatayu.account."));
     }
 }

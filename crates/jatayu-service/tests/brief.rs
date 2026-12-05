@@ -522,7 +522,7 @@ fn queue_podcast(svc: &Arc<Service>) -> RoutineRun {
 
 const PODCAST: &str = "# Chips are late, and not much else.\n\n\
     ## Chips\n- **Chips are late** (Blog): the fab is a year behind.\n\n\
-    --- spoken ---\nGood morning, Hari. Chips lead today.\n\n\
+    --- spoken ---\nGood morning, Sam. Chips lead today.\n\n\
     Blog says the new fab will start a year late.\n\nThat is all for today.";
 
 /// The text of the first user message a request carried.
@@ -568,7 +568,7 @@ async fn a_daily_podcast_is_written_from_the_feed_and_kept_as_a_script() {
     assert_eq!(script.lines.len(), 3);
     assert!(script.lines.iter().all(|l| l.speaker == jatayu_core::news::script::NARRATOR));
     assert_eq!(brief.spoken, script.text());
-    assert!(brief.spoken.starts_with("Good morning, Hari."));
+    assert!(brief.spoken.starts_with("Good morning, Sam."));
     // What it was written from is kept, for the next podcast to leave out.
     let digest = brief.digest.podcast.as_ref().expect("its digest");
     assert_eq!(digest.stories.len(), 1);

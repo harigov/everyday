@@ -1,6 +1,6 @@
 # Reading: documents in the files folder, read with the assistant
 
-A plan, written 21 November 2026 against `f8495110`. Hari's calls are marked
+A plan, written 21 November 2026 against `f8495110`. The owner's calls are marked
 as his.
 
 ## What this is
@@ -18,34 +18,34 @@ as his.
 4. **An index**, over the documents in the files folder, with the folders it
    covers chosen in Settings → Files.
 5. **Library items with files.** A book's EPUB, an article's PDF; journal
-   articles on the Articles shelf (Hari's call), which gains a DOI, volume,
+   articles on the Articles shelf (the owner's call), which gains a DOI, volume,
    issue and pages beside the web articles it already held; an item made
    from a file, filled from what the file says about itself, a DOI looked up
    with Crossref.
 
 ## Decisions
 
-- **Only files in the catalog** (Hari's call). Nothing outside the folder the
+- **Only files in the catalog** (the owner's call). Nothing outside the folder the
   app owns is opened, read, indexed or backed up: a file has to be copied in
   first. No "Open with" from the system.
-- **The folder is the person's choice** (Hari's call) -- Settings → Files, as
+- **The folder is the person's choice** (the owner's call) -- Settings → Files, as
   today -- and indexing covers only that folder: plain files, under
   `FilesSettings.index_folders` (empty is the whole folder) and not under
   `skip_folders`. A sealed file is read and searched on its own like any
   other document, but not indexed: it has no folder for the two lists to
   name.
-- **Pure Rust parsers** (Hari's call: a reliable build over a perfect
+- **Pure Rust parsers** (the owner's call: a reliable build over a perfect
   reading). PDF: `pdf-extract` for text page by page, `lopdf` (the version
   pdf-extract is built on) for the outline and information dictionary.
   EPUB: `zip` + `roxmltree` for the container, package and navigation, and
   `dom_query` for each chapter's XHTML. Markdown: `pulldown-cmark`. Every
   parse runs under `catch_unwind` with a size cap.
-- **Parsed once, kept in the cache directory** (Hari's call), sealed under a
+- **Parsed once, kept in the cache directory** (the owner's call), sealed under a
   subkey of the vault key: the folder may be on an encrypted volume the cache
   directory is not. Keyed by the file's content hash and `DOC_TEXT_VERSION`,
   so a moved or renamed file is not parsed again. Never inside the files
   folder, which a sync tool carries everywhere.
-- **The visible pages are not sent with every message** (Hari's call). The
+- **The visible pages are not sent with every message** (the owner's call). The
   screen context says where they are, by file, page and block -- never a
   heading's or a passage's words -- and the model reads what it needs with a
   tool. A PDF selection travels as up to 400 of its words, which the service

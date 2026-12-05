@@ -993,7 +993,7 @@ pub(crate) fn owners_allowed(owner_label: &str, facts: &Facts) -> Vec<String> {
             .filter(|label| *label != people::OTHERS && !label.starts_with("Unknown "))
             .cloned(),
     );
-    // Addresses too: a step may be owned by "priya@x.com" as written in the
+    // Addresses too: a step may be owned by "petra@x.com" as written in the
     // invitation, the owner's own among them when they were invited or heard.
     allowed.extend(facts.invitees.iter().filter_map(|i| i.email.clone()));
     allowed.extend(facts.present_emails.iter().cloned());

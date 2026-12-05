@@ -34,7 +34,14 @@ export PATH
 # The lowest Android the app runs on: 8.0, the first with AAudio, which the
 # microphone and speaker are opened through. See gen/android/app/build.gradle.kts.
 android_api=26
-android_bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+# The NDK's toolchain folder is named for the machine it runs on. (On a Mac it
+# is darwin-x86_64 even on Apple silicon: the NDK ships one build, run under
+# Rosetta.)
+case "$(uname -s)" in
+  Darwin) ndk_host=darwin-x86_64 ;;
+  *) ndk_host=linux-x86_64 ;;
+esac
+android_bin="$NDK_HOME/toolchains/llvm/prebuilt/$ndk_host/bin"
 for triple in aarch64-linux-android x86_64-linux-android; do
   var=$(echo "$triple" | tr 'a-z-' 'A-Z_')
   low=$(echo "$triple" | tr '-' '_')

@@ -197,9 +197,8 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
 /// sixteen hex digits of its BLAKE3 hash. For a folder whose loss would cost
 /// something -- a chat bot's device keys -- since this hash's output is fixed
 /// across toolchains. `jatayu_service::chat` names a Postgres vault's
-/// chat store with it, and carrying an installation across from a former
-/// name (Every Day, Karma Yoga) has to find that folder again by the same
-/// name.
+/// chat store with it, and a restored installation has to find that folder
+/// again by the same name.
 pub fn stable_path_name(path: &Path) -> String {
     blake3::hash(path.to_string_lossy().as_bytes()).to_hex().as_str()[..16].to_string()
 }

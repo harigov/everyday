@@ -19,7 +19,7 @@
 //! this sync attempt has already resolved, keyed by `Message-ID`, and
 //! [`resolve_header`] checks *that* first, for free. A miss then asks the
 //! vault's keyed index ([`jatayu_core::Vault::mail_message_by_header`],
-//! one indexed lookup, schema v24), which outlives the task: before it, a
+//! one indexed lookup), which outlives the task: before it, a
 //! mailbox read again by a fresh task -- after an error, a restart, or a
 //! pass that briefly saw it empty -- stored every message in it a second
 //! time, and on Gmail that was each sent message, once from Sent and once
@@ -36,7 +36,7 @@
 //!
 //! - **Gmail's own `X-GM-THRID` wins outright.** It is deterministically
 //!   turned into a [`ThreadId`] by hashing the account and the thread id
-//!   together (see [`gmail_thread_id`]) -- not looked up -- because Gmail's
+//!   together (see [`gmail_thread_id_in`]) -- not looked up -- because Gmail's
 //!   grouping is not always a header chain this account has any of, and a
 //!   hash is the one mechanism that agrees with itself across a restart
 //!   without a database query to ask.
@@ -387,7 +387,7 @@ fn subject_thread(
     // Whether Gmail's own thread for it already holds anything, asked of the
     // thread rows alone rather than by reading every message in it.
     if let Some(thrid) = gmail_thrid {
-        let own = gmail_thread_id(account_id, thrid);
+        let own = threads.gmail_id(account_id, thrid);
         let listed = vault.threads_listed(&mailboxes, &ThreadFilter::default(), &[own]).ok()?;
         if !listed.is_empty() {
             return None;
@@ -438,11 +438,19 @@ fn subject_thread(
         .map(|(_, id)| id)
 }
 
+/// The namespace Gmail thread ids are hashed under -- see [`gmail_thread_id_in`].
+const GMAIL_THREAD_LABEL: &str = "jatayu.mail.gmailthread.v1";
+
 /// A deterministic [`ThreadId`] for Gmail's own `X-GM-THRID`, stable across
-/// a restart without a lookup -- see the module docs.
-fn gmail_thread_id(account_id: AccountId, thrid: u64) -> ThreadId {
-    let label = format!("everyday.mail.gmailthread.v1:{account_id}:{thrid}");
-    let hash = blake3::hash(label.as_bytes());
+/// a restart without a lookup -- see the module docs. Hashed under the
+/// vault's namespace for it ([`Vault::derivation_input`], read once per sync
+/// attempt into [`ThreadIndex::for_vault`]), which a vault upgraded from
+/// before 1.0 pinned to what its ids were made with.
+fn gmail_thread_id_in(namespace: &[u8], account_id: AccountId, thrid: u64) -> ThreadId {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(namespace);
+    hasher.update(format!(":{account_id}:{thrid}").as_bytes());
+    let hash = hasher.finalize();
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&hash.as_bytes()[..16]);
     ThreadId::from(uuid::Uuid::from_bytes(bytes))
@@ -457,6 +465,7 @@ fn gmail_thread_id(account_id: AccountId, thrid: u64) -> ThreadId {
 /// carries the ones answering it, and those carry theirs.
 fn moved_gmail_thread(
     vault: &Vault,
+    own: ThreadId,
     account_id: AccountId,
     thrid: u64,
     parent: &str,
@@ -465,7 +474,6 @@ fn moved_gmail_thread(
     let message = vault.mail_message(id).ok()?;
     let same_gmail_thread = message.gmail.as_ref().and_then(|g| g.thread_id.as_deref())
         == Some(thrid.to_string().as_str());
-    let own = gmail_thread_id(account_id, thrid);
     (same_gmail_thread && message.thread_id != own).then_some(message.thread_id)
 }
 
@@ -488,9 +496,11 @@ pub struct ThreadIndex {
     /// A referenced id to every thread, this run, that some processed
     /// message's chain named it from -- the backward check.
     by_referenced_id: HashMap<String, Vec<ThreadId>>,
-    /// Memoised [`gmail_thread_id`] results, so a busy Gmail thread does not
+    /// Memoised Gmail thread ids, so a busy Gmail thread does not
     /// recompute the same hash for every message in it.
     by_gmail_thrid: HashMap<u64, ThreadId>,
+    /// What Gmail thread ids are hashed under -- see [`gmail_thread_id_in`].
+    gmail_namespace: Vec<u8>,
     /// Every message [`resolve_header`] has resolved this sync attempt,
     /// keyed by `Message-ID` -- the cheap, in-memory half of rematching; see
     /// the module docs for why this exists and when the vault's own,
@@ -513,13 +523,33 @@ pub struct ThreadIndex {
 }
 
 impl ThreadIndex {
+    /// An index hashing Gmail thread ids under the default namespace -- a
+    /// vault made by 1.0 or later, and tests. A sync attempt uses
+    /// [`ThreadIndex::for_vault`].
     pub fn new() -> Self {
+        Self::with_namespace(GMAIL_THREAD_LABEL.as_bytes().to_vec())
+    }
+
+    /// An index for one sync attempt over `vault`: Gmail thread ids are
+    /// hashed under the namespace that vault keeps for them, read here once
+    /// so that a lock partway through the attempt cannot change it.
+    pub fn for_vault(vault: &Vault) -> jatayu_core::Result<Self> {
+        Ok(Self::with_namespace(vault.derivation_input(GMAIL_THREAD_LABEL)?))
+    }
+
+    fn with_namespace(gmail_namespace: Vec<u8>) -> Self {
         Self {
             by_message_id: HashMap::new(),
             by_referenced_id: HashMap::new(),
             by_gmail_thrid: HashMap::new(),
             seen_by_message_id: HashMap::new(),
+            gmail_namespace,
         }
+    }
+
+    /// The thread id Gmail's thread `thrid` hashes to in this vault.
+    fn gmail_id(&self, account_id: AccountId, thrid: u64) -> ThreadId {
+        gmail_thread_id_in(&self.gmail_namespace, account_id, thrid)
     }
 
     /// Note that `message_id` is already known to belong to `thread_id` --
@@ -574,9 +604,12 @@ impl ThreadIndex {
                 Some(&tid) => tid,
                 None => {
                     let parent = in_reply_to.or(references.last().map(String::as_str));
+                    let own = self.gmail_id(account_id, thrid);
                     let tid = parent
-                        .and_then(|parent| moved_gmail_thread(vault, account_id, thrid, parent))
-                        .unwrap_or_else(|| gmail_thread_id(account_id, thrid));
+                        .and_then(|parent| {
+                            moved_gmail_thread(vault, own, account_id, thrid, parent)
+                        })
+                        .unwrap_or(own);
                     self.by_gmail_thrid.insert(thrid, tid);
                     tid
                 }
@@ -666,18 +699,18 @@ mod tests {
         let other_account = AccountId::new();
 
         assert_eq!(
-            gmail_thread_id(account, 111),
-            gmail_thread_id(account, 111),
+            gmail_thread_id_in(GMAIL_THREAD_LABEL.as_bytes(), account, 111),
+            gmail_thread_id_in(GMAIL_THREAD_LABEL.as_bytes(), account, 111),
             "the same account and thread id must hash the same way every time"
         );
         assert_ne!(
-            gmail_thread_id(account, 111),
-            gmail_thread_id(account, 222),
+            gmail_thread_id_in(GMAIL_THREAD_LABEL.as_bytes(), account, 111),
+            gmail_thread_id_in(GMAIL_THREAD_LABEL.as_bytes(), account, 222),
             "different Gmail threads must not collide"
         );
         assert_ne!(
-            gmail_thread_id(account, 111),
-            gmail_thread_id(other_account, 111),
+            gmail_thread_id_in(GMAIL_THREAD_LABEL.as_bytes(), account, 111),
+            gmail_thread_id_in(GMAIL_THREAD_LABEL.as_bytes(), other_account, 111),
             "two accounts must not share a thread id even for the same Gmail thread number"
         );
     }

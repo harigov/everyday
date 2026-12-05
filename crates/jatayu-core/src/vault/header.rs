@@ -7,7 +7,9 @@
 //! the hex encoding those sealed pieces are stored in.
 
 use super::{HEADER_BACKUP_FILENAME, HEADER_FILENAME, STORE_DIRNAME};
-use crate::crypto::{AeadCipher, Cipher, KdfParams, NullCipher, SUITE_NONE, SecretKey};
+use crate::crypto::{
+    AeadCipher, Cipher, KdfParams, NullCipher, Pinned, Pins, SUITE_NONE, SecretKey,
+};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::store::BackendSettings;
@@ -57,11 +59,6 @@ pub struct VaultHeader {
     /// See [`VaultHeader::forget_key_seconds`] for the other one.
     #[serde(default)]
     pub auto_lock_seconds: u64,
-    /// Set once the old single lock timeout has been carried into
-    /// [`VaultHeader::forget_key_seconds`], so that somebody who afterwards
-    /// chooses "never" is not overruled the next time the vault is opened.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub migrated_lock: Option<bool>,
     /// A known plaintext sealed under the *data* key, so that a key offered
     /// without a password can be checked before it is trusted.
     ///
@@ -104,6 +101,13 @@ pub struct VaultHeader {
     /// nothing of slots still opens the vault with the password.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slots: Vec<KeySlot>,
+    /// Derivation inputs this vault keeps from before 1.0, sealed under the
+    /// data key: see [`crate::crypto::Pinned`]. Absent in every vault made
+    /// by 1.0 or later; written once by the upgrade of an older one, so that
+    /// what was derived then -- blob addresses, keyed lookup tokens, the keys
+    /// of the mail packs, thread ids -- is derived the same way for ever.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<String>,
     /// Whatever else the header held that this build does not know about --
     /// a field a newer build wrote. Kept and written back, so opening a vault
     /// with an older build and changing a setting does not quietly drop it.
@@ -381,7 +385,7 @@ pub(super) fn remove_partial_vault(root: &Path, held_the_lock: bool) {
 ///
 /// Distinct from every record AAD in the store, so a sealed connection URL
 /// cannot be pasted into an entry's `data` column and decrypt there.
-const SETTINGS_AAD: &[u8] = b"everyday.backend-settings.v1";
+const SETTINGS_AAD: &[u8] = b"jatayu.backend-settings.v1";
 
 /// The cipher a data key implies. `None` -- an unencrypted vault -- gets the
 /// no-op one, which is the same substitution [`Vault::activate`](super::Vault::activate) makes.
@@ -390,6 +394,49 @@ pub(super) fn cipher_for(dek: Option<&SecretKey>) -> Arc<dyn Cipher> {
         Some(k) => Arc::new(AeadCipher::new(k)),
         None => Arc::new(NullCipher),
     }
+}
+
+/// The cipher a vault's records are sealed with: [`cipher_for`] its data key,
+/// answering derivations from the header's pins where it has any.
+pub(super) fn vault_cipher(
+    dek: Option<&SecretKey>,
+    header: &VaultHeader,
+) -> Result<Arc<dyn Cipher>> {
+    let base = cipher_for(dek);
+    let pins = open_pins(base.as_ref(), header.pins.as_deref())?;
+    Ok(if pins.is_empty() { base } else { Arc::new(Pinned::new(base, pins)) })
+}
+
+/// Associated data for the sealed pins.
+const PINS_AAD: &[u8] = b"jatayu.pins.v1";
+
+/// Seal `pins` for the header (`None` when there are none) with the data key
+/// `dek`, or as plain JSON for an unencrypted vault. Public for the one-shot
+/// upgrade of a vault made before 1.0, the only thing that ever writes pins.
+pub fn seal_pins(dek: Option<&SecretKey>, pins: &Pins) -> Result<Option<String>> {
+    if pins.is_empty() {
+        return Ok(None);
+    }
+    use zeroize::Zeroize;
+    let mut text: std::collections::BTreeMap<&str, String> =
+        pins.iter().map(|(label, bytes)| (label.as_str(), crate::hex::encode(bytes))).collect();
+    let json = serde_json::to_vec(&text).map(zeroize::Zeroizing::new);
+    text.values_mut().for_each(Zeroize::zeroize);
+    let sealed = cipher_for(dek).seal(PINS_AAD, &json?)?;
+    Ok(Some(crate::hex::encode(&sealed)))
+}
+
+/// Recover what [`seal_pins`] wrote; empty when the header has none.
+pub(super) fn open_pins(cipher: &dyn Cipher, sealed: Option<&str>) -> Result<Pins> {
+    let Some(sealed) = sealed else { return Ok(Pins::new()) };
+    let plain = zeroize::Zeroizing::new(cipher.open(PINS_AAD, &from_hex(sealed)?)?);
+    let text: std::collections::BTreeMap<String, String> = serde_json::from_slice(&plain)?;
+    text.into_iter()
+        .map(|(label, hex)| {
+            let hex = zeroize::Zeroizing::new(hex);
+            Ok((label, zeroize::Zeroizing::new(from_hex(&hex)?)))
+        })
+        .collect()
 }
 
 /// Seal `settings` for the header, or `None` if there is nothing to seal.
@@ -420,12 +467,12 @@ pub(super) fn open_settings(cipher: &dyn Cipher, sealed: Option<&str>) -> Result
 /// knows the plaintext, and the thing being tested is whether a candidate key
 /// produces a tag that matches. That is the same question the wrapped key
 /// answers about a password, asked about a key instead.
-const KEY_CHECK_PLAINTEXT: &[u8] = b"everyday.key-check.v1";
+const KEY_CHECK_PLAINTEXT: &[u8] = b"jatayu.key-check.v1";
 
 /// Associated data the key-check value is sealed under. A constant rather
 /// than a function that rebuilds the same bytes on every call -- there was
 /// never anything to compute here, only a byte string to name.
-const KEY_CHECK_AAD: &[u8] = b"everyday.key-check.v1";
+const KEY_CHECK_AAD: &[u8] = b"jatayu.key-check.v1";
 
 pub(super) fn seal_key_check(dek: &SecretKey) -> Result<String> {
     Ok(crate::hex::encode(&AeadCipher::new(dek).seal(KEY_CHECK_AAD, KEY_CHECK_PLAINTEXT)?))
@@ -467,9 +514,9 @@ mod tests {
     /// a vault written under one cannot be opened under another.
     #[test]
     fn header_seal_labels_are_pinned() {
-        assert_eq!(SETTINGS_AAD, b"everyday.backend-settings.v1");
-        assert_eq!(KEY_CHECK_AAD, b"everyday.key-check.v1");
-        assert_eq!(KEY_CHECK_PLAINTEXT, b"everyday.key-check.v1");
+        assert_eq!(SETTINGS_AAD, b"jatayu.backend-settings.v1");
+        assert_eq!(KEY_CHECK_AAD, b"jatayu.key-check.v1");
+        assert_eq!(KEY_CHECK_PLAINTEXT, b"jatayu.key-check.v1");
     }
 
     /// A header written before this build -- no vault id, no slots -- loads

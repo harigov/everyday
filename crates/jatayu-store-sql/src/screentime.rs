@@ -296,15 +296,14 @@ impl ScreenTimeStore for SqlStore {
 mod tests {
     use super::*;
     use crate::dialect::Dialect;
-    use crate::schema::steps;
+    use crate::schema::baseline;
     use jatayu_core::screentime::SpanKind;
 
     /// The columns the schema declares for `table`, in order, `id` and
     /// `data` left out -- the list [`Record::columns`] has to match.
     fn declared(table: &str) -> Vec<String> {
         let head = format!("CREATE TABLE IF NOT EXISTS {table} (");
-        let ddl = steps(Dialect::Sqlite)
-            .concat()
+        let ddl = baseline(Dialect::Sqlite)
             .into_iter()
             .find(|sql| sql.contains(&head))
             .unwrap_or_else(|| panic!("no CREATE TABLE for {table}"));

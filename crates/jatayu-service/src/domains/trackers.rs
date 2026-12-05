@@ -143,24 +143,10 @@ async fn new_tracker(svc: Arc<Service>, _ctx: Ctx, args: NewTracker) -> CommandR
     Ok(tracker)
 }
 
-/// Every tracker in the vault, moving any that a pre-v7 vault still keeps
-/// inside its journals on the way.
-///
-/// The move is here, in the first call the feature makes, rather than in
-/// `unlock`, and for the reason the library's seeding is in `list_kinds`: a
-/// vault whose owner never opens the journal never pays for it, and putting
-/// work on the unlock path makes every unlock slower for a thing that happens
-/// once. It runs at most once per vault -- see
-/// `Vault::migrate_journal_trackers`, which is idempotent by construction.
+/// Every tracker in the vault.
 async fn list_trackers(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<Vec<Tracker>> {
     let vault = svc.require()?;
     blocking(move || {
-        if let Err(e) = vault.migrate_journal_trackers() {
-            // Not fatal. An unwritable vault cannot be migrated and can still
-            // be read; what it loses is the old definitions, which is a strip
-            // with no chips rather than an error over the window.
-            tracing::warn!(error = %e, "could not move the journals' trackers");
-        }
         Ok(vault.trackers()?.into_iter().filter(|t| !out_of_reach(&ctx, &t.source)).collect())
     })
     .await

@@ -303,7 +303,7 @@
     return sender.name || sender.email
   }
 
-  /** "from Priya Raman, The Economist and 3 others" -- the toast's own line. */
+  /** "from Petra Raman, The Economist and 3 others" -- the toast's own line. */
   function fromLine(list: readonly InboxSender[]): string {
     const names = list.map(nameOf)
     if (names.length <= 3) {

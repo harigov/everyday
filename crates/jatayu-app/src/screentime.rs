@@ -306,8 +306,8 @@ fn default_device() -> String {
     friendly_device(&gethostname::gethostname().to_string_lossy())
 }
 
-/// A hostname as a person would say it: `hari-laptop.local` is
-/// `hari-laptop`, and so is `hari-laptop.example.com`. An address stays
+/// A hostname as a person would say it: `sam-laptop.local` is
+/// `sam-laptop`, and so is `sam-laptop.example.com`. An address stays
 /// whole, since its first label alone means nothing; nothing at all is
 /// "computer".
 fn friendly_device(raw: &str) -> String {
@@ -1290,7 +1290,7 @@ mod gnome {
     /// `ExtensionState.ACTIVE` (`ENABLED` before GNOME 45; the same number).
     const STATE_ACTIVE: f64 = 1.0;
 
-    const METADATA: &str =
+    pub(super) const METADATA: &str =
         include_str!("../../../extensions/gnome/screentime@jatayu.app/metadata.json");
     const EXTENSION_JS: &str =
         include_str!("../../../extensions/gnome/screentime@jatayu.app/extension.js");
@@ -1438,132 +1438,6 @@ mod gnome {
         .await
     }
 
-    /// The extensions builds under a former name installed, under their old
-    /// uuids: Karma Yoga's, and Every Day's before it.
-    ///
-    /// Not before the settings folder has moved: the new extension reads its
-    /// settings from the new folder only, so until then an old one is the
-    /// one that works. After that, if an old one was switched on, this one
-    /// takes its place -- the same settings file, moved with the folder, so
-    /// the same token and nothing to pair again -- and the old one's files
-    /// come off the disk. Each former uuid is retired straight to this one;
-    /// the new extension is installed and switched on once, however many
-    /// old ones were on.
-    ///
-    /// The two never run side by side, and screen time does not stop. A Shell
-    /// that took the new one at once has the old one switched off and out of
-    /// its list now. One that will only find the new one at the next login
-    /// (Wayland) keeps the old one running from memory until then, still
-    /// listed -- taking it out of the list is what would stop it -- and with
-    /// its files gone it does not come back at that login. A later launch,
-    /// once the new one runs, takes the old uuid out of the list.
-    pub async fn retire_old() {
-        if !jatayu_vault::legacy::settings_moved() {
-            return;
-        }
-        let Some(dir) = extensions_dir() else { return };
-        let mut switched_on = None;
-        for old in former_uuids() {
-            retire(&dir, old, &mut switched_on).await;
-        }
-    }
-
-    /// The uuids the extension had under former names, newest first.
-    pub fn former_uuids() -> impl Iterator<Item = &'static str> {
-        jatayu_core::legacy::FORMERS
-            .into_iter()
-            .map(|f| f.gnome_extension_uuid)
-            .filter(|uuid| !uuid.is_empty() && *uuid != UUID)
-    }
-
-    /// Retire the extension under `old`, one of [`former_uuids`].
-    /// `switched_on` is what [`switch_new_on`] said, once it has been asked.
-    async fn retire(dir: &std::path::Path, old: &'static str, switched_on: &mut Option<bool>) {
-        let old_dir = dir.join(old);
-        let listed = |key: &'static str| async move {
-            blocking(move || gsettings(&["get", SCHEMA, key]))
-                .await
-                .is_ok_and(|text| parse_strv(&text).iter().any(|uuid| uuid == old))
-        };
-
-        if !old_dir.is_dir() {
-            // Retired on an earlier launch; tidy the list once the new one is
-            // what the Shell is running.
-            let new_running = shell_info().await.is_some_and(|info| info.enabled);
-            if new_running
-                && (listed("enabled-extensions").await || listed("disabled-extensions").await)
-            {
-                unlist(old).await;
-            }
-            return;
-        }
-
-        let was_on = listed("enabled-extensions").await;
-        let new_running = match (was_on, *switched_on) {
-            (false, _) => false,
-            (true, Some(running)) => running,
-            (true, None) => {
-                let Some(running) = switch_new_on().await else { return };
-                *switched_on = Some(running);
-                running
-            }
-        };
-        if new_running || !was_on {
-            if let Ok(proxy) = proxy().await {
-                let args = (old,);
-                let off = proxy.call::<_, _, bool>("DisableExtension", &args);
-                let _ = tokio::time::timeout(DBUS_TIMEOUT, off).await;
-            }
-            unlist(old).await;
-        }
-        match std::fs::remove_dir_all(&old_dir) {
-            Ok(()) => tracing::info!("screentime: replaced the GNOME extension {old}"),
-            Err(e) => tracing::warn!("screentime: could not remove {}: {e}", old_dir.display()),
-        }
-    }
-
-    /// Install this extension and switch it on, in an old one's place:
-    /// `Some(true)` when the running Shell took it now, `Some(false)` when it
-    /// is listed for the next login to find, `None` when neither could be
-    /// done (and the old one is left as it is).
-    async fn switch_new_on() -> Option<bool> {
-        if let Err(e) = write_files() {
-            tracing::warn!(
-                "screentime: could not install the renamed GNOME extension: {}",
-                e.message
-            );
-            return None;
-        }
-        if enable_over_dbus().await == Some(true) {
-            return Some(true);
-        }
-        match enable_in_gsettings().await {
-            Ok(()) => Some(false),
-            Err(e) => {
-                tracing::warn!("screentime: could not enable the renamed GNOME extension: {e}");
-                None
-            }
-        }
-    }
-
-    /// Take `uuid` out of both of the Shell's extension lists.
-    async fn unlist(uuid: &'static str) {
-        let done = blocking(move || {
-            for key in ["enabled-extensions", "disabled-extensions"] {
-                let listed = parse_strv(&gsettings(&["get", SCHEMA, key])?);
-                if listed.iter().any(|u| u == uuid) {
-                    let kept: Vec<String> = listed.into_iter().filter(|u| u != uuid).collect();
-                    gsettings(&["set", SCHEMA, key, format_strv(&kept).as_str()])?;
-                }
-            }
-            Ok(())
-        })
-        .await;
-        if let Err(e) = done {
-            tracing::warn!("screentime: could not take {uuid} out of the Shell's lists: {e}");
-        }
-    }
-
     async fn blocking<T: Send + 'static>(
         f: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
@@ -1625,8 +1499,6 @@ pub fn spawn(app: &AppHandle) {
         state.start_watcher(app);
     }
     tauri::async_runtime::spawn(start_listener(app.clone()));
-    #[cfg(target_os = "linux")]
-    tauri::async_runtime::spawn(gnome::retire_old());
 }
 
 #[tauri::command]
@@ -1681,6 +1553,16 @@ pub async fn screentime_connect_browser(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The extension's page and version are Cargo's own: the repository field
+    /// is the one place the project's home is written.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_gnome_extension_names_this_project_and_version() {
+        let meta: serde_json::Value = serde_json::from_str(gnome::METADATA).unwrap();
+        assert_eq!(meta["url"], env!("CARGO_PKG_REPOSITORY"));
+        assert_eq!(meta["version-name"], env!("CARGO_PKG_VERSION"));
+    }
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::from_second(1_800_000_000 + secs).unwrap()
@@ -1886,7 +1768,7 @@ mod tests {
 
     #[test]
     fn hostnames_become_friendly_names() {
-        assert_eq!(friendly_device("hari-laptop.local"), "hari-laptop");
+        assert_eq!(friendly_device("sam-laptop.local"), "sam-laptop");
         assert_eq!(friendly_device(" box.example.com.\n"), "box");
         assert_eq!(friendly_device("DESKTOP-AB12"), "DESKTOP-AB12");
         assert_eq!(friendly_device("192.168.1.5"), "192.168.1.5");
@@ -1906,14 +1788,6 @@ mod tests {
         assert!(clean_browser("fire fox").is_err());
         assert!(clean_browser(&"a".repeat(33)).is_err());
         assert_eq!(display_browser("chrome"), "Chrome");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn every_former_extension_is_retired_newest_first() {
-        let old: Vec<_> = gnome::former_uuids().collect();
-        assert_eq!(old, ["screentime@karmayogi.app", "screentime@everyday.journal"]);
-        assert!(!old.contains(&gnome::UUID));
     }
 
     #[cfg(target_os = "linux")]

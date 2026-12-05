@@ -163,7 +163,7 @@ impl NewMail {
 }
 
 /// Which of the account's own addresses `message` was sent to, as the message
-/// wrote it -- `hari+shop@gmail.com` rather than the account's `hari@gmail.com`
+/// wrote it -- `sam+shop@gmail.com` rather than the account's `sam@gmail.com`
 /// -- where the account answers to more than one mailbox and so the answer
 /// tells somebody something. `None` for an account with one, and for mail
 /// that names none of them (a Bcc, a list).
@@ -337,7 +337,7 @@ pub fn guarded(notify: &MailNotify, category: Option<Category>) -> bool {
 
 /// One address as a mailbox: lower-cased, a `+tag` dropped, and on Gmail the
 /// dots, which Gmail ignores, dropped too, with `googlemail.com` read as
-/// `gmail.com`. So `H.ari+lists@googlemail.com` and `hari@gmail.com` are one
+/// `gmail.com`. So `S.am+lists@googlemail.com` and `sam@gmail.com` are one
 /// mailbox, as Gmail delivers them.
 pub fn mailbox_key(email: &str) -> String {
     let email = email.trim().to_lowercase();
@@ -1023,9 +1023,9 @@ mod tests {
 
     #[test]
     fn an_address_is_matched_as_gmail_delivers_it() {
-        let own = HashSet::from(["hari@gmail.com".to_string(), "me@example.com".to_string()]);
-        assert!(addressed_to(["H.ari@gmail.com"], &own));
-        assert!(addressed_to(["hari+lists@googlemail.com"], &own));
+        let own = HashSet::from(["sam@gmail.com".to_string(), "me@example.com".to_string()]);
+        assert!(addressed_to(["S.am@gmail.com"], &own));
+        assert!(addressed_to(["sam+lists@googlemail.com"], &own));
         assert!(addressed_to(["ME+work@Example.com"], &own));
         assert!(!addressed_to(["m.e@example.com"], &own), "only Gmail ignores dots");
         assert!(!addressed_to(["team@example.com"], &own));
@@ -1244,7 +1244,7 @@ mod tests {
         one.from_address = "ada@example.com".into();
         one.snippet = "  Here is the lemma.  ".into();
         one.date = ts(1_700_000_000);
-        one.to_address = Some("hari+maths@example.com".into());
+        one.to_address = Some("sam+maths@example.com".into());
         one.attachments = 2;
         one.invite = invite_notice(&invite(InviteMethod::Request));
 
@@ -1266,7 +1266,7 @@ mod tests {
                 subject: "The proof".into(),
                 snippet: "Here is the lemma.".into(),
                 date: ts(1_700_000_000),
-                to_address: Some("hari+maths@example.com".into()),
+                to_address: Some("sam+maths@example.com".into()),
                 attachments: 2,
                 invite: one.invite.clone(),
             }
@@ -1360,14 +1360,14 @@ mod tests {
 
     #[test]
     fn which_address_mail_came_to_is_said_only_where_there_are_several() {
-        let one = HashSet::from(["hari@gmail.com".to_string()]);
-        let several = HashSet::from(["hari@gmail.com".to_string(), "me@work.com".to_string()]);
-        let msg = message(&["team@work.com"], &["H.ari+shop@gmail.com"]);
+        let one = HashSet::from(["sam@gmail.com".to_string()]);
+        let several = HashSet::from(["sam@gmail.com".to_string(), "me@work.com".to_string()]);
+        let msg = message(&["team@work.com"], &["S.am+shop@gmail.com"]);
         assert_eq!(came_to(&msg, &one), None);
-        assert_eq!(came_to(&msg, &several).as_deref(), Some("H.ari+shop@gmail.com"));
+        assert_eq!(came_to(&msg, &several).as_deref(), Some("S.am+shop@gmail.com"));
         assert_eq!(came_to(&message(&["list@example.com"], &[]), &several), None, "a Bcc");
         let same_mailbox =
-            HashSet::from(["hari@gmail.com".to_string(), "h.ari@googlemail.com".to_string()]);
+            HashSet::from(["sam@gmail.com".to_string(), "s.am@googlemail.com".to_string()]);
         assert_eq!(came_to(&msg, &same_mailbox), None, "two spellings of one mailbox");
     }
 

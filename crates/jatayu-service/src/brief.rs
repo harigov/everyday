@@ -239,7 +239,7 @@ mod tests {
         let spec = BriefSpec::new(BriefKind::Morning);
         let digest = BriefDigest {
             kind: BriefKind::Morning,
-            first_name: "Hari".into(),
+            first_name: "Sam".into(),
             sections: spec.sections.clone(),
             ..Default::default()
         };
@@ -255,7 +255,7 @@ mod tests {
         use jatayu_core::brief::{ExcerptFrom, PodcastDigest, PodcastStory};
         BriefDigest {
             kind: BriefKind::Podcast,
-            first_name: "Hari".into(),
+            first_name: "Sam".into(),
             day: Some(jiff::civil::date(2026, 11, 22)),
             podcast: Some(PodcastDigest {
                 minutes: 15,
@@ -281,7 +281,7 @@ mod tests {
         let spec = BriefSpec::new(BriefKind::Podcast);
         let digest = podcast_digest();
         let prompt = prompt(&spec, "Keep it light.", &digest);
-        assert!(prompt.contains("Hari's daily podcast"));
+        assert!(prompt.contains("Sam's daily podcast"));
         assert!(prompt.contains("the stories to cover"));
         assert!(prompt.contains("Chips are late"));
         let own = crate::agent::own_words(&prompt);
@@ -344,7 +344,7 @@ mod tests {
         let spec = BriefSpec::new(BriefKind::Morning);
         let digest = BriefDigest {
             kind: BriefKind::Morning,
-            first_name: "Hari".into(),
+            first_name: "Sam".into(),
             sections: spec.sections.clone(),
             previous: Some("\"A busy Monday\" (2026-11-23)".into()),
             ..Default::default()

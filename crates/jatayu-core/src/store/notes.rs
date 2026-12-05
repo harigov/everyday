@@ -212,12 +212,12 @@ pub trait NoteStore: Send + Sync {
 
 /// Additional authenticated data for a sealed note payload.
 pub fn note_aad(id: NoteId) -> Vec<u8> {
-    format!("everyday.note.v1:{id}").into_bytes()
+    format!("jatayu.note.v1:{id}").into_bytes()
 }
 
 /// Additional authenticated data for a sealed template.
 pub fn template_aad(id: TemplateId) -> Vec<u8> {
-    format!("everyday.template.v1:{id}").into_bytes()
+    format!("jatayu.template.v1:{id}").into_bytes()
 }
 
 #[cfg(test)]

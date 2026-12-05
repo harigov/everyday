@@ -30,7 +30,7 @@ fn enabled() -> bool {
 
 /// What is said, and the names in it a listener should hear.
 const NAMED: &[(&str, &[&str])] = &[
-    ("Karma, add a task to call Priya Shah tomorrow.", &["karma", "priya shah"]),
+    ("Karma, add a task to call Petra Shah tomorrow.", &["karma", "petra shah"]),
     ("Remind me to message Srinivasan about the Konark project.", &["srinivasan", "konark"]),
     (
         "Schedule lunch with Lakshmi Venkatesh in Koramangala on Friday.",
@@ -38,7 +38,7 @@ const NAMED: &[(&str, &[&str])] = &[
     ),
     ("Ask Siddharth to look at the Tailscale settings.", &["siddharth", "tailscale"]),
     ("Jarvis, open Obsidian and find my notes.", &["jarvis", "obsidian"]),
-    ("Send the invoice to Hari Govardhanam today.", &["govardhanam"]),
+    ("Send the invoice to Sam Weatherby today.", &["weatherby"]),
 ];
 
 /// Sentences with none of the names in them.
@@ -56,10 +56,10 @@ const VOICES: &[&str] = &["af_heart", "am_michael", "bf_emma", "bm_george"];
 fn told() -> Expected {
     let sources = WordSources {
         assistant: vec!["Karma".into(), "Jarvis".into()],
-        owner: "Hari Govardhanam".into(),
+        owner: "Sam Weatherby".into(),
         own: vec!["Konark".into(), "Tailscale".into()],
         people: vec![
-            "Priya Shah".into(),
+            "Petra Shah".into(),
             "Srinivasan".into(),
             "Lakshmi Venkatesh".into(),
             "Siddharth".into(),

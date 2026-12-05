@@ -60,8 +60,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "0.1.0"
+        CFBundleShortVersionString: 1.0.0
+        CFBundleVersion: "1"
         # The privacy texts (local network, microphone, camera, Health) are
         # merged in from crates/jatayu-app/Info.ios.plist on every build.
     # Kept by hand, with no `properties:` here, so XcodeGen leaves the file
@@ -141,7 +141,7 @@ targets:
   # tauri-cli writes the version from tauri.conf.json into the app's own
   # Info.plist only, before every build; the "Version from the app" step
   # below copies it from there into each extension as it is built, so the
-  # 0.1.0 under their `info:` is a placeholder no built extension keeps.
+  # 1.0.0 under their `info:` is a placeholder no built extension keeps.
   #
   # The committed jatayu-app.xcodeproj does not have these three yet: it was
   # last generated before they were added here, and XcodeGen runs only on a
@@ -161,8 +161,8 @@ targets:
       path: JatayuMonitor/Info.plist
       properties:
         CFBundleDisplayName: Jatayu focus guard
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "0.1.0"
+        CFBundleShortVersionString: 1.0.0
+        CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).DeviceActivityMonitorExtension
@@ -207,8 +207,8 @@ targets:
       path: JatayuShield/Info.plist
       properties:
         CFBundleDisplayName: Jatayu shield
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "0.1.0"
+        CFBundleShortVersionString: 1.0.0
+        CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.ManagedSettingsUI.shield-configuration-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShieldConfigurationExtension
@@ -239,8 +239,8 @@ targets:
       path: JatayuShieldAction/Info.plist
       properties:
         CFBundleDisplayName: Jatayu shield action
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "0.1.0"
+        CFBundleShortVersionString: 1.0.0
+        CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.ManagedSettings.shield-action-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShieldActionExtension

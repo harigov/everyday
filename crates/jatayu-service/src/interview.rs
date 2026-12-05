@@ -344,7 +344,7 @@ mod tests {
             priorities: "Finish the kitchen\nRun a half marathon".into(),
             family: vec![
                 FamilyMember {
-                    name: "Priya".into(),
+                    name: "Petra".into(),
                     relationship: "Partner".into(),
                     birthday: "03-14".into(),
                 },
@@ -356,7 +356,7 @@ mod tests {
         assert!(message.starts_with("<answers>\n"), "{message}");
         assert!(message.contains("Call me: Sam\n"), "{message}");
         assert!(message.contains("Tone they picked: brief, funny\n"), "{message}");
-        assert!(message.contains("Family: Priya (Partner), birthday 03-14\n"), "{message}");
+        assert!(message.contains("Family: Petra (Partner), birthday 03-14\n"), "{message}");
         assert!(message.contains("Finish the kitchen\nRun a half marathon"), "{message}");
         assert!(!message.contains("City"), "a skipped question leaves no line: {message}");
         assert!(!message.contains("Language"), "{message}");

@@ -2,7 +2,7 @@
 
 Written 3 December 2026 against `c0f66412`, on the branch
 `research-first-mate-agent-driving` (folder `sordid-pony`). The first
-section records what Hari decided in conversation and is settled. The rest is
+section records what the owner decided in conversation and is settled. The rest is
 the design the code follows, and the contract the parallel build was laid on.
 
 ## What this is for
@@ -14,7 +14,7 @@ in Paseo: Jatayu watches them, says when one needs the person, translates what
 they did the way a good manager briefs an executive, and passes the person's
 spoken answers back.
 
-## Decisions (Hari, 1–3 Dec 2026)
+## Decisions (the owner, 1–3 Dec 2026)
 
 - **Jatayu stays generic.** Nothing is tied to a tool or a role (engineer,
   entrepreneur). Paseo is the first service with helpers, described as data.
@@ -44,9 +44,9 @@ spoken answers back.
 - **Others' words can start a draft, never an action.** Jatayu may draft a
   reply from someone's request; sending it, or handing that request to a
   helper that can act, waits for the person.
-- Hari fixes the memory crashes (Paseo OOM-killed) separately.
+- The owner fixes the memory crashes (Paseo OOM-killed) separately.
 
-Defaults chosen where Hari left it open (say so if any should change):
+Defaults chosen where the owner left it open (say so if any should change):
 - **Spoken words on a call**: the person's own words, passed unchanged to a
   helper Jatayu follows, go without a tap when the heard-right check passes --
   also on a Matrix call (a call's spoken words today approve nothing). Merging

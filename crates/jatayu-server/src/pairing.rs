@@ -128,14 +128,6 @@ fn split_link(raw: &str) -> Result<Link<'_>, String> {
         return Ok(Link::Enroll(rest));
     }
     raw.strip_prefix("jatayu://pair?")
-        // Made by a copy from before either rename: the rest of the link is
-        // the same, and the computer it names answers under any name.
-        .or_else(|| {
-            jatayu_core::legacy::FORMERS
-                .iter()
-                .filter(|former| !former.pairing_link.is_empty())
-                .find_map(|former| raw.strip_prefix(former.pairing_link))
-        })
         .map(Link::Pair)
         .ok_or_else(|| "that is not a Jatayu pairing link".to_string())
 }
@@ -296,12 +288,12 @@ mod tests {
 
     #[test]
     fn a_url_round_trips() {
-        let invitation = invitation("100.64.0.12:7397", "abc123", "PQRS2345", "Hari's journal");
+        let invitation = invitation("100.64.0.12:7397", "abc123", "PQRS2345", "Sam's journal");
         let invite = parse(&invitation.url).unwrap();
         assert_eq!(invite.host, "100.64.0.12:7397");
         assert_eq!(invite.fingerprint, "abc123");
         assert_eq!(invite.code, "PQRS2345");
-        assert_eq!(invite.name, "Hari's journal");
+        assert_eq!(invite.name, "Sam's journal");
     }
 
     #[test]
@@ -320,10 +312,9 @@ mod tests {
     fn a_link_missing_what_it_needs_says_which() {
         assert!(parse("https://example.com").unwrap_err().contains("pairing link"));
         assert!(parse("jatayu://pair?code=X").unwrap_err().contains("which computer"));
-        // A link a copy from before either rename made.
-        assert_eq!(parse("karmayoga://pair?host=a:1&code=X").unwrap().code, "X");
-        assert_eq!(parse("everyday://pair?host=a:1&code=Y").unwrap().code, "Y");
-        assert!(parse("karmayoga://other?host=a:1&code=X").unwrap_err().contains("pairing link"));
+        // Another application's link.
+        assert!(parse("other://pair?host=a:1&code=X").is_err());
+        assert!(parse("jatayu://other?host=a:1&code=X").unwrap_err().contains("pairing link"));
         assert!(parse("jatayu://pair?host=a:1").unwrap_err().contains("pairing code"));
     }
 

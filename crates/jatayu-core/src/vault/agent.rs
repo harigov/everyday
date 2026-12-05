@@ -97,15 +97,9 @@ impl Vault {
     }
 
     /// Replace the assistant's settings.
-    ///
-    /// Carries the models over first if unlock did not: a record from before
-    /// they were application settings still names them, and writing this one
-    /// drops that copy -- see [`AgentSettings::legacy_models`] -- so they are
-    /// moved before anything can lose them.
     pub fn save_agent_settings(&self, settings: &AgentSettings) -> Result<()> {
         self.writable()?;
         settings.validate()?;
-        self.carry_over_models()?;
         self.with_agent(|a| a.put_settings(settings))?;
         if crate::host::is_multi_user() {
             *self.person_zone.write().unwrap_or_else(|e| e.into_inner()) = Some(settings.zone());

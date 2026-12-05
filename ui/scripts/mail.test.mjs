@@ -92,22 +92,22 @@ function person(name, email) {
 // ── Sender-list formatting ────────────────────────────────────────────
 
 assert.equal(formatSenders([]), '')
-assert.equal(formatSenders([person('Priya Raman', 'priya@example.com')]), 'Priya Raman')
+assert.equal(formatSenders([person('Petra Raman', 'petra@example.com')]), 'Petra Raman')
 assert.equal(
   formatSenders([
-    person('Priya Raman', 'priya@example.com'),
+    person('Petra Raman', 'petra@example.com'),
     person('Tom Fenwick', 't@example.com'),
   ]),
-  'Priya Raman, Tom Fenwick',
+  'Petra Raman, Tom Fenwick',
 )
 assert.equal(
   formatSenders([
-    person('Priya Raman', 'priya@example.com'),
+    person('Petra Raman', 'petra@example.com'),
     person('Tom Fenwick', 't@example.com'),
     person('Ana Ferreira', 'ana@example.com'),
     person('Ben Carrow', 'ben@example.com'),
   ]),
-  'Priya Raman, Tom Fenwick +2',
+  'Petra Raman, Tom Fenwick +2',
   'past the limit, the rest collapse to a count',
 )
 assert.equal(
@@ -117,17 +117,17 @@ assert.equal(
 )
 
 // Who a row says it is with: never the reader, unless nobody else is there.
-const me = new Set(['hari@example.com'])
-const hari = person('Hari Govardhanam', 'Hari@example.com')
+const me = new Set(['sam@example.com'])
+const sam = person('Sam Weatherby', 'Sam@example.com')
 const maggie = person('Maggie Bedig', 'maggie@example.com')
 const nick = person('Nickolay Postarnakevich', 'nick@example.com')
 const erin = person('Erin Olsen', 'erin@example.com')
 assert.equal(threadPeople([], me), '')
-assert.equal(threadPeople([hari], me), 'Me', 'only the reader, whatever the case of the address')
-assert.equal(threadPeople([maggie, hari], me), 'Maggie Bedig', 'one other person, in full')
-assert.equal(threadPeople([person('', 'a@b.com'), hari], me), 'a@b.com', 'no name: the address')
-assert.equal(threadPeople([maggie, hari, nick], me), 'Maggie, Nickolay', 'two: first names')
-assert.equal(threadPeople([maggie, nick, hari, erin], me), 'Maggie, Nickolay +1')
+assert.equal(threadPeople([sam], me), 'Me', 'only the reader, whatever the case of the address')
+assert.equal(threadPeople([maggie, sam], me), 'Maggie Bedig', 'one other person, in full')
+assert.equal(threadPeople([person('', 'a@b.com'), sam], me), 'a@b.com', 'no name: the address')
+assert.equal(threadPeople([maggie, sam, nick], me), 'Maggie, Nickolay', 'two: first names')
+assert.equal(threadPeople([maggie, nick, sam, erin], me), 'Maggie, Nickolay +1')
 assert.equal(
   threadPeople([person('Cook, Dustin', 'd@example.com')], me),
   'Dustin',
@@ -337,7 +337,7 @@ function invite(overrides = {}) {
     end: '2026-09-15T14:45:00Z',
     allDay: false,
     location: null,
-    organizer: person('Priya Raman', 'priya@example.com'),
+    organizer: person('Petra Raman', 'petra@example.com'),
     attendees: [],
     myResponse: null,
     recurrence: null,
@@ -828,7 +828,7 @@ assert.deepEqual(
   'blank search: still the mailbox list',
 )
 assert.deepEqual(
-  visibleThreadList('priya', mailboxThreads, results).map((t) => t.id),
+  visibleThreadList('petra', mailboxThreads, results).map((t) => t.id),
   ['th-9', 'th-3'],
   'a live search: its own results',
 )
@@ -1083,12 +1083,12 @@ assert.equal(
   'empty paragraph tags from a fresh editor are not "content"',
 )
 assert.equal(
-  isBlankDraft(draft({ bodyHtml: '<p></p><div data-signature=""><p>Hari G</p></div>' })),
+  isBlankDraft(draft({ bodyHtml: '<p></p><div data-signature=""><p>Sam W</p></div>' })),
   true,
   'a signature is what every new draft starts with, so it is not something written',
 )
 assert.equal(
-  isBlankDraft(draft({ bodyHtml: '<p>hello</p><div data-signature=""><p>Hari G</p></div>' })),
+  isBlankDraft(draft({ bodyHtml: '<p>hello</p><div data-signature=""><p>Sam W</p></div>' })),
   false,
   'words over a signature are still words',
 )
@@ -1099,7 +1099,7 @@ assert.equal(
   'typed body text is worth keeping',
 )
 assert.equal(
-  isBlankDraft(draft({ to: [person('Priya Raman', 'priya@example.com')] })),
+  isBlankDraft(draft({ to: [person('Petra Raman', 'petra@example.com')] })),
   false,
   'a recipient alone is worth keeping',
 )
@@ -1455,19 +1455,19 @@ assert.equal(followUpScope(null), null)
 {
   const own = new Set(['me@gmail.com'])
   const me = person('Me', 'me@gmail.com')
-  const priya = person('Priya Raman', 'priya@example.com')
+  const petra = person('Petra Raman', 'petra@example.com')
   const tom = person('Tom Fenwick', 'tom@example.com')
   const ana = person('Ana Ferreira', 'ana@example.com')
-  assert.equal(nudgeRecipients({ to: [priya], cc: [] }, own), 'Priya')
+  assert.equal(nudgeRecipients({ to: [petra], cc: [] }, own), 'Petra')
   assert.equal(
-    nudgeRecipients({ to: [priya, person('', 'ben@example.com')], cc: [] }, own),
-    'Priya or ben@example.com',
+    nudgeRecipients({ to: [petra, person('', 'ben@example.com')], cc: [] }, own),
+    'Petra or ben@example.com',
     'by address, for somebody who gave no name',
   )
-  assert.equal(nudgeRecipients({ to: [priya, me, tom, ana], cc: [] }, own), 'Priya, Tom or Ana')
+  assert.equal(nudgeRecipients({ to: [petra, me, tom, ana], cc: [] }, own), 'Petra, Tom or Ana')
   const yuki = person('Yuki Tanaka', 'yuki@example.com')
-  const five = [priya, tom, ana, yuki, person('Dad', 'dad@example.com')]
-  assert.equal(nudgeRecipients({ to: five, cc: [] }, own), 'Priya, Tom or 3 others')
+  const five = [petra, tom, ana, yuki, person('Dad', 'dad@example.com')]
+  assert.equal(nudgeRecipients({ to: five, cc: [] }, own), 'Petra, Tom or 3 others')
   assert.equal(nudgeRecipients({ to: [me], cc: [ana] }, own), 'Ana', 'only you in To: the Cc')
   assert.equal(nudgeRecipients({ to: [me], cc: [] }, own), '', 'to nobody but you')
 }

@@ -24,7 +24,7 @@ import { VaultError } from './types'
 // ── A session ────────────────────────────────────────────────────────
 
 const QUESTION = "What's on my calendar today?"
-const REPLY = 'You have standup at ten, and lunch with Priya at half past twelve.'
+const REPLY = 'You have standup at ten, and lunch with Petra at half past twelve.'
 
 interface Session {
   onEvent: (event: VoiceEvent) => void

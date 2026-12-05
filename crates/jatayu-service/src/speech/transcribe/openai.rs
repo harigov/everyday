@@ -547,7 +547,7 @@ mod tests {
         let t = OpenAiTranscriber::new(base, Some("sk-secret".into()), "whisper-1");
         let hints = Hints {
             language: Some("en".into()),
-            prompt: "Design sync, with Priya".into(),
+            prompt: "Design sync, with Petra".into(),
             ..Hints::default()
         };
         let out = t.do_transcribe(&chunk(), &hints).await.unwrap();
@@ -561,7 +561,7 @@ mod tests {
         let get = |name: &str| fields.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
         assert_eq!(get("model").as_deref(), Some("whisper-1"));
         assert_eq!(get("language").as_deref(), Some("en"));
-        assert_eq!(get("prompt").as_deref(), Some("Design sync, with Priya"));
+        assert_eq!(get("prompt").as_deref(), Some("Design sync, with Petra"));
         assert_eq!(get("response_format").as_deref(), Some("verbose_json"));
         assert_eq!(get("timestamp_granularities[]").as_deref(), Some("segment"));
         assert_eq!(captured.auth.lock().unwrap().as_deref(), Some("Bearer sk-secret"));

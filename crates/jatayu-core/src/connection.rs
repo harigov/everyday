@@ -43,12 +43,12 @@ pub const TOOLS_FRESH_SECS: i64 = 60 * 60;
 /// Associated data the settings half of the connections row is sealed
 /// under.
 pub fn settings_aad() -> Vec<u8> {
-    b"karmayoga.connection-settings.v1".to_vec()
+    b"jatayu.connection-settings.v1".to_vec()
 }
 
 /// Associated data the state half is sealed under.
 pub fn states_aad() -> Vec<u8> {
-    b"karmayoga.connection-states.v1".to_vec()
+    b"jatayu.connection-states.v1".to_vec()
 }
 
 // ── The person's list ────────────────────────────────────────────────────

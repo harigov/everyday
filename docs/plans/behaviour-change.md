@@ -2,7 +2,7 @@
 
 > Research, and the direction built from it (see *Delivered* below). Written 28 November 2026 from five literature and app sweeps, an inventory of the app, two independent idea sets (ADHD-first and lasting-change-first) and an adversarial critique. Ideas are ranked by (lasting impact × evidence × ADHD fit) / effort.
 >
-> **The first section is the direction Hari settled in conversation the same day, and it is the one to build from.** Everything after it is the research and the rule-shaped proposals that came before. Read those as background: the evidence, the guardrails and the anti-patterns still hold, but the decisions they wrote down as rules are now the assistant's own judgement.
+> **The first section is the direction the owner settled in conversation the same day, and it is the one to build from.** Everything after it is the research and the rule-shaped proposals that came before. Read those as background: the evidence, the guardrails and the anti-patterns still hold, but the decisions they wrote down as rules are now the assistant's own judgement.
 
 ## The direction: an assistant that is part of your life
 
@@ -729,7 +729,7 @@ Judge success by behaviour from the vault and the ledger, per practice and per p
 
 **Calls** (calls.md, MatrixRTC)
 - A routine with `Delivery.call` rings the phone, speaks the result and stays on the line for follow-up. If unanswered, it falls back to a message.
-- Jobs/watches can ring (`JobRules`). The "assistant calls Hari am/pm" goal is stated in memory notes. Inbound calls from FluffyChat also work.
+- Jobs/watches can ring (`JobRules`). The goal is an assistant that calls the person morning and evening. Inbound calls from FluffyChat also work.
 
 **Voice** (voice.md, wake-word.md, panel.md)
 - Wake word "Jatayu" (own trained spotter), talk key, voice mode with local Phonon/Kokoro TTS. Voice fillers while working, spoken approvals.
@@ -801,7 +801,7 @@ Judge success by behaviour from the vault and the ledger, per practice and per p
 - **Keep-in-touch** (keep-in-touch.md, service/keepintouch.rs). Circles with cadence, nightly journal read, proposals (not tasks), birthdays/occasions.
 - **Screen-time goals.** Trackers can measure an app or site (limits and minimums) with Karma. Targets feed dream proposals.
 - **Meeting offers and briefs**, plus talking points.
-- **Goal doc (Hari's goal system, memory note).** 7 areas, Tier in notes, ongoing = trackers.
+- **Goal doc.** Areas, a tier in notes, ongoing = trackers.
 
 **Only planned / not built**
 - Ranks, levels and Siddhis (karma.md "Not built yet"; no `rank`/`siddhi` records anywhere in core. The product-direction note says 7 ranks and Siddhis are intended).
@@ -835,7 +835,7 @@ Judge success by behaviour from the vault and the ledger, per practice and per p
 - No evidence loop for interventions (which nudge worked), though memories/dream could store it.
 
 ### 5. Constraints
-- **Local-first, sealed vault**: everything encrypted (AEAD labels frozen as `everyday.*`/`karmayoga.*`). No cloud service of ours. Storage SQLite or Postgres. Backups sealed. Schema is versioned (currently v33+; each migration step must be idempotent, additive, `IF NOT EXISTS`). New records go through core plus the store traits plus `upgrade_kinds`, and every exhaustive enum arm must be updated (e.g. `ProposalKind`, `RoutineKind`).
+- **Local-first, sealed vault**: everything encrypted (AEAD labels frozen as `jatayu.*`). No cloud service of ours. Storage SQLite or Postgres. Backups sealed. Schema is versioned (currently v33+; each migration step must be idempotent, additive, `IF NOT EXISTS`). New records go through core plus the store traits plus `upgrade_kinds`, and every exhaustive enum arm must be updated (e.g. `ProposalKind`, `RoutineKind`).
 - **Privacy rules**:
   - Journal and diary text is not mined for memories. Conversations are read only for work-style.
   - Health files and the `health` origin are out of the file tools. Health access is gated.

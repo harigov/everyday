@@ -873,7 +873,7 @@ mod tests {
         for tool in [
             super::super::web_search_tool(),
             super::super::read_web_page_tool(),
-            super::super::get_weather_tool("Seattle".into()),
+            super::super::get_weather_tool("Lisbon".into()),
             super::super::update_plan_tool(),
             super::super::offer_choices_tool(),
             load_tools_tool(Loads::routed(KitSet::core()), KitSet::all()),
@@ -899,9 +899,9 @@ mod tests {
             (
                 Kit::Places,
                 vec![
-                    crate::maps::search_places_tool("Seattle".into()),
+                    crate::maps::search_places_tool("Lisbon".into()),
                     crate::maps::get_directions_tool_in(
-                        "Seattle".into(),
+                        "Lisbon".into(),
                         "UTC".into(),
                         jiff::tz::TimeZone::UTC,
                     ),

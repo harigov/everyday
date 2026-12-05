@@ -187,7 +187,7 @@ fn missing_screen_records_are_not_found(screen: &dyn ScreenTimeStore) {
 fn a_span_round_trips_every_field(screen: &dyn ScreenTimeStore) {
     let mut terminal = app("Terminal", 0, 600);
     terminal.app = "org.gnome.Ptyxis".into();
-    terminal.title = "hari@laptop: ~/projects".into();
+    terminal.title = "sam@laptop: ~/projects".into();
     let github = site("github.com", 600, 900);
     put(screen, LAPTOP_GNOME, &[&terminal]);
     put(screen, LAPTOP_FIREFOX, &[&github]);
@@ -624,7 +624,7 @@ fn settings_default_until_saved_and_round_trip(screen: &dyn ScreenTimeStore) {
 
 fn unicode_survives_a_screen_time_round_trip(screen: &dyn ScreenTimeStore) {
     let mut span = site("xn--bcher-kva.example", 0, 120);
-    span.device = "Hari\u{2019}s \u{7b14}\u{8bb0}\u{672c}".into();
+    span.device = "Sam\u{2019}s \u{7b14}\u{8bb0}\u{672c}".into();
     span.name = "Firefox \u{1f98a}".into();
     span.title = "B\u{00fc}cher \u{2014} \u{65e5}\u{672c}\u{8a9e} \u{1f4da}".into();
     put(screen, "\u{6d41}", &[&span]);

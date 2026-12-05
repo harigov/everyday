@@ -1060,7 +1060,7 @@ can change, not a wall.
 
 ## A reply's own draft in its thread (Dec 2026)
 
-Hari: while writing a reply, a draft card showed up in the conversation
+The owner: while writing a reply, a draft card showed up in the conversation
 above it, and went, and came back. A copy of a draft was the draft's only
 while it was its last upload (`Draft::server_copy`); any other copy was
 somebody else's draft, a card of its own, which the reply being written does

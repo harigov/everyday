@@ -86,7 +86,7 @@ fn handles_are_unique_and_plain() {
 #[test]
 fn disabling_and_enabling_and_removing() {
     let (_tmp, dir) = directory();
-    let me = dir.adopt("hari", "Hari", Some(uuid::Uuid::new_v4()), true).unwrap();
+    let me = dir.adopt("sam", "Sam", Some(uuid::Uuid::new_v4()), true).unwrap();
     assert!(me.is_admin);
     assert_eq!(me.state, UserState::Active);
 

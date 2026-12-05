@@ -1,11 +1,11 @@
 # Extraction: every file's words, for the index, the chat and the mail
 
-A plan, written 2 December 2026 against `8664a633`. Hari's asks are marked
+A plan, written 2 December 2026 against `8664a633`. The owner's asks are marked
 as his; the rest are my calls, which he can revisit.
 
 ## What this is
 
-Hari's asks:
+The owner's asks:
 
 1. **The Files index reads more than documents.** Audio and video are
    transcribed and the transcript kept; audio can be music, a podcast or an
@@ -28,7 +28,7 @@ Hari's asks:
   `Docx, Pptx, Xlsx, Odt, Odp, Ods, Csv, Rtf, Audio, Video, Image`.
 - **Office formats in our own pure Rust** over `zip` + `roxmltree` (already
   used for EPUB) and `quick-xml` (already in the lockfile, for big sheets).
-  Hari's earlier call was "no LibreOffice, no large third-party library";
+  The owner's earlier call was "no LibreOffice, no large third-party library";
   reading the XML ourselves keeps to it. Legacy `.doc/.xls/.ppt`, Pages,
   Numbers and Keynote are not read.
 - **Transcripts carry time.** `DocBlock::at_ms` / `DocSection::at_ms`: every
@@ -40,7 +40,7 @@ Hari's asks:
   make is sealed under `<store>/extracts`, keyed by content hash and
   `MEDIA_TEXT_VERSION`. Not the cache directory (the system may empty it, and
   a ten-hour book is hours of processor or money), not the files folder
-  (Hari's call for reading: derived text never goes in the folder a sync tool
+  (the owner's call for reading: derived text never goes in the folder a sync tool
   carries). Parsed documents stay in the cache directory as before.
 - **No sidecar transcript files** for indexed media. The Feed's explicit
   "Transcribe" still writes its Markdown transcript beside an episode; a
@@ -53,7 +53,7 @@ Hari's asks:
   in its first ten minutes) stops early and is kept as music.
 - **Settings → Files**, all under the existing `index_documents`:
   `transcribe_recordings` (on), `transcribe_music` (off), `describe_pictures`
-  (on). On by default because Hari asked for the feature; the panel says
+  (on). On by default because the owner asked for the feature; the panel says
   where recordings and pictures go. Only plain files in the indexed folders
   are read unasked (as for documents); sealed files, Health's files and the
   Feed's episodes are not. Anything can be read on demand.

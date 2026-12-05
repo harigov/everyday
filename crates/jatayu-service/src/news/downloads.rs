@@ -831,11 +831,7 @@ fn scratch_dir(vault: &Vault) -> PathBuf {
 
 /// Remove what a crash left: partial downloads nobody is writing to any
 /// more. Only those old enough that no download of this run can be one.
-///
-/// The folder a build under a former name downloaded into
-/// (`karmayoga-downloads`) goes whole: nothing of today's resumes from it.
 fn clear_stale_scratch(vault: &Vault) {
-    crate::scratch::remove_former(&scratch_root(vault), SCRATCH_NAME);
     let Ok(entries) = std::fs::read_dir(scratch_dir(vault)) else { return };
     for entry in entries.flatten() {
         let old = entry

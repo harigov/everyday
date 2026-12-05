@@ -2176,13 +2176,13 @@ mod tests {
     #[test]
     fn the_guests_are_everybody_but_the_owner_once_each() {
         let mut e =
-            event(&["Josh Smith <JOSH@acme.com>", "Me <me@viya.example>", "priya@acme.com", "Sam"]);
-        e.organizer = "Priya Raman <priya@acme.com>".into();
+            event(&["Josh Smith <JOSH@acme.com>", "Me <me@viya.example>", "petra@acme.com", "Sam"]);
+        e.organizer = "Petra Raman <petra@acme.com>".into();
         let guests = guests_of(&e, &owners());
         let names: Vec<String> = guests.iter().map(Guest::display).collect();
         // The organiser's name was filled in on the one entry they already had.
-        assert_eq!(names, ["Josh Smith", "Priya Raman", "Sam"]);
-        assert_eq!(guests[1].email.as_deref(), Some("priya@acme.com"));
+        assert_eq!(names, ["Josh Smith", "Petra Raman", "Sam"]);
+        assert_eq!(guests[1].email.as_deref(), Some("petra@acme.com"));
         assert_eq!(guests[0].email.as_deref(), Some("josh@acme.com"));
     }
 
@@ -2215,7 +2215,7 @@ mod tests {
                 name: "Josh".into(),
                 response: Some(AttendeeResponse::Declined),
             },
-            Attendee { email: "priya@acme.com".into(), name: "Priya".into(), response: None },
+            Attendee { email: "petra@acme.com".into(), name: "Petra".into(), response: None },
             Attendee {
                 email: "me@viya.example".into(),
                 name: "Me".into(),
@@ -2228,7 +2228,7 @@ mod tests {
         let answers: Vec<_> = guests.iter().map(|g| (g.display(), g.response)).collect();
         assert_eq!(
             answers,
-            [("Josh".to_string(), Some(AttendeeResponse::Declined)), ("Priya".to_string(), None)]
+            [("Josh".to_string(), Some(AttendeeResponse::Declined)), ("Petra".to_string(), None)]
         );
         assert!(guests[0].matches_text("Josh"), "an answer has nothing to do with matching");
 
@@ -2331,11 +2331,11 @@ mod tests {
 
     #[test]
     fn open_tasks_for_somebody_at_the_meeting_are_talking_points() {
-        let guests = vec![guest("Josh Smith", Some("josh@acme.com")), guest("Priya Raman", None)];
+        let guests = vec![guest("Josh Smith", Some("josh@acme.com")), guest("Petra Raman", None)];
         let mut older = task_for("Talk about the Q3 budget", &[person("Josh", None)]);
         older.created_at = "2026-11-01T00:00:00Z".parse().unwrap();
         let mut both =
-            task_for("Ask about the launch", &[person("Priya", None), person("Josh", None)]);
+            task_for("Ask about the launch", &[person("Petra", None), person("Josh", None)]);
         both.created_at = "2026-11-02T00:00:00Z".parse().unwrap();
         let elsewhere = task_for("Call Sam", &[person("Sam", None)]);
         let plain = Task::new("Buy milk");
@@ -2347,7 +2347,7 @@ mod tests {
         let texts: Vec<&str> = points.iter().map(|p| p.text.as_str()).collect();
         assert_eq!(texts, ["Talk about the Q3 budget", "Ask about the launch"], "oldest first");
         assert_eq!(points[0].with, "Josh");
-        assert_eq!(points[1].with, "Priya and Josh");
+        assert_eq!(points[1].with, "Petra and Josh");
         assert_eq!(points[0].task_id, older.id);
         assert!(points.iter().all(|p| !p.done));
     }
@@ -2574,14 +2574,14 @@ mod tests {
     // ---- the brief -------------------------------------------------------
 
     fn facts_with_a_person() -> Facts {
-        let mut e = event(&["Josh Smith <josh@acme.com>", "Priya Raman <priya@acme.com>"]);
+        let mut e = event(&["Josh Smith <josh@acme.com>", "Petra Raman <petra@acme.com>"]);
         e.description = "Agenda:\n- Roadmap\n- Hiring".into();
         e.location = "Room 4".into();
         let mut facts = Facts::for_event(&e);
         let item = card("Josh Smith");
         facts.set_people(vec![
             PersonFacts::from_card(guest("Josh Smith", Some("josh@acme.com")), &item, &[]),
-            PersonFacts::stranger(guest("Priya Raman", Some("priya@acme.com"))),
+            PersonFacts::stranger(guest("Petra Raman", Some("petra@acme.com"))),
         ]);
         facts.talking_points.push(TalkingPoint {
             task_id: TaskId::new(),
@@ -2679,10 +2679,10 @@ mod tests {
             "agenda": ["- one", "two", "two", "", 7, "three", "4", "5", "6", "7", "8", "9", "10"],
             "people": [
                 { "email": "JOSH@acme.com", "line": "Josh line" },
-                { "name": "Priya", "line": long },
+                { "name": "Petra", "line": long },
                 { "name": "Nobody Atall", "line": "made up" },
                 { "email": "josh@acme.com", "line": "second try" },
-                { "email": "priya@acme.com", "line": "" },
+                { "email": "petra@acme.com", "line": "" },
             ],
             "context": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
             "open": ["1", "2", "3", "4", "5", "6", "7"],
@@ -2730,7 +2730,7 @@ mod tests {
             "Where: Room 4",
             "Agenda lines found in the invitation:",
             "- Josh Smith <josh@acme.com> [on the person's Contacts shelf] Co-founder",
-            "- Priya Raman <priya@acme.com> [no card] At acme.com.",
+            "- Petra Raman <petra@acme.com> [no card] At acme.com.",
             "with Josh: Talk about the budget",
             "Q3 numbers",
             "Design sync 10 Nov",
@@ -2765,7 +2765,7 @@ mod tests {
 - **When:** Tuesday 18 November 2026, 15:00\u{2013}15:45 (UTC)
 - **Calendar:** Work
 - **Organizer:** Josh Smith
-- **Spoke:** Hari Govardhanam, Josh Smith
+- **Spoke:** Sam Weatherby, Josh Smith
 - **Join link:** https://meet.example/abc
 
 ## Pricing for the Acme renewal
@@ -2775,11 +2775,11 @@ mod tests {
 
 ## Desktop launch date
 - **Decided:** ship on 5 December
-- Hari to confirm the build.
+- Sam to confirm the build.
 
 ## Next steps
-- **Hari Govardhanam:** Send Acme the revised pricing deck, by Fri 21 Nov
-- **Hari Govardhanam:** Book the room
+- **Sam Weatherby:** Send Acme the revised pricing deck, by Fri 21 Nov
+- **Sam Weatherby:** Book the room
 - **Josh Smith:** Get legal sign-off, by 28 Nov
 - **Dana Reyes:** Fix the login bug
 - **Unassigned:** Order lunch
@@ -2788,7 +2788,7 @@ mod tests {
     fn owner() -> Owner {
         Owner {
             addresses: ["me@viya.example".to_string()].into_iter().collect(),
-            name: "Hari Govardhanam".into(),
+            name: "Sam Weatherby".into(),
         }
     }
 
@@ -2831,8 +2831,8 @@ mod tests {
         assert_eq!(
             steps,
             [
-                ("Hari Govardhanam", "Send Acme the revised pricing deck", true, true),
-                ("Hari Govardhanam", "Book the room", true, false),
+                ("Sam Weatherby", "Send Acme the revised pricing deck", true, true),
+                ("Sam Weatherby", "Book the room", true, false),
                 ("Josh Smith", "Get legal sign-off", false, false),
                 ("Dana Reyes", "Fix the login bug", false, false),
                 ("Unassigned", "Order lunch", false, false),
@@ -2910,9 +2910,9 @@ mod tests {
                 thread_id: "t3".into(),
                 subject: "Lunch".into(),
                 snippet: "Sure".into(),
-                with: "Priya Raman".into(),
+                with: "Petra Raman".into(),
                 date: date(2026, 11, 12),
-                from: "Priya Raman".into(),
+                from: "Petra Raman".into(),
                 waiting: None,
             },
         ];
@@ -2960,7 +2960,7 @@ mod tests {
              [waiting on your reply since 20 Nov]",
             "- 14 Nov 2026, from you to Josh Smith: \"Contract\" \u{2014} Attached. \
              [you are waiting on their answer since 14 Nov]",
-            "- 12 Nov 2026, from Priya Raman: \"Lunch\"",
+            "- 12 Nov 2026, from Petra Raman: \"Lunch\"",
             "The last meeting with the same people: \"Design sync\", 18 November 2026",
             "Topics: Pricing for the Acme renewal; Desktop launch date",
             "Decided: no paid placements for now",

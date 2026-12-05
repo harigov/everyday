@@ -100,7 +100,7 @@ const digest = (extra = {}) => ({
   day,
   ahead: day,
   zone: 'UTC',
-  firstName: 'Hari',
+  firstName: 'Sam',
   sections: ['schedule', 'tasks', 'weather', 'mail'],
   events: [],
   blocks: [],

@@ -20,7 +20,7 @@
 //!
 //! # What testing found
 //!
-//! Measured on Hari's own recording with a podcast mixed under it, through
+//! Measured on Sam's own recording with a podcast mixed under it, through
 //! the detector and Parakeet as voice mode hears it
 //! (`docs/plans/mic-filtering.md`):
 //!
@@ -41,7 +41,7 @@
 //!   answered.
 //! - How it is told the voice matters most of all. It enrols on the loudest
 //!   three seconds of what it is given; given just three seconds, cut from a
-//!   recording, it kept the podcast and dropped Hari. Given twelve to fifteen
+//!   recording, it kept the podcast and dropped Sam. Given twelve to fifteen
 //!   it found him every time. So the whole kept sample goes to it.
 //! - Speed: one thread, 30 ms at a time, was slower than real time. Two
 //!   threads, 80 ms at a time ([`CHUNK`]), is under half of it.

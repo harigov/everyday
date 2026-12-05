@@ -62,8 +62,6 @@ mod health;
 #[cfg(desktop)]
 mod hotkey;
 #[cfg(desktop)]
-mod legacy;
-#[cfg(desktop)]
 mod listen;
 #[cfg(desktop)]
 mod listener;
@@ -505,22 +503,10 @@ pub fn run() {
     let log = log.with_writer(mobile::Logcat).with_ansi(false).without_time();
     log.init();
 
-    // A setting under either former prefix (`KARMAYOGA_`, `EVERYDAY_`) stopped
-    // working with a rename; say so rather than let it go quietly.
-    for (old, new) in jatayu_core::legacy::old_environment() {
-        tracing::warn!("{old} is no longer read; it is {new} now");
-    }
-
     // The phone: a remote client in one window, built from the shared half
     // of this crate. See `mobile`.
     #[cfg(mobile)]
     mobile::run();
-
-    // Before the single-instance check and before any window: an installation
-    // made under a former name (Karma Yoga, or Every Day) is carried across
-    // first, or this build would open on empty folders. See `legacy`.
-    #[cfg(desktop)]
-    legacy::carry_over();
 
     #[cfg(desktop)]
     tauri::Builder::default()
