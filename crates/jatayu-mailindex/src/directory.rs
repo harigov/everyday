@@ -132,7 +132,7 @@ use crate::cache::DecryptedCache;
 /// so it is repeated here — safe to, since it is part of tantivy's on-disk
 /// format, not an implementation detail that could change under a pinned
 /// exact version.
-const META_FILE: &str = "meta.json";
+pub(crate) const META_FILE: &str = "meta.json";
 
 /// A directory whose every file is sealed. See the module docs.
 pub struct SealedDirectory {

@@ -718,10 +718,13 @@ pub(crate) fn run_tool(
             "arguments": arguments,
             "confirmDestructive": confirm_destructive,
         });
-        let value = service
-            .call(jatayu_service::Ctx::local(), "run_tool", args)
-            .await
-            .map_err(|e| refusal(&name, e))?;
+        let called = service.call(jatayu_service::Ctx::local(), "run_tool", args).await;
+        // Let the vault go before the runtime ends: a mail index refill the
+        // open may have queued (a restored vault) stops at its next page
+        // rather than being waited out, the whole mailbox, by the runtime's
+        // drop. The next open finishes it.
+        service.close().await;
+        let value = called.map_err(|e| refusal(&name, e))?;
 
         println!("{}", serde_json::to_string_pretty(&value)?);
         Ok(())

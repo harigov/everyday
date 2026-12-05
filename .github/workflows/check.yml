@@ -135,6 +135,11 @@ jobs:
           key: check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: check-${{ runner.os }}-
 
+      # Incremental state a cache saved before CARGO_INCREMENTAL=0 still
+      # carries: never read again, and saved again with the cache otherwise.
+      - name: Drop stale incremental state
+        run: rm -rf target/debug/incremental
+
       # First, because it is the cheapest way to fail and needs no compile.
       - name: Formatting
         run: cargo fmt --all -- --check
@@ -204,6 +209,9 @@ jobs:
             target
           key: check-speech-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: check-speech-${{ runner.os }}-
+
+      - name: Drop stale incremental state
+        run: rm -rf target/debug/incremental
 
       # `sherpa-onnx-sys`'s build script downloads a prebuilt static-library
       # archive matching its own crate version unless `SHERPA_ONNX_LIB_DIR`

@@ -428,7 +428,8 @@ fn seal_pins(dek: Option<&SecretKey>, pins: &Pins) -> Result<Option<String>> {
     Ok(Some(crate::hex::encode(&sealed)))
 }
 
-/// Recover what [`seal_pins`] wrote; empty when the header has none.
+/// Recover the pins the upgrade to 1.0 sealed into the header (see
+/// [`crate::crypto::Pinned`]); empty when the header has none.
 pub(super) fn open_pins(cipher: &dyn Cipher, sealed: Option<&str>) -> Result<Pins> {
     let Some(sealed) = sealed else { return Ok(Pins::new()) };
     let plain = zeroize::Zeroizing::new(cipher.open(PINS_AAD, &from_hex(sealed)?)?);

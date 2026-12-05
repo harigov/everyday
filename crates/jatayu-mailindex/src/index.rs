@@ -86,13 +86,15 @@
 //! [`MailIndex::rebuild_empty`] already does, before trying once more
 //! against a schema that now matches trivially, because there is nothing
 //! left on disk to disagree with it. `open_index` in
-//! `jatayu_service::mail::sync::wiring` reads [`MailIndex::started_empty`]
-//! right after constructing the result and, when it is `true`, queues one
-//! full `rebuild_account` walk per account so the wipe's own emptiness does
-//! not simply become the new permanent outage. An index created where there
-//! was none is just as empty -- the folder was deleted, left out of a
-//! restored backup or an upgraded vault, or this is another device opening
-//! a shared vault -- and answers `true` the same way.
+//! An index created where there was none is just as empty -- the folder was
+//! deleted, left out of a restored backup or an upgraded vault, or this is
+//! another device opening a shared vault -- and [`MailIndex::started_empty`]
+//! answers `true` for both. `jatayu_service::mail::sync::wiring` reads it
+//! right after constructing the result: it drops the stamp that says the
+//! index holds everything stored, and a writable process then walks every
+//! account back into it (unless the vault has no mail to walk), so the
+//! emptiness does not simply become the new permanent outage. See `refill`
+//! there.
 //!
 //! What this must never do is wipe a *healthy* index just because this
 //! particular process could not use it a moment ago. A live writer another
@@ -248,6 +250,12 @@ impl MailIndex {
     /// See the doc on the field this answers.
     pub fn started_empty(&self) -> bool {
         self.started_empty
+    }
+
+    /// Whether `dir` holds an index already: what [`MailIndex::open`] opens
+    /// rather than makes. Asked without opening anything.
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(crate::directory::META_FILE).is_file()
     }
 
     /// One open attempt against `dir` as it stands right now, with no
