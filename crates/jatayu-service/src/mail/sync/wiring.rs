@@ -1222,7 +1222,9 @@ pub(crate) mod tests {
         let (_vdir, vault) = test_vault();
         let svc = Arc::new(Service::new());
         let vault = svc.set(vault);
-        // The open's turn, which it holds until its stamp is written.
+        // The index is filled in the open's turn, which the open holds on
+        // until its stamp is written: wait for the one, then the other.
+        assert!(!svc.mail_index().unwrap().rebuild_needed());
         svc.state.search_opens.wait();
         assert!(MailIndex::exists(&index_dir(&vault)), "the open made an index");
         assert!(filled_stamp(&vault).exists());
