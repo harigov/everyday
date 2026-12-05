@@ -650,8 +650,8 @@ impl Service {
     /// the same tolerance [`crate::supervisor::Supervisor::ensure`] has for
     /// asking twice.
     pub(crate) fn open_mail(self: &Arc<Self>, vault: &Arc<jatayu_core::Vault>) {
-        // `wiring::open`'s return value is the handle of a one-time reindex
-        // it queues after a self-healing wipe -- see that function's own
+        // `wiring::open`'s return value is the handle of a one-time refill
+        // it queues when the index started empty -- see that function's own
         // docs. Dropped here deliberately: it is meant to run detached, and
         // is returned at all only so a test can await it directly.
         let _ = crate::mail::sync::wiring::open(self, vault);

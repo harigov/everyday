@@ -99,9 +99,9 @@ pub struct MailState {
 /// risk either way.
 ///
 /// Returns the handle of the background open, which also runs the one-time
-/// reindex the open queues when
-/// [`jatayu_mailindex::MailIndex::healed_on_open`] comes back `true` -- see
-/// [`reindex_after_self_heal`]'s own docs. Every real caller
+/// refill the open queues when
+/// [`jatayu_mailindex::MailIndex::started_empty`] comes back `true`, or an
+/// earlier refill never finished -- see [`refill`]'s own docs. Every real caller
 /// (`Service::open_mail`) drops it, letting the work run detached exactly
 /// as intended; it is returned at all only so a test can await the very
 /// task a real unlock fires and forgets, rather than triggering a second,
@@ -122,6 +122,7 @@ pub(crate) fn open(svc: &Arc<Service>, vault: &Arc<Vault>) -> Option<tokio::task
         vault: Arc::downgrade(vault),
         previous,
         opens: svc.state.search_opens.clone(),
+        holds_mail: holds_mail(vault),
     };
     // One small sealed row, read once here -- see `ContactIndex`'s own docs
     // on why this is not a scan of every message on unlock.
@@ -213,24 +214,26 @@ struct Opening {
     previous: Option<Arc<Released>>,
     /// This person's opens, which this one takes its turn in -- see [`Opens`].
     opens: Arc<Opens>,
+    /// Whether the vault had mail stored when it opened: an index that
+    /// started empty is filled only then. Asked here and not by the open
+    /// itself, which runs later on another thread, so that mail stored after
+    /// the unlock -- and indexed by whatever stored it -- is never counted.
+    holds_mail: bool,
 }
 
 impl Opening {
-    /// Run the open on the blocking pool, followed by the reindex a
-    /// self-heal asks for, and hand back the handle of the whole job.
+    /// Run the open on the blocking pool, followed by the refill an empty
+    /// index asks for, and hand back the handle of the whole job.
     /// Without a tokio runtime (tests) both run here and now, since there is
     /// no async worker to keep free.
     fn start(self) -> Option<tokio::task::JoinHandle<()>> {
         let vault = self.vault.clone();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            if let Some(index) = self.run()
+            if let Some(index) = self.run().and_then(|index| index.upgrade())
                 && let Some(vault) = vault.upgrade()
-                && let Err(e) = reindex_all(&vault, index.as_ref())
+                && let Err(e) = refill_now(&vault, index.as_ref())
             {
-                tracing::error!(
-                    error = %e,
-                    "could not reindex mail after the search index self-healed"
-                );
+                tracing::error!(error = %e, "could not fill the mail search index");
             }
             return None;
         };
@@ -242,15 +245,17 @@ impl Opening {
             if let Ok(Some(index)) = opening.await
                 && let Some(vault) = vault.upgrade()
             {
-                reindex_after_self_heal(vault, index).await;
+                refill(vault, index).await;
             }
         }))
     }
 
     /// Open the index into the slot, unless the state it belongs to has
-    /// already been replaced. Returns the index when the open self-healed it
-    /// and this process should refill it -- see [`reindex_after_self_heal`].
-    fn run(&self) -> Option<Arc<DeferredIndex>> {
+    /// already been replaced. Returns the index when this process should
+    /// fill it from the vault -- see [`refill`]. Weak, so a refill still
+    /// waiting to start does not keep an index (and tantivy's writer lock)
+    /// alive past the lock or reopen that replaced it.
+    fn run(&self) -> Option<Weak<DeferredIndex>> {
         let _opening = self.opens.take();
         if let Some(previous) = &self.previous {
             previous.wait(PREVIOUS_INDEX_WAIT, || self.slot.strong_count() > 0);
@@ -276,18 +281,32 @@ impl Opening {
         // not, which may be the last if the vault locked a moment ago.
         let index = self.slot.upgrade()?;
         // Read before `opened` moves into the slot --
-        // `jatayu_mailindex::MailIndex::healed_on_open`'s own docs promise
-        // this is the one moment it is worth checking. See
-        // `reindex_after_self_heal` for what a `true` here means.
-        let healed = matches!(&opened, Ok(opened) if opened.healed_on_open());
+        // `jatayu_mailindex::MailIndex::started_empty`'s own docs promise
+        // this is the one moment it is worth checking. See `refill` for
+        // what a `true` here means.
+        let started_empty = matches!(&opened, Ok(opened) if opened.started_empty());
+        let usable = matches!(&opened, Ok(opened) if !opened.rebuild_needed());
         index.fill(opened);
-        // Only when writable: reindexing writes nothing to the vault itself,
+        // Only when writable: refilling writes nothing to the vault itself,
         // only to the index, but it is real disk-bound work (a full walk of
         // every account's threads and bodies), and gating it the same way
         // `register_account_tasks` already is keeps a second, read-only
         // window (or `jatayu-server`) from redoing the exact same walk the
         // writable process is already about to run.
-        (healed && vault.is_writable()).then_some(index)
+        if !usable || !vault.is_writable() {
+            return None;
+        }
+        let owed = refill_marker(&vault);
+        if started_empty && self.holds_mail {
+            // Owed until the walk finishes, so a lock, a quit or a crash
+            // part-way through leaves the next open to finish it.
+            if let Err(e) = std::fs::write(&owed, b"") {
+                tracing::warn!(error = %e, "could not note that the mail search index needs filling");
+            }
+        } else if !owed.exists() {
+            return None;
+        }
+        Some(Arc::downgrade(&index))
     }
 }
 
@@ -401,36 +420,35 @@ impl MailSearch for DeferredIndex {
     }
 }
 
-/// Walk every account's threads and bodies back into a freshly self-healed
-/// `index`, once, off the calling thread.
+/// Walk every account's threads and bodies into an index that started
+/// empty, once, off the calling thread.
 ///
 /// # Why this exists at all
 ///
-/// `jatayu_mailindex::MailIndex::open` wiping and recreating the sealed
-/// index on a schema mismatch (see that crate's own module docs,
-/// "self-healing on open") fixes the *dead* half of the outage a persisted
-/// tokenizer change caused, but it also leaves `index` genuinely, silently
+/// An index that `jatayu_mailindex::MailIndex::open` wiped (a schema change,
+/// a wrong key -- see that crate's module docs, "self-healing on open") or
+/// created where none was (the folder deleted, left out of a restored backup
+/// or an upgraded vault, another device opening a shared vault) is genuinely
 /// empty. Nothing else in this crate ever re-populates it on its own: the
 /// body pass (`crate::mail::sync::passes`) only calls `MailSearch::index` for
 /// messages it *newly* fetches this run, never for ones already sitting in
-/// storage from a previous sync. Without this function, a self-heal would
-/// trade "search answers with an error" for "search answers with nothing",
-/// which is not the fix `docs/plans/mail.md`'s search phase promises.
+/// storage from a previous sync. Without this, search would answer with
+/// nothing for every message stored before the open.
 /// `rebuild_account` (`crate::domains::mailsync`) already knows how to walk
 /// a vault's own storage back into an index -- this only decides *when* to
-/// call it automatically, the one moment the open already knows the index
-/// just went from `rebuild_needed() == true` to `false` by itself.
+/// call it automatically.
 ///
-/// # Once, not per pass
+/// # Once, and until it finishes
 ///
-/// Called exactly once per open of the index (see [`Opening::run`]), itself
-/// started exactly once per process per vault unlock -- never from inside a
-/// sync pass, and never on a timer -- because
-/// `jatayu_mailindex::MailIndex::healed_on_open` is itself answered once, at
-/// construction, from the one `MailIndex` that open produced. A later pass
-/// finding `rebuild_needed() == false` (which this reindex itself brings
-/// about) has no reason to call this again, and nothing in this module ever
-/// checks `healed_on_open` a second time for the same `MailIndex` to let it.
+/// Queued once per open of the index (see [`Opening::run`]), never from
+/// inside a sync pass and never on a timer: `MailIndex::started_empty` is
+/// answered once, at construction. The walk can take minutes on a large
+/// mailbox, so [`Opening::run`] leaves [`refill_marker`] beside the index
+/// before queuing it and [`refill_now`] removes it only once every account
+/// is done; an open that finds the marker queues the walk again, which
+/// starts each account over (`rebuild_account` clears it first). A vault
+/// with no mail stored when it unlocked -- a new one -- has nothing to walk,
+/// so its empty index is left as it is.
 ///
 /// # Off the calling thread
 ///
@@ -442,25 +460,65 @@ impl MailSearch for DeferredIndex {
 /// # What this does not close
 ///
 /// Two local processes racing to unlock the same on-disk vault at once
-/// could both observe `healed_on_open() == true` and both queue this walk
-/// -- harmless (the second `delete_account` before each account's own
-/// re-index makes the result idempotent either way), but wasted work.
-/// Nothing today coordinates across processes on that, the same as nothing
-/// coordinates their two `MailIndex`es' self-heal wipes racing each other
-/// a moment earlier; both are pre-existing properties of "every process
-/// that unlocks the vault opens its own index" (see the module docs), not
-/// something this fix introduces or was asked to solve.
-async fn reindex_after_self_heal(vault: Arc<Vault>, index: Arc<DeferredIndex>) {
-    let result = crate::service::blocking(move || Ok(reindex_all(&vault, index.as_ref())?)).await;
+/// could both queue this walk -- harmless (each account's `delete_account`
+/// before its re-index makes the result idempotent either way), but wasted
+/// work. Nothing today coordinates across processes on that, the same as
+/// nothing coordinates their two `MailIndex`es' self-heal wipes; both are
+/// properties of "every process that unlocks the vault opens its own index"
+/// (see the module docs).
+async fn refill(vault: Arc<Vault>, index: Weak<DeferredIndex>) {
+    let result = crate::service::blocking(move || {
+        // Locked, or opened again, before this got going: the marker
+        // leaves the walk to the next open.
+        let Some(index) = index.upgrade() else { return Ok(()) };
+        Ok(refill_now(&vault, index.as_ref())?)
+    })
+    .await;
     if let Err(e) = result {
-        tracing::error!(
-            error = %e,
-            "could not reindex mail after the search index self-healed"
-        );
+        tracing::error!(error = %e, "could not fill the mail search index");
     }
 }
 
-/// The walk [`reindex_after_self_heal`] runs: every account, through
+/// [`refill`]'s walk, here and now, and the marker cleared once it is done.
+fn refill_now(vault: &Vault, index: &dyn MailSearch) -> Result<()> {
+    let started = Instant::now();
+    tracing::info!("filling the mail search index from stored mail");
+    reindex_all(vault, index)?;
+    match std::fs::remove_file(refill_marker(vault)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!(error = %e, "could not clear the mail search index's refill note"),
+    }
+    tracing::info!(seconds = started.elapsed().as_secs(), "filled the mail search index");
+    Ok(())
+}
+
+/// Whether `vault` has any mail stored that a [`refill`] would walk: a thread
+/// in any mailbox of any account. A few small reads, stopping at the first
+/// thread found; a read that fails answers yes.
+fn holds_mail(vault: &Vault) -> bool {
+    use jatayu_core::store::mail::ThreadFilter;
+    let Ok(accounts) = vault.accounts() else { return true };
+    accounts.iter().any(|account| {
+        let Ok(mailboxes) = vault.mailboxes(account.id) else { return true };
+        mailboxes.iter().any(|mailbox| {
+            vault
+                .list_threads(mailbox.id, &ThreadFilter::default(), None, 1)
+                .map_or(true, |page| !page.threads.is_empty())
+        })
+    })
+}
+
+/// Present beside the index folder while a [`refill`] of it is owed:
+/// `mail-index.refill` beside `mail-index`.
+fn refill_marker(vault: &Vault) -> PathBuf {
+    let dir = index_dir(vault);
+    let mut name = dir.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".refill");
+    dir.with_file_name(name)
+}
+
+/// The walk [`refill`] runs: every account, through
 /// `rebuild_account`.
 fn reindex_all(vault: &Vault, index: &dyn MailSearch) -> Result<()> {
     let account_ids: Vec<AccountId> = vault.accounts()?.into_iter().map(|a| a.id).collect();
@@ -471,7 +529,7 @@ fn reindex_all(vault: &Vault, index: &dyn MailSearch) -> Result<()> {
 }
 
 /// Run [`crate::mail::sync::contacts::ContactIndex::backfill`] off the
-/// calling thread, the way [`reindex_after_self_heal`] runs its walk: a
+/// calling thread, the way [`refill`] runs its walk: a
 /// recount decrypts every message the vault holds, once, and [`open`] runs
 /// on the unlock command's own task. A no-op after the first time it
 /// finishes for a vault -- the book remembers -- so every later unlock pays
@@ -852,6 +910,7 @@ pub(crate) mod tests {
             vault: Arc::downgrade(&vault),
             previous: None,
             opens: Arc::default(),
+            holds_mail: false,
         };
         drop(opening);
         assert!(index.rebuild_needed());
@@ -951,8 +1010,8 @@ pub(crate) mod tests {
              wipe erased the message the setup above had already indexed"
         );
 
-        // `open` only *queues* the reindex (see `reindex_after_self_heal`'s
-        // own "off the calling thread" docs) rather than running it inline
+        // `open` only *queues* the reindex (see `refill`'s own "off the
+        // calling thread" docs) rather than running it inline
         // -- a real caller lets it run detached, but this test has to wait
         // for that exact task before it can assert anything about the
         // result, which is exactly what `open` returning its `JoinHandle`
@@ -973,6 +1032,70 @@ pub(crate) mod tests {
             "the message a real sync had already found before the schema changed must be \
              findable again without anyone calling rebuild_mail_index by hand"
         );
+    }
+
+    /// What an upgraded vault, or one restored from a backup, opens with: its
+    /// mail stored, its index folder gone. The open makes an empty index and
+    /// fills it from the stored mail. And a fill that was owed and never
+    /// finished -- the app quit part-way through a large mailbox -- is
+    /// finished by the next open.
+    #[tokio::test]
+    async fn an_index_folder_that_is_gone_is_filled_from_stored_mail() {
+        let (_vdir, vault) = test_vault();
+        let mut account = Account::new(Provider::Custom, "me@example.com");
+        // Off for the same reason as in the test above: no IMAP server here.
+        account.services.mail = false;
+        let account_id = account.id;
+        vault.save_account(&account).unwrap();
+        let mailbox = Mailbox::new(account_id, "INBOX", MailboxRole::Inbox);
+        vault.save_mailbox(&mailbox).unwrap();
+        seed_message(&vault, account_id, mailbox.id, "a message worth finding again");
+
+        let svc = Arc::new(Service::new());
+        let vault = svc.set(vault);
+        let found = |svc: &Service| {
+            svc.mail_index()
+                .unwrap()
+                .search(&MailQuery::parse("worth finding"), 10, None)
+                .unwrap()
+                .hits
+                .len()
+        };
+        // Waits for the open `set` started, so nothing holds the folder.
+        assert!(!svc.mail_index().unwrap().rebuild_needed());
+        close(&svc);
+        std::fs::remove_dir_all(index_dir(&vault)).unwrap();
+
+        open(&svc, &vault).expect("a runtime is running").await.unwrap();
+        assert_eq!(found(&svc), 1, "mail stored before the index existed must be findable");
+        assert!(!refill_marker(&vault).exists(), "a finished fill leaves nothing owed");
+
+        // Cut short: the index holds less than the vault, and the note says
+        // a fill is still owed.
+        let index = svc.mail_index().unwrap();
+        index.delete_account(&account_id.to_string()).unwrap();
+        index.commit().unwrap();
+        drop(index);
+        assert_eq!(found(&svc), 0);
+        std::fs::write(refill_marker(&vault), b"").unwrap();
+        close(&svc);
+
+        open(&svc, &vault).expect("a runtime is running").await.unwrap();
+        assert_eq!(found(&svc), 1, "the next open must finish a fill that was owed");
+        assert!(!refill_marker(&vault).exists());
+    }
+
+    /// A new vault's first index is empty because the vault is: nothing to
+    /// walk, and nothing owed -- so what is indexed straight after the
+    /// unlock is not walked over.
+    #[tokio::test]
+    async fn a_vault_with_no_mail_owes_its_new_index_nothing() {
+        let (_vdir, vault) = test_vault();
+        let svc = Arc::new(Service::new());
+        let vault = svc.set(vault);
+        assert!(!svc.mail_index().unwrap().rebuild_needed());
+        assert!(index_dir(&vault).join("meta.json").exists(), "the open made an index");
+        assert!(!refill_marker(&vault).exists());
     }
 }
 

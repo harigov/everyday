@@ -430,6 +430,7 @@ fn what_is_left_out_of_the_settings_folder() {
     // carrying an older key over from this keychain.
     assert!(out("vault.checked"));
     assert!(out("vault.checked.open"));
+    assert!(out("mail-index.refill"));
     assert!(out("keychain-searched"));
     assert!(!out("devices.json"));
     assert!(!out("server.key"));

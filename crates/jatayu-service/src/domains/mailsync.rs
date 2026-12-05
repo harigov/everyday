@@ -128,9 +128,8 @@ const REBUILD_BATCH: usize = 500;
 /// mailbox's list is never re-walked just because it also has a category.
 ///
 /// `pub(crate)` rather than private: `crate::mail::sync::wiring::open` calls
-/// this too, once per account, the one time a self-healing wipe leaves
-/// [`jatayu_core::MailSearch::rebuild_needed`] having just gone from
-/// `true` back to `false` on its own -- see that module's own docs for why
+/// this too, once per account, when an open finds the index started empty
+/// (wiped, or created where none was) -- see that module's `refill` for why
 /// nothing about a live sync pass ever re-populates a freshly emptied
 /// index by itself.
 pub(crate) fn rebuild_account(
