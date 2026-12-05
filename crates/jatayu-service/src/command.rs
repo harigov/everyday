@@ -753,6 +753,16 @@ mod tests {
         // kind, no other window learns about it. The exceptions are listed
         // rather than inferred, so adding one is a decision somebody made.
         const INVISIBLE: &[&str] = &[
+            // Pushes to the person's phones: the signing key is made the
+            // first time it is asked for, and a test push only sends. Nothing
+            // anybody draws changes; Settings asks `list_push_phones`.
+            "push_public_key",
+            "test_push",
+            // A ringing call is this process's memory: answering or declining
+            // it ends the ring, which every open app is told by its own
+            // `ring` event rather than a change. See `crate::push::calls`.
+            "answer_call",
+            "decline_call",
             // Linking a bank: starting keeps a sign-in in this process's
             // memory, cancelling forgets one, and neither writes a record.
             // Checking writes the link once it is done, and raises its own

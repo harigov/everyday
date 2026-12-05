@@ -88,6 +88,7 @@ pub mod money;
 pub mod news;
 pub mod notices;
 pub mod pictures;
+pub mod push;
 pub mod quick;
 pub(crate) mod reach;
 pub(crate) mod reminders;

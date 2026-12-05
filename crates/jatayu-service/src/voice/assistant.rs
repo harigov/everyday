@@ -6,7 +6,7 @@
 //! heard of it. [`Service::voice_open`] gets the two speech parts a session
 //! needs from [`crate::speech`] and starts it.
 
-use super::{BoxFuture, TurnOutcome, VoiceAssistant, VoiceLink, VoiceParts, session};
+use super::{BoxFuture, TurnOutcome, VoiceAssistant, VoiceInput, VoiceLink, VoiceParts, session};
 use crate::agent::{ConfirmAnswer, Reach, Sink, Turn, Typist};
 use crate::desk::Desk;
 use crate::error::{CommandError, CommandResult, codes};
@@ -464,6 +464,15 @@ impl Service {
                 first_turn_done: AtomicBool::new(false),
             }),
         });
+        // A call that rang their phone and was just answered there: the app
+        // opened this session to pick it up, and the assistant first says
+        // what it called about, as on a call through the chat. Not for a call
+        // through the chat itself, which says its own. See `crate::push::calls`.
+        if via.is_none()
+            && let Some(words) = self.take_answer_words(conversation)
+        {
+            let _ = link.input.send(VoiceInput::Say(words));
+        }
         // So background updates can be said in it. See `crate::reach`.
         self.register_voice(conversation, via, link.input.clone());
         Ok(link)

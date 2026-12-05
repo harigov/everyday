@@ -130,8 +130,16 @@ pub(crate) async fn pass(service: &Arc<Service>) {
         })
     };
     // Nothing asked for: today's paths delivered their own, and that is
-    // the whole of it.
-    if settings.active().is_empty() && settings.away.is_none() {
+    // the whole of it -- unless a phone has the web app's notifications,
+    // which asked for what reaches the desktop to reach it too while they
+    // are away from the desk (see `plan`).
+    let phones = if work.is_empty() {
+        false
+    } else {
+        let (service, vault) = (service.clone(), vault.clone());
+        blocking(move || Ok(service.phone_count(&vault) > 0)).await.unwrap_or(false)
+    };
+    if settings.active().is_empty() && settings.away.is_none() && !phones {
         let loaded = lock(&shared.log);
         work.retain(|w| match w {
             Work::Route { id, .. } => loaded.log.get(*id).is_some_and(|n| n.is_open() && !n.legacy),
@@ -236,7 +244,10 @@ fn route(
     if decided.channels.is_empty() {
         return None;
     }
-    let counts = on_its_own_account(&notice, settings, now);
+    // What today's path delivered and the router only carried on to the
+    // phone -- the desktop's notification, pushed while they are away from
+    // the desk -- is today's delivery, and never counts against the limit.
+    let counts = !notice.legacy && on_its_own_account(&notice, settings, now);
     Some(dispatch(service, shared, notice, decided.channels, counts, |_| {}))
 }
 
@@ -581,6 +592,7 @@ pub(crate) fn ended_line(request: &StandingRequest, why: &str, after: &str) -> S
         Some(Channel::Panel) => " on the panel",
         Some(Channel::Email) => " by email",
         Some(Channel::Brief) => " in your brief",
+        Some(Channel::Push) => " on your phone",
         Some(Channel::Thread) | None => "",
     };
     let mut line = format!("I've stopped keeping you informed about {what}{how}: {why}.");
@@ -602,6 +614,7 @@ fn after_words(request: &StandingRequest, person: &PersonNow, away: bool) -> Str
     let probe = Notice::new(request.source.clone(), "", "", Urgency::Normal, person.now);
     match auto_channel(&probe, person, away) {
         Channel::Chat => "They come to your chat now.".into(),
+        Channel::Push => "They come to your phone now.".into(),
         Channel::Voice => "I'll still say them while voice mode is on.".into(),
         Channel::Desktop | Channel::Panel => "They come to your desktop now.".into(),
         _ => String::new(),
@@ -706,8 +719,11 @@ fn tell_while_out(
         Notice::new("assistant", WHILE_OUT_TITLE, digest.clone(), Urgency::Normal, now)
             .with_detail(digest),
     );
-    let channel =
-        if !person.at_desk && person.chat_ready { Channel::Chat } else { Channel::Desktop };
+    let channel = if person.at_desk {
+        Channel::Desktop
+    } else {
+        jatayu_core::notice::phone_channel(&note, person).unwrap_or(Channel::Desktop)
+    };
     // What was kept for their return is in the digest: no longer held from
     // now, and marked told by it once it has gone. Picked now, so one that
     // comes in while the note is on its way is not taken for told; one

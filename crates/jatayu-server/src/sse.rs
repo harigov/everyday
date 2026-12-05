@@ -67,6 +67,7 @@ impl Outgoing {
             Outgoing::Changed(_) => "changed",
             Outgoing::LockState { .. } => "lockState",
             Outgoing::MeetingOffer(_) => "meetingOffer",
+            Outgoing::Ring(_) => "ring",
         }
     }
 
@@ -104,6 +105,10 @@ fn is_for(scopes: &[Scope], event: &Outgoing) -> bool {
         Outgoing::MeetingOffer(_) => {
             Scope::Calendars.granted_by(scopes) || Scope::Meetings.granted_by(scopes)
         }
+        // A call can be about anything -- a mail, a dose -- and its title
+        // says what, so only a reader holding every scope is told it, as a
+        // notice nobody classified is.
+        Outgoing::Ring(_) => Scope::All.granted_by(scopes),
     }
 }
 
@@ -259,6 +264,10 @@ impl EventSink for Broadcaster {
     fn meeting_offer(&self, offer: MeetingOffer) {
         self.send(Outgoing::MeetingOffer(offer));
     }
+
+    fn ring(&self, ring: jatayu_service::events::Ring) {
+        self.send(Outgoing::Ring(ring));
+    }
 }
 
 /// Send to several sinks at once.
@@ -296,6 +305,12 @@ impl EventSink for Fanout {
     fn meeting_offer(&self, offer: MeetingOffer) {
         for sink in &self.0 {
             sink.meeting_offer(offer.clone());
+        }
+    }
+
+    fn ring(&self, ring: jatayu_service::events::Ring) {
+        for sink in &self.0 {
+            sink.ring(ring.clone());
         }
     }
 }

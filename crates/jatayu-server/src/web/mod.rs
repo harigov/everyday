@@ -237,6 +237,13 @@ impl EventSink for WebSink {
     // Meeting offers are not passed on: a browser cannot record, and an
     // offer it could only refuse is noise.
     fn meeting_offer(&self, _offer: MeetingOffer) {}
+
+    // A call ringing the person's phone: the web app is the phone.
+    fn ring(&self, ring: jatayu_service::events::Ring) {
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster.ring(ring);
+        }
+    }
 }
 
 /// One listener, on one address.

@@ -209,6 +209,9 @@ pub struct Service {
     /// The notices router: everything the assistant tells the person goes
     /// through it. See `crate::notices`.
     pub(crate) notices: crate::notices::NoticeRouter,
+    /// The phones that get pushes, and the calls ringing them. See
+    /// `crate::push`.
+    pub(crate) phones: crate::push::Phones,
     /// Money's session state: bank sign-ins in flight and one sync lock per
     /// link. See [`crate::money::MoneyRuntime`].
     pub(crate) money: crate::money::MoneyRuntime,
@@ -287,6 +290,7 @@ impl Service {
             jobs: crate::jobs::JobRuntime::default(),
             reach: crate::reach::ReachState::default(),
             notices: crate::notices::NoticeRouter::default(),
+            phones: crate::push::Phones::default(),
             money: crate::money::MoneyRuntime::default(),
             desk: RwLock::new(None),
             desk_asker: RwLock::new(None),

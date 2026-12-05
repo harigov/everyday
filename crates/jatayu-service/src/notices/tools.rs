@@ -334,7 +334,7 @@ fn declaration(name: &str) -> (&'static str, Value) {
                 "properties": {
                     "source": { "type": "string", "enum": source_keys(), "description": "What to hear about: helpers (agents on their connections), questions, jobs, routines, mail, calendar, reminders, ... or * for everything." },
                     "about": { "type": "string", "description": "Narrower than the source, in their words: one helper's name, a sender. Leave out for all of it." },
-                    "channel": { "type": "string", "enum": ["auto", "voice", "chat", "call", "desktop", "panel", "brief"], "description": "Where to reach them: voice (an open voice session), chat (their phone), call, desktop, panel, brief (held for later). auto: wherever they are." },
+                    "channel": { "type": "string", "enum": ["auto", "voice", "phone", "chat", "call", "desktop", "panel", "brief"], "description": "Where to reach them: voice (an open voice session), phone (a notification on their phone, or their chat when it has none), chat (a message in their chat), call, desktop, panel, brief (held for later). auto: wherever they are." },
                     "priority": { "type": "string", "enum": ["low", "normal", "high", "critical"], "description": "How much it matters while this holds. Leave out to keep the source's own." },
                     "until": { "type": "string", "description": "When it ends: stop (when they say so), end_of_day, voice_ends, back_at_desk, a time as HH:MM (24-hour, the next one in their zone), or an ISO date and time." },
                     "said": { "type": "string", "description": "What they said, as they said it." },
@@ -820,7 +820,7 @@ pub(crate) fn parse_channel(named: &str) -> Result<Option<Channel>, String> {
     }
     Channel::parse(named).map(Some).ok_or_else(|| {
         format!(
-            "there is no channel called {named:?}: use auto, voice, chat, call, desktop, panel \
+            "there is no channel called {named:?}: use auto, voice, phone, chat, call, desktop, panel \
              or brief"
         )
     })
@@ -1318,12 +1318,12 @@ mod tests {
         assert_eq!(parse_channel("voice"), Ok(Some(Channel::Voice)));
         assert_eq!(parse_channel("by voice"), Ok(Some(Channel::Voice)));
         assert_eq!(parse_channel("chat"), Ok(Some(Channel::Chat)));
-        assert_eq!(parse_channel("phone"), Ok(Some(Channel::Chat)));
+        assert_eq!(parse_channel("phone"), Ok(Some(Channel::Push)));
         assert_eq!(parse_channel("call"), Ok(Some(Channel::Call)));
         assert_eq!(parse_channel("desktop"), Ok(Some(Channel::Desktop)));
         assert!(parse_channel("pigeon").is_err());
         // Every channel the schema offers but auto is one the core knows.
-        for named in ["voice", "chat", "call", "desktop", "panel", "brief"] {
+        for named in ["voice", "phone", "chat", "call", "desktop", "panel", "brief"] {
             assert!(Channel::parse(named).is_some(), "{named}");
         }
         assert_eq!(parse_priority(""), Ok(None));

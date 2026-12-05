@@ -233,6 +233,8 @@ chrono = "0.4"
 # token request a Google service account signs. Already in the tree as
 # rustls's crypto provider. The AWS and Google SDKs, which would do the same
 # four requests through a few hundred crates of their own, are not used.
+# Also Web Push (`push::crypto`): the P-256 agreement, HKDF and AES-128-GCM
+# that seal a notification for a phone, and the ES256 token that signs it.
 ring = "0.17"
 
 # ── Local speech (`local::files`, `meeting::speech`, phase 4 of

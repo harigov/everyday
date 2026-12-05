@@ -47,6 +47,7 @@ pub mod newsclean;
 pub mod newsmail;
 pub mod notes;
 pub mod notices;
+pub mod phones;
 pub mod podcasts;
 pub mod proactive;
 pub mod proposals;
@@ -136,6 +137,7 @@ pub fn catalog() -> &'static [&'static Command] {
             meetings::COMMANDS,
             notes::COMMANDS,
             notices::COMMANDS,
+            phones::COMMANDS,
             templates::COMMANDS,
             trackers::COMMANDS,
             karma::COMMANDS,

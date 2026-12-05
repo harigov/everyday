@@ -127,7 +127,11 @@ server without it is the mock, and anything else is web.
   (`Ctrl+L`, the idle timer) also ends this browser's session.
 - What only the desktop shell can do is answered locally: no tray, badge,
   hotkey, app windows, meeting capture, screen-time collectors, sharing or
-  MCP panels. Files go through the browser's own upload and download, which
+  MCP panels.
+- Voice mode, notifications on a phone's Home Screen app and calls that
+  ring it: see `docs/plans/phone-web-app.md`. A socket (voice mode's) puts
+  the protocol and the tab in its address, since a browser cannot send
+  headers on one, and must carry this server's `Origin`. Files go through the browser's own upload and download, which
   `transfer.svelte.ts` and `mail-api.ts` already knew how to do.
 - Known gap: adding an OAuth account (Google, Microsoft) from a browser
   does not work -- the sign-in's redirect goes to a loopback address on the

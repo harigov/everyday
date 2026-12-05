@@ -243,7 +243,10 @@ async fn touch(svc: Arc<Service>, ctx: Ctx, _args: Nothing) -> CommandResult<()>
             svc.note_desk_used(id);
         }
         crate::ctx::Caller::Device(_) => {
-            svc.saw_owner(jatayu_core::agent::proactive::Place::Remote)
+            svc.saw_owner(jatayu_core::agent::proactive::Place::Remote);
+            // And for the notices router: what reaches the desktop is not
+            // pushed to a phone whose person is in the app on it.
+            svc.phones.touched_at(svc.now());
         }
         _ => {}
     }

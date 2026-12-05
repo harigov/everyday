@@ -71,6 +71,10 @@ impl EventSink for NoticeSink {
         self.inner.meeting_brief(brief);
     }
 
+    fn ring(&self, ring: crate::events::Ring) {
+        self.inner.ring(ring);
+    }
+
     fn notice_router(&self) -> Option<usize> {
         Some(self.shared.address())
     }

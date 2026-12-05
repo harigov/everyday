@@ -22,6 +22,7 @@ import type {
   AlbumView,
   Allergy,
   AllergyId,
+  AnsweredCall,
   ArchiveManifest,
   Area,
   AreaId,
@@ -289,6 +290,8 @@ import type {
   ProposedRecord,
   ProviderInfo,
   PushHeaders,
+  PushPhone,
+  PushPhones,
   QueueEntry,
   QueueEntryId,
   QueuePlace,
@@ -322,6 +325,7 @@ import type {
   RemoteImageSettings,
   RenderedTemplate,
   ReplySuggestions,
+  Ring,
   Routine,
   RoutineId,
   RoutineInfo,
@@ -460,6 +464,10 @@ export interface Commands {
   addItem: { args: { kindId: KindId; title: string; lookup: boolean }; result: AddedItem }
   addManualTransaction: { args: { txn: NewTxn }; result: Txn }
   addNewsSource: { args: { source: NewSource }; result: NewsSource }
+  addPushPhone: {
+    args: { endpoint: string; p256dh: string; auth: string; label?: string }
+    result: PushPhone
+  }
   addRecordingNote: { args: { id: RecordingId; text: string }; result: RecordingNote }
   addStandingRequest: {
     args: {
@@ -480,6 +488,7 @@ export interface Commands {
     args: { sender?: string | null; domain?: string | null; messageId?: MailMessageId | null }
     result: void
   }
+  answerCall: { args: { call: string }; result: AnsweredCall }
   answerChatVerification: {
     args: { id: ChatLinkId; flow: string; answer: VerificationAnswer }
     result: void
@@ -600,6 +609,7 @@ export interface Commands {
     result: BankAccount
   }
   decisionModels: { args: Record<string, never>; result: LocalModelInfo[] }
+  declineCall: { args: { call: string }; result: void }
   declineProposal: { args: { id: ProposalId; reason?: DeclineReason | null }; result: Proposal }
   deleteAccount: { args: { id: AccountId }; result: void }
   deleteAlbum: { args: { id: string }; result: void }
@@ -868,6 +878,7 @@ export interface Commands {
   listPeopleDue: { args: Record<string, never>; result: PersonDue[] }
   listProjects: { args: Record<string, never>; result: Project[] }
   listProposals: { args: { query?: ProposalQuery }; result: Proposal[] }
+  listPushPhones: { args: { mine?: string }; result: PushPhones }
   listQueue: { args: Record<string, never>; result: QueueView }
   listReadings: { args: { query: ReadingQuery }; result: Reading[] }
   listRecordings: { args: { query?: RecordingQuery }; result: Recording[] }
@@ -1029,6 +1040,7 @@ export interface Commands {
   }
   previewMeetingTemplate: { args: { body: string }; result: string }
   profile: { args: Record<string, never>; result: Profile }
+  pushPublicKey: { args: Record<string, never>; result: string }
   quickAsks: { args: Record<string, never>; result: QuickAskRow[] }
   quickEntryLabels: {
     args: { entryId: EntryId; journalId?: JournalId | null }
@@ -1091,6 +1103,7 @@ export interface Commands {
   removeFromAlbum: { args: { id: string; files: string[] }; result: void }
   removeFromQueue: { args: { ids: QueueEntryId[] }; result: void }
   removePronunciation: { args: { word: string }; result: AgentSettings }
+  removePushPhone: { args: { id?: string; endpoint?: string }; result: boolean }
   renameFile: { args: { id: string; name: string }; result: FileEntry }
   renameFolder: { args: { path: string; name: string }; result: string }
   renderIllustration: {
@@ -1130,6 +1143,7 @@ export interface Commands {
     args: { text: string; action: WritingAction; app?: string | null }
     result: WritingAssist
   }
+  ringingCalls: { args: Record<string, never>; result: Ring[] }
   routineTemplates: { args: Record<string, never>; result: RoutineTemplate[] }
   runBackup: { args: Record<string, never>; result: BackupView }
   runImport: { args: { handle: string; parts: string[]; mode: string }; result: ImportResult }
@@ -1350,6 +1364,7 @@ export interface Commands {
   talkStats: { args: { noteId: NoteId }; result: TalkStats | null }
   taskStats: { args: Record<string, never>; result: TaskStats }
   taskTags: { args: Record<string, never>; result: TagCount[] }
+  testPush: { args: { id?: string }; result: number }
   testTranscriber: { args: Record<string, never>; result: void }
   thinkNow: { args: Record<string, never>; result: void }
   threadsListed: {
@@ -1412,6 +1427,7 @@ export const COMMAND_NAMES = {
   addItem: 'add_item',
   addManualTransaction: 'add_manual_transaction',
   addNewsSource: 'add_news_source',
+  addPushPhone: 'add_push_phone',
   addRecordingNote: 'add_recording_note',
   addStandingRequest: 'add_standing_request',
   addStoryToLibrary: 'add_story_to_library',
@@ -1419,6 +1435,7 @@ export const COMMAND_NAMES = {
   addToQueue: 'add_to_queue',
   agentSettings: 'agent_settings',
   allowRemoteImages: 'allow_remote_images',
+  answerCall: 'answer_call',
   answerChatVerification: 'answer_chat_verification',
   answerFiling: 'answer_filing',
   answerJob: 'answer_job',
@@ -1487,6 +1504,7 @@ export const COMMAND_NAMES = {
   createItemFromFile: 'create_item_from_file',
   createManualAccount: 'create_manual_account',
   decisionModels: 'decision_models',
+  declineCall: 'decline_call',
   declineProposal: 'decline_proposal',
   deleteAccount: 'delete_account',
   deleteAlbum: 'delete_album',
@@ -1690,6 +1708,7 @@ export const COMMAND_NAMES = {
   listPeopleDue: 'list_people_due',
   listProjects: 'list_projects',
   listProposals: 'list_proposals',
+  listPushPhones: 'list_push_phones',
   listQueue: 'list_queue',
   listReadings: 'list_readings',
   listRecordings: 'list_recordings',
@@ -1790,6 +1809,7 @@ export const COMMAND_NAMES = {
   previewImport: 'preview_import',
   previewMeetingTemplate: 'preview_meeting_template',
   profile: 'profile',
+  pushPublicKey: 'push_public_key',
   quickAsks: 'quick_asks',
   quickEntryLabels: 'quick_entry_labels',
   quickEntryReadings: 'quick_entry_readings',
@@ -1831,6 +1851,7 @@ export const COMMAND_NAMES = {
   removeFromAlbum: 'remove_from_album',
   removeFromQueue: 'remove_from_queue',
   removePronunciation: 'remove_pronunciation',
+  removePushPhone: 'remove_push_phone',
   renameFile: 'rename_file',
   renameFolder: 'rename_folder',
   renderIllustration: 'render_illustration',
@@ -1850,6 +1871,7 @@ export const COMMAND_NAMES = {
   revokeRemoteImageAllowance: 'revoke_remote_image_allowance',
   rewriteMeetingNote: 'rewrite_meeting_note',
   rewriteSelection: 'rewrite_selection',
+  ringingCalls: 'ringing_calls',
   routineTemplates: 'routine_templates',
   runBackup: 'run_backup',
   runImport: 'run_import',
@@ -2000,6 +2022,7 @@ export const COMMAND_NAMES = {
   talkStats: 'talk_stats',
   taskStats: 'task_stats',
   taskTags: 'task_tags',
+  testPush: 'test_push',
   testTranscriber: 'test_transcriber',
   thinkNow: 'think_now',
   threadsListed: 'threads_listed',
@@ -2066,6 +2089,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'add_item',
   'add_manual_transaction',
   'add_news_source',
+  'add_push_phone',
   'add_recording_note',
   'add_standing_request',
   'add_story_to_library',
@@ -2073,6 +2097,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'add_to_queue',
   'agent_settings',
   'allow_remote_images',
+  'answer_call',
   'answer_chat_verification',
   'answer_filing',
   'answer_job',
@@ -2141,6 +2166,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'create_item_from_file',
   'create_manual_account',
   'decision_models',
+  'decline_call',
   'decline_proposal',
   'delete_account',
   'delete_album',
@@ -2344,6 +2370,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_people_due',
   'list_projects',
   'list_proposals',
+  'list_push_phones',
   'list_queue',
   'list_readings',
   'list_recordings',
@@ -2444,6 +2471,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'preview_import',
   'preview_meeting_template',
   'profile',
+  'push_public_key',
   'quick_asks',
   'quick_entry_labels',
   'quick_entry_readings',
@@ -2485,6 +2513,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'remove_from_album',
   'remove_from_queue',
   'remove_pronunciation',
+  'remove_push_phone',
   'rename_file',
   'rename_folder',
   'render_illustration',
@@ -2504,6 +2533,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'revoke_remote_image_allowance',
   'rewrite_meeting_note',
   'rewrite_selection',
+  'ringing_calls',
   'routine_templates',
   'run_backup',
   'run_import',
@@ -2653,6 +2683,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'talk_stats',
   'task_stats',
   'task_tags',
+  'test_push',
   'test_transcriber',
   'think_now',
   'threads_listed',
@@ -2713,12 +2744,14 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'add_item',
   'add_manual_transaction',
   'add_news_source',
+  'add_push_phone',
   'add_recording_note',
   'add_standing_request',
   'add_story_to_library',
   'add_to_album',
   'add_to_queue',
   'allow_remote_images',
+  'answer_call',
   'answer_chat_verification',
   'answer_filing',
   'answer_job',
@@ -2766,6 +2799,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'create_folder',
   'create_item_from_file',
   'create_manual_account',
+  'decline_call',
   'decline_proposal',
   'delete_account',
   'delete_album',
@@ -2884,6 +2918,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'new_draft',
   'poll_auto_lock',
   'prepare_picture',
+  'push_public_key',
   'rebuild_mail_index',
   'recategorize_mail',
   'record_health_push',
@@ -2898,6 +2933,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'remove_from_album',
   'remove_from_queue',
   'remove_pronunciation',
+  'remove_push_phone',
   'rename_file',
   'rename_folder',
   'render_story_audio',
@@ -3036,6 +3072,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'sync_bank_links',
   'sync_calendar',
   'sync_due_calendars',
+  'test_push',
   'think_now',
   'touch',
   'transcribe_episode',
@@ -3071,6 +3108,7 @@ export const CHANGE_KINDS = {
   add_item: 'item',
   add_manual_transaction: 'txn',
   add_news_source: 'newsSource',
+  add_push_phone: 'notice',
   add_recording_note: 'recording',
   add_standing_request: 'notice',
   add_story_to_library: 'item',
@@ -3226,6 +3264,7 @@ export const CHANGE_KINDS = {
   remove_from_album: 'album',
   remove_from_queue: 'queue',
   remove_pronunciation: 'settings',
+  remove_push_phone: 'notice',
   rename_file: 'file',
   rename_folder: 'file',
   replace_file_content: 'file',

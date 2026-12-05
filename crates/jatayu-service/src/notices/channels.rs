@@ -58,6 +58,7 @@ pub(crate) async fn deliver(
         Channel::Voice => voice(service, notice),
         Channel::Call => call(service, notice).await,
         Channel::Thread => thread(service, notice).await,
+        Channel::Push => push(service, notice).await,
         Channel::Email => (false, "email is not used for notices".into()),
         Channel::Brief => {
             service.router().shared.update(notice.id, |n| n.held = true);
@@ -147,6 +148,57 @@ fn panel(service: &Arc<Service>, notice: &Notice) -> (bool, String) {
     (true, PUT_ON_PANEL.into())
 }
 
+/// How long a push service holds a notice for a phone that is off: past
+/// this it is old news, and the app has it anyway.
+const PUSH_TTL_SECONDS: u32 = 6 * 60 * 60;
+
+/// The push a notice is: its title, its line where a lock screen may show
+/// it (the rule the desktop's own notification keeps), tagged with its key
+/// so a newer one replaces it on the phone -- and so the page's own
+/// notification for the same thing, when the app is open in the background,
+/// is the same notification rather than a second.
+pub(crate) fn push_payload(notice: &Notice) -> crate::push::Payload {
+    let words = may_show_words(notice.domain.as_deref())
+        && !notice.text.trim().is_empty()
+        && notice.text.trim() != notice.title.trim();
+    crate::push::Payload {
+        kind: crate::push::PayloadKind::Notice,
+        title: notice.title.clone(),
+        body: words.then(|| notice.text.clone()),
+        tag: notice.key.clone().unwrap_or_else(|| format!("notice-{}", notice.id)),
+        url: "/".into(),
+        call: None,
+        token: None,
+        conversation: notice.conversation,
+    }
+}
+
+/// Push the notice to every phone with the web app's notifications on.
+async fn push(service: &Arc<Service>, notice: &Notice) -> (bool, String) {
+    let urgency = if notice.urgency >= jatayu_core::notice::Urgency::High {
+        crate::push::Urgency::High
+    } else {
+        crate::push::Urgency::Normal
+    };
+    let payload = push_payload(notice);
+    let (ok, detail) =
+        match service.push_to_phones(&payload, PUSH_TTL_SECONDS, urgency, None, None).await {
+            Ok(0) => (false, "no phone has notifications turned on".to_string()),
+            Ok(1) => (true, "on your phone".to_string()),
+            Ok(n) => (true, format!("on {n} of your phones and browsers")),
+            Err(why) => (false, why),
+        };
+    // Not taken -- a push service refusing, a phone gone -- with a chat to
+    // reach the same phone: the chat, then, rather than nowhere, written
+    // down as such (as the panel falls back to the desktop).
+    if !ok && service.first_outlet().is_some() {
+        let (sent, said) = chat(service, notice).await;
+        let now = service.now();
+        service.router().shared.update(notice.id, |n| n.delivered(Channel::Chat, sent, said, now));
+    }
+    (ok, detail)
+}
+
 /// Post the notice in the person's chat on the first running link.
 async fn chat(service: &Arc<Service>, notice: &Notice) -> (bool, String) {
     let Some(outlet) = service.first_outlet() else {
@@ -169,13 +221,12 @@ fn voice(service: &Arc<Service>, notice: &Notice) -> (bool, String) {
     }
 }
 
-/// Ring the person through the first running chat link. A call they do not
+/// Ring the person: their phone through its notifications first, then the
+/// first running chat link ([`Service::call_owner`]). A call they do not
 /// pick up is written in the chat instead, and counts as not reaching them
 /// by a call: a must-reach notice tries again.
 async fn call(service: &Arc<Service>, notice: &Notice) -> (bool, String) {
-    let Some(outlet) = service.first_outlet() else {
-        return (false, "no chat link running".into());
-    };
+    let outlet = service.first_outlet();
     // The call carries on in the notice's conversation, as an update's
     // does, so what they ask on it is about what they were told.
     let from = FromRun {
@@ -183,11 +234,18 @@ async fn call(service: &Arc<Service>, notice: &Notice) -> (bool, String) {
         conversation: notice.conversation,
         job: notice.job,
     };
-    match Service::call_through_chat(outlet, from, chat_line(notice), spoken_line(notice)).await {
+    let chat = outlet.is_some();
+    match service.call_owner(outlet, from, chat_line(notice), spoken_line(notice)).await {
         Ok(CallDelivered::PickedUp) => (true, "they picked up".into()),
-        Ok(CallDelivered::Messaged { why }) => {
+        Ok(CallDelivered::Messaged { why }) if chat => {
             (false, format!("written in your chat instead: {why}"))
         }
+        Ok(CallDelivered::Messaged { why }) => (false, why),
+        // Reached: they saw it ringing and said not now. Not rung again.
+        Ok(CallDelivered::Declined { written: true }) => {
+            (true, "they declined the call; written in your chat instead".into())
+        }
+        Ok(CallDelivered::Declined { written: false }) => (true, "they declined the call".into()),
         Err(why) => (false, why),
     }
 }
@@ -220,5 +278,34 @@ async fn thread(service: &Arc<Service>, notice: &Notice) -> (bool, String) {
             (true, "written in its conversation".into())
         }
         Err(e) => (false, e.message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jatayu_core::notice::Urgency;
+
+    fn notice(domain: &str, key: Option<&str>) -> Notice {
+        let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+        let n = Notice::new("mail", "Ana Costa", "Lunch on Friday?", Urgency::Normal, now)
+            .with_domain(Some(domain));
+        match key {
+            Some(key) => n.with_key(key.to_string()),
+            None => n,
+        }
+    }
+
+    #[test]
+    fn a_push_keeps_private_words_off_the_lock_screen_as_the_desktop_does() {
+        let mail = push_payload(&notice("mail", Some("mail:42")));
+        assert_eq!(mail.title, "Ana Costa");
+        assert_eq!(mail.body, None, "a mail's words never go on a lock screen");
+        assert_eq!(mail.tag, "mail:42", "tagged by its key, as the page's own notification is");
+        let calendar = push_payload(&notice("calendars", None));
+        assert_eq!(calendar.body.as_deref(), Some("Lunch on Friday?"));
+        assert!(calendar.tag.starts_with("notice-"));
+        // Nobody classified it: no words either.
+        assert_eq!(push_payload(&notice("all", None)).body, None);
     }
 }

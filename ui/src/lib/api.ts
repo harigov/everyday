@@ -194,6 +194,7 @@ import type {
   SearchResult,
   SeriesScope,
   ShareStatus,
+  Ring,
   ShellNotification,
   Skill,
   SkillId,
@@ -266,10 +267,12 @@ import {
   onWebChange,
   onWebLockState,
   onWebNotification,
+  onWebRing,
   webInvoke,
   webMultiUser,
   webSendMessage,
   webUploadChunk,
+  webVoiceStart,
 } from './web'
 
 // Decided at BUILD time, not run time.
@@ -350,6 +353,14 @@ export let onShellNotification: (handler: (spec: ShellNotification) => void) => 
  * Tauri, where there is no tray to choose anything from.
  */
 export let onTrayAction: (handler: (id: string) => void) => void = () => {}
+
+/**
+ * Register the handler for a call ringing the person's phone, or no longer
+ * ringing (`jatayu_service::push::calls`). `calls.svelte.ts` shows the
+ * Answer / Decline card. The shell's window and web access's stream both
+ * carry it; the mock never rings.
+ */
+export let onRing: (handler: (ring: Ring) => void) => void = () => {}
 
 /**
  * Register the handler for a write that landed somewhere else.
@@ -623,6 +634,9 @@ if (SHELL) {
   onTrayAction = (handler) => {
     void listen<string>('jatayu://tray-action', (e) => handler(e.payload))
   }
+  onRing = (handler) => {
+    void listen<Ring>('jatayu://ring', (e) => handler(e.payload))
+  }
   onChange = (handler) => {
     void listen<ChangeEvent>('jatayu://changed', (e) => handler(e.payload))
   }
@@ -747,6 +761,11 @@ if (SHELL) {
   onChange = onWebChange
   onLockState = onWebLockState
   onShellNotification = onWebNotification
+  onRing = onWebRing
+  // The browser holds the microphone and the speaker itself, and the
+  // session runs on the computer, as a phone app's does
+  // (`jatayu_server::voice`). See `web-voice.ts`.
+  voiceStart = webVoiceStart
 } else {
   const {
     mockInvoke,
@@ -1754,6 +1773,21 @@ export const api = {
   /** Start following the helpers (coding agents) on a connection. */
   followHelpers: (connection: ConnectionId) => call('followHelpers', { connection }),
   listHelpers: () => call('listHelpers', {}),
+  /** The key a browser subscribes to pushes with. See `push.svelte.ts`. */
+  pushPublicKey: () => call('pushPublicKey', {}),
+  /** The phones and browsers that get pushes; `mine` is this browser's push
+   *  address, so the answer can say which one is this. */
+  listPushPhones: (mine?: string) => call('listPushPhones', { mine }),
+  addPushPhone: (endpoint: string, p256dh: string, auth: string, label: string) =>
+    call('addPushPhone', { endpoint, p256dh, auth, label }),
+  removePushPhone: (which: { id?: string; endpoint?: string }) => call('removePushPhone', which),
+  /** A notification saying notifications work, to one phone or all. */
+  testPush: (id?: string) => call('testPush', { id }),
+  /** Pick up a call ringing the phone: where it carries on. */
+  answerCall: (id: string) => call('answerCall', { call: id }),
+  declineCall: (id: string) => call('declineCall', { call: id }),
+  /** The calls ringing now, for a window that opens while one rings. */
+  ringingCalls: () => call('ringingCalls', {}),
   /** Confirm an inferred memory, or strike it out as rejected. */
   setMemoryOrigin: (id: MemoryId, origin: MemoryOrigin) => call('setMemoryOrigin', { id, origin }),
 

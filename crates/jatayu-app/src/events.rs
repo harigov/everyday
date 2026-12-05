@@ -72,6 +72,10 @@ pub const CHANGED_EVENT: &str = "jatayu://changed";
 /// The vault locked or unlocked.
 pub const LOCK_EVENT: &str = "jatayu://lock-state";
 
+/// A call ringing the person's phone, or no longer ringing -- see
+/// `jatayu_service::push::calls`. The window shows an Answer / Decline card.
+pub const RING_EVENT: &str = "jatayu://ring";
+
 /// Whether the desktop is holding notifications back just now -- its Do Not
 /// Disturb -- so that nothing should float over what the person is doing.
 /// Asked by the panel's mail and notes cards before one goes up; see the
@@ -175,6 +179,10 @@ impl EventSink for WindowSink {
         self.emit(LOCK_EVENT, locked);
         #[cfg(desktop)]
         self.furniture_lock_state(locked);
+    }
+
+    fn ring(&self, ring: jatayu_service::events::Ring) {
+        self.emit(RING_EVENT, ring);
     }
 
     // A phone is never offered to take notes: it records nothing. See `offers`.

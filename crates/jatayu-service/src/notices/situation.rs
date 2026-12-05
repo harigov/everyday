@@ -21,6 +21,10 @@ use crate::service::{Service, blocking};
 /// How recently the person must have used the computer to count as at it.
 pub(crate) const AT_DESK_MINUTES: u32 = 10;
 
+/// How recently they must have touched the app on a phone or in a browser
+/// for what reaches the desktop not to be pushed to their phone as well.
+pub(crate) const ON_PHONE_MINUTES: i64 = 2;
+
 /// What the router knows of the person now. Reads the assistant's settings
 /// (quiet hours, calls, the night) and today's calendar when a vault is
 /// open; without one, only what needs none.
@@ -43,7 +47,17 @@ fn sensed(service: &Service, now: Timestamp) -> PersonNow {
     // to the desktop or the chat instead.
     person.panel = service.desk_asker_any().is_some();
     person.at_desk = person.panel && used_lately(service, now);
+    person.on_phone = on_phone_lately(service, now);
     person
+}
+
+/// Whether the app was touched on a phone or in a browser -- a paired
+/// device, or the web app -- in the last [`ON_PHONE_MINUTES`]. Kept by the
+/// phones' own record (`push::Phones::touched_at`), which nothing drains.
+fn on_phone_lately(service: &Service, now: Timestamp) -> bool {
+    service.phones.last_touched().is_some_and(|at| {
+        now.duration_since(at) < jiff::SignedDuration::from_mins(ON_PHONE_MINUTES)
+    })
 }
 
 /// [`person_now`] for the open `vault`. `calendar`: look up whether an
@@ -58,7 +72,9 @@ pub(crate) async fn person_now_for(
     let mut person = sensed(service, now);
     let read = {
         let vault = vault.clone();
+        let service = service.clone();
         blocking(move || {
+            let phones = service.phone_count(&vault);
             let settings = vault.agent_settings().ok();
             let in_event = calendar
                 && settings.as_ref().is_some_and(|s| {
@@ -67,15 +83,16 @@ pub(crate) async fn person_now_for(
                         events_on(&vault, today).into_iter().map(|(e, _)| e).collect();
                     pick_events(&events, now).0.is_some()
                 });
-            Ok((settings, in_event))
+            Ok((settings, in_event, phones))
         })
         .await
     };
-    let (settings, in_event) = read.unwrap_or_else(|e| {
+    let (settings, in_event, phones) = read.unwrap_or_else(|e| {
         tracing::debug!(error = %e.message, "the router could not read the assistant's settings");
-        (None, false)
+        (None, false, 0)
     });
     person.in_event = in_event;
+    person.phone = phones > 0;
     if let Some(settings) = settings {
         apply_settings(&mut person, &settings);
     }
@@ -89,10 +106,11 @@ pub(crate) fn apply_settings(person: &mut PersonNow, settings: &AgentSettings) {
     person.quiet = crate::reach::is_quiet(Some(settings), now);
     // The proactive assistant's rule (`agent::proactive::situation`): never
     // in their night -- quiet hours, or 22:00 to 07:00 while those are off
-    // -- and only when they allow calls and a chat can ring them.
+    // -- and only when they allow calls and a chat or a phone's
+    // notifications can ring them.
     let zoned = now.to_zoned(settings.zone());
     person.calls_allowed =
-        settings.calls && !settings.night().contains(&zoned) && person.chat_ready;
+        settings.calls && !settings.night().contains(&zoned) && (person.chat_ready || person.phone);
     // The start of the night that closes their day: the one they are in,
     // or else the next.
     person.end_of_day = jatayu_core::notice::tonight(settings, now);

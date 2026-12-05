@@ -299,6 +299,10 @@ pub enum CallDelivered {
     /// It was posted as a message instead, for the reason given: they did
     /// not pick up, or calling was not possible.
     Messaged { why: String },
+    /// They saw it was ringing and declined -- on their phone's call card or
+    /// notification (`crate::push::calls`). They were reached, and are not
+    /// rung again; `written` says the message went to their chat instead.
+    Declined { written: bool },
 }
 
 /// A running link's half of interactive verification: the owner comparing

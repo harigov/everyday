@@ -171,13 +171,15 @@ fn contact_notice(contact: &Contact, thread: Option<ConversationId>, now: Timest
 }
 
 /// The router's channel for where a contact went: a card is the panel, and
-/// a call nobody picked up was written to the chat instead.
-fn notice_channel(channel: Channel, outcome: ContactOutcome) -> Option<NoticeChannel> {
+/// a call nobody picked up was written to the chat instead. Without a chat
+/// (`chat` false), the phone is reached by the web app's notifications.
+fn notice_channel(channel: Channel, outcome: ContactOutcome, chat: bool) -> Option<NoticeChannel> {
+    let phone = if chat { NoticeChannel::Chat } else { NoticeChannel::Push };
     match channel {
         Channel::Desktop => Some(NoticeChannel::Panel),
-        Channel::Phone => Some(NoticeChannel::Chat),
+        Channel::Phone => Some(phone),
         Channel::Voice => Some(NoticeChannel::Voice),
-        Channel::Call if outcome == ContactOutcome::Sent => Some(NoticeChannel::Chat),
+        Channel::Call if outcome == ContactOutcome::Sent => Some(phone),
         Channel::Call => Some(NoticeChannel::Call),
         Channel::Silent => None,
     }
@@ -192,7 +194,8 @@ fn record_contact(
     thread: ConversationId,
     outcome: ContactOutcome,
 ) {
-    let Some(channel) = notice_channel(contact.channel, outcome) else { return };
+    let chat = service.first_outlet().is_some();
+    let Some(channel) = notice_channel(contact.channel, outcome, chat) else { return };
     let now = service.now();
     let mut notice = contact_notice(contact, Some(thread), now);
     match outcome {
@@ -504,7 +507,32 @@ async fn send_to_phone(
     thread: ConversationId,
     name: &str,
 ) -> (ContactOutcome, Option<String>) {
-    let Some(outlet) = service.first_outlet() else { return (ContactOutcome::Failed, None) };
+    let Some(outlet) = service.first_outlet() else {
+        // No chat: a notification from the web app on their phone, which
+        // opens on today's thread. Its words stay off the lock screen, as an
+        // update's do.
+        let payload = crate::push::Payload {
+            kind: crate::push::PayloadKind::Notice,
+            title: name.to_string(),
+            body: Some("Open to read.".into()),
+            tag: format!("contact-{thread}"),
+            url: "/".into(),
+            call: None,
+            token: None,
+            conversation: Some(thread),
+        };
+        return match service
+            .push_to_phones(&payload, 6 * 60 * 60, crate::push::Urgency::Normal, None, None)
+            .await
+        {
+            Ok(n) if n > 0 => (ContactOutcome::Sent, None),
+            Ok(_) => (ContactOutcome::Failed, None),
+            Err(why) => {
+                tracing::warn!(%why, "the assistant could not reach the owner's phone");
+                (ContactOutcome::Failed, None)
+            }
+        };
+    };
     let from = FromRun { routine: name.to_string(), conversation: Some(thread), job: None };
     match Service::post_to_chat(outlet, from, chat_text(contact)).await {
         Ok(()) => (ContactOutcome::Sent, None),
@@ -523,14 +551,18 @@ async fn ring(
     thread: ConversationId,
     name: &str,
 ) -> (ContactOutcome, Option<String>) {
-    let Some(outlet) = service.first_outlet() else { return (ContactOutcome::Failed, None) };
+    // Their phone first, through its notifications, then the chat.
+    let outlet = service.first_outlet();
     let from = FromRun { routine: name.to_string(), conversation: Some(thread), job: None };
     let spoken = contact.spoken.clone().unwrap_or_else(|| contact.text.clone());
-    match Service::call_through_chat(outlet, from, chat_text(contact), spoken).await {
+    match service.call_owner(outlet, from, chat_text(contact), spoken).await {
         Ok(CallDelivered::PickedUp) => (ContactOutcome::Answered, Some("picked up".into())),
         Ok(CallDelivered::Messaged { why }) => {
             tracing::info!(%why, "the assistant wrote instead of calling");
             (ContactOutcome::Sent, None)
+        }
+        Ok(CallDelivered::Declined { .. }) => {
+            (ContactOutcome::Sent, Some("declined the call".into()))
         }
         Err(why) => {
             tracing::warn!(%why, "the assistant could not call or write");
@@ -1202,16 +1234,19 @@ mod tests {
     #[test]
     fn a_contact_reaches_the_router_by_the_channel_it_went_by() {
         use NoticeChannel as N;
-        assert_eq!(notice_channel(Channel::Desktop, ContactOutcome::Sent), Some(N::Panel));
-        assert_eq!(notice_channel(Channel::Phone, ContactOutcome::Sent), Some(N::Chat));
-        assert_eq!(notice_channel(Channel::Voice, ContactOutcome::Sent), Some(N::Voice));
-        assert_eq!(notice_channel(Channel::Call, ContactOutcome::Answered), Some(N::Call));
+        assert_eq!(notice_channel(Channel::Desktop, ContactOutcome::Sent, true), Some(N::Panel));
+        assert_eq!(notice_channel(Channel::Phone, ContactOutcome::Sent, true), Some(N::Chat));
+        assert_eq!(notice_channel(Channel::Voice, ContactOutcome::Sent, true), Some(N::Voice));
+        assert_eq!(notice_channel(Channel::Call, ContactOutcome::Answered, true), Some(N::Call));
         assert_eq!(
-            notice_channel(Channel::Call, ContactOutcome::Sent),
+            notice_channel(Channel::Call, ContactOutcome::Sent, true),
             Some(N::Chat),
             "nobody picked up: it was written instead"
         );
-        assert_eq!(notice_channel(Channel::Silent, ContactOutcome::Sent), None);
+        assert_eq!(notice_channel(Channel::Silent, ContactOutcome::Sent, true), None);
+        // No chat: the phone was reached by the web app's notifications.
+        assert_eq!(notice_channel(Channel::Phone, ContactOutcome::Sent, false), Some(N::Push));
+        assert_eq!(notice_channel(Channel::Call, ContactOutcome::Sent, false), Some(N::Push));
     }
 
     #[tokio::test]

@@ -36,6 +36,7 @@ export const URGENCIES: readonly NoticeUrgency[] = ['low', 'normal', 'high', 'cr
  */
 export const CHOOSABLE_CHANNELS: readonly NoticeChannel[] = [
   'voice',
+  'push',
   'chat',
   'call',
   'desktop',
@@ -60,6 +61,7 @@ const CHANNEL_LABELS: Record<NoticeChannel, string> = {
   call: 'A call',
   email: 'Email',
   brief: 'Your brief',
+  push: 'Your phone',
 }
 
 /**
@@ -80,6 +82,7 @@ const CHANNEL_HOW: Record<NoticeChannel, string> = {
   email: 'by email',
   brief: 'in your brief',
   thread: 'in the thread',
+  push: 'on your phone',
 }
 
 function channelHow(channel: NoticeChannel | null | undefined): string {
@@ -96,6 +99,7 @@ const TOLD: Record<NoticeChannel, string> = {
   email: 'Sent by email',
   brief: 'Kept for your brief',
   thread: 'Written in the thread',
+  push: 'Sent to your phone',
 }
 
 const URGENCY_LABELS: Record<NoticeUrgency, string> = {
@@ -114,7 +118,7 @@ const URGENCY_HINTS: Record<NoticeUrgency, string> = {
   low: 'Never interrupts. Kept for your brief or for when you are back.',
   normal: 'Told when you asked to hear about it; otherwise gathered up.',
   high: 'A question, a decision or something stuck.',
-  critical: 'Goes from the desktop to your chat, then a call, until you answer.',
+  critical: 'Goes from the desktop to your phone and your chat, then a call, until you answer.',
 }
 
 /** What choosing an urgency does, in one line, for under a picker. */
