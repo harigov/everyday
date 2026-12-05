@@ -411,9 +411,11 @@ pub(super) fn vault_cipher(
 const PINS_AAD: &[u8] = b"jatayu.pins.v1";
 
 /// Seal `pins` for the header (`None` when there are none) with the data key
-/// `dek`, or as plain JSON for an unencrypted vault. Public for the one-shot
-/// upgrade of a vault made before 1.0, the only thing that ever writes pins.
-pub fn seal_pins(dek: Option<&SecretKey>, pins: &Pins) -> Result<Option<String>> {
+/// `dek`, or as plain JSON for an unencrypted vault: what the one-shot upgrade
+/// to 1.0 wrote. Nothing writes pins any more; this is kept so the tests can
+/// make a header holding them.
+#[cfg(test)]
+fn seal_pins(dek: Option<&SecretKey>, pins: &Pins) -> Result<Option<String>> {
     if pins.is_empty() {
         return Ok(None);
     }
@@ -546,6 +548,61 @@ mod tests {
         assert_eq!(back["futureThing"]["a"][1], 2);
         assert_eq!(back["slots"][0]["credentialId"], "abc");
         assert_eq!(back["format"], 1, "known fields are not duplicated into the extras");
+    }
+
+    /// A vault upgraded from before 1.0 keeps what it derived then in the
+    /// header's pins: a pinned label answers with what was pinned -- its blob
+    /// addresses, mail packs and thread ids depend on exactly that -- any
+    /// other label is derived from the data key as in every other vault, and
+    /// records are sealed and opened with the data key all the same.
+    #[test]
+    fn a_header_with_pins_answers_those_derivations_from_them() {
+        let header = |pins: Option<String>| {
+            let mut h: VaultHeader = serde_json::from_str(
+                r#"{"format":2,"name":"x","backend":"sqlite","cipher":"xchacha20poly1305",
+                "createdAt":"2026-01-01T00:00:00Z"}"#,
+            )
+            .unwrap();
+            h.pins = pins;
+            h
+        };
+        let dek = SecretKey::from_bytes([7u8; 32]);
+        let base = AeadCipher::new(&dek);
+        let pinned_key = [42u8; 32];
+        let namespace = b"a thread namespace from before 1.0".to_vec();
+        let pins: Pins = [
+            ("jatayu.mail.packstore.v1".to_string(), zeroize::Zeroizing::new(pinned_key.to_vec())),
+            ("jatayu.mail.gmailthread.v1".to_string(), zeroize::Zeroizing::new(namespace.clone())),
+        ]
+        .into_iter()
+        .collect();
+        let upgraded = header(seal_pins(Some(&dek), &pins).unwrap());
+
+        let cipher = vault_cipher(Some(&dek), &upgraded).unwrap();
+        assert_eq!(cipher.derive_subkey("jatayu.mail.packstore.v1").expose(), &pinned_key);
+        assert_eq!(cipher.derivation_input("jatayu.mail.gmailthread.v1"), namespace);
+        assert_eq!(
+            cipher.derive_subkey("jatayu.files.token.v1").expose(),
+            base.derive_subkey("jatayu.files.token.v1").expose(),
+            "a label nothing pinned is derived from the data key"
+        );
+        assert_eq!(
+            cipher.derivation_input("jatayu.files.token.v1"),
+            base.derivation_input("jatayu.files.token.v1")
+        );
+        let sealed = base.seal(b"jatayu.entry.v1:x", b"a record").unwrap();
+        assert_eq!(cipher.open(b"jatayu.entry.v1:x", &sealed).unwrap(), b"a record");
+
+        let made_by_1_0 = vault_cipher(Some(&dek), &header(None)).unwrap();
+        assert_eq!(
+            made_by_1_0.derive_subkey("jatayu.mail.packstore.v1").expose(),
+            base.derive_subkey("jatayu.mail.packstore.v1").expose(),
+            "a vault without pins derives everything from its data key"
+        );
+        assert!(seal_pins(Some(&dek), &Pins::new()).unwrap().is_none(), "no pins, no field");
+
+        let other = SecretKey::from_bytes([8u8; 32]);
+        assert!(vault_cipher(Some(&other), &upgraded).is_err(), "pins open only with their key");
     }
 
     #[test]
