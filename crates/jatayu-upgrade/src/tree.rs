@@ -58,14 +58,19 @@ fn device(_path: &Path) -> Option<u64> {
     None
 }
 
-/// Entries of the vault folder this tool has a rule for.
-const ROOT_FILES: &[&str] = &["vault.json", "vault.json.bak", "vault.lock", "vault.checked.open"];
+/// Entries of the vault folder this tool has a rule for. `vault.checked` is
+/// the integrity check's stamp after a clean close, `vault.checked.open` the
+/// same stamp while (or since) a process had the store open.
+const ROOT_FILES: &[&str] =
+    &["vault.json", "vault.json.bak", "vault.lock", "vault.checked", "vault.checked.open"];
 const ROOT_DIRS: &[&str] = &["store", "mail-index", "spool", "models"];
 /// What is not carried into the new tree (rebuilt, scratch, or per-process).
 const NOT_CARRIED: &[&str] = &[
     "vault.json",
     "vault.json.bak",
     "vault.lock",
+    // The new database has never been checked: its first opening checks it.
+    "vault.checked",
     "vault.checked.open",
     "store",
     "mail-index",
@@ -430,6 +435,8 @@ mod tests {
         std::fs::create_dir_all(root.join("mail-index")).unwrap();
         std::fs::create_dir_all(root.join("spool")).unwrap();
         std::fs::write(root.join("vault.json"), b"{}").unwrap();
+        // As a vault the app closed cleanly leaves it.
+        std::fs::write(root.join("vault.checked"), b"1796400000").unwrap();
         std::fs::write(root.join("store/jatayu.db"), b"db").unwrap();
         std::fs::write(root.join("store/chat/sub/state"), b"matrix").unwrap();
         std::fs::write(root.join("models/m/weights"), b"weights").unwrap();
@@ -498,7 +505,9 @@ mod tests {
         assert_eq!(std::fs::read(new_root.join("store/chat/sub/state")).unwrap(), b"matrix");
         assert_eq!(std::fs::read(new_root.join("models/m/weights")).unwrap(), b"weights");
         assert!(new_root.join("spool").read_dir().unwrap().next().is_none());
-        for gone in ["mail-index", "vault.lock", "store/jatayu.db", "store/everyday.db"] {
+        for gone in
+            ["mail-index", "vault.lock", "vault.checked", "store/jatayu.db", "store/everyday.db"]
+        {
             assert!(!new_root.join(gone).exists(), "{gone} must not be carried");
         }
         #[cfg(unix)]
