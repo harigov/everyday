@@ -657,13 +657,13 @@ mod tests {
         let one = UserDirectory::open(&path).unwrap();
         let two = UserDirectory::open(&path).unwrap();
         assert!(one.list().unwrap().is_empty());
-        let invitation = two.invite("asha", "Asha", 7).unwrap();
+        let invitation = two.invite("alma", "Alma", 7).unwrap();
         // Written through another handle: seen at once through this one.
-        let seen = one.by_handle("asha").unwrap().expect("the new person");
+        let seen = one.by_handle("alma").unwrap().expect("the new person");
         assert_eq!(seen.id, invitation.user);
         // The file goes away: the last good copy is served, not "nobody".
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(one.by_id(&seen.id).unwrap().map(|r| r.handle), Some("asha".to_string()));
+        assert_eq!(one.by_id(&seen.id).unwrap().map(|r| r.handle), Some("alma".to_string()));
     }
 
     #[test]
@@ -682,9 +682,9 @@ mod tests {
 
     #[test]
     fn a_valid_handle_is_one_that_needs_no_changing() {
-        assert!(valid_handle("asha.k_1-x"));
-        assert!(!valid_handle("Asha"));
-        assert!(!valid_handle(" asha"));
+        assert!(valid_handle("alma.k_1-x"));
+        assert!(!valid_handle("Alma"));
+        assert!(!valid_handle(" alma"));
         assert!(!valid_handle(""));
         assert!(!valid_handle("a/b"));
     }
@@ -744,18 +744,18 @@ mod tests {
     fn an_adopted_person_with_no_vault_id_can_be_switched_off_and_on() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = UserDirectory::open(&tmp.path().join("users.json")).unwrap();
-        let rec = dir.adopt("asha", "Asha", None, false).unwrap();
+        let rec = dir.adopt("alma", "Alma", None, false).unwrap();
         assert!(rec.has_joined());
         dir.disable(&rec.id).unwrap();
         // Not somebody who never joined: no re-invitation replaces them.
-        assert!(dir.invite("asha", "Asha", 7).is_err());
+        assert!(dir.invite("alma", "Alma", 7).is_err());
         dir.enable(&rec.id).unwrap();
         assert!(matches!(dir.by_id(&rec.id).unwrap().unwrap().state, UserState::Active));
     }
 
     #[test]
     fn handles_are_lower_cased_and_plain() {
-        assert_eq!(normalise_handle(" Asha.K_1-x ").unwrap(), "asha.k_1-x");
+        assert_eq!(normalise_handle(" Alma.K_1-x ").unwrap(), "alma.k_1-x");
         assert!(normalise_handle("").is_err());
         assert!(normalise_handle("a b").is_err());
         assert!(normalise_handle("../x").is_err());

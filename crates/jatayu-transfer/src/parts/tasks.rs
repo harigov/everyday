@@ -753,9 +753,9 @@ mod tests {
         task.remind_at = Some("2026-09-11T16:00:00Z".parse().unwrap());
         task.reminded_at = Some("2026-09-11T16:00:12Z".parse().unwrap());
         task.raise_with = vec![TaskPerson {
-            name: "Josh; the <one> from sales".into(),
+            name: "Jake; the <one> from sales".into(),
             contact: None,
-            email: Some("josh@example.com".into()),
+            email: Some("jake@example.com".into()),
         }];
 
         let mut out = String::new();

@@ -75,7 +75,7 @@ going wrong is logged and the others still run.
    moves the journal's watermark. The answer is
    only data. A name the entry does not contain is dropped in code, whatever
    the model said. Matching is in code: a whole name or "Also known as"
-   first, then part of a name ("Ravi" for Ravi Kumar) if only one person
+   first, then part of a name ("Rafa" for Rafa Kumar) if only one person
    fits. One match is logged. Several, or none, become a `Log` proposal, at
    most five a pass, never twice for the same name while one is waiting.
 2. **Sent mail** to a card's address, at most five recipients, and **past

@@ -1,0 +1,146 @@
+{
+ "text": "I've read all three. The second fits the budget, but its timeline clashes with your trip in March. Want me to ask them for April, and copy Ana?",
+ "words": [
+  {
+   "word": "I've",
+   "start": 0.04,
+   "end": 0.295
+  },
+  {
+   "word": "read",
+   "start": 0.422,
+   "end": 0.55
+  },
+  {
+   "word": "all",
+   "start": 0.635,
+   "end": 0.89
+  },
+  {
+   "word": "three.",
+   "start": 0.975,
+   "end": 1.4
+  },
+  {
+   "word": "The",
+   "start": 1.71,
+   "end": 1.87
+  },
+  {
+   "word": "second",
+   "start": 1.95,
+   "end": 2.27
+  },
+  {
+   "word": "fits",
+   "start": 2.35,
+   "end": 2.59
+  },
+  {
+   "word": "the",
+   "start": 2.67,
+   "end": 2.75
+  },
+  {
+   "word": "budget,",
+   "start": 2.83,
+   "end": 3.31
+  },
+  {
+   "word": "but",
+   "start": 3.63,
+   "end": 3.79
+  },
+  {
+   "word": "its",
+   "start": 3.87,
+   "end": 4.11
+  },
+  {
+   "word": "timeline",
+   "start": 4.39,
+   "end": 4.67
+  },
+  {
+   "word": "clashes",
+   "start": 4.75,
+   "end": 5.15
+  },
+  {
+   "word": "with",
+   "start": 5.23,
+   "end": 5.31
+  },
+  {
+   "word": "your",
+   "start": 5.39,
+   "end": 5.47
+  },
+  {
+   "word": "trip",
+   "start": 5.55,
+   "end": 5.63
+  },
+  {
+   "word": "in",
+   "start": 5.71,
+   "end": 5.87
+  },
+  {
+   "word": "March.",
+   "start": 6.11,
+   "end": 6.35
+  },
+  {
+   "word": "Want",
+   "start": 6.8,
+   "end": 6.882
+  },
+  {
+   "word": "me",
+   "start": 6.965,
+   "end": 7.047
+  },
+  {
+   "word": "to",
+   "start": 7.088,
+   "end": 7.129
+  },
+  {
+   "word": "ask",
+   "start": 7.212,
+   "end": 7.376
+  },
+  {
+   "word": "them",
+   "start": 7.459,
+   "end": 7.541
+  },
+  {
+   "word": "for",
+   "start": 7.623,
+   "end": 7.706
+  },
+  {
+   "word": "April,",
+   "start": 7.953,
+   "end": 8.2
+  },
+  {
+   "word": "and",
+   "start": 8.488,
+   "end": 8.611
+  },
+  {
+   "word": "copy",
+   "start": 8.694,
+   "end": 8.941
+  },
+  {
+   "word": "Ana?",
+   "start": 9.105,
+   "end": 9.27
+  }
+ ],
+ "duration": 9.33
+}

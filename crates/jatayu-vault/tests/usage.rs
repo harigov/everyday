@@ -61,17 +61,17 @@ fn a_cap_refuses_once_it_is_reached_and_only_for_that_person_and_kind() {
     let fx = Fixture::new("2026-11-29T10:00:00Z");
     let ledger = fx.open();
     ledger.set_default(large(100)).unwrap();
-    let (asha, ben) = (UserId::new(), UserId::new());
+    let (alma, ben) = (UserId::new(), UserId::new());
 
-    ledger.record(&asha, Kind::Large, &chat(60, 30));
-    assert!(ledger.admit(&asha, Kind::Large, false).is_ok(), "90 of 100");
-    ledger.record(&asha, Kind::Large, &chat(5, 5));
-    let refused = ledger.admit(&asha, Kind::Large, false).unwrap_err();
+    ledger.record(&alma, Kind::Large, &chat(60, 30));
+    assert!(ledger.admit(&alma, Kind::Large, false).is_ok(), "90 of 100");
+    ledger.record(&alma, Kind::Large, &chat(5, 5));
+    let refused = ledger.admit(&alma, Kind::Large, false).unwrap_err();
     assert_eq!(refused.kind, Kind::Large);
     assert_eq!((refused.used, refused.cap), (100, 100));
     assert_eq!(refused.resets_at, "2026-12-01T00:00:00Z");
 
-    assert!(ledger.admit(&asha, Kind::Medium, false).is_ok(), "no cap on medium");
+    assert!(ledger.admit(&alma, Kind::Medium, false).is_ok(), "no cap on medium");
     assert!(ledger.admit(&ben, Kind::Large, false).is_ok(), "ben has used nothing");
 }
 

@@ -43,7 +43,7 @@ const BACKGROUND: Record<string, { line: string; contact?: string }> = {
     contact: 'it-marcus',
   },
   'nadia@example.com': { line: 'Product. Wrote the planning doc this follows from.' },
-  'josh@northwind.example': {
+  'jake@northwind.example': {
     line: 'Northwind, procurement. You met in March; their renewal is due next month.',
   },
 }
@@ -68,10 +68,10 @@ const WRITTEN: Record<
   },
   'Design sync': {
     summary: 'Settle the type scale before the build moves.',
-    open: ['Josh is waiting on the finished pages before their renewal (since last week)'],
+    open: ['Jake is waiting on the finished pages before their renewal (since last week)'],
     context: [
       'Last week it was agreed to settle the type scale before the build moves.',
-      'Josh from Northwind asked for the finished pages before their renewal.',
+      'Jake from Northwind asked for the finished pages before their renewal.',
     ],
     mail: 'Northwind renewal — what they will see',
   },
@@ -222,7 +222,7 @@ export function mockMeetingBrief(
         allDay: false,
         status: 'confirmed',
         organizer: 'petra@example.com',
-        attendees: ['Petra Raman <petra@example.com>', 'Josh Okafor <josh@northwind.example>'],
+        attendees: ['Petra Raman <petra@example.com>', 'Jake Okafor <jake@northwind.example>'],
         url: '',
         busy: true,
         updatedAt: start.toISOString(),

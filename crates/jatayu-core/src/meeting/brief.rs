@@ -13,8 +13,8 @@
 //! asked what a meeting is about. Not a record: it is made again when it is
 //! wanted and the one in memory is gone.
 //!
-//! "Let me talk about the budget with Josh when I meet him next" is a task
-//! with Josh in its [`raise_with`](crate::task::Task::raise_with). Every open
+//! "Let me talk about the budget with Jake when I meet him next" is a task
+//! with Jake in its [`raise_with`](crate::task::Task::raise_with). Every open
 //! one whose person is at the meeting is in [`MeetingBrief::talking_points`],
 //! and ticking it off on the card completes the task.
 
@@ -74,7 +74,7 @@ pub struct MeetingBrief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     /// Open loops between the person and the people coming, most pressing
-    /// first, each saying who owes what and since when: "You owe Josh the
+    /// first, each saying who owes what and since when: "You owe Jake the
     /// revised deck (you said by 21 Nov)". From the last meeting's next steps
     /// and open questions and from mail somebody is waiting on. Shown
     /// unfolded on the card: it is what the person most needs walking in.
@@ -280,13 +280,13 @@ impl Guest {
     ///
     /// By card first: two cards are the same person or are not. Then by
     /// address, case apart. Then by name: the whole name, or a nickname, or --
-    /// when the task said only a first name, "Josh" -- the first word of any
+    /// when the task said only a first name, "Jake" -- the first word of any
     /// of them. A first name on its own is not enough once both sides have
-    /// an address and the two differ: that is a different Josh. Wrongly
+    /// an address and the two differ: that is a different Jake. Wrongly
     /// leaving a point off one card costs the person a point they raise
     /// themselves; wrongly putting it on the card of a stranger puts the
-    /// thing they meant to say to Josh Smith on the screen at a meeting with
-    /// Josh Lee.
+    /// thing they meant to say to Jake Smith on the screen at a meeting with
+    /// Jake Lee.
     ///
     /// A task keeps no address it was not given: a card it was matched to is
     /// recorded as the card, not as what is on it. So the guests a brief
@@ -320,7 +320,7 @@ impl Guest {
         })
     }
 
-    /// [`Guest::matches`] for somebody given in words: "Josh", or an address.
+    /// [`Guest::matches`] for somebody given in words: "Jake", or an address.
     pub fn matches_text(&self, text: &str) -> bool {
         self.matches(&TaskPerson::said(text))
     }
@@ -351,7 +351,7 @@ impl From<&TaskPerson> for Guest {
 }
 
 /// Are `a` and `b`, two people a task or a question names, the same person?
-/// Either one may be the fuller: "Josh" is who "Josh Smith" is, and the other
+/// Either one may be the fuller: "Jake" is who "Jake Smith" is, and the other
 /// way about.
 pub fn same_person(a: &TaskPerson, b: &TaskPerson) -> bool {
     Guest::from(a).matches(b) || Guest::from(b).matches(a)
@@ -590,7 +590,7 @@ pub fn registrable_domain(host: &str) -> String {
 }
 
 /// The organisation an address belongs to, named by its domain, when it
-/// belongs to one: `josh@mail.acme.com` is `acme.com`; an address at a public
+/// belongs to one: `jake@mail.acme.com` is `acme.com`; an address at a public
 /// mail provider, a calendar's own address for a room or a group, and
 /// anything that is not an address are `None`.
 ///
@@ -1028,7 +1028,7 @@ impl MailFact {
         }
     }
 
-    /// "from Josh Smith", "from you to Josh Smith", or "with Josh Smith" when
+    /// "from Jake Smith", "from you to Jake Smith", or "with Jake Smith" when
     /// the sender is not known.
     fn direction(&self) -> String {
         match self.from.trim() {
@@ -1799,9 +1799,9 @@ The fields:
   settle (\"Acme wants your revised pricing before they sign\"). Leave it \
   empty when all it could say is the meeting's title again.
 - open: up to 5 open loops between the person and the people coming, most \
-  pressing first. Each says who owes what, and since when: \"You owe Josh the \
-  revised deck (you said by 21 Nov)\", \"Josh owes you legal sign-off (from \
-  the 18 Nov meeting)\", \"Josh is waiting on your reply about the Q3 numbers \
+  pressing first. Each says who owes what, and since when: \"You owe Jake the \
+  revised deck (you said by 21 Nov)\", \"Jake owes you legal sign-off (from \
+  the 18 Nov meeting)\", \"Jake is waiting on your reply about the Q3 numbers \
   (since 20 Nov)\", \"Still open from last time: who owns the migration\". \
   Take them from the last meeting's next steps and open questions, and from \
   mail marked as waiting. A step of the person's not marked as still open may \
@@ -2124,7 +2124,7 @@ mod tests {
     use jiff::tz::TimeZone;
 
     fn owners() -> HashSet<String> {
-        ["me@viya.example".to_string()].into_iter().collect()
+        ["me@vera.example".to_string()].into_iter().collect()
     }
 
     fn event(attendees: &[&str]) -> Event {
@@ -2176,24 +2176,24 @@ mod tests {
     #[test]
     fn the_guests_are_everybody_but_the_owner_once_each() {
         let mut e =
-            event(&["Josh Smith <JOSH@acme.com>", "Me <me@viya.example>", "petra@acme.com", "Sam"]);
+            event(&["Jake Smith <JAKE@acme.com>", "Me <me@vera.example>", "petra@acme.com", "Sam"]);
         e.organizer = "Petra Raman <petra@acme.com>".into();
         let guests = guests_of(&e, &owners());
         let names: Vec<String> = guests.iter().map(Guest::display).collect();
         // The organiser's name was filled in on the one entry they already had.
-        assert_eq!(names, ["Josh Smith", "Petra Raman", "Sam"]);
+        assert_eq!(names, ["Jake Smith", "Petra Raman", "Sam"]);
         assert_eq!(guests[1].email.as_deref(), Some("petra@acme.com"));
-        assert_eq!(guests[0].email.as_deref(), Some("josh@acme.com"));
+        assert_eq!(guests[0].email.as_deref(), Some("jake@acme.com"));
     }
 
     #[test]
     fn the_organiser_joins_the_list_only_with_an_address() {
-        let mut e = event(&["Josh <josh@acme.com>"]);
+        let mut e = event(&["Jake <jake@acme.com>"]);
         e.organizer = "Alice Brown".into();
         assert_eq!(guests_of(&e, &owners()).len(), 1, "a name alone might be the owner");
         e.organizer = "Alice Brown <alice@acme.com>".into();
         assert_eq!(guests_of(&e, &owners()).len(), 2);
-        e.organizer = "Me <me@viya.example>".into();
+        e.organizer = "Me <me@vera.example>".into();
         assert_eq!(guests_of(&e, &owners()).len(), 1, "the owner is not a guest");
     }
 
@@ -2211,26 +2211,26 @@ mod tests {
         let mut e = event(&[]);
         e.guests = vec![
             Attendee {
-                email: "josh@acme.com".into(),
-                name: "Josh".into(),
+                email: "jake@acme.com".into(),
+                name: "Jake".into(),
                 response: Some(AttendeeResponse::Declined),
             },
             Attendee { email: "petra@acme.com".into(), name: "Petra".into(), response: None },
             Attendee {
-                email: "me@viya.example".into(),
+                email: "me@vera.example".into(),
                 name: "Me".into(),
                 response: Some(AttendeeResponse::Accepted),
             },
         ];
         // The organiser is on the list already: their entry keeps its answer.
-        e.organizer = "Josh <josh@acme.com>".into();
+        e.organizer = "Jake <jake@acme.com>".into();
         let guests = guests_of(&e, &owners());
         let answers: Vec<_> = guests.iter().map(|g| (g.display(), g.response)).collect();
         assert_eq!(
             answers,
-            [("Josh".to_string(), Some(AttendeeResponse::Declined)), ("Petra".to_string(), None)]
+            [("Jake".to_string(), Some(AttendeeResponse::Declined)), ("Petra".to_string(), None)]
         );
-        assert!(guests[0].matches_text("Josh"), "an answer has nothing to do with matching");
+        assert!(guests[0].matches_text("Jake"), "an answer has nothing to do with matching");
 
         let mut facts = Facts::for_event(&e);
         facts.set_people(guests.into_iter().map(PersonFacts::stranger).collect());
@@ -2250,21 +2250,21 @@ mod tests {
 
     #[test]
     fn a_task_person_matches_by_address_ignoring_case() {
-        let g = guest("Josh Smith", Some("josh@acme.com"));
-        assert!(g.matches(&person("whoever", Some("Josh@Acme.com"))));
-        assert!(g.matches_text("josh@acme.com"));
+        let g = guest("Jake Smith", Some("jake@acme.com"));
+        assert!(g.matches(&person("whoever", Some("Jake@Acme.com"))));
+        assert!(g.matches_text("jake@acme.com"));
         assert!(!g.matches_text("sam@acme.com"));
     }
 
     #[test]
     fn a_task_person_matches_by_card_and_two_cards_never_match_each_other() {
         let (a, b) = (ItemId::new(), ItemId::new());
-        let mut g = guest("Josh Smith", Some("josh@acme.com"));
+        let mut g = guest("Jake Smith", Some("jake@acme.com"));
         g.contact = Some(a);
         let mut by_card = person("Somebody else entirely", None);
         by_card.contact = Some(a);
         assert!(g.matches(&by_card));
-        let mut other_card = person("Josh Smith", Some("josh@acme.com"));
+        let mut other_card = person("Jake Smith", Some("jake@acme.com"));
         other_card.contact = Some(b);
         assert!(!g.matches(&other_card), "same name and address, but a different card");
     }
@@ -2272,97 +2272,97 @@ mod tests {
     #[test]
     fn a_task_for_a_card_is_not_for_a_first_name_with_no_card() {
         let (card, other) = (ItemId::new(), ItemId::new());
-        let mut for_a_card = person("Josh", None);
+        let mut for_a_card = person("Jake", None);
         for_a_card.contact = Some(card);
-        let stranger = guest("Josh Lee", Some("josh@lee.com"));
-        assert!(!stranger.matches(&for_a_card), "a Josh with no card is not the card's Josh");
-        let mut josh = guest("Josh Smith", Some("josh@acme.com"));
-        josh.contact = Some(card);
-        assert!(josh.matches(&for_a_card), "by the card, with no address on the task");
-        josh.contact = Some(other);
-        assert!(!josh.matches(&for_a_card), "another card");
-        let mut full = person("Josh Smith", None);
+        let stranger = guest("Jake Lee", Some("jake@lee.com"));
+        assert!(!stranger.matches(&for_a_card), "a Jake with no card is not the card's Jake");
+        let mut jake = guest("Jake Smith", Some("jake@acme.com"));
+        jake.contact = Some(card);
+        assert!(jake.matches(&for_a_card), "by the card, with no address on the task");
+        jake.contact = Some(other);
+        assert!(!jake.matches(&for_a_card), "another card");
+        let mut full = person("Jake Smith", None);
         full.contact = Some(card);
-        assert!(guest("Josh Smith", None).matches(&full), "a whole name still finds them");
+        assert!(guest("Jake Smith", None).matches(&full), "a whole name still finds them");
     }
 
     #[test]
     fn a_task_person_matches_by_full_name_first_name_or_alias() {
-        let mut g = guest("Josh Smith", None);
-        g.aliases = vec!["Joshua".into(), "Big J".into()];
-        assert!(g.matches_text("Josh Smith"));
-        assert!(g.matches_text("josh smith"));
-        assert!(g.matches_text("Josh"), "a first name");
-        assert!(g.matches_text("Joshua"), "an alias");
+        let mut g = guest("Jake Smith", None);
+        g.aliases = vec!["Jacob".into(), "Big J".into()];
+        assert!(g.matches_text("Jake Smith"));
+        assert!(g.matches_text("jake smith"));
+        assert!(g.matches_text("Jake"), "a first name");
+        assert!(g.matches_text("Jacob"), "an alias");
         assert!(g.matches_text("big j"));
-        assert!(!g.matches_text("Joshua Lee"), "a different surname");
-        assert!(!g.matches_text("Jos"), "not a prefix");
+        assert!(!g.matches_text("Jacob Lee"), "a different surname");
+        assert!(!g.matches_text("Jak"), "not a prefix");
         assert!(!g.matches_text(""));
     }
 
     #[test]
     fn a_first_name_is_not_enough_between_two_different_addresses() {
-        let g = guest("Josh Lee", Some("josh@lee.com"));
-        assert!(!g.matches(&person("Josh", Some("josh@acme.com"))), "that is a different Josh");
-        assert!(g.matches(&person("Josh Lee", Some("josh.lee@acme.com"))), "the same name is");
-        assert!(g.matches(&person("Josh", None)), "no address to contradict it");
+        let g = guest("Jake Lee", Some("jake@lee.com"));
+        assert!(!g.matches(&person("Jake", Some("jake@acme.com"))), "that is a different Jake");
+        assert!(g.matches(&person("Jake Lee", Some("jake.lee@acme.com"))), "the same name is");
+        assert!(g.matches(&person("Jake", None)), "no address to contradict it");
     }
 
     #[test]
     fn an_address_spelling_a_name_answers_to_it() {
-        let g = guest("", Some("josh.smith@acme.com"));
-        assert!(g.matches_text("Josh"));
-        assert!(g.matches_text("Josh Smith"));
+        let g = guest("", Some("jake.smith@acme.com"));
+        assert!(g.matches_text("Jake"));
+        assert!(g.matches_text("Jake Smith"));
         let bare = guest("", Some("jsmith@acme.com"));
-        assert!(!bare.matches_text("Josh"), "nothing is made up from an address that says no name");
+        assert!(!bare.matches_text("Jake"), "nothing is made up from an address that says no name");
     }
 
     #[test]
     fn either_of_two_named_people_may_be_the_fuller_name() {
-        let smith = person("Josh Smith", Some("josh@acme.com"));
-        assert!(same_person(&person("Josh", None), &smith));
-        assert!(same_person(&smith, &person("Josh", None)));
-        assert!(same_person(&smith, &person("whoever", Some("JOSH@acme.com"))));
-        assert!(!same_person(&smith, &person("Josh Lee", None)));
-        assert!(!same_person(&person("Josh", Some("j@lee.com")), &smith), "different addresses");
+        let smith = person("Jake Smith", Some("jake@acme.com"));
+        assert!(same_person(&person("Jake", None), &smith));
+        assert!(same_person(&smith, &person("Jake", None)));
+        assert!(same_person(&smith, &person("whoever", Some("JAKE@acme.com"))));
+        assert!(!same_person(&smith, &person("Jake Lee", None)));
+        assert!(!same_person(&person("Jake", Some("j@lee.com")), &smith), "different addresses");
     }
 
     // ---- talking points --------------------------------------------------
 
     #[test]
     fn open_tasks_for_somebody_at_the_meeting_are_talking_points() {
-        let guests = vec![guest("Josh Smith", Some("josh@acme.com")), guest("Petra Raman", None)];
-        let mut older = task_for("Talk about the Q3 budget", &[person("Josh", None)]);
+        let guests = vec![guest("Jake Smith", Some("jake@acme.com")), guest("Petra Raman", None)];
+        let mut older = task_for("Talk about the Q3 budget", &[person("Jake", None)]);
         older.created_at = "2026-11-01T00:00:00Z".parse().unwrap();
         let mut both =
-            task_for("Ask about the launch", &[person("Petra", None), person("Josh", None)]);
+            task_for("Ask about the launch", &[person("Petra", None), person("Jake", None)]);
         both.created_at = "2026-11-02T00:00:00Z".parse().unwrap();
         let elsewhere = task_for("Call Sam", &[person("Sam", None)]);
         let plain = Task::new("Buy milk");
-        let mut finished = task_for("Old point", &[person("Josh", None)]);
+        let mut finished = task_for("Old point", &[person("Jake", None)]);
         finished.set_status(TaskStatus::Done);
 
         let points =
             talking_points_for(&[both.clone(), plain, finished, elsewhere, older.clone()], &guests);
         let texts: Vec<&str> = points.iter().map(|p| p.text.as_str()).collect();
         assert_eq!(texts, ["Talk about the Q3 budget", "Ask about the launch"], "oldest first");
-        assert_eq!(points[0].with, "Josh");
-        assert_eq!(points[1].with, "Petra and Josh");
+        assert_eq!(points[0].with, "Jake");
+        assert_eq!(points[1].with, "Petra and Jake");
         assert_eq!(points[0].task_id, older.id);
         assert!(points.iter().all(|p| !p.done));
     }
 
     #[test]
     fn refreshing_adds_new_points_keeps_ticked_ones_and_drops_deleted_ones() {
-        let guests = vec![guest("Josh Smith", None)];
-        let mut ticked = task_for("Ticked", &[person("Josh", None)]);
-        let deleted = task_for("Deleted", &[person("Josh", None)]);
-        let kept = task_for("Kept", &[person("Josh", None)]);
+        let guests = vec![guest("Jake Smith", None)];
+        let mut ticked = task_for("Ticked", &[person("Jake", None)]);
+        let deleted = task_for("Deleted", &[person("Jake", None)]);
+        let kept = task_for("Kept", &[person("Jake", None)]);
         let held = talking_points_for(&[ticked.clone(), deleted.clone(), kept.clone()], &guests);
         assert_eq!(held.len(), 3);
 
         ticked.set_status(TaskStatus::Done);
-        let added = task_for("Added since", &[person("Josh", None)]);
+        let added = task_for("Added since", &[person("Jake", None)]);
         let now = refresh_points(&held, &[ticked.clone(), kept.clone(), added.clone()], &guests);
 
         let state: Vec<(&str, bool)> = now.iter().map(|p| (p.text.as_str(), p.done)).collect();
@@ -2376,8 +2376,8 @@ mod tests {
 
     #[test]
     fn a_cancelled_point_is_not_kept() {
-        let guests = vec![guest("Josh Smith", None)];
-        let mut task = task_for("Dropped", &[person("Josh", None)]);
+        let guests = vec![guest("Jake Smith", None)];
+        let mut task = task_for("Dropped", &[person("Jake", None)]);
         let held = talking_points_for(std::slice::from_ref(&task), &guests);
         task.set_status(TaskStatus::Cancelled);
         assert!(refresh_points(&held, &[task], &guests).is_empty());
@@ -2409,10 +2409,10 @@ mod tests {
 
     #[test]
     fn an_organisation_is_the_domain_its_people_have_addresses_at() {
-        assert_eq!(organisation_of("Josh@Acme.com").as_deref(), Some("acme.com"));
-        assert_eq!(organisation_of("josh@mail.acme.com").as_deref(), Some("acme.com"));
-        assert_eq!(organisation_of("josh@www.acme.co.uk").as_deref(), Some("acme.co.uk"));
-        assert_eq!(organisation_of("josh@acme.io").as_deref(), Some("acme.io"));
+        assert_eq!(organisation_of("Jake@Acme.com").as_deref(), Some("acme.com"));
+        assert_eq!(organisation_of("jake@mail.acme.com").as_deref(), Some("acme.com"));
+        assert_eq!(organisation_of("jake@www.acme.co.uk").as_deref(), Some("acme.co.uk"));
+        assert_eq!(organisation_of("jake@acme.io").as_deref(), Some("acme.io"));
         assert_eq!(organisation_label("acme.co.uk"), "acme");
         assert_eq!(registrable_domain("a.b.example.com."), "example.com");
     }
@@ -2426,7 +2426,7 @@ mod tests {
             guest("B", Some("b@mail.acme.com")),
             guest("C", Some("c@gmail.com")),
             guest("D", Some("d@known.org")),
-            guest("E", Some("e@viya.example")),
+            guest("E", Some("e@vera.example")),
             guest("F", Some("f@zeta.io")),
             guest("G", Some("g@omega.net")),
         ];
@@ -2519,29 +2519,29 @@ mod tests {
         item.facts.insert("relationship".into(), "Co-founder".into());
         item.facts.insert("company".into(), "Acme".into());
         item.facts.insert(FACT_CIRCLE.into(), "Inner circle".into());
-        item.facts.insert(FACT_ALIASES.into(), "Joshy\nJ".into());
+        item.facts.insert(FACT_ALIASES.into(), "Jakey\nJ".into());
         item
     }
 
     #[test]
     fn a_card_gives_a_person_a_line_and_its_name() {
-        let item = card("Joshua Smith");
+        let item = card("Jacob Smith");
         let mut catch_up = LogEntry::new(item.id, LogEvent::Contact, date(2026, 11, 3), "UTC");
         catch_up.note = "talked about the launch".into();
         catch_up.via = Some(Via::Video);
         let found =
-            PersonFacts::from_card(guest("Josh", Some("josh@acme.com")), &item, &[catch_up]);
-        assert_eq!(found.guest.name, "Joshua Smith");
+            PersonFacts::from_card(guest("Jake", Some("jake@acme.com")), &item, &[catch_up]);
+        assert_eq!(found.guest.name, "Jacob Smith");
         assert_eq!(found.guest.contact, Some(item.id));
-        assert!(found.guest.aliases.contains(&"Josh".to_string()), "what the invitation said");
-        assert!(found.guest.aliases.contains(&"Joshy".to_string()), "the card's own nickname");
+        assert!(found.guest.aliases.contains(&"Jake".to_string()), "what the invitation said");
+        assert!(found.guest.aliases.contains(&"Jakey".to_string()), "the card's own nickname");
         assert_eq!(
             found.line(),
             "Co-founder; works at Acme; Inner circle; last caught up 3 November 2026 on a \
              video call: talked about the launch."
         );
         // The name the invitation used still finds them.
-        assert!(found.guest.matches_text("Josh"));
+        assert!(found.guest.matches_text("Jake"));
     }
 
     #[test]
@@ -2574,28 +2574,28 @@ mod tests {
     // ---- the brief -------------------------------------------------------
 
     fn facts_with_a_person() -> Facts {
-        let mut e = event(&["Josh Smith <josh@acme.com>", "Petra Raman <petra@acme.com>"]);
+        let mut e = event(&["Jake Smith <jake@acme.com>", "Petra Raman <petra@acme.com>"]);
         e.description = "Agenda:\n- Roadmap\n- Hiring".into();
         e.location = "Room 4".into();
         let mut facts = Facts::for_event(&e);
-        let item = card("Josh Smith");
+        let item = card("Jake Smith");
         facts.set_people(vec![
-            PersonFacts::from_card(guest("Josh Smith", Some("josh@acme.com")), &item, &[]),
+            PersonFacts::from_card(guest("Jake Smith", Some("jake@acme.com")), &item, &[]),
             PersonFacts::stranger(guest("Petra Raman", Some("petra@acme.com"))),
         ]);
         facts.talking_points.push(TalkingPoint {
             task_id: TaskId::new(),
             text: "Talk about the budget".into(),
-            with: "Josh".into(),
+            with: "Jake".into(),
             done: false,
         });
         facts.mail.push(MailFact {
             thread_id: "t1".into(),
             subject: "Q3 numbers".into(),
             snippet: "Attached are the numbers".into(),
-            with: "Josh Smith".into(),
+            with: "Jake Smith".into(),
             date: date(2026, 11, 20),
-            from: "Josh Smith".into(),
+            from: "Jake Smith".into(),
             waiting: None,
         });
         facts.last_meeting = Some(LastMeeting::titled(NoteFact {
@@ -2620,7 +2620,7 @@ mod tests {
         assert_eq!(brief.location.as_deref(), Some("Room 4"));
         assert_eq!(brief.agenda, ["Roadmap", "Hiring"]);
         assert_eq!(brief.people.len(), 2);
-        assert_eq!(brief.people[0].name, "Josh Smith");
+        assert_eq!(brief.people[0].name, "Jake Smith");
         assert!(brief.people[0].line.starts_with("Co-founder"), "{:?}", brief.people[0]);
         assert_eq!(brief.people[1].line, "At acme.com.");
         assert_eq!(brief.talking_points.len(), 1);
@@ -2628,7 +2628,7 @@ mod tests {
             brief.context[0].starts_with("Last meeting with these people: \"Design sync 10 Nov\"")
         );
         assert!(
-            brief.context[1].starts_with("Mail with Josh Smith, 20 November 2026"),
+            brief.context[1].starts_with("Mail with Jake Smith, 20 November 2026"),
             "{:?}",
             brief.context
         );
@@ -2678,10 +2678,10 @@ mod tests {
             "summary": format!("  A meeting\non Friday.{hidden} "),
             "agenda": ["- one", "two", "two", "", 7, "three", "4", "5", "6", "7", "8", "9", "10"],
             "people": [
-                { "email": "JOSH@acme.com", "line": "Josh line" },
+                { "email": "JAKE@acme.com", "line": "Jake line" },
                 { "name": "Petra", "line": long },
                 { "name": "Nobody Atall", "line": "made up" },
-                { "email": "josh@acme.com", "line": "second try" },
+                { "email": "jake@acme.com", "line": "second try" },
                 { "email": "petra@acme.com", "line": "" },
             ],
             "context": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
@@ -2693,7 +2693,7 @@ mod tests {
         assert_eq!(w.agenda.len(), MAX_AGENDA);
         assert_eq!(&w.agenda[..3], ["one", "two", "three"], "bullets off, repeats and blanks gone");
         assert_eq!(w.people.len(), 2, "{:?}", w.people);
-        assert_eq!(w.people[0], (0, "Josh line".to_string()));
+        assert_eq!(w.people[0], (0, "Jake line".to_string()));
         assert_eq!(w.people[1].0, 1);
         assert_eq!(w.people[1].1.chars().count(), MAX_LINE_CHARS);
         assert_eq!(w.context.len(), MAX_CONTEXT);
@@ -2704,12 +2704,12 @@ mod tests {
     fn a_name_two_people_answer_to_places_nobody() {
         let mut facts = Facts::for_event(&event(&[]));
         facts.set_people(vec![
-            PersonFacts::stranger(guest("Josh Smith", None)),
-            PersonFacts::stranger(guest("Josh Lee", None)),
+            PersonFacts::stranger(guest("Jake Smith", None)),
+            PersonFacts::stranger(guest("Jake Lee", None)),
         ]);
-        let answer = json!({ "people": [{ "name": "Josh", "line": "which one?" }] });
+        let answer = json!({ "people": [{ "name": "Jake", "line": "which one?" }] });
         assert!(parse_answer(&answer, &facts).people.is_empty());
-        let answer = json!({ "people": [{ "name": "Josh Lee", "line": "this one" }] });
+        let answer = json!({ "people": [{ "name": "Jake Lee", "line": "this one" }] });
         assert_eq!(parse_answer(&answer, &facts).people, [(1, "this one".to_string())]);
     }
 
@@ -2729,9 +2729,9 @@ mod tests {
             "Tuesday 24 November 2026, 18:00\u{2013}18:30 (UTC)",
             "Where: Room 4",
             "Agenda lines found in the invitation:",
-            "- Josh Smith <josh@acme.com> [on the person's Contacts shelf] Co-founder",
+            "- Jake Smith <jake@acme.com> [on the person's Contacts shelf] Co-founder",
             "- Petra Raman <petra@acme.com> [no card] At acme.com.",
-            "with Josh: Talk about the budget",
+            "with Jake: Talk about the budget",
             "Q3 numbers",
             "Design sync 10 Nov",
             "Not looked at: no model is set up",
@@ -2764,12 +2764,12 @@ mod tests {
     const LAST_NOTE: &str = "\
 - **When:** Tuesday 18 November 2026, 15:00\u{2013}15:45 (UTC)
 - **Calendar:** Work
-- **Organizer:** Josh Smith
-- **Spoke:** Sam Weatherby, Josh Smith
+- **Organizer:** Jake Smith
+- **Spoke:** Sam Weatherby, Jake Smith
 - **Join link:** https://meet.example/abc
 
 ## Pricing for the Acme renewal
-- Josh wants 10% off for a two-year term.
+- Jake wants 10% off for a two-year term.
 - Decided: no paid placements for now
 - Open: who owns the migration
 
@@ -2780,14 +2780,14 @@ mod tests {
 ## Next steps
 - **Sam Weatherby:** Send Acme the revised pricing deck, by Fri 21 Nov
 - **Sam Weatherby:** Book the room
-- **Josh Smith:** Get legal sign-off, by 28 Nov
+- **Jake Smith:** Get legal sign-off, by 28 Nov
 - **Dana Reyes:** Fix the login bug
 - **Unassigned:** Order lunch
 ";
 
     fn owner() -> Owner {
         Owner {
-            addresses: ["me@viya.example".to_string()].into_iter().collect(),
+            addresses: ["me@vera.example".to_string()].into_iter().collect(),
             name: "Sam Weatherby".into(),
         }
     }
@@ -2805,7 +2805,7 @@ mod tests {
             LAST_NOTE,
             date(2026, 11, 18),
             &owner(),
-            &["Josh Smith".to_string()],
+            &["Jake Smith".to_string()],
             &tasks,
         )
     }
@@ -2833,7 +2833,7 @@ mod tests {
             [
                 ("Sam Weatherby", "Send Acme the revised pricing deck", true, true),
                 ("Sam Weatherby", "Book the room", true, false),
-                ("Josh Smith", "Get legal sign-off", false, false),
+                ("Jake Smith", "Get legal sign-off", false, false),
                 ("Dana Reyes", "Fix the login bug", false, false),
                 ("Unassigned", "Order lunch", false, false),
             ]
@@ -2856,7 +2856,7 @@ mod tests {
     #[test]
     fn a_note_in_the_old_fixed_buckets_is_read_too() {
         let md = "## Summary\nIt went fine.\n\n## Decisions\n- Ship Friday\n\n\
-                  ## Open questions\n- Who pays?\n\n## Action items\n- [ ] Josh \u{2014} send it \u{2014} 2026-11-20\n";
+                  ## Open questions\n- Who pays?\n\n## Action items\n- [ ] Jake \u{2014} send it \u{2014} 2026-11-20\n";
         let last =
             LastMeeting::read(NoteFact::default(), md, date(2026, 11, 18), &owner(), &[], &[]);
         assert_eq!(last.decided, ["Ship Friday"]);
@@ -2892,16 +2892,16 @@ mod tests {
                 thread_id: "t1".into(),
                 subject: "Q3 numbers".into(),
                 snippet: "Where are they?".into(),
-                with: "Josh Smith".into(),
+                with: "Jake Smith".into(),
                 date: date(2026, 11, 20),
-                from: "Josh Smith".into(),
+                from: "Jake Smith".into(),
                 waiting: waiting(FollowUpKind::Reply, date(2026, 11, 20)),
             },
             MailFact {
                 thread_id: "t2".into(),
                 subject: "Contract".into(),
                 snippet: "Attached.".into(),
-                with: "Josh Smith".into(),
+                with: "Jake Smith".into(),
                 date: date(2026, 11, 14),
                 from: "you".into(),
                 waiting: waiting(FollowUpKind::Nudge, date(2026, 11, 14)),
@@ -2926,10 +2926,10 @@ mod tests {
         assert_eq!(
             facts.open_lines(),
             [
-                "Josh Smith is waiting on your reply about \"Q3 numbers\" (since 20 Nov)",
+                "Jake Smith is waiting on your reply about \"Q3 numbers\" (since 20 Nov)",
                 "You still owe: Send Acme the revised pricing deck (said by 21 Nov; from the 18 Nov meeting)",
-                "Josh Smith took on: Get legal sign-off (said by 28 Nov; from the 18 Nov meeting)",
-                "You are waiting on Josh Smith about \"Contract\" (since 14 Nov)",
+                "Jake Smith took on: Get legal sign-off (said by 28 Nov; from the 18 Nov meeting)",
+                "You are waiting on Jake Smith about \"Contract\" (since 14 Nov)",
                 "Still open from last time: who owns the migration",
             ]
         );
@@ -2945,8 +2945,8 @@ mod tests {
     #[test]
     fn what_a_model_says_is_open_replaces_the_facts_and_nothing_said_is_filled_in() {
         let facts = facts_with_open_loops();
-        let said = Written { open: vec!["You owe Josh the deck.".into()], ..Written::default() };
-        assert_eq!(facts.into_brief(Some(said), Timestamp::now()).open, ["You owe Josh the deck."]);
+        let said = Written { open: vec!["You owe Jake the deck.".into()], ..Written::default() };
+        assert_eq!(facts.into_brief(Some(said), Timestamp::now()).open, ["You owe Jake the deck."]);
         let silent = Written { summary: Some("Renewal".into()), ..Written::default() };
         assert_eq!(facts.into_brief(Some(silent), Timestamp::now()).open, facts.open_lines());
     }
@@ -2956,9 +2956,9 @@ mod tests {
         let prompt = facts_with_open_loops().prompt();
         for want in [
             "Mail with the people coming, newest first:",
-            "- 20 Nov 2026, from Josh Smith: \"Q3 numbers\" \u{2014} Where are they? \
+            "- 20 Nov 2026, from Jake Smith: \"Q3 numbers\" \u{2014} Where are they? \
              [waiting on your reply since 20 Nov]",
-            "- 14 Nov 2026, from you to Josh Smith: \"Contract\" \u{2014} Attached. \
+            "- 14 Nov 2026, from you to Jake Smith: \"Contract\" \u{2014} Attached. \
              [you are waiting on their answer since 14 Nov]",
             "- 12 Nov 2026, from Petra Raman: \"Lunch\"",
             "The last meeting with the same people: \"Design sync\", 18 November 2026",
@@ -2968,7 +2968,7 @@ mod tests {
             "Next steps:",
             "- **You:** Send Acme the revised pricing deck, by 21 Nov (still open in your tasks)",
             "- **You:** Book the room\n",
-            "- **Josh Smith:** Get legal sign-off, by 28 Nov\n",
+            "- **Jake Smith:** Get legal sign-off, by 28 Nov\n",
         ] {
             assert!(prompt.contains(want), "missing {want:?} in:\n{prompt}");
         }
@@ -2980,7 +2980,7 @@ mod tests {
         let facts = facts_with_open_loops();
         let context = facts.context_lines();
         assert!(
-            context.iter().any(|l| l.starts_with("Mail with Josh Smith, 20 November 2026")
+            context.iter().any(|l| l.starts_with("Mail with Jake Smith, 20 November 2026")
                 && l.ends_with("[waiting on your reply since 20 Nov]")),
             "{context:?}"
         );
@@ -2990,12 +2990,12 @@ mod tests {
 
     #[test]
     fn what_the_journal_wrote_is_not_on_a_card_but_the_day_and_the_way_are() {
-        let item = card("Josh Smith");
+        let item = card("Jake Smith");
         let mut log = LogEntry::new(item.id, LogEvent::Contact, date(2026, 11, 3), "UTC");
         log.note = "the divorce".into();
         log.via = Some(Via::Call);
         log.source = Some(crate::library::LogSource::Entry { id: crate::id::EntryId::new() });
-        let found = PersonFacts::from_card(guest("Josh", None), &item, &[log.clone()]);
+        let found = PersonFacts::from_card(guest("Jake", None), &item, &[log.clone()]);
         let line = found.line();
         assert!(!line.contains("divorce"), "{line}");
         assert!(line.contains("last caught up 3 November 2026 by phone"), "{line}");
@@ -3007,7 +3007,7 @@ mod tests {
 
         // The same words typed by hand are the person's to show.
         log.source = None;
-        let typed = PersonFacts::from_card(guest("Josh", None), &item, &[log]);
+        let typed = PersonFacts::from_card(guest("Jake", None), &item, &[log]);
         assert!(typed.line().ends_with("by phone: the divorce."), "{}", typed.line());
     }
 
@@ -3061,17 +3061,17 @@ mod tests {
 
     #[test]
     fn the_last_meeting_is_the_newest_earlier_note_with_somebody_in_common() {
-        let guests = vec![guest("Josh Smith", Some("josh@acme.com"))];
+        let guests = vec![guest("Jake Smith", Some("jake@acme.com"))];
         let before: Timestamp = "2026-11-24T18:00:00Z".parse().unwrap();
         let recordings = vec![
             recording(
                 "old",
-                &["Josh Smith <josh@acme.com>"],
+                &["Jake Smith <jake@acme.com>"],
                 "2026-10-01T10:00:00Z",
                 true,
                 Stage::Done,
             ),
-            recording("newest", &["josh@acme.com"], "2026-11-10T10:00:00Z", true, Stage::Done),
+            recording("newest", &["jake@acme.com"], "2026-11-10T10:00:00Z", true, Stage::Done),
             recording(
                 "other people",
                 &["Sam <sam@x.com>"],
@@ -3079,16 +3079,16 @@ mod tests {
                 true,
                 Stage::Done,
             ),
-            recording("no note", &["josh@acme.com"], "2026-11-21T10:00:00Z", false, Stage::Done),
+            recording("no note", &["jake@acme.com"], "2026-11-21T10:00:00Z", false, Stage::Done),
             recording(
                 "unfinished",
-                &["josh@acme.com"],
+                &["jake@acme.com"],
                 "2026-11-22T10:00:00Z",
                 true,
                 Stage::Recording,
             ),
-            recording("later", &["josh@acme.com"], "2026-11-25T10:00:00Z", true, Stage::Done),
-            recording("evt-1", &["josh@acme.com"], "2026-11-23T10:00:00Z", true, Stage::Done),
+            recording("later", &["jake@acme.com"], "2026-11-25T10:00:00Z", true, Stage::Done),
+            recording("evt-1", &["jake@acme.com"], "2026-11-23T10:00:00Z", true, Stage::Done),
         ];
         let found = last_meeting_with(&recordings, &guests, "evt-1", before, LAST_MEETING_DAYS);
         assert_eq!(found.map(|r| r.title.as_str()), Some("Meeting newest"));

@@ -11925,7 +11925,7 @@
             "description": "What this task is *for*. `None` means \"whatever the project is for\",\nwhich is the usual case and the reason the field is cheap to leave\nalone."
           },
           "raiseWith": {
-            "description": "Who this is to be raised with: \"talk about the budget with Josh when\nI meet him next\". The brief before the next meeting with any of them\nlists it (`crate::meeting::brief`), and ticking it off there completes\nthe task. Empty for an ordinary task.",
+            "description": "Who this is to be raised with: \"talk about the budget with Jake when\nI meet him next\". The brief before the next meeting with any of them\nlists it (`crate::meeting::brief`), and ticking it off there completes\nthe task. Empty for an ordinary task.",
             "items": {
               "$ref": "#/$defs/TaskPerson"
             },
@@ -12023,7 +12023,7 @@
             ]
           },
           "name": {
-            "description": "Their name as it was said: \"Josh\".",
+            "description": "Their name as it was said: \"Jake\".",
             "type": "string"
           }
         },
@@ -16077,7 +16077,7 @@
             ]
           },
           "name": {
-            "description": "Their name as it was said: \"Josh\".",
+            "description": "Their name as it was said: \"Jake\".",
             "type": "string"
           }
         },
@@ -16279,7 +16279,7 @@
         "description": "What this task is *for*. `None` means \"whatever the project is for\",\nwhich is the usual case and the reason the field is cheap to leave\nalone."
       },
       "raiseWith": {
-        "description": "Who this is to be raised with: \"talk about the budget with Josh when\nI meet him next\". The brief before the next meeting with any of them\nlists it (`crate::meeting::brief`), and ticking it off there completes\nthe task. Empty for an ordinary task.",
+        "description": "Who this is to be raised with: \"talk about the budget with Jake when\nI meet him next\". The brief before the next meeting with any of them\nlists it (`crate::meeting::brief`), and ticking it off there completes\nthe task. Empty for an ordinary task.",
         "items": {
           "$ref": "#/$defs/TaskPerson"
         },

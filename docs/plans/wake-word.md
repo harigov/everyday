@@ -238,7 +238,7 @@ A scratch probe (not committed) spoke six lines in Phonon and in Kokoro into
 the real listener (`Service::wake_open`, the speech kit's detector and
 Parakeet): "Siri, type I won't be available tomorrow. I can attend the meeting
 on Friday." woke it with the whole request; "Hey Siri, what's on my calendar
-this afternoon?" and "Karla, remind me to call Josh at five." woke it; "Siri."
+this afternoon?" and "Karla, remind me to call Jake at five." woke it; "Siri."
 woke it with nothing after; "I asked Siri about it yesterday" and "That was
 really good karma, I think" did not. 12 of 12, after the tail above (11 before).
 

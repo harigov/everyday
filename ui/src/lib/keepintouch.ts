@@ -82,7 +82,7 @@ export function catchUpSource(source: LogSource | null | undefined): string {
 }
 
 /**
- * A "which Ravi?" proposal answered with one of them: the record to accept,
+ * A "which Rafa?" proposal answered with one of them: the record to accept,
  * naming the person chosen. `null` for somebody who is not one of the choices.
  */
 export function choose(proposed: ProposedLog, itemId: string): ProposedLog | null {

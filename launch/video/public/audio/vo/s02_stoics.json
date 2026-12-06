@@ -1,0 +1,61 @@
+{
+ "text": "She says the Stoics were mostly about control. Is that fair?",
+ "words": [
+  {
+   "word": "She",
+   "start": 0.02,
+   "end": 0.182
+  },
+  {
+   "word": "says",
+   "start": 0.263,
+   "end": 0.426
+  },
+  {
+   "word": "the",
+   "start": 0.507,
+   "end": 0.588
+  },
+  {
+   "word": "Stoics",
+   "start": 0.669,
+   "end": 1.156
+  },
+  {
+   "word": "were",
+   "start": 1.237,
+   "end": 1.481
+  },
+  {
+   "word": "mostly",
+   "start": 1.683,
+   "end": 1.886
+  },
+  {
+   "word": "about",
+   "start": 2.049,
+   "end": 2.211
+  },
+  {
+   "word": "control.",
+   "start": 2.535,
+   "end": 2.86
+  },
+  {
+   "word": "Is",
+   "start": 3.31,
+   "end": 3.495
+  },
+  {
+   "word": "that",
+   "start": 3.588,
+   "end": 3.68
+  },
+  {
+   "word": "fair?",
+   "start": 3.772,
+   "end": 4.05
+  }
+ ],
+ "duration": 4.11
+}

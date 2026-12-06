@@ -1,0 +1,21 @@
+{
+ "text": "Yes, do that.",
+ "words": [
+  {
+   "word": "Yes,",
+   "start": 0.02,
+   "end": 0.53
+  },
+  {
+   "word": "do",
+   "start": 0.78,
+   "end": 0.983
+  },
+  {
+   "word": "that.",
+   "start": 1.084,
+   "end": 1.49
+  }
+ ],
+ "duration": 1.55
+}

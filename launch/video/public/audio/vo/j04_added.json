@@ -1,0 +1,46 @@
+{
+ "text": "Added. It'll be on your brief for Thursday.",
+ "words": [
+  {
+   "word": "Added.",
+   "start": 0.02,
+   "end": 0.45
+  },
+  {
+   "word": "It'll",
+   "start": 0.91,
+   "end": 1.076
+  },
+  {
+   "word": "be",
+   "start": 1.16,
+   "end": 1.243
+  },
+  {
+   "word": "on",
+   "start": 1.326,
+   "end": 1.409
+  },
+  {
+   "word": "your",
+   "start": 1.492,
+   "end": 1.575
+  },
+  {
+   "word": "brief",
+   "start": 1.659,
+   "end": 1.991
+  },
+  {
+   "word": "for",
+   "start": 2.075,
+   "end": 2.158
+  },
+  {
+   "word": "Thursday.",
+   "start": 2.449,
+   "end": 2.74
+  }
+ ],
+ "duration": 2.8
+}

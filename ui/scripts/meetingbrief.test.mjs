@@ -4,7 +4,7 @@
 // below are the ones `parse_attendee`'s own test in `meeting/identify.rs`
 // holds, and what `said` does with them -- because the brief before a meeting
 // finds the person among its guests by address as well as by name. A
-// `Josh Smith <josh@acme.com>` kept whole as a name would never be found.
+// `Jake Smith <jake@acme.com>` kept whole as a name would never be found.
 
 import { load, makeCheck } from './harness.mjs'
 
@@ -41,19 +41,19 @@ check('an at-sign in a phrase is a name', m.parseAttendee('lunch @ noon'), { nam
 
 // ── as a person is stored ────────────────────────────────────────────────
 
-check('Josh', m.personSaid('Josh'), { name: 'Josh' })
-check('Josh, with room around him', m.personSaid('  Josh  '), { name: 'Josh' })
-check('a name and an address', m.personSaid('Josh Smith <josh@acme.com>'), {
-  name: 'Josh Smith',
-  email: 'josh@acme.com',
+check('Jake', m.personSaid('Jake'), { name: 'Jake' })
+check('Jake, with room around him', m.personSaid('  Jake  '), { name: 'Jake' })
+check('a name and an address', m.personSaid('Jake Smith <jake@acme.com>'), {
+  name: 'Jake Smith',
+  email: 'jake@acme.com',
 })
-check('a bare address is its own name', m.personSaid('Josh@Acme.com'), {
-  name: 'josh@acme.com',
-  email: 'josh@acme.com',
+check('a bare address is its own name', m.personSaid('Jake@Acme.com'), {
+  name: 'jake@acme.com',
+  email: 'jake@acme.com',
 })
-check('an address in brackets is its own name', m.personSaid('<josh@acme.com>'), {
-  name: 'josh@acme.com',
-  email: 'josh@acme.com',
+check('an address in brackets is its own name', m.personSaid('<jake@acme.com>'), {
+  name: 'jake@acme.com',
+  email: 'jake@acme.com',
 })
 check('nothing typed is no name', m.personSaid('').name, '')
 check('empty brackets are no name', m.personSaid('<>').name, '')

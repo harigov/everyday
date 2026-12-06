@@ -1440,8 +1440,8 @@ mod keyless_tests {
             vault_dir: layout.vault.clone(),
             person: PersonInfo {
                 user_id: key.user().to_string(),
-                handle: "asha".into(),
-                display_name: "Asha".into(),
+                handle: "alma".into(),
+                display_name: "Alma".into(),
                 is_admin: false,
             },
         }
@@ -1511,7 +1511,7 @@ mod keyless_tests {
                 .unwrap();
             assert!(done.used_backup_header, "nothing on disk to keep");
             assert!(done.kept_old.is_none());
-            assert_eq!(done.restore.server.as_ref().unwrap().handle, "asha");
+            assert_eq!(done.restore.server.as_ref().unwrap().handle, "alma");
         });
 
         let back = jatayu_vault::open(&layout.vault).unwrap();
@@ -1806,8 +1806,8 @@ mod keyless_tests {
         let people = Arc::new(Fixed {
             people: vec![crate::backup::server::BackupPerson {
                 id: user,
-                handle: "asha".into(),
-                display_name: "Asha".into(),
+                handle: "alma".into(),
+                display_name: "Alma".into(),
                 is_admin: false,
                 active: true,
                 layout: layout.clone(),

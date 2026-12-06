@@ -13,7 +13,7 @@
 //! a gender, roughly where somebody lives, and a paragraph in their own words
 //! about their work, their family and what they care about.
 //!
-//! Facts that *do* change are memories -- "I moved to Boston", "Ravi is my
+//! Facts that *do* change are memories -- "I moved to Boston", "Rafa is my
 //! brother-in-law now", "I have stopped drinking". The assistant writes those
 //! itself, and they are capped, evictable and dated. This is typed in
 //! Settings, and the assistant changes it only when told to in so many words

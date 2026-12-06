@@ -1,0 +1,25 @@
+{
+  "name": "jatayu-launch-film",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "node scripts/render.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.548",
+    "@remotion/google-fonts": "4.0.548",
+    "@remotion/media-utils": "4.0.548",
+    "@remotion/transitions": "4.0.548",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "remotion": "4.0.548",
+    "simple-icons": "^16.39.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.8",
+    "playwright-core": "1.62",
+    "puppeteer-core": "^24.43.1",
+    "typescript": "5.8.3"
+  }
+}

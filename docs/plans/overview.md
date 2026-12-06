@@ -57,7 +57,7 @@ Three things, in dependency order:
 
 1. **Roles and goals.** A *role* is who you are being — parent, engineer,
    partner, yourself. A *goal* is an outcome under a role with a horizon:
-   "Viya rides without stabilisers by spring", under parent. Both are records
+   "Vera rides without stabilisers by spring", under parent. Both are records
    in the vault. Neither is a project. Any record that represents effort or
    attention — a project, a task, a block of time, an entry, a shelf item, a
    tracker, a subscribed calendar — can point at a goal, or straight at a

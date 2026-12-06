@@ -185,7 +185,7 @@ How to write, so the notes read at a glance:
   nobody took it on, its owner is \"Unassigned\"; when a voice nobody could \
   name took it on, it is \"Unassigned\" too, and the step ends with \"(offered \
   by someone on the call)\".
-- When somebody is asked by name (\"Josh, can you send the deck?\") and the \
+- When somebody is asked by name (\"Jake, can you send the deck?\") and the \
   reply accepts (\"sure\", \"on it\", \"I'll do that\"), the step belongs to \
   the person named, even when the voice that accepted carries an \"Unknown\" \
   label: the name in the question says who was asked. Someone who answers \
@@ -642,7 +642,7 @@ impl Roster<'_> {
 
     /// One owner, single: "Unassigned", the owner's own "You"/"Me", an
     /// allowed address, an allowed name whole (any case) or the unique first
-    /// name of one, a name said on the call (a person addressed as "Josh,
+    /// name of one, a name said on the call (a person addressed as "Jake,
     /// can you...", invited or not), or a team or company named there.
     fn one(&self, name: &str) -> bool {
         let name = name.trim().trim_matches('*').trim();
@@ -815,7 +815,7 @@ fn settle_row(line: &str, column: usize, roster: &Roster) -> Option<String> {
 /// whole and without regard to case, or the first name of exactly one of
 /// them; and any name whose words were all said on the call (`heard`, the
 /// transcript text the note was written from, matched as whole words), since
-/// a person addressed as "Josh, can you..." is a real owner even when not
+/// a person addressed as "Jake, can you..." is a real owner even when not
 /// invited or labelled, and likewise a team or company named there. What is
 /// rewritten: a voice's label ("Unknown 2", "Speaker 1", "Others",
 /// "Someone", "Somebody", "Them") and a name found in neither place.
@@ -1071,7 +1071,7 @@ mod tests {
     #[test]
     fn action_items_are_given_to_the_person_asked_by_name() {
         let req = summarise(&context("## Next steps", ""), "A: hi\n");
-        assert!(req.system.contains("Josh, can you send the deck?"), "{}", req.system);
+        assert!(req.system.contains("Jake, can you send the deck?"), "{}", req.system);
         assert!(req.system.contains("belongs to the person named"), "{}", req.system);
     }
 
@@ -1407,16 +1407,16 @@ mod owner_tests {
 
     #[test]
     fn a_person_addressed_by_name_on_the_call_is_kept() {
-        let heard = "Josh, can you send Acme the numbers? Sure. The Platform Team will help.";
-        let body = "## Next steps\n- **Josh:** Send Acme the numbers\n\
+        let heard = "Jake, can you send Acme the numbers? Sure. The Platform Team will help.";
+        let body = "## Next steps\n- **Jake:** Send Acme the numbers\n\
             - **Platform Team:** Help\n- **Zed:** Invented\n";
         let out = settle_owners(body, &allowed(), heard);
         assert_eq!(
             out,
-            "## Next steps\n- **Josh:** Send Acme the numbers\n\
+            "## Next steps\n- **Jake:** Send Acme the numbers\n\
             - **Platform Team:** Help\n- **Unassigned:** Invented\n"
         );
-        // Whole words only: "Jo" is not in "Josh".
+        // Whole words only: "Jo" is not in "Jake".
         assert!(settle_owners("## Next steps\n- **Jo:** x\n", &[], heard).contains("Unassigned"));
     }
 

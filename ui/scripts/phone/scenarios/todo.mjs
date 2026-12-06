@@ -450,7 +450,7 @@ const scenarios = [
   {
     name: 'goal-projects-empty',
     run: async (ctx) => {
-      await goTo(ctx, /Viya rides without stabilisers/)
+      await goTo(ctx, /Vera rides without stabilisers/)
     },
   },
 ]

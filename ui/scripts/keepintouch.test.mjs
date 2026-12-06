@@ -1,5 +1,5 @@
 // How keeping in touch is put into words, and the one thing the interface
-// decides for itself: which person a "which Ravi?" answer names.
+// decides for itself: which person a "which Rafa?" answer names.
 
 import { load, makeCheck } from './harness.mjs'
 
@@ -36,10 +36,10 @@ check(
 const asked = {
   log: { id: 'l1', itemId: 'a', event: 'revisited', date: '2026-11-05', tz: 'UTC', note: '' },
   candidates: [
-    { itemId: 'a', name: 'Ravi Kumar' },
-    { itemId: 'b', name: 'Ravi Menon' },
+    { itemId: 'a', name: 'Rafa Kumar' },
+    { itemId: 'b', name: 'Rafa Menon' },
   ],
-  askedAs: 'Ravi',
+  askedAs: 'Rafa',
 }
 check('choosing names the person', choose(asked, 'b').log.itemId, 'b')
 check('and leaves the proposal as it was', asked.log.itemId, 'a')

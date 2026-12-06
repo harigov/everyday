@@ -128,7 +128,7 @@
             "type": "string"
           },
           "person": {
-            "description": "Who it is to be raised with: a name (\"Josh\") or an email address. It is kept as it was said.",
+            "description": "Who it is to be raised with: a name (\"Jake\") or an email address. It is kept as it was said.",
             "type": "string"
           },
           "point": {

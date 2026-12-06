@@ -110,7 +110,7 @@ fn goal_round_trips_and_filters(store: &dyn JournalStore) {
     let parent = seeded_area(store, "Parent");
     let work = seeded_area(store, "Work");
 
-    let mut riding = Goal::new(parent.id, "Viya rides without stabilisers");
+    let mut riding = Goal::new(parent.id, "Vera rides without stabilisers");
     riding.notes = "start on the grass".into();
     riding.horizon = Some(date(2027, 3, 1));
     riding.sort_order = 1;
@@ -602,7 +602,7 @@ fn unicode_survives_a_purpose_round_trip(store: &dyn JournalStore) {
     p.put_area(&area).unwrap();
     assert_eq!(p.get_area(area.id).unwrap().name, "親 · роль · 🧭");
 
-    let mut goal = Goal::new(area.id, "Viya lernt Fahrrad fahren 🚲");
+    let mut goal = Goal::new(area.id, "Vera lernt Fahrrad fahren 🚲");
     goal.notes = "auf dem Gras anfangen".into();
     p.put_goal(&goal).unwrap();
     assert_eq!(p.get_goal(goal.id).unwrap(), goal);

@@ -390,7 +390,7 @@ pub(super) static TOOLS: &[Tool] = &[
                     (
                         "person",
                         text(
-                            "Who it is to be raised with: a name (\"Josh\") or an email address. \
+                            "Who it is to be raised with: a name (\"Jake\") or an email address. \
                              It is kept as it was said."
                         )
                     ),
@@ -406,7 +406,7 @@ pub(super) static TOOLS: &[Tool] = &[
                 &["person", "point"]
             ),
             "Note something to bring up with somebody the next time they meet: 'let me talk \
-             about the budget with Josh when I meet him next', 'I need to ask Petra about the \
+             about the budget with Jake when I meet him next', 'I need to ask Petra about the \
              launch'. It is a task with that person on it, listed on the brief before their next \
              meeting with them and ticked off there, which completes it. It is not a reminder at \
              a time: for 'remind me at five' use create_task with remind_time. If more than one \
@@ -1077,9 +1077,9 @@ fn build_delete_task(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Built> {
 ///
 /// An address is matched to the card that holds it; a name to the card of
 /// that name or nickname, or whose name has it among its words -- but only if
-/// exactly one fits. Two Joshes is a question for the person, not a guess:
+/// exactly one fits. Two Jakes is a question for the person, not a guess:
 /// the point is still made, against the name alone, which will come up at any
-/// meeting a Josh is at, and the answer says so, so the assistant can ask
+/// meeting a Jake is at, and the answer says so, so the assistant can ask
 /// which one and the person give an address.
 ///
 /// Only the card's id is kept, and the address only when it was given. A

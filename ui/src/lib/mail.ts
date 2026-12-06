@@ -121,7 +121,7 @@ export function formatSenders(participants: MailAddress[], max = 2): string {
 }
 
 /**
- * What a person is called in a thread: "Josh" for Josh Grischkan, "Dustin" for
+ * What a person is called in a thread: "Jake" for Jake Grischkan, "Dustin" for
  * "Cook, Dustin", and whatever comes before the `@` for someone who gave no
  * name. A long thread is read by who is talking, and the same few first names
  * say that with less to read past.

@@ -217,7 +217,7 @@ assistant's tab.
 |---|---|---|
 | **T1** | **A `Purpose` on capture** | The field that makes "where did my week go" answerable is the field least likely to be filled at 9am while typing a task. Proposing it from the title against the existing roles and goals is a short, closed-vocabulary classification — the cheapest kind of job there is, and the one with the most downstream leverage |
 | **T2** | What the sigil grammar could not parse | Do **not** replace `quickadd.ts`. The grammar is deterministic, offline, instant and tested, and it is *better* than a model for the lines it handles. Ask the quick model only about the residue: a line that parsed to no fields and still reads like it has a date in it. The parsed reading arrives as a chip after the task exists |
-| **T3** | Subtasks for a task that is plainly a project | "Plan Viya's birthday" → six subtasks, proposed, editable, discarded in one press |
+| **T3** | Subtasks for a task that is plainly a project | "Plan Vera's birthday" → six subtasks, proposed, editable, discarded in one press |
 | **T4** | An estimate | `~90m` proposed from the title *and* the actual time blocks on tasks that resembled it — grounded in this vault, not in the model's prior |
 | **T5** | Tag hygiene | Offering to merge `#travel` and `#trips`, once, in settings |
 

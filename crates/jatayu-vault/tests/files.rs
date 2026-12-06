@@ -864,7 +864,7 @@ fn tags_and_people_are_trimmed_and_deduplicated_and_checked() {
             &[f.id],
             &FileUpdate {
                 tags: Some(vec![" Travel ".into(), "travel".into(), "Food".into(), "".into()]),
-                people: Some(vec!["Asha".into(), "asha".into()]),
+                people: Some(vec!["Alma".into(), "alma".into()]),
                 caption: Some("by the harbour".into()),
                 place: Some(" Lisbon ".into()),
                 ..Default::default()
@@ -872,7 +872,7 @@ fn tags_and_people_are_trimmed_and_deduplicated_and_checked() {
         )
         .unwrap();
     assert_eq!(updated[0].tags, ["Travel", "Food"], "the first spelling wins");
-    assert_eq!(updated[0].people, ["Asha"]);
+    assert_eq!(updated[0].people, ["Alma"]);
     assert_eq!(updated[0].caption, "by the harbour");
     assert_eq!(updated[0].place.as_deref(), Some("Lisbon"));
 
@@ -884,7 +884,7 @@ fn tags_and_people_are_trimmed_and_deduplicated_and_checked() {
                 add_tags: vec!["FOOD".into(), "Beach".into()],
                 remove_tags: vec!["travel".into()],
                 add_people: vec!["Ben".into()],
-                remove_people: vec!["ASHA".into()],
+                remove_people: vec!["ALMA".into()],
                 place: Some("".into()),
                 ..Default::default()
             },
@@ -1061,7 +1061,7 @@ fn a_query_filters_in_the_store_and_in_the_vault_and_pages_after_both() {
         .update_files(
             &[b.id],
             &FileUpdate {
-                people: Some(vec!["Asha".into()]),
+                people: Some(vec!["Alma".into()]),
                 caption: Some("Sunset".into()),
                 ..Default::default()
             },
@@ -1095,7 +1095,7 @@ fn a_query_filters_in_the_store_and_in_the_vault_and_pages_after_both() {
     assert_eq!(page.total, 2);
     assert!(ids(&page.files).contains(&a.id) && ids(&page.files).contains(&d.id));
 
-    let person = FileQuery { person: Some("ASHA".into()), ..Default::default() };
+    let person = FileQuery { person: Some("ALMA".into()), ..Default::default() };
     assert_eq!(ids(&w.vault.files(&person).unwrap().files), vec![b.id]);
     let place = FileQuery { place: Some("lisbon".into()), ..Default::default() };
     assert_eq!(ids(&w.vault.files(&place).unwrap().files), vec![c.id]);
@@ -1152,8 +1152,8 @@ fn the_sidebars_facets_count_live_visible_files_most_used_first() {
             )
             .unwrap();
     };
-    tag(&files[0], &["Travel", "Food"], &["Asha"]);
-    tag(&files[1], &["travel"], &["Asha", "Ben"]);
+    tag(&files[0], &["Travel", "Food"], &["Alma"]);
+    tag(&files[1], &["travel"], &["Alma", "Ben"]);
     tag(&files[2], &["Food", "Travel"], &[]);
     tag(&files[3], &["Secret"], &["Hidden Person"]);
     w.vault
@@ -1195,7 +1195,7 @@ fn the_sidebars_facets_count_live_visible_files_most_used_first() {
         f.iter().map(|x| (x.name.clone(), x.count)).collect()
     };
     assert_eq!(pairs(&facets.tags), [("Travel".to_string(), 3), ("Food".to_string(), 2)]);
-    assert_eq!(pairs(&facets.people), [("Asha".to_string(), 2), ("Ben".to_string(), 1)]);
+    assert_eq!(pairs(&facets.people), [("Alma".to_string(), 2), ("Ben".to_string(), 1)]);
     assert!(facets.places.is_empty());
     assert_eq!(pairs(&facets.years), [("2023".to_string(), 2), ("2021".to_string(), 1)]);
     assert_eq!(

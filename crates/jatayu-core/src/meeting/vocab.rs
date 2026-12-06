@@ -927,7 +927,7 @@ mod tests {
     #[test]
     fn respell_leaves_short_words_and_short_names_alone() {
         let w = words(&["Jose Li", "Mark Hall", "Grant Wu"], &[], &[]);
-        let text = "Josh met Mary in Hull. Gran came.";
+        let text = "Jake met Mary in Hull. Gran came.";
         assert_eq!(respell(text, &w, &HashSet::new()), text);
     }
 

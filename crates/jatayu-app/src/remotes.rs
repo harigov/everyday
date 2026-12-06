@@ -514,13 +514,13 @@ mod tests {
     #[test]
     fn another_person_on_the_same_server_is_another_pairing() {
         let mut first = paired("a", "Home", "10.0.0.2:7397", "ab12");
-        first.user = "asha".into();
+        first.user = "alma".into();
         let mut second = paired("b", "Home", "10.0.0.2:7397", "ab12");
-        second.user = "ravi".into();
-        // A shared laptop: signing in as Ravi must not replace Asha's row.
+        second.user = "rafa".into();
+        // A shared laptop: signing in as Rafa must not replace Alma's row.
         assert!(!same_server(&first, &second));
         // The same person signing in again is the same pairing.
-        second.user = "asha".into();
+        second.user = "alma".into();
         assert!(same_server(&first, &second));
         // A personal pairing and a person's on one address are not the same.
         assert!(!same_server(&first, &paired("c", "Home", "10.0.0.2:7397", "ab12")));
@@ -530,11 +530,11 @@ mod tests {
     #[test]
     fn the_device_key_account_names_server_person_and_device() {
         let mut c = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
-        c.user = "asha".into();
-        assert_eq!(unlock_account(&c), "device-unlock:ab12:asha:dev1");
+        c.user = "alma".into();
+        assert_eq!(unlock_account(&c), "device-unlock:ab12:alma:dev1");
         // Nothing pinned: the address stands in for the certificate.
         c.fingerprint.clear();
-        assert_eq!(unlock_account(&c), "device-unlock:10.0.0.2:7397:asha:dev1");
+        assert_eq!(unlock_account(&c), "device-unlock:10.0.0.2:7397:alma:dev1");
         // Never the account a token or an autounlock key is filed under.
         assert_ne!(unlock_account(&c), c.id);
         assert!(!unlock_account(&c).starts_with("vault-key:"));
@@ -553,20 +553,20 @@ mod tests {
 
     #[test]
     fn the_admin_token_is_filed_under_the_server_and_not_a_person_or_a_device() {
-        let mut asha = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
-        asha.user = "asha".into();
-        let mut ravi = paired("dev2", "Home", "100.64.0.9:7397", "ab12");
-        ravi.user = "ravi".into();
+        let mut alma = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
+        alma.user = "alma".into();
+        let mut rafa = paired("dev2", "Home", "100.64.0.9:7397", "ab12");
+        rafa.user = "rafa".into();
         // Two people on one laptop, reaching one server: one token.
-        assert_eq!(admin_account(&asha), "admin-token:ab12");
-        assert_eq!(admin_account(&asha), admin_account(&ravi));
+        assert_eq!(admin_account(&alma), "admin-token:ab12");
+        assert_eq!(admin_account(&alma), admin_account(&rafa));
         // Nothing pinned: the address stands in for the certificate.
         let unpinned = paired("dev3", "Home", "10.0.0.2:7397", "");
         assert_eq!(admin_account(&unpinned), "admin-token:10.0.0.2:7397");
         // Never the account a device token, a vault key or a device's half of one
         // is filed under.
-        for other in [admin_account(&asha), admin_account(&unpinned)] {
-            assert_ne!(other, asha.id);
+        for other in [admin_account(&alma), admin_account(&unpinned)] {
+            assert_ne!(other, alma.id);
             assert!(!other.starts_with("vault-key:"));
             assert!(!other.starts_with("device-unlock:"));
         }
@@ -574,16 +574,16 @@ mod tests {
 
     #[test]
     fn forgetting_one_person_keeps_the_servers_token_until_the_last_row_goes() {
-        let mut asha = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
-        asha.user = "asha".into();
-        let mut ravi = paired("dev2", "Home", "10.0.0.2:7397", "ab12");
-        ravi.user = "ravi".into();
+        let mut alma = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
+        alma.user = "alma".into();
+        let mut rafa = paired("dev2", "Home", "10.0.0.2:7397", "ab12");
+        rafa.user = "rafa".into();
         let elsewhere = paired("dev3", "Work", "10.0.0.9:7397", "cd34");
-        // Ravi's row is still there when Asha's goes.
-        assert!(server_still_paired(&[ravi.clone(), elsewhere.clone()], &asha));
+        // Rafa's row is still there when Alma's goes.
+        assert!(server_still_paired(&[rafa.clone(), elsewhere.clone()], &alma));
         // Only another server's row is left.
-        assert!(!server_still_paired(&[elsewhere], &ravi));
-        assert!(!server_still_paired(&[], &ravi));
+        assert!(!server_still_paired(&[elsewhere], &rafa));
+        assert!(!server_still_paired(&[], &rafa));
     }
 
     #[test]

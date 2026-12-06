@@ -1008,17 +1008,17 @@ const items: Item[] = [
     createdAt: iso(200),
   }),
   seedItem({
-    id: 'i-ravi-k',
+    id: 'i-rafa-k',
     kindId: 'k-contact',
-    title: 'Ravi Kumar',
+    title: 'Rafa Kumar',
     status: 'active',
     facts: { relationship: 'Friend', circle: 'Close', phone: '+44 20 7946 0100' },
     createdAt: iso(200),
   }),
   seedItem({
-    id: 'i-ravi-m',
+    id: 'i-rafa-m',
     kindId: 'k-contact',
-    title: 'Ravi Menon',
+    title: 'Rafa Menon',
     status: 'active',
     facts: { relationship: 'Colleague', circle: 'Occasional' },
     createdAt: iso(200),
@@ -1136,8 +1136,8 @@ const logs: LogEntry[] = [
     updatedAt: iso(26),
   },
   {
-    id: 'l-ravi-k',
-    itemId: 'i-ravi-k',
+    id: 'l-rafa-k',
+    itemId: 'i-rafa-k',
     event: 'contact',
     date: day(12),
     tz: 'Europe/London',
@@ -3211,7 +3211,7 @@ const events: CalendarEvent[] = [
     attendees: [
       'Petra Raman <petra@example.com>',
       'Marcus Webb <marcus.webb@example.com>',
-      'Josh Okafor <josh@northwind.example>',
+      'Jake Okafor <jake@northwind.example>',
       'me@gmail.com',
     ],
   }),
@@ -3878,7 +3878,7 @@ const goals: Goal[] = [
   goal('g-ship', 'r-work', 'Ship the vault rewrite', 'active', ahead(60), 0),
   goal('g-hire', 'r-work', 'Hire a second engineer', 'paused', null, 1),
   goal('g-review', 'r-work', 'Finish the pay review', 'done', null, 2),
-  goal('g-bike', 'r-parent', 'Viya rides without stabilisers', 'active', ahead(180), 0),
+  goal('g-bike', 'r-parent', 'Vera rides without stabilisers', 'active', ahead(180), 0),
   goal('g-run', 'r-health', 'Run 10k without stopping', 'active', ahead(90), 0),
   // Nothing points at this one, which is what makes it the interesting row:
   // the Overview has to say "not touched since March" well.
@@ -4602,7 +4602,7 @@ const proposals: Proposal[] = [
     updatedAt: iso(0),
   },
   {
-    id: 'prop-which-ravi',
+    id: 'prop-which-rafa',
     kind: 'log',
     payload: {
       type: 'create',
@@ -4610,8 +4610,8 @@ const proposals: Proposal[] = [
         kind: 'log',
         value: {
           log: {
-            id: 'l-prop-ravi',
-            itemId: 'i-ravi-k',
+            id: 'l-prop-rafa',
+            itemId: 'i-rafa-k',
             event: 'contact',
             date: day(1),
             tz: 'Europe/London',
@@ -4622,14 +4622,14 @@ const proposals: Proposal[] = [
             updatedAt: iso(0),
           },
           candidates: [
-            { itemId: 'i-ravi-k', name: 'Ravi Kumar' },
-            { itemId: 'i-ravi-m', name: 'Ravi Menon' },
+            { itemId: 'i-rafa-k', name: 'Rafa Kumar' },
+            { itemId: 'i-rafa-m', name: 'Rafa Menon' },
           ],
-          askedAs: 'Ravi',
+          askedAs: 'Rafa',
         },
       },
     },
-    caption: 'Which Ravi were you in touch with yesterday?',
+    caption: 'Which Rafa were you in touch with yesterday?',
     why: 'Talked about the move',
     about: { kind: 'entry', id: 'e-1' },
     madeBy: { type: 'keepInTouch' },
@@ -5756,7 +5756,7 @@ export const mockInvoke = async <T>(
         // pretending to have paired devices here would be a screen that could
         // never be exercised against anything.
         remotes: [],
-        remote: MOCK_MULTI_USER ? mockConnection('asha') : null,
+        remote: MOCK_MULTI_USER ? mockConnection('alma') : null,
         // No keychain in a browser, and nothing to keep a key in, so the
         // switch itself always refuses -- see `set_opens_itself` below. The
         // state it leads to is still worth previewing, the same way

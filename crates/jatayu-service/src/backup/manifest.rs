@@ -185,8 +185,8 @@ mod tests {
     fn a_servers_manifest_says_whose_it_is() {
         let info = ServerInfo {
             user_id: "user_1".into(),
-            handle: "asha".into(),
-            display_name: "Asha".into(),
+            handle: "alma".into(),
+            display_name: "Alma".into(),
             is_admin: false,
             vault_id: None,
             header_created_at: "2026-01-01T00:00:00Z".parse().unwrap(),

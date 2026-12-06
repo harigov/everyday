@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn a_record_survives_being_written_and_read() {
         let dir = tempfile::tempdir().unwrap();
-        let mut manifest = Manifest::new(&connection("dev1", "asha"));
+        let mut manifest = Manifest::new(&connection("dev1", "alma"));
         manifest.base.push(Base {
             id: FileId::parse("00000000-0000-7000-8000-000000000001").unwrap(),
             path: "a/b.txt".into(),
@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn a_folder_with_no_record_is_a_first_pass_unless_it_was_synced_before() {
         let dir = tempfile::tempdir().unwrap();
-        let me = connection("dev1", "asha");
+        let me = connection("dev1", "alma");
         assert_eq!(check(dir.path(), &me, false), RootState::Fresh);
         // The same folder, its record gone, on a computer that synced it: a
         // mount that is not there, not a person's deletion of everything.
@@ -265,19 +265,19 @@ mod tests {
     #[test]
     fn another_accounts_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), &Manifest::new(&connection("dev1", "asha"))).unwrap();
+        write(dir.path(), &Manifest::new(&connection("dev1", "alma"))).unwrap();
         // The same person, the same server, paired again under a new id: theirs.
         assert!(matches!(
-            check(dir.path(), &connection("dev2", "asha"), true),
+            check(dir.path(), &connection("dev2", "alma"), true),
             RootState::Ready(_)
         ));
         // Another person on that server.
         assert_eq!(
-            check(dir.path(), &connection("dev3", "ravi"), true),
+            check(dir.path(), &connection("dev3", "rafa"), true),
             RootState::Unavailable("This folder syncs with another account".to_string())
         );
         // Another server, another connection.
-        let mut elsewhere = connection("dev9", "asha");
+        let mut elsewhere = connection("dev9", "alma");
         elsewhere.fingerprint = "ff00".into();
         assert!(matches!(check(dir.path(), &elsewhere, true), RootState::Unavailable(_)));
     }

@@ -8,9 +8,9 @@ Three things built together, November 2026:
 2. **Meeting briefs** -- before a meeting with other people in it, what to
    know walking in: agenda, who is coming and who they are, context from mail,
    notes and the last meeting, a look on the web at an organisation nobody
-   knows, and **talking points**: "let me talk about X with Josh when I meet
-   him next" is a task with Josh in `raise_with`, listed on the card of the
-   next meeting Josh is at, and ticked off there.
+   knows, and **talking points**: "let me talk about X with Jake when I meet
+   him next" is a task with Jake in `raise_with`, listed on the card of the
+   next meeting Jake is at, and ticked off there.
 3. **The talk key** -- an always-available spoken conversation with the
    assistant from anywhere: press the key, ask, hear the answer; the panel
    shows it. Voice mode without the window.

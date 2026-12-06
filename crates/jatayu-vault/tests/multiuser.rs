@@ -16,12 +16,12 @@ fn directory() -> (tempfile::TempDir, UserDirectory) {
 #[test]
 fn an_invitation_is_redeemed_activated_and_spent() {
     let (_tmp, dir) = directory();
-    let invite = dir.invite("Asha", "Asha K", 7).unwrap();
+    let invite = dir.invite("Alma", "Alma K", 7).unwrap();
     assert_eq!(invite.code.len(), 31);
 
     let found = dir.redeem(&invite.code).unwrap().expect("a fresh code redeems");
     assert_eq!(found.id, invite.user);
-    assert_eq!(found.handle, "asha");
+    assert_eq!(found.handle, "alma");
     // Typed in lower case, without the dashes, it is the same code.
     let typed = invite.code.replace('-', "").to_lowercase();
     assert!(dir.redeem(&typed).unwrap().is_some());
@@ -40,7 +40,7 @@ fn an_invitation_is_redeemed_activated_and_spent() {
 #[test]
 fn a_wrong_or_empty_code_finds_nobody() {
     let (_tmp, dir) = directory();
-    let invite = dir.invite("asha", "", 1).unwrap();
+    let invite = dir.invite("alma", "", 1).unwrap();
     assert!(dir.redeem("").unwrap().is_none());
     assert!(dir.redeem("-- ").unwrap().is_none());
     assert!(dir.redeem("00000-00000-00000-00000-00000-0").unwrap().is_none());
@@ -54,7 +54,7 @@ fn a_wrong_or_empty_code_finds_nobody() {
 #[test]
 fn an_invitation_expires() {
     let (_tmp, dir) = directory();
-    let invite = dir.invite("asha", "Asha", 2).unwrap();
+    let invite = dir.invite("alma", "Alma", 2).unwrap();
     let day = SignedDuration::from_hours(24);
     let soon = Timestamp::now().checked_add(day).unwrap();
     let late = Timestamp::now().checked_add(day * 3).unwrap();
@@ -67,20 +67,20 @@ fn an_invitation_expires() {
 #[test]
 fn handles_are_unique_and_plain() {
     let (_tmp, dir) = directory();
-    dir.invite("Asha", "", 1).unwrap();
-    assert!(dir.by_handle("ASHA").unwrap().is_some());
+    dir.invite("Alma", "", 1).unwrap();
+    assert!(dir.by_handle("ALMA").unwrap().is_some());
     for bad in ["", "a b", "a/b", "..", "x".repeat(33).as_str()] {
         assert!(dir.invite(bad, "", 1).is_err(), "{bad:?}");
     }
     // Joined, the handle is taken; only invited-and-never-joined is re-invited.
-    let first = dir.invite("asha", "", 1).unwrap();
-    let second = dir.invite("asha", "", 1).unwrap();
+    let first = dir.invite("alma", "", 1).unwrap();
+    let second = dir.invite("alma", "", 1).unwrap();
     assert_eq!(first.user, second.user);
     assert!(dir.redeem(&first.code).unwrap().is_none(), "the old code stopped working");
     assert!(dir.redeem(&second.code).unwrap().is_some());
     dir.activate(&second.user, uuid::Uuid::new_v4()).unwrap();
-    assert!(dir.invite("Asha", "", 1).is_err());
-    assert!(dir.adopt("asha", "", None, false).is_err());
+    assert!(dir.invite("Alma", "", 1).is_err());
+    assert!(dir.adopt("alma", "", None, false).is_err());
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn the_file_persists_holds_no_code_and_is_private() {
     let path = tmp.path().join("server/users.json");
     let invite = {
         let dir = UserDirectory::open(&path).unwrap();
-        dir.invite("asha", "Asha", 1).unwrap()
+        dir.invite("alma", "Alma", 1).unwrap()
     };
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains(&invite.code.replace('-', "")), "the code is only ever hashed");
@@ -195,9 +195,9 @@ fn the_system_vault_creates_unlocks_and_exports_its_key() {
 #[test]
 fn a_contact_is_kept_in_the_clear_validated_and_cleared() {
     let (tmp, dir) = directory();
-    let asha = dir.adopt("asha", "Asha", None, false).unwrap().id;
+    let alma = dir.adopt("alma", "Alma", None, false).unwrap().id;
     let ben = dir.adopt("ben", "Ben", None, false).unwrap().id;
-    assert!(dir.contact_of(&asha).unwrap().is_empty());
+    assert!(dir.contact_of(&alma).unwrap().is_empty());
     assert!(dir.contact_of(&UserId::new()).unwrap().is_empty(), "nobody is nothing, not an error");
 
     let before = std::fs::read_to_string(tmp.path().join("server/users.json")).unwrap();
@@ -206,22 +206,22 @@ fn a_contact_is_kept_in_the_clear_validated_and_cleared() {
     let topic = Contact::new_topic();
     let contact = Contact {
         ntfy_topic: Some(topic.clone()),
-        email: Some("asha@example.org".into()),
+        email: Some("alma@example.org".into()),
         remind_hours: Some(6),
     };
-    dir.set_contact(&asha, contact.clone()).unwrap();
-    assert_eq!(dir.contact_of(&asha).unwrap(), contact);
+    dir.set_contact(&alma, contact.clone()).unwrap();
+    assert_eq!(dir.contact_of(&alma).unwrap(), contact);
     assert!(dir.contact_of(&ben).unwrap().is_empty(), "it is one person's");
     let after = std::fs::read_to_string(tmp.path().join("server/users.json")).unwrap();
     assert!(after.contains(&topic));
 
     let bad = Contact { email: Some("a@b\r\nBcc: c@d".into()), ..Contact::default() };
-    assert!(dir.set_contact(&asha, bad).is_err());
-    assert_eq!(dir.contact_of(&asha).unwrap(), contact, "a refused one changes nothing");
+    assert!(dir.set_contact(&alma, bad).is_err());
+    assert_eq!(dir.contact_of(&alma).unwrap(), contact, "a refused one changes nothing");
     assert!(dir.set_contact(&UserId::new(), Contact::default()).is_err());
 
-    dir.set_contact(&asha, Contact::default()).unwrap();
-    assert!(dir.contact_of(&asha).unwrap().is_empty());
+    dir.set_contact(&alma, Contact::default()).unwrap();
+    assert!(dir.contact_of(&alma).unwrap().is_empty());
     let cleared = std::fs::read_to_string(tmp.path().join("server/users.json")).unwrap();
     assert!(!cleared.contains("contact"));
 }
@@ -231,7 +231,7 @@ fn a_directory_written_before_contacts_still_loads() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("server/users.json");
     let old = UserDirectory::open(&path).unwrap();
-    let id = old.adopt("asha", "Asha", None, true).unwrap().id;
+    let id = old.adopt("alma", "Alma", None, true).unwrap().id;
     // Whatever an older build wrote has no `contact` key; take it out to be sure.
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("contact"));
@@ -243,7 +243,7 @@ fn a_directory_written_before_contacts_still_loads() {
 fn people_are_counted_by_state() {
     let (_tmp, dir) = directory();
     assert_eq!(dir.counts().unwrap().total, 0);
-    let joined = dir.invite("asha", "", 1).unwrap();
+    let joined = dir.invite("alma", "", 1).unwrap();
     dir.activate(&joined.user, uuid::Uuid::new_v4()).unwrap();
     let gone = dir.invite("ben", "", 1).unwrap();
     dir.activate(&gone.user, uuid::Uuid::new_v4()).unwrap();
@@ -255,8 +255,8 @@ fn people_are_counted_by_state() {
 
 #[test]
 fn a_handle_is_valid_only_in_its_plain_form() {
-    assert!(valid_handle("asha"));
-    assert!(!valid_handle("Asha"));
+    assert!(valid_handle("alma"));
+    assert!(!valid_handle("Alma"));
     assert!(!valid_handle("a b"));
 }
 

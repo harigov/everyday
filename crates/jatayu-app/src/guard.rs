@@ -1291,9 +1291,9 @@ mod tests {
     #[cfg(desktop)]
     #[test]
     fn removing_somebody_names_them_and_says_their_files_are_kept() {
-        let prompt = admin_prompt(&admin(json!({ "op": "remove", "handle": "asha" })), None)
+        let prompt = admin_prompt(&admin(json!({ "op": "remove", "handle": "alma" })), None)
             .expect("a removal is asked about");
-        assert!(prompt.body.contains("@asha"), "{}", prompt.body);
+        assert!(prompt.body.contains("@alma"), "{}", prompt.body);
         assert!(prompt.body.contains("not deleted"), "{}", prompt.body);
     }
 
@@ -1301,11 +1301,11 @@ mod tests {
     #[test]
     fn what_lets_somebody_in_or_out_is_asked_about_and_reads_are_not() {
         for op in [
-            admin(json!({ "op": "invite", "handle": "asha" })),
-            admin(json!({ "op": "reinvite", "handle": "asha" })),
-            admin(json!({ "op": "enable", "handle": "asha" })),
-            admin(json!({ "op": "disable", "handle": "asha" })),
-            AdminOp::RevokeDevice { handle: "asha".to_string(), device_id: "d1".to_string() },
+            admin(json!({ "op": "invite", "handle": "alma" })),
+            admin(json!({ "op": "reinvite", "handle": "alma" })),
+            admin(json!({ "op": "enable", "handle": "alma" })),
+            admin(json!({ "op": "disable", "handle": "alma" })),
+            AdminOp::RevokeDevice { handle: "alma".to_string(), device_id: "d1".to_string() },
             admin(json!({ "op": "revokeToken", "id": "t1" })),
             admin(json!({ "op": "setModelKey", "tier": "medium", "key": "sk-secret" })),
             admin(json!({ "op": "clearModelKey", "tier": "medium" })),
@@ -1316,7 +1316,7 @@ mod tests {
             json!({ "op": "whoami" }),
             json!({ "op": "health" }),
             json!({ "op": "users" }),
-            json!({ "op": "devices", "handle": "asha" }),
+            json!({ "op": "devices", "handle": "alma" }),
             json!({ "op": "tokens" }),
             json!({ "op": "models" }),
             json!({ "op": "backups" }),

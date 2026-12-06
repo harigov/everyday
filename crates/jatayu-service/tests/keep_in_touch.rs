@@ -83,10 +83,10 @@ async fn fake_model(arguments: Value) -> FakeModel {
 }
 
 /// A service with the assistant on, both models pointed at `endpoint`, keeping
-/// in touch switched on, Ravi Kumar on the shelf, and today's entry saying they
+/// in touch switched on, Rafa Kumar on the shelf, and today's entry saying they
 /// talked.
 fn env(endpoint: &str, assistant_on: bool) -> (Arc<Service>, tempfile::TempDir, Item) {
-    env_with_entry(endpoint, assistant_on, "Called Ravi about the move.")
+    env_with_entry(endpoint, assistant_on, "Called Rafa about the move.")
 }
 
 /// [`env`], with `text` as today's entry.
@@ -111,9 +111,9 @@ fn env_with_entry(
     vault.seed_library().unwrap();
     vault.update_keep_in_touch(|k| k.settings.enabled = true).unwrap();
     let shelf = vault.kinds().unwrap().into_iter().find(|k| k.slug == CONTACT_SLUG).unwrap();
-    let mut ravi = Item::new(shelf.id, "Ravi Kumar");
-    ravi.facts.insert("circle".into(), "Close".into());
-    vault.save_item(&ravi).unwrap();
+    let mut rafa = Item::new(shelf.id, "Rafa Kumar");
+    rafa.facts.insert("circle".into(), "Close".into());
+    vault.save_item(&rafa).unwrap();
 
     let tz = vault.person_tz();
     let today = svc.now().to_zoned(jiff::tz::TimeZone::get(&tz).unwrap()).date();
@@ -122,7 +122,7 @@ fn env_with_entry(
     entry.local_date = today;
     entry.body = jatayu_core::richtext::RichDoc::from_plain_text(text);
     vault.save_entry(&entry, None).unwrap();
-    (svc, dir, ravi)
+    (svc, dir, rafa)
 }
 
 async fn call(svc: &Arc<Service>, name: &str) -> Value {
@@ -133,18 +133,18 @@ async fn call(svc: &Arc<Service>, name: &str) -> Value {
 async fn a_check_reads_the_journal_and_logs_who_it_names_once() {
     // "Ghost" is not in the entry, so whatever the model says, it is not believed.
     let fake = fake_model(json!({ "people": [
-        { "name": "Ravi", "via": "call", "note": "the move" },
+        { "name": "Rafa", "via": "call", "note": "the move" },
         { "name": "Ghost", "via": "call", "note": "" },
     ]}))
     .await;
-    let (svc, _dir, ravi) = env(&fake.endpoint, true);
+    let (svc, _dir, rafa) = env(&fake.endpoint, true);
 
     let report = call(&svc, "run_keep_in_touch").await;
     assert_eq!(report["entriesRead"], 1);
     assert_eq!(report["logged"], 1);
     assert_eq!(report["asked"], 0, "{report}");
     let vault = svc.get().unwrap();
-    let logs = vault.logs(&LogQuery::for_item(ravi.id)).unwrap();
+    let logs = vault.logs(&LogQuery::for_item(rafa.id)).unwrap();
     assert_eq!(logs.len(), 1);
     assert_eq!((logs[0].via, logs[0].note.as_str()), (Some(Via::Call), "the move"));
 
@@ -152,7 +152,7 @@ async fn a_check_reads_the_journal_and_logs_who_it_names_once() {
     assert!(first > 0);
     let again = call(&svc, "run_keep_in_touch").await;
     assert_eq!(again["logged"], 0, "the same entry, read again, writes nothing");
-    assert_eq!(vault.logs(&LogQuery::for_item(ravi.id)).unwrap().len(), 1);
+    assert_eq!(vault.logs(&LogQuery::for_item(rafa.id)).unwrap().len(), 1);
     assert_eq!(fake.calls.load(Ordering::SeqCst), first * 2, "asked about the one entry again");
 
     let status = call(&svc, "keep_in_touch_status").await;
@@ -163,9 +163,9 @@ async fn a_check_reads_the_journal_and_logs_who_it_names_once() {
 #[tokio::test]
 async fn what_the_journal_said_is_kept_from_a_client_without_the_journal() {
     let fake =
-        fake_model(json!({ "people": [{ "name": "Ravi", "via": "call", "note": "the move" }]}))
+        fake_model(json!({ "people": [{ "name": "Rafa", "via": "call", "note": "the move" }]}))
             .await;
-    let (svc, _dir, _ravi) = env(&fake.endpoint, true);
+    let (svc, _dir, _rafa) = env(&fake.endpoint, true);
     call(&svc, "run_keep_in_touch").await;
 
     let mine = call(&svc, "list_people_due").await;
@@ -190,7 +190,7 @@ async fn what_the_journal_said_is_kept_from_a_client_without_the_journal() {
 #[tokio::test]
 async fn an_entry_the_model_fails_on_is_said_and_the_rest_still_runs() {
     let fake = fake_model(Value::Null).await;
-    let (svc, _dir, _ravi) = env(&fake.endpoint, true);
+    let (svc, _dir, _rafa) = env(&fake.endpoint, true);
     let report = call(&svc, "run_keep_in_touch").await;
     assert_eq!(report["entriesRead"], 0);
     let problem = report["journalProblem"].as_str().unwrap_or("");
@@ -200,7 +200,7 @@ async fn an_entry_the_model_fails_on_is_said_and_the_rest_still_runs() {
 #[tokio::test]
 async fn with_the_assistant_off_the_journal_is_left_unread_and_says_why() {
     let fake = fake_model(json!({ "people": [] })).await;
-    let (svc, _dir, _ravi) = env(&fake.endpoint, false);
+    let (svc, _dir, _rafa) = env(&fake.endpoint, false);
     let report = call(&svc, "run_keep_in_touch").await;
     assert_eq!(report["entriesRead"], 0);
     assert!(report["journalProblem"].as_str().unwrap_or("").contains("switched off"), "{report}");
@@ -210,7 +210,7 @@ async fn with_the_assistant_off_the_journal_is_left_unread_and_says_why() {
 #[tokio::test]
 async fn nothing_runs_while_it_is_switched_off() {
     let fake = fake_model(json!({ "people": [] })).await;
-    let (svc, _dir, _ravi) = env(&fake.endpoint, true);
+    let (svc, _dir, _rafa) = env(&fake.endpoint, true);
     svc.get().unwrap().update_keep_in_touch(|k| k.settings.enabled = false).unwrap();
     assert!(svc.call(Ctx::local(), "run_keep_in_touch", json!({})).await.is_err());
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
@@ -218,45 +218,45 @@ async fn nothing_runs_while_it_is_switched_off() {
 
 #[tokio::test]
 async fn what_the_writer_meant_to_do_is_proposed_for_somebody_on_the_shelf_and_nobody_else() {
-    // "Ghost" is not in the entry, and "Petra" is on nobody's shelf. Ravi was
+    // "Ghost" is not in the entry, and "Petra" is on nobody's shelf. Rafa was
     // called, which is a catch-up and nothing to be told to do.
     let fake = fake_model(json!({
-        "people": [{ "name": "Ravi", "via": "call", "note": "the move" }],
+        "people": [{ "name": "Rafa", "via": "call", "note": "the move" }],
         "follow_ups": [
-            { "name": "Ravi", "reason": "meant to call again" },
-            { "name": "Asha", "reason": "meant to call her" },
+            { "name": "Rafa", "reason": "meant to call again" },
+            { "name": "Alma", "reason": "meant to call her" },
             { "name": "Ghost", "reason": "not in the entry" },
             { "name": "Petra", "reason": "interview on Friday" },
         ],
     }))
     .await;
-    let (svc, _dir, ravi) = env_with_entry(
+    let (svc, _dir, rafa) = env_with_entry(
         &fake.endpoint,
         true,
-        "Called Ravi about the move. Should call Asha soon. Petra has her interview on Friday.",
+        "Called Rafa about the move. Should call Alma soon. Petra has her interview on Friday.",
     );
     let vault = svc.get().unwrap();
     let shelf = vault.kinds().unwrap().into_iter().find(|k| k.slug == CONTACT_SLUG).unwrap();
-    let asha = Item::new(shelf.id, "Asha Menon");
-    vault.save_item(&asha).unwrap();
+    let alma = Item::new(shelf.id, "Alma Menon");
+    vault.save_item(&alma).unwrap();
 
     let report = call(&svc, "run_keep_in_touch").await;
     assert_eq!(report["entriesRead"], 1);
-    assert_eq!(report["logged"], 1, "Ravi was called, and Asha was not: {report}");
+    assert_eq!(report["logged"], 1, "Rafa was called, and Alma was not: {report}");
     assert_eq!(report["asked"], 0, "an intention never offers somebody as a new contact: {report}");
     assert_eq!(report["suggested"], 1, "{report}");
     assert!(
-        vault.logs(&LogQuery::for_item(asha.id)).unwrap().is_empty(),
+        vault.logs(&LogQuery::for_item(alma.id)).unwrap().is_empty(),
         "meaning to call is not a call"
     );
-    assert_eq!(vault.logs(&LogQuery::for_item(ravi.id)).unwrap().len(), 1);
+    assert_eq!(vault.logs(&LogQuery::for_item(rafa.id)).unwrap().len(), 1);
     let pending = vault
         .proposals(&jatayu_core::store::proposals::ProposalQuery::pending_of(
             jatayu_core::ProposalKind::Task,
         ))
         .unwrap();
-    assert_eq!(pending.len(), 1, "Ravi was called, so not Ravi: {pending:?}");
-    assert_eq!(pending[0].caption, "Get in touch with Asha Menon");
+    assert_eq!(pending.len(), 1, "Rafa was called, so not Rafa: {pending:?}");
+    assert_eq!(pending[0].caption, "Get in touch with Alma Menon");
     assert!(pending[0].why.contains("meant to call her"), "{}", pending[0].why);
 
     // The same entry read again by another press of "check now".

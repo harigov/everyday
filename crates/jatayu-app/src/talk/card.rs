@@ -2206,7 +2206,7 @@ mod tests {
         state.hear(&tool_started(
             "c2",
             "add_talking_point",
-            serde_json::json!({"person": "Josh", "point": "Talk about the Q3 budget"}),
+            serde_json::json!({"person": "Jake", "point": "Talk about the Q3 budget"}),
         ));
         state.hear(&tool_started(
             "c3",
@@ -2217,13 +2217,13 @@ mod tests {
         let tasks = tasks(&card);
         assert_eq!(tasks[0].due.as_deref(), Some("Sat 5:00 pm"));
         assert_eq!(tasks[1].title, "Talk about the Q3 budget");
-        assert_eq!(tasks[1].detail.as_deref(), Some("Noting it to raise with Josh…"));
+        assert_eq!(tasks[1].detail.as_deref(), Some("Noting it to raise with Jake…"));
         assert_eq!(tasks[2].detail.as_deref(), Some("Adding it for Robin to do…"));
 
         state.hear(&tool_finished("c2", "add_talking_point", true));
         state.hear(&tool_finished("c3", "create_task", true));
         let card = build(&state);
-        assert_eq!(tasks_of(&card, 1).detail.as_deref(), Some("To raise with Josh"));
+        assert_eq!(tasks_of(&card, 1).detail.as_deref(), Some("To raise with Jake"));
         assert_eq!(tasks_of(&card, 2).detail.as_deref(), Some("For Robin to do"));
     }
 

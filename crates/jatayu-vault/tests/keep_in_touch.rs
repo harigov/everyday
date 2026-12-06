@@ -71,57 +71,57 @@ fn pending(vault: &Vault, kind: ProposalKind) -> Vec<jatayu_core::Proposal> {
 #[test]
 fn a_clear_mention_is_logged_once_and_a_deleted_row_stays_deleted() {
     let (_dir, vault) = vault_for_test();
-    let ravi = contact(&vault, "Ravi Kumar", &[]);
+    let rafa = contact(&vault, "Rafa Kumar", &[]);
     let entry = EntryId::new();
-    let said = [mention("Ravi", Some(Via::Call), "the move")];
+    let said = [mention("Rafa", Some(Via::Call), "the move")];
 
     let done = vault.log_mentions(entry, TODAY, &said, 5, "UTC", now()).unwrap();
     assert_eq!((done.logged, done.asked), (1, 0));
-    let logs = logs_of(&vault, ravi.id);
+    let logs = logs_of(&vault, rafa.id);
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].via, Some(Via::Call));
     assert_eq!(logs[0].event, LogEvent::Contact, "a catch-up, and no completion");
     assert_eq!(logs[0].note, "the move");
     assert_eq!(logs[0].source, Some(LogSource::Entry { id: entry }));
-    assert_eq!(vault.item(ravi.id).unwrap().status, ItemStatus::Active, "met, not to meet");
+    assert_eq!(vault.item(rafa.id).unwrap().status, ItemStatus::Active, "met, not to meet");
 
     // The same entry read again, as an edit or tomorrow's pass would.
     let again = vault.log_mentions(entry, TODAY, &said, 5, "UTC", now()).unwrap();
     assert_eq!(again.logged, 0);
-    assert_eq!(logs_of(&vault, ravi.id).len(), 1);
+    assert_eq!(logs_of(&vault, rafa.id).len(), 1);
 
     // Deleted by hand: wrong, and not to come back.
     vault.delete_log(logs[0].id).unwrap();
     vault.log_mentions(entry, TODAY, &said, 5, "UTC", now()).unwrap();
-    assert!(logs_of(&vault, ravi.id).is_empty());
+    assert!(logs_of(&vault, rafa.id).is_empty());
 }
 
 #[test]
 fn a_call_logged_by_hand_is_not_logged_again_from_the_journal() {
     let (_dir, vault) = vault_for_test();
-    let ravi = contact(&vault, "Ravi", &[]);
-    let mut typed = LogEntry::new(ravi.id, LogEvent::Revisited, TODAY, "UTC");
+    let rafa = contact(&vault, "Rafa", &[]);
+    let mut typed = LogEntry::new(rafa.id, LogEvent::Revisited, TODAY, "UTC");
     typed.via = Some(Via::Call);
     vault.save_log(&typed).unwrap();
-    let said = [mention("Ravi", None, "")];
+    let said = [mention("Rafa", None, "")];
     vault.log_mentions(EntryId::new(), TODAY, &said, 5, "UTC", now()).unwrap();
-    assert_eq!(logs_of(&vault, ravi.id).len(), 1);
+    assert_eq!(logs_of(&vault, rafa.id).len(), 1);
 }
 
 #[test]
 fn a_name_that_fits_two_people_is_asked_and_answered_with_a_choice() {
     let (_dir, vault) = vault_for_test();
-    let kumar = contact(&vault, "Ravi Kumar", &[]);
-    let menon = contact(&vault, "Ravi Menon", &[]);
+    let kumar = contact(&vault, "Rafa Kumar", &[]);
+    let menon = contact(&vault, "Rafa Menon", &[]);
     let entry = EntryId::new();
-    let said = [mention("Ravi", Some(Via::InPerson), "lunch")];
+    let said = [mention("Rafa", Some(Via::InPerson), "lunch")];
 
     let done = vault.log_mentions(entry, TODAY, &said, 5, "UTC", now()).unwrap();
     assert_eq!((done.logged, done.asked), (0, 1));
     let asks = pending(&vault, ProposalKind::Log);
     assert_eq!(asks.len(), 1);
     let p = &asks[0];
-    assert_eq!(p.caption, "Which Ravi were you in touch with on 5 November?");
+    assert_eq!(p.caption, "Which Rafa were you in touch with on 5 November?");
     assert_eq!(p.about.as_ref().map(|a| a.kind), Some(AboutKind::Entry));
 
     // Asked again, the same question is not asked twice.
@@ -177,7 +177,7 @@ fn asking_stops_at_the_allowance() {
 fn whoever_is_furthest_past_due_is_proposed_within_the_weeks_allowance() {
     let (_dir, vault) = vault_for_test();
     vault.update_keep_in_touch(|k| k.settings.per_week = 1).unwrap();
-    let inner = contact(&vault, "Asha", &[(FACT_CIRCLE, CIRCLE_INNER)]);
+    let inner = contact(&vault, "Alma", &[(FACT_CIRCLE, CIRCLE_INNER)]);
     let close = contact(&vault, "Ben", &[(FACT_CIRCLE, CIRCLE_CLOSE)]);
     let _nobody = contact(&vault, "Cara", &[]);
     for (who, day) in [(&inner, date(2026, 10, 1)), (&close, date(2026, 9, 1))] {
@@ -185,32 +185,32 @@ fn whoever_is_furthest_past_due_is_proposed_within_the_weeks_allowance() {
     }
 
     let due = vault.people_due(TODAY, "UTC").unwrap();
-    assert_eq!(due.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Asha", "Ben"]);
+    assert_eq!(due.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Alma", "Ben"]);
 
     assert_eq!(vault.suggest_people(TODAY, now(), "UTC").unwrap(), 1);
     let tasks = pending(&vault, ProposalKind::Task);
     assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].caption, "Get in touch with Asha");
+    assert_eq!(tasks[0].caption, "Get in touch with Alma");
     assert_eq!(tasks[0].about.as_ref().map(|a| a.id.clone()), Some(inner.id.to_string()));
     assert!(tasks[0].why.starts_with("Every 14 days, and it has been 35."));
 
-    // The allowance is spent for the week; and a week on, Asha is cooling off.
+    // The allowance is spent for the week; and a week on, Alma is cooling off.
     assert_eq!(vault.suggest_people(TODAY, now(), "UTC").unwrap(), 0);
     vault.update_keep_in_touch(|k| k.settings.per_week = 5).unwrap();
-    assert_eq!(vault.suggest_people(TODAY, now(), "UTC").unwrap(), 1, "Ben, and not Asha again");
+    assert_eq!(vault.suggest_people(TODAY, now(), "UTC").unwrap(), 1, "Ben, and not Alma again");
 }
 
 #[test]
 fn ticking_off_an_accepted_suggestion_counts_as_the_catch_up() {
     let (_dir, vault) = vault_for_test();
-    let asha = contact(&vault, "Asha", &[(FACT_CIRCLE, CIRCLE_INNER)]);
+    let alma = contact(&vault, "Alma", &[(FACT_CIRCLE, CIRCLE_INNER)]);
     vault.suggest_people(TODAY, now(), "UTC").unwrap();
     let p = pending(&vault, ProposalKind::Task).remove(0);
     let accepted = vault.accept_proposal(p.id, None, false, now()).unwrap();
     let Outcome::Accepted { saved_as, .. } = accepted.outcome else { panic!("accepted") };
     let mut task = vault.task(saved_as.parse().unwrap()).unwrap();
 
-    // Still open: nothing to count, and Asha is not proposed again meanwhile.
+    // Still open: nothing to count, and Alma is not proposed again meanwhile.
     assert_eq!(vault.settle_touch_tasks(now(), "UTC").unwrap(), 0);
     vault.update_keep_in_touch(|k| k.suggested.clear()).unwrap();
     assert_eq!(vault.suggest_people(TODAY, now(), "UTC").unwrap(), 0, "a task is already open");
@@ -219,7 +219,7 @@ fn ticking_off_an_accepted_suggestion_counts_as_the_catch_up() {
     task.completed_at = Some(now());
     vault.save_task(&task).unwrap();
     assert_eq!(vault.settle_touch_tasks(now(), "UTC").unwrap(), 1);
-    let logs = logs_of(&vault, asha.id);
+    let logs = logs_of(&vault, alma.id);
     assert_eq!(logs[0].source, Some(LogSource::Task { id: task.id }));
     assert!(vault.keep_in_touch().unwrap().tracked.is_empty(), "settled, and no longer followed");
 }
@@ -227,8 +227,8 @@ fn ticking_off_an_accepted_suggestion_counts_as_the_catch_up() {
 #[test]
 fn birthdays_and_festivals_are_proposed_once_ahead_of_the_day() {
     let (_dir, vault) = vault_for_test();
-    let ravi =
-        contact(&vault, "Ravi", &[(FACT_BIRTHDAY, "1988-11-07"), (FACT_CELEBRATES, "Diwali")]);
+    let rafa =
+        contact(&vault, "Rafa", &[(FACT_BIRTHDAY, "1988-11-07"), (FACT_CELEBRATES, "Diwali")]);
     contact(&vault, "Petra", &[(FACT_CELEBRATES, "Diwali\nChristmas")]);
     contact(&vault, "Sam", &[(FACT_CELEBRATES, "Christmas")]);
 
@@ -243,15 +243,15 @@ fn birthdays_and_festivals_are_proposed_once_ahead_of_the_day() {
 
     assert_eq!(vault.propose_occasions(TODAY, now(), "UTC").unwrap(), 2);
     let tasks = pending(&vault, ProposalKind::Task);
-    let birthday = tasks.iter().find(|p| p.caption == "Wish Ravi a happy birthday").unwrap();
+    let birthday = tasks.iter().find(|p| p.caption == "Wish Rafa a happy birthday").unwrap();
     assert_eq!(birthday.target_date, Some(date(2026, 11, 7)));
     let Some(ProposedRecord::Task(task)) = birthday.payload.record() else { panic!("a task") };
     assert_eq!(task.remind_at, Some("2026-11-07T09:00:00Z".parse().unwrap()));
-    assert_eq!(birthday.about.as_ref().map(|a| a.id.clone()), Some(ravi.id.to_string()));
+    assert_eq!(birthday.about.as_ref().map(|a| a.id.clone()), Some(rafa.id.to_string()));
 
     let diwali = tasks.iter().find(|p| p.caption == "Send Diwali/Deepavali wishes").unwrap();
     let Some(ProposedRecord::Task(task)) = diwali.payload.record() else { panic!("a task") };
-    assert_eq!(task.title, "Send Diwali/Deepavali wishes to Petra and Ravi");
+    assert_eq!(task.title, "Send Diwali/Deepavali wishes to Petra and Rafa");
 
     // Tomorrow's pass, and one after a decline: neither proposes them again.
     vault.decline_proposal(diwali.id, None, now()).unwrap();
@@ -262,7 +262,7 @@ fn birthdays_and_festivals_are_proposed_once_ahead_of_the_day() {
 #[test]
 fn a_small_meeting_with_somebody_counts_and_an_all_hands_does_not() {
     let (_dir, vault) = vault_for_test();
-    let ravi = contact(&vault, "Ravi Kumar", &[(FACT_EMAIL, "ravi@example.com")]);
+    let rafa = contact(&vault, "Rafa Kumar", &[(FACT_EMAIL, "rafa@example.com")]);
     let calendar = jatayu_core::Calendar::subscribed("Work", "https://example.com/w.ics");
     vault.save_calendar(&calendar).unwrap();
     let crowd: String =
@@ -271,17 +271,17 @@ fn a_small_meeting_with_somebody_counts_and_an_all_hands_does_not() {
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
          BEGIN:VEVENT\r\nUID:coffee@example.com\r\nSUMMARY:Coffee\r\nLOCATION:Cafe\r\n\
          DTSTART:20261104T090000Z\r\nDTEND:20261104T093000Z\r\n\
-         ATTENDEE;CN=Ravi Kumar:mailto:ravi@example.com\r\nEND:VEVENT\r\n\
+         ATTENDEE;CN=Rafa Kumar:mailto:rafa@example.com\r\nEND:VEVENT\r\n\
          BEGIN:VEVENT\r\nUID:allhands@example.com\r\nSUMMARY:All hands\r\n\
          DTSTART:20261103T090000Z\r\nDTEND:20261103T100000Z\r\n\
-         ATTENDEE;CN=Ravi Kumar:mailto:ravi@example.com\r\n{crowd}END:VEVENT\r\n\
+         ATTENDEE;CN=Rafa Kumar:mailto:rafa@example.com\r\n{crowd}END:VEVENT\r\n\
          END:VCALENDAR\r\n"
     );
     let window = (date(2026, 1, 1), date(2026, 12, 31));
     vault.sync_calendar_from_ics(calendar.id, &feed, window, "UTC").unwrap();
 
     assert_eq!(vault.log_meetings(date(2026, 11, 1), now(), "UTC").unwrap(), 1);
-    let logs = logs_of(&vault, ravi.id);
+    let logs = logs_of(&vault, rafa.id);
     assert_eq!(logs.len(), 1);
     assert_eq!((logs[0].date, logs[0].via), (date(2026, 11, 4), Some(Via::InPerson)));
     assert_eq!(logs[0].note, "", "the calendar's words stay on the calendar");
@@ -291,29 +291,29 @@ fn a_small_meeting_with_somebody_counts_and_an_all_hands_does_not() {
 #[test]
 fn a_meeting_every_week_is_a_catch_up_every_week() {
     let (_dir, vault) = vault_for_test();
-    let ravi = contact(&vault, "Ravi Kumar", &[(FACT_EMAIL, "ravi@example.com")]);
+    let rafa = contact(&vault, "Rafa Kumar", &[(FACT_EMAIL, "rafa@example.com")]);
     let calendar = jatayu_core::Calendar::subscribed("Work", "https://example.com/w.ics");
     vault.save_calendar(&calendar).unwrap();
     let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
          BEGIN:VEVENT\r\nUID:one-to-one@example.com\r\nSUMMARY:One to one\r\n\
          DTSTART:20261028T090000Z\r\nDTEND:20261028T093000Z\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n\
-         ATTENDEE;CN=Ravi Kumar:mailto:ravi@example.com\r\nEND:VEVENT\r\n\
+         ATTENDEE;CN=Rafa Kumar:mailto:rafa@example.com\r\nEND:VEVENT\r\n\
          END:VCALENDAR\r\n";
     let window = (date(2026, 1, 1), date(2026, 12, 31));
     vault.sync_calendar_from_ics(calendar.id, feed, window, "UTC").unwrap();
     assert_eq!(vault.log_meetings(date(2026, 10, 25), now(), "UTC").unwrap(), 2);
-    let days: Vec<Date> = logs_of(&vault, ravi.id).into_iter().map(|l| l.date).collect();
+    let days: Vec<Date> = logs_of(&vault, rafa.id).into_iter().map(|l| l.date).collect();
     assert!(days.contains(&date(2026, 10, 28)) && days.contains(&date(2026, 11, 4)), "{days:?}");
 }
 
 #[test]
 fn changing_a_cards_status_does_not_reset_the_clock() {
     let (_dir, vault) = vault_for_test();
-    let asha = contact(&vault, "Asha", &[(FACT_CIRCLE, CIRCLE_INNER)]);
-    vault.save_log(&LogEntry::new(asha.id, LogEvent::Contact, date(2026, 10, 1), "UTC")).unwrap();
+    let alma = contact(&vault, "Alma", &[(FACT_CIRCLE, CIRCLE_INNER)]);
+    vault.save_log(&LogEntry::new(alma.id, LogEvent::Contact, date(2026, 10, 1), "UTC")).unwrap();
     // What moving the card to "In touch" and then "Met" writes.
-    vault.save_log(&LogEntry::new(asha.id, LogEvent::Started, TODAY, "UTC")).unwrap();
-    vault.save_log(&LogEntry::new(asha.id, LogEvent::Finished, TODAY, "UTC")).unwrap();
+    vault.save_log(&LogEntry::new(alma.id, LogEvent::Started, TODAY, "UTC")).unwrap();
+    vault.save_log(&LogEntry::new(alma.id, LogEvent::Finished, TODAY, "UTC")).unwrap();
     let due = vault.people_due(TODAY, "UTC").unwrap();
     assert_eq!(due[0].last_contact, Some(date(2026, 10, 1)));
     assert_eq!(due[0].days_over, 21);
@@ -322,7 +322,7 @@ fn changing_a_cards_status_does_not_reset_the_clock() {
 #[test]
 fn a_full_set_of_proposals_does_not_stop_the_clear_names_being_logged() {
     let (_dir, vault) = vault_for_test();
-    let ravi = contact(&vault, "Ravi", &[]);
+    let rafa = contact(&vault, "Rafa", &[]);
     for i in 0..jatayu_core::proposal::MAX_PENDING_PROPOSALS {
         let note = jatayu_core::note::Note::written(format!("n{i}"), "x");
         let p = jatayu_core::Proposal::new(
@@ -333,16 +333,16 @@ fn a_full_set_of_proposals_does_not_stop_the_clear_names_being_logged() {
         );
         vault.save_proposal(&p).unwrap();
     }
-    let said = [mention("Somebody New", None, ""), mention("Ravi", None, "")];
+    let said = [mention("Somebody New", None, ""), mention("Rafa", None, "")];
     let done = vault.log_mentions(EntryId::new(), TODAY, &said, 5, "UTC", now()).unwrap();
     assert_eq!((done.logged, done.asked), (1, 0));
-    assert_eq!(logs_of(&vault, ravi.id).len(), 1);
+    assert_eq!(logs_of(&vault, rafa.id).len(), 1);
 }
 
 #[test]
 fn festival_tasks_are_keeping_in_touchs_and_leave_the_stop_list_alone() {
     let (_dir, vault) = vault_for_test();
-    contact(&vault, "Ravi", &[(FACT_BIRTHDAY, "1988-11-07")]);
+    contact(&vault, "Rafa", &[(FACT_BIRTHDAY, "1988-11-07")]);
     vault.propose_occasions(TODAY, now(), "UTC").unwrap();
     let made = pending(&vault, ProposalKind::Task);
     assert_eq!(made[0].made_by, Some(jatayu_core::ProposalSource::KeepInTouch));
@@ -354,7 +354,7 @@ fn festival_tasks_are_keeping_in_touchs_and_leave_the_stop_list_alone() {
 #[test]
 fn an_unaccepted_proposal_is_gone_a_week_after_it_was_made() {
     let (_dir, vault) = vault_for_test();
-    contact(&vault, "Asha", &[(FACT_CIRCLE, CIRCLE_INNER)]);
+    contact(&vault, "Alma", &[(FACT_CIRCLE, CIRCLE_INNER)]);
     contact(&vault, "Ben", &[(FACT_CIRCLE, CIRCLE_INNER), (FACT_ALIASES, "B")]);
     vault.suggest_people(TODAY, now(), "UTC").unwrap();
     let made = pending(&vault, ProposalKind::Task);
@@ -374,8 +374,8 @@ fn an_unaccepted_proposal_is_gone_a_week_after_it_was_made() {
 #[test]
 fn catch_ups_are_not_counted_as_things_finished() {
     let (_dir, vault) = vault_for_test();
-    let ravi = contact(&vault, "Ravi", &[]);
-    vault.save_log(&LogEntry::new(ravi.id, LogEvent::Revisited, date(2026, 3, 1), "UTC")).unwrap();
+    let rafa = contact(&vault, "Rafa", &[]);
+    vault.save_log(&LogEntry::new(rafa.id, LogEvent::Revisited, date(2026, 3, 1), "UTC")).unwrap();
     assert_eq!(vault.library_stats(2026).unwrap().finished_this_year, 0);
 }
 
@@ -388,26 +388,26 @@ fn intention(name: &str, reason: &str) -> Intention {
 #[test]
 fn something_the_writer_meant_to_do_becomes_one_proposal_and_not_two() {
     let (_dir, vault) = vault_for_test();
-    let ravi = contact(&vault, "Ravi Kumar", &[]);
+    let rafa = contact(&vault, "Rafa Kumar", &[]);
     let entry = EntryId::new();
-    let said = [intention("Ravi", "meant to call him")];
+    let said = [intention("Rafa", "meant to call him")];
 
     assert_eq!(vault.propose_follow_ups(entry, TODAY, &said, 3, TODAY, now(), "UTC").unwrap(), 1);
     let tasks = pending(&vault, ProposalKind::Task);
     assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].caption, "Get in touch with Ravi Kumar");
+    assert_eq!(tasks[0].caption, "Get in touch with Rafa Kumar");
     assert_eq!(tasks[0].why, "From your journal, 5 Nov: meant to call him");
     let about = tasks[0].about.as_ref().unwrap();
     assert_eq!((about.kind, about.id.as_str()), (AboutKind::Entry, entry.to_string().as_str()));
-    assert_eq!(vault.keep_in_touch().unwrap().tracked[0].people, [ravi.id], "followed");
-    assert_eq!(vault.keep_in_touch().unwrap().suggested.get(&ravi.id), Some(&TODAY));
+    assert_eq!(vault.keep_in_touch().unwrap().tracked[0].people, [rafa.id], "followed");
+    assert_eq!(vault.keep_in_touch().unwrap().suggested.get(&rafa.id), Some(&TODAY));
 
     // Read again -- an edit, or a second press of "check now" -- adds nothing.
     assert_eq!(vault.propose_follow_ups(entry, TODAY, &said, 3, TODAY, now(), "UTC").unwrap(), 0);
     assert_eq!(pending(&vault, ProposalKind::Task).len(), 1);
     // Nor does the frequency pass suggest somebody the journal just did.
     vault.update_keep_in_touch(|k| k.settings.per_week = 5).unwrap();
-    let mut inner = vault.item(ravi.id).unwrap();
+    let mut inner = vault.item(rafa.id).unwrap();
     inner.facts.insert(FACT_CIRCLE.into(), CIRCLE_INNER.into());
     vault.save_item(&inner).unwrap();
     assert_eq!(vault.suggest_people(TODAY, now(), "UTC").unwrap(), 0);
@@ -416,9 +416,9 @@ fn something_the_writer_meant_to_do_becomes_one_proposal_and_not_two() {
 #[test]
 fn a_name_that_is_not_exactly_one_card_is_never_acted_on() {
     let (_dir, vault) = vault_for_test();
-    contact(&vault, "Ravi Kumar", &[]);
-    contact(&vault, "Ravi Menon", &[]);
-    let said = [intention("Ravi", "meant to call"), intention("Petra", "interview on Friday")];
+    contact(&vault, "Rafa Kumar", &[]);
+    contact(&vault, "Rafa Menon", &[]);
+    let said = [intention("Rafa", "meant to call"), intention("Petra", "interview on Friday")];
     assert_eq!(
         vault.propose_follow_ups(EntryId::new(), TODAY, &said, 3, TODAY, now(), "UTC").unwrap(),
         0,
@@ -431,11 +431,11 @@ fn a_name_that_is_not_exactly_one_card_is_never_acted_on() {
 #[test]
 fn nobody_is_proposed_who_was_then_in_touch_or_was_just_suggested_or_is_given_up_on() {
     let (_dir, vault) = vault_for_test();
-    let in_touch = contact(&vault, "Asha", &[]);
+    let in_touch = contact(&vault, "Alma", &[]);
     let suggested = contact(&vault, "Ben", &[]);
     let gone = contact(&vault, "Cara", &[]);
     let fresh = contact(&vault, "Dev", &[]);
-    // Asha was called on the day of the entry; Ben suggested three days ago.
+    // Alma was called on the day of the entry; Ben suggested three days ago.
     let mut call = LogEntry::new(in_touch.id, LogEvent::Contact, TODAY, "UTC");
     call.via = Some(Via::Call);
     vault.save_log(&call).unwrap();
@@ -451,7 +451,7 @@ fn nobody_is_proposed_who_was_then_in_touch_or_was_just_suggested_or_is_given_up
     vault.save_log(&LogEntry::new(fresh.id, LogEvent::Contact, date(2026, 10, 29), "UTC")).unwrap();
 
     let said = [
-        intention("Asha", "unwell"),
+        intention("Alma", "unwell"),
         intention("Ben", "meant to call"),
         intention("Cara", "meant to call"),
         intention("Dev", "interview on Friday"),
@@ -481,7 +481,7 @@ fn a_pass_proposes_at_most_what_it_is_left_and_none_from_an_old_entry() {
     let (_dir, vault) = vault_for_test();
     // The week's allowance is spent, and follow-ups do not draw on it.
     vault.update_keep_in_touch(|k| k.settings.per_week = 0).unwrap();
-    let names = ["Asha", "Ben", "Cara", "Dev"];
+    let names = ["Alma", "Ben", "Cara", "Dev"];
     for name in names {
         contact(&vault, name, &[]);
     }
@@ -506,11 +506,11 @@ fn a_pass_proposes_at_most_what_it_is_left_and_none_from_an_old_entry() {
 #[test]
 fn nothing_is_proposed_when_task_proposals_are_off() {
     let (_dir, vault) = vault_for_test();
-    contact(&vault, "Ravi Kumar", &[]);
+    contact(&vault, "Rafa Kumar", &[]);
     let mut settings = vault.agent_settings().unwrap();
     settings.proposals.denied.insert(ProposalKind::Task);
     vault.save_agent_settings(&settings).unwrap();
-    let said = [intention("Ravi", "meant to call")];
+    let said = [intention("Rafa", "meant to call")];
     assert_eq!(
         vault.propose_follow_ups(EntryId::new(), TODAY, &said, 3, TODAY, now(), "UTC").unwrap(),
         0

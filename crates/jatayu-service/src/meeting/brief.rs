@@ -1005,7 +1005,7 @@ fn last_meeting(
 
 /// A few notes that mention the meeting by name or somebody coming by their
 /// whole name -- found by the index, then kept only if the words really are
-/// in what it showed, so a search for "Josh Smith" does not bring every note
+/// in what it showed, so a search for "Jake Smith" does not bring every note
 /// with a Smith in it.
 fn notes_about(
     vault: &Vault,
@@ -1508,15 +1508,15 @@ mod tests {
     async fn a_model_is_given_the_facts_fenced_and_what_it_says_about_nobody_is_dropped() {
         let (svc, vault, _dir) = env();
         let calendar = account_calendar(&vault);
-        let event = meeting(calendar.id, 600, &["Josh Smith <josh@acme.com>"]);
+        let event = meeting(calendar.id, 600, &["Jake Smith <jake@acme.com>"]);
         seed(&vault, &event);
         let fake = Fake::default();
         *fake.answer.lock().unwrap() = Some(Ok(json!({
             "summary": "A weekly design sync.",
-            "open": ["You owe Josh the roadmap draft."],
+            "open": ["You owe Jake the roadmap draft."],
             "agenda": [],
             "people": [
-                { "email": "josh@acme.com", "line": "Runs design at Acme." },
+                { "email": "jake@acme.com", "line": "Runs design at Acme." },
                 { "name": "Nobody Invited", "line": "Made up." },
             ],
             "context": ["Nothing else to know."],
@@ -1527,10 +1527,10 @@ mod tests {
         assert_eq!(fake.writes.load(Ordering::SeqCst), 1, "one ask");
         let prompt = fake.prompts.lock().unwrap()[0].clone();
         assert!(prompt.contains("BEGIN TEXT WRITTEN BY SOMEBODY ELSE"), "{prompt}");
-        assert!(prompt.contains("josh@acme.com") && prompt.contains("Design sync"), "{prompt}");
+        assert!(prompt.contains("jake@acme.com") && prompt.contains("Design sync"), "{prompt}");
         assert!(brief.written);
         assert_eq!(brief.summary.as_deref(), Some("A weekly design sync."));
-        assert_eq!(brief.open, ["You owe Josh the roadmap draft."]);
+        assert_eq!(brief.open, ["You owe Jake the roadmap draft."]);
         assert_eq!(brief.agenda, ["Roadmap", "Hiring"], "the invitation's, the model gave none");
         assert_eq!(brief.people.len(), 1);
         assert_eq!(brief.people[0].line, "Runs design at Acme.");
@@ -1542,7 +1542,7 @@ mod tests {
     async fn a_model_that_fails_leaves_the_facts_and_says_so() {
         let (svc, vault, _dir) = env();
         let calendar = account_calendar(&vault);
-        let event = meeting(calendar.id, 600, &["Josh Smith <josh@acme.com>"]);
+        let event = meeting(calendar.id, 600, &["Jake Smith <jake@acme.com>"]);
         seed(&vault, &event);
         let fake = Fake::default();
         *fake.answer.lock().unwrap() = Some(Err("the model took longer than 180s".into()));
@@ -1563,7 +1563,7 @@ mod tests {
     async fn an_empty_answer_is_a_brief_from_the_facts() {
         let (svc, vault, _dir) = env();
         let calendar = account_calendar(&vault);
-        let event = meeting(calendar.id, 600, &["Josh Smith <josh@acme.com>"]);
+        let event = meeting(calendar.id, 600, &["Jake Smith <jake@acme.com>"]);
         seed(&vault, &event);
         let fake = Fake::default();
         *fake.answer.lock().unwrap() =
@@ -1573,7 +1573,7 @@ mod tests {
         assert!(!brief.written, "a model with nothing to say has not written it");
     }
 
-    /// A finished recording of an earlier meeting with Josh, whose note is `body`.
+    /// A finished recording of an earlier meeting with Jake, whose note is `body`.
     fn earlier_meeting(vault: &Vault, calendar_id: CalendarId, body: &str) {
         let started = Timestamp::from_second(Timestamp::now().as_second() - 6 * 86_400).unwrap();
         let note = jatayu_core::Note::written_by(
@@ -1590,7 +1590,7 @@ mod tests {
             end: Timestamp::from_second(started.as_second() + 1_800).unwrap(),
             tz: "UTC".into(),
             organizer: String::new(),
-            attendees: vec!["Josh Smith <josh@acme.com>".into()],
+            attendees: vec!["Jake Smith <jake@acme.com>".into()],
             guests: Vec::new(),
             join_url: String::new(),
             calendar_name: "Work".into(),
@@ -1629,11 +1629,11 @@ mod tests {
              ## Next steps\n\
              - **Sam Weatherby:** Send Acme the revised pricing deck, by Fri 21 Nov\n\
              - **Sam Weatherby:** Book the room\n\
-             - **Josh Smith:** Get legal sign-off\n",
+             - **Jake Smith:** Get legal sign-off\n",
         );
         // Accepting the note's task proposal made this one; the room was booked.
         vault.save_task(&Task::new("Send Acme the revised pricing deck")).unwrap();
-        let event = meeting(calendar.id, 600, &["Josh Smith <josh@acme.com>"]);
+        let event = meeting(calendar.id, 600, &["Jake Smith <jake@acme.com>"]);
         seed(&vault, &event);
         let fake = Fake::default();
         *fake.answer.lock().unwrap() = Some(Ok(json!({ "summary": "Renewal." })));
@@ -1648,7 +1648,7 @@ mod tests {
             "Open: who owns the migration",
             "- **You:** Send Acme the revised pricing deck, by 21 Nov (still open in your tasks)",
             "- **You:** Book the room\n",
-            "- **Josh Smith:** Get legal sign-off\n",
+            "- **Jake Smith:** Get legal sign-off\n",
         ] {
             assert!(prompt.contains(want), "missing {want:?} in:\n{prompt}");
         }
@@ -1659,7 +1659,7 @@ mod tests {
             [
                 "You still owe: Send Acme the revised pricing deck (said by 21 Nov; from the \
                  18 Nov meeting)",
-                "Josh Smith took on: Get legal sign-off (from the 18 Nov meeting)",
+                "Jake Smith took on: Get legal sign-off (from the 18 Nov meeting)",
                 "Still open from last time: who owns the migration",
             ]
             .iter()
@@ -1679,7 +1679,7 @@ mod tests {
     async fn with_no_model_none_is_asked_and_the_gap_says_why() {
         let (svc, vault, _dir) = env();
         let calendar = account_calendar(&vault);
-        let event = meeting(calendar.id, 600, &["Josh Smith <josh@acme.com>"]);
+        let event = meeting(calendar.id, 600, &["Jake Smith <jake@acme.com>"]);
         seed(&vault, &event);
         let fake = Fake::default();
 
@@ -1718,7 +1718,7 @@ mod tests {
         svc.set_events(Arc::new(sink.clone()));
         enable(&vault, settings(false));
         let calendar = account_calendar(&vault);
-        let soon = meeting(calendar.id, 5 * 60, &["Josh Smith <josh@acme.com>"]);
+        let soon = meeting(calendar.id, 5 * 60, &["Jake Smith <jake@acme.com>"]);
         let started = meeting(calendar.id, -60, &["Petra <petra@acme.com>"]);
         seed(&vault, &soon);
         seed(&vault, &started);
@@ -1927,20 +1927,20 @@ mod tests {
     #[test]
     fn the_points_on_a_held_brief_follow_the_tasks() {
         let (svc, vault, _dir) = env();
-        let josh = vec![Guest::new("Josh Smith", Some("josh@acme.com".into()))];
+        let jake = vec![Guest::new("Jake Smith", Some("jake@acme.com".into()))];
         let mut ticked = Task::new("Ticked later");
-        ticked.raise_with = vec![TaskPerson::said("Josh")];
+        ticked.raise_with = vec![TaskPerson::said("Jake")];
         let mut kept = Task::new("Kept");
-        kept.raise_with = vec![TaskPerson::said("josh@acme.com")];
+        kept.raise_with = vec![TaskPerson::said("jake@acme.com")];
         vault.save_task(&ticked).unwrap();
         vault.save_task(&kept).unwrap();
 
         let start = after(svc.now(), 600);
         let mut brief = bare_brief("event:k:u", start, after(start, HALF_AN_HOUR));
-        brief.talking_points = mb::talking_points_for(&[ticked.clone(), kept.clone()], &josh);
+        brief.talking_points = mb::talking_points_for(&[ticked.clone(), kept.clone()], &jake);
         assert_eq!(brief.talking_points.len(), 2);
         let generation = svc.meeting_briefs().begin(&brief.key, start).unwrap();
-        let held = Made { brief, guests: josh, mail_read_for: None };
+        let held = Made { brief, guests: jake, mail_read_for: None };
         svc.meeting_briefs().finish(generation, held, svc.now());
 
         // One ticked off, one added, one not for anybody there.
@@ -1950,7 +1950,7 @@ mod tests {
         );
         vault.save_task(&ticked).unwrap();
         let mut added = Task::new("Added since");
-        added.raise_with = vec![TaskPerson::said("Josh Smith")];
+        added.raise_with = vec![TaskPerson::said("Jake Smith")];
         vault.save_task(&added).unwrap();
         let mut elsewhere = Task::new("Sam only");
         elsewhere.raise_with = vec![TaskPerson::said("Sam")];
@@ -1978,8 +1978,8 @@ mod tests {
         let start = after(svc.now(), 600);
         let mut brief = bare_brief("event:k:u", start, after(start, HALF_AN_HOUR));
         brief.people = vec![mb::MeetingBriefPerson {
-            name: "Josh Smith".into(),
-            email: Some("josh@acme.com".into()),
+            name: "Jake Smith".into(),
+            email: Some("jake@acme.com".into()),
             contact: None,
             line: String::new(),
             response: None,
@@ -2006,7 +2006,7 @@ mod tests {
         vault
             .update_assistant_book(|book| {
                 book.growth.offer(
-                    draft("josh@acme.com", "Ask one more question."),
+                    draft("jake@acme.com", "Ask one more question."),
                     &settings.growth,
                     today,
                     svc.now(),
@@ -2033,9 +2033,9 @@ mod tests {
         let (svc, vault, _dir) = env();
         let calendar = account_calendar(&vault);
         let key_of = |e: &Event| key_for(e.calendar_id, &e.uid);
-        let mut today = meeting(calendar.id, 600, &["Josh Smith <josh@acme.com>"]);
+        let mut today = meeting(calendar.id, 600, &["Jake Smith <jake@acme.com>"]);
         today.uid = "standup@series".into();
-        let mut tomorrow = meeting(calendar.id, 600 + 24 * 3600, &["Josh Smith <josh@acme.com>"]);
+        let mut tomorrow = meeting(calendar.id, 600 + 24 * 3600, &["Jake Smith <jake@acme.com>"]);
         tomorrow.uid = today.uid.clone();
         assert_eq!(key_of(&today), key_of(&tomorrow));
         seed(&vault, &today);

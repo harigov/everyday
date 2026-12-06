@@ -1883,9 +1883,9 @@ mod tests {
     async fn nobody_is_let_in_while_the_server_stops() {
         let tmp = tempfile::tempdir().unwrap();
         let inner = bare_inner(tmp.path());
-        let asha = inner.directory.adopt("asha", "Asha", None, false).unwrap();
+        let alma = inner.directory.adopt("alma", "Alma", None, false).unwrap();
         inner.shut_down_all().await;
-        match inner.clone().runtime_of(asha.id).await {
+        match inner.clone().runtime_of(alma.id).await {
             Err(e) => assert_eq!(e.code, codes::BUSY),
             Ok(_) => panic!("a runtime was opened on a server that is stopping"),
         }
@@ -1895,10 +1895,10 @@ mod tests {
     async fn winding_a_person_down_is_counted_for_whoever_was_opening() {
         let tmp = tempfile::tempdir().unwrap();
         let inner = bare_inner(tmp.path());
-        let asha = inner.directory.adopt("asha", "Asha", None, false).unwrap();
-        let before = inner.epoch_of(&asha.id);
-        inner.retire(&asha.id).await;
-        assert_ne!(inner.epoch_of(&asha.id), before);
+        let alma = inner.directory.adopt("alma", "Alma", None, false).unwrap();
+        let before = inner.epoch_of(&alma.id);
+        inner.retire(&alma.id).await;
+        assert_ne!(inner.epoch_of(&alma.id), before);
         assert_eq!(inner.epoch_of(&UserId::new()), 0, "it is one person's");
     }
 
@@ -1906,7 +1906,7 @@ mod tests {
     fn one_joining_per_person_at_a_time() {
         let tmp = tempfile::tempdir().unwrap();
         let inner = bare_inner(tmp.path());
-        let invited = inner.directory.invite("asha", "Asha", 7).unwrap();
+        let invited = inner.directory.invite("alma", "Alma", 7).unwrap();
         // Somebody is already joining on this invitation.
         inner.enrolling.lock().unwrap().insert(invited.user);
         let e = inner.enroll_blocking(&invited.code, "a long enough password", None).unwrap_err();
@@ -1918,22 +1918,22 @@ mod tests {
     async fn a_restore_keeps_the_person_out_until_it_ends() {
         let tmp = tempfile::tempdir().unwrap();
         let inner = bare_inner(tmp.path());
-        let asha = inner.directory.adopt("asha", "Asha", None, false).unwrap();
-        assert!(!inner.is_restoring(&asha.id));
+        let alma = inner.directory.adopt("alma", "Alma", None, false).unwrap();
+        assert!(!inner.is_restoring(&alma.id));
 
-        inner.restore_begin("asha").await.unwrap();
-        assert!(inner.is_restoring(&asha.id));
+        inner.restore_begin("alma").await.unwrap();
+        assert!(inner.is_restoring(&alma.id));
         // Nothing opens their vault while it is being swapped.
-        match inner.clone().runtime_of(asha.id).await {
+        match inner.clone().runtime_of(alma.id).await {
             Err(e) => assert_eq!(e.code, codes::BUSY),
             Ok(_) => panic!("a person being restored got a runtime"),
         }
         // Somebody else is not kept out.
-        let ravi = inner.directory.adopt("ravi", "Ravi", None, false).unwrap();
-        assert!(!inner.is_restoring(&ravi.id));
+        let rafa = inner.directory.adopt("rafa", "Rafa", None, false).unwrap();
+        assert!(!inner.is_restoring(&rafa.id));
 
-        inner.restore_end("asha").unwrap();
-        assert!(!inner.is_restoring(&asha.id));
+        inner.restore_end("alma").unwrap();
+        assert!(!inner.is_restoring(&alma.id));
         assert!(inner.restore_begin("nobody").await.is_err());
     }
 
@@ -1955,9 +1955,9 @@ mod tests {
     fn with_no_system_vault_the_backup_verbs_say_so_and_the_status_is_the_files() {
         let tmp = tempfile::tempdir().unwrap();
         let inner = bare_inner(tmp.path());
-        inner.directory.adopt("asha", "Asha", None, false).unwrap();
+        inner.directory.adopt("alma", "Alma", None, false).unwrap();
         let status = inner.backups_status().unwrap();
-        assert_eq!(status["people"][0]["handle"], "asha");
+        assert_eq!(status["people"][0]["handle"], "alma");
         assert!(status.get("destination").is_none() && status.get("systemVault").is_none());
         assert!(inner.backups_run(None).unwrap_err().contains("system vault"));
         assert!(inner.backup_key_set("JBK1-x", "XXXXXXXX").unwrap_err().contains("system vault"));
@@ -1967,8 +1967,8 @@ mod tests {
     fn the_administrators_list_names_people_with_their_state_and_never_their_vault() {
         let tmp = tempfile::tempdir().unwrap();
         let admin = MultiAdmin { inner: bare_inner(tmp.path()) };
-        admin.inner.directory.adopt("asha", "Asha", None, true).unwrap();
-        let invited = admin.invite("meera", "Meera", 3).unwrap();
+        admin.inner.directory.adopt("alma", "Alma", None, true).unwrap();
+        let invited = admin.invite("maren", "Maren", 3).unwrap();
         assert!(
             invited.link.starts_with("jatayu://enroll?host=127.0.0.1:7397&code="),
             "{}",
@@ -1977,18 +1977,18 @@ mod tests {
         assert!(!invited.link.contains("fp="), "no certificate to pin on a server without TLS");
         let people = admin.people().unwrap();
         let state = |h: &str| people.iter().find(|p| p.handle == h).map(|p| p.state);
-        assert_eq!(state("asha"), Some(PersonState::Active));
-        assert_eq!(state("meera"), Some(PersonState::Invited));
+        assert_eq!(state("alma"), Some(PersonState::Active));
+        assert_eq!(state("maren"), Some(PersonState::Invited));
         assert!(people.iter().all(|p| p.vault_bytes.is_none() && p.backup.is_none()));
         // The invitation's lapse is a detail of it, not of the list.
         let details = admin.details().unwrap();
-        let meera = people.iter().find(|p| p.handle == "meera").unwrap();
-        assert!(details.iter().any(|d| d.id == meera.id && d.invite_expires_at.is_some()));
+        let maren = people.iter().find(|p| p.handle == "maren").unwrap();
+        assert!(details.iter().any(|d| d.id == maren.id && d.invite_expires_at.is_some()));
         // Somebody who joined cannot be invited again, and says so as a conflict.
-        assert_eq!(admin.reinvite("asha", 3).unwrap_err().code, codes::CONFLICT);
+        assert_eq!(admin.reinvite("alma", 3).unwrap_err().code, codes::CONFLICT);
         assert_eq!(admin.reinvite("nobody", 3).unwrap_err().code, codes::NOT_FOUND);
         // A new code for the one still invited.
-        let again = admin.reinvite("meera", 3).unwrap();
+        let again = admin.reinvite("maren", 3).unwrap();
         assert_ne!(again.code, invited.code);
         assert_eq!(again.user, invited.user);
     }
@@ -2007,7 +2007,7 @@ mod tests {
         let at: jiff::Timestamp = "2026-11-29T12:00:00Z".parse().unwrap();
         let built = relay_message(
             "Jatayu <jatayu@example.org>",
-            "asha@example.com",
+            "alma@example.com",
             "Jatayu restarted",
             "Home restarted. Please unlock your diary.",
             at,
@@ -2015,10 +2015,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(built.envelope_from, "jatayu@example.org");
-        assert_eq!(built.envelope_to, ["asha@example.com"]);
+        assert_eq!(built.envelope_to, ["alma@example.com"]);
         assert_eq!(built.message_id, "<abc123@example.org>");
         let raw = String::from_utf8(built.raw).unwrap();
-        assert!(raw.starts_with("From: Jatayu <jatayu@example.org>\r\nTo: asha@example.com\r\n"));
+        assert!(raw.starts_with("From: Jatayu <jatayu@example.org>\r\nTo: alma@example.com\r\n"));
         assert!(raw.contains("Subject: Jatayu restarted\r\n"));
         assert!(raw.contains("Date: Sun, 29 Nov 2026 12:00:00 +0000\r\n"), "{raw}");
         assert!(raw.ends_with("\r\n\r\nHome restarted. Please unlock your diary.\r\n"), "{raw}");
@@ -2047,7 +2047,7 @@ mod tests {
 
     #[test]
     fn a_directory_refusal_is_said_with_the_code_that_fits() {
-        assert_eq!(directory_refusal("asha is already somebody here".into()).code, codes::CONFLICT);
+        assert_eq!(directory_refusal("alma is already somebody here".into()).code, codes::CONFLICT);
         assert_eq!(directory_refusal("there is nobody called x".into()).code, codes::NOT_FOUND);
         assert_eq!(directory_refusal("not a handle".into()).code, codes::INVALID);
     }

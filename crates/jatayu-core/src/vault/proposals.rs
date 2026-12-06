@@ -171,7 +171,7 @@ impl Vault {
         // without touching the proposal at all -- the same door the
         // `SendMail` refusal above leaves it through.
         self.check_edit_shape(&proposal.payload, &edited)?;
-        // Which Ravi is the one thing nobody but the person can answer, so this
+        // Which Rafa is the one thing nobody but the person can answer, so this
         // too is answered without touching the proposal, and it can be asked
         // again with the choice made.
         if edited.is_none()

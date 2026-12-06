@@ -332,7 +332,7 @@ fn a_plain_file_round_trips_every_field(files: &dyn FilesStore) {
     full.rating = Some(5);
     full.favourite = true;
     full.hidden = true;
-    full.people = vec!["Asha".into(), "Ravi".into()];
+    full.people = vec!["Alma".into(), "Rafa".into()];
     full.place = Some("Lac d'Annecy".into());
     full.stack = Some(FileId::new());
     full.properties = BTreeMap::from([
@@ -415,7 +415,7 @@ fn a_sealed_file_round_trips_and_has_no_clear_path_hash_or_time(files: &dyn File
     passport.tags = vec!["travel".into()];
     passport.rating = Some(2);
     passport.favourite = true;
-    passport.people = vec!["Asha".into()];
+    passport.people = vec!["Alma".into()];
 
     files.put_file(&passport).unwrap();
     assert_eq!(files.get_file(passport.id).unwrap(), passport, "every field comes back");

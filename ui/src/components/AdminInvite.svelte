@@ -96,7 +96,7 @@
       id="invite-handle"
       class="field"
       bind:value={handle}
-      placeholder="asha"
+      placeholder="alma"
       autocomplete="off"
       autocapitalize="none"
       spellcheck="false"
@@ -112,7 +112,7 @@
       id="invite-name"
       class="field"
       bind:value={name}
-      placeholder={handle || 'Asha'}
+      placeholder={handle || 'Alma'}
       autocomplete="off"
     />
 

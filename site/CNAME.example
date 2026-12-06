@@ -1,0 +1,35 @@
+# A custom domain for the Jatayu site, later.
+#
+# This file does nothing: GitHub Pages only reads a file named exactly CNAME.
+# To serve the site at, say, jatayu.example.org instead of
+# https://harigov.github.io/jatayu/:
+#
+# 1. DNS, at your registrar:
+#      a subdomain (jatayu.example.org):  CNAME  ->  harigov.github.io
+#      an apex domain (example.org):      A      ->  185.199.108.153
+#                                                     185.199.109.153
+#                                                     185.199.110.153
+#                                                     185.199.111.153
+#                                         AAAA   ->  2606:50c0:8000::153
+#                                                     2606:50c0:8001::153
+#                                                     2606:50c0:8002::153
+#                                                     2606:50c0:8003::153
+#    (check these against GitHub's current "Managing a custom domain" docs).
+#
+# 2. Optional but wise: verify the domain for your account
+#    (Settings -> Pages -> Verified domains), so nobody else can claim it.
+#
+# 3. Settings -> Pages -> Custom domain: enter the domain, save, and tick
+#    "Enforce HTTPS" once the certificate is issued.
+#
+# 4. Add a file named CNAME next to this one, containing only the domain:
+#
+#      jatayu.example.org
+#
+#    With the GitHub Actions source, the Settings field is what counts; the
+#    CNAME file keeps the choice in the repository and is deployed with the
+#    site (the workflow copies everything in site/ except this example).
+#
+# Nothing in the page needs changing: every link in it is relative, and the
+# workflow fills in the link-preview URLs from the address Pages reports.
+# The old github.io address redirects to the new domain.

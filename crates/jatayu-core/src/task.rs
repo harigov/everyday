@@ -394,7 +394,7 @@ pub struct Task {
     /// [`Task::next_reminder`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminded_at: Option<Timestamp>,
-    /// Who this is to be raised with: "talk about the budget with Josh when
+    /// Who this is to be raised with: "talk about the budget with Jake when
     /// I meet him next". The brief before the next meeting with any of them
     /// lists it (`crate::meeting::brief`), and ticking it off there completes
     /// the task. Empty for an ordinary task.
@@ -482,7 +482,7 @@ impl TaskSource {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskPerson {
-    /// Their name as it was said: "Josh".
+    /// Their name as it was said: "Jake".
     pub name: String,
     /// Their card on the Contacts shelf, when one was found for the name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -496,8 +496,8 @@ pub struct TaskPerson {
 }
 
 impl TaskPerson {
-    /// Somebody as the words said them: `Josh`, `josh@acme.com` or `Josh
-    /// Smith <josh@acme.com>`. A bare address is its own name until a card
+    /// Somebody as the words said them: `Jake`, `jake@acme.com` or `Jake
+    /// Smith <jake@acme.com>`. A bare address is its own name until a card
     /// gives a better one. Nothing is looked up: finding the card is the
     /// caller's, which has the vault.
     pub fn said(text: &str) -> Self {
@@ -1377,17 +1377,17 @@ mod tests {
 
     #[test]
     fn somebody_said_in_words_is_a_name_or_an_address() {
-        let josh = TaskPerson::said("Josh");
-        assert_eq!((josh.name.as_str(), josh.email), ("Josh", None));
-        let by_address = TaskPerson::said("  Josh@Acme.com ");
+        let jake = TaskPerson::said("Jake");
+        assert_eq!((jake.name.as_str(), jake.email), ("Jake", None));
+        let by_address = TaskPerson::said("  Jake@Acme.com ");
         assert_eq!(
-            by_address.name, "josh@acme.com",
+            by_address.name, "jake@acme.com",
             "an address is its own name until a card says"
         );
-        assert_eq!(by_address.email.as_deref(), Some("josh@acme.com"));
-        let both = TaskPerson::said("Josh Smith <JOSH@acme.com>");
-        assert_eq!(both.name, "Josh Smith");
-        assert_eq!(both.email.as_deref(), Some("josh@acme.com"));
+        assert_eq!(by_address.email.as_deref(), Some("jake@acme.com"));
+        let both = TaskPerson::said("Jake Smith <JAKE@acme.com>");
+        assert_eq!(both.name, "Jake Smith");
+        assert_eq!(both.email.as_deref(), Some("jake@acme.com"));
         assert!(both.contact.is_none());
         assert_eq!(TaskPerson::said("  ").name, "");
     }
@@ -1396,7 +1396,7 @@ mod tests {
     fn a_task_says_which_of_its_people_are_here() {
         let mut t = Task::new("talk about the budget");
         assert!(t.raised_with(|_| true).is_empty(), "an ordinary task is for nobody");
-        t.raise_with = vec![TaskPerson::said("Josh"), TaskPerson::said("Petra")];
+        t.raise_with = vec![TaskPerson::said("Jake"), TaskPerson::said("Petra")];
         let here = t.raised_with(|p| p.name == "Petra");
         assert_eq!(here.len(), 1);
         assert_eq!(here[0].name, "Petra");
@@ -1408,7 +1408,7 @@ mod tests {
         let mut t = Task::new("x");
         let plain = serde_json::to_value(&t).unwrap();
         assert!(plain.get("raiseWith").is_none(), "{plain}");
-        t.raise_with = vec![TaskPerson::said("Josh <josh@acme.com>")];
+        t.raise_with = vec![TaskPerson::said("Jake <jake@acme.com>")];
         let round: Task = serde_json::from_value(serde_json::to_value(&t).unwrap()).unwrap();
         assert_eq!(round.raise_with, t.raise_with);
         // A task sealed before the field existed still reads.

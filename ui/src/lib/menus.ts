@@ -68,7 +68,7 @@ export function colourItems(current: string, choose: (colour: string) => unknown
  *
  * Offered from a project, a block, an entry, a shelf item and a subscribed
  * calendar. Two levels rather than one flat list, because the flat version
- * is a column of thirty rows in which "Parent" and "Viya rides without
+ * is a column of thirty rows in which "Parent" and "Vera rides without
  * stabilisers" look like peers, and they are not.
  *
  * The first row is always "No goal or area". Purpose is optional
