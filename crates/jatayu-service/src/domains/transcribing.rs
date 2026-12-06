@@ -85,6 +85,21 @@ async fn write_article(svc: Arc<Service>, _ctx: Ctx, args: StoryRef) -> CommandR
     Ok(())
 }
 
+/// Find an episode's topics and ads now, or again: from the recording's own
+/// chapters, else by the Small model reading its transcript. For what
+/// somebody asks for by pressing a button -- a first play already asks for
+/// them, and never again after a failure. Refused, in a sentence, for a story
+/// that is no episode, and for one with neither chapters nor a transcript to
+/// find them in (see `news::topics::ready`).
+async fn find_topics(svc: Arc<Service>, _ctx: Ctx, args: StoryRef) -> CommandResult<()> {
+    let vault = svc.require_unlocked()?;
+    ready_to_write(&vault)?;
+    let id = args.id;
+    blocking(move || crate::news::topics::ready(&vault, id)).await?;
+    crate::news::topics::request_again(&svc, args.id);
+    Ok(())
+}
+
 /// Everything the Feed is working on in the background for what is heard and
 /// read: transcripts, articles, summaries, and articles turned into audio.
 /// Waiting, under way, and failed since last asked for.
@@ -129,6 +144,12 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: StoryRef, returns: "void",
         signature: &[("id", "StoryId", true)],
         run: write_article,
+    },
+    command! {
+        name: "find_topics", scope: News, effect: Write,
+        args: StoryRef, returns: "void",
+        signature: &[("id", "StoryId", true)],
+        run: find_topics,
     },
     command! {
         name: "listening_work", scope: News, effect: Read,

@@ -1564,6 +1564,8 @@ let settings: FeedSettings = {
   autofill: null,
   autoplay: true,
   resumeAfterVoice: true,
+  topics: true,
+  skipAds: false,
   skipBackS: 15,
   skipForwardS: 30,
   cleanup: {
@@ -2268,6 +2270,7 @@ const WORK_STEPS: Record<WorkItem['kind'], number> = {
   article: 3,
   audio: 3,
   summary: 3,
+  topics: 2,
 }
 
 const workQueue: MockWork[] = []
@@ -2308,6 +2311,17 @@ export function mockWriteArticle(id: StoryId): void {
     throw new VaultError('invalid', 'An article is written from a transcript, and this has none.')
   }
   queueWork({ kind: 'article', storyId: id, title: s.title })
+}
+
+/**
+ * Find an episode's topics and ads: queued as a `topics` piece of work, which
+ * lands as `story.topics`. Refused for what is no episode, and for one with
+ * neither a downloaded recording nor a transcript.
+ */
+export function mockFindTopics(id: StoryId): void {
+  const s = find(id)
+  void s
+  throw new VaultError('invalid', 'Topics are not found in the demo yet.')
 }
 
 /** Summarise an article. An episode's summary is its article, which `write_article` makes. */

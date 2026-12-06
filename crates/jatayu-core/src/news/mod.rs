@@ -43,6 +43,7 @@ pub mod podcast;
 pub mod schedule;
 pub mod script;
 pub mod settings;
+pub mod topics;
 pub mod transcript;
 
 pub use listening::{
@@ -55,6 +56,7 @@ pub use podcast::{
 pub use settings::{
     CleanupDefaults, Criterion, FeedSettings, NewsletterRef, Rank, RankAnswer, Ranking,
 };
+pub use topics::{AdBreak, EpisodeTopics, Topic, TopicsOrigin};
 
 use crate::id::{BlobId, MailMessageId, NewsSourceId, StoryId};
 use crate::timestamped::Timestamped;
@@ -534,6 +536,11 @@ pub struct Story {
     /// refresh.
     #[serde(default, skip_serializing_if = "StoryFiles::is_empty")]
     pub files: StoryFiles,
+    /// An episode's topics and ads, once found -- see [`topics`]. Written
+    /// through [`crate::Vault::update_story_topics`], never by a refresh; kept
+    /// only while the story has files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topics: Option<EpisodeTopics>,
     /// Read. Filled by the store from its clear column (or, for a mail-backed
     /// story, from the message's flags) on every read; the sealed copy is not
     /// authoritative. See [`crate::store::news::NewsStore::set_read`].
@@ -580,6 +587,7 @@ impl Story {
             mail_message: None,
             media: None,
             files: StoryFiles::default(),
+            topics: None,
             read: false,
             saved: false,
             has_body: false,

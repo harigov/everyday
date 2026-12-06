@@ -128,6 +128,8 @@ pub enum Work {
     /// A summary of an article, a web feed's story or a newsletter issue
     /// ([`super::summary`]).
     Summary(StoryId),
+    /// An episode's topics and ads ([`super::topics`]).
+    Topics(StoryId),
 }
 
 impl Task for Work {
@@ -137,6 +139,7 @@ impl Task for Work {
             (Work::Transcript { job: a, .. }, Work::Transcript { job: b, .. }) => a == b,
             (Work::Article(a), Work::Article(b)) => a == b,
             (Work::Summary(a), Work::Summary(b)) => a == b,
+            (Work::Topics(a), Work::Topics(b)) => a == b,
             _ => false,
         }
     }
@@ -155,6 +158,7 @@ impl Task for Work {
             Work::Transcript { .. } => WorkKind::Transcript,
             Work::Article(_) => WorkKind::Article,
             Work::Summary(_) => WorkKind::Summary,
+            Work::Topics(_) => WorkKind::Topics,
         }
     }
 
@@ -162,7 +166,8 @@ impl Task for Work {
         match self {
             Work::Transcript { job: Job::Story(id), .. }
             | Work::Article(id)
-            | Work::Summary(id) => Some(id),
+            | Work::Summary(id)
+            | Work::Topics(id) => Some(id),
             Work::Transcript { job: Job::File(_), .. } => None,
         }
     }
@@ -387,11 +392,13 @@ struct Seams {
     hearing: Option<Arc<Hearing>>,
     /// What writes an article, or a summary. `None` is the Medium model.
     writer: Option<Arc<dyn crate::meeting::pipeline::Summariser>>,
+    /// What finds an episode's topics. `None` is the Small model.
+    finder: Option<Arc<dyn super::topics::Finder>>,
 }
 
 impl Seams {
     fn real() -> Self {
-        Self { route: Route::Public, hearing: None, writer: None }
+        Self { route: Route::Public, hearing: None, writer: None, finder: None }
     }
 }
 
@@ -429,6 +436,9 @@ async fn do_work(
         }
         Work::Article(story) => write_article(svc, seams, story).await.map_err(Stop::from),
         Work::Summary(story) => write_summary(svc, seams, story).await.map_err(Stop::from),
+        Work::Topics(story) => {
+            super::topics::find(svc, seams.finder.as_deref(), story).await.map_err(Stop::from)
+        }
     };
     match result {
         Ok(()) => Ended::Finished,
@@ -439,6 +449,7 @@ async fn do_work(
             Work::Article(_) => Ended::Failed("The transcript is not there yet.".into()),
             // Nothing a summary does waits for something else.
             Work::Summary(_) => Ended::Failed("The article is not there yet.".into()),
+            Work::Topics(_) => Ended::Failed("The transcript is not there yet.".into()),
         },
         Err(Stop::Failed(message)) => {
             tracing::debug!(?work, %message, "podcasts: something could not be transcribed");
@@ -647,6 +658,14 @@ async fn transcribe(
         written.consumptions.iter().map(ToString::to_string).collect(),
     );
     files::probe_later(svc, vault, vec![written.file]);
+
+    // Somebody listening to it is waiting for its topics, not its article:
+    // they go first, and the article is queued behind them.
+    let listened = match story {
+        Some(story) => super::topics::after_transcript(svc, vault, story).await,
+        None => false,
+    };
+    let _ = listened;
 
     // The article is the transcript made easy to read, when the show says it
     // is to be and a model is set up to write it. Nothing is said of a show
@@ -1360,7 +1379,7 @@ mod tests {
     }
 
     fn seams(hearing: Option<Arc<Hearing>>) -> Seams {
-        Seams { route: anywhere(), hearing, writer: None }
+        Seams { route: anywhere(), hearing, writer: None, finder: None }
     }
 
     /// Ask for a piece of work and do it, as the task does, and say how it
@@ -1551,7 +1570,7 @@ mod tests {
         downloaded(&f, &ep, "The Slow Hour", &loud(2.0));
         let (ended, _) = run(
             &f,
-            &Seams { route: anywhere(), hearing: None, writer: None },
+            &Seams { route: anywhere(), hearing: None, writer: None, finder: None },
             transcribe_work(Job::Story(ep.id)),
         )
         .await;
@@ -1885,6 +1904,7 @@ mod tests {
             route: anywhere(),
             hearing: Some(hearing(&recogniser, false)),
             writer: Some(writer.clone() as Arc<dyn crate::meeting::pipeline::Summariser>),
+            finder: None,
         };
         let (ended, _) = run(&f, &seams, transcribe_work(Job::Story(ep.id))).await;
         assert!(matches!(ended, Ended::Finished), "{ended:?}");
@@ -1928,6 +1948,7 @@ mod tests {
             route: anywhere(),
             hearing: Some(hearing(&recogniser, false)),
             writer: Some(writer.clone() as Arc<dyn crate::meeting::pipeline::Summariser>),
+            finder: None,
         };
         let (ended, _) = run(&f, &seams, transcribe_work(Job::Story(ep.id))).await;
         // The transcript is there, and linked; it is the article that failed,
@@ -1975,6 +1996,7 @@ mod tests {
             route: anywhere(),
             hearing: Some(hearing(&recogniser, false)),
             writer: Some(writer.clone() as Arc<dyn crate::meeting::pipeline::Summariser>),
+            finder: None,
         };
         let (ended, _) = run(&f, &seams, transcribe_work(Job::Story(ep.id))).await;
         assert!(matches!(ended, Ended::Finished), "{ended:?}");
@@ -2052,6 +2074,7 @@ mod tests {
             route: anywhere(),
             hearing: None,
             writer: Some(writer.clone() as Arc<dyn crate::meeting::pipeline::Summariser>),
+            finder: None,
         };
 
         let (ended, _) = run(&f, &seams, Work::Summary(good)).await;

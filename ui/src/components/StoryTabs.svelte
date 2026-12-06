@@ -139,6 +139,7 @@
     article: 'newspaper',
     summary: 'sparkle',
     audio: 'play',
+    topics: 'list',
   } as const
   const OFFERED = { transcribe: 'quote', write: 'newspaper', summarise: 'sparkle' } as const
 

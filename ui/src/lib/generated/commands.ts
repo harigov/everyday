@@ -725,6 +725,7 @@ export interface Commands {
   fileContents: { args: { id: FileId }; result: FileContents }
   filesFacets: { args: Record<string, never>; result: FilesFacets }
   filesStatus: { args: Record<string, never>; result: FilesStatus }
+  findTopics: { args: { id: StoryId }; result: void }
   finishRecording: { args: { id: RecordingId }; result: Recording }
   finishUpload: { args: { upload: string }; result: FileEntry }
   flush: { args: Record<string, never>; result: void }
@@ -1601,6 +1602,7 @@ export const COMMAND_NAMES = {
   fileContents: 'file_contents',
   filesFacets: 'files_facets',
   filesStatus: 'files_status',
+  findTopics: 'find_topics',
   finishRecording: 'finish_recording',
   finishUpload: 'finish_upload',
   flush: 'flush',
@@ -2263,6 +2265,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'file_contents',
   'files_facets',
   'files_status',
+  'find_topics',
   'finish_recording',
   'finish_upload',
   'flush',
@@ -2881,6 +2884,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'fetch_attachment',
   'fetch_full_article',
   'fetch_image',
+  'find_topics',
   'finish_recording',
   'finish_upload',
   'flush',

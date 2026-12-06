@@ -54,6 +54,7 @@ mod route;
 mod rules;
 pub mod sanitize;
 pub mod summary;
+pub mod topics;
 pub mod transcribe;
 pub mod view;
 pub mod work;
@@ -196,6 +197,8 @@ pub enum WorkKind {
     Audio,
     /// A summary of an article ([`summary`]).
     Summary,
+    /// An episode's topics and ads ([`topics`]).
+    Topics,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

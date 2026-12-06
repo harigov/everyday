@@ -607,6 +607,8 @@ export let listenStart: (
   source: ListenSource,
   speed: number,
   onEvent: (event: ListenEvent) => void,
+  /** The sentence to begin at: where it was left. 0, or absent, from the top. */
+  from?: number,
 ) => Promise<void> = async () => {
   throw new VaultError('unavailable', 'Listening is only in the desktop app.')
 }
@@ -725,8 +727,8 @@ if (SHELL) {
   }
   voiceStart = (conversationId, onScreen, onEvent) =>
     startSession<VoiceEvent>('voice_start', { conversationId, onScreen }, onEvent)
-  listenStart = (source, speed, onEvent) =>
-    startSession<ListenEvent>('listen_start', { source, speed }, onEvent)
+  listenStart = (source, speed, onEvent, from) =>
+    startSession<ListenEvent>('listen_start', { source, speed, from: from ?? 0 }, onEvent)
   dictationStart = (onEvent) => startSession<DictationEvent>('dictation_start', {}, onEvent)
   invoke = async <T>(cmd: string, args?: InvokeArgs, requestId?: string): Promise<T> => {
     try {
@@ -2927,6 +2929,8 @@ export const api = {
   transcribeEpisode: (id: StoryId) => call('transcribeEpisode', { id }),
   transcribeFile: (id: FileId) => call('transcribeFile', { id }),
   writeArticle: (id: StoryId) => call('writeArticle', { id }),
+  /** Find an episode's topics and ads now, or again: chapters first, else the Small model. */
+  findTopics: (id: StoryId) => call('findTopics', { id }),
   /** Queue a summary of an article, kept in Files and linked as the story's `files.summary`. */
   summarizeStory: (id: StoryId) => call('summarizeStory', { id }),
   renderStoryAudio: (id: StoryId) => call('renderStoryAudio', { id }),
