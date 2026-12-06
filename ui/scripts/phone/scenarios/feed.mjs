@@ -12,7 +12,7 @@
 // (see `check.mjs`): the desktop is compared screen for screen, and a
 // scenario that cannot reach the screen shows the app's home instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, press, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -159,6 +159,71 @@ const scenarios = [
     },
   },
   {
+    // The sleep timer's menu, from the open player.
+    name: 'player-sleep',
+    run: async (ctx) => {
+      await openStory('Episode 41')(ctx)
+      await press(
+        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
+      )
+      await ctx.settle(900)
+      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
+      await ctx.settle(600)
+      await press(ctx.page.getByRole('button', { name: /^Sleep timer/ }))
+      await ctx.settle()
+    },
+  },
+  {
+    // A timer set: the panel's button counts down.
+    name: 'player-sleep-set',
+    run: async (ctx) => {
+      await openStory('Episode 41')(ctx)
+      await press(
+        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
+      )
+      await ctx.settle(900)
+      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
+      await ctx.settle(600)
+      await press(ctx.page.getByRole('button', { name: /^Sleep timer/ }))
+      await ctx.settle()
+      await press(ctx.page.getByRole('menuitem', { name: 'In 30 minutes' }))
+      await ctx.settle()
+    },
+  },
+  {
+    // "Custom…": a length of one's own.
+    name: 'player-sleep-custom',
+    run: async (ctx) => {
+      await openStory('Episode 41')(ctx)
+      await press(
+        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
+      )
+      await ctx.settle(900)
+      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
+      await ctx.settle(600)
+      await press(ctx.page.getByRole('button', { name: /^Sleep timer/ }))
+      await ctx.settle()
+      await press(ctx.page.getByRole('menuitem', { name: 'Custom…' }))
+      await ctx.settle()
+    },
+  },
+  {
+    // The round assistant button in the player's corner: the conversation
+    // opens, and names what is playing.
+    name: 'player-ask',
+    run: async (ctx) => {
+      await openStory('Episode 41')(ctx)
+      await press(
+        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
+      )
+      await ctx.settle(900)
+      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
+      await ctx.settle(600)
+      await press(ctx.page.getByRole('button', { name: 'Ask the assistant about what is playing' }))
+      await ctx.settle(900)
+    },
+  },
+  {
     name: 'player-back',
     run: async (ctx) => {
       await openStory('Episode 41')(ctx)
@@ -272,6 +337,7 @@ const scenarios = [
   {
     name: 'empty-search',
     run: async ({ page, settle }) => {
+      await openSearch(page)
       const bar = page.getByRole('combobox', { name: /^Search the Feed/ })
       await bar.fill('zzzzqx')
       await bar.press('Enter')

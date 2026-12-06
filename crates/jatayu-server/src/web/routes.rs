@@ -221,10 +221,19 @@ async fn gatekeeper(State(state): State<Arc<WebState>>, mut req: Request, next: 
         let tail = format!("/{tail}");
         // Only what a page draws with an `<img>` or a `<video>`: a file's bytes
         // are `/v1/files/file/`, and not `/v1/files/upload/`, which is a POST
-        // and goes through the cookie like every other write.
-        let media = ["/v1/blob/", "/v1/mail/", "/v1/news/", "/v1/files/file/"]
-            .iter()
-            .any(|p| tail.starts_with(p));
+        // and goes through the cookie like every other write. Listen in a
+        // browser is a `<video>` playing a reading as it is made, and where
+        // its sentences begin (`crate::listen_stream`).
+        let media = [
+            "/v1/blob/",
+            "/v1/mail/",
+            "/v1/news/",
+            "/v1/files/file/",
+            "/v1/listen/audio",
+            "/v1/listen/timeline",
+        ]
+        .iter()
+        .any(|p| tail.starts_with(p));
         if !matches!(*req.method(), Method::GET | Method::HEAD) || !media {
             return refuse(StatusCode::NOT_FOUND, codes::NOT_FOUND, "Nothing is here.");
         }

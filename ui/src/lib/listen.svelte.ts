@@ -5,10 +5,19 @@
 // this window what it is doing over a channel (`listenStart`, `ListenEvent`).
 // One thing is read at a time: starting another ends the one before.
 //
+// In a browser on web access there is no shell: the reading is an audio file
+// the server sends as it makes it, played by the window's media player like
+// any recording, which a phone goes on playing with its screen locked
+// (`listen-stream.ts`). The player says how (`streamThrough`), and tells this
+// store what it is doing (`reflect`), so everything that asks "is this being
+// read?" asks here either way. The pill in the top bar is then the media
+// player's, not this one's.
+//
 // See `docs/plans/listen.md`.
 
-import { api, hasShell, isMock, listenStart, mobileShell } from './api'
+import { api, hasShell, isMock, isWeb, listenStart, mobileShell } from './api'
 import { app, errorMessage, isLocked, quietly } from './state.svelte'
+import { sleep } from './sleep.svelte'
 import type { ListenEvent, ListenSource, ListenState } from './types'
 
 /** The speeds the player offers, as multiples of the voice's own. */
@@ -40,6 +49,17 @@ function sameSource(a: ListenSource, b: ListenSource): boolean {
   if (a.type === 'mailThread') return b.type === 'mailThread' && a.threadId === b.threadId
   if (a.type === 'brief') return b.type === 'brief' && a.runId === b.runId
   return b.type === 'story' && a.storyId === b.storyId
+}
+
+/** How the media player reads aloud on web access (`player.svelte.ts`). */
+export interface StreamedReading {
+  start(source: ListenSource, title: string): Promise<void>
+  stop(): void
+  pause(): void
+  resume(): void
+  /** Back (negative) or forward by sentences. */
+  skip(by: number): void
+  setSpeed(speed: number): void
 }
 
 class Listening {
@@ -76,11 +96,45 @@ class Listening {
   constructor() {
     // Gone with the key: a session reads the vault aloud.
     app.onLock(() => this.#lock())
+    // The sleep timer pauses a reading as it pauses the player.
+    sleep.register({ pause: () => this.pause() })
   }
 
-  /** This window can play aloud: the desktop app, on a vault of its own or on a server. */
+  /** How the media player reads aloud, on web access. */
+  #streams: StreamedReading | null = null
+
+  /** This window can play aloud: the desktop app, on a vault of its own or on
+   *  a server, or a browser on web access, through its media player. */
   get available(): boolean {
-    return isMock || (hasShell && !mobileShell)
+    return isMock || (hasShell && !mobileShell) || isWeb
+  }
+
+  /** A reading here is the media player's: it draws it, and this store only
+   *  mirrors it. */
+  get streamed(): boolean {
+    return isWeb && !isMock
+  }
+
+  /** Say how the media player reads aloud. Called once, by the player. */
+  streamThrough(streams: StreamedReading): void {
+    this.#streams = streams
+  }
+
+  /**
+   * What the media player is reading now, or `null` when it is not reading
+   * anything: kept in this store's own fields so the buttons that start and
+   * stop a reading, and the screen, see it as they see a desktop session.
+   */
+  reflect(reading: { source: ListenSource; title: string; state: ListenState } | null): void {
+    if (!this.streamed) return
+    if (!reading) {
+      if (this.active) this.#reset(this.error)
+      return
+    }
+    this.active = true
+    this.source = reading.source
+    this.title = reading.title
+    this.state = reading.state
   }
 
   /**
@@ -119,6 +173,11 @@ class Listening {
       this.error = 'Listening needs the desktop app, on this computer.'
       return
     }
+    if (this.streamed) {
+      if (this.#streams) await this.#streams.start(source, title)
+      else this.error = 'The player is not ready.'
+      return
+    }
     this.#tell(this.#startListeners, source)
     if (this.active) {
       // The shell would replace it anyway. Ending it here first means its
@@ -152,11 +211,13 @@ class Listening {
 
   pause(): void {
     if (!this.active || this.state === 'paused') return
+    if (this.streamed) return this.#streams?.pause()
     this.#send(() => api.listenPause())
   }
 
   resume(): void {
     if (!this.active || this.state !== 'paused') return
+    if (this.streamed) return this.#streams?.resume()
     this.#send(() => api.listenResume())
   }
 
@@ -169,12 +230,14 @@ class Listening {
   /** Back a sentence. */
   back(): void {
     if (!this.active) return
+    if (this.streamed) return this.#streams?.skip(-1)
     this.#send(() => api.listenSkip(-1))
   }
 
   /** Forward a sentence. */
   forward(): void {
     if (!this.active) return
+    if (this.streamed) return this.#streams?.skip(1)
     this.#send(() => api.listenSkip(1))
   }
 
@@ -185,10 +248,15 @@ class Listening {
     } catch {
       // Not kept; this session still has it.
     }
-    if (this.active) this.#send(() => api.listenSpeed(speed))
+    if (this.streamed) this.#streams?.setSpeed(speed)
+    else if (this.active) this.#send(() => api.listenSpeed(speed))
   }
 
   stop(): void {
+    if (this.streamed) {
+      if (this.active) this.#streams?.stop()
+      return
+    }
     if (!this.active || this.#stopping) return
     this.#stopping = true
     const run = this.#run
@@ -274,7 +342,7 @@ class Listening {
   }
 
   #lock() {
-    if (this.active) void api.listenStop().catch(() => {})
+    if (this.active && !this.streamed) void api.listenStop().catch(() => {})
     this.#reset(null)
   }
 }

@@ -6,8 +6,9 @@ Three features on the speech layers in `docs/plans/voice.md`:
   briefing of the thread and the voice reads it.
 - **Write an email by voice.** A microphone beside "Write with AI": what is said
   becomes the instruction the model writes the email from, as Superhuman does.
-- **Listen to an article.** A button in the Feed's story view: the model makes
-  the article fit to hear, changing as little as it can, and the voice reads it.
+- **Listen to an article.** The main button in the Feed's story view: the
+  article is read as written, and the model is asked only for what cannot be
+  -- its tables, code and formulas.
 
 ## Decisions
 
@@ -28,12 +29,22 @@ Three features on the speech layers in `docs/plans/voice.md`:
   never tells you somebody else asked what you asked. It is gated as summaries are
   (`MailAiFeature::Summaries`): the same mail goes to the same model. A newsletter
   in the Feed is mail too, and is gated the same way.
-- **An article is made fit to hear, not summarised.** The author's sentences stay
-  word for word. Only what does not work aloud changes: tables, lists, links,
-  footnote markers, figures, code, symbols and abbreviations. Paragraphs go to the
-  model in chunks, and the next chunk is written while the one before is read.
-  "Read as written" skips the model and uses only `speech::text::speakable`. It is
-  also what happens when no model may be used.
+- **An article is read as written; the model only fills in what cannot be**
+  (owner, 5 Dec 2026, replacing a model pass over the whole article). Each
+  paragraph is looked at on its own (`news::listen::needs_model`): prose,
+  headings and lists go to the voice as they are (`speech::text::speakable`
+  takes off what a voice should not say), so reading starts at once and an
+  article that is all prose costs nothing. A table or a block of code is found
+  in the HTML before it is flattened (`marked`), where it still has its shape;
+  a formula, or a line thick with symbols or figures, by its characters. Only
+  those go to the model, a few paragraphs before the reading reaches them, with
+  the paragraphs either side as context, and what it writes is kept while the
+  vault is open (`Rewrites`). With no model to be had, a table is read cell by
+  cell and code is left out. A newsletter's furniture -- "view in browser",
+  unsubscribe lines, sponsor lines -- is left out by phrase, which the old
+  model pass used to do. There is one Listen button; "Read as written" is gone.
+- **Save as audio is the rare case** and lives in the story's menu (the quiet
+  end of the toolbar on a desktop); Listen is the button where it was.
 - **Dictation ends on Stop, after 15 seconds of quiet, or after three minutes.**
   Both limits are counted in audio, not wall-clock time.
 - **A spoken instruction is not a typed one.** `draft_with_ai` takes
@@ -44,10 +55,22 @@ Three features on the speech layers in `docs/plans/voice.md`:
 - **One microphone, one speaker.** Dictation, voice mode and meeting recording
   refuse each other. Listening refuses to start during voice mode, and voice mode
   and dictation stop any listening first.
-- **This computer only.** Like voice mode, a window on a remote vault and the web
+- **Web access too** (5 Dec 2026). A browser reads aloud through its media
+  player, as an Ogg Opus file the server makes as it goes
+  (`jatayu_server::listen_stream`, `GET /v1/listen/audio`): a phone keeps a
+  media element playing with its screen locked, with the lock screen's
+  controls and the sleep timer, where it stops the page's own audio. A place
+  in a reading is a sentence -- the same text always gives the same sentences
+  -- so back, forward and picking up after a dropped connection are a new
+  stream `from` a sentence, and `GET /v1/listen/timeline` says where each
+  sentence of a stream began. Writing by voice works in a browser too, over
+  `/v1/dictation` from the page's microphone (`web-dictation.ts`).
+- **Before then: this computer only.** Like voice mode, a window on a remote vault and the web
   interface have neither listening nor dictation.
 - **Nothing is kept.** Audio is played or transcribed and dropped. The briefing
-  text is cached in memory per thread, as summaries are.
+  text is cached in memory per thread, as summaries are, and what the model
+  wrote for an article's tables and code likewise, until the vault locks. A
+  browser's stream timeline holds sentence numbers and times, not text.
 - **Later:** highlighting the paragraph being read in the article, and clicking a
   paragraph to start there. Every sentence already carries its paragraph (`part`).
 
@@ -70,7 +93,7 @@ See `voice.md`, item 11.
 | `jatayu_service::textstream` | A model's plain-text reply, streamed |
 | `jatayu_service::listen` | `ListenSource` and `Service::listen_open`: picks the text, builds the voice, starts the session |
 | `jatayu_service::mailai::listen_pieces` | The spoken briefing of a thread |
-| `jatayu_service::news::listen::open` | An article made fit to hear, or as written |
+| `jatayu_service::news::listen::open` | An article read as written, its tables and code put into words |
 | `jatayu_service::mailwrite::draft_with_ai` | `spoken` instructions |
 | `jatayu-app` `listen`, `dictation` | The transports: an `AudioEngine` with only the speaker, or only the microphone |
 | `ui` `listen.svelte.ts`, `dictation.svelte.ts` | The stores; `ListenPlayer.svelte` in the top bar |

@@ -5950,8 +5950,9 @@ export type VoiceEvent =
 /** What is read aloud -- `jatayu_service::listen::ListenSource`. */
 export type ListenSource =
   | { type: 'mailThread'; threadId: ThreadId }
-  /** `asWritten` reads the article as it is, without the model. */
-  | { type: 'story'; storyId: StoryId; asWritten?: boolean }
+  /** An article: its prose read as written, its tables and code put into
+   *  words by the model where one may be used. */
+  | { type: 'story'; storyId: StoryId }
   /** A daily brief's spoken version, kept on its run. */
   | { type: 'brief'; runId: RoutineRunId }
 

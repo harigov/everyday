@@ -243,7 +243,8 @@ try {
   if (!drawerClosed) fail('back did not close the drawer')
 
   // The keyboard: a field typed into stays on screen, the bar steps aside.
-  await touch(page, '[data-search]')
+  // On a phone the search is a round button until it is pressed.
+  await touch(page, 'header.strip .unfold')
   await wait(1800)
   const kb = await page.evaluate(() => {
     const field = document.activeElement?.getBoundingClientRect()

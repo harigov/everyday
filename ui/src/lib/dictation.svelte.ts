@@ -3,12 +3,14 @@
 //
 // A session lives in the desktop shell -- it has the microphone -- and tells
 // this window what it heard over a channel (`dictationStart`,
-// `DictationEvent`). One at a time; it ends on Stop, after 15 seconds of
+// `DictationEvent`); in a browser on web access, the page holds the
+// microphone itself (`web-dictation.ts`). One at a time; it ends on Stop, after 15 seconds of
 // quiet, or after three minutes.
 //
 // See `docs/plans/listen.md`.
 
-import { api, dictationStart, hasShell, isMock, mobileShell } from './api'
+import { api, dictationStart, hasShell, isMock, isWeb, mobileShell } from './api'
+import { browserCanTalk } from './web-voice'
 import { app, errorMessage, isLocked, quietly } from './state.svelte'
 import type { DictationEnd, DictationEvent, DictationState } from './types'
 
@@ -45,9 +47,11 @@ class Dictation {
     app.onLock(() => this.#lock())
   }
 
-  /** This window can listen: the desktop app, on a vault of its own or on a server (the server hears the microphone through the shell). */
+  /** This window can listen: the desktop app, on a vault of its own or on a
+   *  server (the server hears the microphone through the shell), or a browser
+   *  on web access that can use its microphone here (`web-dictation.ts`). */
   get available(): boolean {
-    return isMock || (hasShell && !mobileShell)
+    return isMock || (hasShell && !mobileShell) || (isWeb && browserCanTalk())
   }
 
   /**
@@ -63,7 +67,9 @@ class Dictation {
     if (this.active) return
     this.error = null
     if (!this.available) {
-      this.error = 'Writing by voice needs the desktop app, on this computer.'
+      this.error = isWeb
+        ? 'This browser cannot use the microphone here.'
+        : 'Writing by voice needs the desktop app, on this computer.'
       return
     }
     const run = ++this.#run

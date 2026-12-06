@@ -31,6 +31,7 @@ import type {
   Bootstrap,
   ChangeEvent,
   ConversationId,
+  DictationEvent,
   FileId,
   OnScreen,
   Ring,
@@ -45,6 +46,7 @@ import {
   setBrowserVoiceScreen,
   stopBrowserVoice,
 } from './web-voice'
+import { openBrowserDictation } from './web-dictation'
 
 type Args = Record<string, unknown> | Uint8Array
 
@@ -280,6 +282,14 @@ export async function showWebNotification(title: string, body: string, tag: stri
  * the address, where the server's gatekeeper reads them (and checks the
  * page's origin, the one thing that keeps another site's page out).
  */
+/** Write by voice from this browser: its microphone, the computer's speech
+ *  models, over `/v1/dictation`. See `web-dictation.ts`. */
+export function webDictationStart(onEvent: (event: DictationEvent) => void): Promise<void> {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  const url = `${scheme}://${location.host}/v1/dictation?protocol=${protocol}&tab=${TAB}`
+  return openBrowserDictation(url, onEvent)
+}
+
 export function webVoiceStart(
   conversationId: ConversationId,
   onScreen: OnScreen | null,

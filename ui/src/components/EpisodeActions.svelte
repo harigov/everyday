@@ -7,10 +7,11 @@
   // control a podcast app puts at the end of every episode -- play, pause, or
   // the way to get the file -- and everything else is in the row's menu
   // (`compact`). In the open story the whole set is drawn as pills, and an
-  // article, which has nothing to play, is offered only the one thing it can
-  // do here: go in Up Next, to be heard through Listen or read in its turn --
-  // and be saved as audio, which turns it into a recording of its own: once
-  // that is in Files it plays here and in Up Next like an episode does.
+  // article is offered Listen -- read aloud now, its prose as written and
+  // only its tables and code put into words by the model -- and a place in
+  // Up Next, to be heard or read in its turn. One saved as audio before
+  // (from the story's menu: a recording of its own, kept in Files) plays
+  // that recording instead.
   //
   // An episode plays from the files folder and never from the network (see
   // `player.svelte.ts`), so "play" is only offered once the file is there;
@@ -20,8 +21,9 @@
   // through the same stores everything else reads.
 
   import { playEpisode } from '../lib/episodes'
+  import { listening } from '../lib/listen.svelte'
   import { player } from '../lib/player.svelte'
-  import { downloadLine, downloadPercent, workLine } from '../lib/podcast'
+  import { downloadLine, downloadPercent } from '../lib/podcast'
   import type { ContentRef, Story } from '../lib/types'
   import { upnext } from '../lib/upnext.svelte'
   import Icon from './Icon.svelte'
@@ -50,9 +52,18 @@
   // the story's link is not the file, and the open story's pane looks it up --
   // and one that is being saved says how far.
   const hasAudio = $derived(!isEpisode && upnext.linkedFile(story.files?.audio) !== null)
-  const audioWork = $derived(upnext.workFor({ story: story.id }, 'audio'))
-  const savingAudio = $derived(!!audioWork && audioWork.state !== 'failed')
-  const audioFailed = $derived(audioWork?.state === 'failed')
+
+  // Listen: read aloud now. The pill in the top bar is where it is then
+  // controlled; this is how it starts and stops.
+  const listenSource = $derived({ type: 'story' as const, storyId: story.id })
+  const reading = $derived(listening.isReading(listenSource))
+  const preparing = $derived(reading && listening.state === 'preparing')
+  const canListen = $derived(listening.available && !story.expired)
+
+  function listen() {
+    if (reading) listening.stop()
+    else void listening.start(listenSource, story.title.trim() || 'Untitled')
+  }
 
   /** "Play", "Pause", or "Resume" for one that was left part way. */
   const playWord = $derived(playing ? 'Pause' : current || started ? 'Resume' : 'Play')
@@ -157,7 +168,7 @@
     {/if}
   </div>
 {:else}
-  <!-- An article: nothing to play until it is saved as audio, but it can wait its turn. -->
+  <!-- An article: heard now through Listen, or the recording it was saved as. -->
   {#if hasAudio}
     <button
       class="btn btn-outline"
@@ -168,21 +179,18 @@
       <Icon name={playing ? 'pause' : 'play'} size={15} filled />
       {playing ? 'Pause' : current || started ? 'Resume' : 'Play audio'}
     </button>
-  {:else if savingAudio}
-    <span class="status" role="status">
-      <span class="spin"><Icon name="volume" size={15} /></span>
-      {workLine(audioWork)}
-    </span>
-  {:else if !story.expired}
+  {:else if canListen}
     <button
-      class="btn btn-outline"
-      title={audioFailed
-        ? (audioWork?.error ?? '')
-        : 'Record the article as audio and keep it in Files, to play here and in Up Next'}
-      onclick={() => void upnext.renderAudio(story.id)}
+      class="btn btn-primary"
+      class:reading
+      aria-pressed={reading}
+      title={reading
+        ? 'Stop reading it aloud'
+        : 'Read it aloud: the words as written, with tables and code put into words'}
+      onclick={listen}
     >
-      <Icon name="volume" size={15} />
-      {audioFailed ? 'Saving as audio failed, try again' : 'Save as audio'}
+      <Icon name={reading ? 'stop' : 'play'} size={15} filled={!reading} />
+      {reading ? (preparing ? 'Preparing…' : 'Stop') : 'Listen'}
     </button>
   {/if}
   <button

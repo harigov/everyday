@@ -3,7 +3,8 @@
 //! [`crate::speech::listen`] is the reading -- text into audio, in order,
 //! with the controls a player needs. This is what decides the text: a spoken
 //! briefing of an email thread ([`crate::mail::ai::listen_pieces`]), or an
-//! article made fit to hear ([`crate::news::listen::open`]).
+//! article made fit to hear ([`crate::news::listen::open`]): read as it is,
+//! with the model asked only for what cannot be.
 //!
 //! See `docs/plans/listen.md`.
 
@@ -21,13 +22,11 @@ use std::sync::Arc;
 pub enum ListenSource {
     /// A spoken briefing of a mail thread, written by the model.
     MailThread { thread_id: ThreadId },
-    /// An article from the Feed. `as_written` reads the text as it is,
-    /// without the model making it fit to hear first.
-    Story {
-        story_id: StoryId,
-        #[serde(default)]
-        as_written: bool,
-    },
+    /// An article from the Feed: its prose read as written, and only what
+    /// cannot be said as written -- a table, code, a formula -- put into
+    /// words by the model. (An `asWritten` sent by an older client is
+    /// ignored: there is no longer a choice to make.)
+    Story { story_id: StoryId },
     /// A daily brief, as it was written to be heard. Nothing is sent to a
     /// model: the spoken brief was written when the brief was.
     Brief { run_id: RoutineRunId },
@@ -69,6 +68,18 @@ impl Service {
         source: ListenSource,
         speed: f32,
     ) -> CommandResult<ListenOpened> {
+        self.listen_open_from(source, speed, 0).await
+    }
+
+    /// [`listen_open`](Self::listen_open), beginning at sentence `start` --
+    /// where a reading streamed to a browser was left, picked up again.
+    /// The same text gives the same sentences, so a number is a place.
+    pub async fn listen_open_from(
+        self: &Arc<Self>,
+        source: ListenSource,
+        speed: f32,
+        start: usize,
+    ) -> CommandResult<ListenOpened> {
         use crate::speech::listen::{ListenParts, MAX_SPEED, MIN_SPEED, VoiceAtSpeed};
 
         self.require_unlocked()?;
@@ -83,8 +94,8 @@ impl Service {
                 let (title, pieces) = crate::mail::ai::listen_pieces(self, thread_id).await?;
                 (title, pieces, None)
             }
-            ListenSource::Story { story_id, as_written } => {
-                let opened = crate::news::listen::open(self, story_id, as_written).await?;
+            ListenSource::Story { story_id } => {
+                let opened = crate::news::listen::open(self, story_id).await?;
                 (opened.title, opened.pieces, opened.notice)
             }
             ListenSource::Brief { run_id } => {
@@ -98,7 +109,8 @@ impl Service {
             let service = service.clone();
             Box::pin(async move { service.speech_synthesiser_at(multiple).await })
         });
-        let link = crate::speech::listen::spawn(ListenParts { pieces, synthesiser, speed, voice });
+        let link =
+            crate::speech::listen::spawn(ListenParts { pieces, synthesiser, speed, voice, start });
         Ok(ListenOpened { link, title, notice })
     }
 
@@ -111,7 +123,7 @@ impl Service {
         use futures::StreamExt;
 
         let opened = match what {
-            ReadAloud::Story(story_id) => crate::news::listen::open(self, story_id, false).await?,
+            ReadAloud::Story(story_id) => crate::news::listen::open(self, story_id).await?,
             ReadAloud::Message(message) => crate::news::listen::open_message(self, message).await?,
             ReadAloud::Brief(run_id) => return Ok(self.brief_pieces(run_id).await?.1),
         };

@@ -224,7 +224,7 @@ async fn script_for(svc: &Arc<Service>, id: StoryId) -> CommandResult<(Script, S
         Ok((story, source))
     })
     .await?;
-    let opened = listen::open(svc, id, false).await?;
+    let opened = listen::open(svc, id).await?;
     let paragraphs = read(opened.pieces).await?;
     let title = if opened.title.trim().is_empty() { story.title.clone() } else { opened.title };
     let mut lines = opening(&title, &source, paragraphs.first().map(String::as_str));

@@ -2,7 +2,7 @@
 // sheet and choosing the bar, the assistant over an app, Settings, and back
 // out of each. Keyed `shell`; each scenario names the app it opens on.
 
-import { back, press, tap } from '../helpers.mjs'
+import { back, press, tap, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -29,7 +29,7 @@ async function longPress(page, selector) {
 
 /** Type into the top bar's field, as a person with a keyboard up would. */
 async function typeInBar({ page, settle }, text) {
-  await press(page.locator('[data-search]').first())
+  await openSearch(page)
   await page.keyboard.type(text)
   await settle()
 }
@@ -104,6 +104,39 @@ export default {
       name: 'commandbar',
       section: 'todo',
       run: (ctx) => typeInBar(ctx, 'go'),
+    },
+    {
+      // The search pressed open, nothing typed yet: the field has the strip,
+      // with Cancel beside it.
+      name: 'search-open',
+      section: 'todo',
+      run: async ({ page, settle }) => {
+        await openSearch(page)
+        await settle()
+      },
+    },
+    {
+      // A search in effect after the keyboard has gone: the field stays out
+      // with what narrowed the list in it.
+      name: 'search-kept',
+      section: 'notes',
+      run: async (ctx) => {
+        await typeInBar(ctx, 'plan')
+        await ctx.page.keyboard.press('Enter')
+        await ctx.settle()
+      },
+    },
+    {
+      // Cancel: the search goes, and the field folds back to its button.
+      name: 'search-cancel',
+      section: 'notes',
+      run: async (ctx) => {
+        await typeInBar(ctx, 'plan')
+        if (!desktop()) {
+          await press(ctx.page.getByRole('button', { name: 'Cancel', exact: true }))
+          await ctx.settle()
+        }
+      },
     },
     {
       name: 'commandbar-notes',

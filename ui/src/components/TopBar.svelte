@@ -43,9 +43,18 @@
   const foldable = $derived(app.section !== 'overview' && panels.settings === null)
   const folded = $derived(foldable && sidebar.folded(app.section))
   const shortcut = keysLabel('mod+\\', mac)
+
+  /** On a phone: the bar is its round button, at the strip's right end,
+   *  rather than a field across it. See `CommandBar.svelte`. */
+  let searchFolded = $state(false)
 </script>
 
-<header class="strip" data-tauri-drag-region>
+<header
+  class="strip"
+  class:searching={phone.on && !searchFolded}
+  class:search-folded={phone.on && searchFolded}
+  data-tauri-drag-region
+>
   <div class="lead" data-tauri-drag-region>
     {#if !mac}<Logo size={18} tile />{/if}
   </div>
@@ -81,7 +90,7 @@
   </div>
 
   <div class="middle">
-    <CommandBar />
+    <CommandBar bind:folded={searchFolded} />
   </div>
 
   <!-- A right-click on the counts, or on the empty part of this column
@@ -198,5 +207,20 @@
   }
   :global([data-phone]) .side:empty + .middle {
     padding-left: var(--sp-3);
+  }
+  /* The search folded to its button: what is playing takes the strip's
+     middle, against its right end, and the button sits last, where a thumb
+     finds it. */
+  :global([data-phone]) .strip.search-folded .end {
+    order: 1;
+    padding-right: 0;
+  }
+  :global([data-phone]) .strip.search-folded .middle {
+    order: 2;
+    padding: 0 var(--sp-1) 0 0;
+  }
+  /* Searching: the field has the strip, beside the drawer's button. */
+  :global([data-phone]) .strip.searching .end {
+    display: none;
   }
 </style>

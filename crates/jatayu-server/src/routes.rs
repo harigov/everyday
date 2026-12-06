@@ -272,6 +272,10 @@ pub fn router(server: Arc<Server>, transport: Transport) -> Router {
         // computer: its microphone and speakers, this computer's models.
         .route(path::DICTATION, get(dictation))
         .route(path::LISTEN, get(listen))
+        // Listen in a browser, as an audio file still being made, and where
+        // each of its sentences begins: see `crate::listen_stream`.
+        .route(path::LISTEN_AUDIO, get(listen_audio))
+        .route(path::LISTEN_TIMELINE, get(listen_timeline))
         // A paired desktop lending its desk. Only one paired as a desk gets
         // past the handler; see `desk_socket`.
         .route(path::DESK, get(desk_socket))
@@ -1173,6 +1177,64 @@ async fn listen(
         let frames = crate::voice::until(frames, disallowed(server, holder, rt));
         crate::listen::serve(service, ctx, frames, out).await;
     }))
+}
+
+/// `GET /v1/listen/audio`: something read aloud, as an Ogg Opus file sent a
+/// sentence at a time as the voice says it, for a browser's media element --
+/// which, unlike the page's own audio, a phone goes on playing with its
+/// screen locked. A media route: a page's `<audio>` reaches it with the
+/// media token. See `crate::listen_stream`.
+async fn listen_audio(
+    State((server, transport)): Ctxt,
+    headers: HeaderMap,
+    Query(q): Query<crate::listen_stream::AudioQuery>,
+) -> Answer<Response> {
+    use crate::listen_stream as stream;
+    let Authed { ctx, rt, .. } = authenticate_media(&server, transport, &headers).await?;
+    let source = stream::source_of(&q)?;
+    ctx.require(stream::scope_of(&source))?;
+    let name = stream::stream_name(q.stream.as_deref()).unwrap_or_else(|| "unnamed".to_string());
+    let timeline = stream::timeline_for(&rt.id.to_string(), &name);
+    let holder = Holder::of(transport, &ctx, &headers);
+    let stop = disallowed(server.clone(), holder, rt.clone());
+    let chunks =
+        stream::start(rt.service.clone(), source, q.from.unwrap_or(0), timeline, stop).await?;
+    let body = futures::stream::unfold(chunks, |mut chunks| async move {
+        chunks.recv().await.map(|chunk| (chunk, chunks))
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, jatayu_service::speech::render::Recorder::MIME)
+        // Not a file with a length: nothing to ask for a range of, and
+        // nothing to keep.
+        .header(header::ACCEPT_RANGES, "none")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff")
+        .body(axum::body::Body::from_stream(body))
+        .map_err(|e| CommandError::new("internal", e.to_string()).into())
+}
+
+/// `GET /v1/listen/timeline?stream=…`: where each sentence of a stream begins,
+/// its title, and how it is going. A media route, as the audio is.
+async fn listen_timeline(
+    State((server, transport)): Ctxt,
+    headers: HeaderMap,
+    Query(q): Query<crate::listen_stream::TimelineQuery>,
+) -> Answer<Response> {
+    use crate::listen_stream as stream;
+    let Authed { rt, .. } = authenticate_media(&server, transport, &headers).await?;
+    let name = stream::stream_name(Some(&q.stream))
+        .ok_or_else(|| CommandError::new("invalid", "not a stream's name"))?;
+    let line = stream::timeline(&rt.id.to_string(), &name)
+        .ok_or_else(|| CommandError::new("not_found", "no such stream"))?;
+    let json =
+        serde_json::to_vec(&line).map_err(|e| CommandError::new("internal", e.to_string()))?;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::from(json))
+        .map_err(|e| CommandError::new("internal", e.to_string()).into())
 }
 
 /// `GET /v1/desk`: a desktop paired as a desk lends it to this computer's
