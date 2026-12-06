@@ -50,6 +50,7 @@ pub mod frames;
 pub mod health;
 pub mod host;
 pub mod listen;
+pub mod listen_stream;
 pub mod mcp;
 pub mod pairing;
 pub mod routes;

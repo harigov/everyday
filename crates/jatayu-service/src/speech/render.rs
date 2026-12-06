@@ -404,7 +404,7 @@ fn weight(sentence: &str) -> usize {
 }
 
 /// `speech` as samples at `rate`.
-fn at_rate(speech: Speech, rate: u32) -> CommandResult<Vec<i16>> {
+pub fn at_rate(speech: Speech, rate: u32) -> CommandResult<Vec<i16>> {
     if speech.sample_rate == rate {
         return Ok(speech.samples);
     }
@@ -504,10 +504,43 @@ impl Recorder {
         self.rate
     }
 
+    /// How many samples have been pushed, the silence `flush` adds included:
+    /// where the next sample will be in the recording.
+    pub fn samples(&self) -> u64 {
+        self.samples
+    }
+
     pub fn push(&mut self, samples: &[i16]) -> CommandResult<()> {
         self.samples += samples.len() as u64;
         self.sink.push(samples)
     }
+
+    /// Make everything pushed so far ready to [`take`](Self::take): what is
+    /// short of a whole frame is made one with a few milliseconds of silence,
+    /// and the page is ended. For a recording sent as it is made, at the end
+    /// of each sentence, so the listener is never left waiting on the tail of
+    /// one while the next is being made.
+    pub fn flush(&mut self) -> CommandResult<()> {
+        let short = self.sink.short();
+        if short > 0 {
+            self.push(&vec![0; short])?;
+        }
+        self.sink.flush()
+    }
+
+    /// The bytes made since the last call, ready to send: whole pages only.
+    /// What is taken is not in [`finish`](Self::finish)'s file, which is then
+    /// only the rest.
+    pub fn take(&mut self) -> Vec<u8> {
+        self.sink.take()
+    }
+
+    /// Whether the recording can be sent as it is made. WAV cannot: its
+    /// header says how long it is.
+    pub const STREAMS: bool = Sink::STREAMS;
+
+    /// What a recording is served as.
+    pub const MIME: &'static str = Sink::MIME;
 
     /// The file, once everything is pushed. Refuses an empty recording.
     pub fn finish(self) -> CommandResult<Encoded> {
@@ -549,6 +582,20 @@ mod wav_file {
 
     impl WavFile {
         pub const EXTENSION: &'static str = "wav";
+        pub const STREAMS: bool = false;
+        pub const MIME: &'static str = "audio/wav";
+
+        pub fn short(&self) -> usize {
+            0
+        }
+
+        pub fn flush(&mut self) -> CommandResult<()> {
+            Ok(())
+        }
+
+        pub fn take(&mut self) -> Vec<u8> {
+            Vec::new()
+        }
 
         pub fn new(rate: u32, _title: &str) -> CommandResult<Self> {
             Ok(Self { samples: Vec::new(), rate })
@@ -628,6 +675,36 @@ mod opus_file {
 
     impl OpusFile {
         pub const EXTENSION: &'static str = "opus";
+        pub const STREAMS: bool = true;
+        pub const MIME: &'static str = "audio/ogg";
+
+        /// How many samples short of a whole frame what is pending is.
+        pub fn short(&self) -> usize {
+            match self.pending.len() {
+                0 => 0,
+                n => self.frame - n,
+            }
+        }
+
+        /// End the page with every packet made so far in it. The one held
+        /// back goes out now; `finish` always makes at least one more frame
+        /// (the encoder's delay), so there is still a packet to end the
+        /// stream with.
+        pub fn flush(&mut self) -> CommandResult<()> {
+            if let Some(held) = self.held.take() {
+                self.written += 1;
+                let position = self.pre_skip + self.written * FRAME_UNITS;
+                self.writer
+                    .write_packet(held, SERIAL, PacketWriteEndInfo::EndPage, position)
+                    .map_err(|e| failed("page", e))?;
+            }
+            Ok(())
+        }
+
+        /// The whole pages written since the last call.
+        pub fn take(&mut self) -> Vec<u8> {
+            std::mem::take(self.writer.inner_mut())
+        }
 
         pub fn new(rate: u32, title: &str) -> CommandResult<Self> {
             if !RATES.contains(&rate) {
@@ -1227,6 +1304,42 @@ mod tests {
             let pre_skip = le16(&read.head, 10);
             let end = read.audio.last().unwrap().1.unwrap();
             assert_eq!(end, pre_skip + samples.len() as u64 * 2);
+        }
+
+        #[test]
+        fn a_recording_sent_as_it_is_made_is_whole_pages_and_one_good_stream() {
+            let rate = 24_000;
+            let mut recorder = Recorder::new(rate, "Streamed").unwrap();
+            let mut sent = Vec::new();
+            // Three sentences of odd lengths, each flushed as it ends.
+            for (hertz, seconds) in [(220.0, 0.731), (330.0, 1.207), (440.0, 0.4)] {
+                recorder.push(&sine(rate, hertz, seconds)).unwrap();
+                recorder.flush().unwrap();
+                let taken = recorder.take();
+                assert!(taken.starts_with(b"OggS"), "a sentence's end is a page's end");
+                sent.extend(taken);
+            }
+            assert!(recorder.take().is_empty(), "nothing twice");
+            sent.extend(recorder.finish().unwrap().bytes);
+            let read = read(&sent);
+            assert!(read.ends_stream, "and the stream is ended properly");
+            let pre_skip = le16(&read.head, 10) as usize;
+            let mut decoder = opus::Decoder::new(48_000, opus::Channels::Mono).unwrap();
+            let mut pcm = Vec::new();
+            let mut frame = vec![0i16; 5_760];
+            for (packet, _) in &read.audio {
+                let n = decoder.decode(packet, &mut frame, false).unwrap();
+                pcm.extend_from_slice(&frame[..n]);
+            }
+            let end = *read.audio.last().unwrap().1.as_ref().unwrap() as usize;
+            // What went in, each sentence made a whole number of 20 ms
+            // frames with silence: no more than a frame added to each.
+            let heard = end - pre_skip;
+            let said = ((0.731 + 1.207 + 0.4) * 48_000.0) as usize;
+            assert!(heard >= said && heard <= said + 3 * 960, "{heard} for {said}");
+            assert!(pcm.len() >= end);
+            const { assert!(Recorder::STREAMS) };
+            assert_eq!(Recorder::MIME, "audio/ogg");
         }
 
         #[test]

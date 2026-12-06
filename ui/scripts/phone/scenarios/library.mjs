@@ -11,7 +11,7 @@
 // (see `check.mjs`): the desktop is compared screen for screen, and a
 // scenario that cannot reach the screen shows the app's home instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, press, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -241,6 +241,7 @@ const scenarios = [
   {
     name: 'empty-search',
     run: async ({ page, settle }) => {
+      await openSearch(page)
       const bar = page.getByRole('combobox', { name: /^Search the library/ })
       await bar.fill('zzzzqx')
       await bar.press('Enter')

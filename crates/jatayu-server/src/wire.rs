@@ -34,6 +34,10 @@ pub mod path {
     /// Listen: something read aloud by this computer's voice, played on the
     /// connected desktop's speakers. See `crate::listen`.
     pub const LISTEN: &str = "/v1/listen";
+    /// Listen in a browser: the reading as an audio file sent as it is made,
+    /// and where each sentence of it begins. See `crate::listen_stream`.
+    pub const LISTEN_AUDIO: &str = "/v1/listen/audio";
+    pub const LISTEN_TIMELINE: &str = "/v1/listen/timeline";
     /// A paired desktop lending its desk -- opening, media, typing, asking --
     /// for as long as it is connected. See `crate::desk`.
     pub const DESK: &str = "/v1/desk";
@@ -479,6 +483,8 @@ mod tests {
         assert_eq!(path::DESK, "/v1/desk");
         assert_eq!(path::DICTATION, "/v1/dictation");
         assert_eq!(path::LISTEN, "/v1/listen");
+        assert_eq!(path::LISTEN_AUDIO, "/v1/listen/audio");
+        assert_eq!(path::LISTEN_TIMELINE, "/v1/listen/timeline");
     }
 
     /// A client says which protocol it speaks.

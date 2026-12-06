@@ -24,7 +24,6 @@
 
   import { untrack } from 'svelte'
   import { feed, type LoadedBody } from '../lib/feed.svelte'
-  import { listening } from '../lib/listen.svelte'
   import {
     alsoOn,
     distinctAuthor,
@@ -40,9 +39,9 @@
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { openExternal } from '../lib/open-external'
   import { phone } from '../lib/phone.svelte'
-  import { episodeProgress, formatDuration } from '../lib/podcast'
+  import { episodeProgress, formatDuration, workLine } from '../lib/podcast'
   import { COLUMN_PX, minutesToRead, paneStyle } from '../lib/reading'
-  // Named apart from `reading` below, which is whether this story is being read aloud.
+  // Named apart: `reading` is also what being read aloud is called.
   import { reading as readingPrefs } from '../lib/reading.svelte'
   import { app } from '../lib/state.svelte'
   import { upnext } from '../lib/upnext.svelte'
@@ -240,30 +239,18 @@
     if (item) shelved = new Set([...shelved, story.id])
   }
 
-  // ── Reading it aloud ──────────────────────────────────────────────────
+  // ── Saving it as audio ─────────────────────────────────────────────────
+  //
+  // Listen -- reading it aloud now -- is the article's own button
+  // (`EpisodeActions`). Saving it as a recording in Files is rarer, so it is
+  // in the menu on a phone and at the quiet end of the toolbar here.
 
-  /** Whether this story is what is being read now, in either way. */
-  const reading = $derived(listening.isReading({ type: 'story', storyId: story.id }))
-  const preparing = $derived(reading && listening.state === 'preparing')
-
-  /**
-   * Start reading the story, or stop when it already is. `asWritten` skips
-   * the model: the article's own sentences, with only what cannot be said
-   * aloud taken out. It is a button of its own beside Listen rather than a
-   * hidden modifier, since the choice is one somebody should see they have.
-   */
-  function listen(asWritten: boolean) {
-    if (reading) {
-      listening.stop()
-      return
-    }
-    void listening.start(
-      asWritten
-        ? { type: 'story', storyId: story.id, asWritten: true }
-        : { type: 'story', storyId: story.id },
-      story.title.trim() || host || 'Untitled',
-    )
-  }
+  const audioWork = $derived(upnext.workFor({ story: story.id }, 'audio'))
+  const savingAudio = $derived(!!audioWork && audioWork.state !== 'failed')
+  const audioFailed = $derived(audioWork?.state === 'failed')
+  /** Saved already: its recording plays from the article's own button. */
+  const hasAudio = $derived(upnext.linkedFile(story.files?.audio) !== null)
+  const canSaveAudio = $derived(!story.media && !story.expired && !hasAudio)
 
   let settings = $state(false)
 
@@ -304,22 +291,15 @@
         icon: 'sparkle',
         run: () => void feed.summarise(story.id),
       },
-      listening.available && !story.expired && !story.media && SEP,
-      listening.available &&
-        !story.expired &&
-        !story.media && {
-          label: reading ? (preparing ? 'Preparing…' : 'Stop listening') : 'Listen',
-          icon: reading ? 'stop' : 'play',
-          run: () => listen(false),
-        },
-      listening.available &&
-        !story.expired &&
-        !story.media &&
-        !reading && {
-          label: 'Read as written',
-          icon: 'play',
-          run: () => listen(true),
-        },
+      canSaveAudio && SEP,
+      canSaveAudio &&
+        (savingAudio
+          ? { label: workLine(audioWork), icon: 'volume', disabled: true }
+          : {
+              label: audioFailed ? 'Saving as audio failed, try again' : 'Save as audio',
+              icon: 'volume',
+              run: () => void upnext.renderAudio(story.id),
+            }),
       restyles && SEP,
       restyles && {
         label: 'Reading settings',
@@ -448,29 +428,26 @@
       {#if !story.media}
         <EpisodeActions {story} />
       {/if}
-      {#if listening.available && !story.expired && !story.media}
-        <button
-          class="btn btn-outline"
-          class:on={reading}
-          title={reading
-            ? 'Stop reading it aloud'
-            : 'Listen to the article, made fit to hear: tables, lists and links are put into words'}
-          onclick={() => listen(false)}
-        >
-          <Icon name={reading ? 'stop' : 'play'} size={15} />
-          {reading ? (preparing ? 'Preparing…' : 'Stop') : 'Listen'}
-        </button>
-        {#if !reading}
+      <span class="spacer"></span>
+      {#if canSaveAudio}
+        {#if savingAudio}
+          <span class="status" role="status">
+            <Icon name="volume" size={15} />
+            {workLine(audioWork)}
+          </span>
+        {:else}
           <button
             class="btn btn-outline"
-            title="Listen to it read as written, without the model changing anything"
-            onclick={() => listen(true)}
+            title={audioFailed
+              ? (audioWork?.error ?? '')
+              : 'Record the article as audio and keep it in Files, to play here and in Up Next'}
+            onclick={() => void upnext.renderAudio(story.id)}
           >
-            Read as written
+            <Icon name="volume" size={15} />
+            {audioFailed ? 'Saving as audio failed, try again' : 'Save as audio'}
           </button>
         {/if}
       {/if}
-      <span class="spacer"></span>
       <button
         class="btn btn-outline"
         title="Delete this article; a refresh does not bring it back (#)"
@@ -653,6 +630,14 @@
 {/if}
 
 <style>
+  /* Saving it as audio, while it is being made: words, not a button. */
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--text-sm);
+    color: var(--fg-subtle);
+  }
   .story {
     flex: 1;
     min-height: 0;

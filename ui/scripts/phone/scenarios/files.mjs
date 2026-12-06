@@ -14,7 +14,7 @@
 // (see `check.mjs`): the desktop is compared screen for screen, and a
 // scenario that cannot reach the screen shows the app's home instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, press, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -183,7 +183,7 @@ async function addFiles({ page, settle }, names) {
 
 /** Type into the top bar's field, as a person with a keyboard up would. */
 async function search({ page, settle }, text) {
-  await press(page.locator('[data-search]').first())
+  await openSearch(page)
   await page.keyboard.type(text)
   await settle(700)
 }

@@ -7,6 +7,16 @@ export async function press(locator) {
   else await locator.tap()
 }
 
+/**
+ * Open the top bar's search: on a phone it is a round button until it is
+ * pressed (`CommandBar.svelte`), and the field itself everywhere else.
+ */
+export async function openSearch(page) {
+  const unfold = page.locator('header.strip .unfold')
+  if ((await unfold.count()) > 0) await press(unfold.first())
+  else await press(page.locator('[data-search]').first())
+}
+
 /** The first element matching `selector`, tapped as a finger would. */
 export async function tap(page, selector) {
   await press(page.locator(selector).first())

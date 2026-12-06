@@ -25,6 +25,8 @@
   import { player } from '../lib/player.svelte'
   import { upnext } from '../lib/upnext.svelte'
   import PlayerPanel from './PlayerPanel.svelte'
+  import SleepCustom from './SleepCustom.svelte'
+  import { sleep } from '../lib/sleep.svelte'
 
   let media = $state<HTMLVideoElement | null>(null)
   /** The panel's picture area, while the panel is open on a video. */
@@ -96,6 +98,11 @@
        to offer. -->
   <video bind:this={media} playsinline preload="auto"></video>
 </div>
+
+<!-- The sleep timer's own length, asked from the panel or the Listen pill. -->
+{#if sleep.asking}
+  <SleepCustom />
+{/if}
 
 {#if player.expanded}
   <PlayerPanel bind:picture />

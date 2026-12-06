@@ -55,6 +55,22 @@
   import { tracking } from '../lib/tracking.svelte'
   import Icon from './Icon.svelte'
 
+  /**
+   * On a phone the bar is a round button at the end of the top bar until it
+   * is wanted: a field across the whole strip, holding nothing most of the
+   * time, was the screen's widest control and its least used. `folded` tells
+   * the top bar which shape it is, so the player can have the room.
+   */
+  let {
+    folded = $bindable(false),
+    typing = $bindable(false),
+  }: {
+    folded?: boolean
+    /** The field is in use: typed in, its list open -- not only holding a
+     *  search that is in effect. */
+    typing?: boolean
+  } = $props()
+
   const mac = appleKeyboard
 
   /** `null` while the bar is not in use. See the header for the two modes. */
@@ -84,6 +100,23 @@
   const value = $derived(commanding ? (mode === null ? '' : text) : search!.query)
   const needle = $derived(value.trim())
   const appName = $derived(panels.settings !== null ? 'Settings' : APPS[app.section].label)
+
+  /**
+   * Folded away on a phone: nobody is typing in it, and no search is in
+   * effect. A search that narrows the list keeps the field out, so a
+   * shortened list always shows what shortened it -- and the way to clear it.
+   */
+  const shut = $derived(phone.on && mode === null && !search?.query)
+  $effect(() => {
+    folded = shut
+    typing = phone.on && mode !== null
+  })
+
+  /** A phone's Cancel: the search goes, and so does the field. */
+  function cancel() {
+    search?.set('')
+    finish()
+  }
 
   /**
    * Does the text read as a web address, rather than as a sentence with one
@@ -446,7 +479,27 @@
   )
 </script>
 
-<div class="bar" class:active={mode !== null} onfocusout={onFocusOut} bind:this={wrapper}>
+<div
+  class="bar"
+  class:active={mode !== null}
+  class:shut
+  onfocusout={onFocusOut}
+  bind:this={wrapper}
+>
+  {#if shut}
+    <!-- The field stays in the page, out of sight, so `/` and Ctrl/Cmd+K
+         from a keyboard still find it (`[data-search]`); this is what a
+         finger presses. Focusing in the tap itself is what lets a phone
+         raise its keyboard. -->
+    <button
+      class="unfold"
+      aria-label={search ? search.placeholder : 'Find a command'}
+      title={search ? search.placeholder : 'Find a command'}
+      onclick={() => field?.focus()}
+    >
+      <Icon name="search" size={19} />
+    </button>
+  {/if}
   <div class="field" class:commanding={mode === 'command'}>
     <span class="lead" aria-hidden="true">
       {#if mode === 'command' || (mode !== null && search === null)}
@@ -490,6 +543,11 @@
       >
     {/if}
   </div>
+  {#if phone.on && !shut}
+    <button class="cancel" onmousedown={(e) => e.preventDefault()} onclick={cancel}>
+      Cancel
+    </button>
+  {/if}
 
   {#if open && rows.length > 0}
     <!-- The rows keep the caret in the field: pressing one must not blur it
@@ -700,8 +758,48 @@
   /* A phone: the field is a finger tall, and the list is a sheet of the
      screen's width under the top bar -- not as wide as the field, which
      shares the bar with the sidebar's button -- with rows to match. */
+  :global([data-phone]) .bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
   :global([data-phone]) .field {
+    flex: 1;
+    min-width: 0;
     height: 40px;
+  }
+  /* Folded: the round button, and the field kept focusable but out of
+     sight and out of the way of every touch. */
+  .unfold {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    color: var(--fg-muted);
+  }
+  .unfold:active {
+    background: var(--bg-hover);
+  }
+  .bar.shut {
+    width: auto;
+  }
+  .bar.shut .field {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    flex: none;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .cancel {
+    flex: none;
+    height: 40px;
+    padding: 0 var(--sp-2);
+    color: var(--accent);
+    font-size: var(--text-base);
+    font-weight: 550;
   }
   :global([data-phone]) .lead {
     width: 36px;

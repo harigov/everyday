@@ -16,6 +16,8 @@
 <script lang="ts">
   import { agent } from '../lib/agent.svelte'
   import { listening, LISTEN_SPEEDS } from '../lib/listen.svelte'
+  import { menu } from '../lib/menu.svelte'
+  import { sleep } from '../lib/sleep.svelte'
   import { voice } from '../lib/voice.svelte'
   import Icon from './Icon.svelte'
 
@@ -37,9 +39,19 @@
   }
 
   const hint = $derived(preparing ? 'Preparing…' : listening.state === 'paused' ? 'Paused' : '')
+
+  /** The sleep timer, as the player's panel offers it. */
+  function sleepMenu(e: MouseEvent) {
+    if (menu.at) {
+      menu.close()
+      return
+    }
+    menu.show(e, sleep.menu(true))
+  }
 </script>
 
-{#if listening.active}
+<!-- In a browser a reading is the media player's, and its pill is that one. -->
+{#if listening.active && !listening.streamed}
   <div class="player" role="group" aria-label="Reading aloud">
     <span class="glyph" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="15" height="15" class="draw">
@@ -109,6 +121,19 @@
     >
       {speedLabel(listening.speed)}
     </button>
+    <button
+      class="ctl"
+      class:on={sleep.on}
+      data-menu-trigger
+      aria-haspopup="menu"
+      title={sleep.on
+        ? `Sleep timer${sleep.endsAt !== null ? `: ${sleep.label} left` : ': at the end'}`
+        : 'Stop playing after a while'}
+      aria-label="Sleep timer"
+      onclick={sleepMenu}
+    >
+      <Icon name="moon" size={14} weight={1.6} />
+    </button>
     {#if voice.available && agent.supported}
       <!-- Ask about what is being read: the reading pauses while they talk,
            and picks up again after, as the player's does. -->
@@ -131,7 +156,7 @@
       <Icon name="close" size={14} weight={1.6} />
     </button>
   </div>
-{:else if listening.error}
+{:else if listening.error && !listening.streamed}
   <div class="player trouble" role="alert">
     <span class="title" title={listening.error}>{listening.error}</span>
     <button
@@ -226,6 +251,9 @@
   }
   .ctl:hover:not(:disabled) {
     background: color-mix(in oklab, var(--accent) 18%, transparent);
+  }
+  .ctl.on {
+    background: color-mix(in oklab, var(--accent) 22%, transparent);
   }
   .trouble .ctl:hover {
     background: color-mix(in oklab, var(--danger) 18%, transparent);

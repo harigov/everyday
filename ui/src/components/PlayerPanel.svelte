@@ -16,9 +16,15 @@
   // either.
   //
   // "Ask about this" pauses what is playing and starts a spoken conversation
-  // with the assistant (`voice.askAboutPlaying`). The assistant's rail is
-  // where the conversation is drawn, which is under this panel's place, so
-  // asking puts the panel away.
+  // with the assistant (`voice.askAboutPlaying`). The round button in the
+  // corner is the same offer typed: the window's own assistant button is
+  // under this panel, and what is playing goes with every message anyway
+  // (`player.playingAt`), so it only has to open the conversation. The
+  // assistant's rail is where either is drawn, which is under this panel's
+  // place, so both put the panel away.
+  //
+  // The sleep timer (`sleep.svelte.ts`) is set from here: a menu of the
+  // usual lengths, "when this one ends" and a length of one's own.
 
   import { onMount } from 'svelte'
   import { agent } from '../lib/agent.svelte'
@@ -32,10 +38,13 @@
   import { PLAYER_SPEEDS, player } from '../lib/player.svelte'
   import { dropBefore, formatDuration, formatRemaining } from '../lib/podcast'
   import type { QueueEntryId, QueueItem } from '../lib/types'
+  import { sleep } from '../lib/sleep.svelte'
+  import { app } from '../lib/state.svelte'
   import { upnext } from '../lib/upnext.svelte'
   import { voice } from '../lib/voice.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
+  import Symbol from './Symbol.svelte'
 
   interface Props {
     /** The box a film is laid over: only drawn for one. */
@@ -67,8 +76,28 @@
   const current = $derived(player.current)
   /** Asking is on offer where it can be done at all. */
   const askable = $derived(voice.available && agent.supported)
+
+  /** Open the conversation about what is playing, typed. */
+  async function chatAbout() {
+    player.expanded = false
+    // The Assistant app draws the thread over the whole window, with no rail.
+    if (!agent.open && app.section !== 'assistant') await agent.toggle()
+  }
+
+  function sleepMenu(e: MouseEvent) {
+    if (menu.at) {
+      menu.close()
+      return
+    }
+    menu.show(e, sleep.menu(!!current))
+  }
   const back = $derived(upnext.settings?.skipBackS ?? 15)
   const forward = $derived(upnext.settings?.skipForwardS ?? 30)
+  /** A reading aloud moves by sentences, having no length to move in. */
+  const backLabel = $derived(player.reading ? 'Back a sentence' : `Back ${back} seconds`)
+  const forwardLabel = $derived(
+    player.reading ? 'Forward a sentence' : `Forward ${forward} seconds`,
+  )
 
   /** Where the scrubber is while it is being dragged; the player's own
    *  position moves under it as the sound plays, and would fight the hand. */
@@ -238,7 +267,14 @@
 <!-- A landmark with the keyboard's Escape on it, not a dialog: see the header.
      Focus is moved in so Escape works the moment it opens. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="panel frost" aria-label="Player" tabindex="-1" use:focusOnMount {onkeydown}>
+<aside
+  class="panel frost"
+  class:asks={agent.supported}
+  aria-label="Player"
+  tabindex="-1"
+  use:focusOnMount
+  {onkeydown}
+>
   <header class="head">
     <h2 class="pane-title">{current ? 'Now playing' : 'Player'}</h2>
     <button class="tool" aria-label="Close the player" title="Close (Esc)" onclick={close}>
@@ -305,12 +341,12 @@
     <div class="transport" class:busy={player.buffering}>
       <button
         class="skip"
-        aria-label="Back {back} seconds"
-        title="Back {back} seconds"
+        aria-label={backLabel}
+        title={backLabel}
         onclick={() => player.skip(-back)}
       >
         <Icon name="skip-back" size={26} weight={1.4} />
-        <span class="secs" aria-hidden="true">{back}</span>
+        {#if !player.reading}<span class="secs" aria-hidden="true">{back}</span>{/if}
       </button>
       <button
         class="play"
@@ -323,12 +359,12 @@
       </button>
       <button
         class="skip"
-        aria-label="Forward {forward} seconds"
-        title="Forward {forward} seconds"
+        aria-label={forwardLabel}
+        title={forwardLabel}
         onclick={() => player.skip(forward)}
       >
         <Icon name="skip-forward" size={26} weight={1.4} />
-        <span class="secs" aria-hidden="true">{forward}</span>
+        {#if !player.reading}<span class="secs" aria-hidden="true">{forward}</span>{/if}
       </button>
     </div>
 
@@ -372,6 +408,28 @@
         onclick={() => void player.finish()}
       >
         <Icon name="tick" size={14} /> Mark played
+      </button>
+      <button
+        class="btn btn-sm btn-outline"
+        class:on={sleep.on}
+        data-menu-trigger
+        aria-haspopup="menu"
+        title={sleep.on ? 'Sleep timer: change or turn it off' : 'Stop playing after a while'}
+        aria-label={sleep.endsAt !== null
+          ? `Sleep timer, ${sleep.label} left`
+          : sleep.atEnd
+            ? 'Sleep timer, at the end of this one'
+            : 'Sleep timer'}
+        onclick={sleepMenu}
+      >
+        <Icon name="moon" size={14} />
+        {#if sleep.endsAt !== null}
+          <span class="left">{sleep.label}</span>
+        {:else if sleep.atEnd}
+          At the end
+        {:else}
+          Sleep
+        {/if}
       </button>
       <button class="btn btn-sm btn-outline phone-only" onclick={stop}>
         <Icon name="close" size={14} /> Stop
@@ -523,6 +581,19 @@
       </ul>
     {/if}
   </section>
+
+  <!-- The window's own assistant button, standing in its corner of the
+       panel, since the panel is over the window's. -->
+  {#if agent.supported}
+    <button
+      class="ask-float"
+      title="Ask the assistant about what is playing"
+      aria-label="Ask the assistant about what is playing"
+      onclick={() => void chatAbout()}
+    >
+      <Symbol name="wing" size={22} />
+    </button>
+  {/if}
 </aside>
 
 <style>
@@ -824,6 +895,43 @@
     padding: var(--sp-1) 0 var(--sp-3);
     overflow-y: auto;
     list-style: none;
+  }
+  /* The last of Up Next scrolls clear of the round assistant button. */
+  .panel.asks .rows {
+    padding-bottom: calc(var(--fab-size) + var(--sp-6));
+  }
+  /* The window's assistant button, in the panel's corner: the same size,
+     colour and shadow, so it reads as the same offer. */
+  .ask-float {
+    position: absolute;
+    right: var(--sp-4);
+    bottom: var(--sp-4);
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: var(--fab-size);
+    height: var(--fab-size);
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--fg-on-accent);
+    box-shadow: var(--shadow-lg);
+    transition:
+      scale var(--fast) var(--ease),
+      box-shadow var(--fast) var(--ease);
+  }
+  .ask-float:hover {
+    scale: 1.06;
+  }
+  .ask-float:active {
+    scale: 0.97;
+  }
+  /* The timer set, in the accent, as a chip that is on. */
+  .extras .btn.on {
+    color: var(--accent);
+    border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+  }
+  .left {
+    font-variant-numeric: tabular-nums;
   }
   .row {
     display: flex;

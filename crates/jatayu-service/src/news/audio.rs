@@ -6,8 +6,9 @@
 //! time -- a voice on this computer is the one thing in the application that
 //! uses every core it is given, and two renders would only take twice as
 //! long each. A job is three steps. [`script_for`] has the article read as
-//! Listen reads it ([`super::listen::open`]: the model makes it fit to hear
-//! when one is set up, else it is read as written) and puts it in a
+//! Listen reads it ([`super::listen::open_strict`]: as written, its tables
+//! and code put into words by the model when one is set up, and a block the
+//! model fails on failing the recording) and puts it in a
 //! [`Script`], a line to a paragraph, with its headline and where it is from
 //! before it. [`render_script`] says it into `Feed/Audio/<source>/`, named
 //! for the date it was published and its title. [`link`] makes the file the
@@ -224,7 +225,7 @@ async fn script_for(svc: &Arc<Service>, id: StoryId) -> CommandResult<(Script, S
         Ok((story, source))
     })
     .await?;
-    let opened = listen::open(svc, id, false).await?;
+    let opened = listen::open_strict(svc, id).await?;
     let paragraphs = read(opened.pieces).await?;
     let title = if opened.title.trim().is_empty() { story.title.clone() } else { opened.title };
     let mut lines = opening(&title, &source, paragraphs.first().map(String::as_str));

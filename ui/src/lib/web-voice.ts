@@ -167,7 +167,7 @@ export function microphoneTrouble(error: unknown): string {
 }
 
 /** The browser's AudioContext, under the name older Safari gave it. */
-function audioContextClass(): typeof AudioContext | undefined {
+export function audioContextClass(): typeof AudioContext | undefined {
   if (typeof window === 'undefined') return undefined
   // Read off `window`, where a browser without it has nothing, rather than
   // named outright, which would throw.

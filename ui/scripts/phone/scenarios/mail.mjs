@@ -8,7 +8,7 @@
 // baseline compares those screens): a press is a click there, and the one
 // phone-only control -- the thread's "back" -- is reached through `back()`.
 
-import { back, press, tap } from '../helpers.mjs'
+import { back, press, tap, openSearch } from '../helpers.mjs'
 
 /** Playwright's own clock (`context.clock`, which `check.mjs` uses to stop
  *  the mock's time) injects a script into every frame the page makes --
@@ -380,6 +380,7 @@ const scenarios = [
   {
     name: 'search',
     run: async ({ page, settle }) => {
+      await openSearch(page)
       const bar = page.getByRole('combobox').first()
       await press(bar)
       await bar.fill('report')
@@ -389,6 +390,7 @@ const scenarios = [
   {
     name: 'search-none',
     run: async ({ page, settle }) => {
+      await openSearch(page)
       const bar = page.getByRole('combobox').first()
       await press(bar)
       await bar.fill('zzzzqqqq')

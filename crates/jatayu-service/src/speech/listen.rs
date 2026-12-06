@@ -171,6 +171,10 @@ pub struct ListenParts {
     pub speed: f32,
     /// For a change of speed.
     pub voice: VoiceAtSpeed,
+    /// The sentence to begin at, counted from 0 over the whole text: a
+    /// reading picked up where it was left. The text before it is read, to
+    /// know where it begins, and never said.
+    pub start: usize,
 }
 
 /// Slowest and fastest a listener may ask for.
@@ -203,7 +207,7 @@ pub fn spawn(parts: ListenParts) -> ListenLink {
     let (input, input_rx) = unbounded_channel();
     let (out, output) = unbounded_channel();
     let (tx, internal) = unbounded_channel();
-    let ListenParts { pieces, synthesiser, speed, voice } = parts;
+    let ListenParts { pieces, synthesiser, speed, voice, start } = parts;
     let session = Session {
         narrator: narrator_for(synthesiser, 0, &tx),
         out,
@@ -219,7 +223,10 @@ pub fn spawn(parts: ListenParts) -> ListenLink {
         stream_error: None,
         current: 0,
         next_to_say: 0,
-        pending_skip: None,
+        // Beginning further in is a skip there before anything is said: the
+        // text is read until that sentence is known, and the narrator starts
+        // from it.
+        pending_skip: (start > 0).then_some(start),
         playing: VecDeque::new(),
         paused: false,
         state: None,
@@ -868,12 +875,18 @@ mod tests {
     }
 
     fn rig_with(pieces: PieceStream) -> Rig {
+        rig_from(pieces, 0)
+    }
+
+    /// A session that begins at sentence `start`.
+    fn rig_from(pieces: PieceStream, start: usize) -> Rig {
         let voices = Voices::default();
         let link = spawn(ListenParts {
             pieces,
             synthesiser: Arc::new(Voice { speed: 1.0 }),
             speed: 1.0,
             voice: voices.at_speed(),
+            start,
         });
         Rig { link, voices, closed: false }
     }
@@ -972,6 +985,24 @@ mod tests {
     }
 
     // ---- playing ---------------------------------------------------------------
+
+    #[tokio::test]
+    async fn a_session_begun_further_in_says_nothing_before_where_it_begins() {
+        let mut rig = rig_from(futures::stream::iter(sentences(5)).boxed(), 3);
+        let seen = rig.settle().await;
+        assert_eq!(sayings(&seen), vec![3], "the first sentence said is the one asked for");
+        assert_eq!(plays(&seen).len(), 2, "made ahead from there as from the start");
+        rig.played(0);
+        assert_eq!(sayings(&rig.settle().await), vec![4]);
+        rig.played(1);
+        assert_eq!(ended(&rig.settle().await), Some(None), "and it ends at the end");
+    }
+
+    #[tokio::test]
+    async fn a_session_begun_past_the_end_says_the_last_sentence() {
+        let mut rig = rig_from(futures::stream::iter(sentences(3)).boxed(), 10);
+        assert_eq!(sayings(&rig.settle().await), vec![2]);
+    }
 
     #[tokio::test]
     async fn sentences_play_in_order_and_each_is_announced_as_it_begins() {

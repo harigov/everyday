@@ -194,6 +194,9 @@ export const ICONS = {
 
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/>',
 
+  // The sleep timer: a crescent, which every player's timer wears.
+  moon: '<path d="M20 14.6A8.5 8.5 0 1 1 9.4 4a6.8 6.8 0 0 0 10.6 10.6z"/>',
+
   // Today: a sun over the horizon. Reads at 16px where a calendar with a
   // number in it does not.
   sun:

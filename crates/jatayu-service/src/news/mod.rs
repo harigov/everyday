@@ -85,6 +85,9 @@ pub struct Listening {
     /// Somebody opening the Feed, for the tasks still waiting out their first
     /// delay after an unlock. See [`first_wait`].
     pub opened: FeedOpened,
+    /// What the model wrote for the parts of articles Listen cannot read as
+    /// written. See [`listen::Rewrites`].
+    pub rewrites: Arc<listen::Rewrites>,
 }
 
 impl Listening {
@@ -94,6 +97,7 @@ impl Listening {
         self.ranker.clear();
         self.transcripts.clear();
         self.audio.clear();
+        self.rewrites.clear();
     }
 }
 

@@ -90,7 +90,7 @@ pub enum ServerMessage {
 }
 
 /// The scope reading `source` needs: its own.
-fn scope_for(source: &ListenSource) -> Scope {
+pub(crate) fn scope_for(source: &ListenSource) -> Scope {
     match source {
         ListenSource::MailThread { .. } => Scope::Mail,
         ListenSource::Story { .. } => Scope::News,
@@ -310,22 +310,27 @@ mod tests {
     #[test]
     fn each_source_needs_its_own_scope() {
         let thread = ListenSource::MailThread { thread_id: ThreadId::new() };
-        let story = ListenSource::Story { story_id: StoryId::new(), as_written: false };
+        let story = ListenSource::Story { story_id: StoryId::new() };
         assert_eq!(scope_for(&thread), Scope::Mail);
         assert_eq!(scope_for(&story), Scope::News);
     }
 
     #[test]
     fn the_open_message_carries_the_source_and_defaults_the_speed() {
-        let open = ClientMessage::Open {
-            source: ListenSource::Story { story_id: StoryId::new(), as_written: true },
-            speed: 1.25,
-        };
+        let story = StoryId::new();
+        let open =
+            ClientMessage::Open { source: ListenSource::Story { story_id: story }, speed: 1.25 };
         let json = serde_json::to_string(&open).unwrap();
-        assert!(
-            json.contains(r#""type":"open""#) && json.contains(r#""asWritten":true"#),
-            "{json}"
+        assert!(json.contains(r#""type":"open""#) && json.contains(r#""storyId""#), "{json}");
+        // What an older desktop still sends, the choice there no longer is,
+        // opens the same reading.
+        let older = format!(
+            r#"{{"type":"open","source":{{"type":"story","storyId":"{story}","asWritten":true}}}}"#
         );
+        assert!(matches!(
+            serde_json::from_str::<ClientMessage>(&older),
+            Ok(ClientMessage::Open { source: ListenSource::Story { story_id }, .. }) if story_id == story
+        ));
         let back: ClientMessage = serde_json::from_str(&json).unwrap();
         assert!(matches!(back, ClientMessage::Open { speed, .. } if (speed - 1.25).abs() < 1e-6));
 

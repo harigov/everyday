@@ -39,6 +39,7 @@
   import { clipboardPicture, mayBePicture } from '../lib/clipboard-picture'
   import { lookOf } from '../lib/companion'
   import { isReadable } from '../lib/documents'
+  import { listening } from '../lib/listen.svelte'
   import { player } from '../lib/player.svelte'
   import { splitDigest } from '../lib/dream'
   import { lookupFiles, whyNotAdded } from '../lib/file-lookup'
@@ -102,6 +103,15 @@
     withScreen = true
   })
   const appName = $derived(screen.app === 'settings' ? 'Settings' : APPS[screen.app].label)
+  /** What is playing goes with the screen (`player.playingAt`), so the strip
+   *  names it too: asked from the player, "this" is the episode. */
+  const playingTitle = $derived.by(() => {
+    const playing = screen.showing.playing
+    if (!playing) return null
+    // Already named: the page open is the thing playing.
+    if (seenNow && seenNow.id === playing.what.id) return null
+    return player.current?.title ?? (listening.title || null)
+  })
 
   let draft = $state('')
   let box = $state<HTMLTextAreaElement | null>(null)
@@ -1376,6 +1386,11 @@
           <span class="seen-sep" aria-hidden="true">›</span>
           <span class="seen-what">{seenNow.label}</span>
         {/if}
+        {#if playingTitle}
+          <span class="seen-sep" aria-hidden="true">·</span>
+          <span class="seen-play" aria-hidden="true"><Icon name="play" size={10} filled /></span>
+          <span class="seen-what"><span class="sr-only">Playing: </span>{playingTitle}</span>
+        {/if}
       </button>
       {#if phone.on && agent.turns.length === 0}
         <p class="hint">What you are looking at is sent along. Tap to leave it out.</p>
@@ -2317,6 +2332,11 @@
   .seen-sep {
     flex: none;
     color: var(--fg-faint);
+  }
+  .seen-play {
+    flex: none;
+    display: inline-flex;
+    color: var(--accent);
   }
   .seen-what {
     min-width: 0;

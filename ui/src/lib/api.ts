@@ -273,7 +273,9 @@ import {
   webSendMessage,
   webUploadChunk,
   webVoiceStart,
+  webDictationStart,
 } from './web'
+import { cancelBrowserDictation, stopBrowserDictation } from './web-dictation'
 
 // Decided at BUILD time, not run time.
 //
@@ -766,6 +768,9 @@ if (SHELL) {
   // session runs on the computer, as a phone app's does
   // (`jatayu_server::voice`). See `web-voice.ts`.
   voiceStart = webVoiceStart
+  // Writing by voice likewise: the page's microphone, the computer's
+  // models (`web-dictation.ts`).
+  dictationStart = webDictationStart
 } else {
   const {
     mockInvoke,
@@ -1472,10 +1477,19 @@ export const api = {
     mockListen ? mockListen.speed(speed) : invoke<void>('listen_speed', { speed }),
   listenStop: () => (mockListen ? mockListen.stop() : invoke<void>('listen_stop')),
   /** Stop listening and finish with the words heard. */
-  dictationStop: () => (mockDictation ? mockDictation.stop() : invoke<void>('dictation_stop')),
+  dictationStop: () =>
+    mockDictation
+      ? mockDictation.stop()
+      : WEB
+        ? stopBrowserDictation()
+        : invoke<void>('dictation_stop'),
   /** Stop listening and throw the words away. */
   dictationCancel: () =>
-    mockDictation ? mockDictation.cancel() : invoke<void>('dictation_cancel'),
+    mockDictation
+      ? mockDictation.cancel()
+      : WEB
+        ? cancelBrowserDictation()
+        : invoke<void>('dictation_cancel'),
 
   // ── Meeting notes -- the service commands ──────────────────────────
   //
@@ -3597,6 +3611,27 @@ function playbackAddress(): Promise<string | null> {
       return address
     })
   return playback
+}
+
+/**
+ * Where a browser on web access reads a reading aloud from, as an audio file
+ * still being made, beginning at sentence `from`; and where that stream's
+ * timeline is. Media addresses, under the session's media token, because an
+ * `<audio>` sends no headers. See `jatayu_server::listen_stream`.
+ */
+export function listenAudioUrl(source: ListenSource, from: number, stream: string): string {
+  const [type, id] =
+    source.type === 'story'
+      ? ['story', source.storyId]
+      : source.type === 'mailThread'
+        ? ['mailThread', source.threadId]
+        : ['brief', source.runId]
+  const q = new URLSearchParams({ type, id, from: String(from), stream })
+  return `${webMediaBase()}/v1/listen/audio?${q}`
+}
+
+export function listenTimelineUrl(stream: string): string {
+  return `${webMediaBase()}/v1/listen/timeline?${new URLSearchParams({ stream })}`
 }
 
 /** What `fileUrl` is versioned by. */

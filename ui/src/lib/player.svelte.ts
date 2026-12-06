@@ -37,14 +37,17 @@
 // and G2 code against the public names): keep every public name and
 // signature below.
 
-import { mediaUrl, playUrl } from './api'
+import { listenAudioUrl, listenTimelineUrl, mediaUrl, playUrl } from './api'
+import { isIOS } from './longpress'
 import { isReadable } from './documents'
 import { feed } from './feed.svelte'
 import { library } from './library.svelte'
 import { listening } from './listen.svelte'
+import { fetchTimeline, newStreamName, sentenceAt } from './listen-stream'
 import { notify } from './notify.svelte'
 import { playRequestForFile } from './podcast'
 import { reader } from './reader.svelte'
+import { sleep } from './sleep.svelte'
 import { app, errorMessage } from './state.svelte'
 import type {
   ContentRef,
@@ -86,6 +89,9 @@ const NEAR_END_MS = 3_000
 const SKIP_BACK_S = 15
 const SKIP_FORWARD_S = 30
 
+/** How often a reading in a browser tells the server where it is. */
+const READING_REPORT_MS = 5_000
+
 /** The speed kept from last time, or normal speed. */
 function savedSpeed(): number {
   try {
@@ -94,6 +100,17 @@ function savedSpeed(): number {
   } catch {
     return 1
   }
+}
+
+/**
+ * A reading aloud, played as an audio file the server is still making (web
+ * access; see `listen-stream.ts`): what is read, the sentence it began at,
+ * and the stream's name, to ask where its sentences begin.
+ */
+export interface Reading {
+  source: ListenSource
+  from: number
+  stream: string
 }
 
 /** What to play. */
@@ -114,6 +131,8 @@ export interface PlayRequest {
   speed?: number | null
   /** Played from Up Next: when it ends, the next entry plays (if autoplay). */
   fromQueue?: boolean
+  /** A reading aloud rather than a file: `fileId` is then empty. */
+  reading?: Reading | null
 }
 
 /** What the element says went wrong, in words. */
@@ -190,6 +209,42 @@ class Player {
     // Reading aloud and playing cannot share the speakers.
     listening.onStart((source) => this.#listenStarting(source))
     listening.onEnded((source) => void this.#listenEnded(source))
+    // The sleep timer pauses it, and turns it down over its last seconds.
+    sleep.register({ pause: () => this.pause(), fade: (level) => this.#fade(level) })
+    // In a browser, reading aloud is this player's: Listen asks it to, and
+    // is told what it is doing.
+    if (listening.streamed) {
+      listening.streamThrough({
+        start: (source, title) => this.playListen(source, title),
+        stop: () => {
+          if (this.current?.reading) this.stop()
+        },
+        pause: () => this.pause(),
+        resume: () => this.resume(),
+        skip: (by) => void this.#readingSkip(by),
+        setSpeed: (speed) => this.setSpeed(speed),
+      })
+      $effect.root(() => {
+        $effect(() => {
+          const current = this.current
+          const reading = current?.reading
+          listening.reflect(
+            reading && current
+              ? {
+                  source: reading.source,
+                  title: current.title,
+                  state: this.buffering ? 'preparing' : this.playing ? 'playing' : 'paused',
+                }
+              : null,
+          )
+        })
+      })
+    }
+  }
+
+  /** Whether what is loaded is a reading aloud, which moves by sentences. */
+  get reading(): boolean {
+    return !!this.current?.reading
   }
 
   /** This window can play: anywhere the files protocol serves files. */
@@ -261,7 +316,10 @@ class Player {
 
     // What is already loaded, and is the same: carry on rather than start over.
     const loaded = this.current
-    if (el && loaded && this.isCurrent(request.what) && loaded.fileId === request.fileId) {
+    const same = request.reading
+      ? loaded?.reading?.stream === request.reading.stream
+      : !loaded?.reading && loaded?.fileId === request.fileId
+    if (el && loaded && this.isCurrent(request.what) && same) {
       this.#listened = null
       // Asked for again from somewhere else -- Up Next, after the Feed -- it
       // takes on the new request's say over what follows it and how fast.
@@ -276,7 +334,9 @@ class Player {
     this.#sync()
     this.#report()
     this.#listened = null
-    if (listening.active) listening.stop()
+    // A reading on the desktop's speakers ends; one in a browser is this
+    // player's own, and is being replaced right here.
+    if (listening.active && !listening.streamed) listening.stop()
     el?.pause()
 
     if (!el) {
@@ -286,8 +346,11 @@ class Player {
     // The server's word on where it was left, unless a place was asked for.
     // Looked up before anything is changed, so a slow answer leaves the last
     // thing playing a moment longer rather than a silent player.
-    const start = request.startMs ?? (await this.#resumeAt(request))
-    const src = await playUrl(request.fileId)
+    // A reading begins where it was asked to, at a sentence, never at a time.
+    const start = request.reading ? 0 : (request.startMs ?? (await this.#resumeAt(request)))
+    const src = request.reading
+      ? listenAudioUrl(request.reading.source, request.reading.from, request.reading.stream)
+      : await playUrl(request.fileId)
     if (token !== this.#token) return
 
     this.#resetStretch()
@@ -320,6 +383,97 @@ class Player {
           : errorMessage(e)
     }
   }
+
+  /**
+   * Read `source` aloud in this player (web access): an audio file the
+   * server makes as it is played, from sentence `from`. Asked again for what
+   * it is already reading, it carries on rather than starting over.
+   */
+  async playListen(
+    source: ListenSource,
+    title: string,
+    from = 0,
+    fromQueue = false,
+  ): Promise<void> {
+    const loaded = this.current?.reading
+    if (loaded && sameSource(loaded.source, source) && from === 0) {
+      this.resume()
+      return
+    }
+    await this.play({
+      what: readingRef(source),
+      fileId: '',
+      kind: 'audio',
+      title,
+      source: source.type === 'story' ? 'Read aloud' : source.type === 'brief' ? 'Brief' : 'Mail',
+      startMs: 0,
+      durationMs: null,
+      // Up Next's only when it asked: an article started by hand does not
+      // inherit the queue's claim from the reading it replaces.
+      fromQueue,
+      reading: { source, from, stream: newStreamName() },
+    })
+  }
+
+  /**
+   * Move a reading by `by` sentences: from the one playing, which the
+   * stream's timeline says, start a new stream. Also how a reading whose
+   * connection went during a long pause is picked up (`by` 0).
+   */
+  async #readingSkip(by: number): Promise<void> {
+    const current = this.current
+    const reading = current?.reading
+    if (!current || !reading) return
+    // Presses that land while the place is still being worked out, or before
+    // the stream they asked for has begun to play, add up: two forwards are
+    // two sentences, and one new stream.
+    this.#skipBy += by
+    if (this.#skipping) return
+    this.#skipping = true
+    let at: number
+    if (this.#skipFrom !== null) {
+      at = this.#skipFrom
+    } else {
+      const ms = Math.round((this.#el?.currentTime ?? 0) * 1000)
+      const line = await fetchTimeline(reading.stream)
+      at = line ? sentenceAt(line, ms) : reading.from
+    }
+    this.#skipping = false
+    const total = this.#skipBy
+    this.#skipBy = 0
+    if (this.current !== current) return
+    const from = Math.max(0, at + total)
+    this.#skipFrom = from
+    await this.play({
+      ...current,
+      startMs: 0,
+      reading: { ...reading, from, stream: newStreamName() },
+    })
+  }
+
+  /** Sentences asked to move by while the place was being worked out. */
+  #skipBy = 0
+  #skipping = false
+  /** Where the last skip asked to begin, until its stream plays. */
+  #skipFrom: number | null = null
+
+  /**
+   * Tell the server where a reading has got to, and whether it is playing:
+   * what keeps it making sentences only about a minute ahead
+   * (`jatayu_server::listen_stream`). Every few seconds while it plays, and
+   * at once at a pause or a start.
+   */
+  #tellReading(force = false): void {
+    const reading = this.current?.reading
+    const el = this.#el
+    if (!reading || !el) return
+    const now = Date.now()
+    if (!force && now - this.#toldAt < READING_REPORT_MS) return
+    this.#toldAt = now
+    const url = `${listenTimelineUrl(reading.stream)}&at=${Math.round(el.currentTime * 1000)}&playing=${el.paused ? 0 : 1}`
+    void fetch(url, { cache: 'no-store', keepalive: true }).catch(() => {})
+  }
+  #toldAt = 0
 
   /** Play an Up Next entry: its file in the player, or an article through Listen. */
   async playItem(item: QueueItem): Promise<void> {
@@ -399,6 +553,12 @@ class Player {
     const el = this.#el
     if (!el || !this.current) return
     this.error = null
+    // A reading whose connection went while it was paused, or that ended
+    // with nothing left to send: picked up again from the sentence it was at.
+    if (this.current.reading && el.error) {
+      void this.#readingSkip(0)
+      return
+    }
     // Played to the end and pressed again: from the top.
     if (el.ended) el.currentTime = 0
     void el.play().catch((e: unknown) => {
@@ -417,6 +577,8 @@ class Player {
   seek(ms: number): void {
     const el = this.#el
     if (!el || !this.current) return
+    // A reading has no length to seek in; it moves by sentences.
+    if (this.current.reading) return
     const longest = this.durationMs > 0 ? this.durationMs : Number.POSITIVE_INFINITY
     const to = Math.round(Math.min(Math.max(0, ms), longest))
     // What was heard up to here is written down before the jump, and the
@@ -430,6 +592,10 @@ class Player {
 
   /** Jump by `seconds`, back when negative. */
   skip(seconds: number): void {
+    if (this.current?.reading) {
+      void this.#readingSkip(Math.sign(seconds))
+      return
+    }
     this.seek(this.positionMs + seconds * 1000)
   }
 
@@ -485,6 +651,10 @@ class Player {
   #tick(): void {
     const el = this.#el
     if (!el || !this.current) return
+    // A phone slows the page's own clocks to a crawl while it is locked, but
+    // keeps telling it where playback is: the sleep timer looks here too.
+    sleep.check()
+    this.#tellReading()
     const ms = Math.round(el.currentTime * 1000)
     this.positionMs = ms
     this.#second = Math.floor(ms / 1000)
@@ -538,13 +708,21 @@ class Player {
     this.playing = true
     this.buffering = false
     this.#lastSentAt = Date.now()
+    // Said again on every start, not only the first: an iPhone's lock screen
+    // that has lost track of a page after a pause takes it up again from
+    // what it is told now.
+    if (this.current) this.#describe(this.current)
     this.#setSessionState('playing')
+    // A skip's stream has begun: the next skip counts from where it plays.
+    this.#skipFrom = null
+    this.#tellReading(true)
   }
 
   #paused(): void {
     const el = this.#el
     this.playing = false
     this.#setSessionState('paused')
+    this.#tellReading(true)
     // At the end `pause` comes first, and `ended` reports the whole of it.
     if (!el || el.ended || !this.current) return
     this.positionMs = Math.round(el.currentTime * 1000)
@@ -573,13 +751,23 @@ class Player {
     this.#setSessionState('paused')
     const end = this.durationMs > 0 ? this.durationMs : this.positionMs
     this.positionMs = end
+    // The sleep timer was waiting for this one to end: it stays where it
+    // finished, and nothing after it starts.
+    const asleep = sleep.takeEnd()
     const next =
-      current.fromQueue && (upnext.settings?.autoplay ?? true) ? this.#nextOf(current.what) : null
+      !asleep && current.fromQueue && (upnext.settings?.autoplay ?? true)
+        ? this.#nextOf(current.what)
+        : null
     await this.#reportFinished(current, end)
     // Something else was started while the report was on its way.
     if (this.current !== current) return
     if (next) await this.playItem(next)
-    else if (current.fromQueue) this.stop()
+    else if (current.fromQueue && !asleep) this.stop()
+  }
+
+  /** The sleep timer's fade: the element at `level` of the chosen volume. */
+  #fade(level: number): void {
+    if (this.#el) this.#el.volume = Math.min(1, Math.max(0, this.volume * level))
   }
 
   #failed(): void {
@@ -589,6 +777,18 @@ class Player {
     this.playing = false
     this.buffering = false
     this.error = mediaErrorText(el.error)
+    // A reading: the server says why it could not go on, if it could not --
+    // no voice, nothing to read -- and otherwise the connection went, which
+    // play picks up from the sentence it was at (`resume`).
+    const reading = this.current.reading
+    if (reading) {
+      const current = this.current
+      this.error = 'The reading was interrupted. Press play to carry on.'
+      void fetchTimeline(reading.stream).then((line) => {
+        if (this.current === current && line?.error) this.error = line.error
+      })
+      return
+    }
     // An episode whose file cannot be found -- trashed or deleted in Files --
     // is fetched again rather than left saying it cannot be read.
     const what = this.current.what
@@ -640,6 +840,12 @@ class Player {
   #report(options: { at?: number; carryOn?: boolean } = {}): void {
     const current = this.current
     if (!current || !this.#unsent) return
+    // A reading's place is a sentence, not a time in one stream of it: only
+    // its end is told (`#reportFinished`).
+    if (current.reading) {
+      this.#unsent = false
+      return
+    }
     const position = options.at ?? this.positionMs
     const heard = this.#takeStretch(position)
     if (options.carryOn && this.playing) {
@@ -652,6 +858,13 @@ class Player {
 
   /** The end, said so: from the end of the recording, or a button. */
   #reportFinished(current: PlayRequest, position: number): Promise<unknown> {
+    if (current.reading) {
+      this.#unsent = false
+      // An article heard to the end, as Listen on the desktop reports it.
+      return current.reading.source.type === 'story'
+        ? upnext.report({ what: current.what, mode: 'listen', finished: true }).catch(() => {})
+        : Promise.resolve()
+    }
     const heard = this.#takeStretch(position)
     this.#unsent = false
     return this.#queue(current, position, heard, true)
@@ -727,11 +940,16 @@ class Player {
       if (await app.goTo('feed')) await feed.open(what.id)
       return
     }
+    // In a browser this player reads it, and Up Next goes on after it.
+    if (listening.streamed) {
+      await this.playListen({ type: 'story', storyId: what.id }, item.entry.title, 0, true)
+      return
+    }
     // What was playing is put down first; Listen's own start would pause it,
     // but the report should be sent and the file let go of.
     this.stop()
     this.#listened = what
-    await listening.start({ type: 'story', storyId: what.id, asWritten: false }, item.entry.title)
+    await listening.start({ type: 'story', storyId: what.id }, item.entry.title)
   }
 
   /** Listen is starting: the media pauses, and a session not the queue's ends the queue's claim. */
@@ -745,12 +963,15 @@ class Player {
 
   /** Listen read to the end: the article is heard, and the queue goes on. */
   async #listenEnded(source: ListenSource): Promise<void> {
+    // Whether or not it was Up Next's, a reading heard to its end is the end
+    // a sleep timer set to "when this one ends" waits for.
+    const asleep = sleep.takeEnd()
     const what = this.#listened
     this.#listened = null
     if (!what || what.type !== 'story' || source.type !== 'story' || source.storyId !== what.id) {
       return
     }
-    const next = (upnext.settings?.autoplay ?? true) ? this.#nextOf(what) : null
+    const next = !asleep && (upnext.settings?.autoplay ?? true) ? this.#nextOf(what) : null
     await upnext.report({ what, mode: 'listen', finished: true })
     // Something was started while the report was on its way.
     if (this.current || listening.active) return
@@ -774,6 +995,13 @@ class Player {
   playingAt(): PlayingAt | null {
     void this.#second
     const current = this.current
+    // A reading in this player (web access): an article, with no position
+    // in it to give; an email's briefing or a brief is not anything the
+    // assistant could look up by what it is.
+    if (current?.reading) {
+      if (current.reading.source.type !== 'story') return null
+      return { what: current.what, paused: !this.playing }
+    }
     const source = listening.active ? listening.source : null
     const story = source?.type === 'story' ? source : null
     // Whatever is making a sound is what is playing: each starting pauses the
@@ -850,6 +1078,8 @@ class Player {
 
   /** Let go of the file and put everything back to nothing. */
   #unload(): void {
+    this.#skipFrom = null
+    this.#skipBy = 0
     const el = this.#el
     if (el) {
       el.pause()
@@ -905,7 +1135,14 @@ class Player {
       }
     }
     set('play', () => this.resume())
-    set('pause', () => this.pause())
+    // An iPhone's lock screen can miss a change and still show Pause on
+    // something paused; pressing it then means play. Only there: elsewhere
+    // a second Pause -- a headset's as it disconnects -- must not start it.
+    const staleLockScreen = isIOS()
+    set('pause', () => {
+      if (staleLockScreen && this.#el?.paused) this.resume()
+      else this.pause()
+    })
     set('stop', () => this.stop())
     set('seekbackward', () => this.skip(-(upnext.settings?.skipBackS ?? SKIP_BACK_S)))
     set('seekforward', () => this.skip(upnext.settings?.skipForwardS ?? SKIP_FORWARD_S))
@@ -965,3 +1202,21 @@ class Player {
 }
 
 export const player = new Player()
+
+/** Whether two readings are of the same thing. */
+function sameSource(a: ListenSource, b: ListenSource): boolean {
+  if (a.type === 'story') return b.type === 'story' && a.storyId === b.storyId
+  if (a.type === 'mailThread') return b.type === 'mailThread' && a.threadId === b.threadId
+  return b.type === 'brief' && a.runId === b.runId
+}
+
+/**
+ * What a reading is, as the player's other things are: an article is its
+ * story, so Up Next and "is this playing" find it. An email's briefing or a
+ * brief has no place there; it is a story nobody has, which matches nothing.
+ */
+function readingRef(source: ListenSource): ContentRef {
+  if (source.type === 'story') return { type: 'story', id: source.storyId }
+  const id = source.type === 'mailThread' ? source.threadId : source.runId
+  return { type: 'story', id: `reading-${id}` }
+}

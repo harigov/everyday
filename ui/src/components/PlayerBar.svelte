@@ -25,6 +25,11 @@
   const current = $derived(player.current)
   const back = $derived(upnext.settings?.skipBackS ?? 15)
   const forward = $derived(upnext.settings?.skipForwardS ?? 30)
+  /** A reading aloud moves by sentences, having no length to move in. */
+  const backLabel = $derived(player.reading ? 'Back a sentence' : `Back ${back} seconds`)
+  const forwardLabel = $derived(
+    player.reading ? 'Forward a sentence' : `Forward ${forward} seconds`,
+  )
 
   const glyph = $derived<IconName>(
     current?.kind === 'video' ? 'film' : current?.what.type === 'story' ? 'podcast' : 'music',
@@ -100,12 +105,7 @@
       </button>
     {/if}
 
-    <button
-      class="ctl"
-      title="Back {back} seconds"
-      aria-label="Back {back} seconds"
-      onclick={() => player.skip(-back)}
-    >
+    <button class="ctl" title={backLabel} aria-label={backLabel} onclick={() => player.skip(-back)}>
       <Icon name="skip-back" size={15} weight={1.6} />
     </button>
     <button
@@ -119,8 +119,8 @@
     </button>
     <button
       class="ctl"
-      title="Forward {forward} seconds"
-      aria-label="Forward {forward} seconds"
+      title={forwardLabel}
+      aria-label={forwardLabel}
       onclick={() => player.skip(forward)}
     >
       <Icon name="skip-forward" size={15} weight={1.6} />
@@ -367,8 +367,8 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* The top bar is the search field's, and a pill of nine buttons would
-     leave it a sliver. What is playing is two round controls there -- its
+  /* The top bar is narrow, and a pill of nine buttons would leave
+     nothing beside it. What is playing is two round controls there -- its
      picture, which opens the player, and play and pause -- and everything
      else (skip, speed, asking about it, stopping it, Up Next) is in the
      player's panel, one press away and with room for a finger. */
@@ -403,6 +403,18 @@
     width: 40px;
     height: 40px;
     background: color-mix(in oklab, var(--accent) 16%, transparent);
+  }
+  /* With the search folded to its button the strip has room, and the
+     picture carries the name of what is playing beside it. */
+  :global([data-phone] .strip.search-folded) .what {
+    padding-right: var(--sp-2);
+    border-radius: 12px;
+    gap: var(--sp-2);
+  }
+  :global([data-phone] .strip.search-folded) .what .title {
+    display: block;
+    max-width: none;
+    font-size: var(--text-sm);
   }
 
   /* Said alone, with nothing loaded: a short line and a way to put it away. */
