@@ -5,7 +5,7 @@ import { Backdrop } from '../components/Backdrop'
 import { Caption } from '../components/Caption'
 import type { Seq } from '../components/Frames'
 import type { CamKey, Rect } from '../lib/camera'
-import { fall, glide, prog, rise } from '../lib/ease'
+import { glide, inOut, prog, rise } from '../lib/ease'
 import { useLayout } from '../lib/layout'
 import { XFADE } from '../timeline'
 import decide from '../../public/shots/thu-notes/notes-decide/index.json'
@@ -13,12 +13,15 @@ import { cursorKeys, DayClock, PanelCard, Sfx, track, warpAt, warpInv, type Knot
 import type { SceneProps } from './registry'
 
 // THURSDAY -- three moments of one day, the clock in the day label rolling
-// between them: 10:59 the meeting card lands in the corner of Sam's screen,
-// lifts forward and pushes in on the Monday point ("It knows what's worth
-// raising."); 12:01 the notes card, ticked, ticked, crossed at a human pace,
-// and "All sorted" left to read; 16:20 Ana's email, the end of Sam's ask
-// typed in the rail, the assistant's turn, and the draft open under the
-// thread, held to read. The social cut keeps the two cards (marks.mail = -1).
+// between them: 10:59 the meeting card lands in the corner of Sam's screen
+// (the screen easing in towards it), lifts forward and pushes in on the
+// Monday point ("It knows what's worth raising."); 12:01 the screen comes
+// back into focus with the meeting note open, the notes card lands in its
+// corner, lifts, and is ticked, ticked, crossed at a human pace, "All
+// sorted" left to read; 16:20 Ana's email, Sam's ask typed in the rail
+// beside it, the assistant's turn with her email still in view, and the
+// draft open under her message, seen whole and then read close. The social
+// cut keeps the two cards (marks.mail = -1).
 //
 // Captures play at real time or at most 1.5x; where a beat is short, still
 // holds are cut (notes) or the head of a capture is trimmed (typing) instead.
@@ -52,7 +55,6 @@ const TURN_CARD = 43
 const TURN_LAST = 75
 const TURN_RATE = 1.5
 
-const ANA_MSG: Rect = { x: 984, y: 460, w: 1112, h: 370 }
 
 /**
  * Time map for notes-decide: the pointer's approach in real time from
@@ -76,32 +78,36 @@ function decideKnots(start: number, gap: number, from: number): Knot[] {
 }
 
 /**
- * The mail beat, fitted between `mailIn` and the scene's end: the draft
- * gets its reveal and a 2.5 s hold first; of what is left, the turn takes
- * ~40% (at 1.5x: the steps and the card landing, then the reply and the
- * fold as room allows) and the typing the rest, at 14-15 characters a
- * second -- when there is not room for the whole ask, its first words are
- * already in the box (typed while Ana's email is read).
+ * The mail beat, fitted between `mailIn` and the scene's end, worked back
+ * from the end: the draft is revealed under Ana's email, held wide with her
+ * message above it, then pushed in on and held to read; before that the
+ * turn (at 1.5x) runs until a beat after the draft card lands under her
+ * email; and the typing takes what is left after her email has been read,
+ * at 15 characters a second -- the ask's first words already in the box
+ * when there is not room for all of it (it is read whole in the sent
+ * bubble while the steps run).
  */
 function mailPlan(mailIn: number, D: number) {
-  const focus = mailIn + 12
-  const reveal = 16
-  const hold = 75
-  const openAt = D - XFADE - hold - reveal
-  const turnLen = Math.round(Math.min(86, Math.max(56, (openAt - focus) * 0.4)))
-  const send = openAt - turnLen
-  const typeFrom = focus + 16
-  const room = send - 6 - typeFrom // a breath with the ask complete before it is sent
-  const whole = TYPED_LAST - TYPED_FIRST
-  const cps = room >= (whole * 30) / 14 ? 14 : 15
+  const focus = mailIn + 20 // the Mail window forward and sharp
+  const anaEnd = focus + 30 // her email, read close
+  const widen = 26 // out to hold her email and the rail's composer together
+  const reveal = 22
+  const wide = 24
+  const push = 30
+  const read = 54
+  const openAt = D - XFADE - read - push - wide - reveal
+  const send = openAt - 64
+  const cps = 15
+  const room = send - 6 - (anaEnd + 4)
   const k0 = Math.max(TYPED_FIRST, Math.round(TYPED_LAST - (room * cps) / 30))
   const typeLen = Math.round(((TYPED_LAST - k0) * 30) / cps)
   const typeStart = send - 6 - typeLen
-  const anaEnd = Math.max(focus + 28, Math.min(focus + 45, send - 58))
   const perFilm = (15 * TURN_RATE) / 30
   const cardLands = send + (TURN_CARD - TURN_FROM) / perFilm
-  return { focus, openAt, reveal, send, cps, k0, typeLen, typeStart, anaEnd, cardLands }
+  return { focus, anaEnd, widen, openAt, reveal, wide, push, send, cps, k0, typeLen, typeStart, cardLands }
 }
+
+type Row = [number, number, number, number, number, number] // frame, scale, dx, dy, blur, brightness
 
 export const Thursday: React.FC<SceneProps> = ({ spec }) => {
   const { tall } = useLayout()
@@ -114,70 +120,88 @@ export const Thursday: React.FC<SceneProps> = ({ spec }) => {
   const D = spec.duration
 
   // ---------------------------------------------------------------- timing
-  // 1. the meeting card: lands, sits a moment in the corner, lifts to read,
-  //    then pushes in on "To raise" and settles there.
-  const cardIn = C + (tall ? 8 : 10)
-  const cardLift = [C + (tall ? 18 : 28), C + (tall ? 44 : 58)] as const
-  const cardPush = [C + (tall ? 50 : 72), C + (tall ? 74 : 108)] as const
-  const markAt = C + (tall ? 58 : 94)
-  const cap1 = [C + (tall ? 30 : 62), N - (tall ? 4 : 10)] as const
-  const cardOut = N - (tall ? 12 : 16)
-  // 2. the notes card: ticked, ticked, crossed, then "All sorted" to read.
-  const mailIn = M - 30
-  const plateSwap = N - (tall ? 8 : 10)
-  const clock2 = N - (tall ? 6 : 8)
-  const notesIn = N + (tall ? 0 : 4)
-  const notesLift = [N + (tall ? 4 : 12), N + (tall ? 20 : 34)] as const
-  const seqStart = N + (tall ? 18 : 32)
-  const knots = decideKnots(seqStart, tall ? 18 : 22, tall ? 10 : 8)
+  // Each card is first seen landing in the corner of Sam's screen -- sharp
+  // and wide, the screen easing in towards that corner while the card sits
+  // there -- before it lifts forward to be read (the screen going soft
+  // behind it) and the camera pushes in. Every move is ~0.6 s or more.
+  // 1. the meeting card: lands, sits in the corner, lifts, pushes in on "To raise".
+  const arrive = tall ? 18 : 20
+  const out = tall ? 18 : 20
+  const cardIn = C + (tall ? 4 : 14)
+  const cardLift = [C + (tall ? 30 : 60), C + (tall ? 50 : 90)] as const
+  const cardPush = [cardLift[1] + 2, cardLift[1] + (tall ? 22 : 32)] as const
+  const markAt = cardPush[0] + (tall ? 6 : 12)
+  const cap1 = [cardLift[0] + (tall ? 8 : 20), N - (tall ? 6 : 10)] as const
+  const cardOut = N - (tall ? 21 : 25) // gone before the notes card lands
+  // 2. the notes card: the screen comes back into focus at 12:01 (the
+  //    meeting note open, swapped in while it was soft), the card lands in
+  //    its corner, lifts, and is ticked, ticked, crossed; "All sorted" to read.
+  const plateSwap = cardOut + (tall ? 4 : 6)
+  const clock2 = plateSwap + 2
+  const refocus = [cardOut + (tall ? 8 : 10), cardOut + (tall ? 28 : 36)] as const
+  const notesIn = N - (tall ? 3 : 1)
+  const notesLift = [N + (tall ? 21 : 31), N + (tall ? 39 : 55)] as const
+  const seqStart = notesLift[1] - 2
+  const knots = decideKnots(seqStart, tall ? 16 : 20, tall ? 14 : 10)
+  const mailIn = M - 23
   const notesOut = hasMail ? mailIn - 8 : 1e6
-  const cap2 = [N + (tall ? 20 : 34), hasMail ? notesOut + 6 : D - 6] as const
+  const cap2 = [notesLift[1] + 2, hasMail ? notesOut + 6 : D - 6] as const
   const clickAt = CLICKS.map((i) => warpInv(i, knots))
   const sortedAt = warpInv(SORTED, knots)
   // 3. the mail.
   const mp = hasMail ? mailPlan(mailIn, D) : null
 
   // ---------------------------------------------------------------- layout
-  // The desktop window: an app window the panel cards land on.
+  // The desktop window: an app window the panel cards land on. While a card
+  // sits in the corner the screen eases in towards it (that corner held
+  // still); while a card is lifted the screen recedes, soft and dim.
   const win = tall ? { w: 960, h: 1500, cx: 540, cy: 1010 } : { w: 1560, h: 975, cx: 960, cy: 572 }
-  const mailT = mailIn + 16
-  // the window comes forward and into focus for the mail (no mail: held)
-  const toMail = (pts: Array<[number, number]>): Array<[number, number]> => (hasMail ? pts : [])
-  const wScale = tall
-    ? track(f, [[0, 1], [cardLift[0], 1], [cardLift[1], 0.95], [cardOut, 0.95], [notesIn, 0.97], [notesLift[1], 0.95]])
-    : track(f, [
-        [0, 0.86], [cardLift[0], 0.86], [cardLift[1], 0.8], [cardOut, 0.79], [notesIn - 2, 0.83], [notesLift[0], 0.83], [notesLift[1], 0.8],
-        ...toMail([[notesOut, 0.79], [mailT, 0.92]]),
-      ])
-  const wDx = tall
-    ? 0
-    : track(f, [[0, 0], [cardLift[0], 0], [cardLift[1], -80], [cardOut, -80], [notesIn - 2, -30], [notesLift[0], -30], [notesLift[1], -80], ...toMail([[notesOut, -80], [mailT, 0]])])
-  const wBlur = track(f, [
-    [0, 0], [cardLift[0] - 4, 0], [cardLift[1], tall ? 10 : 9], [cardOut, tall ? 10 : 9], [notesIn - 2, 4], [notesLift[0], 4], [notesLift[1], tall ? 10 : 9],
-    ...toMail([[mailIn, 9], [mailIn + 14, 0]]),
-  ])
-  const wBright = track(f, [
-    [0, 0.92], [cardLift[0] - 4, 0.92], [cardLift[1], 0.48], [cardOut, 0.48], [notesIn - 2, 0.62], [notesLift[0], 0.62], [notesLift[1], 0.48],
-    ...toMail([[mailIn, 0.48], [mailIn + 14, 1]]),
-  ])
+  const base = tall ? 1 : 0.86
+  const sharp = 0.92
+  const soft = tall ? 10 : 9
+  const near = (s: number): [number, number, number] => [s, -(win.w / 2) * (s - base), (win.h / 2) * (s - base)]
+  const back: [number, number, number] = tall ? [0.95, 0, 0] : [0.8, -80, 0]
+  const rows: Row[] = [
+    [0, base, 0, 0, 0, sharp],
+    [cardIn + 4, base, 0, 0, 0, sharp],
+    [cardLift[0], ...near(base + 0.04), 0, sharp],
+    [cardLift[1], ...back, soft, 0.48],
+    [refocus[0], ...back, soft, 0.48],
+    [refocus[1], base, 0, 0, 0, sharp],
+    [notesLift[0], ...near(base + 0.03), 0, sharp],
+    [notesLift[1], ...back, soft, 0.48],
+    ...(hasMail
+      ? ([
+          [notesOut, ...back, soft, 0.48],
+          [mailIn + 22, 0.92, 0, 0, 0, 1],
+        ] as Row[])
+      : []),
+  ]
+  const col = (i: number) => track(f, rows.map((r) => [r[0], r[i]] as [number, number]))
+  const wScale = col(1)
+  const wDx = col(2)
+  const wDy = col(3)
+  const wBlur = col(4)
+  const wBright = col(5)
 
-  // Cards: the corner they land in, the place they lift to for reading, and
-  // where they push in to.
+  // Cards: the corner they land in (which moves with the screen), the place
+  // they lift to for reading, and where they push in to.
+  const zk = wScale / base
   const wRight = win.cx + (win.w / 2) * wScale + wDx
-  const wTop = win.cy - (win.h / 2) * wScale
-  const cornerK = tall ? 0.42 : (win.w * 0.86 * (400 / 1440)) / 1200 // real proportion on a 1440 px screen
-  const corner = (k: number) => ({ x: wRight - 1200 * k - (tall ? 10 : 12), y: wTop + (tall ? 30 : 26) })
+  const wTop = win.cy - (win.h / 2) * wScale + wDy
+  const cornerK = (tall ? 0.42 : (win.w * 0.86 * (400 / 1440)) / 1200) * zk // real proportion on a 1440 px screen
+  const corner = { x: wRight - 1200 * cornerK - (tall ? 10 : 12) * zk, y: wTop + (tall ? 30 : 26) * zk }
   const readCard = tall ? { x: 84, y: 420, k: 0.76 } : { x: 1072, y: 59, k: 0.6 }
   const pushCard = tall ? { x: 70, y: 385, k: 0.785 } : { x: 950, y: -100, k: 0.705 }
   const readNotes = tall ? { x: 72, y: 470, k: 0.78 } : { x: 1052, y: 128, k: 0.615 }
   const pushNotes = tall ? { x: 54, y: 424, k: 0.81 } : { x: 1025, y: 120, k: 0.64 }
 
-  const cardPose = pose(f, corner(cornerK), cornerK, readCard, pushCard, cardLift, cardPush, glide, { until: cardOut, by: 0.015, at: RAISE_FOCUS })
-  const cardInP = prog(f, cardIn, 14, rise)
-  const cardOutP = prog(f, cardOut, 14, fall)
-  const notesPose = pose(f, corner(cornerK), cornerK, readNotes, pushNotes, notesLift, [notesLift[1], hasMail ? notesOut + 10 : D], easeOutSoft)
-  const notesInP = prog(f, notesIn, 14, rise)
-  const notesOutP = prog(f, notesOut, 14, fall)
+  const cardPose = pose(f, corner, cornerK, readCard, pushCard, cardLift, cardPush, glide, { until: cardOut, by: 0.015, at: RAISE_FOCUS })
+  const cardInP = prog(f, cardIn, arrive, rise)
+  const cardOutP = prog(f, cardOut, out, inOut)
+  const notesPose = pose(f, corner, cornerK, readNotes, pushNotes, notesLift, [notesLift[1], hasMail ? notesOut + 10 : D], easeOutSoft)
+  const notesInP = prog(f, notesIn, arrive, rise)
+  const notesOutP = prog(f, notesOut, out, inOut)
 
   const pick = [knots[0][1], 21, 22, 37, 49, 50, 65, 77, 78, 104]
   const keys = cursorKeys(decide.cursor as TrackPt[], pick, knots)
@@ -186,16 +210,17 @@ export const Thursday: React.FC<SceneProps> = ({ spec }) => {
   // ---------------------------------------------------------------- the window's screens + camera
   const fullTall = { zoom: 2.5, cy: 900 }
   // Window A: Sam's screen under the cards (Files before 11:00, the meeting
-  // note after it). Window B: Mail at 16:20. A focus-pull dissolve joins them.
+  // note after it, swapped while the screen is soft). Window B: Mail at
+  // 16:20. A focus-pull dissolve joins them.
   const deskLayers = [
-    { source: { still: FOLDER }, from: 0, to: plateSwap + 14 },
-    { source: { still: NOTE }, from: plateSwap, fade: 14 },
+    { source: { still: FOLDER }, from: 0, to: plateSwap + 16 },
+    { source: { still: NOTE }, from: plateSwap, fade: 16 },
   ]
   const deskCam: CamKey[] = tall
     ? [
         { at: 0, cx: 1190, ...fullTall },
         { at: plateSwap, cx: 1220, ...fullTall },
-        { at: plateSwap + 16, cx: 1640, ...fullTall },
+        { at: refocus[1] - 2, cx: 1640, ...fullTall },
         { at: D, cx: 1700, ...fullTall },
       ]
     : [
@@ -203,8 +228,8 @@ export const Thursday: React.FC<SceneProps> = ({ spec }) => {
         { at: cardOut, cx: 1440, cy: 900, zoom: 1.04 },
         { at: D, cx: 1440, cy: 900, zoom: 1.08 },
       ]
-  const xf = hasMail ? prog(f, mailIn, 14, (u) => u) : 0 // A -> B
-  const xfE = track(xf, [[0, 0], [1, 1]])
+  const xf = hasMail ? prog(f, mailIn, 20, glide) : 0 // A -> B
+  const xfE = xf
 
   // Mail runs inside <Sequence from={mailIn}>: its layer and camera frames are local.
   const L = (n: number) => n - mailIn
@@ -221,18 +246,21 @@ export const Thursday: React.FC<SceneProps> = ({ spec }) => {
   const mailCam: CamKey[] = mp
     ? (
         [
-          // Ana's email, close enough to read
-          { at: mailIn, rect: ANA_MSG, pad: 1.42 },
-          { at: mp.anaEnd, rect: ANA_MSG, pad: 1.32 },
-          // back to hold her email and the rail's composer, where Sam is typing
-          { at: mp.anaEnd + 22, cx: 1821, cy: 1138, zoom: 1.36 },
-          { at: mp.send, cx: 1821, cy: 1150, zoom: 1.4 },
-          // up the rail: the ask at its top, the steps running, the draft card landing beside them
-          { at: mp.send + 20, cx: 2160, cy: 780, zoom: 2.0 },
-          { at: mp.openAt, cx: 2152, cy: 790, zoom: 2.05 },
-          // the draft, open under Ana's email
-          { at: mp.openAt + 24, cx: 1540, cy: 1262, zoom: 2.05 },
-          { at: D, cx: 1544, cy: 1276, zoom: 2.14 },
+          // Ana's email, close enough to read, the rail beside it
+          { at: mailIn, cx: 1640, cy: 790, zoom: 1.44 },
+          { at: mp.anaEnd, cx: 1620, cy: 780, zoom: 1.52 },
+          // out to hold her email and the rail's composer together while Sam types
+          { at: mp.anaEnd + mp.widen, cx: 1800, cy: 1110, zoom: 1.36 },
+          { at: mp.send, cx: 1806, cy: 1114, zoom: 1.39 },
+          // up with the ask: her email beside the rail, the steps running, the draft card landing under her email
+          { at: mp.send + 26, cx: 1894, cy: 800, zoom: 1.46 },
+          { at: mp.openAt, cx: 1894, cy: 806, zoom: 1.5 },
+          // the draft, open under her email, seen whole first
+          { at: mp.openAt + mp.reveal + 4, cx: 1560, cy: 1108, zoom: 1.3 },
+          { at: mp.openAt + mp.reveal + mp.wide, cx: 1556, cy: 1112, zoom: 1.33 },
+          // then in to read it
+          { at: mp.openAt + mp.reveal + mp.wide + mp.push, cx: 1540, cy: 1262, zoom: 2.05 },
+          { at: D, cx: 1544, cy: 1276, zoom: 2.12 },
         ] as CamKey[]
       ).map((k) => ({ ...k, at: L(k.at) }))
     : []
@@ -255,7 +283,7 @@ export const Thursday: React.FC<SceneProps> = ({ spec }) => {
           top: win.cy - win.h / 2,
           width: win.w,
           height: win.h,
-          transform: `translateX(${wDx}px) scale(${wScale})`,
+          transform: `translate(${wDx}px, ${wDy}px) scale(${wScale})`,
           transformOrigin: '50% 50%',
           filter: wBlur > 0.05 || wBright < 0.995 ? `blur(${wBlur.toFixed(2)}px) brightness(${wBright.toFixed(3)})` : undefined,
         }}
@@ -335,6 +363,7 @@ export const Thursday: React.FC<SceneProps> = ({ spec }) => {
       <Sfx id="whoosh_soft" at={cardOut - 2} volume={0.14} dur={22} />
       <Sfx id="notification" at={notesIn - 1} volume={0.32} />
       <Sfx id="card_pop" at={notesIn + 2} volume={0.26} dur={10} />
+      <Sfx id="whoosh_soft" at={notesLift[0] - 2} volume={0.12} dur={22} />
       {clickAt.map((a, i) => (
         // ui_click.wav carries 0.22 s of silence before the click: start it early so the click lands on the press
         <Sfx key={i} id="ui_click" at={a - 6.6} volume={0.42} dur={16} />

@@ -17,6 +17,10 @@ import type { SceneProps } from './registry'
 // health and files. "And one assistant who knows it all." arrives under the
 // first line, which stays (a little quieter): the scene is too short to
 // show the two one after the other and still give each time to be read.
+//
+// Paced to be followed (Dec 5 review): the mosaic dissolves into the one
+// window over most of a second, the window is seen whole for about a second,
+// and only then does the camera glide to the assistant (about 1.6 s).
 
 const FILM_TILES = [
   'shots/roll-mail/thread.png',
@@ -87,20 +91,23 @@ export const Turn: React.FC<SceneProps> = ({ spec }) => {
   const line2 = spec.marks?.line2 ?? 80
   const g = tall ? TALL_GEO : FILM_GEO
   const tiles = tall ? TALL_TILES : FILM_TILES
-  const merge = line2 - 8 // the mosaic closes here
+  const merge = line2 - (tall ? 14 : 20) // the mosaic closes here
   const fin = g.final
   const tw = fin.w / g.cols
   const th = fin.h / g.rows
 
-  // the one window, fading in over the closed mosaic
-  const oneIn = prog(f, merge - 4, 12, inOut)
-  const settle = 1 - 0.012 * (1 - prog(f, merge - 4, 30, glide))
-  const sweep = interpolate(f, [merge - 8, merge + 20], [-30, 130], { ...clamp, easing: glide })
+  // the one window, dissolving in over the closed mosaic (>= 0.6 s)
+  const ONE_IN = tall ? 18 : 24
+  const oneAt = merge - 2
+  const oneIn = prog(f, oneAt, ONE_IN, inOut)
+  const settle = 1 - 0.012 * (1 - prog(f, oneAt, ONE_IN + 24, glide))
+  const sweep = interpolate(f, [oneAt - 6, oneAt + ONE_IN + 12], [-30, 130], { ...clamp, easing: glide })
 
-  // One glide to the assistant as its line arrives (>= 1.2 s), then a slow
-  // drift on the rail for the rest of the scene.
-  const camAt = Math.max(merge + 4, line2 - 4)
-  const camDur = Math.max(36, Math.min(44, D - camAt - 40))
+  // The window is held whole (about a second, less in the short social cut),
+  // then one glide to the assistant (>= 1.2 s), then a slow drift on the
+  // rail for the rest of the scene.
+  const camAt = oneAt + ONE_IN + (tall ? 12 : 30)
+  const camDur = Math.max(36, Math.min(50, D - camAt - 40))
   const cam: CamKey[] = tall
     ? [
         { at: 0, cx: 2160, cy: 900, zoom: 2 },
@@ -210,7 +217,7 @@ export const Turn: React.FC<SceneProps> = ({ spec }) => {
             borderRadius: g.radius,
             overflow: 'hidden',
             pointerEvents: 'none',
-            opacity: f > merge - 7 && f < merge + 17 ? 1 : 0,
+            opacity: f > oneAt - 6 && f < oneAt + ONE_IN + 12 ? 1 : 0,
           }}
         >
           <div
@@ -247,7 +254,7 @@ export const Turn: React.FC<SceneProps> = ({ spec }) => {
         </AbsoluteFill>
       </AbsoluteFill>
       <Sfx name="whoosh_slide" at={1} volume={0.42} />
-      <Sfx name="card_pop" at={merge - 2} volume={0.32} />
+      <Sfx name="card_pop" at={oneAt} volume={0.32} />
       <Sfx name="whoosh_soft" at={camAt + 2} volume={0.18} />
     </Backdrop>
   )

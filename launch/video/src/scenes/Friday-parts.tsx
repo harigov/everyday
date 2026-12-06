@@ -83,8 +83,8 @@ export const vo = { j05: j05 as Words, s04: s04 as Words, j06: j06 as Words }
 /** Scene frame at which word `i` of a clip starting at `at` begins. */
 export const wordAt = (w: Words, at: number, i: number) => at + Math.round(w.words[i].start * 30)
 
-/** Frames the approval is on screen, still, before the tap (about 1.5 s). */
-const READ = 46
+/** Frames the approval is on screen, still, before the tap (about 2.4 s) where the cut allows. */
+const READ = 72
 /** Frames the closing line is on screen at least (2.5 s). */
 const LINE = 76
 
@@ -101,9 +101,10 @@ export function fridayTimes(spec: SceneSpec) {
   const desk = (m.walk ?? -1) >= 0
   const tap = m.tap
   // The approval opens at its mark, or earlier if that leaves less than READ
-  // to read it before the tap -- but never before Jatayu has said "chat".
-  const chatWord = wordAt(vo.j06, J6, vo.j06.words.length - 1)
-  const chat = Math.max(chatWord + 2, Math.min(m.chat, tap - READ))
+  // to read it before the tap -- but not before Jatayu has said "approve"
+  // (it opens on "...that in our chat", the thing he is talking about).
+  const approveWord = wordAt(vo.j06, J6, 4)
+  const chat = Math.max(approveWord + 16, Math.min(m.chat, tap - READ))
   return {
     J5,
     S4,

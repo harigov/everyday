@@ -97,11 +97,34 @@ export const WEEK_TASKS = [
   },
 ]
 
-/** Wednesday evening, once Sam says yes. */
-export const SCREEN_FREE = {
-  label: 'Screen-free evening',
-  start: '2026-12-09T18:00:00Z',
-  minutes: 240,
+/**
+ * Sam's daughter's goal, and the task under it with no time set aside. The
+ * goal is the mock's own (g-bike), in the area the mock calls "Parent",
+ * which this film's Sam calls Family.
+ */
+export const FAMILY = { id: 'r-parent', name: 'Family' }
+export const VERA_GOAL = { id: 'g-bike', title: 'Vera rides without stabilisers' }
+export const VERA_TASK = {
+  key: 'vera-bike',
+  title: 'Bike practice with Vera',
+  dueDate: null,
+  priority: 'medium',
+  estimateMinutes: 90,
+  purpose: { type: 'goal', id: VERA_GOAL.id },
+}
+
+/**
+ * Wednesday evening, once Sam says yes: the task's time, as the real
+ * create_time_block makes it when given task_id (subject the task, no title
+ * of its own, so it is called by the task's name).
+ */
+export const VERA_BLOCK = {
+  date: '2026-12-09',
+  startTime: '17:30',
+  endTime: '19:00',
+  start: '2026-12-09T17:30:00Z',
+  minutes: 90,
+  name: VERA_TASK.title,
 }
 
 const timed = (e, color, busy = true) => ({
@@ -262,18 +285,19 @@ export function sundayBrief() {
         title: 'The week ahead',
         body: `- **Monday**: the cover call with Inês at 10.
 - **Tuesday** is clear, the day with room for the cover roughs.
-- **Wednesday**: print proofs at 2, and the roughs are due. The evening is free.
+- **Wednesday**: print proofs at 2, and the roughs are due.
 - **Thursday is the full day**: Studio plans with **Ana at 11**, then the picture-book pitch at 3.
 - **Friday**: the invoice to Tide Street.
+
+**Wednesday evening is free: a good time for bike practice with Vera.** Nothing is set aside for it yet; I can keep the evening for you.
 
 Your **car insurance is due on Thursday**, going by last year’s payment.`,
       },
       {
-        section: 'growth',
-        title: 'One thing to try',
-        body: `Your screen time ran above your usual last week, most of it in the evenings. **Wednesday evening is free: try it screen-free.** I can keep it free for you.
-
-This week’s theme: evenings away from screens.`,
+        section: 'goals',
+        title: 'Goals this week',
+        body: `- **Vera rides without stabilisers**: no practice for nine days, and none set aside this week.
+- **The Tide Street picture book** is on pace, with the roughs due Wednesday.`,
       },
       {
         section: 'people',
@@ -288,7 +312,7 @@ This week’s theme: evenings away from screens.`,
     ],
     spoken: `Good morning, Sam. Four meetings this week -- Thursday's the big one, with Ana at eleven.
 
-Screen time ran high last week; Wednesday evening is free if you want it screen-free.
+Wednesday evening is free: a good time for bike practice with Vera.
 
 And your car insurance is due on Thursday.`,
     digest: {
@@ -302,7 +326,7 @@ And your car insurance is due on Thursday.`,
       firstName: 'Sam',
       // As Sam set it up in Settings -> Briefs: the week, not today's
       // timeline (a Sunday's is empty).
-      sections: ['week', 'tasks', 'people', 'goals', 'growth', 'weather', 'occasions', 'mail'],
+      sections: ['week', 'goals', 'people', 'tasks', 'weather', 'occasions', 'mail'],
       events: [],
       blocks: [],
       free: [],
@@ -362,7 +386,17 @@ And your car insurance is due on Thursday.`,
         outlook,
       },
       goals: [],
-      activeGoals: ['Finish the Tide Street picture book (Work)', 'Learn to sail (Myself)'],
+      // Read by the model, not drawn: what it had to go on for the Vera line.
+      activeGoals: [
+        `${VERA_GOAL.title} (${FAMILY.name})`,
+        'Finish the Tide Street picture book (Work)',
+        'Learn to sail (Myself)',
+      ],
+      goalProgress: [
+        `${VERA_GOAL.title} (${FAMILY.name}): last touched 9 days ago; open tasks 1; done last week 0; due this week 0`,
+        'Finish the Tide Street picture book (Work): last touched 1 day ago; open tasks 2; done last week 1; due this week 2',
+        'Learn to sail (Myself): last touched 1 day ago; open tasks 0; done last week 0; due this week 0',
+      ],
       occasions: [],
       stories: [],
       previous: null,

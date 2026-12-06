@@ -7,6 +7,7 @@
 // - camPath(): an explicit camera from keyframes, with an optional "dip"
 //   (a smooth zoom-out-and-in for long moves) and keys given as a pixel scale.
 // - toScreen(): where an image point sits in the frame (for overlays).
+// - boxAt(): a window rect that glides or resizes (the tall cut's stacks).
 // - Sfx, Underline, Glow: small film graphics.
 
 import React from 'react'
@@ -121,6 +122,29 @@ export function camPath(f: number, keys: CK[], fr: Frame): Cam {
   }
   return resolveKey(k[k.length - 1], fr)
 }
+
+/** A window's rect in frame px, and keyframes for one that moves or resizes. */
+export type Box = { x: number; y: number; w: number; h: number }
+export type BoxKey = Box & { at: number; ease?: (t: number) => number }
+
+/** The window rect at frame f: keys eased with `glide` (or their own ease). */
+export function boxAt(f: number, keys: BoxKey[]): Box {
+  const k = [...keys].sort((a, b) => a.at - b.at)
+  const pick = ({ x, y, w, h }: Box): Box => ({ x, y, w, h })
+  if (f <= k[0].at) return pick(k[0])
+  for (let i = 0; i < k.length - 1; i++) {
+    const a = k[i]
+    const b = k[i + 1]
+    if (f <= b.at) {
+      const t = interpolate(f, [a.at, b.at], [0, 1], { ...clamp, easing: b.ease ?? glide })
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, w: a.w + (b.w - a.w) * t, h: a.h + (b.h - a.h) * t }
+    }
+  }
+  return pick(k[k.length - 1])
+}
+
+/** A frame for a camera over a captured image in a window box. */
+export const frameOf = (b: Box, img = { imgW: 2880, imgH: 1800 }): Frame => ({ ...img, vw: b.w, vh: b.h })
 
 /** A window placed at (x, y) in the frame, optionally scaled about the frame point (ox, oy). */
 export type Placement = { x: number; y: number; sc?: number; ox?: number; oy?: number; tx?: number; ty?: number }

@@ -21,9 +21,14 @@ import type { SceneProps } from './registry'
 // The three lines stack under the card and stay: each arrives at its mark
 // and nothing leaves before it has been read, so the scene ends on all three
 // together under the open app.
+//
+// Paced to be followed (Dec 5 review): the app is seen whole before the
+// push to Lock; the lock screen is seen whole as the window opens out, and
+// only then does the camera ease in to the card for the password; the step
+// back after Unlock takes most of two seconds. Every move eases in and out.
 
 const IMG = { w: 3072, h: 1920 } // every private/* capture is 3072x1920
-const back = Easing.bezier(0.4, 0, 0.2, 1) // the window stepping back after the unlock
+const back = Easing.bezier(0.6, 0, 0.3, 1) // the window stepping back after the unlock (in and out)
 const CARD_VIEW = { cx: 1536, cy: 1093, zoom: 1.44 } // the card a little above centre, room for the words below
 const LINE3_MIN = 100 // frames line 3 is on screen before the cut, at least
 const ROW = 80 // between the stacked lines
@@ -50,14 +55,21 @@ export const Private: React.FC<SceneProps> = ({ spec }) => {
   const unlockClick = uFilm(48)
   const appBack = Math.round(uFilm(60))
   const seqEnd = Math.ceil(uFilm(83))
-  // the window steps back as "Unlocking…" shows, so it has cleared the
-  // lines' rows by the time line 3 arrives
-  const stepAt = Math.min(Math.round(unlockClick) + 4, line3 - 14)
-  const STEP = 38
+  // the window steps back as the pointer reaches Unlock, so that it has
+  // mostly cleared the lines' rows as line 3 arrives; the camera has been
+  // easing out since the pointer set off, so the app comes back already
+  // seen nearly whole rather than as a close crop
+  const stepAt = Math.min(Math.round(unlockClick) - 4, line3 - 18)
+  const STEP = 54
 
   // the window: floating -> the whole frame (locked) -> floating again
-  const e1 = prog(f, locked, 40, glide)
+  const OPEN = 40 // the window opening out to the frame around the lock screen
+  const e1 = prog(f, locked, OPEN, glide)
   const e2 = prog(f, stepAt, STEP, back)
+  // the lock screen is held whole, then the camera eases in to the card,
+  // arriving as the password starts
+  const pushAt = locked + OPEN + 14
+  const pushEnd = Math.max(pushAt + 24, typeAt + 2)
   const w = lerp(lerp(1560, 1920, e1), 1056, e2)
   const h = lerp(lerp(975, 1080, e1), 660, e2)
   const cy = lerp(540, 406, e2)
@@ -68,11 +80,14 @@ export const Private: React.FC<SceneProps> = ({ spec }) => {
   const dim = f < appBack ? 1 - 0.1 * e1 : lerp(0.64, 1, wake)
 
   const cam: CamKey[] = [
-    { at: 0, cx: 1250, cy: 1150, zoom: 1.12 },
-    { at: locked, cx: 1000, cy: 1320, zoom: 1.42, ease: inOut },
-    { at: locked + 40, ...CARD_VIEW },
-    { at: stepAt, cx: 1536, cy: 1080, zoom: 1.5, ease: (t) => t },
-    { at: stepAt + STEP, cx: 1536, cy: 960, zoom: 1, ease: back },
+    { at: 0, cx: 1536, cy: 960, zoom: 1 },
+    { at: 4, cx: 1536, cy: 960, zoom: 1 },
+    { at: locked, cx: 1200, cy: 1220, zoom: 1.2, ease: inOut },
+    { at: locked + OPEN, cx: 1536, cy: 1000, zoom: 1.04, ease: inOut },
+    { at: pushAt, cx: 1536, cy: 1010, zoom: 1.06, ease: (t) => t },
+    { at: pushEnd, ...CARD_VIEW, ease: inOut },
+    { at: moveAt, cx: 1536, cy: 1086, zoom: 1.47, ease: (t) => t },
+    { at: stepAt + STEP, cx: 1536, cy: 960, zoom: 1, ease: inOut },
     { at: D, cx: 1536, cy: 960, zoom: 1.04, ease: (t) => t },
   ]
 

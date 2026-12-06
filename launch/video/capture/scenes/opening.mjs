@@ -1,5 +1,5 @@
 // The opening group: Saturday's Home with the morning brief, Sunday's weekly
-// brief, and "Keep Wednesday evening free" landing on the calendar.
+// brief, and "Keep Wednesday evening for Vera" landing on the calendar.
 //
 //   cd launch/video && PATH=$HOME/.nvm/versions/node/v24.13.0/bin:$PATH \
 //     node capture/scenes/opening.mjs [open] [sunday]
@@ -15,7 +15,9 @@ import {
   SATURDAY_TASKS,
   WEEK_EVENTS,
   WEEK_TASKS,
-  SCREEN_FREE,
+  FAMILY,
+  VERA_TASK,
+  VERA_BLOCK,
   saturdayBrief,
   LISBON_SATURDAY,
   LISBON_SUNDAY,
@@ -169,7 +171,7 @@ async function saturday() {
   await close()
 }
 
-// ── Sunday: the weekly brief, then "Keep Wednesday evening free" ───────────
+// ── Sunday: the weekly brief, then "Keep Wednesday evening for Vera" ───────
 
 /** Scroll the week grid so `fromHour` is at the top. */
 async function scrollGrid(page, fromHour) {
@@ -180,23 +182,8 @@ async function scrollGrid(page, fromHour) {
   await page.waitForTimeout(250)
 }
 
-async function sunday() {
-  const { page, errors, close } = await openFast({
-    day: 'sunday',
-    section: 'journal',
-    init: prefsInit({
-      ...layoutPrefs([
-        ['brief', 'large'],
-        ['todayEvents', 'small'],
-        ['todayTasks', 'small'],
-        ['weather', 'small'],
-      ]),
-      'jatayu.overview.page': 'brief',
-      'jatayu:assistant-open': '0',
-      'jatayu.calendar.view': 'week',
-      'jatayu.sidebar.folded': JSON.stringify(['calendar']),
-    }),
-  })
+/** Sunday's records, written into a freshly opened page. Returns their ids. */
+async function stageSunday(page) {
   await installHelpers(page)
   // The composer keeps focus after a send; its caret blinks on some frames and
   // not others, which flickers on film. Cosmetic only (lib's FILM_CSS means to
@@ -204,7 +191,11 @@ async function sunday() {
   await page.addStyleTag({ content: 'aside.panel textarea { caret-color: transparent !important; }' })
   const ids = await stage(page, {
     events: WEEK_EVENTS,
-    tasks: WEEK_TASKS,
+    // The bike practice is a real task under the mock's own goal "Vera rides
+    // without stabilisers", undated and with no time set aside: the calendar's
+    // Not scheduled list carries it until the block takes it.
+    tasks: [...WEEK_TASKS, VERA_TASK],
+    areas: [FAMILY],
     briefs: [
       { id: 'run-film-weekly', routineId: 'ro-brief-weekly', at: '2026-12-06T08:00:00Z', brief: sundayBrief() },
       { id: 'run-film-sat', routineId: 'ro-brief', at: '2026-12-05T07:00:00Z', brief: saturdayBrief() },
@@ -225,6 +216,55 @@ async function sunday() {
     weather: LISBON_SUNDAY,
   })
   await refreshStores(page)
+  return ids
+}
+
+const SUNDAY_PREFS = {
+  ...layoutPrefs([
+    ['brief', 'large'],
+    ['todayEvents', 'small'],
+    ['todayTasks', 'small'],
+    ['weather', 'small'],
+  ]),
+  'jatayu.overview.page': 'brief',
+  'jatayu:assistant-open': '0',
+  'jatayu.calendar.view': 'week',
+  'jatayu.sidebar.folded': JSON.stringify(['calendar']),
+}
+
+// The calendar beat's window: 2048x1152 CSS px at 1.875x, so its frames are
+// 3840x2160 like before. At 1920x1080 the Wednesday column, with the rail and
+// the Not scheduled list both open, cut the block's title to "Bike practice
+// with V…" (4 px short). The rail is 400 px wide -- a real setting, the width
+// it is dragged to, remembered -- so the tool card's one line ("created time
+// block Bike practice with Vera on 2026-12-09") does not break its date.
+const CAL = { width: 2048, height: 1152, dpr: 1.875, rail: 400 }
+
+/**
+ * lib's shot/sequence write width, height and rects at its fixed 2x; the
+ * calendar context is 1.875x, so its JSON is rescaled to the image it sits
+ * beside.
+ */
+function rescale(scene, name, kind) {
+  const file = kind === 'sequence' ? join(SHOTS, scene, name, 'index.json') : join(SHOTS, scene, `${name}.json`)
+  const meta = JSON.parse(readFileSync(file, 'utf8'))
+  const k = CAL.dpr / meta.dpr
+  const scale = (r) => (r ? { x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k } : r)
+  meta.width = Math.round(CAL.width * CAL.dpr)
+  meta.height = Math.round(CAL.height * CAL.dpr)
+  meta.dpr = CAL.dpr
+  meta.rects = Object.fromEntries(Object.entries(meta.rects).map(([n, r]) => [n, scale(r)]))
+  if (meta.cursor) meta.cursor = meta.cursor.map((c) => ({ ...c, x: c.x * k, y: c.y * k }))
+  writeJson(file, meta)
+}
+
+async function sunday() {
+  let { page, errors, close } = await openFast({
+    day: 'sunday',
+    section: 'journal',
+    init: prefsInit(SUNDAY_PREFS),
+  })
+  let ids = await stageSunday(page)
   await go(page, 'overview')
   await page.evaluate(async () => {
     const { overview } = await window.__jl.mod('/src/lib/overview.svelte.ts')
@@ -241,7 +281,12 @@ async function sunday() {
     weekStrip: 'figure.week',
     thursday: 'figure.week .busiest',
     insurance: 'section.part:has(figure.week) .prose p:last-child',
-    screenTime: 'section.part:has(h2:has-text("One thing to try"))',
+    // The suggestion the voice reads ("Wednesday evening is free: a good time
+    // for bike practice with Vera."): its paragraph in the week's prose, the
+    // bold sentence alone, and the Goals section that says why.
+    vera: 'section.part:has(figure.week) .prose p:has(strong:has-text("bike practice with Vera"))',
+    veraLine: 'section.part:has(figure.week) .prose strong:has-text("bike practice with Vera")',
+    goals: 'section.part:has(h2:has-text("Goals this week"))',
     listen: '.actions .btn-outline',
   }
   await shot(page, 'sunday', 'brief', { marks: briefMarks, note: 'Sunday 08:40, Overview -> Brief, weekly brief (top of page)' })
@@ -252,10 +297,10 @@ async function sunday() {
     shows: 'Brief page, Weekly brief · Sunday 6 December: "Four meetings this week, and Thursday’s the big one: Studio plans with Ana at 11." with the week strip (Thursday tinted, 2h 30m) and the week in lines',
     beat: '4. Sunday -- the weekly brief',
     rects: Object.keys(briefMarks),
-    notes: 'Rects below the fold (screenTime) are null or off-image here; use brief-tall for them.',
+    notes: 'Rects below the fold (insurance, vera, veraLine, goals) are off-image here; use brief-tall or brief-try for them. vera replaces the old screenTime rect: the paragraph in the week\'s prose with the Vera suggestion; veraLine is its bold sentence alone; goals is the Goals this week section.',
   })
 
-  // The whole page, for a slow pan down to "One thing to try".
+  // The whole page, for a slow pan down to the Vera line and the goals.
   const extra = await page.evaluate(() => {
     // Whatever scrolls the page: the most that is hidden below the fold.
     let most = 0
@@ -273,38 +318,49 @@ async function sunday() {
     scene: 'sunday',
     name: 'brief-tall',
     kind: 'still',
-    shows: 'The same weekly brief page at full height: headline, stats, the week strip and lines (car insurance due Thursday), "One thing to try" (screen time above usual; Wednesday evening free, try it screen-free; I can keep it free for you), Ana waiting on the spring schedule reply, the week’s weather',
+    shows: 'The same weekly brief page at full height: headline, stats, the week strip and the week in lines, then "Wednesday evening is free: a good time for bike practice with Vera." (bold; "Nothing is set aside for it yet; I can keep the evening for you.") and "Your car insurance is due on Thursday", "Goals this week" (Vera rides without stabilisers: no practice for nine days, and none set aside this week; the Tide Street picture book on pace, with the roughs due Wednesday), Ana waiting on the spring schedule reply, the week’s weather',
     beat: '4. Sunday -- the weekly brief',
     rects: Object.keys(briefMarks),
-    notes: '1440 px wide, taller than 900: pan or crop. Same render as brief.png at the top.',
+    notes: '1440 px wide, taller than 900: pan or crop. Same render as brief.png at the top. vera (was screenTime) is the Vera suggestion\'s paragraph, veraLine its bold sentence, goals the Goals this week section.',
   })
   await page.setViewportSize({ width: 1440, height: 900 })
   await settle(page, 400)
 
-  // A view nearer the middle: the week's lines and "One thing to try" together.
+  // A view nearer the middle: the week's lines, the Vera line and the goals together.
   await page.evaluate(() => {
     const part = document.querySelector('section.part:has(figure.week)')
     let el = part?.parentElement
     while (el && !(el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== 'visible')) el = el.parentElement
-    if (el && part) el.scrollTop += part.getBoundingClientRect().top - el.getBoundingClientRect().top - 24
+    // 29 px of air above the section: the stats' bottom rule is just above
+    // the frame and the next section's mark just below it, so the frame holds
+    // the week and the goals with no sliver of either.
+    if (el && part) el.scrollTop += part.getBoundingClientRect().top - el.getBoundingClientRect().top - 29
   })
   await page.waitForTimeout(400)
-  await shot(page, 'sunday', 'brief-try', { marks: briefMarks, note: 'Scrolled to the week and One thing to try' })
+  await shot(page, 'sunday', 'brief-try', { marks: briefMarks, note: 'Scrolled to the week, the Vera line and the goals' })
   add({
     scene: 'sunday',
     name: 'brief-try',
     kind: 'still',
-    shows: 'The weekly brief scrolled down: the week strip, the week in lines ending "Your car insurance is due on Thursday, going by last year’s payment.", and "One thing to try" (screen time above usual; Wednesday evening is free: try it screen-free; I can keep it free for you)',
+    shows: 'The weekly brief scrolled down: the week strip, the week in lines, "Wednesday evening is free: a good time for bike practice with Vera." in bold, "Your car insurance is due on Thursday, going by last year’s payment.", and "Goals this week" (Vera rides without stabilisers; the Tide Street picture book)',
     beat: '4. Sunday -- the weekly brief',
     rects: Object.keys(briefMarks),
-    notes: 'Same page as brief.png, scrolled; cut or pan between them.',
+    notes: 'Same page as brief.png, scrolled; cut or pan between them. vera (was screenTime) / veraLine / goals as in brief-tall.',
   })
 
-  // ── "Keep Wednesday evening free." ───────────────────────────────────
-  // The whole calendar beat in a 1920x1080 window (the film's own frame, and
-  // a real window size): at 1440 the Wednesday column cuts the block's title
-  // ("Screen-free eveni…"), and with the rail open every title is cut.
-  await page.setViewportSize({ width: 1920, height: 1080 })
+  // ── "Keep Wednesday evening for Vera." ───────────────────────────────
+  // The whole calendar beat in a window of its own (see CAL): a context's
+  // scale is fixed, so it is a second page, staged the same way.
+  if (errors.length) console.log('  page errors:', errors)
+  await close()
+  ;({ page, errors, close } = await openFast({
+    day: 'sunday',
+    section: 'journal',
+    viewport: { width: CAL.width, height: CAL.height },
+    dpr: CAL.dpr,
+    init: prefsInit({ ...SUNDAY_PREFS, 'jatayu:assistant-width': String(CAL.rail) }),
+  }))
+  ids = await stageSunday(page)
   await go(page, 'calendar')
   await page.evaluate(async () => {
     const { calendar } = await window.__jl.mod('/src/lib/calendar.svelte.ts')
@@ -316,7 +372,7 @@ async function sunday() {
   await settle(page, 900)
   await scrollGrid(page, 8.6)
 
-  // Where Wednesday 18:00-22:00 is on the grid, block or no block.
+  // Where Wednesday 17:30-19:00 is on the grid, block or no block.
   const evening = () =>
     page.evaluate(() => {
       const col = document.querySelectorAll('.grid .canvas .col')[2]
@@ -324,24 +380,28 @@ async function sunday() {
       if (!col || !canvas) return { x: 0, y: 0, w: 0, h: 0 }
       const c = col.getBoundingClientRect()
       const top = canvas.getBoundingClientRect().top
-      return { x: c.x, y: top + 18 * 46, w: c.width, h: 4 * 46 }
+      return { x: c.x, y: top + 17.5 * 46, w: c.width, h: 1.5 * 46 }
     })
   const calMarksNow = async () => ({
     thursday: '.slot.event[title^="Studio plans"]',
     wednesdayEvening: await evening(),
-    block: '.slot.block[title^="Screen-free evening"]',
+    block: '.slot.block[title^="Bike practice with Vera"]',
+    // The task in the Not scheduled list: there before, gone once the block
+    // takes it (the calendar drops a task with time booked in view).
+    unscheduled: 'button.todo:has(.tname:text-is("Bike practice with Vera"))',
     grid: '.grid',
   })
   let calMarks = await calMarksNow()
   await shot(page, 'sunday', 'keep-free-before', { marks: calMarks, note: 'Calendar week 7-13 Dec, before the block' })
+  rescale('sunday', 'keep-free-before', 'still')
   add({
     scene: 'sunday',
     name: 'keep-free-before',
     kind: 'still',
-    shows: 'Calendar, week of 7-13 Dec 2026 (Sunday 08:40): Mon 10:00 Cover call with Inês, Wed 14:00 Print proofs, Thu 11:00 Studio plans (Ana Ferreira) and 15:00 Picture-book pitch; due chips Wed and Fri; Wednesday evening empty',
-    beat: '4. Sunday -- "Keep Wednesday evening free"',
+    shows: 'Calendar, week of 7-13 Dec 2026 (Sunday 08:40): Mon 10:00 Cover call with Inês, Wed 14:00 Print proofs, Thu 11:00 Studio plans (Ana Ferreira) and 15:00 Picture-book pitch; due chips Wed and Fri; Wednesday evening empty; the Not scheduled list holds "Bike practice with Vera" (1h 30m) under the two due tasks',
+    beat: '4. Sunday -- "Keep Wednesday evening for Vera"',
     rects: Object.keys(calMarks),
-    notes: '1920x1080 window (3840x2160), like every keep-free asset. block is null here (not made yet); wednesdayEvening is where it lands (Wed 18:00-22:00 on the grid).',
+    notes: '2048x1152 window at 1.875x (3840x2160), like every keep-free asset. block is null here (not made yet); wednesdayEvening is where it lands (Wed 17:30-19:00 on the grid); unscheduled is the Bike practice with Vera row in the Not scheduled list.',
   })
 
   // The rail, on a fresh conversation.
@@ -356,8 +416,35 @@ async function sunday() {
   await settle(page, 900)
   await scrollGrid(page, 8.6)
 
-  const ask = 'Keep Wednesday evening free.'
-  const reply = 'Done — Wednesday from six is yours.'
+  const ask = 'Keep Wednesday evening for Vera.'
+  const reply = 'Done — Wednesday from half past five is Vera’s.'
+
+  // The real create_time_block call for it: the task's id, so the block is
+  // the task's time and called by its name (no label of its own), and the
+  // summary the tool writes ("created time block <name> on <date>").
+  const blockArgs = () => ({
+    date: VERA_BLOCK.date,
+    start_time: VERA_BLOCK.startTime,
+    end_time: VERA_BLOCK.endTime,
+    task_id: ids[VERA_TASK.key],
+  })
+  const blockSummary = `created time block ${VERA_BLOCK.name} on ${VERA_BLOCK.date}`
+  // The block is written at the moment the card says so, as the real tool
+  // does: saved, then reported.
+  const landBlock = () =>
+    page.evaluate(
+      async ({ b, taskId }) => {
+        const mod = window.__jl.mod
+        const { api } = await mod('/src/lib/api.ts')
+        const { calendar } = await mod('/src/lib/calendar.svelte.ts')
+        const block = await api.newBlock({ subject: { type: 'task', id: taskId }, start: b.start, minutes: b.minutes, kind: 'planned' })
+        await api.saveBlock(block)
+        window.__film.blocks.add(block.id)
+        window.__film.ids.block = block.id
+        await calendar.refresh()
+      },
+      { b: VERA_BLOCK, taskId: ids[VERA_TASK.key] },
+    )
   // Measured after the last frame; the block is there by then, so its own
   // selector stands in for the evening (the grid moves when it lands).
   const chatMarks = {
@@ -371,7 +458,10 @@ async function sunday() {
     card: 'article.turn.assistant .steps',
     composer: 'aside.panel textarea',
   }
-  const words = reply.split(/(?<= )/)
+  // Streamed in seven pieces, as before ("half past " is one), so every key
+  // frame of both sequences stays where the film's scene expects it.
+  const words = ['Done — ', 'Wednesday ', 'from ', 'half past ', 'five ', 'is ', 'Vera’s.']
+  if (words.join('') !== reply) throw new Error('reply pieces do not make the reply')
   const T = { ask: 4, preparing: 16, started: 24, finished: 38, words: 44, perWord: 2 }
   const end = T.words + words.length * T.perWord
   const frames = end + 16
@@ -401,28 +491,16 @@ async function sunday() {
           type: 'toolStarted',
           callId: 'film-call-block',
           name: 'create_time_block',
-          arguments: { date: '2026-12-09', start_time: '18:00', end_time: '22:00', label: 'Screen-free evening' },
+          arguments: blockArgs(),
         })
       if (i === T.finished) {
-        // The block is written at the moment the card says so, as the real
-        // tool does: saved, then reported.
-        await page.evaluate(async (b) => {
-          const mod = window.__jl.mod
-          const { api } = await mod('/src/lib/api.ts')
-          const { calendar } = await mod('/src/lib/calendar.svelte.ts')
-          const block = await api.newBlock({ subject: { type: 'adhoc' }, start: b.start, minutes: b.minutes, kind: 'planned' })
-          block.title = b.label
-          await api.saveBlock(block)
-          window.__film.blocks.add(block.id)
-          window.__film.ids.block = block.id
-          await calendar.refresh()
-        }, SCREEN_FREE)
+        await landBlock()
         await emit({
           type: 'toolFinished',
           callId: 'film-call-block',
           name: 'create_time_block',
           ok: true,
-          summary: 'created time block Screen-free evening on 2026-12-09',
+          summary: blockSummary,
           files: [],
         })
       }
@@ -449,27 +527,29 @@ async function sunday() {
     },
     { marks: chatMarks, note: 'Sam\'s turn, the create_time_block card, the block landing on Wednesday, the reply' },
   )
+  rescale('sunday', 'keep-free-land', 'sequence')
   add({
     scene: 'sunday',
     name: 'keep-free-land',
     kind: 'sequence',
     frames,
-    shows: `Calendar week with the Jatayu rail open: "${ask}" appears as Sam's turn (frame ${T.ask}), thinking, the real create_time_block card ("Creating time block" -> "Created time block", frame ${T.finished}) as the "Screen-free evening" block appears on Wednesday 18:00-22:00, then the reply streams in: "${reply}"`,
-    beat: '4. Sunday -- "Keep Wednesday evening free"',
+    shows: `Calendar week with the Jatayu rail open: "${ask}" appears as Sam's turn (frame ${T.ask}), thinking, the real create_time_block card ("Creating time block" -> "Created time block", frame ${T.finished}) as the "Bike practice with Vera" block appears on Wednesday 17:30-19:00 (and the task leaves the Not scheduled list), then the reply streams in: "${reply}"`,
+    beat: '4. Sunday -- "Keep Wednesday evening for Vera"',
     rects: Object.keys(chatMarks),
-    notes: `Typed look (composer, no voice bar); the storyboard has Sam saying the line, so prefer keep-free-voice. 1920x1080 window (3840x2160 frames), 30 fps. Key frames: ask ${T.ask}, card running ${T.started}, block lands ${T.finished} (the Wednesday header gains "4h" booked), reply done ${end}. Rects are from the last frame.`,
+    notes: `Typed look (composer, no voice bar); the storyboard has Sam saying the line, so prefer keep-free-voice. 2048x1152 window at 1.875x (3840x2160 frames), 30 fps. Key frames: ask ${T.ask}, card running ${T.started}, block lands ${T.finished} (the Wednesday header gains "1h 30m" booked), reply done ${end}. Rects are from the last frame.`,
   })
 
   await settle(page, 400)
   await shot(page, 'sunday', 'keep-free-chat', { marks: chatMarks, note: 'Rail with the finished turn, block on the grid' })
+  rescale('sunday', 'keep-free-chat', 'still')
   add({
     scene: 'sunday',
     name: 'keep-free-chat',
     kind: 'still',
-    shows: `The finished state: rail open beside the week, Sam's "${ask}", the create_time_block card, "${reply}", and the Screen-free evening block on Wednesday 18:00-22:00`,
-    beat: '4. Sunday -- "Keep Wednesday evening free"',
+    shows: `The finished state: rail open beside the week, Sam's "${ask}", the create_time_block card ("Created time block", "${blockSummary}"), "${reply}", and the Bike practice with Vera block on Wednesday 17:30-19:00`,
+    beat: '4. Sunday -- "Keep Wednesday evening for Vera"',
     rects: Object.keys(chatMarks),
-    notes: '1920x1080 window (3840x2160), same framing as keep-free-land\'s last frame.',
+    notes: '2048x1152 window at 1.875x (3840x2160), same framing as keep-free-land\'s last frame.',
   })
 
   // ── The same, spoken: voice mode in the rail ──────────────────────────
@@ -539,21 +619,11 @@ async function sunday() {
             type: 'toolStarted',
             callId: 'film-call-block-v',
             name: 'create_time_block',
-            arguments: { date: '2026-12-09', start_time: '18:00', end_time: '22:00', label: 'Screen-free evening' },
+            arguments: blockArgs(),
           },
         })
       if (i === V.finished) {
-        await page.evaluate(async (b) => {
-          const mod = window.__jl.mod
-          const { api } = await mod('/src/lib/api.ts')
-          const { calendar } = await mod('/src/lib/calendar.svelte.ts')
-          const block = await api.newBlock({ subject: { type: 'adhoc' }, start: b.start, minutes: b.minutes, kind: 'planned' })
-          block.title = b.label
-          await api.saveBlock(block)
-          window.__film.blocks.add(block.id)
-          window.__film.ids.block = block.id
-          await calendar.refresh()
-        }, SCREEN_FREE)
+        await landBlock()
         await vemit({
           type: 'agent',
           event: {
@@ -561,7 +631,7 @@ async function sunday() {
             callId: 'film-call-block-v',
             name: 'create_time_block',
             ok: true,
-            summary: 'created time block Screen-free evening on 2026-12-09',
+            summary: blockSummary,
             files: [],
           },
         })
@@ -582,26 +652,28 @@ async function sunday() {
     },
     { marks: voiceMarks, note: 'Voice mode: Sam says it, the block lands, Jatayu answers aloud' },
   )
+  rescale('sunday', 'keep-free-voice', 'sequence')
   add({
     scene: 'sunday',
     name: 'keep-free-voice',
     kind: 'sequence',
     frames: vFrames,
-    shows: `The spoken version of keep-free-land: the rail in voice mode (the voice bar where the composer was) beside the week; "Listening" (frames 0-${V.hearing}), Sam speaking (${V.hearing}-${V.understanding}), "Working it out…", "${ask}" appears as Sam's turn (frame ${V.heard}), the create_time_block card runs, the Screen-free evening block lands on Wednesday 18:00-22:00 (frame ${V.finished}), the bar turns to "Speaking" (${V.speaking}) as "${reply}" streams in, then back to "Listening"`,
-    beat: '4. Sunday -- "Keep Wednesday evening free"',
+    shows: `The spoken version of keep-free-land: the rail in voice mode (the voice bar where the composer was) beside the week; "Listening" (frames 0-${V.hearing}), Sam speaking (${V.hearing}-${V.understanding}), "Working it out…", "${ask}" appears as Sam's turn (frame ${V.heard}), the create_time_block card runs, the Bike practice with Vera block lands on Wednesday 17:30-19:00 (frame ${V.finished}), the bar turns to "Speaking" (${V.speaking}) as "${reply}" streams in, then back to "Listening"`,
+    beat: '4. Sunday -- "Keep Wednesday evening for Vera"',
     rects: Object.keys(voiceMarks),
-    notes: `1920x1080 window (3840x2160 frames), 30 fps. Matches the storyboard's spoken "S: Keep Wednesday evening free." Key frames: Sam speaks ${V.hearing}, turn ${V.heard}, block ${V.finished}, speaking ${V.speaking}, reply done ${vEnd}.`,
+    notes: `2048x1152 window at 1.875x (3840x2160 frames), 30 fps. Matches the spoken "S: ${ask}" Key frames: Sam speaks ${V.hearing}, turn ${V.heard}, block ${V.finished}, speaking ${V.speaking}, reply done ${vEnd}.`,
   })
   await settle(page, 300)
   await shot(page, 'sunday', 'keep-free-voice-chat', { marks: voiceMarks, note: 'Voice mode, finished turn, block on the grid' })
+  rescale('sunday', 'keep-free-voice-chat', 'still')
   add({
     scene: 'sunday',
     name: 'keep-free-voice-chat',
     kind: 'still',
     shows: `As keep-free-chat, in voice mode: the voice bar ("Listening") under Sam's spoken "${ask}", the create_time_block card and "${reply}"; the block on Wednesday`,
-    beat: '4. Sunday -- "Keep Wednesday evening free"',
+    beat: '4. Sunday -- "Keep Wednesday evening for Vera"',
     rects: Object.keys(voiceMarks),
-    notes: '1920x1080 window (3840x2160).',
+    notes: '2048x1152 window at 1.875x (3840x2160).',
   })
   await page.evaluate(async () => {
     const { voice } = await window.__jl.mod('/src/lib/voice.svelte.ts')
@@ -618,14 +690,15 @@ async function sunday() {
   await scrollGrid(page, 8.6)
   calMarks = await calMarksNow()
   await shot(page, 'sunday', 'keep-free-after', { marks: calMarks, note: 'Calendar week 7-13 Dec, with the block' })
+  rescale('sunday', 'keep-free-after', 'still')
   add({
     scene: 'sunday',
     name: 'keep-free-after',
     kind: 'still',
-    shows: 'Same calendar week as keep-free-before, now with the "Screen-free evening" block on Wednesday 9 Dec 18:00-22:00',
-    beat: '4. Sunday -- "Keep Wednesday evening free"',
+    shows: 'Same calendar week as keep-free-before, now with the "Bike practice with Vera" block on Wednesday 9 Dec 17:30-19:00, and the task gone from the Not scheduled list',
+    beat: '4. Sunday -- "Keep Wednesday evening for Vera"',
     rects: Object.keys(calMarks),
-    notes: '1920x1080 (3840x2160), pixel-aligned with keep-free-before: crossfade for the block landing (the Wednesday header also gains "4h" booked, and the summary "4h booked").',
+    notes: '2048x1152 at 1.875x (3840x2160), pixel-aligned with keep-free-before: crossfade for the block landing (the Wednesday header also gains "1h 30m" booked, the summary "1h 30m booked", and the Not scheduled list loses the Bike practice with Vera row).',
   })
 
   if (errors.length) console.log('  page errors:', errors)

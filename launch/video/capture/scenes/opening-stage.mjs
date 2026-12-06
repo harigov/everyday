@@ -46,10 +46,11 @@ export function layoutPrefs(widgets) {
 
 /**
  * Narrow the backend to the film's records and write them.
- * data: { events: [...], tasks: [...], briefs: [{ id, routineId, at, brief }], glance }
+ * data: { events: [...], tasks: [...], briefs: [{ id, routineId, at, brief }], glance,
+ *         areas: [{ id, ...fields }] (changes to the mock's own areas) }
  */
 export async function stage(page, data) {
-  return page.evaluate(async ({ events = [], tasks = [], briefs = [], glance = null, weather = null }) => {
+  return page.evaluate(async ({ events = [], tasks = [], briefs = [], glance = null, weather = null, areas = [] }) => {
     const mod = window.__jl.mod
     const { api } = await mod('/src/lib/api.ts')
     const { mockBriefRun } = await mod('/src/lib/mock-brief.ts')
@@ -95,6 +96,14 @@ export async function stage(page, data) {
       }
     }
     if (weather) film.weather = weather
+    // The mock's own areas, renamed to the film's (saveArea, as Settings does).
+    if (areas.length) {
+      const have = await api.areas()
+      for (const change of areas) {
+        const area = have.find((a) => a.id === change.id)
+        if (area) await api.saveArea({ ...area, ...change, updatedAt: new Date().toISOString() })
+      }
+    }
     for (const e of events) {
       const made = await api.createEvent(e.calendarId, {
         title: e.title,
@@ -118,6 +127,7 @@ export async function stage(page, data) {
         dueDate: t.dueDate ?? null,
         priority: t.priority ?? 'none',
         estimateMinutes: t.estimateMinutes ?? null,
+        ...(t.purpose ? { purpose: t.purpose } : {}),
         ...(t.done ? { status: 'done', completedAt: new Date().toISOString() } : {}),
       }
       await api.saveTask(task)

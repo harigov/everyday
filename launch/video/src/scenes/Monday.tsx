@@ -1,34 +1,57 @@
 import React, { useMemo } from 'react'
-import { AbsoluteFill, Img, staticFile, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import j03 from '../../public/audio/vo/j03_seneca.json'
 import p01 from '../../public/audio/vo/p01_podcast.json'
 import j04 from '../../public/audio/vo/j04_added.json'
-import s02 from '../../public/audio/vo/s02_stoics.json'
 import s03 from '../../public/audio/vo/s03_bringup.json'
 import { AppWindow } from '../components/AppWindow'
 import { Backdrop } from '../components/Backdrop'
 import { Eyebrow } from '../components/Caption'
 import { Cursor, cursorAt, type CursorKey } from '../components/Cursor'
-import { mapPoint } from '../lib/camera'
+import { mapPoint, type Cam } from '../lib/camera'
 import { envelope, fall, glide, lerp, prog, rise } from '../lib/ease'
 import { useLayout } from '../lib/layout'
 import type { SceneSpec } from '../timeline'
-import { camPath, Glow, join, pl, rectToScreen, retimed, Sfx, still, Underline, wordAt, wordsSaid, type CK, type Frame, type Layer, type Word } from './Monday-kit'
+import {
+  boxAt,
+  camPath,
+  frameOf,
+  Glow,
+  join,
+  pl,
+  rectToScreen,
+  retimed,
+  Sfx,
+  still,
+  Underline,
+  wordAt,
+  wordsSaid,
+  type Box,
+  type BoxKey,
+  type CK,
+  type Frame,
+  type Layer,
+  type Word,
+} from './Monday-kit'
 import type { SceneProps } from './registry'
 
 // MONDAY -- a podcast conversation, by voice.
 //
-// Lantern plays (its artwork, large, flies into the player panel); Sam clicks
-// the panel's "Ask about this" (voice.askAboutPlaying: pauses the episode and
-// puts the panel away for the rail); Listening while Sam asks; the turn lands
-// and the reply streams word for word with Jatayu's voice; the journal entry
-// it found rises out of the "Searched" card; then (film only) the second
-// exchange and the "Added talking point" card.
+// Straight onto the app: Feed, the Lantern episode playing with the player
+// panel open, held wide so it reads as a podcast inside Jatayu while Clara
+// talks; then in to the episode and the player. Sam clicks the panel's "Ask
+// about this" (voice.askAboutPlaying: pauses the episode, the rail opens in
+// the panel's place); Listening while Sam asks; the turn lands and the reply
+// streams word for word beside the paused episode; the journal entry it found
+// rises out of the "Searched" card; then (film only) the second exchange and
+// the "Added talking point" card. The episode stays in frame throughout.
+//
+// Tall cut: the wide app splits into a stack -- the episode on top, the
+// player (then the rail) below -- so both are always on screen and legible.
 
 const IMG = { imgW: 2880, imgH: 1800 }
 const SHOT = 'shots/monday'
 const R = {
-  artwork: { x: 2090, y: 210, w: 168, h: 168 },
   ask: { x: 2224, y: 811 },
   toolCard: { x: 2132, y: 525.2, w: 696, h: 73.7 },
   talkingPoint: { x: 2132, y: 970, w: 696, h: 108.5 },
@@ -36,17 +59,34 @@ const R = {
   wSeneca: { x: 1499, w: 163 },
   wTime: { x: 1747, w: 106 },
   titleBase: 394,
+  railX: 2096,
 }
+// Opening the rail squeezes the episode page: its header moves by this much
+// between podcast-playing and voice-listening (measured on the title and art).
+const REFLOW = { dx: -179, dy: 70 }
+
+// Film windows: one under the day label for the wide opening (the whole app);
+// then a larger one so the rail reads beside the episode.
+const W0: Box = { x: 192, y: 150, w: 1536, h: 900 }
+const WB: Box = { x: 90, y: 30, w: 1740, h: 1020 }
+// Tall: the wide app, then the stack (episode on top, player/rail below).
+// The episode card starts as the wide window's top strip (the same pixels),
+// so the split is seamless; the rail's card is shorter while it only listens.
+const TA: Box = { x: 40, y: 330, w: 1000, h: 625 }
+const TA_TOP: Box = { ...TA, h: 260 }
+const TE: Box = { x: 40, y: 190, w: 1000, h: 400 }
+const TM: Box = { x: 40, y: 614, w: 1000, h: 880 }
+const TM_LISTEN: Box = { ...TM, h: 540 }
 
 const FPS = 30
 const endOf = (words: Word[], at: number) => at + Math.ceil(words[words.length - 1].end * FPS)
 
-// Paced for reading (Dec 5 review: "moves too fast"). Everything below is
-// derived from the cues and marks in the timeline: the voice lines play at
-// their own speed, the text in the rail follows them word for word, captured
-// sequences run at 1x (the search and talking-point cards at most 1.5x), each
-// camera move takes at least 1.2 s with `glide`, one per idea, and each reply
-// is held, finished, for over a second before anything moves on.
+// Paced for reading (Dec 5 reviews: "moves too fast", "unclear what's
+// happening"). Everything is derived from the cues and marks: the voice lines
+// play at their own speed, the rail follows them word for word, captured
+// sequences run at 1x (the search and talking-point cards at most 1.5x), every
+// camera move takes at least 0.6 s with `glide`, the wide view is established
+// before any push, and each reply is held, finished, before anything moves on.
 function plan(spec: SceneSpec, tall: boolean) {
   const cue = (id: string) => spec.vo.find((c) => c.id === id)
   const m = spec.marks ?? {}
@@ -65,11 +105,11 @@ function plan(spec: SceneSpec, tall: boolean) {
   const click = Math.min(cut - 2, (m.voiceStart ?? cut) - 2)
   const vs = click + 1
 
-  // the artwork alone while Clara starts, then it flies into the panel
-  const flyA = P01.at + (tall ? 24 : 62)
-  const flyB = flyA + (tall ? 36 : 42)
-  const curIn = click - (tall ? 38 : 44)
+  // wide on the app while Clara starts, then in to the episode and player
+  const wide1 = P01.at + (tall ? 26 : 56)
+  const curIn = click - (tall ? 34 : 44)
   const curAt = click - (tall ? 8 : 10)
+  const in1 = Math.min(wide1 + (tall ? 48 : 84), curIn - (tall ? 0 : 30))
 
   // turn 1: the bar works it out as Sam finishes (the search card at 1.44x),
   // and the reply follows the voice word for word
@@ -80,12 +120,12 @@ function plan(spec: SceneSpec, tall: boolean) {
   const j3End = endOf(j03.words, J3)
   const hear1 = S2 - 3
 
-  // camera beats: the rail opens (out), Sam asks (a slow push to the bar),
-  // the turn lands (up to the conversation)
-  const rev0 = click + 4
-  const rev1 = click + 48
-  const up1 = J3 + 12
-  const up0 = Math.max(rev1 + 30, up1 - 42)
+  // camera beats: out as the rail opens (the episode pauses beside it), a
+  // slow push while Sam asks, in to the conversation as the turn lands
+  const rev0 = click + 6
+  const rev1 = click + (tall ? 48 : 56)
+  const up1 = J3 + (tall ? 8 : 12)
+  const up0 = Math.max(rev1 + 30, up1 - (tall ? 40 : 44))
 
   const turn1 = (f: number) => {
     if (f >= j3End) return Math.min(99, 88 + (f - j3End))
@@ -94,12 +134,13 @@ function plan(spec: SceneSpec, tall: boolean) {
     return n === 0 ? 42 : 44 + 2 * (Math.min(j03.words.length, n) - 1)
   }
   // the clock runs on until the click (half speed in the film, where the
-  // panel is on screen for five seconds and the sequence holds 2.5)
+  // player is on screen for eight seconds and the sequence holds 2.5)
   const podcast = (f: number) => Math.min(74, Math.max(0, tall ? f - (click - 70) : (f - (click - 148)) * 0.5))
 
   const groups: Layer[][] = [
-    retimed(`${SHOT}/podcast-playing`, podcast, 0, vs + 6),
-    still(`${SHOT}/voice-listening.png`, vs, hear1, 6),
+    // the click swaps the panel for the rail at once, as the app does
+    retimed(`${SHOT}/podcast-playing`, podcast, 0, vs),
+    still(`${SHOT}/voice-listening.png`, vs, hear1),
     retimed(`${SHOT}/hearing-1`, (f) => (f - hear1) % 33, hear1, t0),
   ]
 
@@ -110,9 +151,9 @@ function plan(spec: SceneSpec, tall: boolean) {
     const u30 = cardAdded - 1
     const u16 = u30 - 12
     const u6 = Math.min(u16 - 7, s3End - 1)
-    // the full first reply stays on screen (drifting) for over a second once
-    // the journal card has gone; then down, landing as Sam's second line and
-    // the talking-point card do
+    // the full first reply stays on screen for over a second once the
+    // journal card has gone; then down a little, landing as Sam's second
+    // line and the talking-point card do
     const dn1 = Math.max(fo + 40 + 48, u16 + 3)
     const dn0 = Math.max(fo + 40, dn1 - 52)
     u = { u0: u6 - 5, u6, u16, u30, u38: cardAdded + 1, j4End: endOf(j04.words, J4), dn0, dn1 }
@@ -133,41 +174,94 @@ function plan(spec: SceneSpec, tall: boolean) {
   }
   const layers = join(...groups)
 
-  // ---- camera (image px; `s` = image px -> window px)
-  const cam: CK[] = tall
+  // The tall cut's episode card: the player screen until the click, then the
+  // paused episode (the same in every rail capture), cut with the click.
+  const eLayers = join(retimed(`${SHOT}/podcast-playing`, podcast, 0, vs), still(`${SHOT}/voice-listening.png`, vs, D + 1))
+
+  // ---- windows (frame px)
+  const boxes: BoxKey[] = tall
     ? [
-        { at: flyA, cx: 2470, cy: 640, s: 1.2 },
-        { at: click - 6, cx: 2470, cy: 560, s: 1.22 },
-        { at: rev0, cx: 2470, cy: 560, s: 1.22 },
-        // the rail in the panel's place, listening
-        { at: rev1, cx: 2400, cy: 936, s: 0.66 },
-        { at: up0, cx: 2400, cy: 950, s: 0.7 },
-        // in to the top as Sam finishes, so the turn lands in frame
-        { at: up1, cx: 2460, cy: 560, s: 1.12 },
-        { at: fi, cx: 2460, cy: 548, s: 1.18 },
-        { at: D, cx: 2460, cy: 540, s: 1.24 },
+        { at: 0, ...TA },
+        { at: wide1, ...TA },
+        { at: in1, ...TM },
+        { at: rev0, ...TM },
+        { at: rev1, ...TM_LISTEN },
+        { at: up0, ...TM_LISTEN },
+        { at: up1, ...TM },
       ]
     : [
-        { at: flyA, cx: 1980, cy: 640, zoom: 1.6 },
-        { at: click - 24, cx: 2110, cy: 560, zoom: 1.85 },
-        { at: rev0, cx: 2110, cy: 560, zoom: 1.86 },
-        // out: the rail has opened beside the episode
-        { at: rev1, cx: 1640, cy: 980, zoom: 1.18 },
-        // a slow push toward the Listening bar while Sam asks
-        { at: up0, cx: 1960, cy: 1200, zoom: 1.5 },
-        // up to the conversation as it lands (mascot, question, reply)
-        { at: up1, cx: 2270, cy: 478, zoom: 2.3, dip: 0.14 },
-        { at: fi - 4, cx: 2270, cy: 488, zoom: 2.36 },
-        { at: fo + 4, cx: 2270, cy: 500, zoom: 2.4 },
+        { at: 0, ...W0 },
+        { at: wide1, ...W0 },
+        { at: in1, ...WB },
+      ]
+  const eBoxes: BoxKey[] = [
+    { at: 0, ...TA_TOP },
+    { at: wide1, ...TA_TOP },
+    { at: in1, ...TE },
+  ]
+
+  // ---- cameras (image px). Film keys zoom relative to the window's width;
+  // tall keys give the pixel scale `s` (the tall windows are 1000 wide).
+  const full = { cx: 1440, cy: 900 }
+  const cam: CK[] = tall
+    ? [
+        { at: 0, ...full, s: 1000 / 2880 },
+        { at: wide1, ...full, s: 1000 / 2880 },
+        // the player panel (nothing of the page beside it): the art, title,
+        // clock, Pause, speeds, "Ask about this"
+        { at: in1, cx: 2470, cy: 550, s: 1.22 },
+        { at: click - 4, cx: 2477, cy: 545, s: 1.24 },
+        { at: rev0, cx: 2477, cy: 545, s: 1.24 },
+        // the rail in the panel's place, down to its foot: the context chip
+        // (Feed > the episode) and Listening
+        { at: rev1, cx: 2482, cy: 1600, s: 1.3 },
+        { at: up0, cx: 2482, cy: 1600, s: 1.32 },
+        // up to the conversation as Sam finishes, so the turn lands in frame
+        // (the eaglet on top, the reply's last line near the foot)
+        { at: up1, cx: 2484, cy: 432, s: 1.28 },
+        { at: fi, cx: 2484, cy: 435, s: 1.29 },
+        { at: D, cx: 2484, cy: 438, s: 1.3 },
+      ]
+    : [
+        // the whole app: Feed, the episode, the player playing
+        { at: 0, ...full, zoom: 1 },
+        { at: wide1, ...full, zoom: 1.015 },
+        // in to the episode and the player beside it
+        { at: in1, cx: 1950, cy: 680, zoom: 1.55 },
+        { at: click - 20, cx: 1990, cy: 660, zoom: 1.62 },
+        { at: rev0, cx: 1992, cy: 660, zoom: 1.625 },
+        // out: the rail has opened, the episode paused beside it, Listening
+        { at: rev1, cx: 1571, cy: 1034, zoom: 1.1 },
+        // a slow push while Sam asks (the voice bar kept in frame)
+        { at: up0, cx: 1640, cy: 1080, zoom: 1.17 },
+        // in to the conversation as it lands: the whole episode header (art,
+        // title, Resume) on the left, the rail from the mascot down on the right
+        { at: up1, cx: 1920, cy: 665, zoom: 1.5 },
+        { at: fi - 4, cx: 1920, cy: 666, zoom: 1.51 },
+        { at: fo + 4, cx: 1918, cy: 668, zoom: 1.52 },
         ...(S3 !== undefined
           ? [
-              { at: u.dn0, cx: 2270, cy: 540, zoom: 2.38 },
-              // down to Sam's second line, the talking point and the answer
-              { at: u.dn1, cx: 2262, cy: 930, zoom: 2.3 },
-              { at: D, cx: 2267, cy: 960, zoom: 2.4 },
+              { at: u.dn0, cx: 1917, cy: 668, zoom: 1.52 },
+              // Sam's second line, the talking point and the answer all fit below
+              { at: u.dn1, cx: 1914, cy: 670, zoom: 1.53 },
+              { at: D, cx: 1910, cy: 672, zoom: 1.54 },
             ]
-          : [{ at: D, cx: 2270, cy: 505, zoom: 2.4 }]),
+          : [{ at: D, cx: 1910, cy: 670, zoom: 1.54 }]),
       ]
+
+  // tall: the episode card (art, title, Pause -> Resume), steady across the
+  // click: the camera moves with the reflow so the title doesn't jump
+  const ePre = { cx: 1590, cy: 425 }
+  const ePost = { cx: ePre.cx + REFLOW.dx, cy: ePre.cy + REFLOW.dy }
+  const top = { cx: 1440, cy: TA_TOP.h / 2 / (1000 / 2880) }
+  const ecam: CK[] = [
+    { at: 0, ...top, s: 1000 / 2880 },
+    { at: wide1, ...top, s: 1000 / 2880 },
+    { at: in1, ...ePre, s: 1.04 },
+    { at: vs - 1, ...ePre, s: 1.06 },
+    { at: vs, ...ePost, s: 1.06, ease: (t) => t },
+    { at: D, cx: ePost.cx, cy: ePost.cy + 3, s: 1.075 },
+  ]
 
   const cursor: CursorKey[] = [
     { at: curIn, x: 2470, y: 1080 },
@@ -187,7 +281,7 @@ function plan(spec: SceneSpec, tall: boolean) {
       ]
 
   return {
-    D, S3, J3, J4, vs, click, curIn, fi, fo, t0, t42, j3End, flyA, flyB, up0, layers, cam, cursor, jcam,
+    D, vs, click, curIn, fi, fo, wide1, in1, up0, layers, eLayers, boxes, eBoxes, cam, ecam, cursor, jcam,
     cardAdded: m.cardAdded,
     // the words "Seneca" and "time" in "...about Seneca and time..."
     sayS: wordAt(j03.words, 12, J3),
@@ -195,34 +289,42 @@ function plan(spec: SceneSpec, tall: boolean) {
   }
 }
 
+/** The window shadow (AppWindow's), at strength k -- the tall episode strip
+ * starts as part of the wide window, so its shadow only grows as they split. */
+const shadow = (k: number) =>
+  `0 50px 120px rgba(0,0,0,${0.55 * k}), 0 18px 40px rgba(0,0,0,${0.35 * k}), 0 0 0 1px rgba(255,255,255,${0.1 * k}), inset 0 1px 0 rgba(255,255,255,${0.1 * k})`
+
+/** Scale (about the box centre) + brightness for the journal flash. */
+const flashStyle = (b: Box, flash: number, settle: number): React.CSSProperties => ({
+  position: 'absolute',
+  left: b.x,
+  top: b.y,
+  width: b.w,
+  height: b.h,
+  transform: `scale(${(1 - 0.015 * (1 - settle)) * (1 - 0.03 * flash)})`,
+  transformOrigin: '50% 50%',
+  filter: flash > 0.001 ? `brightness(${1 - 0.55 * flash})` : undefined,
+})
+
 export const Monday: React.FC<SceneProps> = ({ spec }) => {
   const f = useCurrentFrame()
   const { tall } = useLayout()
   const P = useMemo(() => plan(spec, tall), [spec, tall])
 
-  // window placement
-  const W = tall ? { x: 40, y: 220, w: 1000, h: 1100 } : { x: 180, y: 52, w: 1560, h: 975 }
-  const FR: Frame = { ...IMG, vw: W.w, vh: W.h }
-  const winIn = prog(f, P.flyA - 6, 28, rise)
-  const flash = envelope(f, P.fi - 4, P.fo + 2, 14, 14)
-  const wsc = (1.04 - 0.04 * winIn) * (1 - 0.03 * flash)
-  const place = { x: W.x, y: W.y, sc: wsc, ox: W.x + W.w / 2, oy: W.y + W.h / 2 }
+  // the main window: the app (film) / the player then the rail (tall)
+  const W = boxAt(f, P.boxes)
+  const FR: Frame = frameOf(W)
   const cam = camPath(f, P.cam, FR)
+  const settle = prog(f, 0, 20, rise)
+  const flash = envelope(f, P.fi - 4, P.fo + 2, 18, 18)
+  const wsc = (1 - 0.015 * (1 - settle)) * (1 - 0.03 * flash)
+  const place = { x: W.x, y: W.y, sc: wsc, ox: W.x + W.w / 2, oy: W.y + W.h / 2 }
+  const pxs = (c: Cam, b: Box) => (b.w / IMG.imgW) * c.zoom
 
-  // the Lantern artwork, large, then flying into the panel
-  const big = tall ? { cx: 540, cy: 780, size: 640 } : { cx: 960, cy: 548, size: 500 }
-  const artIn = prog(f, 0, 18, rise)
-  const fly = prog(f, P.flyA, P.flyB - P.flyA, glide)
-  const target = rectToScreen(R.artwork, cam, FR, place)
-  const push = 1 + 0.035 * prog(f, 0, P.flyA + 10, (t) => t)
-  const bigSize = big.size * push * (0.965 + 0.035 * artIn)
-  const size = Math.exp(lerp(Math.log(bigSize), Math.log(target.w), fly))
-  const acx = lerp(big.cx, target.x + target.w / 2, fly)
-  const acy = lerp(big.cy, target.y + target.h / 2, fly)
-  const artO = artIn * (1 - prog(f, P.flyB, 6, (t) => t))
-  const imgScale = (W.w / IMG.imgW) * cam.zoom * wsc
-  const radius = lerp(30, 16 * imgScale, fly)
-  const flick = 0.55 + 0.22 * Math.sin(f * 0.37) + 0.14 * Math.sin(f * 0.91 + 1.3) + 0.09 * Math.sin(f * 1.73 + 0.4)
+  // tall: the episode card above it
+  const E = boxAt(f, P.eBoxes)
+  const EFR: Frame = frameOf(E)
+  const ecam = camPath(f, P.ecam, EFR)
 
   // cursor (drawn by us so it can fade in and out)
   const cur = cursorAt(f, P.cursor)
@@ -235,8 +337,9 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
   const jc = camPath(f, P.jcam, JFR)
   const tool = rectToScreen(R.toolCard, cam, FR, place)
   // up from the search card on "You wrote...", gone by the flash's end
-  const jin = prog(f, P.fi - 4, 18, rise)
-  const jout = prog(f, P.fo - 14, 14, fall)
+  // (each way in about two thirds of a second)
+  const jin = prog(f, P.fi - 4, 20, rise)
+  const jout = prog(f, P.fo - 18, 18, fall)
   const jp = jin * (1 - jout)
   const j0 = { cx: tool.x + tool.w / 2, cy: tool.y + tool.h / 2, sc: tool.w / J.w }
   const jsc = lerp(j0.sc, 1, jp)
@@ -254,26 +357,15 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
   const tpA = mapPoint({ x: R.talkingPoint.x, y: R.talkingPoint.y }, cam, IMG.imgW, W.w, W.h)
   const tpB = mapPoint({ x: R.talkingPoint.x + R.talkingPoint.w, y: R.talkingPoint.y + R.talkingPoint.h }, cam, IMG.imgW, W.w, W.h)
 
-  // while the conversation is on, the episode page beside the rail steps back
-  const spot = prog(f, P.up0, 36, glide)
-  const railL = mapPoint({ x: 2096, y: 0 }, cam, IMG.imgW, W.w, W.h).x
+  // film: while the conversation is on, the episode beside the rail steps
+  // back a touch -- still readable, so it's always clear what's discussed
+  const spot = tall ? 0 : prog(f, P.up0, 36, glide)
+  const railL = mapPoint({ x: R.railX, y: 0 }, cam, IMG.imgW, W.w, W.h).x
 
   return (
     <Backdrop>
-      {/* the app */}
-      <div
-        style={{
-          position: 'absolute',
-          left: W.x,
-          top: W.y,
-          width: W.w,
-          height: W.h,
-          opacity: winIn,
-          transform: `scale(${wsc})`,
-          transformOrigin: '50% 50%',
-          filter: flash > 0.001 ? `brightness(${1 - 0.55 * flash})` : undefined,
-        }}
-      >
+      {/* the app (film) / the player, then the rail (tall) */}
+      <div style={flashStyle(W, flash, settle)}>
         <AppWindow layers={P.layers} w={W.w} h={W.h} cam={[{ at: 0, ...cam }]}>
           {spot > 0 && railL > 0 && (
             <div
@@ -283,58 +375,22 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
                 top: 0,
                 bottom: 0,
                 width: railL,
-                background: `linear-gradient(90deg, rgba(5,6,26,${0.55 * spot}) 0%, rgba(5,6,26,${0.5 * spot}) 70%, rgba(5,6,26,${0.32 * spot}) 100%)`,
+                background: `linear-gradient(90deg, rgba(5,6,26,${0.26 * spot}) 0%, rgba(5,6,26,${0.2 * spot}) 70%, rgba(5,6,26,${0.12 * spot}) 100%)`,
               }}
             />
           )}
-          {tpO > 0 && <Glow r={{ x: tpA.x, y: tpA.y, w: tpB.x - tpA.x, h: tpB.y - tpA.y }} o={tpO} radius={14 * (W.w / IMG.imgW) * cam.zoom} spread={7} />}
+          {tpO > 0 && <Glow r={{ x: tpA.x, y: tpA.y, w: tpB.x - tpA.x, h: tpB.y - tpA.y }} o={tpO} radius={14 * pxs(cam, W)} spread={7} />}
           {curP && cur && curO > 0 && (
-            <Cursor x={curP.x} y={curP.y} press={cur.press} ring={cur.ring} opacity={curO} scale={Math.min(1.5, Math.max(1, cam.zoom * (W.w / 1560) * 0.85))} />
+            <Cursor x={curP.x} y={curP.y} press={cur.press} ring={cur.ring} opacity={curO} scale={Math.min(1.5, Math.max(1, pxs(cam, W) * 1.6))} />
           )}
         </AppWindow>
       </div>
 
-      {/* Lantern artwork: glow, then the cover itself */}
-      {artO > 0 && (
-        <>
-          <div
-            style={{
-              position: 'absolute',
-              left: acx - size * 1.1,
-              top: acy - size * 1.1,
-              width: size * 2.2,
-              height: size * 2.2,
-              borderRadius: '50%',
-              background: 'radial-gradient(closest-side, rgba(255,154,61,0.30), rgba(255,120,40,0.10) 55%, transparent 100%)',
-              opacity: artO * (1 - fly) * (0.85 + 0.15 * flick),
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              left: acx - size / 2,
-              top: acy - size / 2,
-              width: size,
-              height: size,
-              borderRadius: radius,
-              overflow: 'hidden',
-              opacity: artO,
-              boxShadow: `0 ${30 * (1 - fly)}px ${80 * (1 - fly) + 6}px rgba(0,0,0,${0.55 * (1 - fly) + 0.1}), 0 0 0 1px rgba(255,255,255,${0.1 * (1 - fly)})`,
-            }}
-          >
-            <Img src={staticFile(`${SHOT}/lantern-artwork.png`)} style={{ width: '100%', height: '100%', display: 'block' }} />
-            {/* the flame breathes */}
-            <div
-              style={{
-                position: 'absolute',
-                inset: 0,
-                background: 'radial-gradient(22% 20% at 50% 47%, rgba(255,214,140,0.55), rgba(255,160,70,0.18) 55%, transparent 100%)',
-                mixBlendMode: 'screen',
-                opacity: (0.35 + 0.4 * flick) * (1 - fly),
-              }}
-            />
-          </div>
-        </>
+      {/* tall: the episode, on top (drawn over the main window while they split) */}
+      {tall && (
+        <div style={flashStyle(E, flash, settle)}>
+          <AppWindow layers={P.eLayers} w={E.w} h={E.h} cam={[{ at: 0, ...ecam }]} style={{ boxShadow: shadow(prog(f, P.wide1, 16, rise)) }} />
+        </div>
       )}
 
       {/* the journal entry it found */}
@@ -359,14 +415,18 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
       )}
 
       <AbsoluteFill style={{ pointerEvents: 'none' }}>
-        <Eyebrow text="Monday" at={6} until={tall ? P.flyA + 50 : P.flyA - 6} style={{ position: 'absolute', left: tall ? 70 : 150, top: tall ? 150 : 104 }} />
+        <Eyebrow
+          text="Monday"
+          at={6}
+          until={P.wide1 + (tall ? 8 : 14)}
+          style={{ position: 'absolute', left: tall ? 70 : 150, top: tall ? TA.y - 80 : 104 }}
+        />
       </AbsoluteFill>
 
-      <Sfx name="whoosh_soft" at={P.flyA - 2} volume={0.18} />
+      <Sfx name="whoosh_soft" at={P.wide1} volume={0.12} />
       <Sfx name="ui_tap" at={P.click - 1} volume={0.5} />
       <Sfx name="whoosh_soft" at={P.fi - 6} volume={0.22} />
       {P.cardAdded !== undefined && <Sfx name="card_pop" at={P.cardAdded} volume={0.45} />}
     </Backdrop>
   )
 }
-

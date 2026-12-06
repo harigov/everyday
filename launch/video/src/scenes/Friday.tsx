@@ -4,20 +4,23 @@ import { AppWindow } from '../components/AppWindow'
 import { Backdrop } from '../components/Backdrop'
 import { Caption, Eyebrow } from '../components/Caption'
 import { ChatApproval, IncomingCall, OnCall, PhoneFrame } from '../components/Phone'
-import { camAt, mapPoint, type CamKey } from '../lib/camera'
-import { clamp, glide, inOut, rise } from '../lib/ease'
+import { camAt, camTransform, type CamKey } from '../lib/camera'
+import { clamp, glide, inOut, prog, rise } from '../lib/ease'
 import { useLayout } from '../lib/layout'
 import { Banner, callLevel, Findings, fridayTimes, kf, Sfx, Sheen, Touch, WalkGround } from './Friday-parts'
 import type { SceneProps } from './registry'
+import { GoldMark } from './Thursday-parts'
 
 /*
  * Friday -- out on a walk.
  * Film: the desk (the request typed in the rail beside the Proposals folder,
- * the routine made, "I'll call you at three.") recedes; the ground warms and
- * lights drift past; the phone rises and rings; Jatayu reports on the call
- * while the three proposals float beside the phone; the yes; the approval in
- * the chat; one tap; Sent. "Nothing is sent without your yes."
- * Social: starts at the ring.
+ * the three files in view and marked, the routine made, "I'll call you at
+ * three.") recedes; the ground warms and lights drift past; the phone rises
+ * as it starts to ring and is answered on the second ring; Jatayu reports
+ * on the call while the three proposals float beside the phone; the yes;
+ * the phone steadies, the approval opens in the chat and is held to read;
+ * one tap; Sent. "Nothing is sent without your yes."
+ * Social: starts on the phone already ringing.
  */
 
 // The approval as the chat shows it (relay/say.rs "outward"): the reply's
@@ -35,18 +38,22 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
   const { J5, S4, J6, walk, desk, accept, chat, tap, sent, caption, inAt, outAt } = t
   const D = spec.duration
 
-  // --- the ring: the phone comes up into its first ring; at most two before the answer
-  const riseA = desk ? t.ring - 20 : t.ring - 6
-  const riseB = desk ? t.ring + 8 : t.ring + 14
-  const ringSfx = desk ? t.ring - 6 : t.ring
+  // --- the ring. Film: once the desk has gone and the walk is up, the phone
+  // rises (1 s, eased) as its first ring starts and is answered on the
+  // second. Social: the scene comes in on the phone already in hand and
+  // ringing (a short settle, no big move under the crossfade).
+  const riseA = desk ? t.ring - 8 : 0
+  const riseB = desk ? t.ring + 22 : 26
+  const ringSfx = desk ? t.ring - 3 : t.ring
+  // phone_ring.wav: rings 0-36 and 60-96 (frames)
   const bursts = [0, 60].map((o) => [ringSfx + o, Math.min(ringSfx + o + 27, accept - 1)] as const)
   const buzz = bursts.some(([a, b]) => f >= a && f <= b) ? Math.sin(f * 2.9) * 1.4 : 0
 
   // The phone takes its chat place (aside and larger in the film, larger in
-  // the tall cut) as the notification arrives, so the approval opens on a
-  // phone that is standing still and can be read before the tap.
-  const asideA = chat - 20
-  const asideB = chat + 6
+  // the tall cut) and stops moving before the approval opens, so it is read
+  // on a phone standing still before the tap.
+  const asideA = chat - 30
+  const asideB = chat - 2
 
   // --- where the phone is (centre x, top, scale)
   let cx: number
@@ -106,25 +113,25 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
     ])
   }
   const lift = kf(f, [
-    [riseA, H + 80 - top],
+    [riseA, desk ? H + 80 - top : 90],
     [riseB, 0],
   ], rise)
   const tiltIn = kf(f, [
-    [riseA, 6],
+    [riseA, desk ? 6 : 2],
     [riseB, 0],
   ], rise)
-  const still = interpolate(f, [asideA, asideB + 16], [1, 0.3], clamp)
+  const still = interpolate(f, [asideA, asideB], [1, 0.15], { ...clamp, easing: glide })
   const sway = Math.sin(f / 37) * 0.45 * still
   // a slow turn in depth while it is held (product-shot drift), flat for the chat
-  const flat = interpolate(f, [asideA - 2, asideB + 10], [1, 0], { ...clamp, easing: glide })
+  const flat = interpolate(f, [asideA, asideB], [1, 0], { ...clamp, easing: glide })
   const amp = tall ? 0.75 : 1
   const rotY = Math.sin((f + 40) / 95) * 6 * amp * flat
   const rotX = Math.cos((f + 10) / 130) * 2.4 * amp * flat
   const bob = Math.sin(f / 21) * 3 * still
   const cy = top + 434 * s + lift + bob
 
-  // --- the walk comes up
-  const walkOn = desk ? interpolate(f, [walk - 4, walk + 34], [0, 1], { ...clamp, easing: glide }) : 1
+  // --- the walk comes up as the desk recedes
+  const walkOn = desk ? interpolate(f, [walk - 6, walk + 36], [0, 1], { ...clamp, easing: glide }) : 1
   const phoneVisible = f >= riseA
 
   const level = (lf: number) => callLevel(lf + accept, { j05: J5, s04: S4, j06: J6 })
@@ -135,11 +142,11 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
       <WalkGround on={walkOn} W={W} H={H} tall={tall} />
 
       {desk && <Desk spec={spec} />}
-      {desk && <Sfx name="whoosh_slide" at={walk - 4} vol={0.3} dur={36} fadeOut={8} />}
+      {desk && <Sfx name="whoosh_slide" at={walk - 6} vol={0.26} dur={40} fadeOut={10} />}
 
       {/* ---- labels */}
       {desk ? (
-        <Eyebrow text="Friday · 15:00" at={walk + 16} until={outAt + 10} style={{ position: 'absolute', left: 300, top: 150 }} />
+        <Eyebrow text="Friday · 15:00" at={walk + 14} until={outAt + 10} style={{ position: 'absolute', left: 300, top: 150 }} />
       ) : (
         <Eyebrow text="Friday · 15:00" at={2} until={inAt + 8} style={{ position: 'absolute', left: 90, top: 118 }} />
       )}
@@ -183,22 +190,22 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
                 <IncomingCall accept={accept - riseA} time="15:00" />
               </Sequence>
             )}
-            {f >= accept + 1 && f < chatFrom + 10 && (
+            {f >= accept + 1 && f < chatFrom + 13 && (
               <Sequence from={accept} layout="none">
                 <div style={{ position: 'absolute', inset: 0, opacity: interpolate(f, [accept + 1, accept + 7], [0, 1], clamp) }}>
                   <OnCall startSeconds={0} level={level} time="15:00" />
                 </div>
               </Sequence>
             )}
-            <Banner at={chat - 14} until={chat + 6} text="This reaches someone outside your vault." />
+            <Banner at={chat - 16} until={chat + 6} text="This reaches someone outside your vault." />
             {f >= chatFrom && (
               <Sequence from={chatFrom} layout="none">
                 <div
                   style={{
                     position: 'absolute',
                     inset: 0,
-                    opacity: interpolate(f, [chatFrom, chatFrom + 8], [0, 1], clamp),
-                    transform: `scale(${interpolate(f, [chatFrom, chatFrom + 12], [1.05, 1], { ...clamp, easing: rise })})`,
+                    opacity: interpolate(f, [chatFrom, chatFrom + 12], [0, 1], { ...clamp, easing: glide }),
+                    transform: `scale(${interpolate(f, [chatFrom, chatFrom + 16], [1.04, 1], { ...clamp, easing: rise })})`,
                   }}
                 >
                   <ChatApproval
@@ -240,7 +247,7 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
       />
       <Sfx name="phone_ring" at={ringSfx} vol={0.5} dur={accept + 1 - ringSfx} fadeOut={3} />
       <Sfx name="ui_tap" at={accept - 1} vol={0.5} dur={10} />
-      <Sfx name="notification" at={chat - 13} vol={0.32} dur={28} />
+      <Sfx name="notification" at={chat - 15} vol={0.32} dur={28} />
       <Sfx name="ui_tap" at={tap - 1} vol={0.55} dur={10} />
       <Sfx name="sent_swoosh" at={sent - 2} vol={0.42} dur={22} />
     </Backdrop>
@@ -253,8 +260,6 @@ const TALL = { cardLeft: 140, cardTop: 132, cardW: 800, phoneTop: 846, phoneS: 1
 
 // ------------------------------------------------------------------ the desk (film)
 
-const RAIL_X = 2092 // left edge of the rail (image px)
-
 // The captures (friday.manifest.json): rail-typing types two characters a
 // frame and is complete at frame 68; rail-reply is sent at 0, the "Created
 // routine" card is done at 30 and "I'll call you at three." finished at 48.
@@ -263,57 +268,59 @@ const CARD_DONE = 30
 const REPLY_DONE = 48
 const TYPE_RATE = 0.25 // two characters every four frames: 15 a second
 const REPLY_RATE = 1.25
-/** Frames the finished exchange is held, readable, before the desk recedes. */
-const HOLD = 48
+/** Frames the finished exchange is held, readable beside the files, before the desk recedes. */
+const HOLD = 40
+/** The three proposals in the list beside the rail (rail-typing image px). */
+const FILES = { x: 204, y: 280, w: 1860, h: 320 }
 
-/** Before leaving: the request typed in the rail beside the Proposals folder, then the routine and the reply. */
+/**
+ * Before leaving: the request typed in the rail beside the Proposals folder,
+ * then the routine and the reply. The camera stays wide enough to keep the
+ * three files and the rail together throughout (the request is about those
+ * files), with a gold mark around the files as the request is read.
+ */
 const Desk: React.FC<SceneProps> = ({ spec }) => {
   const f = useCurrentFrame()
   const walk = spec.marks?.walk ?? 130
-  if (f > walk + 26) return null
+  if (f > walk + 28) return null
 
-  // Worked back from the walk: the window recedes from walk - 2 (opacity) and
-  // the finished reply is held HOLD frames before that; the reply plays at
+  // Worked back from the walk: the window recedes from walk - 4, and the
+  // finished reply is held HOLD frames before that; the reply plays at
   // 1.25x before it; the typing (15 characters a second) ends a beat before
-  // the send, so the scene opens on the request most of the way typed and
-  // the camera arrives on the composer for its last words. The request is
-  // read again in the sent bubble through the hold.
-  const done = walk - 2 - HOLD
+  // the send, so the scene opens on the request most of the way typed, its
+  // last words typed on screen; it is read again in the sent bubble.
+  const done = walk - 4 - HOLD
   const send = done - Math.ceil(REPLY_DONE / REPLY_RATE)
   const typed = send - 5
   const typeFrom = Math.max(6, Math.round(TYPED - typed * TYPE_RATE))
   const cardAt = send + Math.round(CARD_DONE / REPLY_RATE)
-  const ww = 1440
-  const wh = 900
+  const ww = 1500
+  const wh = 938
+  // One slow push across the whole desk, never closer than 1.07, so the
+  // breadcrumb ("Files > Documents > Proposals"), the three files, the rail
+  // and its composer all stay in frame while the request is typed, sent and
+  // answered; the eye is led by the typing, the bubble and the gold mark.
   const cam: CamKey[] = [
     { at: 0, cx: 1440, cy: 900, zoom: 1 },
-    { at: 8, cx: 1480, cy: 920, zoom: 1.03 },
-    { at: 26, cx: 2200, cy: 1400, zoom: 1.95 },
-    { at: send - 1, cx: 2200, cy: 1400, zoom: 2.0 },
-    // up to the exchange as it is sent (quick, so the empty rail between barely shows)
-    { at: send + 11, cx: 2200, cy: 590, zoom: 2.0 },
-    { at: walk - 6, cx: 2220, cy: 600, zoom: 2.1 },
-    { at: walk + 24, cx: 1900, cy: 760, zoom: 1.5 },
+    { at: walk - 4, cx: 1530, cy: 925, zoom: 1.07 },
+    { at: walk + 24, cx: 1530, cy: 925, zoom: 1.09 },
   ]
   const c = camAt(f, cam, 2880, 1800, ww, wh)
-  const edge = mapPoint({ x: RAIL_X, y: 0 }, c, 2880, ww, wh).x
-  const spot = Math.min(
-    interpolate(f, [10, 26], [0, 1], { ...clamp, easing: glide }),
-    interpolate(f, [walk - 24, walk - 2], [1, 0], { ...clamp, easing: glide }),
-  )
+  const ct = camTransform(c, 2880, ww, wh)
+  const markT = Math.min(prog(f, 22, 24), 1 - prog(f, walk - 12, 12))
 
   // Recede: the window drifts back and away as the walk begins.
-  const r = interpolate(f, [walk - 2, walk + 22], [0, 1], { ...clamp, easing: inOut })
+  const r = interpolate(f, [walk - 4, walk + 24], [0, 1], { ...clamp, easing: inOut })
   const scale = 1 - 0.16 * interpolate(f, [walk - 6, walk + 26], [0, 1], { ...clamp, easing: glide })
 
   return (
     <>
-      <Eyebrow text="Friday" at={4} until={walk + 2} style={{ position: 'absolute', left: 240, top: 76 }} />
+      <Eyebrow text="Friday" at={4} until={walk + 2} style={{ position: 'absolute', left: 144, top: 58 }} />
       <div
         style={{
           position: 'absolute',
-          left: 240,
-          top: 140,
+          left: 210,
+          top: 112,
           transformOrigin: '50% 45%',
           transform: `translateY(${-r * 30}px) scale(${scale})`,
           opacity: 1 - r,
@@ -330,15 +337,10 @@ const Desk: React.FC<SceneProps> = ({ spec }) => {
             { source: { still: 'shots/friday/rail-done.png' }, from: done + 2, fade: 4 },
           ]}
         >
-          {spot > 0 && (
-            <div
-              style={{
-                position: 'absolute',
-                inset: 0,
-                opacity: spot,
-                background: `linear-gradient(90deg, rgba(6,7,28,0.62) 0px, rgba(6,7,28,0.62) ${Math.max(0, edge - 90)}px, rgba(6,7,28,0) ${Math.max(1, edge - 4)}px)`,
-              }}
-            />
+          {markT > 0 && (
+            <div style={{ position: 'absolute', left: ct.tx, top: ct.ty }}>
+              <GoldMark rect={FILES} k={ct.scale} t={markT} glow={0.8} />
+            </div>
           )}
         </AppWindow>
       </div>

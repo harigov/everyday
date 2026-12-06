@@ -140,3 +140,24 @@ export const Bloom: React.FC<{ r: Rect; t: number; radius?: number }> = ({ r, t,
     />
   )
 }
+
+/** A soft, steady gold outline around a rect (viewport px): "here". o: 0..1. */
+export const Halo: React.FC<{ r: Rect; o: number; radius?: number }> = ({ r, o, radius = 10 }) => {
+  if (o <= 0.001) return null
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: r.x,
+        top: r.y,
+        width: r.w,
+        height: r.h,
+        borderRadius: radius,
+        border: `2px solid rgba(255, 196, 120, ${0.75 * o})`,
+        background: `rgba(255, 190, 110, ${0.07 * o})`,
+        boxShadow: `0 0 18px rgba(255, 170, 80, ${0.32 * o}), inset 0 0 12px rgba(255, 170, 80, ${0.12 * o})`,
+        pointerEvents: 'none',
+      }}
+    />
+  )
+}

@@ -114,9 +114,9 @@
    }
   },
   "j02_weekly": {
-   "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Screen time ran high last week; Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday.",
-   "say": "Four meetings this week — Thursday's the big one, with Ana at eleven. Screen time ran high last week; Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday.",
-   "chosen": "b",
+   "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Wednesday evening is free: a good time for bike practice with Vera. And your car insurance is due on Thursday.",
+   "say": "Four meetings this week — Thursday's the big one, with Ana at eleven. Wednesday evening is free: a good time for bike practice with Vera. And your car insurance is due on Thursday.",
+   "chosen": "c",
    "reason": "best score",
    "takes": [
     {
@@ -124,118 +124,118 @@
      "model": "eleven_v4",
      "seed": 111,
      "stability": 0.45,
-     "score": -0.04,
+     "score": -0.08,
      "why": [
       "clean"
      ],
-     "cache": "083e734f724cc6f8.wav",
-     "duration": 13.36,
+     "cache": "342184cbf890eb2b.wav",
+     "duration": 11.68,
      "speech": [
-      0.02,
-      13.16
+      0.01,
+      11.51
      ],
-     "pace": 2.74,
+     "pace": 2.78,
      "gaps": [
-      0.3,
-      0.57,
-      0.43,
-      0.53
+      0.35,
+      0.55,
+      0.31,
+      0.52
      ],
-     "peak": "-3.1",
-     "tail_db": -86.7,
-     "f0_sd": 5.4,
-     "align_end_gap": 0.12,
-     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday.",
+     "peak": "-2.4",
+     "tail_db": -88.5,
+     "f0_sd": 5.22,
+     "align_end_gap": 0.07,
+     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Wednesday evening is free, a good time for bike practice with Vera. And your car insurance is due on Thursday.",
      "word_errors": 0,
-     "max_gap": 0.57,
-     "n_words": 36
+     "max_gap": 0.55,
+     "n_words": 32
     },
     {
      "take": "b",
      "model": "eleven_v4",
      "seed": 222,
      "stability": 0.55,
-     "score": -0.02,
+     "score": -110.0,
      "why": [
-      "clean"
+      "1 word(s) wrong"
      ],
-     "cache": "7aa598e98f7e44ca.wav",
-     "duration": 13.44,
+     "cache": "836649b9c8dbe13b.wav",
+     "duration": 11.68,
      "speech": [
-      0.03,
-      13.26
+      0.04,
+      11.5
      ],
-     "pace": 2.72,
+     "pace": 2.79,
      "gaps": [
-      0.33,
-      0.59,
-      0.36,
-      0.49
+      0.32,
+      0.58,
+      0.29,
+      0.5
      ],
-     "peak": "-1.6",
-     "tail_db": -89.0,
-     "f0_sd": 5.31,
+     "peak": "-3.1",
+     "tail_db": -86.8,
+     "f0_sd": 5.35,
      "align_end_gap": 0.06,
-     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday.",
-     "word_errors": 0,
-     "max_gap": 0.59,
-     "n_words": 36
+     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Wednesda evening is free, a good time for bike practice with Vera. And your car insurance is due on Thursday.",
+     "word_errors": 1,
+     "max_gap": 0.58,
+     "n_words": 32
     },
     {
      "take": "c",
      "model": "eleven_v4",
      "seed": 333,
      "stability": 0.65,
-     "score": -5.01,
+     "score": -0.04,
      "why": [
-      "abrupt end"
+      "clean"
      ],
-     "cache": "0f7fee23f68b17dc.wav",
-     "duration": 13.36,
+     "cache": "9d2c0042da986fd9.wav",
+     "duration": 11.92,
      "speech": [
-      0.0,
-      13.36
+      0.03,
+      11.7
      ],
-     "pace": 2.69,
+     "pace": 2.74,
      "gaps": [
-      0.31,
-      0.59,
-      0.43,
-      0.43
+      0.3,
+      0.57,
+      0.36,
+      0.54
      ],
-     "peak": "-2.9",
-     "tail_db": -48.5,
-     "f0_sd": 5.35,
-     "align_end_gap": 0.24,
-     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday.",
+     "peak": "-2.5",
+     "tail_db": -88.4,
+     "f0_sd": 5.56,
+     "align_end_gap": 0.1,
+     "asr": "Four meetings this week. Thursday's the big one, with Anna at eleven. Wednesday evening is free. A good time for bike practice with Vera. And your car insurance is due on Thursday.",
      "word_errors": 0,
-     "max_gap": 0.59,
-     "n_words": 36
+     "max_gap": 0.57,
+     "n_words": 32
     }
    ],
    "output": {
     "file": "vo/j02_weekly.wav",
-    "duration": 13.32,
+    "duration": 11.76,
     "voice": "Lily - Velvety Actress",
     "voice_id": "pFZP5JQG7iQjIQuC4Bku",
     "speaker": "jatayu",
-    "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Screen time ran high last week; Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday.",
+    "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Wednesday evening is free: a good time for bike practice with Vera. And your car insurance is due on Thursday.",
     "words_file": "vo/j02_weekly.json",
     "model": "eleven_v4",
-    "take": "b",
-    "seed": 222,
-    "stability": 0.55,
+    "take": "c",
+    "seed": 333,
+    "stability": 0.65,
     "lufs": -16.0,
-    "true_peak": -2.3,
+    "true_peak": -1.9,
     "method": "linear",
     "pauses_pinned": 4,
-    "verified_text": "Four meetings this week. Thursday's the big one, with Anna at eleven. Screen time ran high last week. Wednesday evening is free, if you want it screen free. And your car insurance is due on Thursday."
+    "verified_text": "Four meetings this week. Thursday's the big one, with Anna at eleven. Wednesday evening is free. A good time for bike practice with Vera. And your car insurance is due on Thursday."
    }
   },
   "s01_keepfree": {
-   "text": "Keep Wednesday evening free.",
-   "say": "Keep Wednesday evening free.",
-   "chosen": "a",
+   "text": "Keep Wednesday evening for Vera.",
+   "say": "Keep Wednesday evening for Vera.",
+   "chosen": "c",
    "reason": "best score",
    "takes": [
     {
@@ -243,97 +243,97 @@
      "model": "eleven_v4",
      "seed": 111,
      "stability": 0.35,
-     "score": 0.0,
+     "score": -110.0,
      "why": [
-      "clean"
+      "1 word(s) wrong"
      ],
-     "cache": "1d4a5088d202dfce.wav",
-     "duration": 1.92,
+     "cache": "1f774e48e1b69183.wav",
+     "duration": 2.24,
      "speech": [
-      0.03,
-      1.79
+      0.05,
+      1.95
      ],
-     "pace": 2.27,
+     "pace": 2.63,
      "gaps": [],
-     "peak": "-6.2",
-     "tail_db": -82.6,
-     "f0_sd": 4.16,
+     "peak": "-6.1",
+     "tail_db": -88.7,
+     "f0_sd": 6.04,
      "align_end_gap": 0.11,
-     "asr": "Keep Wednesday evening free.",
-     "word_errors": 0,
+     "asr": "Keep Wednesda evening for Vera.",
+     "word_errors": 1,
      "max_gap": 0.0,
-     "n_words": 4
+     "n_words": 5
     },
     {
      "take": "b",
      "model": "eleven_v4",
      "seed": 222,
      "stability": 0.45,
-     "score": 0.0,
+     "score": -0.31,
      "why": [
       "clean"
      ],
-     "cache": "f39995ae74491987.wav",
-     "duration": 1.92,
+     "cache": "60dee3d9f05d1aa9.wav",
+     "duration": 2.08,
      "speech": [
-      0.03,
-      1.8
+      0.04,
+      1.97
      ],
-     "pace": 2.26,
+     "pace": 2.59,
      "gaps": [],
-     "peak": "-7.5",
-     "tail_db": -65.8,
-     "f0_sd": 4.63,
-     "align_end_gap": 0.12,
-     "asr": "Keep Wednesday evening free.",
+     "peak": "-6.6",
+     "tail_db": -84.7,
+     "f0_sd": 5.66,
+     "align_end_gap": 0.05,
+     "asr": "Keep Wednesday evening for Vera.",
      "word_errors": 0,
      "max_gap": 0.0,
-     "n_words": 4
+     "n_words": 5
     },
     {
      "take": "c",
      "model": "eleven_v4",
      "seed": 333,
      "stability": 0.55,
-     "score": -110.0,
+     "score": -0.28,
      "why": [
-      "1 word(s) wrong"
+      "clean"
      ],
-     "cache": "8f7d7af0d4c2555c.wav",
-     "duration": 1.92,
+     "cache": "33ef0d8b90de595d.wav",
+     "duration": 2.08,
      "speech": [
-      0.02,
-      1.75
+      0.03,
+      1.94
      ],
-     "pace": 2.31,
+     "pace": 2.62,
      "gaps": [],
-     "peak": "-6.6",
-     "tail_db": -65.1,
-     "f0_sd": 4.27,
-     "align_end_gap": 0.07,
-     "asr": "Keep Wednesda evening free.",
-     "word_errors": 1,
+     "peak": "-5.3",
+     "tail_db": -81.3,
+     "f0_sd": 5.33,
+     "align_end_gap": 0.1,
+     "asr": "Keep Wednesday evening for Vera.",
+     "word_errors": 0,
      "max_gap": 0.0,
-     "n_words": 4
+     "n_words": 5
     }
    ],
    "output": {
     "file": "vo/s01_keepfree.wav",
-    "duration": 1.85,
+    "duration": 2.0,
     "voice": "River - Relaxed, Neutral",
     "voice_id": "SAz9YHcvj6GT2YYXdXww",
     "speaker": "sam",
-    "text": "Keep Wednesday evening free.",
+    "text": "Keep Wednesday evening for Vera.",
     "words_file": "vo/s01_keepfree.json",
     "model": "eleven_v4",
-    "take": "a",
-    "seed": 111,
-    "stability": 0.35,
+    "take": "c",
+    "seed": 333,
+    "stability": 0.55,
     "lufs": -16.0,
-    "true_peak": -2.4,
+    "true_peak": -2.3,
     "method": "linear, then -0.60 dB",
     "pauses_pinned": 0,
-    "verified_text": "Keep Wednesday evening free."
+    "verified_text": "Keep Wednesday evening for Vera."
    }
   },
   "p01_podcast": {

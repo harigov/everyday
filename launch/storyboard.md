@@ -2,10 +2,13 @@
 
 Calm, cinematic, Apple-style, and snappy. Real app screens from the mock build
 in the **Dusk** theme (indigo glass, gold accent: on brand), fictional persona
-**Sam Weatherby** (they/them, freelance illustrator, Lisbon). 2:38 main cut
-(16:9) and a 76 s social cut (9:16): paced for reading after the first cut
-(2:08) was found to move too fast -- voice lines at natural speed, longer
-breaths between them, longer holds and roll-call beats of 2.2 s. The code check behind every change
+**Sam Weatherby** (they/them, freelance illustrator, Lisbon; daughter Vera).
+2:42 main cut (16:9) and an 81 s social cut (9:16), paced for reading: voice
+lines at natural speed, unhurried transitions (16-frame crossfades between
+scenes, nothing under ~0.6 s inside them), each screen established wide before
+any push-in, and whatever the assistant is asked about kept on screen beside
+the conversation. Some screens are shown on a phone (the phone apps are remote
+clients of your computer; not released yet). The code check behind every change
 from v1 is in `~/.cache/jatayu-launch/check/*.md`.
 
 Page headline: **The assistant who knows you, always beside you.**
@@ -23,11 +26,12 @@ Film week: Sat 5 Dec (opening), Sun 6, Mon 7, Tue 8, (Wed 9), Thu 10, Fri 11.
 
 ---
 
-## 1. Open: the morning brief (~0-7 s), Saturday
-- Over black, J: "Good morning, Sam. Your morning's clear until one -- a good
-  time to finish the chapter four sketches."
-- Overview → Home fades in, the Today's brief card on top, Listen playing.
-- Title: **Jatayu**.
+## 1. Open: "Introducing Jatayu", then the morning brief, Saturday
+- An intro card: "Introducing" / the gold wing and **Jatayu** / "A private
+  assistant for everything you do." Held, then a slow dissolve.
+- Overview → Home rises in, seen whole first, the Today's brief card playing;
+  J: "Good morning, Sam. Your morning's clear until one -- a good time to
+  finish the chapter four sketches." The camera settles on the headline.
 (True: the morning brief points a due task with no time set aside at a free
 stretch; brief.rs. The digest is injected at capture.)
 
@@ -36,11 +40,13 @@ One caption per app, each over one real human action:
 - "Read and write your mail." -- inbox scrolls, a thread opens
 - "Plan your days on a real calendar." -- an own event / time block is dragged
 - "Notes from every meeting, written for you." -- a meeting note fills in
-- "Keep your files." -- a folder opens
-- "Listen to podcasts." -- the Lantern episode plays, the scrubber moves
+- "Keep your files, and search inside every one." -- a folder opens
+- "Listen to podcasts." -- on a phone: the Lantern episode plays, a finger
+  drags the scrubber
 - "Read books and newsletters." -- the reader scrolls (no page curl: it is a
   scrolling column), a newsletter opens in Feed
-- "Track your health, your money, your screen time." -- three quick glances
+- "Track your health, your money, your screen time." -- Health on the phone,
+  Money and Screen time on the desktop
 No real third-party brands on screen (inject fictional senders/merchants).
 
 ## 3. The turn (~27-33 s)
@@ -51,16 +57,21 @@ The apps' windows slide together into one. Pause.
 
 **Sunday -- the weekly brief.** Brief page, weekly brief.
 J: "Four meetings this week -- Thursday's the big one, with Ana at eleven.
-Screen time ran high last week; Wednesday evening is free if you want it
-screen-free. And your car insurance is due on Thursday."
-S: "Keep Wednesday evening free."
-→ a "Screen-free evening" time block lands on Wednesday in Calendar.
-(True: meetings count is in the digest; screen time comes via "One thing to
-try" (Time feedback source, on by default); the insurance line needs Money
-linked and the person's brief paragraph asking for renewals; keeping time
-free is an offer, and the block is made after Sam says yes -- create_time_block.)
+Wednesday evening is free: a good time for bike practice with Vera. And your
+car insurance is due on Thursday."
+S: "Keep Wednesday evening for Vera."
+→ "Bike practice with Vera" lands on Wednesday 17:30-19:00 in Calendar.
+(True: the meeting count is in the digest; the weekly guidance asks for "time
+to block for something with none", and the brief sees active goals ("Vera
+rides without stabilisers", Family) and a task with no time set aside; keeping
+the evening is an offer, and the block is made after Sam says yes --
+create_time_block. The insurance line needs Money linked and the person's
+brief paragraph asking for renewals. Replaced Dec 5: a screen-time suggestion
+was not what people care about.)
 
-**Monday -- a podcast conversation (voice).** Lantern playing in Feed.
+**Monday -- a podcast conversation (voice).** Opens on Lantern playing in Feed
+(no standalone artwork card: we're not selling Lantern); the episode stays in
+frame beside the conversation.
 Podcast (Clara): "...people love to say the Stoics were all about control --
 what you can change, what you can't. But I think that's only half the story--"
 Voice mode starts; the episode pauses (real: voice.start pauses the player).
@@ -76,7 +87,7 @@ on the next meeting with Ana. Don't show a what_was_said tool card: its label
 reads "Whatted was said".)
 
 **Tuesday -- a novel, in chat.** The Hound of the Baskervilles in the reader,
-the Jatayu rail beside it. Typed: "Remind me who Mortimer is."
+shown first and kept in frame, the Jatayu rail beside it. Typed: "Remind me who Mortimer is."
 Reply streams: "Dr James Mortimer -- the country doctor from Devonshire who
 brings Holmes the old Baskerville legend, and asks him to look into Sir
 Charles's death."
@@ -123,10 +134,13 @@ Unlock. Captions:
 
 ## 6. Close
 **The assistant who knows you, always beside you.** Then the end card: the
-Jatayu icon and wordmark, **"Private and encrypted. On your computer."** with a
-small gold padlock (not "completely private": cloud models receive what you
-ask them), "Free and open source · macOS · Windows · Linux", and the link.
+Jatayu icon and wordmark; three pillars -- **Private and encrypted** ("Your
+vault, sealed with your key"), **Free and open source** ("MIT licence"),
+**Fully local** ("Run every model on your own machine": the AI *can* be fully
+local; it isn't by default) -- the platforms as icons (macOS, Windows, Linux,
+and iOS and Android tagged "soon": the phone apps aren't released), and the
+link.
 
-## Social cut (76 s, burned-in subtitles)
+## Social cut (81 s, burned-in subtitles)
 Opening brief, roll call (fast), the turn, podcast, Mortimer, meeting card
 with approvals, Friday call + "Nothing is sent without your yes.", close.

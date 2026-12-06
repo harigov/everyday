@@ -4,70 +4,43 @@ import { Backdrop } from '../components/Backdrop'
 import { AppIcon } from '../components/Mark'
 import { clamp, glide, inOut, prog, rise } from '../lib/ease'
 import { useLayout } from '../lib/layout'
-import { Bloom, RevealLines } from './Open-parts'
 import { color, font } from '../theme'
+import { arrive, Hairline, Pillar, PILLARS, Platforms } from './Close-card'
+import { Bloom, RevealLines } from './Open-parts'
 import type { SceneProps } from './registry'
 
-// 6. Close. The page's headline, "always beside you." in the site's gold;
-// then the end card: the app icon, "Jatayu", the promise -- a gold lock
-// that clicks shut, "Private and encrypted. On your computer." -- where it
-// runs, and the link. The film fades out on it while the music resolves.
+// 6. Close. The page's headline, "always beside you." in the site's gold,
+// held long enough to be read; then the end card, built in calm stages: the
+// app icon and "Jatayu"; three pillars side by side (stacked in the tall
+// cut) -- Private and encrypted / Free and open source / Fully local, each
+// with a line icon that draws itself and a sublabel that keeps it literally
+// true; the platforms as icons (the phone apps marked "soon": not released
+// yet); and the link. The finished card is held, then the film fades out
+// while the music resolves.
 
 const FADE = 16
-// The end card is whole BUILD frames after it starts, and is then held whole
-// for at least HOLD frames before the fade (film; the social cut is shorter).
-const BUILD = 48
-const HOLD = { film: 75, social: 44 }
-const LOCK_GAP = 18
-
-/** A small padlock in the brand gold; `shut` 0..1 lowers the shackle home. */
-const Lock: React.FC<{ size: number; shut: number }> = ({ size, shut }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" style={{ overflow: 'visible', filter: 'drop-shadow(0 0 10px rgba(255,154,61,0.45))' }}>
-    <defs>
-      <linearGradient id="close-lock-gold" x1="0" y1="0" x2="0.35" y2="1">
-        <stop offset="0" stopColor={color.goldHi} />
-        <stop offset="0.45" stopColor={color.gold} />
-        <stop offset="1" stopColor={color.goldLo} />
-      </linearGradient>
-    </defs>
-    <path
-      d="M7.4 11.2V8.1a4.6 4.6 0 0 1 9.2 0v3.1"
-      fill="none"
-      stroke="url(#close-lock-gold)"
-      strokeWidth={2.3}
-      strokeLinecap="round"
-      transform={`translate(0 ${-2.6 * (1 - shut)})`}
-    />
-    <rect x={4.2} y={10.4} width={15.6} height={11.2} rx={2.8} fill="url(#close-lock-gold)" />
-    <circle cx={12} cy={15.2} r={1.55} fill={color.midnightLo} />
-    <rect x={11.25} y={15.6} width={1.5} height={3} rx={0.75} fill={color.midnightLo} />
-  </svg>
-)
 
 export const Close: React.FC<SceneProps> = ({ spec }) => {
   const f = useCurrentFrame()
   const { tall } = useLayout()
   const D = spec.duration
   const tagIn = spec.marks?.tagIn ?? 16
-  // The end card starts at its mark, or earlier if that would cut its hold.
-  const cardIn = Math.min(spec.marks?.cardIn ?? 100, D - FADE - (tall ? HOLD.social : HOLD.film) - BUILD)
+  const cardIn = spec.marks?.cardIn ?? 140
+  // the social cut builds the card a little quicker
+  const pace = tall ? 0.88 : 1
+  const at = (x: number) => cardIn + x * pace
 
-  // the headline is gone as the icon begins to show
-  const tagOut = cardIn + 4
+  // the headline leaves over [cardIn - 6, cardIn + 12] as the icon arrives
+  const tagOut = cardIn + 12
   const push = 1 + 0.035 * prog(f, tagIn, tagOut - tagIn, (t) => t)
 
-  // end card
+  // the end card
   const t = f - cardIn
-  const iconIn = prog(t, 0, 30, rise)
-  const wordIn = prog(t, 6, 26, rise)
-  const wordWipe = interpolate(t, [6, 34], [-12, 120], { ...clamp, easing: glide })
-  const track = interpolate(t, [6, 50], [0.05, -0.015], { ...clamp, easing: rise })
-  const lockIn = prog(t, 14, 20, rise)
-  const shut = prog(t, 24, 9, inOut)
-  const privAt = cardIn + 15 // its words (relative to the scene): whole by BUILD
-  const metaIn = prog(t, 27, 20, rise)
-  const linkIn = prog(t, 31, BUILD - 31, rise)
-  const cardBreathe = 1 + 0.02 * prog(t, 0, D - cardIn, (x) => x)
+  const iconIn = prog(f, at(0), 28 * pace, rise)
+  const wordIn = prog(f, at(6), 26 * pace, rise)
+  const wordWipe = interpolate(f, [at(6), at(6) + 28 * pace], [-12, 120], { ...clamp, easing: glide })
+  const track = interpolate(f, [at(6), at(6) + 44 * pace], [0.05, -0.015], { ...clamp, easing: rise })
+  const cardBreathe = 1 + 0.015 * prog(f, cardIn, D - cardIn, (x) => x)
   const fadeOut = interpolate(f, [D - FADE, D], [0, 1], { ...clamp, easing: inOut })
 
   const headline: React.CSSProperties = {
@@ -81,19 +54,70 @@ export const Close: React.FC<SceneProps> = ({ spec }) => {
   }
 
   const L = tall
-    ? { iconY: 666, icon: 280, word: 132, wordY: 852, privY: 1034, priv: 52, lock: 52, metaY: 1212, linkY: 1346, meta: 40, tagY: 900 }
-    : { iconY: 352, icon: 216, word: 112, wordY: 490, privY: 640, priv: 48, lock: 48, metaY: 738, linkY: 790, meta: 34, tagY: 540 }
-  const cx = tall ? 540 : 960
+    ? {
+        cx: 540,
+        tagY: 900,
+        icon: 200,
+        iconY: 404,
+        word: 124,
+        wordY: 536,
+        pillarsY: 770,
+        pillarIcon: 54,
+        pillarTitle: 40,
+        pillarSub: 28,
+        rowH: 152,
+        colW: 640,
+        platY: 1280,
+        platIcon: 50,
+        platLabel: 24,
+        platGap: 20,
+        tag: 16,
+        linkY: 1514,
+        link: 36,
+      }
+    : {
+        cx: 960,
+        tagY: 540,
+        icon: 120,
+        iconY: 262,
+        word: 110,
+        wordY: 0,
+        pillarsY: 424,
+        pillarIcon: 48,
+        pillarTitle: 34,
+        pillarSub: 22,
+        rowH: 0,
+        colW: 500,
+        platY: 652,
+        platIcon: 40,
+        platLabel: 19,
+        platGap: 22,
+        tag: 13,
+        linkY: 832,
+        link: 27,
+      }
 
-  const row = (top: number, k: number): React.CSSProperties => ({
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top,
-    textAlign: 'center',
-    opacity: k,
-    transform: `translateY(${(1 - k) * 14}px)`,
-  })
+  const iconStyle: React.CSSProperties = {
+    opacity: iconIn,
+    transform: `translateY(${(1 - iconIn) * 22}px) scale(${0.92 + 0.08 * iconIn})`,
+    filter: iconIn < 1 ? `blur(${(1 - iconIn) * 10}px)` : undefined,
+    flex: 'none',
+  }
+  const wordStyle: React.CSSProperties = {
+    fontFamily: font.word,
+    fontWeight: 650,
+    fontSize: L.word,
+    lineHeight: 1,
+    letterSpacing: `${track}em`,
+    color: color.text,
+    paddingRight: '0.05em',
+    opacity: wordIn,
+    transform: `translateY(${(1 - wordIn) * 0.14}em)`,
+    filter: wordIn < 1 ? `blur(${(1 - wordIn) * 9}px)` : undefined,
+    WebkitMaskImage: `linear-gradient(90deg, #000 ${wordWipe - 20}%, transparent ${wordWipe + 12}%)`,
+    maskImage: `linear-gradient(90deg, #000 ${wordWipe - 20}%, transparent ${wordWipe + 12}%)`,
+  }
+  const band = (top: number): React.CSSProperties => ({ position: 'absolute', left: 0, right: 0, top, display: 'flex', justifyContent: 'center' })
 
   return (
     <Backdrop glow={1.1}>
@@ -108,119 +132,76 @@ export const Close: React.FC<SceneProps> = ({ spec }) => {
             }
             at={tagIn}
             until={tagOut}
-            stagger={tall ? 2.6 : 3}
-            inDur={22}
-            outDur={16}
+            stagger={tall ? 2.4 : 3}
+            inDur={tall ? 20 : 22}
+            outDur={18}
             style={headline}
           />
         </AbsoluteFill>
 
         {/* the end card */}
         {t > -1 && (
-          <AbsoluteFill style={{ transform: `scale(${cardBreathe})`, opacity: 1 }}>
-            <Bloom x={cx} y={L.iconY} size={tall ? 900 : 820} strength={0.5 * iconIn} />
-            <div
-              style={{
-                position: 'absolute',
-                left: cx - L.icon / 2,
-                top: L.iconY - L.icon / 2,
-                opacity: iconIn,
-                transform: `translateY(${(1 - iconIn) * 26}px) scale(${0.9 + 0.1 * iconIn})`,
-                filter: iconIn < 1 ? `blur(${(1 - iconIn) * 10}px)` : undefined,
-              }}
-            >
-              <AppIcon size={L.icon} />
-            </div>
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: L.wordY,
-                textAlign: 'center',
-                fontFamily: font.word,
-                fontWeight: 650,
-                fontSize: L.word,
-                lineHeight: 1,
-                letterSpacing: `${track}em`,
-                color: color.text,
-                opacity: wordIn,
-                transform: `translateY(${(1 - wordIn) * 0.14}em)`,
-                filter: wordIn < 1 ? `blur(${(1 - wordIn) * 9}px)` : undefined,
-                WebkitMaskImage: `linear-gradient(90deg, #000 ${wordWipe - 20}%, transparent ${wordWipe + 12}%)`,
-                maskImage: `linear-gradient(90deg, #000 ${wordWipe - 20}%, transparent ${wordWipe + 12}%)`,
-              }}
-            >
-              Jatayu
-            </div>
+          <AbsoluteFill style={{ transform: `scale(${cardBreathe})` }}>
+            <Bloom x={L.cx} y={L.iconY} size={tall ? 900 : 760} strength={0.36 * iconIn} />
 
-            {/* the promise: a gold lock that clicks shut, then the words. In
-                the tall cut the lock hangs before the first of two lines, so
-                both stay on the centre axis. */}
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: L.privY,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                fontFamily: font.display,
-                fontSize: L.priv,
-                fontWeight: 600,
-                letterSpacing: '-0.02em',
-                lineHeight: 1.18,
-                color: color.text,
-              }}
-            >
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: LOCK_GAP }}>
-                <div
-                  style={{
-                    position: tall ? 'absolute' : 'relative',
-                    right: tall ? `calc(100% + ${LOCK_GAP}px)` : undefined,
-                    top: tall ? `calc(50% - ${L.lock / 2}px)` : undefined,
-                    height: L.lock,
-                    opacity: lockIn,
-                    transform: `translateY(${(1 - lockIn) * 12}px) scale(${0.86 + 0.14 * lockIn})`,
-                    filter: lockIn < 1 ? `blur(${(1 - lockIn) * 6}px)` : undefined,
-                  }}
-                >
-                  <Lock size={L.lock} shut={shut} />
+            {/* icon + wordmark: side by side in the film, stacked in the tall cut */}
+            {tall ? (
+              <>
+                <div style={{ ...band(L.iconY - L.icon / 2) }}>
+                  <div style={iconStyle}>
+                    <AppIcon size={L.icon} />
+                  </div>
                 </div>
-                <RevealLines lines={[{ text: tall ? 'Private and encrypted.' : 'Private and encrypted. On your computer.' }]} at={privAt} stagger={2.6} inDur={20} />
+                <div style={{ ...band(L.wordY) }}>
+                  <div style={wordStyle}>Jatayu</div>
+                </div>
+              </>
+            ) : (
+              <div style={{ ...band(L.iconY - L.icon / 2), alignItems: 'center', height: L.icon, gap: 30 }}>
+                <div style={iconStyle}>
+                  <AppIcon size={L.icon} />
+                </div>
+                <div style={{ ...wordStyle, marginTop: L.word * 0.02 }}>Jatayu</div>
               </div>
-              {tall && <RevealLines lines={[{ text: 'On your computer.' }]} at={privAt + 3 * 2.6} stagger={2.6} inDur={20} />}
+            )}
+
+            {/* the three pillars */}
+            {tall ? (
+              <div style={{ position: 'absolute', left: L.cx - L.colW / 2, width: L.colW, top: L.pillarsY, display: 'flex', flexDirection: 'column' }}>
+                {PILLARS.map((p, i) => (
+                  <React.Fragment key={p.title}>
+                    {i > 0 && <Hairline at={at(28 + 9 * (i - 1))} dur={28 * pace} vertical={false} length={L.colW} />}
+                    <div style={{ height: L.rowH, display: 'flex', alignItems: 'center', paddingLeft: 32 }}>
+                      <Pillar p={p} at={at(20 + 9 * i)} pace={pace} icon={L.pillarIcon} title={L.pillarTitle} sub={L.pillarSub} row />
+                    </div>
+                  </React.Fragment>
+                ))}
+              </div>
+            ) : (
+              <div style={{ ...band(L.pillarsY), alignItems: 'center' }}>
+                {PILLARS.map((p, i) => (
+                  <React.Fragment key={p.title}>
+                    {i > 0 && <Hairline at={at(28 + 9 * (i - 1))} dur={28 * pace} vertical length={128} />}
+                    <Pillar p={p} at={at(20 + 9 * i)} pace={pace} icon={L.pillarIcon} title={L.pillarTitle} sub={L.pillarSub} width={L.colW} />
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+
+            {/* where it runs */}
+            <div style={band(L.platY)}>
+              <Platforms at={at(50)} pace={pace} icon={L.platIcon} label={L.platLabel} gap={L.platGap} tag={L.tag} />
             </div>
 
+            {/* the link */}
             <div
               style={{
-                ...row(L.metaY, metaIn),
+                ...band(L.linkY),
+                ...arrive(f, at(62), 22 * pace),
                 fontFamily: font.sans,
-                fontSize: L.meta,
-                fontWeight: 500,
-                letterSpacing: '-0.005em',
-                lineHeight: 1.35,
-                color: color.textDim,
-              }}
-            >
-              {tall ? (
-                <>
-                  Free and open source
-                  <br />
-                  macOS · Windows · Linux
-                </>
-              ) : (
-                'Free and open source · macOS · Windows · Linux'
-              )}
-            </div>
-            <div
-              style={{
-                ...row(L.linkY, linkIn),
-                fontFamily: font.sans,
-                fontSize: L.meta,
+                fontSize: L.link,
                 fontWeight: 600,
-                letterSpacing: '-0.005em',
+                letterSpacing: '-0.004em',
                 color: color.gold,
               }}
             >

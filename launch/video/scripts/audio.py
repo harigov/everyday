@@ -84,9 +84,9 @@ LINES = [
     {"id": "j01_morning", "voice": "jatayu",
      "text": "Good morning, Sam. Your morning's clear until one — a good time to finish the chapter four sketches."},
     {"id": "j02_weekly", "voice": "jatayu",
-     "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Screen time ran high last week; "
-             "Wednesday evening is free, if you want it screen-free. And your car insurance is due on Thursday."},
-    {"id": "s01_keepfree", "voice": "sam", "text": "Keep Wednesday evening free."},
+     "text": "Four meetings this week — Thursday's the big one, with Ana at eleven. Wednesday evening is free: "
+             "a good time for bike practice with Vera. And your car insurance is due on Thursday."},
+    {"id": "s01_keepfree", "voice": "sam", "text": "Keep Wednesday evening for Vera."},
     # The podcast is read with a lead-in and a tail so it starts mid-flow and
     # "story" carries on rather than lands; both are cut off afterwards.
     {"id": "p01_podcast", "voice": "clara", "podcast": True,

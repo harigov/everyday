@@ -8,7 +8,7 @@
 import manifest from '../public/audio/manifest.json'
 import { FPS } from './theme'
 
-export const XFADE = 10
+export const XFADE = 16
 
 type VoId = keyof typeof manifest.vo
 /** `trim`: play only the first N frames of the clip (fade the last 4). */
@@ -46,18 +46,19 @@ export type SceneSpec = { id: SceneId; duration: number; vo: VoCue[]; marks?: Re
 // natural speed, the breaths between them, the holds on finished states and
 // the roll call's beats are about a fifth longer than the first cut.
 export const FILM: SceneSpec[] = [
-  { id: 'open', duration: 270, vo: [{ id: 'j01_morning', at: 16 }], marks: { homeIn: 46, titleIn: 212 } },
-  // 7 apps x 66 frames (2.2 s), 12 lead, 18 tail. Beat i starts at 12 + i*66.
-  { id: 'roll', duration: 492, vo: [], marks: { lead: 12, beat: 66 } },
+  // Opens on "Introducing Jatayu" (introIn..introOut), then the morning brief.
+  { id: 'open', duration: 390, vo: [{ id: 'j01_morning', at: 150 }], marks: { introIn: 8, introOut: 128, homeIn: 120, titleIn: -1 } },
+  // 7 apps x 72 frames (2.4 s), 12 lead, 18 tail. Beat i starts at 12 + i*72.
+  { id: 'roll', duration: 534, vo: [], marks: { lead: 12, beat: 72 } },
   { id: 'turn', duration: 215, vo: [], marks: { line1: 26, line2: 92 } },
   {
     id: 'sunday',
-    duration: 590,
+    duration: 560,
     vo: [
       { id: 'j02_weekly', at: 20 },
-      { id: 's01_keepfree', at: 445 },
+      { id: 's01_keepfree', at: 400 },
     ],
-    marks: { blockLands: 520 },
+    marks: { blockLands: 478 },
   },
   {
     id: 'monday',
@@ -72,7 +73,7 @@ export const FILM: SceneSpec[] = [
     // voice mode starts (episode pauses) just after the podcast's cut
     marks: { voiceStart: 263, journalFlashIn: 580, journalFlashOut: 676, cardAdded: 792 },
   },
-  { id: 'tuesday', duration: 255, vo: [], marks: { typeStart: 24, replyStart: 104 } },
+  { id: 'tuesday', duration: 270, vo: [], marks: { typeStart: 40, replyStart: 120 } },
   { id: 'thursday', duration: 650, vo: [], marks: { card: 0, notes: 165, mail: 335 } },
   {
     id: 'friday',
@@ -85,14 +86,15 @@ export const FILM: SceneSpec[] = [
     marks: { walk: 130, ring: 155, accept: 215, chat: 690, tap: 745, sent: 765, caption: 760 },
   },
   { id: 'private', duration: 285, vo: [], marks: { lockClick: 28, line1: 48, line2: 132, line3: 200 } },
-  // The end card also says "Private and encrypted. On your computer."
-  { id: 'close', duration: 300, vo: [], marks: { tagIn: 16, cardIn: 140 } },
+  // The end card: three pillars (private and encrypted, free and open source,
+  // fully local) and the platforms as icons.
+  { id: 'close', duration: 330, vo: [], marks: { tagIn: 16, cardIn: 140 } },
 ]
 
 // ------------------------------------------------------- social cut (9:16)
 export const SOCIAL: SceneSpec[] = [
-  { id: 'open', duration: 230, vo: [{ id: 'j01_morning', at: 8 }], marks: { homeIn: 22, titleIn: 175 } },
-  { id: 'roll', duration: 246, vo: [], marks: { lead: 6, beat: 33 } },
+  { id: 'open', duration: 315, vo: [{ id: 'j01_morning', at: 107 }], marks: { introIn: 4, introOut: 99, homeIn: 93, titleIn: -1 } },
+  { id: 'roll', duration: 270, vo: [], marks: { lead: 6, beat: 36 } },
   { id: 'turn', duration: 120, vo: [], marks: { line1: 12, line2: 50 } },
   {
     id: 'monday',
@@ -105,7 +107,7 @@ export const SOCIAL: SceneSpec[] = [
     ],
     marks: { voiceStart: 110, journalFlashIn: 384, journalFlashOut: 476 },
   },
-  { id: 'tuesday', duration: 185, vo: [], marks: { typeStart: 10, replyStart: 66 } },
+  { id: 'tuesday', duration: 195, vo: [], marks: { typeStart: 16, replyStart: 74 } },
   { id: 'thursday', duration: 215, vo: [], marks: { card: 0, notes: 105, mail: -1 } },
   {
     id: 'friday',
@@ -117,7 +119,7 @@ export const SOCIAL: SceneSpec[] = [
     ],
     marks: { walk: -1, ring: 0, accept: 34, chat: 505, tap: 535, sent: 550, caption: 530 },
   },
-  { id: 'close', duration: 225, vo: [], marks: { tagIn: 10, cardIn: 105 } },
+  { id: 'close', duration: 305, vo: [], marks: { tagIn: 10, cardIn: 125 } },
 ]
 
 export const total = (specs: SceneSpec[]) => specs.reduce((a, s) => a + s.duration, 0) - (specs.length - 1) * XFADE

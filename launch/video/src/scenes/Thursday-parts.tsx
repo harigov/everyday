@@ -114,7 +114,7 @@ export const PanelCard: React.FC<{
 }
 
 /** A thin gold rounded outline that draws itself around a rect, with a soft glow. */
-const GoldMark: React.FC<{ rect: Rect; k: number; t: number; glow: number }> = ({ rect, k, t, glow }) => {
+export const GoldMark: React.FC<{ rect: Rect; k: number; t: number; glow: number }> = ({ rect, k, t, glow }) => {
   const w = rect.w * k
   const h = rect.h * k
   const r = Math.min(26, 30 * k)
