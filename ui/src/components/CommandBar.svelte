@@ -61,7 +61,15 @@
    * time, was the screen's widest control and its least used. `folded` tells
    * the top bar which shape it is, so the player can have the room.
    */
-  let { folded = $bindable(false) }: { folded?: boolean } = $props()
+  let {
+    folded = $bindable(false),
+    typing = $bindable(false),
+  }: {
+    folded?: boolean
+    /** The field is in use: typed in, its list open -- not only holding a
+     *  search that is in effect. */
+    typing?: boolean
+  } = $props()
 
   const mac = appleKeyboard
 
@@ -101,6 +109,7 @@
   const shut = $derived(phone.on && mode === null && !search?.query)
   $effect(() => {
     folded = shut
+    typing = phone.on && mode !== null
   })
 
   /** A phone's Cancel: the search goes, and so does the field. */

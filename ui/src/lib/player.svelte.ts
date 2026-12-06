@@ -37,7 +37,8 @@
 // and G2 code against the public names): keep every public name and
 // signature below.
 
-import { listenAudioUrl, mediaUrl, playUrl } from './api'
+import { listenAudioUrl, listenTimelineUrl, mediaUrl, playUrl } from './api'
+import { isIOS } from './longpress'
 import { isReadable } from './documents'
 import { feed } from './feed.svelte'
 import { library } from './library.svelte'
@@ -87,6 +88,9 @@ const NEAR_END_MS = 3_000
 /** Fallback skips, until Settings → Feed is read. */
 const SKIP_BACK_S = 15
 const SKIP_FORWARD_S = 30
+
+/** How often a reading in a browser tells the server where it is. */
+const READING_REPORT_MS = 5_000
 
 /** The speed kept from last time, or normal speed. */
 function savedSpeed(): number {
@@ -404,7 +408,9 @@ class Player {
       source: source.type === 'story' ? 'Read aloud' : source.type === 'brief' ? 'Brief' : 'Mail',
       startMs: 0,
       durationMs: null,
-      fromQueue: fromQueue || (this.current?.reading ? !!this.current.fromQueue : false),
+      // Up Next's only when it asked: an article started by hand does not
+      // inherit the queue's claim from the reading it replaces.
+      fromQueue,
       reading: { source, from, stream: newStreamName() },
     })
   }
@@ -418,16 +424,56 @@ class Player {
     const current = this.current
     const reading = current?.reading
     if (!current || !reading) return
-    const ms = Math.round((this.#el?.currentTime ?? 0) * 1000)
-    const line = await fetchTimeline(reading.stream)
+    // Presses that land while the place is still being worked out, or before
+    // the stream they asked for has begun to play, add up: two forwards are
+    // two sentences, and one new stream.
+    this.#skipBy += by
+    if (this.#skipping) return
+    this.#skipping = true
+    let at: number
+    if (this.#skipFrom !== null) {
+      at = this.#skipFrom
+    } else {
+      const ms = Math.round((this.#el?.currentTime ?? 0) * 1000)
+      const line = await fetchTimeline(reading.stream)
+      at = line ? sentenceAt(line, ms) : reading.from
+    }
+    this.#skipping = false
+    const total = this.#skipBy
+    this.#skipBy = 0
     if (this.current !== current) return
-    const at = line ? sentenceAt(line, ms) : reading.from
+    const from = Math.max(0, at + total)
+    this.#skipFrom = from
     await this.play({
       ...current,
       startMs: 0,
-      reading: { ...reading, from: Math.max(0, at + by), stream: newStreamName() },
+      reading: { ...reading, from, stream: newStreamName() },
     })
   }
+
+  /** Sentences asked to move by while the place was being worked out. */
+  #skipBy = 0
+  #skipping = false
+  /** Where the last skip asked to begin, until its stream plays. */
+  #skipFrom: number | null = null
+
+  /**
+   * Tell the server where a reading has got to, and whether it is playing:
+   * what keeps it making sentences only about a minute ahead
+   * (`jatayu_server::listen_stream`). Every few seconds while it plays, and
+   * at once at a pause or a start.
+   */
+  #tellReading(force = false): void {
+    const reading = this.current?.reading
+    const el = this.#el
+    if (!reading || !el) return
+    const now = Date.now()
+    if (!force && now - this.#toldAt < READING_REPORT_MS) return
+    this.#toldAt = now
+    const url = `${listenTimelineUrl(reading.stream)}&at=${Math.round(el.currentTime * 1000)}&playing=${el.paused ? 0 : 1}`
+    void fetch(url, { cache: 'no-store', keepalive: true }).catch(() => {})
+  }
+  #toldAt = 0
 
   /** Play an Up Next entry: its file in the player, or an article through Listen. */
   async playItem(item: QueueItem): Promise<void> {
@@ -608,6 +654,7 @@ class Player {
     // A phone slows the page's own clocks to a crawl while it is locked, but
     // keeps telling it where playback is: the sleep timer looks here too.
     sleep.check()
+    this.#tellReading()
     const ms = Math.round(el.currentTime * 1000)
     this.positionMs = ms
     this.#second = Math.floor(ms / 1000)
@@ -666,12 +713,16 @@ class Player {
     // what it is told now.
     if (this.current) this.#describe(this.current)
     this.#setSessionState('playing')
+    // A skip's stream has begun: the next skip counts from where it plays.
+    this.#skipFrom = null
+    this.#tellReading(true)
   }
 
   #paused(): void {
     const el = this.#el
     this.playing = false
     this.#setSessionState('paused')
+    this.#tellReading(true)
     // At the end `pause` comes first, and `ended` reports the whole of it.
     if (!el || el.ended || !this.current) return
     this.positionMs = Math.round(el.currentTime * 1000)
@@ -1027,6 +1078,8 @@ class Player {
 
   /** Let go of the file and put everything back to nothing. */
   #unload(): void {
+    this.#skipFrom = null
+    this.#skipBy = 0
     const el = this.#el
     if (el) {
       el.pause()
@@ -1082,11 +1135,12 @@ class Player {
       }
     }
     set('play', () => this.resume())
-    // A lock screen that missed a change still shows Pause on something
-    // paused, and an iPhone's sometimes does after a pause; pressing it then
-    // means play. So Pause plays what is not playing.
+    // An iPhone's lock screen can miss a change and still show Pause on
+    // something paused; pressing it then means play. Only there: elsewhere
+    // a second Pause -- a headset's as it disconnects -- must not start it.
+    const staleLockScreen = isIOS()
     set('pause', () => {
-      if (this.#el?.paused) this.resume()
+      if (staleLockScreen && this.#el?.paused) this.resume()
       else this.pause()
     })
     set('stop', () => this.stop())

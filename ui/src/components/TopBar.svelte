@@ -47,11 +47,13 @@
   /** On a phone: the bar is its round button, at the strip's right end,
    *  rather than a field across it. See `CommandBar.svelte`. */
   let searchFolded = $state(false)
+  /** The field is being typed in, rather than only holding a search. */
+  let searchTyping = $state(false)
 </script>
 
 <header
   class="strip"
-  class:searching={phone.on && !searchFolded}
+  class:searching={phone.on && searchTyping}
   class:search-folded={phone.on && searchFolded}
   data-tauri-drag-region
 >
@@ -90,7 +92,7 @@
   </div>
 
   <div class="middle">
-    <CommandBar bind:folded={searchFolded} />
+    <CommandBar bind:folded={searchFolded} bind:typing={searchTyping} />
   </div>
 
   <!-- A right-click on the counts, or on the empty part of this column
@@ -219,7 +221,9 @@
     order: 2;
     padding: 0 var(--sp-1) 0 0;
   }
-  /* Searching: the field has the strip, beside the drawer's button. */
+  /* Typing a search: the field has the strip, beside the drawer's button.
+     A search only kept -- the keyboard gone, the list still narrowed --
+     leaves what is playing its two round controls at the end. */
   :global([data-phone]) .strip.searching .end {
     display: none;
   }

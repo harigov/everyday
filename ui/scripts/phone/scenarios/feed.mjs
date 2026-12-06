@@ -159,6 +159,22 @@ const scenarios = [
     },
   },
   {
+    // A search kept while an episode plays: the field and Cancel, and what
+    // is playing still in reach at the end.
+    name: 'search-kept-playing',
+    run: async (ctx) => {
+      await openStory('Episode 41')(ctx)
+      await press(
+        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
+      )
+      await ctx.settle(900)
+      await openSearch(ctx.page)
+      await ctx.page.keyboard.type('episode')
+      await ctx.page.keyboard.press('Enter')
+      await ctx.settle()
+    },
+  },
+  {
     // The sleep timer's menu, from the open player.
     name: 'player-sleep',
     run: async (ctx) => {

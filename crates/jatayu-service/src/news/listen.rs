@@ -106,8 +106,23 @@ pub struct Opened {
 }
 
 /// The story's title, its text to be read, and anything the listener should
-/// be told. What [`Service::listen_open`] calls.
+/// be told. What [`Service::listen_open`] calls. A block the model fails on
+/// is read as written and the reading goes on.
 pub async fn open(service: &Arc<Service>, story_id: StoryId) -> CommandResult<Opened> {
+    open_with(service, story_id, false).await
+}
+
+/// [`open`], for a recording that is the article or is not: a block the
+/// model fails on ends the text with the failure (`news::audio`).
+pub async fn open_strict(service: &Arc<Service>, story_id: StoryId) -> CommandResult<Opened> {
+    open_with(service, story_id, true).await
+}
+
+async fn open_with(
+    service: &Arc<Service>,
+    story_id: StoryId,
+    strict: bool,
+) -> CommandResult<Opened> {
     let vault = service.require_unlocked()?;
     let story = {
         let vault = vault.clone();
@@ -119,14 +134,14 @@ pub async fn open(service: &Arc<Service>, story_id: StoryId) -> CommandResult<Op
     if let Some(message) = story.mail_message {
         let (paragraphs, account) = mail_paragraphs(&vault, message).await?;
         let source = Source::Newsletter(account);
-        return prepare(service, title, paragraphs, source, Vec::new()).await;
+        return prepare(service, title, paragraphs, source, Vec::new(), strict).await;
     }
     let mut notices: Vec<&'static str> = Vec::new();
     let (paragraphs, summary_only) = story_paragraphs(&vault, &story).await?;
     if summary_only {
         notices.push(NO_ARTICLE);
     }
-    prepare(service, title, paragraphs, Source::Article, notices).await
+    prepare(service, title, paragraphs, Source::Article, notices, strict).await
 }
 
 /// One mail message read in full, made fit to hear as a newsletter story is:
@@ -138,7 +153,7 @@ pub async fn open_message(service: &Arc<Service>, message: MailMessageId) -> Com
         let vault = vault.clone();
         blocking(move || Ok(vault.mail_message(message)?.subject)).await?
     };
-    prepare(service, title, paragraphs, Source::Email(account), Vec::new()).await
+    prepare(service, title, paragraphs, Source::Email(account), Vec::new(), false).await
 }
 
 /// A mail message's text as paragraphs, and the account it is mail of.
@@ -202,12 +217,17 @@ impl Source {
 async fn prepare(
     service: &Arc<Service>,
     title: String,
-    paragraphs: Vec<String>,
+    mut paragraphs: Vec<String>,
     source: Source,
     mut notices: Vec<&'static str>,
+    strict: bool,
 ) -> CommandResult<Opened> {
     if paragraphs.is_empty() {
         return Err(CommandError::new(codes::INVALID, source.nothing()));
+    }
+    // Mail's own furniture, around the edges of a newsletter or an email.
+    if matches!(source, Source::Newsletter(_) | Source::Email(_)) {
+        drop_furniture(&mut paragraphs);
     }
 
     // All prose: nothing for a model to do, so none is looked for.
@@ -259,7 +279,7 @@ async fn prepare(
         }
     };
     let rewrites = service.listening.rewrites.clone();
-    let pieces = mixed_pieces(&paragraphs, &wanted, what, access, client, rewrites);
+    let pieces = mixed_pieces(&paragraphs, &wanted, what, access, client, rewrites, strict);
     Ok(Opened { title, pieces, notice: notice(&notices) })
 }
 
@@ -288,7 +308,10 @@ async fn story_paragraphs(
     };
     // Tables and code are found while the page still has its shape.
     let have = |body: &Option<jatayu_core::news::StoryBody>| match body {
-        Some(b) if !b.html.trim().is_empty() => paragraphs_from_html(&marked(&b.html)),
+        Some(b) if !b.html.trim().is_empty() => {
+            let (html, blocks) = marked(&b.html);
+            restore(paragraphs_from_html(&html), &blocks)
+        }
         Some(b) => paragraphs_from_text(&b.text),
         None => Vec::new(),
     };
@@ -545,9 +568,6 @@ fn is_table(paragraph: &str) -> bool {
 ///   or a specification ("16 GB / 512 GB / 2.4 GHz / 1.2 kg").
 fn needs_model(paragraph: &str) -> bool {
     let p = paragraph.trim();
-    if is_chrome(p) {
-        return false;
-    }
     if is_table(p) || is_code(p) {
         return true;
     }
@@ -578,10 +598,9 @@ fn needs_model(paragraph: &str) -> bool {
     figures >= 6 && figures * 2 > words.len()
 }
 
-/// Phrases that mark a short paragraph as what a newsletter or a page wraps
-/// around the piece rather than the piece: the model that once rewrote every
-/// article was told to leave these out, and nothing reads prose through a
-/// model now.
+/// Phrases that mark a short paragraph as what a newsletter wraps around the
+/// piece rather than the piece: the model that once rewrote every newsletter
+/// was told to leave these out, and nothing reads prose through a model now.
 const CHROME: &[&str] = &[
     "view in browser",
     "view this email in your browser",
@@ -609,48 +628,144 @@ const CHROME: &[&str] = &[
     "advertisement",
 ];
 
-/// Whether `paragraph` is a newsletter's or a page's own furniture -- a
-/// "view in browser" line, an unsubscribe footer, a sponsor's line -- and
-/// not read. Only short ones: a paragraph of the piece that mentions a
-/// privacy policy is still the piece.
+/// How far in from each end of a newsletter or an email its furniture is
+/// looked for: where a "view in browser" line and a footer are, and not the
+/// middle, where "presented by the mayor" is the piece.
+const FURNITURE_HEAD: usize = 3;
+const FURNITURE_TAIL: usize = 8;
+
+/// Whether `paragraph` reads as a newsletter's own furniture -- a "view in
+/// browser" line, an unsubscribe footer, a sponsor's line. Only short ones,
+/// and never a table or code, which only mention such words.
 fn is_chrome(paragraph: &str) -> bool {
-    if paragraph.split_whitespace().count() > 40 {
+    if paragraph.split_whitespace().count() > 40 || is_table(paragraph) || is_code(paragraph) {
         return false;
     }
     let lower = paragraph.to_lowercase();
     CHROME.iter().any(|phrase| lower.contains(phrase))
 }
 
+/// Mail's furniture taken out of a newsletter's or an email's paragraphs,
+/// near its ends only. Emptied rather than removed, so every other paragraph
+/// keeps its number.
+fn drop_furniture(paragraphs: &mut [String]) {
+    let n = paragraphs.len();
+    for (i, p) in paragraphs.iter_mut().enumerate() {
+        let edge = i < FURNITURE_HEAD || i + FURNITURE_TAIL >= n;
+        if edge && is_chrome(p) {
+            p.clear();
+        }
+    }
+}
+
 // ---- tables and code, while the page has its shape -----------------------
 
-/// `html` with each table of data and each block of code made a paragraph of
-/// its own, marked ([`TABLE_MARK`], [`CODE_MARK`]), so the flattening that
-/// follows -- which reads a table as a column of separate cells, and code as
-/// lines of symbols -- leaves something [`needs_model`] can recognise and the
-/// model can read. A table used to lay the page out is left alone.
-fn marked(html: &str) -> String {
+/// `html` with each table of data and each block of code taken out and a
+/// placeholder paragraph put in its place, and the blocks, marked
+/// ([`TABLE_MARK`], [`CODE_MARK`]): [`restore`] puts them back once the page
+/// is paragraphs. The flattening in between reads a table as a column of
+/// separate cells and code as lines of symbols, and wraps a long line where
+/// a `#` or a `- ` would start a heading or a list; a short placeholder comes
+/// through it whole. A table that lays the page out is left alone, as is a
+/// `<pre>` of prose -- a poem, a plain-text post -- which is read.
+fn marked(html: &str) -> (String, Vec<String>) {
     let lower = html.to_ascii_lowercase();
     if !lower.contains("<table") && !lower.contains("<pre") {
-        return html.to_string();
+        return (html.to_string(), Vec::new());
     }
     let doc = dom_query::Document::fragment(html);
+    let mut blocks = Vec::new();
+    let mut put = |node: &dom_query::NodeRef, block: String| {
+        node.replace_with_html(format!("<p>{}</p>", placeholder(blocks.len())));
+        blocks.push(block);
+    };
     // Innermost first: a layout table holding a table of figures keeps its
-    // own shape, and only the one inside becomes a paragraph.
+    // own shape, and only the one inside becomes a block.
     let tables: Vec<_> = doc.select("table").nodes().to_vec();
     for table in tables.iter().rev() {
         if let Some(rows) = data_table(table) {
-            table.replace_with_html(format!("<p>{}{}</p>", TABLE_MARK, escape(&rows)));
+            put(table, format!("{TABLE_MARK}{rows}"));
         }
     }
-    let blocks: Vec<_> = doc.select("pre").nodes().to_vec();
-    for pre in &blocks {
+    let pres: Vec<_> = doc.select("pre").nodes().to_vec();
+    for pre in &pres {
         let code = one_line(&pre.text());
-        if code.is_empty() {
-            continue;
+        if !code.is_empty() && looks_like_code(pre, &code) {
+            put(pre, format!("{CODE_MARK}{code}"));
         }
-        pre.replace_with_html(format!("<p>{}{}</p>", CODE_MARK, escape(&code)));
     }
-    doc.html().to_string()
+    (doc.html().to_string(), blocks)
+}
+
+/// Whether a `<pre>` holds code rather than preformatted prose: it says so
+/// (a `<code>` inside it, a language or highlighting class), or its text is
+/// thick with code's symbols.
+fn looks_like_code(pre: &dom_query::NodeRef, text: &str) -> bool {
+    let says = |node: &dom_query::NodeRef| {
+        node.attr("class").is_some_and(|class| {
+            let class = class.to_ascii_lowercase();
+            ["lang", "code", "highlight", "source", "hljs", "prism"]
+                .iter()
+                .any(|k| class.contains(k))
+        })
+    };
+    says(pre)
+        || pre.descendants().iter().any(|n| n.has_name("code") || says(n))
+        || needs_model(text)
+}
+
+/// What stands in a page for block `n` while it is flattened.
+fn placeholder(n: usize) -> String {
+    format!("\u{27e6}block {n}\u{27e7}")
+}
+
+/// The paragraphs with each placeholder [`marked`] left replaced by its block,
+/// a paragraph of its own: whatever shared the placeholder's paragraph -- a
+/// list item it was in, text the flattening ran into it -- before and after
+/// it, as paragraphs of their own.
+fn restore(paragraphs: Vec<String>, blocks: &[String]) -> Vec<String> {
+    if blocks.is_empty() {
+        return paragraphs;
+    }
+    let mut out = Vec::with_capacity(paragraphs.len());
+    for paragraph in paragraphs {
+        let mut rest = paragraph.as_str();
+        while let Some((at, n, len)) = next_placeholder(rest, blocks.len()) {
+            let before = rest[..at].trim();
+            if !before.is_empty() && before != "-" && before != "#" {
+                out.push(before.trim_end_matches(['-', ' ']).trim().to_string());
+            }
+            out.push(blocks[n].clone());
+            rest = &rest[at + len..];
+        }
+        let tail = rest.trim();
+        if !tail.is_empty() && tail != "-" {
+            out.push(tail.to_string());
+        }
+    }
+    out.retain(|p| !p.is_empty());
+    out
+}
+
+/// Where the first placeholder in `text` is, which block it stands for, and
+/// how long it is.
+fn next_placeholder(text: &str, blocks: usize) -> Option<(usize, usize, usize)> {
+    let open = "\u{27e6}block ";
+    let mut from = 0;
+    while let Some(i) = text[from..].find(open).map(|i| i + from) {
+        let digits_at = i + open.len();
+        let digits = text[digits_at..].chars().take_while(char::is_ascii_digit).count();
+        let close_at = digits_at + digits;
+        if digits > 0 && text[close_at..].starts_with('\u{27e7}') {
+            if let Ok(n) = text[digits_at..close_at].parse::<usize>() {
+                if n < blocks {
+                    return Some((i, n, close_at + '\u{27e7}'.len_utf8() - i));
+                }
+            }
+        }
+        from = digits_at;
+    }
+    None
 }
 
 /// A table's rows as `"cell | cell ; cell | cell"`, when it holds data rather
@@ -689,11 +804,6 @@ fn data_table(table: &dom_query::NodeRef) -> Option<String> {
 /// `text` on one line, its runs of white space one space.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// `text` safe inside an element.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// The text of a list item, if `line` is one: a `*`, `-` or `•`, or a number and
@@ -760,7 +870,7 @@ fn as_written_pieces(paragraphs: &[String]) -> PieceStream {
 /// is not read: a table is said cell by cell, a sentence to a cell, which is
 /// how it read before tables were found.
 fn written(paragraph: &str, part: usize) -> Option<Piece> {
-    if is_code(paragraph) || is_chrome(paragraph) {
+    if paragraph.trim().is_empty() || is_code(paragraph) {
         return None;
     }
     let text = match paragraph.trim().strip_prefix(TABLE_MARK.trim_end()) {
@@ -896,16 +1006,52 @@ fn block_prompt(before: &str, blocks: &[String], after: &str, what: &str) -> Str
     out
 }
 
-/// What the model wrote for runs of blocks, while the vault is open: a run is
-/// asked for once, however many times it is read -- back over it, or again
-/// when a reading streamed to a browser is picked up in a new session. Keyed
-/// by the run's own text, so an edited article is asked again. Kept small;
-/// the oldest goes first. Cleared with the vault ([`super::Listening::clear`]).
+/// What became of asking the model for a run of blocks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Outcome {
+    /// What it wrote.
+    Written(String),
+    /// It failed, or wrote nothing: the run is read as written. Kept too, so
+    /// the run gives the same sentences every time it is read this session.
+    AsWritten,
+}
+
+/// What the model wrote for runs of blocks, while the vault is open.
+///
+/// A run is asked for once, however many times it is read -- back over it,
+/// or again when a reading streamed to a browser is picked up in a new
+/// session -- and that is what keeps a sentence's number a place: the
+/// sentences after a block depend on what was written for it. So a reply
+/// is written to its end even when the reading that asked for it has gone
+/// (a skip starts a new one at once), a reading that wants a run already
+/// being written waits for that reply rather than asking again, and a
+/// failure is kept as "read it as written". Keyed by the run's own text, so
+/// an edited article is asked again. Kept small; the oldest goes first.
+/// [`clear`](Self::clear) at the lock forgets it all, stops what is being
+/// written, and lets nothing written after it back in.
 #[derive(Default)]
-pub struct Rewrites(std::sync::Mutex<VecDeque<(u64, String)>>);
+pub struct Rewrites(std::sync::Mutex<Kept>);
+
+#[derive(Default)]
+struct Kept {
+    /// Bumped by each lock: a reply begun before it is not kept after it.
+    generation: u64,
+    done: VecDeque<(u64, Outcome)>,
+    /// Replies being written, for a second reading to wait on.
+    writing: std::collections::HashMap<u64, tokio::sync::watch::Receiver<Option<Outcome>>>,
+    tasks: Vec<tokio::task::AbortHandle>,
+}
 
 /// How many runs [`Rewrites`] keeps.
 const REWRITES_KEPT: usize = 64;
+
+/// What [`Rewrites`] has for a run.
+enum Found {
+    Done(Outcome),
+    Writing(tokio::sync::watch::Receiver<Option<Outcome>>),
+    /// Nothing: the caller writes it, from this generation.
+    Nothing(u64),
+}
 
 impl Rewrites {
     fn key(what: &str, blocks: &[String]) -> u64 {
@@ -916,21 +1062,67 @@ impl Rewrites {
         h.finish()
     }
 
-    fn get(&self, key: u64) -> Option<String> {
-        self.0.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, t)| t.clone())
-    }
-
-    fn put(&self, key: u64, text: String) {
-        let mut kept = self.0.lock().unwrap();
-        kept.retain(|(k, _)| *k != key);
-        kept.push_back((key, text));
-        while kept.len() > REWRITES_KEPT {
-            kept.pop_front();
+    fn find(&self, key: u64) -> Found {
+        let kept = self.0.lock().unwrap();
+        if let Some((_, outcome)) = kept.done.iter().find(|(k, _)| *k == key) {
+            return Found::Done(outcome.clone());
+        }
+        match kept.writing.get(&key) {
+            Some(rx) => Found::Writing(rx.clone()),
+            None => Found::Nothing(kept.generation),
         }
     }
 
+    /// A reply for `key` is being written, by `task`, from `generation`.
+    /// Refused (and the task stopped) when a lock came in between.
+    fn writing(
+        &self,
+        key: u64,
+        generation: u64,
+        rx: tokio::sync::watch::Receiver<Option<Outcome>>,
+        task: tokio::task::AbortHandle,
+    ) {
+        let mut kept = self.0.lock().unwrap();
+        if kept.generation != generation {
+            task.abort();
+            return;
+        }
+        kept.writing.insert(key, rx);
+        kept.tasks.retain(|t| !t.is_finished());
+        kept.tasks.push(task);
+    }
+
+    /// What became of `key`'s reply, kept unless a lock came since it began.
+    fn finished(&self, key: u64, generation: u64, outcome: Outcome) {
+        let mut kept = self.0.lock().unwrap();
+        if kept.generation != generation {
+            return;
+        }
+        kept.writing.remove(&key);
+        kept.done.retain(|(k, _)| *k != key);
+        kept.done.push_back((key, outcome));
+        while kept.done.len() > REWRITES_KEPT {
+            kept.done.pop_front();
+        }
+    }
+
+    /// The vault locked: forget everything, and stop what is being written.
     pub fn clear(&self) {
-        self.0.lock().unwrap().clear();
+        let mut kept = self.0.lock().unwrap();
+        kept.generation += 1;
+        kept.done.clear();
+        kept.writing.clear();
+        for task in kept.tasks.drain(..) {
+            task.abort();
+        }
+    }
+
+    #[cfg(test)]
+    fn kept(&self, key: u64) -> Option<Outcome> {
+        match self.find(key) {
+            Found::Done(outcome) => Some(outcome),
+            _ => None,
+        }
     }
 }
 
@@ -939,7 +1131,8 @@ impl Rewrites {
 type Ask = dyn Fn(&str, &[String], &str) -> BoxStream<'static, CommandResult<String>> + Send + Sync;
 
 /// The paragraphs, read as written but for the blocks `wanted` marks, which
-/// the model puts into words. See the module's header.
+/// the model puts into words. See the module's header. `strict` ends the
+/// text with a block's failure rather than reading the block as written.
 fn mixed_pieces(
     paragraphs: &[String],
     wanted: &[bool],
@@ -947,12 +1140,13 @@ fn mixed_pieces(
     access: ModelAccess,
     client: crate::llm::Client,
     rewrites: Arc<Rewrites>,
+    strict: bool,
 ) -> PieceStream {
     let ask: Arc<Ask> = Arc::new(move |before, blocks, after| {
         let user = block_prompt(before, blocks, after, what);
         crate::textstream::stream_text(client.clone(), &access.config.model, BLOCK_SYSTEM, &user)
     });
-    mixed_with(paragraphs, wanted, what, ask, rewrites)
+    mixed_with(paragraphs, wanted, what, ask, rewrites, strict)
 }
 
 /// One run of blocks the model is wanted for: which paragraphs, and its
@@ -968,6 +1162,7 @@ struct Mixed {
     what: &'static str,
     ask: Arc<Ask>,
     rewrites: Arc<Rewrites>,
+    strict: bool,
     runs: Vec<Run>,
     /// The next paragraph to read.
     next: usize,
@@ -977,13 +1172,16 @@ struct Mixed {
     /// it has said anything.
     reading: Option<(usize, PartTracker, bool)>,
     ready: VecDeque<Piece>,
-    /// The tasks writing replies ahead: ended with the stream.
-    asking: Vec<tokio::task::AbortHandle>,
+    /// A failure to end with, once what is ready has gone (`strict`).
+    failed: Option<CommandError>,
+    /// Tasks waiting on another reading's reply: ended with the stream. A
+    /// reply this stream asked for is not: see [`Rewrites`].
+    waiting: Vec<tokio::task::AbortHandle>,
 }
 
 impl Drop for Mixed {
     fn drop(&mut self) {
-        for task in &self.asking {
+        for task in &self.waiting {
             task.abort();
         }
     }
@@ -1003,45 +1201,70 @@ impl Mixed {
         }
     }
 
-    /// Ask the model for run `i`, or take what it wrote for it before. The
-    /// reply is written on a task of its own, into a channel the reading
-    /// takes it from when it gets there.
+    /// The reply for run `i`, into a channel the reading takes it from when
+    /// it gets there: what was written for it before, the reply another
+    /// reading is waiting on, or a new one, written on a task of its own.
+    /// A channel that closes with nothing in it is a run read as written.
     fn ask_for(&mut self, i: usize) {
         let range = self.runs[i].range.clone();
         let blocks = self.paragraphs[range.clone()].to_vec();
         let key = Rewrites::key(self.what, &blocks);
         let (tx, rx) = unbounded_channel();
         self.runs[i].reply = Some(rx);
-        if let Some(kept) = self.rewrites.get(key) {
-            let _ = tx.send(Ok(kept));
-            return;
-        }
+        let generation = match self.rewrites.find(key) {
+            Found::Done(Outcome::Written(text)) => {
+                let _ = tx.send(Ok(text));
+                return;
+            }
+            Found::Done(Outcome::AsWritten) => return,
+            Found::Writing(mut written) => {
+                let task = tokio::spawn(async move {
+                    let outcome =
+                        written.wait_for(Option::is_some).await.ok().and_then(|o| o.clone());
+                    if let Some(Outcome::Written(text)) = outcome {
+                        let _ = tx.send(Ok(text));
+                    }
+                });
+                self.waiting.push(task.abort_handle());
+                return;
+            }
+            Found::Nothing(generation) => generation,
+        };
         let before = range.start.checked_sub(1).map_or("", |b| self.paragraphs[b].as_str());
         let after = self.paragraphs.get(range.end).map_or("", String::as_str);
         let mut deltas = (self.ask)(before, &blocks, after);
         let rewrites = self.rewrites.clone();
+        let (done_tx, done_rx) = tokio::sync::watch::channel(None);
         let task = tokio::spawn(async move {
             let mut whole = String::new();
+            let mut failed = false;
             while let Some(delta) = deltas.next().await {
-                let failed = delta.is_err();
-                if let Ok(text) = &delta {
-                    whole.push_str(text);
+                match &delta {
+                    Ok(text) => whole.push_str(text),
+                    Err(_) => failed = true,
                 }
-                if tx.send(delta).is_err() || failed {
-                    return;
+                // The reading that asked may have gone; the reply is written
+                // to its end all the same.
+                let _ = tx.send(delta);
+                if failed {
+                    break;
                 }
             }
-            if !whole.trim().is_empty() {
-                rewrites.put(key, whole);
-            }
+            let outcome = if failed || whole.trim().is_empty() {
+                Outcome::AsWritten
+            } else {
+                Outcome::Written(whole)
+            };
+            rewrites.finished(key, generation, outcome.clone());
+            let _ = done_tx.send(Some(outcome));
         });
-        self.asking.push(task.abort_handle());
+        self.rewrites.writing(key, generation, done_rx, task.abort_handle());
     }
 
-    /// Run `i`'s paragraphs as written, for a reply that said nothing or
-    /// failed before it said anything.
-    fn as_written(&mut self, i: usize) {
-        for p in self.runs[i].range.clone() {
+    /// Run `i`'s paragraphs from `from` as written: for a reply that said
+    /// nothing, or failed before reaching them.
+    fn as_written(&mut self, i: usize, from: usize) {
+        for p in from.max(self.runs[i].range.start)..self.runs[i].range.end {
             self.ready.extend(written(&self.paragraphs[p], p));
         }
     }
@@ -1054,6 +1277,7 @@ fn mixed_with(
     what: &'static str,
     ask: Arc<Ask>,
     rewrites: Arc<Rewrites>,
+    strict: bool,
 ) -> PieceStream {
     // Runs of consecutive blocks, each no longer than a chunk.
     let mut runs = Vec::new();
@@ -1076,42 +1300,56 @@ fn mixed_with(
         what,
         ask,
         rewrites,
+        strict,
         runs,
         next: 0,
         run_at: 0,
         reading: None,
         ready: VecDeque::new(),
-        asking: Vec::new(),
+        failed: None,
+        waiting: Vec::new(),
     };
     futures::stream::unfold(state, |mut s| async move {
         loop {
             if let Some(piece) = s.ready.pop_front() {
                 return Some((Ok(piece), s));
             }
+            if let Some(e) = s.failed.take() {
+                // Nothing after it: the stream ends here.
+                s.next = s.paragraphs.len();
+                s.run_at = s.runs.len();
+                return Some((Err(e), s));
+            }
             if let Some((run, tracker, wrote)) = s.reading.as_mut() {
                 let run = *run;
                 let reply = s.runs[run].reply.as_mut().expect("a run being read was asked for");
-                match reply.recv().await {
+                let failure = match reply.recv().await {
                     Some(Ok(delta)) => {
                         *wrote |= !delta.trim().is_empty();
                         let pieces = tracker.push(&delta);
                         s.ready.extend(pieces);
                         continue;
                     }
-                    // A failure loses only this run: what it had said stands,
-                    // and when it had said nothing it is read as written. The
-                    // reading goes on.
-                    Some(Err(e)) => {
-                        tracing::info!(error = %e.message, "a block could not be put into words; reading it as written");
-                    }
-                    None => {}
-                }
+                    Some(Err(e)) => Some(e),
+                    None => None,
+                };
                 let (_, mut tracker, wrote) = s.reading.take().expect("a run was being read");
                 s.ready.extend(tracker.finish());
-                if !wrote {
-                    s.as_written(run);
-                }
                 s.next = s.runs[run].range.end;
+                match failure {
+                    // What it had said stands; a recording that must be the
+                    // whole article ends with the failure.
+                    Some(e) if s.strict => s.failed = Some(e),
+                    // The reading goes on: what the reply had not reached is
+                    // read as written.
+                    Some(e) => {
+                        tracing::info!(error = %e.message, "a block could not be put into words; reading it as written");
+                        let from = if wrote { tracker.part as usize + 1 } else { 0 };
+                        s.as_written(run, from);
+                    }
+                    None if !wrote => s.as_written(run, 0),
+                    None => {}
+                }
                 continue;
             }
             if s.next >= s.paragraphs.len() {
@@ -1332,28 +1570,57 @@ mod tests {
     }
 
     #[test]
-    fn a_newsletters_furniture_is_not_read_but_a_paragraph_mentioning_it_is() {
-        for p in [
-            "View this email in your browser",
-            "You are receiving this because you signed up. Unsubscribe or manage preferences.",
-            "This issue is brought to you by Acme Bikes.",
-            "© 2026 The Slow Hour. All rights reserved.",
-        ] {
-            assert!(written(p, 0).is_none(), "{p:?} should not be read");
-            assert!(!needs_model(p), "nor sent to the model");
-        }
+    fn a_newsletters_furniture_is_dropped_from_its_ends_and_nothing_else() {
+        let mut paragraphs: Vec<String> =
+            vec!["View this email in your browser".into(), "Hello, readers.".into()];
+        paragraphs.extend((0..12).map(|i| format!("Paragraph {i} of the piece.")));
+        // The middle of the piece, where these words are the piece.
+        paragraphs[7] = "The award was presented by the mayor on Tuesday.".into();
+        paragraphs.extend([
+            "This issue is brought to you by Acme Bikes.".to_string(),
+            format!("{CODE_MARK}sub.unsubscribe()"),
+            "© 2026 The Slow Hour. All rights reserved.".to_string(),
+            "You are receiving this because you signed up. Unsubscribe here.".to_string(),
+        ]);
+        let n = paragraphs.len();
+        drop_furniture(&mut paragraphs);
+        assert!(paragraphs[0].is_empty(), "a view-in-browser line at the top");
+        assert_eq!(paragraphs[7], "The award was presented by the mayor on Tuesday.");
+        assert!(
+            paragraphs[n - 4].is_empty()
+                && paragraphs[n - 2].is_empty()
+                && paragraphs[n - 1].is_empty()
+        );
+        assert!(paragraphs[n - 3].starts_with(CODE_MARK), "code that mentions the word stays");
+        assert_eq!(paragraphs.len(), n, "every other paragraph keeps its number");
+        assert!(written(&paragraphs[0], 0).is_none(), "an emptied paragraph is not read");
+        // Not furniture whatever its words, when it is long.
         let long = format!("{} privacy policy {}", long(30), long(30));
-        assert!(written(&long, 0).is_some(), "a long paragraph is the piece");
+        assert!(!is_chrome(&long));
+    }
+
+    #[test]
+    fn an_article_keeps_short_paragraphs_with_a_newsletters_words_in_them() {
+        let p = "The award was presented by the mayor on Tuesday.";
+        assert!(written(p, 0).is_some());
+        assert!(!needs_model(p));
     }
 
     // ---- tables and code in the page -----------------------------------
+
+    /// A page's paragraphs as Listen reads them: blocks found, flattened,
+    /// put back.
+    fn page(html: &str) -> Vec<String> {
+        let (html, blocks) = marked(html);
+        restore(paragraphs_from_html(&html), &blocks)
+    }
 
     #[test]
     fn a_table_of_data_becomes_one_marked_paragraph() {
         let html = "<p>Before.</p><table><tr><th>Car</th><th>Range</th></tr>\
                     <tr><td>Model S</td><td>405 mi</td></tr>\
                     <tr><td>Ioniq 6</td><td>361 mi</td></tr></table><p>After.</p>";
-        let p = paragraphs_from_html(&marked(html));
+        let p = page(html);
         assert_eq!(
             p,
             [
@@ -1373,27 +1640,55 @@ mod tests {
             long(30),
             long(30)
         );
-        assert_eq!(marked(&html).matches(TABLE_MARK).count(), 0);
+        assert!(marked(&html).1.is_empty());
         // A table holding another lays out the page around it; the one
         // inside, of figures, is still found.
         let nested = "<table><tr><td><p>Intro.</p><table><tr><td>a</td><td>1</td></tr>\
                       <tr><td>b</td><td>2</td></tr></table></td></tr></table>";
-        let p = paragraphs_from_html(&marked(nested));
+        let p = page(nested);
         assert!(p.iter().any(|x| x == &format!("{TABLE_MARK}a | 1 ; b | 2")), "{p:?}");
     }
 
     #[test]
     fn a_block_of_code_becomes_one_marked_paragraph() {
         let html = "<p>Run this:</p><pre><code>cargo build\n  --release</code></pre><p>Done.</p>";
-        let p = paragraphs_from_html(&marked(html));
+        let p = page(html);
         assert_eq!(p[1], format!("{CODE_MARK}cargo build --release"), "{p:?}");
         assert!(is_code(&p[1]));
     }
 
     #[test]
+    fn a_pre_of_prose_is_read_and_not_taken_for_code() {
+        let html =
+            "<pre>Roses are red,\nviolets are blue,\nthis poem is plain\nand so are you.</pre>";
+        let p = page(html);
+        assert!(p.iter().all(|x| !is_code(x)), "{p:?}");
+        assert!(p.join(" ").contains("Roses are red"), "{p:?}");
+        let classed = "<pre class=\"language-sh\">cargo build --release</pre>";
+        assert!(is_code(&page(classed)[0]), "a pre that says it is code");
+    }
+
+    #[test]
+    fn a_block_inside_a_list_item_or_a_long_line_is_still_its_own_paragraph() {
+        let html =
+            "<ol><li><pre><code>cargo build --release</code></pre></li><li>Then run it.</li></ol>";
+        let p = page(html);
+        assert!(p.contains(&format!("{CODE_MARK}cargo build --release")), "{p:?}");
+        assert!(!p.iter().any(|x| x.contains('\u{27e6}') && !is_code(x)), "no mark is read: {p:?}");
+        // A listing longer than the flattening's width, with a line that
+        // would start a heading where it wraps.
+        let listing = format!("{} #define BUF 64 int main() {{}}", "x = y + 1; ".repeat(300));
+        let html = format!("<p>Before.</p><pre><code>{listing}</code></pre><p>After.</p>");
+        let p = page(&html);
+        assert_eq!(p.len(), 3, "{:?}", p.iter().map(|x| &x[..x.len().min(40)]).collect::<Vec<_>>());
+        assert!(is_code(&p[1]));
+        assert!(p[1].ends_with("int main() {}"));
+    }
+
+    #[test]
     fn markup_inside_a_table_or_code_is_text_not_tags() {
-        let html = "<pre>if a &lt; b &amp;&amp; c &gt; d {}</pre>";
-        let p = paragraphs_from_html(&marked(html));
+        let html = "<pre><code>if a &lt; b &amp;&amp; c &gt; d {}</code></pre>";
+        let p = page(html);
         assert_eq!(p, [format!("{CODE_MARK}if a < b && c > d {{}}")], "{p:?}");
     }
 
@@ -1492,7 +1787,8 @@ mod tests {
         let (paragraphs, wanted) = article();
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let ask = model(asked.clone(), |_| said("A has one, and B has two."));
-        let pieces = all(mixed_with(&paragraphs, &wanted, "article", ask, Arc::default())).await;
+        let pieces =
+            all(mixed_with(&paragraphs, &wanted, "article", ask, Arc::default(), false)).await;
         assert_eq!(
             pieces.iter().map(|p| (p.text.as_str(), p.part)).collect::<Vec<_>>(),
             [("Prose one.\n", 0), ("A has one, and B has two.", 1), ("Prose two.\n", 2)]
@@ -1505,7 +1801,7 @@ mod tests {
     async fn the_first_paragraph_is_there_before_the_model_has_said_anything() {
         let (paragraphs, wanted) = article();
         let ask = model(Arc::default(), |_| futures::stream::pending().boxed());
-        let mut stream = mixed_with(&paragraphs, &wanted, "article", ask, Arc::default());
+        let mut stream = mixed_with(&paragraphs, &wanted, "article", ask, Arc::default(), false);
         let first = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
             .await
             .expect("not held up by the model")
@@ -1522,7 +1818,7 @@ mod tests {
         let wanted: Vec<bool> = paragraphs.iter().map(|p| needs_model(p)).collect();
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let ask = model(asked.clone(), |_| said("Words."));
-        let mut stream = mixed_with(&paragraphs, &wanted, "article", ask, Arc::default());
+        let mut stream = mixed_with(&paragraphs, &wanted, "article", ask, Arc::default(), false);
         stream.next().await.unwrap().unwrap();
         tokio::task::yield_now().await;
         let asked_now: Vec<String> = asked.lock().unwrap().iter().map(|b| b[0].clone()).collect();
@@ -1544,12 +1840,14 @@ mod tests {
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let rewrites = Arc::new(Rewrites::default());
         let ask = model(asked.clone(), |_| said("Kept words."));
-        all(mixed_with(&paragraphs, &wanted, "article", ask.clone(), rewrites.clone())).await;
-        let again = all(mixed_with(&paragraphs, &wanted, "article", ask, rewrites.clone())).await;
+        all(mixed_with(&paragraphs, &wanted, "article", ask.clone(), rewrites.clone(), false))
+            .await;
+        let again =
+            all(mixed_with(&paragraphs, &wanted, "article", ask, rewrites.clone(), false)).await;
         assert_eq!(asked.lock().unwrap().len(), 1, "the second reading took the kept words");
         assert_eq!(again[1].text, "Kept words.");
         rewrites.clear();
-        assert!(rewrites.get(Rewrites::key("article", &paragraphs[1..2])).is_none());
+        assert!(rewrites.kept(Rewrites::key("article", &paragraphs[1..2])).is_none());
     }
 
     #[tokio::test]
@@ -1560,22 +1858,113 @@ mod tests {
             futures::stream::iter([Err(CommandError::new(codes::QUICK, "the model went away"))])
                 .boxed()
         });
-        let pieces = all(mixed_with(&paragraphs, &wanted, "article", ask, rewrites.clone())).await;
+        let pieces =
+            all(mixed_with(&paragraphs, &wanted, "article", ask, rewrites.clone(), false)).await;
         assert_eq!(
             pieces.iter().map(|p| (p.text.as_str(), p.part)).collect::<Vec<_>>(),
             [("Prose one.\n", 0), ("a\n1\nb\n2\n", 1), ("Prose two.\n", 2)]
         );
-        assert!(
-            rewrites.get(Rewrites::key("article", &paragraphs[1..2])).is_none(),
-            "nothing kept"
+        assert_eq!(
+            rewrites.kept(Rewrites::key("article", &paragraphs[1..2])),
+            Some(Outcome::AsWritten),
+            "kept as read as written, so the next reading has the same sentences"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failure_part_way_reads_what_the_reply_did_not_reach_as_written() {
+        let paragraphs = vec![
+            "Intro.".to_string(),
+            format!("{TABLE_MARK}a | 1 ; b | 2"),
+            format!("{CODE_MARK}run()"),
+            "Outro.".to_string(),
+        ];
+        let wanted: Vec<bool> = paragraphs.iter().map(|p| needs_model(p)).collect();
+        let ask = model(Arc::default(), |_| {
+            futures::stream::iter([
+                Ok("The table.\n\n".to_string()),
+                Err(CommandError::new(codes::QUICK, "the model went away")),
+            ])
+            .boxed()
+        });
+        let pieces =
+            all(mixed_with(&paragraphs, &wanted, "article", ask.clone(), Arc::default(), false))
+                .await;
+        let parts: Vec<u32> = pieces.iter().map(|p| p.part).collect();
+        assert_eq!(parts, [0, 1, 3], "the table's words, the code left out as written, then on");
+        // A recording that must be the whole article ends with the failure.
+        let strict: Vec<_> =
+            mixed_with(&paragraphs, &wanted, "article", ask, Arc::default(), true).collect().await;
+        assert!(matches!(strict.last(), Some(Err(e)) if e.message == "the model went away"));
+        assert!(strict.iter().all(|p| p.as_ref().map_or(true, |p| p.part < 3)), "nothing after it");
+    }
+
+    #[tokio::test]
+    async fn a_reply_is_written_to_its_end_and_kept_when_its_reading_goes() {
+        let (paragraphs, wanted) = article();
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rewrites = Arc::new(Rewrites::default());
+        let slow = model(asked.clone(), |_| {
+            futures::stream::iter(["Slowly ", "written."])
+                .then(|t| async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                    Ok(t.to_string())
+                })
+                .boxed()
+        });
+        let mut first =
+            mixed_with(&paragraphs, &wanted, "article", slow.clone(), rewrites.clone(), false);
+        first.next().await.unwrap().unwrap();
+        drop(first); // a skip: the reading goes, mid-reply
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let again = all(mixed_with(&paragraphs, &wanted, "article", slow, rewrites, false)).await;
+        assert_eq!(asked.lock().unwrap().len(), 1, "not asked again");
+        assert_eq!(again[1].text, "Slowly written.", "the same words, so the same sentences");
+    }
+
+    #[tokio::test]
+    async fn a_second_reading_waits_for_the_reply_being_written() {
+        let (paragraphs, wanted) = article();
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rewrites = Arc::new(Rewrites::default());
+        let slow = model(asked.clone(), |_| {
+            futures::stream::once(async {
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                Ok("Shared words.".to_string())
+            })
+            .boxed()
+        });
+        let a = mixed_with(&paragraphs, &wanted, "article", slow.clone(), rewrites.clone(), false);
+        let b = mixed_with(&paragraphs, &wanted, "article", slow, rewrites, false);
+        let (a, b) = futures::join!(all(a), all(b));
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!((a[1].text.as_str(), b[1].text.as_str()), ("Shared words.", "Shared words."));
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_finishes_after_the_lock_is_not_kept() {
+        let (paragraphs, wanted) = article();
+        let rewrites = Arc::new(Rewrites::default());
+        let slow = model(Arc::default(), |_| {
+            futures::stream::once(async {
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                Ok("Mail's words.".to_string())
+            })
+            .boxed()
+        });
+        let mut stream = mixed_with(&paragraphs, &wanted, "article", slow, rewrites.clone(), false);
+        stream.next().await.unwrap().unwrap();
+        rewrites.clear();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(rewrites.kept(Rewrites::key("article", &paragraphs[1..2])).is_none());
     }
 
     #[tokio::test]
     async fn a_block_the_model_wrote_nothing_for_is_read_as_it_was() {
         let (paragraphs, wanted) = article();
         let ask = model(Arc::default(), |_| futures::stream::empty().boxed());
-        let pieces = all(mixed_with(&paragraphs, &wanted, "article", ask, Arc::default())).await;
+        let pieces =
+            all(mixed_with(&paragraphs, &wanted, "article", ask, Arc::default(), false)).await;
         assert_eq!(pieces[1].text, "a\n1\nb\n2\n");
     }
 
@@ -1590,7 +1979,8 @@ mod tests {
         let wanted: Vec<bool> = paragraphs.iter().map(|p| needs_model(p)).collect();
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let ask = model(asked.clone(), |_| said("The table.\n\nThe code."));
-        let pieces = all(mixed_with(&paragraphs, &wanted, "article", ask, Arc::default())).await;
+        let pieces =
+            all(mixed_with(&paragraphs, &wanted, "article", ask, Arc::default(), false)).await;
         assert_eq!(asked.lock().unwrap().len(), 1, "one run");
         assert_eq!(asked.lock().unwrap()[0].len(), 2, "holding both");
         let parts: Vec<(String, u32)> =

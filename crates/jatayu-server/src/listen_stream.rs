@@ -14,13 +14,22 @@
 //! ```text
 //!   GET /v1/listen/audio?type=story&id=…&from=12&stream=s1   audio/ogg, sent as made
 //!   GET /v1/listen/timeline?stream=s1                        where each sentence begins
+//!   GET /v1/listen/timeline?stream=s1&at=8400&playing=1      …and where the listener is
 //! ```
 //!
-//! - **Played at its own pace.** The session is told a sentence was played as
-//!   soon as it is sent, so the voice runs ahead of the listener; how far is
-//!   up to the browser, which stops reading what it has buffered enough of,
-//!   and that holds the voice back -- and the model with it -- as a listener
-//!   who stopped needs. Speed is the player's own (`playbackRate`).
+//! - **A minute ahead of the listener.** A browser reads a media file
+//!   megabytes ahead of what it plays, so what it reads holds nothing back.
+//!   The page says where it is and whether it is playing (`at`, `playing`)
+//!   every few seconds and at each pause; a sentence is sent, and the session
+//!   told it was played -- which is what lets it make the next, and the model
+//!   write the next table -- only while it starts no more than [`AHEAD`] past
+//!   that. Until the page has said, and between its words while it plays, the
+//!   listener is taken to be moving at the fastest speed the player offers.
+//!   A pause stops the voice a minute on; speed is the player's own.
+//! - **Cut short is not the end.** A stream that stops before the reading's
+//!   end -- the voice failed, the vault locked, nobody read on for half an
+//!   hour -- breaks off with an error rather than ending as a file ends, so
+//!   the player offers to carry on rather than taking the article as heard.
 //! - **A place is a sentence.** An article's text gives the same sentences
 //!   every time, so going back or forward a sentence, or picking up a reading
 //!   whose connection was dropped during a long pause, is a new request
@@ -41,6 +50,7 @@ use jatayu_service::speech::render::{Recorder, at_rate, recording_rate};
 use jatayu_service::speech::synth::Speech;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -49,14 +59,25 @@ pub const AUDIO_ROUTE: &str = crate::wire::path::LISTEN_AUDIO;
 /// Where a stream's timeline is.
 pub const TIMELINE_ROUTE: &str = crate::wire::path::LISTEN_TIMELINE;
 
-/// How many pieces of audio may wait to be sent: a few sentences. What holds
-/// the voice back when the browser has enough.
+/// How many pieces of audio may wait to be sent: a few sentences. The
+/// browser reads far ahead of what it plays; [`AHEAD`] is what holds the
+/// voice back.
 const QUEUED: usize = 4;
 
 /// How long a paused listener's connection is held, waiting for them to read
 /// on, before the reading is let go. A page that comes back after that asks
 /// again from where it was.
 const HELD: Duration = Duration::from_secs(30 * 60);
+
+/// How far past the listener a sentence may begin and still be sent.
+const AHEAD: Duration = Duration::from_secs(60);
+
+/// The fastest the player plays (`PLAYER_SPEEDS`): how fast a listener the
+/// page has not heard from lately is taken to be moving.
+const FASTEST: f64 = 2.5;
+
+/// How often a sentence waiting for the listener looks again.
+const PACE: Duration = Duration::from_millis(250);
 
 /// How long a timeline is kept once nothing has asked for it or written to
 /// it.
@@ -81,6 +102,12 @@ pub struct AudioQuery {
 #[derive(Debug, Deserialize)]
 pub struct TimelineQuery {
     pub stream: String,
+    /// Where the listener is, in milliseconds into the stream.
+    #[serde(default)]
+    pub at: Option<u64>,
+    /// Whether they are playing it (`1`) or have paused (`0`).
+    #[serde(default)]
+    pub playing: Option<u8>,
 }
 
 /// Where each sentence of a stream begins, and how the stream is going.
@@ -102,6 +129,34 @@ pub struct Timeline {
     pub done: bool,
     #[serde(skip)]
     touched: Option<Instant>,
+    /// Which request for this stream is the live one: a second asking for
+    /// the same name (a browser's probe, then its real request) starts its
+    /// own reading, and the first's marks are not mixed into it.
+    #[serde(skip)]
+    generation: u64,
+    /// What the page last said of the listener, and when.
+    #[serde(skip)]
+    heard: Option<Heard>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Heard {
+    at_ms: u64,
+    playing: bool,
+    when: Instant,
+}
+
+impl Timeline {
+    /// Where the listener is taken to be, a stream begun at `started`: what
+    /// the page last said, moved on at the fastest speed while it plays.
+    fn listener_ms(&self, started: Instant) -> u64 {
+        let moved = |since: Instant| (since.elapsed().as_secs_f64() * 1000.0 * FASTEST) as u64;
+        match self.heard {
+            None => moved(started),
+            Some(h) if h.playing => h.at_ms + moved(h.when),
+            Some(h) => h.at_ms,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -136,12 +191,18 @@ pub fn timeline_for(person: &str, name: &str) -> Arc<Mutex<Timeline>> {
     line
 }
 
-/// What `person`'s stream `name` has to say, if there is one.
-pub fn timeline(person: &str, name: &str) -> Option<Timeline> {
+/// What `person`'s stream `name` has to say, if there is one; told, first,
+/// where the listener is (`at`, in milliseconds into the stream) when the
+/// page says.
+pub fn timeline(person: &str, name: &str, at: Option<u64>, playing: bool) -> Option<Timeline> {
     let all = TIMELINES.lock().unwrap();
     let line = all.get(&format!("{person}/{name}"))?;
     let mut line = line.lock().unwrap();
-    line.touched = Some(Instant::now());
+    let now = Instant::now();
+    line.touched = Some(now);
+    if let Some(at_ms) = at {
+        line.heard = Some(Heard { at_ms, playing, when: now });
+    }
     Some(line.clone())
 }
 
@@ -164,6 +225,25 @@ pub fn scope_of(source: &ListenSource) -> jatayu_service::ctx::Scope {
 /// One piece of the file.
 pub type Chunk = Result<Vec<u8>, std::io::Error>;
 
+/// The file as the response's body: the pieces as they come, ending as a
+/// file ends once the reading has reached its end, and breaking off with an
+/// error when it stopped before that.
+fn body(
+    mut pieces: tokio::sync::mpsc::Receiver<Chunk>,
+    finished: Arc<AtomicBool>,
+) -> futures::stream::BoxStream<'static, Chunk> {
+    use futures::StreamExt;
+    futures::stream::poll_fn(move |cx| match pieces.poll_recv(cx) {
+        std::task::Poll::Ready(None) if !finished.swap(true, Ordering::SeqCst) => {
+            std::task::Poll::Ready(Some(Err(std::io::Error::other(
+                "the reading stopped before its end",
+            ))))
+        }
+        other => other,
+    })
+    .boxed()
+}
+
 /// Open the reading and start sending it: the session's audio into `out`, a
 /// sentence at a time, until it ends, the page stops reading, or `stop`
 /// fires (the vault locked, the browser signed out). Fails, before anything
@@ -174,94 +254,153 @@ pub async fn start(
     from: usize,
     timeline: Arc<Mutex<Timeline>>,
     stop: impl std::future::Future<Output = ()> + Send + 'static,
-) -> Result<tokio::sync::mpsc::Receiver<Chunk>, CommandError> {
-    if !Recorder::STREAMS {
-        let e = CommandError::new("unsupported", "this build cannot send audio as it is made");
-        timeline.lock().unwrap().error = Some(e.message.clone());
-        return Err(e);
-    }
-    let opened = match service.listen_open_from(source, 1.0, from).await {
-        Ok(opened) => opened,
-        Err(e) => {
-            timeline.lock().unwrap().error = Some(e.message.clone());
-            return Err(e);
-        }
-    };
-    {
+) -> Result<futures::stream::BoxStream<'static, Chunk>, CommandError> {
+    // Where this stream begins is known now, before the reading has opened
+    // -- which can take seconds -- so a skip asked for meanwhile counts
+    // from here and not from the top.
+    let generation = {
         let mut line = timeline.lock().unwrap();
-        line.title = opened.title.clone();
+        line.generation += 1;
         line.from = from;
-        line.notice = opened.notice;
         line.sentences.clear();
+        line.notice = None;
         line.error = None;
         line.done = false;
+        line.heard = None;
+        line.generation
+    };
+    let failed = |e: CommandError| {
+        let mut line = timeline.lock().unwrap();
+        if line.generation == generation {
+            line.error = Some(e.message.clone());
+        }
+        e
+    };
+    if !Recorder::STREAMS {
+        return Err(failed(CommandError::new(
+            "unsupported",
+            "this build cannot send audio as it is made",
+        )));
+    }
+    let opened = service.listen_open_from(source, 1.0, from).await.map_err(failed)?;
+    {
+        let mut line = timeline.lock().unwrap();
+        if line.generation == generation {
+            line.title = opened.title.clone();
+            line.notice = opened.notice;
+        }
     }
     let (tx, rx) = tokio::sync::mpsc::channel(QUEUED);
-    tokio::spawn(send(opened.link, opened.title, timeline, tx, stop));
-    Ok(rx)
+    let finished = Arc::new(AtomicBool::new(false));
+    let reading = Reading { title: opened.title, timeline, generation, finished: finished.clone() };
+    tokio::spawn(send(opened.link, reading, tx, stop));
+    Ok(body(rx, finished))
 }
 
-/// The session's audio into `out` as Ogg Opus, a page at each sentence's end.
-async fn send(
-    link: ListenLink,
+/// What the sending task keeps of its stream.
+struct Reading {
     title: String,
     timeline: Arc<Mutex<Timeline>>,
+    generation: u64,
+    /// Set once the whole reading has been sent, before the sender goes.
+    finished: Arc<AtomicBool>,
+}
+
+impl Reading {
+    /// Change the timeline, if this is still the stream it shows.
+    fn note(&self, change: impl FnOnce(&mut Timeline)) {
+        let mut line = self.timeline.lock().unwrap();
+        if line.generation == self.generation {
+            change(&mut line);
+        }
+    }
+}
+
+/// The session's audio into `out` as Ogg Opus, a page at each sentence's end,
+/// each no further ahead of the listener than [`AHEAD`].
+async fn send(
+    link: ListenLink,
+    reading: Reading,
     out: tokio::sync::mpsc::Sender<Chunk>,
     stop: impl std::future::Future<Output = ()> + Send + 'static,
 ) {
     let ListenLink { input, mut output } = link;
+    let started = Instant::now();
     let mut recorder: Option<Recorder> = None;
     // Where in the file each sentence sent and not yet announced begins: a
     // sentence's `Saying` follows its audio and comes before the next one's.
     let mut begun: VecDeque<u64> = VecDeque::new();
     tokio::pin!(stop);
     let mut finished = false;
-    loop {
+    'reading: loop {
+        // A stop -- the vault locked, the browser signed out -- is heard
+        // before anything else, and at every wait below.
         let next = tokio::select! {
-            next = output.recv() => next,
+            biased;
             () = &mut stop => break,
+            next = output.recv() => next,
         };
         match next {
             None => break,
             Some(ListenOutput::Play { utterance, samples, sample_rate }) => {
                 let made = match recorder.as_mut() {
                     Some(r) => Ok(r),
-                    None => Recorder::new(recording_rate(sample_rate), &title)
+                    None => Recorder::new(recording_rate(sample_rate), &reading.title)
                         .map(|r| recorder.insert(r)),
                 };
                 let recorder = match made {
                     Ok(r) => r,
                     Err(e) => {
-                        timeline.lock().unwrap().error = Some(e.message);
+                        reading.note(|line| line.error = Some(e.message));
                         break;
                     }
                 };
-                let rate = recorder.rate();
-                let samples = match at_rate(Speech { samples, sample_rate }, rate) {
+                let rate = u64::from(recorder.rate().max(1));
+                let samples = match at_rate(Speech { samples, sample_rate }, recorder.rate()) {
                     Ok(s) => s,
                     Err(e) => {
-                        timeline.lock().unwrap().error = Some(e.message);
+                        reading.note(|line| line.error = Some(e.message));
                         break;
                     }
                 };
-                begun.push_back(recorder.samples() * 1000 / u64::from(rate.max(1)));
+                let at_ms = recorder.samples() * 1000 / rate;
+                begun.push_back(at_ms);
                 if let Err(e) = recorder.push(&samples).and_then(|()| recorder.flush()) {
-                    timeline.lock().unwrap().error = Some(e.message);
+                    reading.note(|line| line.error = Some(e.message));
                     break;
                 }
                 let bytes = recorder.take();
-                // Waits while the browser has enough: that is what holds the
-                // voice back. A page that went away, or one that has not read
-                // anything for half an hour, ends it.
-                match tokio::time::timeout(HELD, out.send(Ok(bytes))).await {
-                    Ok(Ok(())) => {}
-                    _ => break,
+                // No further ahead of the listener than a minute: until then
+                // the session is not told this was played, so it makes no
+                // more. A page that has not moved for half an hour is let go.
+                let waiting = Instant::now();
+                loop {
+                    let listener = reading.timeline.lock().unwrap().listener_ms(started);
+                    if at_ms <= listener + AHEAD.as_millis() as u64 {
+                        break;
+                    }
+                    if waiting.elapsed() > HELD {
+                        break 'reading;
+                    }
+                    tokio::select! {
+                        biased;
+                        () = &mut stop => break 'reading,
+                        () = tokio::time::sleep(PACE) => {}
+                    }
+                }
+                let sent = tokio::select! {
+                    biased;
+                    () = &mut stop => false,
+                    sent = tokio::time::timeout(HELD, out.send(Ok(bytes))) => matches!(sent, Ok(Ok(()))),
+                };
+                if !sent {
+                    break;
                 }
                 let _ = input.send(ListenInput::Played { utterance });
             }
             Some(ListenOutput::Event(ListenEvent::Saying { index, .. })) => {
                 if let Some(at_ms) = begun.pop_front() {
-                    timeline.lock().unwrap().sentences.push(Mark { index, at_ms });
+                    reading.note(|line| line.sentences.push(Mark { index, at_ms }));
                 }
             }
             Some(ListenOutput::Event(ListenEvent::Trouble { message })) => {
@@ -269,7 +408,7 @@ async fn send(
             }
             Some(ListenOutput::Event(ListenEvent::Ended { error })) => {
                 finished = error.is_none();
-                timeline.lock().unwrap().error = error;
+                reading.note(|line| line.error = error);
                 break;
             }
             Some(_) => {}
@@ -279,15 +418,19 @@ async fn send(
     // The end of the file, so the player knows it has heard all of it.
     if finished && let Some(recorder) = recorder {
         match recorder.finish() {
-            Ok(rest) => {
-                let _ = out.send(Ok(rest.bytes)).await;
+            Ok(rest) => finished = out.send(Ok(rest.bytes)).await.is_ok(),
+            Err(e) => {
+                tracing::info!(error = %e.message, "could not end a reading's file");
+                finished = false;
             }
-            Err(e) => tracing::info!(error = %e.message, "could not end a reading's file"),
         }
     }
-    let mut line = timeline.lock().unwrap();
-    line.done = finished;
-    line.touched = Some(Instant::now());
+    // Read by the body once `out` is gone: a file's end, or a break.
+    reading.finished.store(finished, Ordering::SeqCst);
+    reading.note(|line| {
+        line.done = finished;
+        line.touched = Some(Instant::now());
+    });
 }
 
 #[cfg(test)]
@@ -322,9 +465,65 @@ mod tests {
     fn timelines_are_each_persons_own() {
         let mine = timeline_for("me", "s1");
         mine.lock().unwrap().sentences.push(Mark { index: 3, at_ms: 0 });
-        assert_eq!(timeline("me", "s1").unwrap().sentences, [Mark { index: 3, at_ms: 0 }]);
-        assert!(timeline("you", "s1").is_none(), "another person's stream of the same name");
+        assert_eq!(
+            timeline("me", "s1", None, false).unwrap().sentences,
+            [Mark { index: 3, at_ms: 0 }]
+        );
+        assert!(
+            timeline("you", "s1", None, false).is_none(),
+            "another person's stream of the same name"
+        );
         let again = timeline_for("me", "s1");
         assert!(Arc::ptr_eq(&mine, &again), "asking again is the same stream");
+    }
+
+    #[test]
+    fn the_listener_is_where_the_page_said_moved_on_while_playing() {
+        let started = Instant::now() - Duration::from_secs(10);
+        let mut line = Timeline::default();
+        let unheard = line.listener_ms(started);
+        assert!(unheard >= 25_000, "not heard from: the fastest speed since the start ({unheard})");
+        line.heard = Some(Heard {
+            at_ms: 4_000,
+            playing: false,
+            when: Instant::now() - Duration::from_secs(60),
+        });
+        assert_eq!(line.listener_ms(started), 4_000, "paused: where it was left");
+        line.heard = Some(Heard {
+            at_ms: 4_000,
+            playing: true,
+            when: Instant::now() - Duration::from_secs(2),
+        });
+        let moving = line.listener_ms(started);
+        assert!((8_900..=9_200).contains(&moving), "playing: on at the fastest speed ({moving})");
+    }
+
+    #[test]
+    fn a_report_of_where_the_listener_is_is_kept_with_the_stream() {
+        let line = timeline_for("reporter", "s9");
+        assert!(timeline("reporter", "s9", Some(1_234), false).is_some());
+        let heard = line.lock().unwrap().heard.expect("kept");
+        assert_eq!((heard.at_ms, heard.playing), (1_234, false));
+    }
+
+    #[tokio::test]
+    async fn a_stream_cut_short_breaks_off_and_one_heard_to_the_end_ends() {
+        use futures::StreamExt;
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let finished = Arc::new(AtomicBool::new(false));
+        let mut cut = body(rx, finished);
+        tx.send(Ok(vec![1])).await.unwrap();
+        drop(tx);
+        assert_eq!(cut.next().await.unwrap().unwrap(), [1]);
+        assert!(cut.next().await.unwrap().is_err(), "an error, not an end");
+        assert!(cut.next().await.is_none());
+
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let finished = Arc::new(AtomicBool::new(true));
+        let mut whole = body(rx, finished);
+        tx.send(Ok(vec![2])).await.unwrap();
+        drop(tx);
+        assert_eq!(whole.next().await.unwrap().unwrap(), [2]);
+        assert!(whole.next().await.is_none(), "the end of the file");
     }
 }

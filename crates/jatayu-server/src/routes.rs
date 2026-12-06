@@ -1197,11 +1197,8 @@ async fn listen_audio(
     let timeline = stream::timeline_for(&rt.id.to_string(), &name);
     let holder = Holder::of(transport, &ctx, &headers);
     let stop = disallowed(server.clone(), holder, rt.clone());
-    let chunks =
+    let body =
         stream::start(rt.service.clone(), source, q.from.unwrap_or(0), timeline, stop).await?;
-    let body = futures::stream::unfold(chunks, |mut chunks| async move {
-        chunks.recv().await.map(|chunk| (chunk, chunks))
-    });
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, jatayu_service::speech::render::Recorder::MIME)
@@ -1215,7 +1212,9 @@ async fn listen_audio(
 }
 
 /// `GET /v1/listen/timeline?stream=…`: where each sentence of a stream begins,
-/// its title, and how it is going. A media route, as the audio is.
+/// its title, and how it is going; told, with `at` and `playing`, where the
+/// listener is, which paces the stream. A media route, as the audio is: the
+/// report is kept in memory with the stream and writes nothing.
 async fn listen_timeline(
     State((server, transport)): Ctxt,
     headers: HeaderMap,
@@ -1225,7 +1224,7 @@ async fn listen_timeline(
     let Authed { rt, .. } = authenticate_media(&server, transport, &headers).await?;
     let name = stream::stream_name(Some(&q.stream))
         .ok_or_else(|| CommandError::new("invalid", "not a stream's name"))?;
-    let line = stream::timeline(&rt.id.to_string(), &name)
+    let line = stream::timeline(&rt.id.to_string(), &name, q.at, q.playing.unwrap_or(0) == 1)
         .ok_or_else(|| CommandError::new("not_found", "no such stream"))?;
     let json =
         serde_json::to_vec(&line).map_err(|e| CommandError::new("internal", e.to_string()))?;
