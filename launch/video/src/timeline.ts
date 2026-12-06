@@ -42,78 +42,82 @@ export type SceneId =
 export type SceneSpec = { id: SceneId; duration: number; vo: VoCue[]; marks?: Record<string, number> }
 
 // ---------------------------------------------------------------- film (16:9)
+// Paced for reading (Dec 5 review: "moves too fast"): voice lines keep their
+// natural speed, the breaths between them, the holds on finished states and
+// the roll call's beats are about a fifth longer than the first cut.
 export const FILM: SceneSpec[] = [
-  { id: 'open', duration: 240, vo: [{ id: 'j01_morning', at: 14 }], marks: { homeIn: 40, titleIn: 186 } },
-  // 7 apps x 54 frames, 12 lead, 12 tail. Beat i starts at 12 + i*54.
-  { id: 'roll', duration: 402, vo: [], marks: { lead: 12, beat: 54 } },
-  { id: 'turn', duration: 132, vo: [], marks: { line1: 22, line2: 62 } },
+  { id: 'open', duration: 270, vo: [{ id: 'j01_morning', at: 16 }], marks: { homeIn: 46, titleIn: 212 } },
+  // 7 apps x 66 frames (2.2 s), 12 lead, 18 tail. Beat i starts at 12 + i*66.
+  { id: 'roll', duration: 492, vo: [], marks: { lead: 12, beat: 66 } },
+  { id: 'turn', duration: 215, vo: [], marks: { line1: 26, line2: 92 } },
   {
     id: 'sunday',
-    duration: 525,
+    duration: 590,
     vo: [
-      { id: 'j02_weekly', at: 12 },
-      { id: 's01_keepfree', at: 420 },
+      { id: 'j02_weekly', at: 20 },
+      { id: 's01_keepfree', at: 445 },
     ],
-    marks: { blockLands: 482 },
+    marks: { blockLands: 520 },
   },
   {
     id: 'monday',
-    duration: 830,
+    duration: 920,
     vo: [
-      { id: 'p01_podcast', at: 8, speaker: true },
-      { id: 's02_stoics', at: 272 },
-      { id: 'j03_seneca', at: 401 },
-      { id: 's03_bringup', at: 644 },
-      { id: 'j04_added', at: 734 },
+      { id: 'p01_podcast', at: 10, speaker: true },
+      { id: 's02_stoics', at: 300 },
+      { id: 'j03_seneca', at: 438 },
+      { id: 's03_bringup', at: 692 },
+      { id: 'j04_added', at: 790 },
     ],
     // voice mode starts (episode pauses) just after the podcast's cut
-    marks: { voiceStart: 262, journalFlashIn: 540, journalFlashOut: 630, cardAdded: 736 },
+    marks: { voiceStart: 263, journalFlashIn: 580, journalFlashOut: 676, cardAdded: 792 },
   },
-  { id: 'tuesday', duration: 210, vo: [], marks: { typeStart: 18, replyStart: 82 } },
-  { id: 'thursday', duration: 450, vo: [], marks: { card: 0, notes: 130, mail: 270 } },
+  { id: 'tuesday', duration: 255, vo: [], marks: { typeStart: 24, replyStart: 104 } },
+  { id: 'thursday', duration: 650, vo: [], marks: { card: 0, notes: 165, mail: 335 } },
   {
     id: 'friday',
-    duration: 705,
+    duration: 850,
     vo: [
-      { id: 'j05_call', at: 190, phone: true },
-      { id: 's04_yes', at: 478 },
-      { id: 'j06_approve', at: 530, phone: true },
+      { id: 'j05_call', at: 228, phone: true },
+      { id: 's04_yes', at: 522 },
+      { id: 'j06_approve', at: 580, phone: true },
     ],
-    marks: { walk: 96, ring: 118, accept: 178, chat: 592, tap: 640, sent: 658, caption: 650 },
+    marks: { walk: 130, ring: 155, accept: 215, chat: 690, tap: 745, sent: 765, caption: 760 },
   },
-  { id: 'private', duration: 243, vo: [], marks: { lockClick: 24, line1: 40, line2: 112, line3: 168 } },
-  { id: 'close', duration: 180, vo: [], marks: { tagIn: 14, cardIn: 84 } },
+  { id: 'private', duration: 285, vo: [], marks: { lockClick: 28, line1: 48, line2: 132, line3: 200 } },
+  // The end card also says "Private and encrypted. On your computer."
+  { id: 'close', duration: 300, vo: [], marks: { tagIn: 16, cardIn: 140 } },
 ]
 
 // ------------------------------------------------------- social cut (9:16)
 export const SOCIAL: SceneSpec[] = [
-  { id: 'open', duration: 215, vo: [{ id: 'j01_morning', at: 6 }], marks: { homeIn: 20, titleIn: 165 } },
-  { id: 'roll', duration: 198, vo: [], marks: { lead: 6, beat: 27 } },
-  { id: 'turn', duration: 86, vo: [], marks: { line1: 10, line2: 38 } },
+  { id: 'open', duration: 230, vo: [{ id: 'j01_morning', at: 8 }], marks: { homeIn: 22, titleIn: 175 } },
+  { id: 'roll', duration: 246, vo: [], marks: { lead: 6, beat: 33 } },
+  { id: 'turn', duration: 120, vo: [], marks: { line1: 12, line2: 50 } },
   {
     id: 'monday',
-    duration: 490,
+    duration: 530,
     vo: [
       // "...and people love to say the Stoics were all about control—" (cut after 'control', 3.3 s)
       { id: 'p01_podcast', at: 4, speaker: true, trim: 102 },
-      { id: 's02_stoics', at: 116 },
-      { id: 'j03_seneca', at: 245 },
+      { id: 's02_stoics', at: 122 },
+      { id: 'j03_seneca', at: 258 },
     ],
-    marks: { voiceStart: 106, journalFlashIn: 370, journalFlashOut: 468 },
+    marks: { voiceStart: 110, journalFlashIn: 384, journalFlashOut: 476 },
   },
-  { id: 'tuesday', duration: 160, vo: [], marks: { typeStart: 8, replyStart: 52 } },
-  { id: 'thursday', duration: 180, vo: [], marks: { card: 0, notes: 86, mail: -1 } },
+  { id: 'tuesday', duration: 185, vo: [], marks: { typeStart: 10, replyStart: 66 } },
+  { id: 'thursday', duration: 215, vo: [], marks: { card: 0, notes: 105, mail: -1 } },
   {
     id: 'friday',
-    duration: 500,
+    duration: 600,
     vo: [
-      { id: 'j05_call', at: 40, phone: true },
-      { id: 's04_yes', at: 326 },
-      { id: 'j06_approve', at: 376, phone: true },
+      { id: 'j05_call', at: 46, phone: true },
+      { id: 's04_yes', at: 340 },
+      { id: 'j06_approve', at: 398, phone: true },
     ],
-    marks: { walk: -1, ring: 0, accept: 30, chat: 420, tap: 444, sent: 456, caption: 440 },
+    marks: { walk: -1, ring: 0, accept: 34, chat: 505, tap: 535, sent: 550, caption: 530 },
   },
-  { id: 'close', duration: 150, vo: [], marks: { tagIn: 8, cardIn: 70 } },
+  { id: 'close', duration: 225, vo: [], marks: { tagIn: 10, cardIn: 105 } },
 ]
 
 export const total = (specs: SceneSpec[]) => specs.reduce((a, s) => a + s.duration, 0) - (specs.length - 1) * XFADE

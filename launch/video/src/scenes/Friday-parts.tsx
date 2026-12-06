@@ -5,6 +5,7 @@ import { Caption } from '../components/Caption'
 import { Mark } from '../components/Mark'
 import { clamp, fall, glide, rise } from '../lib/ease'
 import { color, font } from '../theme'
+import type { SceneSpec } from '../timeline'
 import j05 from '../../public/audio/vo/j05_call.json'
 import s04 from '../../public/audio/vo/s04_yes.json'
 import j06 from '../../public/audio/vo/j06_approve.json'
@@ -81,6 +82,51 @@ export function callLevel(f: number, cues: { j05: number; s04: number; j06: numb
 export const vo = { j05: j05 as Words, s04: s04 as Words, j06: j06 as Words }
 /** Scene frame at which word `i` of a clip starting at `at` begins. */
 export const wordAt = (w: Words, at: number, i: number) => at + Math.round(w.words[i].start * 30)
+
+/** Frames the approval is on screen, still, before the tap (about 1.5 s). */
+const READ = 46
+/** Frames the closing line is on screen at least (2.5 s). */
+const LINE = 76
+
+/**
+ * Every beat of the scene in scene frames, from the cut's marks and voice
+ * cues (the same rules for the film and the tall cut).
+ */
+export function fridayTimes(spec: SceneSpec) {
+  const m = spec.marks ?? {}
+  const cue = (id: string) => spec.vo.find((c) => c.id === id)?.at ?? 0
+  const J5 = cue('j05_call')
+  const S4 = cue('s04_yes')
+  const J6 = cue('j06_approve')
+  const desk = (m.walk ?? -1) >= 0
+  const tap = m.tap
+  // The approval opens at its mark, or earlier if that leaves less than READ
+  // to read it before the tap -- but never before Jatayu has said "chat".
+  const chatWord = wordAt(vo.j06, J6, vo.j06.words.length - 1)
+  const chat = Math.max(chatWord + 2, Math.min(m.chat, tap - READ))
+  return {
+    J5,
+    S4,
+    J6,
+    desk,
+    walk: desk ? m.walk : 0,
+    ring: m.ring,
+    accept: m.accept,
+    chat,
+    tap,
+    sent: m.sent,
+    // the line at its mark, but up for at least LINE frames before the end
+    caption: Math.min(m.caption, spec.duration - LINE),
+    // the proposals come up as the call starts and stay, findings and all,
+    // through the question, leaving on Sam's "Yes, do that."
+    inAt: J5 + 2,
+    outAt: wordAt(vo.s04, S4, 2) + 4,
+    sweepAt: wordAt(vo.j05, J5, 1), // "read"
+    pickAt: wordAt(vo.j05, J5, 5), // "second"
+    fitsAt: wordAt(vo.j05, J5, 6), // "fits"
+    clashAt: wordAt(vo.j05, J5, 12), // "clashes"
+  }
+}
 
 // ------------------------------------------------------------- the walk
 
@@ -291,7 +337,8 @@ export const Findings: React.FC<{
   clashAt: number
   findings: boolean
   textSize?: number
-}> = ({ w, inAt, outAt, sweepAt, pickAt, fitsAt, clashAt, findings, textSize = 40 }) => {
+  gap?: number
+}> = ({ w, inAt, outAt, sweepAt, pickAt, fitsAt, clashAt, findings, textSize = 40, gap = 40 }) => {
   const f = useCurrentFrame()
   if (f < inAt - 1 || f > outAt + 16) return null
   const s = w / CROP.w
@@ -359,7 +406,7 @@ export const Findings: React.FC<{
         )}
       </AppWindow>
       {findings && (
-        <div style={{ marginTop: 40, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div style={{ marginTop: gap, display: 'flex', flexDirection: 'column', gap: 18 }}>
           <Finding at={fitsAt} good text="Fits the budget." size={textSize} stagger={5} />
           <Finding at={clashAt} good={false} text="Clashes with your trip in March." size={textSize} stagger={6} />
         </div>

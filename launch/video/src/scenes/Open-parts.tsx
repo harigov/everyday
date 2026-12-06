@@ -152,11 +152,15 @@ export const RevealLines: React.FC<{
 
 // ---------------------------------------------------------------- the title
 
+/** Frames from a TitleLockup's start until the wing and the word are whole. */
+export const TITLE_FORM = 36
+
 /**
  * The film's title: the gold wing and "Jatayu". The wing is revealed by a
  * soft diagonal light from its root to its tips while it un-blurs; the
  * letters rise one by one as the tracking settles; one slow sheen passes
- * over the wing once it is whole. `at` is the frame the title starts.
+ * over the wing once it is whole. `at` is the frame the title starts; it is
+ * whole TITLE_FORM frames later.
  */
 export const TitleLockup: React.FC<{ at: number; markSize: number; wordSize: number; vertical?: boolean; gap?: number }> = ({
   at,
@@ -168,14 +172,15 @@ export const TitleLockup: React.FC<{ at: number; markSize: number; wordSize: num
   const f = useCurrentFrame()
   const t = f - at
   if (t < -1) return null
-  const mIn = prog(t, 0, 30, rise)
-  const wipe = interpolate(t, [0, 30], [-40, 140], { ...clamp, easing: glide })
-  const sheen = interpolate(t, [26, 58], [-60, 160], { ...clamp, easing: glide })
-  const wordDelay = vertical ? 8 : 7
-  const track = interpolate(t, [wordDelay, wordDelay + 40], [0.05, -0.015], { ...clamp, easing: rise })
-  const breathe = 1 + 0.025 * prog(t, 0, 90, glide)
-  const wIn = prog(t, wordDelay, 26, rise)
-  const wWipe = interpolate(t, [wordDelay, wordDelay + 26], [-12, 120], { ...clamp, easing: glide })
+  const mIn = prog(t, 0, 32, rise)
+  const wipe = interpolate(t, [0, 32], [-40, 140], { ...clamp, easing: glide })
+  const sheen = interpolate(t, [32, 74], [-60, 160], { ...clamp, easing: glide })
+  const wordDelay = 8
+  const wordDur = TITLE_FORM - wordDelay
+  const track = interpolate(t, [wordDelay, wordDelay + 46], [0.05, -0.015], { ...clamp, easing: rise })
+  const breathe = 1 + 0.025 * prog(t, 0, 110, glide)
+  const wIn = prog(t, wordDelay, wordDur, rise)
+  const wWipe = interpolate(t, [wordDelay, wordDelay + wordDur], [-12, 120], { ...clamp, easing: glide })
   const g = gap ?? (vertical ? markSize * 0.16 : markSize * 0.16)
   return (
     <div

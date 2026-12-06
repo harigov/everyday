@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { AbsoluteFill, Img, staticFile, useCurrentFrame } from 'remotion'
 import j03 from '../../public/audio/vo/j03_seneca.json'
+import p01 from '../../public/audio/vo/p01_podcast.json'
 import j04 from '../../public/audio/vo/j04_added.json'
 import s02 from '../../public/audio/vo/s02_stoics.json'
 import s03 from '../../public/audio/vo/s03_bringup.json'
@@ -37,55 +38,89 @@ const R = {
   titleBase: 394,
 }
 
-const endOf = (words: Word[], at: number) => at + Math.ceil(words[words.length - 1].end * 30)
+const FPS = 30
+const endOf = (words: Word[], at: number) => at + Math.ceil(words[words.length - 1].end * FPS)
 
+// Paced for reading (Dec 5 review: "moves too fast"). Everything below is
+// derived from the cues and marks in the timeline: the voice lines play at
+// their own speed, the text in the rail follows them word for word, captured
+// sequences run at 1x (the search and talking-point cards at most 1.5x), each
+// camera move takes at least 1.2 s with `glide`, one per idea, and each reply
+// is held, finished, for over a second before anything moves on.
 function plan(spec: SceneSpec, tall: boolean) {
-  const at = (id: string) => spec.vo.find((c) => c.id === id)?.at
+  const cue = (id: string) => spec.vo.find((c) => c.id === id)
   const m = spec.marks ?? {}
   const D = spec.duration
-  const S2 = at('s02_stoics')!
-  const J3 = at('j03_seneca')!
-  const S3 = at('s03_bringup')
-  const J4 = at('j04_added')
-  const vs = m.voiceStart
-  const click = vs - 2
+  const P01 = cue('p01_podcast')!
+  const S2 = cue('s02_stoics')!.at
+  const J3 = cue('j03_seneca')!.at
+  const S3 = cue('s03_bringup')?.at
+  const J4 = cue('j04_added')?.at
   const fi = m.journalFlashIn
   const fo = m.journalFlashOut
 
-  // turn 1: the bar works it out as Sam finishes; the reply follows the voice
-  const s2End = endOf(s02.words, S2)
-  const t0 = s2End - 5
-  const t8 = s2End + 1
-  const t42 = Math.max(J3 + 2, t8 + 8)
-  const j3End = endOf(j03.words, J3)
+  // Clara is cut off mid-sentence: that cut is Sam's click on "Ask about
+  // this" (it pauses the episode), so the click lands on it, never after.
+  const cut = P01.at + (P01.trim ?? Math.round(p01.words[p01.words.length - 1].end * FPS))
+  const click = Math.min(cut - 2, (m.voiceStart ?? cut) - 2)
+  const vs = click + 1
 
-  const flyA = tall ? 30 : 64
-  const flyB = flyA + (tall ? 30 : 36)
+  // the artwork alone while Clara starts, then it flies into the panel
+  const flyA = P01.at + (tall ? 24 : 62)
+  const flyB = flyA + (tall ? 36 : 42)
+  const curIn = click - (tall ? 38 : 44)
+  const curAt = click - (tall ? 8 : 10)
+
+  // turn 1: the bar works it out as Sam finishes (the search card at 1.44x),
+  // and the reply follows the voice word for word
+  const t42 = J3 + 2
+  const t34 = t42 - 3
+  const t8 = t34 - 18
+  const t0 = t8 - 6
+  const j3End = endOf(j03.words, J3)
+  const hear1 = S2 - 3
+
+  // camera beats: the rail opens (out), Sam asks (a slow push to the bar),
+  // the turn lands (up to the conversation)
+  const rev0 = click + 4
+  const rev1 = click + 48
+  const up1 = J3 + 12
+  const up0 = Math.max(rev1 + 30, up1 - 42)
 
   const turn1 = (f: number) => {
     if (f >= j3End) return Math.min(99, 88 + (f - j3End))
-    if (f < t42) return pl(f, [[t0, 0], [t8, 8], [t42, 42]])
+    if (f < t42) return pl(f, [[t0, 0], [t8, 8], [t34, 34], [t42, 42]])
     const n = wordsSaid(j03.words, f, J3)
-    return n === 0 ? 42 : 44 + 2 * (Math.min(19, n) - 1)
+    return n === 0 ? 42 : 44 + 2 * (Math.min(j03.words.length, n) - 1)
   }
-  const podcast = (f: number) => Math.min(74, Math.max(0, tall ? f - 40 : (f - 108) * 0.5))
+  // the clock runs on until the click (half speed in the film, where the
+  // panel is on screen for five seconds and the sequence holds 2.5)
+  const podcast = (f: number) => Math.min(74, Math.max(0, tall ? f - (click - 70) : (f - (click - 148)) * 0.5))
 
   const groups: Layer[][] = [
     retimed(`${SHOT}/podcast-playing`, podcast, 0, vs + 6),
-    still(`${SHOT}/voice-listening.png`, click + 1, vs + 6, 6),
-    retimed(`${SHOT}/hearing-1`, (f) => (f - (vs + 6)) % 33, vs + 6, t0),
+    still(`${SHOT}/voice-listening.png`, vs, hear1, 6),
+    retimed(`${SHOT}/hearing-1`, (f) => (f - hear1) % 33, hear1, t0),
   ]
 
-  let u = { u0: 0, u6: 0, u16: 0, u30: 0, u38: 0, j4End: 0 }
+  let u = { u0: 0, u6: 0, u16: 0, u30: 0, u38: 0, j4End: 0, dn0: 0, dn1: 0 }
   if (S3 !== undefined && J4 !== undefined) {
     const s3End = endOf(s03.words, S3)
     const cardAdded = m.cardAdded ?? J4 + 2
-    u = { u0: s3End - 8, u6: s3End - 2, u16: s3End + 3, u30: cardAdded - 1, u38: cardAdded + 1, j4End: endOf(j04.words, J4) }
+    const u30 = cardAdded - 1
+    const u16 = u30 - 12
+    const u6 = Math.min(u16 - 7, s3End - 1)
+    // the full first reply stays on screen (drifting) for over a second once
+    // the journal card has gone; then down, landing as Sam's second line and
+    // the talking-point card do
+    const dn1 = Math.max(fo + 40 + 48, u16 + 3)
+    const dn0 = Math.max(fo + 40, dn1 - 52)
+    u = { u0: u6 - 5, u6, u16, u30, u38: cardAdded + 1, j4End: endOf(j04.words, J4), dn0, dn1 }
     const turn2 = (f: number) => {
       if (f >= u.j4End) return Math.min(73, 60 + (f - u.j4End))
       if (f < u.u38) return pl(f, [[u.u0, 0], [u.u6, 6], [u.u16, 16], [u.u30, 30], [u.u38, 38]])
       const n = wordsSaid(j04.words, f, J4)
-      return n === 0 ? 38 : 40 + 2 * (Math.min(8, n) - 1)
+      return n === 0 ? 38 : 40 + 2 * (Math.min(j04.words.length, n) - 1)
     }
     groups.push(
       retimed(`${SHOT}/turn-1`, turn1, t0, j3End + 4),
@@ -103,40 +138,40 @@ function plan(spec: SceneSpec, tall: boolean) {
     ? [
         { at: flyA, cx: 2470, cy: 640, s: 1.2 },
         { at: click - 6, cx: 2470, cy: 560, s: 1.22 },
-        { at: click + 6, cx: 2470, cy: 560, s: 1.22 },
+        { at: rev0, cx: 2470, cy: 560, s: 1.22 },
         // the rail in the panel's place, listening
-        { at: vs + 30, cx: 2400, cy: 936, s: 0.66 },
+        { at: rev1, cx: 2400, cy: 936, s: 0.66 },
+        { at: up0, cx: 2400, cy: 950, s: 0.7 },
         // in to the top as Sam finishes, so the turn lands in frame
-        { at: t8 - 2, cx: 2460, cy: 560, s: 1.12 },
-        { at: t42 + 10, cx: 2460, cy: 548, s: 1.17 },
-        { at: fi, cx: 2460, cy: 540, s: 1.21 },
+        { at: up1, cx: 2460, cy: 560, s: 1.12 },
+        { at: fi, cx: 2460, cy: 548, s: 1.18 },
         { at: D, cx: 2460, cy: 540, s: 1.24 },
       ]
     : [
         { at: flyA, cx: 1980, cy: 640, zoom: 1.6 },
-        { at: click - 26, cx: 2110, cy: 560, zoom: 1.85 },
-        { at: click + 4, cx: 2110, cy: 560, zoom: 1.86 },
-        { at: click + 34, cx: 1508, cy: 900, zoom: 1.05 },
-        // push toward the Listening bar while Sam asks
-        { at: t0 - 4, cx: 1980, cy: 1238, zoom: 1.6 },
+        { at: click - 24, cx: 2110, cy: 560, zoom: 1.85 },
+        { at: rev0, cx: 2110, cy: 560, zoom: 1.86 },
+        // out: the rail has opened beside the episode
+        { at: rev1, cx: 1640, cy: 980, zoom: 1.18 },
+        // a slow push toward the Listening bar while Sam asks
+        { at: up0, cx: 1960, cy: 1200, zoom: 1.5 },
         // up to the conversation as it lands (mascot, question, reply)
-        { at: t42 + 10, cx: 2270, cy: 478, zoom: 2.3, dip: 0.16 },
+        { at: up1, cx: 2270, cy: 478, zoom: 2.3, dip: 0.14 },
         { at: fi - 4, cx: 2270, cy: 488, zoom: 2.36 },
-        { at: fo, cx: 2270, cy: 500, zoom: 2.4 },
+        { at: fo + 4, cx: 2270, cy: 500, zoom: 2.4 },
         ...(S3 !== undefined
           ? [
-              // drift down: room below the reply for the next turn
-              { at: u.u6, cx: 2270, cy: 585, zoom: 2.36 },
-              // down to the talking point and the answer
-              { at: u.u38 + 12, cx: 2260, cy: 945, zoom: 2.3 },
-              { at: D, cx: 2267, cy: 965, zoom: 2.4 },
+              { at: u.dn0, cx: 2270, cy: 540, zoom: 2.38 },
+              // down to Sam's second line, the talking point and the answer
+              { at: u.dn1, cx: 2262, cy: 930, zoom: 2.3 },
+              { at: D, cx: 2267, cy: 960, zoom: 2.4 },
             ]
-          : [{ at: D, cx: 2270, cy: 500, zoom: 2.45 }]),
+          : [{ at: D, cx: 2270, cy: 505, zoom: 2.4 }]),
       ]
 
   const cursor: CursorKey[] = [
-    { at: click - 34, x: 2470, y: 1080 },
-    { at: click - 8, x: R.ask.x, y: R.ask.y },
+    { at: curIn, x: 2470, y: 1080 },
+    { at: curAt, x: R.ask.x, y: R.ask.y },
     { at: click, x: R.ask.x, y: R.ask.y, click: true },
   ]
 
@@ -144,15 +179,15 @@ function plan(spec: SceneSpec, tall: boolean) {
   const jcam: CK[] = tall
     ? [
         { at: fi - 6, cx: 2148, cy: 512, s: 0.758 },
-        { at: fo + 8, cx: 2148, cy: 500, s: 0.776 },
+        { at: fo, cx: 2148, cy: 500, s: 0.776 },
       ]
     : [
         { at: fi - 6, cx: 2150, cy: 556, s: 0.92 },
-        { at: fo + 8, cx: 2140, cy: 530, s: 1.0 },
+        { at: fo, cx: 2140, cy: 530, s: 1.0 },
       ]
 
   return {
-    D, S3, J3, J4, vs, click, fi, fo, t0, t42, j3End, flyA, flyB, layers, cam, cursor, jcam,
+    D, S3, J3, J4, vs, click, curIn, fi, fo, t0, t42, j3End, flyA, flyB, up0, layers, cam, cursor, jcam,
     cardAdded: m.cardAdded,
     // the words "Seneca" and "time" in "...about Seneca and time..."
     sayS: wordAt(j03.words, 12, J3),
@@ -169,7 +204,7 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
   const W = tall ? { x: 40, y: 220, w: 1000, h: 1100 } : { x: 180, y: 52, w: 1560, h: 975 }
   const FR: Frame = { ...IMG, vw: W.w, vh: W.h }
   const winIn = prog(f, P.flyA - 6, 28, rise)
-  const flash = envelope(f, P.fi - 4, P.fo + 8, 14, 14)
+  const flash = envelope(f, P.fi - 4, P.fo + 2, 14, 14)
   const wsc = (1.04 - 0.04 * winIn) * (1 - 0.03 * flash)
   const place = { x: W.x, y: W.y, sc: wsc, ox: W.x + W.w / 2, oy: W.y + W.h / 2 }
   const cam = camPath(f, P.cam, FR)
@@ -191,7 +226,7 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
 
   // cursor (drawn by us so it can fade in and out)
   const cur = cursorAt(f, P.cursor)
-  const curO = prog(f, P.click - 34, 8, rise) * (1 - prog(f, P.click + 12, 10, fall))
+  const curO = prog(f, P.curIn, 8, rise) * (1 - prog(f, P.click + 12, 10, fall))
   const curP = cur ? mapPoint(cur, cam, IMG.imgW, W.w, W.h) : null
 
   // journal card
@@ -199,8 +234,9 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
   const JFR: Frame = { ...IMG, vw: J.w, vh: J.h }
   const jc = camPath(f, P.jcam, JFR)
   const tool = rectToScreen(R.toolCard, cam, FR, place)
+  // up from the search card on "You wrote...", gone by the flash's end
   const jin = prog(f, P.fi - 4, 18, rise)
-  const jout = prog(f, P.fo - 8, 14, fall)
+  const jout = prog(f, P.fo - 14, 14, fall)
   const jp = jin * (1 - jout)
   const j0 = { cx: tool.x + tool.w / 2, cy: tool.y + tool.h / 2, sc: tool.w / J.w }
   const jsc = lerp(j0.sc, 1, jp)
@@ -214,12 +250,12 @@ export const Monday: React.FC<SceneProps> = ({ spec }) => {
   }
 
   // the talking point card landing (film)
-  const tpO = P.cardAdded !== undefined ? envelope(f, P.cardAdded, P.cardAdded + 54, 5, 22) * 0.85 : 0
+  const tpO = P.cardAdded !== undefined ? envelope(f, P.cardAdded, P.cardAdded + 60, 5, 24) * 0.85 : 0
   const tpA = mapPoint({ x: R.talkingPoint.x, y: R.talkingPoint.y }, cam, IMG.imgW, W.w, W.h)
   const tpB = mapPoint({ x: R.talkingPoint.x + R.talkingPoint.w, y: R.talkingPoint.y + R.talkingPoint.h }, cam, IMG.imgW, W.w, W.h)
 
   // while the conversation is on, the episode page beside the rail steps back
-  const spot = prog(f, P.t0 - 10, 30, glide)
+  const spot = prog(f, P.up0, 36, glide)
   const railL = mapPoint({ x: 2096, y: 0 }, cam, IMG.imgW, W.w, W.h).x
 
   return (

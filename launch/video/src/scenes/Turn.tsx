@@ -10,11 +10,13 @@ import { Sfx } from './Open-parts'
 import type { SceneProps } from './registry'
 
 // 3. The turn. Every app from the roll call, floating as its own window,
-// glides in until the windows close into one tile-perfect mosaic -- which
-// becomes a single Jatayu window. "Everything you do, in one place." Then
-// the camera settles on the assistant beside it, whose empty rail says it
-// can read and change the journal, notes, tasks, calendar, library, mail,
-// health and files. "And one assistant who knows it all."
+// glides slowly in until the windows close into one tile-perfect mosaic --
+// which becomes a single Jatayu window. "Everything you do, in one place."
+// Then the camera settles on the assistant beside it, whose empty rail says
+// it can read and change the journal, notes, tasks, calendar, library, mail,
+// health and files. "And one assistant who knows it all." arrives under the
+// first line, which stays (a little quieter): the scene is too short to
+// show the two one after the other and still give each time to be read.
 
 const FILM_TILES = [
   'shots/roll-mail/thread.png',
@@ -51,10 +53,11 @@ type Geo = {
   radius: number
 }
 
+// The final window sits a little low so the two lines fit above it.
 const FILM_GEO: Geo = {
   cols: 3,
   rows: 3,
-  final: { cx: 960, cy: 634, w: 1240, h: 775 },
+  final: { cx: 960, cy: 652, w: 1200, h: 750 },
   spreadX: 800,
   rowsY: [318, 724, 1130],
   rowScale: [1.26, 1.32, 1.38],
@@ -63,7 +66,7 @@ const FILM_GEO: Geo = {
 const TALL_GEO: Geo = {
   cols: 2,
   rows: 4,
-  final: { cx: 540, cy: 1010, w: 960, h: 1200 },
+  final: { cx: 540, cy: 1112, w: 920, h: 1150 },
   spreadX: 700,
   rowsY: [570, 965, 1360, 1755],
   rowScale: [1.08, 1.12, 1.16, 1.2],
@@ -80,8 +83,8 @@ export const Turn: React.FC<SceneProps> = ({ spec }) => {
   const f = useCurrentFrame()
   const { tall } = useLayout()
   const D = spec.duration
-  const line1 = spec.marks?.line1 ?? 22
-  const line2 = spec.marks?.line2 ?? 62
+  const line1 = spec.marks?.line1 ?? 26
+  const line2 = spec.marks?.line2 ?? 80
   const g = tall ? TALL_GEO : FILM_GEO
   const tiles = tall ? TALL_TILES : FILM_TILES
   const merge = line2 - 8 // the mosaic closes here
@@ -90,23 +93,32 @@ export const Turn: React.FC<SceneProps> = ({ spec }) => {
   const th = fin.h / g.rows
 
   // the one window, fading in over the closed mosaic
-  const oneIn = prog(f, merge - 3, 10, inOut)
-  const settle = 1 - 0.012 * (1 - prog(f, merge - 3, 24, glide))
-  const sweep = interpolate(f, [merge - 6, merge + 16], [-30, 130], { ...clamp, easing: glide })
+  const oneIn = prog(f, merge - 4, 12, inOut)
+  const settle = 1 - 0.012 * (1 - prog(f, merge - 4, 30, glide))
+  const sweep = interpolate(f, [merge - 8, merge + 20], [-30, 130], { ...clamp, easing: glide })
 
+  // One glide to the assistant as its line arrives (>= 1.2 s), then a slow
+  // drift on the rail for the rest of the scene.
+  const camAt = Math.max(merge + 4, line2 - 4)
+  const camDur = Math.max(36, Math.min(44, D - camAt - 40))
   const cam: CamKey[] = tall
     ? [
         { at: 0, cx: 2160, cy: 900, zoom: 2 },
-        { at: line2 + 2, cx: 2190, cy: 880, zoom: 2.06 },
-        { at: line2 + 36, rect: RAIL_TOP, pad: 1.2 },
+        { at: camAt, cx: 2180, cy: 890, zoom: 2.04 },
+        { at: camAt + camDur, rect: RAIL_TOP, pad: 1.2 },
         { at: D, cx: 2400, cy: 600, zoom: 3.08, ease: (t) => t },
       ]
     : [
         { at: 0, full: true },
-        { at: line2 + 2, cx: 1460, cy: 900, zoom: 1.03 },
-        { at: line2 + 40, rect: RAIL_TOP, pad: 1.25 },
-        { at: D, cx: 2300, cy: 440, zoom: 2.34, ease: (t) => t },
+        { at: camAt, cx: 1450, cy: 900, zoom: 1.02 },
+        { at: camAt + camDur, rect: RAIL_TOP, pad: 1.25 },
+        { at: D, cx: 2300, cy: 440, zoom: 2.3, ease: (t) => t },
       ]
+
+  // the first line steps back a little when the second arrives
+  const quiet = 1 - 0.3 * prog(f, line2 + 4, 26, inOut)
+  const stagger = tall ? 2.6 : 3
+  const inDur = tall ? 18 : 20
 
   const cards = tiles.map((src, i) => {
     const r = Math.floor(i / g.cols)
@@ -211,24 +223,32 @@ export const Turn: React.FC<SceneProps> = ({ spec }) => {
           />
         </div>
 
-        {/* the words */}
-        <AbsoluteFill style={{ alignItems: 'center', top: tall ? 176 : 78, height: 'auto', bottom: 'auto' }}>
-          {tall ? (
-            <>
-              <Caption text={'Everything you do,\nin one place.'} variant="title" at={line1} until={line2 - 2} maxWidth={1000} style={{ position: 'absolute' }} />
-              <Caption text={'And one assistant\nwho knows it all.'} variant="title" at={line2} until={D - 2} accent={['assistant']} maxWidth={1000} style={{ position: 'absolute' }} />
-            </>
-          ) : (
-            <>
-              <Caption text="Everything you do, in one place." variant="title" at={line1} until={line2 - 2} style={{ position: 'absolute' }} />
-              <Caption text="And one assistant who knows it all." variant="title" at={line2} until={D - 2} accent={['assistant']} style={{ position: 'absolute' }} />
-            </>
-          )}
+        {/* the words: the second line arrives under the first */}
+        <AbsoluteFill style={{ alignItems: 'center', top: tall ? 150 : 62, height: 'auto', bottom: 'auto' }}>
+          <Caption
+            text={tall ? 'Everything you do,\nin one place.' : 'Everything you do, in one place.'}
+            variant="title"
+            at={line1}
+            stagger={stagger}
+            inDur={inDur}
+            maxWidth={tall ? 1000 : 1500}
+            style={{ position: 'absolute', opacity: quiet }}
+          />
+          <Caption
+            text={tall ? 'And one assistant\nwho knows it all.' : 'And one assistant who knows it all.'}
+            variant="title"
+            at={line2}
+            stagger={stagger}
+            inDur={inDur}
+            accent={['assistant']}
+            maxWidth={tall ? 1000 : 1500}
+            style={{ position: 'absolute', top: tall ? 186 : 94 }}
+          />
         </AbsoluteFill>
       </AbsoluteFill>
       <Sfx name="whoosh_slide" at={1} volume={0.42} />
       <Sfx name="card_pop" at={merge - 2} volume={0.32} />
-      <Sfx name="whoosh_soft" at={line2 + 2} volume={0.18} />
+      <Sfx name="whoosh_soft" at={camAt + 2} volume={0.18} />
     </Backdrop>
   )
 }

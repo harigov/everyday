@@ -6,8 +6,9 @@ import { clamp, fall, glide, rise } from '../lib/ease'
 import type { Rect } from '../lib/camera'
 import { color, font, type } from '../theme'
 
-// Helpers for the Thursday scene: a keyframe track, the panel card floating
-// over the desktop, the day label with a rolling clock, and SFX one-shots.
+// Helpers for the Thursday scene: a keyframe track, a time map for captured
+// sequences, the panel card floating over the desktop, the day label with a
+// rolling clock, and SFX one-shots.
 
 type Ease = (t: number) => number
 
@@ -22,14 +23,39 @@ export function track(f: number, pts: Array<[number, number]>, ease: Ease = glid
   return pts[pts.length - 1][1]
 }
 
-/** A captured cursor track (image px) turned into sparse film keys at `start`, played at `rate`. */
+/**
+ * A time map from film frames to captured frames: knots [film, captured],
+ * linear between (1 captured frame per film frame = real time for a 30 fps
+ * capture). Two knots on one film frame make a cut -- used to drop the
+ * still holds of a capture instead of speeding the whole of it up.
+ */
+export type Knot = [number, number]
+export function warpAt(f: number, knots: Knot[]) {
+  if (f <= knots[0][0]) return knots[0][1]
+  for (let k = 0; k < knots.length - 1; k++) {
+    const [a, ia] = knots[k]
+    const [b, ib] = knots[k + 1]
+    if (f < b) return ia + ((ib - ia) * (f - a)) / (b - a)
+  }
+  return knots[knots.length - 1][1]
+}
+/** The film frame at which captured frame `i` shows (a frame inside a cut maps to the cut). */
+export function warpInv(i: number, knots: Knot[]) {
+  for (let k = 0; k < knots.length - 1; k++) {
+    const [a, ia] = knots[k]
+    const [b, ib] = knots[k + 1]
+    if (ib > ia && i >= ia && i <= ib) return a + ((i - ia) * (b - a)) / (ib - ia)
+  }
+  return i < knots[0][1] ? knots[0][0] : knots[knots.length - 1][0]
+}
+
+/** A captured cursor track (image px) turned into sparse film keys through a time map. */
 export type TrackPt = { i: number; x: number; y: number; down: boolean }
-export function cursorKeys(trackPts: TrackPt[], pick: number[], start: number, rate: number, fps = 30, capFps = 30): CursorKey[] {
-  const perFilm = (capFps * rate) / fps // captured frames per film frame
+export function cursorKeys(trackPts: TrackPt[], pick: number[], knots: Knot[]): CursorKey[] {
   return pick.map((i) => {
     const p = trackPts[Math.min(trackPts.length - 1, i)]
     const prevDown = i > 0 && trackPts[i - 1]?.down
-    return { at: start + i / perFilm, x: p.x, y: p.y, click: p.down && !prevDown }
+    return { at: warpInv(i, knots), x: p.x, y: p.y, click: p.down && !prevDown }
   })
 }
 
@@ -41,6 +67,7 @@ export function cursorKeys(trackPts: TrackPt[], pick: number[], start: number, r
 export const PanelCard: React.FC<{
   still?: string
   seq?: Seq
+  frame?: number // with `seq`: show this captured frame (e.g. from a time map) instead of playing it
   imgW: number
   imgH: number
   x: number
@@ -54,11 +81,12 @@ export const PanelCard: React.FC<{
   cursorOpacity?: number
   cursorScale?: number
   mark?: { rect: Rect; t: number; glow?: number }
-}> = ({ still, seq, imgW, imgH, x, y, k, opacity = 1, blur = 0, lift = 0, cardH, cursor, cursorOpacity = 1, cursorScale = 1, mark }) => {
+}> = ({ still, seq, frame, imgW, imgH, x, y, k, opacity = 1, blur = 0, lift = 0, cardH, cursor, cursorOpacity = 1, cursorScale = 1, mark }) => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   if (opacity <= 0.001) return null
-  const src = seq ? seqSrc(seq, seqIndex(seq, f, fps)) : staticFile(still!)
+  const last = seq ? (seq.to ?? seq.frames - 1) : 0
+  const src = seq ? seqSrc(seq, frame !== undefined ? Math.max(0, Math.min(last, Math.floor(frame))) : seqIndex(seq, f, fps)) : staticFile(still!)
   const cur = cursor ? cursorAt(f, cursor) : null
   // The capture carries its own soft shadow; add a deeper one under the card
   // body (inset by the 36 px margin the capture leaves) as it lifts.

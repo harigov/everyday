@@ -7,7 +7,7 @@ import { ChatApproval, IncomingCall, OnCall, PhoneFrame } from '../components/Ph
 import { camAt, mapPoint, type CamKey } from '../lib/camera'
 import { clamp, glide, inOut, rise } from '../lib/ease'
 import { useLayout } from '../lib/layout'
-import { Banner, callLevel, Findings, kf, Sfx, Sheen, Touch, vo, WalkGround, wordAt } from './Friday-parts'
+import { Banner, callLevel, Findings, fridayTimes, kf, Sfx, Sheen, Touch, WalkGround } from './Friday-parts'
 import type { SceneProps } from './registry'
 
 /*
@@ -31,34 +31,22 @@ const YES = { x: 42, y: 412 }
 export const Friday: React.FC<SceneProps> = ({ spec }) => {
   const { tall, W, H } = useLayout()
   const f = useCurrentFrame()
-  const m = spec.marks ?? {}
+  const t = fridayTimes(spec)
+  const { J5, S4, J6, walk, desk, accept, chat, tap, sent, caption, inAt, outAt } = t
   const D = spec.duration
-  const cue = (id: string) => spec.vo.find((c) => c.id === id)?.at ?? 0
-  const J5 = cue('j05_call')
-  const S4 = cue('s04_yes')
-  const J6 = cue('j06_approve')
-  const desk = (m.walk ?? -1) >= 0
-  const walk = desk ? m.walk : 0
-  const accept = m.accept
-  const chat = m.chat
 
-  // --- what the call says, in frames
-  const sweepAt = wordAt(vo.j05, J5, 1) // "read"
-  const pickAt = wordAt(vo.j05, J5, 5) // "second"
-  const fitsAt = wordAt(vo.j05, J5, 6) // "fits"
-  const clashAt = wordAt(vo.j05, J5, 12) // "clashes"
-  // Film: the findings stay up through the question and leave on Sam's "Yes,
-  // do that." Tall: the subtitles carry the words, so the card leaves as the
-  // question starts and the phone takes the frame.
-  const outAt = tall ? wordAt(vo.j05, J5, 18) - 6 : wordAt(vo.s04, S4, 2) + 4
-  const inAt = J5 + 2
-
-  // --- the ring
-  const riseA = desk ? walk + 6 : -6
-  const riseB = desk ? walk + 34 : 14
-  const ringSfx = desk ? m.ring - 6 : 0
+  // --- the ring: the phone comes up into its first ring; at most two before the answer
+  const riseA = desk ? t.ring - 20 : t.ring - 6
+  const riseB = desk ? t.ring + 8 : t.ring + 14
+  const ringSfx = desk ? t.ring - 6 : t.ring
   const bursts = [0, 60].map((o) => [ringSfx + o, Math.min(ringSfx + o + 27, accept - 1)] as const)
   const buzz = bursts.some(([a, b]) => f >= a && f <= b) ? Math.sin(f * 2.9) * 1.4 : 0
+
+  // The phone takes its chat place (aside and larger in the film, larger in
+  // the tall cut) as the notification arrives, so the approval opens on a
+  // phone that is standing still and can be read before the tap.
+  const asideA = chat - 20
+  const asideB = chat + 6
 
   // --- where the phone is (centre x, top, scale)
   let cx: number
@@ -67,54 +55,53 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
   if (!tall) {
     // Rises centred and rings; makes room for the findings; back to centre
     // when Sam says yes (the phone alone while Jatayu answers); then aside,
-    // larger, as the chat opens, so the tap, "Sent." and the line all land on
-    // a phone that is standing still.
+    // larger, as the chat arrives, so the tap, "Sent." and the line all land
+    // on a phone that is standing still.
     cx = kf(f, [
       [0, 960],
       [J5 - 4, 960],
       [J5 + 26, 1390],
       [outAt, 1390],
       [outAt + 40, 960],
-      [chat - 4, 960],
-      [chat + 24, 1360],
+      [asideA, 960],
+      [asideB, 1360],
     ])
     s = kf(f, [
       [0, 1],
       [outAt, 1],
       [outAt + 40, 1.06],
-      [chat - 4, 1.1],
-      [chat + 24, 1.3],
+      [asideA, 1.1],
+      [asideB, 1.3],
       [D, 1.335],
     ])
     top = kf(f, [
       [0, 106],
       [outAt, 106],
       [outAt + 40, 540 - 434 * 1.06],
-      [chat - 4, 540 - 434 * 1.1],
-      [chat + 24, 66],
+      [asideA, 540 - 434 * 1.1],
+      [asideB, 66],
       [D, 54],
     ])
   } else {
-    const cardTop = 740
     cx = 540
     s = kf(f, [
       [0, 1.55],
       [inAt - 2, 1.56],
-      [inAt + 24, 1.3],
-      [outAt + 4, 1.32],
+      [inAt + 24, TALL.phoneS],
+      [outAt + 4, TALL.phoneS + 0.02],
       [outAt + 36, 1.6],
-      [chat - 2, 1.66],
-      [chat + 18, 1.95],
+      [asideA, 1.66],
+      [asideB, 1.95],
       [D, 1.98],
     ])
     top = kf(f, [
       [0, 250],
       [inAt - 2, 244],
-      [inAt + 24, cardTop],
-      [outAt + 4, cardTop - 6],
+      [inAt + 24, TALL.phoneTop],
+      [outAt + 4, TALL.phoneTop - 6],
       [outAt + 36, 320],
-      [chat - 2, 318],
-      [chat + 18, 400],
+      [asideA, 318],
+      [asideB, 400],
       [D, 392],
     ])
   }
@@ -126,10 +113,10 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
     [riseA, 6],
     [riseB, 0],
   ], rise)
-  const still = interpolate(f, [chat - 4, chat + 20], [1, 0.3], clamp)
+  const still = interpolate(f, [asideA, asideB + 16], [1, 0.3], clamp)
   const sway = Math.sin(f / 37) * 0.45 * still
   // a slow turn in depth while it is held (product-shot drift), flat for the chat
-  const flat = interpolate(f, [chat - 6, chat + 18], [1, 0], { ...clamp, easing: glide })
+  const flat = interpolate(f, [asideA - 2, asideB + 10], [1, 0], { ...clamp, easing: glide })
   const amp = tall ? 0.75 : 1
   const rotY = Math.sin((f + 40) / 95) * 6 * amp * flat
   const rotX = Math.cos((f + 10) / 130) * 2.4 * amp * flat
@@ -158,16 +145,17 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
       )}
 
       {/* ---- what Jatayu found */}
-      <div style={{ position: 'absolute', left: tall ? 110 : 300, top: tall ? 170 : 236 }}>
+      <div style={{ position: 'absolute', left: tall ? TALL.cardLeft : 300, top: tall ? TALL.cardTop : 236 }}>
         <Findings
-          w={tall ? 860 : 740}
+          w={tall ? TALL.cardW : 740}
           inAt={inAt}
           outAt={outAt}
-          sweepAt={sweepAt}
-          pickAt={pickAt}
-          fitsAt={fitsAt}
-          clashAt={clashAt}
-          findings={!tall}
+          sweepAt={t.sweepAt}
+          pickAt={t.pickAt}
+          fitsAt={t.fitsAt}
+          clashAt={t.clashAt}
+          findings
+          gap={tall ? 28 : 40}
         />
       </div>
 
@@ -218,28 +206,28 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
                     cc="Ana Ferreira"
                     subject="Re: Your proposal — an April start?"
                     quote={QUOTE}
-                    tap={m.tap - chatFrom}
-                    sent={m.sent - chatFrom}
+                    tap={tap - chatFrom}
+                    sent={sent - chatFrom}
                     time="15:04"
                   />
                 </div>
               </Sequence>
             )}
             <Touch x={ACCEPT.x} y={ACCEPT.y} at={accept} />
-            <Touch x={YES.x} y={YES.y} at={m.tap} />
+            <Touch x={YES.x} y={YES.y} at={tap} />
             <Sheen turn={rotY / 6} />
           </PhoneFrame>
         </div>
       )}
 
-      {/* ---- the line */}
+      {/* ---- the line, big, held to the end */}
       {tall ? (
         <div style={{ position: 'absolute', left: 0, right: 0, top: 150, display: 'flex', justifyContent: 'center' }}>
-          <Caption text={'Nothing is sent\nwithout your yes.'} at={m.caption} variant="hero" accent={['yes']} stagger={1.8} style={{ fontSize: 86 }} />
+          <Caption text={'Nothing is sent\nwithout your yes.'} at={caption} variant="hero" accent={['yes']} stagger={2.2} inDur={18} style={{ fontSize: 86 }} />
         </div>
       ) : (
         <div style={{ position: 'absolute', left: 210, top: 430 }}>
-          <Caption text={'Nothing is sent\nwithout your yes.'} at={m.caption} variant="hero" align="left" accent={['yes']} stagger={1.8} style={{ fontSize: 88 }} />
+          <Caption text={'Nothing is sent\nwithout your yes.'} at={caption} variant="hero" align="left" accent={['yes']} stagger={2.2} inDur={18} style={{ fontSize: 88 }} />
         </div>
       )}
 
@@ -253,43 +241,65 @@ export const Friday: React.FC<SceneProps> = ({ spec }) => {
       <Sfx name="phone_ring" at={ringSfx} vol={0.5} dur={accept + 1 - ringSfx} fadeOut={3} />
       <Sfx name="ui_tap" at={accept - 1} vol={0.5} dur={10} />
       <Sfx name="notification" at={chat - 13} vol={0.32} dur={28} />
-      <Sfx name="ui_tap" at={m.tap - 1} vol={0.55} dur={10} />
-      <Sfx name="sent_swoosh" at={m.sent - 2} vol={0.42} dur={22} />
+      <Sfx name="ui_tap" at={tap - 1} vol={0.55} dur={10} />
+      <Sfx name="sent_swoosh" at={sent - 2} vol={0.42} dur={22} />
     </Backdrop>
   )
 }
+
+// The tall cut's call layout: the proposals card (with the two findings under
+// it) on top, the phone below it.
+const TALL = { cardLeft: 140, cardTop: 132, cardW: 800, phoneTop: 846, phoneS: 1.18 }
 
 // ------------------------------------------------------------------ the desk (film)
 
 const RAIL_X = 2092 // left edge of the rail (image px)
 
+// The captures (friday.manifest.json): rail-typing types two characters a
+// frame and is complete at frame 68; rail-reply is sent at 0, the "Created
+// routine" card is done at 30 and "I'll call you at three." finished at 48.
+const TYPED = 68
+const CARD_DONE = 30
+const REPLY_DONE = 48
+const TYPE_RATE = 0.25 // two characters every four frames: 15 a second
+const REPLY_RATE = 1.25
+/** Frames the finished exchange is held, readable, before the desk recedes. */
+const HOLD = 48
+
 /** Before leaving: the request typed in the rail beside the Proposals folder, then the routine and the reply. */
 const Desk: React.FC<SceneProps> = ({ spec }) => {
   const f = useCurrentFrame()
-  const walk = spec.marks?.walk ?? 96
+  const walk = spec.marks?.walk ?? 130
   if (f > walk + 26) return null
 
-  // Typing (captured 6-68) at 2x from film 12; sent at 45; the reply
-  // (captured 0-48) at 2.2x; then the clean finished still. A last look at
-  // the whole desk (the Proposals folder beside the exchange), then it recedes.
-  const send = 45
-  const done = send + 22
+  // Worked back from the walk: the window recedes from walk - 2 (opacity) and
+  // the finished reply is held HOLD frames before that; the reply plays at
+  // 1.25x before it; the typing (15 characters a second) ends a beat before
+  // the send, so the scene opens on the request most of the way typed and
+  // the camera arrives on the composer for its last words. The request is
+  // read again in the sent bubble through the hold.
+  const done = walk - 2 - HOLD
+  const send = done - Math.ceil(REPLY_DONE / REPLY_RATE)
+  const typed = send - 5
+  const typeFrom = Math.max(6, Math.round(TYPED - typed * TYPE_RATE))
+  const cardAt = send + Math.round(CARD_DONE / REPLY_RATE)
   const ww = 1440
   const wh = 900
   const cam: CamKey[] = [
     { at: 0, cx: 1440, cy: 900, zoom: 1 },
-    { at: 12, cx: 1500, cy: 900, zoom: 1.04 },
-    { at: 36, cx: 2200, cy: 1400, zoom: 1.95 },
-    { at: send - 3, cx: 2200, cy: 1400, zoom: 2.0 },
-    { at: send + 12, cx: 2200, cy: 590, zoom: 2.0 },
-    { at: walk - 18, cx: 2240, cy: 590, zoom: 2.1 },
-    { at: walk + 4, full: true },
+    { at: 8, cx: 1480, cy: 920, zoom: 1.03 },
+    { at: 26, cx: 2200, cy: 1400, zoom: 1.95 },
+    { at: send - 1, cx: 2200, cy: 1400, zoom: 2.0 },
+    // up to the exchange as it is sent (quick, so the empty rail between barely shows)
+    { at: send + 11, cx: 2200, cy: 590, zoom: 2.0 },
+    { at: walk - 6, cx: 2220, cy: 600, zoom: 2.1 },
+    { at: walk + 24, cx: 1900, cy: 760, zoom: 1.5 },
   ]
   const c = camAt(f, cam, 2880, 1800, ww, wh)
   const edge = mapPoint({ x: RAIL_X, y: 0 }, c, 2880, ww, wh).x
   const spot = Math.min(
-    interpolate(f, [14, 34], [0, 1], { ...clamp, easing: glide }),
-    interpolate(f, [walk - 20, walk - 2], [1, 0], { ...clamp, easing: glide }),
+    interpolate(f, [10, 26], [0, 1], { ...clamp, easing: glide }),
+    interpolate(f, [walk - 24, walk - 2], [1, 0], { ...clamp, easing: glide }),
   )
 
   // Recede: the window drifts back and away as the walk begins.
@@ -315,8 +325,8 @@ const Desk: React.FC<SceneProps> = ({ spec }) => {
           h={wh}
           cam={cam}
           layers={[
-            { source: { seq: { dir: 'shots/friday/rail-typing', frames: 79, start: 9, rate: 2 } }, to: send + 2 },
-            { source: { seq: { dir: 'shots/friday/rail-reply', frames: 66, rate: 2.2, to: 48 } }, from: send, to: done + 6 },
+            { source: { seq: { dir: 'shots/friday/rail-typing', frames: 79, from: typeFrom, to: TYPED, rate: TYPE_RATE } }, to: send + 2 },
+            { source: { seq: { dir: 'shots/friday/rail-reply', frames: 66, rate: REPLY_RATE, to: REPLY_DONE } }, from: send, to: done + 6 },
             { source: { still: 'shots/friday/rail-done.png' }, from: done + 2, fade: 4 },
           ]}
         >
@@ -333,9 +343,9 @@ const Desk: React.FC<SceneProps> = ({ spec }) => {
         </AppWindow>
       </div>
       <Sfx name="room_tone" at={0} vol={0.4} dur={walk + 20} fadeOut={20} loop />
-      <Sfx name="key_typing" at={12} vol={0.4} dur={33} fadeOut={5} />
+      <Sfx name="key_typing" at={0} vol={0.3} dur={typed} fadeOut={6} />
       <Sfx name="ui_tap" at={send - 1} vol={0.3} dur={8} />
-      <Sfx name="card_pop" at={send + 14} vol={0.35} dur={8} />
+      <Sfx name="card_pop" at={cardAt} vol={0.35} dur={8} />
     </>
   )
 }

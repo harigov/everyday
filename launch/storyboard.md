@@ -2,8 +2,10 @@
 
 Calm, cinematic, Apple-style, and snappy. Real app screens from the mock build
 in the **Dusk** theme (indigo glass, gold accent: on brand), fictional persona
-**Sam Weatherby** (they/them, freelance illustrator, Lisbon). ~105 s main cut
-(16:9) and ~45 s social cut (9:16 + 16:9). The code check behind every change
+**Sam Weatherby** (they/them, freelance illustrator, Lisbon). 2:38 main cut
+(16:9) and a 76 s social cut (9:16): paced for reading after the first cut
+(2:08) was found to move too fast -- voice lines at natural speed, longer
+breaths between them, longer holds and roll-call beats of 2.2 s. The code check behind every change
 from v1 is in `~/.cache/jatayu-launch/check/*.md`.
 
 Page headline: **The assistant who knows you, always beside you.**
@@ -119,10 +121,12 @@ Unlock. Captions:
 "No account. No telemetry. No Jatayu cloud."
 "Bring your own AI -- or run every model on your own machine."
 
-## 6. Close (~103-108 s)
-**The assistant who knows you, always beside you.** Jatayu wordmark + mark,
-"Free and open source · macOS · Windows · Linux", the link.
+## 6. Close
+**The assistant who knows you, always beside you.** Then the end card: the
+Jatayu icon and wordmark, **"Private and encrypted. On your computer."** with a
+small gold padlock (not "completely private": cloud models receive what you
+ask them), "Free and open source · macOS · Windows · Linux", and the link.
 
-## Social cut (~45 s, burned-in subtitles)
+## Social cut (76 s, burned-in subtitles)
 Opening brief, roll call (fast), the turn, podcast, Mortimer, meeting card
 with approvals, Friday call + "Nothing is sent without your yes.", close.
