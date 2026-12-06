@@ -756,12 +756,12 @@ fn next_placeholder(text: &str, blocks: usize) -> Option<(usize, usize, usize)> 
         let digits_at = i + open.len();
         let digits = text[digits_at..].chars().take_while(char::is_ascii_digit).count();
         let close_at = digits_at + digits;
-        if digits > 0 && text[close_at..].starts_with('\u{27e7}') {
-            if let Ok(n) = text[digits_at..close_at].parse::<usize>() {
-                if n < blocks {
-                    return Some((i, n, close_at + '\u{27e7}'.len_utf8() - i));
-                }
-            }
+        if digits > 0
+            && text[close_at..].starts_with('\u{27e7}')
+            && let Ok(n) = text[digits_at..close_at].parse::<usize>()
+            && n < blocks
+        {
+            return Some((i, n, close_at + '\u{27e7}'.len_utf8() - i));
         }
         from = digits_at;
     }

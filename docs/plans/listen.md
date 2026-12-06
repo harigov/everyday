@@ -63,8 +63,17 @@ Three features on the speech layers in `docs/plans/voice.md`:
   in a reading is a sentence -- the same text always gives the same sentences
   -- so back, forward and picking up after a dropped connection are a new
   stream `from` a sentence, and `GET /v1/listen/timeline` says where each
-  sentence of a stream began. Writing by voice works in a browser too, over
-  `/v1/dictation` from the page's microphone (`web-dictation.ts`).
+  sentence of a stream began. That holds for what the model wrote too: a
+  reply is written to its end and kept even when the reading that asked for
+  it is skipped away from, a second reading waits on it, and a failure is
+  kept as "read as written" (`Rewrites`). A browser reads a media file
+  megabytes ahead, so the page reports where it is and whether it plays
+  (`timeline?at=…&playing=…`), and a sentence is sent only while it begins
+  no more than a minute past the listener -- a pause stops the voice, and the
+  model, a minute on. A stream cut short breaks off with an error, so the
+  player picks it up rather than taking it as heard. Writing by voice works
+  in a browser too, over `/v1/dictation` from the page's microphone
+  (`web-dictation.ts`).
 - **Before then: this computer only.** Like voice mode, a window on a remote vault and the web
   interface have neither listening nor dictation.
 - **Nothing is kept.** Audio is played or transcribed and dropped. The briefing
