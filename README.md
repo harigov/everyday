@@ -2,7 +2,7 @@
 
 **A private assistant for everything you do.**
 
-VIDEO_URL
+https://github.com/user-attachments/assets/a8d50b7c-cfbe-44e7-a051-aed9b2603351
 
 *The launch film (2:42): a week with Sam Weatherby, an illustrator in Lisbon.
 Jatayu plans their week, talks through a podcast and a novel, takes meeting
