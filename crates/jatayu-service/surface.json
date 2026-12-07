@@ -205,6 +205,26 @@
     {
       "args": [
         {
+          "name": "slug",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "changes": {
+        "kind": "skill",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "add_library_skill",
+      "orScope": null,
+      "returns": "Skill",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "txn",
           "required": true,
           "type": "NewTxn"
@@ -11557,6 +11577,17 @@
       "orScope": null,
       "returns": "ConnectionView",
       "scope": "all",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "skill_library",
+      "orScope": null,
+      "returns": "LibrarySkillEntry[]",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },

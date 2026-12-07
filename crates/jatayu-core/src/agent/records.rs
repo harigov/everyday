@@ -1001,6 +1001,13 @@ pub struct Skill {
     /// for a process written for an occasion that has passed, kept rather
     /// than deleted.
     pub enabled: bool,
+    /// The ready-made skill this was added from -- its slug in
+    /// [`skill_library`](super::skill_library) -- so Settings can tell a copy
+    /// of a shipped skill from one the person wrote under the same name, and
+    /// still find the copy after a release renames the shipped one. `None`
+    /// for every skill written by hand or by the assistant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_library: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -1031,6 +1038,7 @@ impl Skill {
             description: String::new(),
             instructions: String::new(),
             enabled: true,
+            from_library: None,
             created_at: now,
             updated_at: now,
         }

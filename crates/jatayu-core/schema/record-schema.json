@@ -11782,6 +11782,13 @@
             "description": "Off skills are left out of the prompt's index and cannot be loaded —\nfor a process written for an occasion that has passed, kept rather\nthan deleted.",
             "type": "boolean"
           },
+          "fromLibrary": {
+            "description": "The ready-made skill this was added from -- its slug in\n[`skill_library`](super::skill_library) -- so Settings can tell a copy\nof a shipped skill from one the person wrote under the same name, and\nstill find the copy after a release renames the shipped one. `None`\nfor every skill written by hand or by the assistant.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -15454,6 +15461,13 @@
       "enabled": {
         "description": "Off skills are left out of the prompt's index and cannot be loaded —\nfor a process written for an occasion that has passed, kept rather\nthan deleted.",
         "type": "boolean"
+      },
+      "fromLibrary": {
+        "description": "The ready-made skill this was added from -- its slug in\n[`skill_library`](super::skill_library) -- so Settings can tell a copy\nof a shipped skill from one the person wrote under the same name, and\nstill find the copy after a release renames the shipped one. `None`\nfor every skill written by hand or by the assistant.",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "id": {
         "format": "uuid",

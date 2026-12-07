@@ -13,7 +13,7 @@ use crate::ctx::Ctx;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::events::{Kind, Op};
 use crate::service::{Service, blocking};
-use jatayu_core::agent::{AgentSettings, Conversation, Memory, Message, Skill};
+use jatayu_core::agent::{AgentSettings, Conversation, Memory, Message, Skill, skill_library};
 use jatayu_core::id::BlobId;
 use jatayu_core::model::Attachment;
 use jatayu_core::store::agent::ConversationQuery;
@@ -137,6 +137,31 @@ pub struct SaveSkill {
 #[serde(rename_all = "camelCase")]
 pub struct SkillRef {
     pub id: SkillId,
+}
+
+/// One ready-made skill from [`jatayu_core::agent::skill_library`], and
+/// whether the person already has it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySkillEntry {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    /// The person's skill that was added from this one, if they have it.
+    pub added: Option<SkillId>,
+    /// Whether that skill still says exactly what this one ships with.
+    /// False when it is not added at all.
+    pub unchanged: bool,
+    /// Not added, and a skill the person wrote already has this name -- so
+    /// it cannot be added beside it.
+    pub name_taken: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySkillRef {
+    pub slug: String,
 }
 
 /// What a turn needs. Not reachable through `call` -- see the module docs --
@@ -501,6 +526,78 @@ async fn delete_skill(svc: Arc<Service>, _ctx: Ctx, args: SkillRef) -> CommandRe
     svc.on_vault(move |vault| vault.delete_skill(args.id)).await
 }
 
+/// The ready-made skills that ship with the app, each marked with whether
+/// the person has it already and whether theirs has changed since.
+async fn skill_library(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    _args: Nothing,
+) -> CommandResult<Vec<LibrarySkillEntry>> {
+    svc.on_vault(move |vault| {
+        let skills = vault.skills()?;
+        Ok(skill_library::library()
+            .iter()
+            .map(|shipped| {
+                let added = shipped.added(&skills);
+                LibrarySkillEntry {
+                    slug: shipped.slug.to_string(),
+                    name: shipped.name.clone(),
+                    description: shipped.description.clone(),
+                    instructions: shipped.instructions.clone(),
+                    added: added.map(|s| s.id),
+                    unchanged: added.is_some_and(|s| shipped.unchanged(s)),
+                    name_taken: added.is_none() && shipped.name_taken_by(&skills).is_some(),
+                }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Serialises [`add_library_skill`]'s look-then-save, so two quick clicks
+/// cannot both find nothing and add two copies.
+static ADDING_LIBRARY_SKILL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Add a ready-made skill to the person's own. When they already have the
+/// copy added from it, its text is put back to the shipped one -- keeping
+/// its id and whether it is switched on -- which is how Settings offers
+/// "use the original" for one they changed. A skill they wrote themselves
+/// under the same name is never written over: that is a conflict.
+async fn add_library_skill(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: LibrarySkillRef,
+) -> CommandResult<Skill> {
+    let shipped = skill_library::find(&args.slug).ok_or_else(|| {
+        CommandError::new(codes::NOT_FOUND, format!("no ready-made skill called {}", args.slug))
+    })?;
+    let vault = svc.require()?;
+    let now = svc.now();
+    blocking(move || {
+        let _one_at_a_time =
+            ADDING_LIBRARY_SKILL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let skills = vault.skills()?;
+        let mut skill = match shipped.added(&skills) {
+            Some(existing) => existing.clone(),
+            None => shipped.to_skill(),
+        };
+        if let Some(theirs) = shipped.name_taken_by(&skills).filter(|s| s.id != skill.id) {
+            return Err(CommandError::new(
+                codes::CONFLICT,
+                format!(
+                    "you already have a skill called \"{}\"; rename it to add this one",
+                    theirs.name
+                ),
+            ));
+        }
+        shipped.apply_to(&mut skill);
+        skill.updated_at = now;
+        vault.save_skill(&skill)?;
+        Ok(skill)
+    })
+    .await
+}
+
 /// Placeholder for the one command that does not answer with a value.
 ///
 /// In the catalogue so that a client generator, the introspection endpoint and
@@ -700,6 +797,18 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: SkillRef, returns: "void",
         signature: &[("id", "SkillId", true)],
         run: delete_skill,
+    },
+    command! {
+        name: "skill_library", scope: Agent, effect: Read,
+        args: Nothing, returns: "LibrarySkillEntry[]", signature: &[],
+        run: skill_library,
+    },
+    command! {
+        name: "add_library_skill", scope: Agent, effect: Write,
+        change: Skill / Updated,
+        args: LibrarySkillRef, returns: "Skill",
+        signature: &[("slug", "string", true)],
+        run: add_library_skill,
     },
 ];
 

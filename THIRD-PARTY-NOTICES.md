@@ -78,6 +78,7 @@ Reproduced below in full:
   69. openWakeWord's feature models and Google's speech embedding — © David Scripka, https://github.com/dscripka/openWakeWord, and © Google LLC, https://www.kaggle.com/models/google/speech-embedding
   70. matrixmultiply — © 2016 bluss, https://github.com/bluss/matrixmultiply
   71. Symphonia — © 2019-2022 The Project Symphonia Developers, https://github.com/pdeljanov/Symphonia
+  72. Ready-made skills — adapted from Jane Street's socratic-tutor (© 2026 Jane Street Group, LLC), Matt Pocock's skills (© 2026 Matt Pocock), Andy Bird's premortem (© 2026 Andy Bird) and SkillHub's meal-and-grocery-planner (© 2026 SkillHub contributors)
 
 The interface icons in `ui/src/lib/icons.ts` are drawn for this project, but
 follow the geometry conventions of Lucide (https://lucide.dev), which is ISC
@@ -4246,3 +4247,46 @@ Project Symphonia Developers and licensed under the Mozilla Public License
 unmodified, as the crates `symphonia` and `symphonia-*` from crates.io; the
 source of the exact versions in use is what `Cargo.lock` names there (0.5.5),
 which is how the licence asks for it to be made available.
+
+---
+
+## 72. Ready-made skills
+
+The skills in `crates/jatayu-core/skills/` are written for Jatayu, adapting
+the process of published agent skills. Their sources, per file, are listed
+in `crates/jatayu-core/skills/README.md`:
+
+- socratic-tutor, https://github.com/janestreet/agent_skills -- MIT,
+  Copyright (c) 2026 Jane Street Group, LLC <opensource-contacts@janestreet.com>
+- grilling and teach, https://github.com/mattpocock/skills -- MIT,
+  Copyright (c) 2026 Matt Pocock
+- premortem, https://github.com/b1rdmania/premortem -- MIT,
+  Copyright (c) 2026 Andy Bird
+- meal-and-grocery-planner, https://github.com/iflytek/skillhub -- Apache-2.0
+  (see entry 32 above for the licence text), Copyright 2026 SkillHub
+  contributors. Jatayu's `meal-planning.md` is a modified version: rewritten
+  for Jatayu's Library, calendar, Health and notes tools, with a safeguard
+  for disordered eating added.
+- make-life-decision and run-decision-journal,
+  https://github.com/hermes-hq/hodios-dist -- CC0 1.0, no attribution
+  required; credited here anyway.
+
+The MIT licence text, which each of the three MIT sources is under:
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.

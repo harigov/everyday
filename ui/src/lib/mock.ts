@@ -151,6 +151,7 @@ import type {
   ProposalQuery,
   ProposedRecord,
   Skill,
+  LibrarySkillEntry,
 } from './types'
 import type { MeetingOfferAnswer } from './api'
 import { DEFAULT_COLORS } from './colors'
@@ -4475,6 +4476,53 @@ const skills: Skill[] = [
   },
 ]
 
+// Skills that ship with the app; adding one copies it into `skills`.
+const skillLibrary: Omit<LibrarySkillEntry, 'added' | 'unchanged' | 'nameTaken'>[] = [
+  {
+    slug: 'socratic-tutor',
+    name: 'Socratic tutor',
+    description: 'Use when asked to help understand or learn a topic rather than just answer.',
+    instructions:
+      'Ask what the person already knows about the topic.\n' +
+      'Ask one question at a time that leads to the next step.\n' +
+      'Only explain directly when they are stuck twice in a row.',
+  },
+  {
+    slug: 'decision-making',
+    name: 'Decision making',
+    description: 'Use when asked to help choose between options.',
+    instructions:
+      'Name the options and what each one costs.\n' +
+      'Ask what matters most, then weigh the options against it.\n' +
+      'Say which one you would pick and why.',
+  },
+  {
+    slug: 'meal-planning',
+    name: 'Meal planning',
+    description: 'Use when asked to plan meals for the week.',
+    instructions:
+      'Check the calendar for evenings out.\n' +
+      'Propose dinners for the other days and draft a shopping-list task.',
+  },
+]
+
+// Matched by name the way the service does: case and surrounding spaces aside.
+const sameSkillName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+function libraryEntries(): LibrarySkillEntry[] {
+  return skillLibrary.map((l) => {
+    const mine = skills.find((s) => s.fromLibrary === l.slug)
+    return {
+      ...l,
+      added: mine ? mine.id : null,
+      unchanged:
+        !!mine && mine.description === l.description && mine.instructions === l.instructions,
+      nameTaken:
+        !mine && skills.some((s) => s.fromLibrary !== l.slug && sameSkillName(s.name, l.name)),
+    }
+  })
+}
+
 // ── Proposals ────────────────────────────────────────────────────────────
 //
 // Work a dream prepared: a task and a block for tomorrow, a memory, a
@@ -8309,6 +8357,43 @@ export const mockInvoke = async <T>(
       requireUnlocked()
       const next = { ...(args.skill as Skill), updatedAt: new Date().toISOString() }
       const i = skills.findIndex((s) => s.id === next.id)
+      if (i >= 0) skills[i] = next
+      else skills.push(next)
+      return next as T
+    }
+
+    case 'skill_library':
+      requireUnlocked()
+      return libraryEntries() as T
+
+    case 'add_library_skill': {
+      requireUnlocked()
+      const shipped = skillLibrary.find((l) => l.slug === args.slug)
+      if (!shipped) throw new Error('No such skill')
+      const i = skills.findIndex((s) => s.fromLibrary === shipped.slug)
+      if (i < 0 && skills.some((s) => sameSkillName(s.name, shipped.name)))
+        throw new Error(`You already have a skill called "${shipped.name}"`)
+      const now = new Date().toISOString()
+      const base: Skill =
+        i >= 0
+          ? skills[i]!
+          : {
+              id: `skill-${nextId++}`,
+              name: '',
+              description: '',
+              instructions: '',
+              enabled: true,
+              fromLibrary: shipped.slug,
+              createdAt: now,
+              updatedAt: now,
+            }
+      const next: Skill = {
+        ...base,
+        name: shipped.name,
+        description: shipped.description,
+        instructions: shipped.instructions,
+        updatedAt: now,
+      }
       if (i >= 0) skills[i] = next
       else skills.push(next)
       return next as T

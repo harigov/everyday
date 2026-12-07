@@ -2433,6 +2433,12 @@ export const api = {
 
   skills: () => call('listSkills', {}),
 
+  /** The skills that ship with the app, each marked with whether it was added and left alone. */
+  skillLibrary: () => call('skillLibrary', {}),
+
+  /** Add a shipped skill, or put back its original text over the person's skill of that name. */
+  addLibrarySkill: (slug: string) => call('addLibrarySkill', { slug }),
+
   /** A blank skill with an id, switched on. The core allocates it. */
   newSkill: () => call('newSkill', {}),
 
