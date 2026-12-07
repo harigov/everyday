@@ -78,6 +78,13 @@ pub struct ProgressReport {
     /// Said to be finished (or not), from a button or the end of playback.
     #[serde(default)]
     pub finished: Option<bool>,
+    /// Where a reading aloud is: the sentence to pick up from
+    /// ([`Consumption::sentence`]).
+    #[serde(default)]
+    pub sentence: Option<u32>,
+    /// How far down the page a reader is, 0 to 1 ([`Consumption::scroll`]).
+    #[serde(default)]
+    pub scroll: Option<f32>,
 }
 
 /// What a thing says about itself, as far as its record keeps it: copied in
@@ -223,6 +230,9 @@ struct Saved {
     /// What this report asks to have transcribed: set only by the first
     /// report of an episode that is played. See [`to_transcribe`].
     transcribe: Option<Job>,
+    /// This report asks for the episode's topics: it is being listened to
+    /// and has none. See [`super::topics::wanted`].
+    topics: bool,
 }
 
 /// What the first report of an episode that is played puts on the list to be
@@ -276,7 +286,19 @@ fn store(vault: &Vault, report: &ProgressReport, now: Timestamp) -> CommandResul
         ));
     };
     vault.save_consumption(&folded.consumption)?;
-    Ok(Saved { consumption: folded.consumption, finishing: folded.finishing, story, transcribe })
+    let topics = match &story {
+        Some(story) if matches!(report.mode, ConsumeMode::Listen | ConsumeMode::Watch) => {
+            super::topics::wanted(vault, story, &folded.consumption)?
+        }
+        _ => false,
+    };
+    Ok(Saved {
+        consumption: folded.consumption,
+        finishing: folded.finishing,
+        story,
+        transcribe,
+        topics,
+    })
 }
 
 /// Fold `progress` into what is stored about the thing, creating it on the
@@ -293,6 +315,11 @@ pub async fn record(svc: &Arc<Service>, progress: ProgressReport) -> CommandResu
     rank::forget_window(svc);
     if let Some(job) = saved.transcribe {
         transcribe::request(svc, job);
+    }
+    if saved.topics
+        && let Some(story) = &saved.story
+    {
+        super::topics::request(svc, story.id);
     }
     if saved.finishing {
         remember(svc, &saved);
@@ -395,6 +422,8 @@ mod tests {
             heard: None,
             progress: None,
             finished: None,
+            sentence: None,
+            scroll: None,
         }
     }
 

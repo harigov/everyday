@@ -6417,6 +6417,8 @@ export interface Story {
   media?: Enclosure | null
   /** What it has in the files folder. Absent when nothing. */
   files?: StoryFiles
+  /** An episode's topics and ads, once found. Absent until then. */
+  topics?: EpisodeTopics | null
   read: boolean
   saved: boolean
   /** A body is stored: the feed carried content, or an article was extracted. */
@@ -6517,6 +6519,36 @@ export interface Enclosure {
 export type EnclosureKind = 'audio' | 'video'
 
 /** A story's files in the files folder. */
+/** What an episode's topics were made from. */
+export type TopicsOrigin = 'chapters' | 'model'
+
+/** One topic of an episode: it runs until the next begins, the last to the end. */
+export interface Topic {
+  startMs: number
+  title: string
+}
+
+/** One stretch of advertising in an episode. */
+export interface AdBreak {
+  startMs: number
+  /** Where the show itself carries on. */
+  endMs: number
+  /** Who it is for, when that was said. */
+  sponsor?: string
+}
+
+/** An episode's topics and ads, as kept on its story. */
+export interface EpisodeTopics {
+  /** In order, the first from the start. Never empty. */
+  topics: Topic[]
+  /** In order, none overlapping. */
+  ads?: AdBreak[]
+  origin: TopicsOrigin
+  /** The file they were read from: the transcript, or the recording for its own chapters. */
+  from: FileId
+  madeAt: string
+}
+
 export interface StoryFiles {
   /** The episode, downloaded. */
   media?: FileId | null
@@ -6593,6 +6625,10 @@ export interface FeedSettings {
   autoplay: boolean
   /** Pick up what was playing when a conversation that paused it ends. */
   resumeAfterVoice: boolean
+  /** Find the topics and ads of an episode being played, to jump between and over. */
+  topics: boolean
+  /** Step over an ad by itself, rather than offering to. */
+  skipAds: boolean
   skipBackS: number
   skipForwardS: number
   /** How long stories are kept, by kind, when their source does not say. Removes from the Feed only. */
@@ -6663,6 +6699,10 @@ export interface Consumption {
   heard?: Span[]
   textFile?: FileId | null
   mediaFile?: FileId | null
+  /** Where a reading aloud got to: the sentence to pick up from. */
+  sentence?: number | null
+  /** How far down the page a reader got, 0 to 1: where to open it again. */
+  scroll?: number | null
 }
 
 export interface ConsumedQuery {
@@ -6684,6 +6724,10 @@ export interface ProgressReport {
   /** 0 to 1, for what has no clock. */
   progress?: number | null
   finished?: boolean | null
+  /** Where a reading aloud is: the sentence to pick up from. */
+  sentence?: number | null
+  /** How far down the page a reader is, 0 to 1. */
+  scroll?: number | null
 }
 
 /** What the player plays for an Up Next entry. */
@@ -6765,7 +6809,7 @@ export interface Recommendation {
 
 /** Background work on the Feed's behalf: a transcript, an article, an audio version, a summary. */
 export interface WorkItem {
-  kind: 'transcript' | 'article' | 'audio' | 'summary'
+  kind: 'transcript' | 'article' | 'audio' | 'summary' | 'topics'
   storyId?: StoryId | null
   fileId?: FileId | null
   title: string

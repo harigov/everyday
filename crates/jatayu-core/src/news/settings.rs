@@ -56,6 +56,16 @@ pub struct FeedSettings {
     /// that paused it ends.
     #[serde(default = "yes")]
     pub resume_after_voice: bool,
+    /// Find the topics and the ads of an episode somebody plays -- from the
+    /// recording's own chapters, or by the Small model reading its
+    /// transcript -- so the player can jump between topics and over ads.
+    /// Never for an episode nobody plays. See
+    /// [`super::topics`].
+    #[serde(default = "yes")]
+    pub topics: bool,
+    /// Step over an ad by itself, rather than offering to.
+    #[serde(default)]
+    pub skip_ads: bool,
     /// What the player's buttons skip, in seconds.
     #[serde(default = "FeedSettings::default_skip_back")]
     pub skip_back_s: u32,
@@ -120,6 +130,8 @@ impl Default for FeedSettings {
             autofill: None,
             autoplay: true,
             resume_after_voice: true,
+            topics: true,
+            skip_ads: false,
             skip_back_s: Self::default_skip_back(),
             skip_forward_s: Self::default_skip_forward(),
             cleanup: CleanupDefaults::default(),

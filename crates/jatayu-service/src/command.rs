@@ -809,6 +809,7 @@ mod tests {
             "transcribe_episode",
             "transcribe_file",
             "write_article",
+            "find_topics",
             "summarize_story",
             "render_story_audio",
             // Signs in to an account's outgoing server and sends nothing. A

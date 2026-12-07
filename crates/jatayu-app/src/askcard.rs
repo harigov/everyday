@@ -157,6 +157,20 @@ impl DeskAsker for PanelAsker {
         take_down(&self.app, &ask_id(id));
     }
 
+    fn preview(&self, id: &str, text: &str, tool: Option<&str>) {
+        let card_id = ask_id(id);
+        let Some(drawn) = talks().note(&card_id, text, tool) else { return };
+        panel::update(&self.app, &card_id, |shown| *shown = drawn);
+    }
+
+    fn reply_failed(&self, id: &str, why: &str) {
+        let card_id = ask_id(id);
+        let Some(drawn) = talks().fail(&card_id, why) else { return };
+        if !panel::update(&self.app, &card_id, |shown| *shown = drawn) {
+            talks().gone(&card_id);
+        }
+    }
+
     /// Only while the person sends the assistant's questions to the panel
     /// (Settings → Panel). Otherwise the service goes on as it did before
     /// there was a panel to ask on.
@@ -244,22 +258,52 @@ fn talks() -> MutexGuard<'static, Talks> {
 /// bookkeeping: what each step answers is which card to take down or keep, and
 /// the caller calls the panel after letting go -- never with this locked.
 #[derive(Debug, Default)]
-struct Talks(HashMap<String, TalkCard>);
+struct Talks {
+    cards: HashMap<String, TalkCard>,
+    /// A reply that arrived before the card was drawn as waiting for it:
+    /// the words, and the tool at work. Applied when the card is drawn.
+    early: HashMap<String, (String, Option<String>)>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TalkCard {
     card: String,
     /// Answered: up only for the reply.
     replying: bool,
+    /// The turn failed. Further words are not drawn over the error.
+    failed: bool,
+    /// Why it failed, when that arrived before the card was drawn as waiting.
+    pending_error: Option<String>,
+    /// What the card is showing while it waits, once it has been drawn so.
+    draft: Option<Draft>,
+}
+
+/// The answered card, and the reply as far as it has come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Draft {
+    talk: Talk,
+    answer: String,
+    reply: String,
+    tool: Option<String>,
 }
 
 impl Talks {
     /// The card `card` asks the next question in `conversation`. The answered
     /// card it takes the place of, if one waits up for it, to take down.
     fn asked(&mut self, conversation: &str, card: &str) -> Option<String> {
-        let was = self
-            .0
-            .insert(conversation.to_string(), TalkCard { card: card.to_string(), replying: false });
+        let was = self.cards.insert(
+            conversation.to_string(),
+            TalkCard {
+                card: card.to_string(),
+                replying: false,
+                failed: false,
+                pending_error: None,
+                draft: None,
+            },
+        );
+        if let Some(was) = &was {
+            self.early.remove(&was.card);
+        }
         was.filter(|was| was.replying && was.card != card).map(|was| was.card)
     }
 
@@ -267,7 +311,7 @@ impl Talks {
     /// the reply. Not when a later question has taken the conversation's place
     /// already.
     fn answered(&mut self, conversation: &str, card: &str) -> bool {
-        match self.0.get_mut(conversation) {
+        match self.cards.get_mut(conversation) {
             Some(now) if now.card == card => {
                 now.replying = true;
                 true
@@ -276,20 +320,78 @@ impl Talks {
         }
     }
 
+    /// The answered card, drawn for the reply -- including a reply or a
+    /// failure that arrived before this was called. `None` when `talk` is no
+    /// longer the conversation's card.
+    fn remember(&mut self, talk: Talk, answer: String) -> Option<Panel> {
+        let now = self.cards.get_mut(&talk.conversation)?;
+        if now.card != talk.card || !now.replying {
+            return None;
+        }
+        let (reply, tool) = self.early.remove(&talk.card).unwrap_or_default();
+        let draft = Draft { talk, answer, reply, tool };
+        let panel = if now.failed {
+            let why = now.pending_error.clone().unwrap_or_else(|| "The reply did not come.".into());
+            failed_card(&draft.talk, &draft.answer, &why)
+        } else {
+            replying_card(&draft)
+        };
+        now.draft = Some(draft);
+        Some(panel)
+    }
+
+    /// The reply so far on `card`. The card to draw, when it is up for a
+    /// reply and has not failed. A reply that arrives before the card is
+    /// drawn as waiting is kept for [`Talks::remember`].
+    fn note(&mut self, card: &str, text: &str, tool: Option<&str>) -> Option<Panel> {
+        let now = self.cards.values_mut().find(|now| now.card == card)?;
+        if now.failed {
+            return None;
+        }
+        if let Some(draft) = now.draft.as_mut() {
+            draft.reply = text.to_string();
+            draft.tool = tool.map(str::to_string);
+            return Some(replying_card(draft));
+        }
+        self.early.insert(card.to_string(), (text.to_string(), tool.map(str::to_string)));
+        None
+    }
+
+    /// The turn failed. The card to draw, once it is up for the reply; the
+    /// reason is kept until then.
+    fn fail(&mut self, card: &str, why: &str) -> Option<Panel> {
+        let now = self.cards.values_mut().find(|now| now.card == card)?;
+        now.failed = true;
+        now.pending_error = Some(why.to_string());
+        let draft = now.draft.as_ref()?;
+        Some(failed_card(&draft.talk, &draft.answer, why))
+    }
+
     /// `card` has gone, however it went: no conversation holds it any more.
     fn gone(&mut self, card: &str) {
-        self.0.retain(|_, now| now.card != card);
+        self.early.remove(card);
+        self.cards.retain(|_, now| now.card != card);
     }
 
     /// `conversation` is over here: the answered card it kept up, if one
     /// waits for a reply, to take down.
     fn ended(&mut self, conversation: &str) -> Option<String> {
-        self.0.remove(conversation).filter(|now| now.replying).map(|now| now.card)
+        let gone = self.cards.remove(conversation).filter(|now| now.replying).map(|now| now.card);
+        if let Some(card) = &gone {
+            self.early.remove(card);
+        }
+        gone
     }
 
     /// Whether `card` is still the one `conversation` keeps up for a reply.
     fn replying(&self, conversation: &str, card: &str) -> bool {
-        self.0.get(conversation).is_some_and(|now| now.replying && now.card == card)
+        self.cards.get(conversation).is_some_and(|now| now.replying && now.card == card)
+    }
+
+    /// Every conversation is over: the vault locked.
+    fn clear(&mut self) {
+        self.cards.clear();
+        self.early.clear();
     }
 }
 
@@ -339,7 +441,7 @@ fn take_down(app: &AppHandle, id: &str) {
 pub fn on_locked(app: &AppHandle) {
     let gone: Vec<(String, Waiter)> = waiting().drain().collect();
     drop(gone);
-    talks().0.clear();
+    talks().clear();
     panel::dismiss_owner(app, Owner::Ask);
 }
 
@@ -366,13 +468,17 @@ pub fn on_panel_action(app: &AppHandle, id: &str, action: &str, text: Option<Str
             Settled::Answered { replying: Some((talk, answer)) } => {
                 drop(waiting);
                 // Up until the reply takes its place -- unless it already has.
-                let keep = talks().answered(&talk.conversation, &talk.card);
-                if keep {
-                    panel::show(app, replying_card(&talk, &answer));
+                // A reply that arrived in the moment after the answer was
+                // sent is already on the card this draws.
+                let conversation = talk.conversation.clone();
+                let card_id = talk.card.clone();
+                let keep = talks().answered(&conversation, &card_id);
+                if keep && let Some(card) = talks().remember(talk, answer) {
+                    panel::show(app, card);
                 }
                 // Taken down while it was being put back up -- withdrawn, or
                 // the reply already come -- it goes again.
-                if !talks().replying(&talk.conversation, &talk.card) {
+                if !talks().replying(&conversation, &card_id) {
                     panel::dismiss(app, id);
                 }
                 return;
@@ -611,7 +717,11 @@ pub(crate) fn ask_card(id: &str, from: &str, question: &str, choices: &[String])
 /// answer under it, and the reply on its way -- up until the next card in the
 /// conversation takes its place. Nothing to press but the close every card
 /// has; it goes by itself after [`REPLY_WAIT_MS`] if the reply never comes.
-fn replying_card(talk: &Talk, answer: &str) -> Panel {
+///
+/// The reply is drawn as it is written, and a tool at work replaces the
+/// "replying" line with what that tool is doing.
+fn replying_card(draft: &Draft) -> Panel {
+    let talk = &draft.talk;
     let mut card = Panel::new(
         &talk.card,
         Owner::Ask,
@@ -624,31 +734,66 @@ fn replying_card(talk: &Talk, answer: &str) -> Panel {
     if !message.is_empty() {
         card.blocks.push(Block::Text { heading: None, text: message.to_string(), folded: false });
     }
-    card.blocks.push(Block::Conversation {
-        turns: vec![Turn {
-            who: Speaker::You,
-            name: None,
-            text: answer.to_string(),
-            pending: false,
-        }],
-    });
+    let mut turns =
+        vec![Turn { who: Speaker::You, name: None, text: draft.answer.clone(), pending: false }];
+    let reply = draft.reply.trim();
+    if !reply.is_empty() {
+        turns.push(Turn {
+            who: Speaker::Assistant,
+            name: (!talk.from.trim().is_empty()).then(|| talk.from.clone()),
+            text: reply.to_string(),
+            pending: true,
+        });
+    }
+    card.blocks.push(Block::Conversation { turns });
     let from = talk.from.trim();
-    card.blocks.push(Block::Activity {
-        mode: Mode::Thinking,
-        label: Some(if from.is_empty() {
-            "Replying\u{2026}".to_string()
-        } else {
-            format!("{from} is replying\u{2026}")
-        }),
-        tool: None,
-    });
-    card.expires = Some(Expiry {
-        after_ms: REPLY_WAIT_MS,
-        action: "expire".into(),
-        remaining_ms: 0,
-        held: false,
-    });
+    let (mode, label) = match draft.tool.as_deref() {
+        Some(tool) => (Mode::Working, crate::talk::tool_line(tool)),
+        None if from.is_empty() => (Mode::Thinking, "Replying\u{2026}".to_string()),
+        None => (Mode::Thinking, format!("{from} is replying\u{2026}")),
+    };
+    card.blocks.push(Block::Activity { mode, label: Some(label), tool: None });
+    card.expires = Some(reply_expiry());
     card
+}
+
+/// The same card when the turn failed: the error, in place of a reply that
+/// is still on its way. It stays up to be read, and goes by itself as a
+/// reply that never came would.
+fn failed_card(talk: &Talk, answer: &str, why: &str) -> Panel {
+    let mut card = Panel::new(
+        &talk.card,
+        Owner::Ask,
+        Kind::Assistant,
+        kicker(&talk.from),
+        ask_title(&talk.question, &talk.choices),
+    );
+    card.tone = Tone::Trouble;
+    let message = talk.question.trim();
+    if !message.is_empty() {
+        card.blocks.push(Block::Text { heading: None, text: message.to_string(), folded: false });
+    }
+    let said = {
+        let trimmed = why.trim();
+        if trimmed.is_empty() { "The reply did not come." } else { trimmed }
+    };
+    card.blocks.push(Block::Conversation {
+        turns: vec![
+            Turn { who: Speaker::You, name: None, text: answer.to_string(), pending: false },
+            Turn {
+                who: Speaker::Assistant,
+                name: (!talk.from.trim().is_empty()).then(|| talk.from.clone()),
+                text: said.to_string(),
+                pending: false,
+            },
+        ],
+    });
+    card.expires = Some(reply_expiry());
+    card
+}
+
+fn reply_expiry() -> Expiry {
+    Expiry { after_ms: REPLY_WAIT_MS, action: "expire".into(), remaining_ms: 0, held: false }
 }
 
 /// What a card asking in words is titled: what kind of card it is -- never
@@ -1044,9 +1189,18 @@ mod tests {
         assert_eq!(talks.ended("thread-1"), None, "not answered: its own guard takes it down");
     }
 
+    fn draft(reply: &str, tool: Option<&str>) -> Draft {
+        Draft {
+            talk: talk(),
+            answer: "Slow, but done".into(),
+            reply: reply.into(),
+            tool: tool.map(str::to_string),
+        }
+    }
+
     #[test]
     fn an_answered_card_shows_the_answer_and_that_the_reply_is_coming() {
-        let card = replying_card(&talk(), "Slow, but done");
+        let card = replying_card(&draft("", None));
         assert_eq!(card.id, "ask:c1", "the same card, drawn again");
         assert_eq!(card.owner, Owner::Ask);
         assert_eq!(card.kicker, "Jatayu asks");
@@ -1070,6 +1224,45 @@ mod tests {
         let expires = card.expires.expect("goes by itself if the reply is lost");
         assert_eq!(expires.after_ms, REPLY_WAIT_MS);
         assert_eq!(expires.action, "expire");
+    }
+
+    #[test]
+    fn a_reply_on_its_way_is_drawn_and_a_failure_is_said() {
+        let card = replying_card(&draft("**Three things:**", Some("search_mail")));
+        match &card.blocks[..] {
+            [Block::Text { .. }, Block::Conversation { turns }, Block::Activity { label, .. }] => {
+                assert_eq!(turns.len(), 2);
+                assert_eq!(turns[1].who, Speaker::Assistant);
+                assert_eq!(turns[1].text, "**Three things:**");
+                assert!(turns[1].pending, "still being written");
+                assert_eq!(label.as_deref(), Some("Searching your mail…"));
+            }
+            other => panic!("not the reply so far: {other:?}"),
+        }
+
+        let mut talks = Talks::default();
+        talks.asked("thread-1", "ask:c1");
+        // Arrived before the card was drawn as waiting: kept, then shown.
+        assert!(talks.note("ask:c1", "On it.", None).is_none());
+        assert!(talks.answered("thread-1", "ask:c1"));
+        let shown = talks.remember(talk(), "Slow, but done".into()).unwrap();
+        match &shown.blocks[..] {
+            [_, Block::Conversation { turns }, _] => assert_eq!(turns[1].text, "On it."),
+            other => panic!("the early reply was dropped: {other:?}"),
+        }
+
+        talks.fail("ask:c1", "The model did not answer.");
+        let failed = talks.fail("ask:c1", "The model did not answer.").unwrap();
+        assert_eq!(failed.tone, Tone::Trouble);
+        match &failed.blocks[..] {
+            [_, Block::Conversation { turns }] => {
+                assert_eq!(turns[1].text, "The model did not answer.");
+                assert!(!turns[1].pending);
+            }
+            other => panic!("the failure is not said: {other:?}"),
+        }
+        // A later word does not paint over the error.
+        assert!(talks.note("ask:c1", "never mind", None).is_none());
     }
 
     #[test]

@@ -522,9 +522,13 @@ pub enum Rsvp {
 pub struct MailCard {
     pub from: Person,
     pub subject: String,
-    /// The first words of it.
+    /// The first words of it, until the body itself can be drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
+    /// The stored message, so the card can draw the body as Mail does --
+    /// the sanitised HTML -- rather than only those first words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
     /// "2:14 pm".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received: Option<String>,

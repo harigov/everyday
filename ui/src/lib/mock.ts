@@ -244,6 +244,7 @@ import {
   mockTranscribeEpisode,
   mockTranscribeFile,
   mockWriteArticle,
+  mockFindTopics,
   mockRenderStoryAudio,
   mockListeningWork,
   mockFeedFile,
@@ -9398,6 +9399,10 @@ export const mockInvoke = async <T>(
     case 'write_article':
       requireUnlocked()
       mockWriteArticle(str(args.id))
+      return undefined as T
+    case 'find_topics':
+      requireUnlocked()
+      mockFindTopics(str(args.id))
       return undefined as T
     case 'summarize_story':
       requireUnlocked()

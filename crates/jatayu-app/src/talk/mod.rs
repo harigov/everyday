@@ -53,6 +53,8 @@ mod conversation;
 mod key;
 mod level;
 
+pub(crate) use card::tool_line;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};

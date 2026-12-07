@@ -113,6 +113,16 @@ pub trait DeskAsker: Send + Sync {
     /// A question put earlier has been answered elsewhere or is no longer
     /// wanted: take it down. Its future resolves as unanswered.
     fn withdraw(&self, id: &str);
+    /// The reply so far to question `id`, while its card stays up for it.
+    /// `text` is everything written up to now, and `tool` is the call at
+    /// work, if one is. Default: the card stays as it was until the next
+    /// question replaces it.
+    fn preview(&self, _id: &str, _text: &str, _tool: Option<&str>) {}
+    /// The reply will not come. The card says why, and is no longer waiting
+    /// on one. Default: take the card down, as if it had been withdrawn.
+    fn reply_failed(&self, id: &str, _why: &str) {
+        self.withdraw(id);
+    }
     /// Whether the person wants the assistant's questions here at all. When
     /// they send them elsewhere (to the desktop's notifications, which
     /// carry no answer), the service behaves as if there were no desk:
@@ -216,6 +226,18 @@ impl DeskAsker for FanOutAsker {
     fn withdraw(&self, id: &str) {
         for asker in &self.askers {
             asker.withdraw(id);
+        }
+    }
+
+    fn preview(&self, id: &str, text: &str, tool: Option<&str>) {
+        for asker in &self.askers {
+            asker.preview(id, text, tool);
+        }
+    }
+
+    fn reply_failed(&self, id: &str, why: &str) {
+        for asker in &self.askers {
+            asker.reply_failed(id, why);
         }
     }
 

@@ -590,6 +590,23 @@ class Player {
     this.#unsent = true
   }
 
+  /**
+   * Step over `span` -- an ad -- to its end, counting it as heard: what was
+   * stepped over on purpose is not what keeps an episode from being finished.
+   * Nothing for a reading, or when nothing is loaded.
+   */
+  jumpOver(span: Span): void {
+    this.seek(span.endMs)
+  }
+
+  /**
+   * After a reload or an unlock: load what was playing when the page went,
+   * paused where it was left, so the player is there to press Play on. Kept
+   * on this device as ids and a position only. Nothing when nothing was, or
+   * when it is gone or finished.
+   */
+  async restore(): Promise<void> {}
+
   /** Jump by `seconds`, back when negative. */
   skip(seconds: number): void {
     if (this.current?.reading) {

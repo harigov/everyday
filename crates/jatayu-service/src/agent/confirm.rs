@@ -119,6 +119,12 @@ pub struct Reach {
     /// [`crate::desk`] for who is handed it, and [`TurnMeta::desk_here`] for
     /// the turns that are offered its tools.
     pub desk: Option<Arc<dyn crate::desk::Desk>>,
+    /// The reply is the only thing drawn of this turn. The panel card that
+    /// asked does not draw tools, so a turn that would end without a sentence
+    /// is asked for one, a question goes to [`Reach::asker`] rather than a
+    /// channel nobody is watching, and a local decision model is not waited
+    /// on. Set for the reply to an answer on the panel.
+    pub reply_is_the_view: bool,
 }
 
 /// Confirmations waiting on a person, and the turns that could be stopped.

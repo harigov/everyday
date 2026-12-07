@@ -307,6 +307,24 @@ pub trait NewsStore: Send + Sync {
         Err(unsupported())
     }
 
+    /// Change a story's [`Story::topics`] with `change`, inside the
+    /// transaction that reads and reseals it, as [`Self::change_story_files`]
+    /// does for its files. Answers the story as it now is.
+    ///
+    /// Refuses ([`Error::Invalid`]) to give topics to a story with no files:
+    /// topics are kept only while files are, which is what lets
+    /// [`Self::update_story`] carry them over from the stored copy exactly
+    /// when it carries the files. [`Self::change_story_files`] drops them when
+    /// the last file goes.
+    fn change_story_topics(
+        &self,
+        id: StoryId,
+        change: &mut dyn FnMut(&mut Option<crate::news::EpisodeTopics>),
+    ) -> Result<Story> {
+        let _ = (id, change);
+        Err(unsupported())
+    }
+
     /// Every live story with files, for the references table.
     fn stories_with_files(&self) -> Result<Vec<Story>> {
         Err(unsupported())

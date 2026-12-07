@@ -853,7 +853,13 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     // conversation's own: the desktop a spoken turn was talked at. `build`
     // offers it to such a turn alone ([`TurnMeta::typist_here`]); reset with
     // the rest it was never there, and `type_text` was offered to nobody.
-    let reach = if unattended.is_some() || project {
+    //
+    // And except a turn whose reply is all the panel shows
+    // ([`Reach::reply_is_the_view`]). That turn's channel draws nothing, so
+    // a question sent there is a question nobody can answer and the card
+    // stays on "replying" until the wait gives up. The asker puts it on the
+    // panel, as a routine's question is put.
+    let reach = if unattended.is_some() || project || reach.reply_is_the_view {
         reach
     } else {
         Reach { typist: reach.typist, desk: reach.desk, ..Reach::default() }
@@ -992,13 +998,25 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         // person's. So is a spoken turn: the first sentence of a reply is
         // heard as soon as it is ready, and a wait for a pick that the screen,
         // the words, the history and `load_tools` mostly make unneeded is
-        // silence the person hears.
-        let deciding = (job.is_none() && follow_up.is_none() && !spoken).then(|| {
-            let app = screen
-                .and_then(|s| serde_json::to_value(s.app).ok())
-                .and_then(|name| name.as_str().map(str::to_string));
-            tokio::spawn(kits::decide(vault.clone(), own.to_string(), app, chosen, settings.web))
-        });
+        // silence the person hears. So is a reply the panel is waiting on:
+        // loading a decision model on this computer -- or finding the card
+        // has no room for one -- is that same wait, and the card has nothing
+        // else to show.
+        let deciding =
+            (job.is_none() && follow_up.is_none() && !spoken && !reach.reply_is_the_view).then(
+                || {
+                    let app = screen
+                        .and_then(|s| serde_json::to_value(s.app).ok())
+                        .and_then(|name| name.as_str().map(str::to_string));
+                    tokio::spawn(kits::decide(
+                        vault.clone(),
+                        own.to_string(),
+                        app,
+                        chosen,
+                        settings.web,
+                    ))
+                },
+            );
         (kits::Loads::routed(chosen), deciding)
     } else {
         (kits::Loads::everything(), None)
@@ -1420,8 +1438,9 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
     let input = with_pictures(format!("{note}\n\n{input}"), &missing, shown);
     // A scheduled run, a job and a chat are read from their reply alone; the
     // rail draws every tool that ran, so a turn there that ends quietly has
-    // still shown what it did.
-    let last_word = nobody_watching || via.is_some();
+    // still shown what it did. A panel reply is read from its reply alone
+    // too: the card draws no tools.
+    let last_word = nobody_watching || via.is_some() || reach.reply_is_the_view;
     // Asked to think harder than its tier sets -- every dream is -- the turn
     // may fall back to the tier's own effort if the provider refuses it.
     let effort_fallback =

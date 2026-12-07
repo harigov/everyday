@@ -235,6 +235,15 @@ pub struct Consumption {
     /// The recording itself, while it is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_file: Option<FileId>,
+    /// Where a reading aloud of it got to: the sentence to pick up from.
+    /// Only ever the last place said, unlike [`Self::progress`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<u32>,
+    /// How far down the page somebody reading it got, from 0 to 1: where to
+    /// open it again. Only ever the last place said, unlike
+    /// [`Self::progress`], which never goes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<f32>,
 }
 
 impl Consumption {
@@ -257,6 +266,8 @@ impl Consumption {
             heard: Vec::new(),
             text_file: None,
             media_file: None,
+            sentence: None,
+            scroll: None,
         }
     }
 }

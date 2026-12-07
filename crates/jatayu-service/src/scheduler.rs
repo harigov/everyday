@@ -2093,7 +2093,7 @@ async fn reach_for(
         }
         None => chat,
     };
-    Reach { asker, sent_to, typist: None, desk: None }
+    Reach { asker, sent_to, ..Reach::default() }
 }
 
 /// Run `turn` to its end, or stop it once it has *worked* for

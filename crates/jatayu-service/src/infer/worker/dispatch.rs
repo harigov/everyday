@@ -57,8 +57,8 @@ impl State {
         Self {
             fake: fake::enabled(),
             handles: AtomicU64::new(0),
-            recs: speech::Recs::default(),
-            voices: synth::Voices::default(),
+            recs: speech::Recs,
+            voices: synth::Voices,
             vads: vad::Sessions::default(),
         }
     }

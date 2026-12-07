@@ -88,6 +88,28 @@ impl Vault {
         Ok(story)
     }
 
+    /// Change a story's topics and ads with `change`. Answers the story as it
+    /// is now. The one way anything gives a story topics: a refresh never
+    /// does. Refused for a story with no files -- see
+    /// [`crate::store::news::NewsStore::change_story_topics`].
+    pub fn update_story_topics(
+        &self,
+        id: StoryId,
+        change: impl FnOnce(&mut Option<crate::news::EpisodeTopics>),
+    ) -> Result<Story> {
+        self.writable()?;
+        let mut change = Some(change);
+        let story = self.with_news(|n| {
+            n.change_story_topics(id, &mut |topics| {
+                if let Some(change) = change.take() {
+                    change(topics)
+                }
+            })
+        })?;
+        self.wrote(RecordKind::Story, id);
+        Ok(story)
+    }
+
     /// Every live story with files.
     pub fn stories_with_files(&self) -> Result<Vec<Story>> {
         self.with_news(|n| n.stories_with_files())

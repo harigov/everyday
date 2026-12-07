@@ -100,7 +100,10 @@ export interface EventCard {
 export interface MailCard {
   from: Person
   subject: string
+  /** The first words, until the body itself can be drawn. */
   snippet?: string
+  /** The stored message, so the card can draw the body as Mail does. */
+  messageId?: string
   received?: string
   account?: string
   attachments: number

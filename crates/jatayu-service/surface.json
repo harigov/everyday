@@ -3849,6 +3849,23 @@
         {
           "name": "id",
           "required": true,
+          "type": "StoryId"
+        }
+      ],
+      "changes": null,
+      "effect": "write",
+      "name": "find_topics",
+      "orScope": null,
+      "returns": "void",
+      "scope": "news",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
           "type": "RecordingId"
         }
       ],
