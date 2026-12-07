@@ -1,6 +1,6 @@
 //! Reaching the owner where the assistant chose, and hearing what came of it.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use jatayu_core::agent::proactive::{
     AssistantBook, Channel, Contact, ContactOutcome, ContactRequest, DayThread, Floor,
@@ -641,14 +641,23 @@ async fn desk_conversation(
             .push(card.id.clone());
         if last {
             // The last turn still runs; its reply stays in the thread.
-            let _ = answer_turn(&service, &vault, thread, answer, &name).await;
+            let _ = answer_turn(&service, &vault, &asker, &card.id, thread, answer, &name).await;
             return;
         }
-        let Some(reply) = answer_turn(&service, &vault, thread, answer, &name).await else {
-            // No reply is coming: the card kept up for one goes.
-            asker.withdraw(&card.id);
-            return;
-        };
+        let reply =
+            match answer_turn(&service, &vault, &asker, &card.id, thread, answer, &name).await {
+                Ok(Some(reply)) => reply,
+                // Nothing was said: the card kept up for a reply goes.
+                Ok(None) => {
+                    asker.withdraw(&card.id);
+                    return;
+                }
+                Err(why) => {
+                    tracing::warn!(error = %why, "the assistant's turn on an answer failed");
+                    asker.reply_failed(&card.id, &why);
+                    return;
+                }
+            };
         // The reply is already in the thread (the turn wrote it); the card
         // and the book keep it as the contact it is, not charged.
         let follow = Contact {
@@ -742,17 +751,25 @@ async fn settle(
 /// Run an attended assistant turn in the thread with the owner's answer as
 /// what they said -- as a message typed at the panel would -- and answer
 /// what it said, if anything.
+///
+/// `asker` is the desk the question was put on. The reply is drawn there as
+/// it is written ([`DeskAsker::preview`]); a turn that fails is said there
+/// too ([`DeskAsker::reply_failed`]) rather than leaving the card on
+/// "replying". The error is the words to say.
 async fn answer_turn(
     service: &Arc<Service>,
     vault: &Arc<Vault>,
+    asker: &Arc<dyn DeskAsker>,
+    question: &str,
     thread: ConversationId,
     answer: String,
     name: &str,
-) -> Option<String> {
-    // Nothing draws this turn's own events, so a call that needs a yes --
-    // a delete, a send -- is put to them the way a routine's is: on the
-    // panel, or in their chat.
-    let asker = service.owner_asker(FromRun {
+) -> Result<Option<String>, String> {
+    // A call that needs a yes -- a delete, a send -- is put to them the way
+    // a routine's is: on the panel, or in their chat. The channel draws the
+    // reply onto the card that is waiting for it; it is not where a question
+    // goes, because nothing in the window is watching this turn.
+    let owner = service.owner_asker(FromRun {
         routine: name.to_string(),
         conversation: Some(thread),
         job: None,
@@ -769,7 +786,7 @@ async fn answer_turn(
         files: Vec::new(),
         on_screen: None,
         page: None,
-        channel: Arc::new(|_| {}),
+        channel: reply_channel(asker.clone(), question.to_string()),
         // They are at the computer: a destructive call stops and asks.
         unattended: None,
         drafting: None,
@@ -778,8 +795,12 @@ async fn answer_turn(
         voice_approves: false,
         woken: false,
         reach: crate::agent::Reach {
-            asker,
+            asker: owner,
             desk: service.desk_any(),
+            // The card shows the reply and nothing else, so a turn that
+            // stops after its tools is asked for the sentence, and a
+            // question is put on the panel rather than dropped.
+            reply_is_the_view: true,
             ..crate::agent::Reach::default()
         },
         job: None,
@@ -794,14 +815,44 @@ async fn answer_turn(
     match turned {
         Ok(turned) => {
             service.announce_turn(&turned, thread, Some("assistant".to_string()));
-            let text = turned.text.trim().to_string();
-            (!text.is_empty()).then_some(text)
+            // The last sentence is the reply. What was said on the way to it
+            // is the reply when that sentence never came: the card would
+            // otherwise go down with nothing on it.
+            let last = turned.text.trim();
+            let reply =
+                if !last.is_empty() { last.to_string() } else { turned.prose.trim().to_string() };
+            Ok((!reply.is_empty()).then_some(reply))
         }
-        Err(e) => {
-            tracing::warn!(error = %e.message, "the assistant's turn on an answer failed");
-            None
-        }
+        Err(e) => Err(e.message),
     }
+}
+
+/// What the reply has written so far, and the call at work, if one is.
+struct SoFar {
+    text: String,
+    tool: Option<String>,
+}
+
+/// The turn's events, drawn on the card `question` as they arrive. The whole
+/// reply is sent each time, so one that arrives before the card is up is
+/// still there when the card is drawn.
+fn reply_channel(asker: Arc<dyn DeskAsker>, question: String) -> crate::agent::Sink {
+    let so_far = Arc::new(Mutex::new(SoFar { text: String::new(), tool: None }));
+    Arc::new(move |event| {
+        let mut so_far = so_far.lock().unwrap_or_else(|e| e.into_inner());
+        match event {
+            crate::agent::AgentEvent::Delta { text } => so_far.text.push_str(&text),
+            crate::agent::AgentEvent::Retrying { text } => so_far.text = text,
+            crate::agent::AgentEvent::ToolPreparing { name, .. }
+            | crate::agent::AgentEvent::ToolStarted { name, .. } => so_far.tool = Some(name),
+            crate::agent::AgentEvent::ToolFinished { .. } => so_far.tool = None,
+            _ => return,
+        }
+        let text = so_far.text.clone();
+        let tool = so_far.tool.clone();
+        drop(so_far);
+        asker.preview(&question, &text, tool.as_deref());
+    })
 }
 
 fn cut(text: &str) -> String {

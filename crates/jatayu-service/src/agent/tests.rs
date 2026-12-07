@@ -96,8 +96,7 @@ fn a_run_that_can_ask_is_told_how_and_where_its_reply_goes() {
     let reach = Reach {
         asker: Some(Arc::new(Nobody)),
         sent_to: vec!["their Matrix chat".into(), "email".into()],
-        typist: None,
-        desk: None,
+        ..Reach::default()
     };
     let said = unattended_context(&reach);
     assert!(said.contains("Call ask_owner"));

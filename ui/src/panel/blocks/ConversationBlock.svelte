@@ -9,6 +9,7 @@
   import Symbol from '../../components/Symbol.svelte'
   import WingPulse from '../../components/WingPulse.svelte'
   import Glyph from '../Glyph.svelte'
+  import Markdown from '../Markdown.svelte'
   import { lastTurns, showsName } from '../cards'
   import type { PanelBlock } from '../panel'
 
@@ -35,13 +36,13 @@
             {turn.name ?? 'Assistant'}
           </span>
         {/if}
-        <p class="said">
+        <div class="said">
           {#if turn.text.trim() === ''}
             <span class="writing" role="img" aria-label="Writing"><WingPulse size={16} /></span>
           {:else}
-            {turn.text}{#if turn.pending}<span class="pc-caret" aria-hidden="true"></span>{/if}
+            <Markdown text={turn.text} pending={turn.pending} />
           {/if}
-        </p>
+        </div>
       </li>
     {:else}
       <li class="line">
@@ -107,7 +108,8 @@
 
   .said {
     color: var(--fg);
-    white-space: pre-wrap;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .said .writing {

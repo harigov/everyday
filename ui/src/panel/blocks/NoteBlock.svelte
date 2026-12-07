@@ -2,6 +2,7 @@
   // A note, as a tile in the notes app's colour with its symbol: the title,
   // the first lines, and a quieter line of where it is or what it holds.
   import Symbol from '../../components/Symbol.svelte'
+  import Markdown from '../Markdown.svelte'
   import { repeats } from '../cards'
   import type { PanelBlock } from '../panel'
 
@@ -21,7 +22,7 @@
   <span class="mark"><Symbol name="note" size={18} /></span>
   <span class="words">
     {#if titled}<span class="title">{block.title}</span>{/if}
-    {#if block.excerpt}<span class="excerpt">{block.excerpt}</span>{/if}
+    {#if block.excerpt}<div class="excerpt"><Markdown text={block.excerpt} compact /></div>{/if}
     {#if block.detail}<span class="detail">{block.detail}</span>{/if}
   </span>
 </div>
@@ -63,7 +64,6 @@
     font-size: var(--text-sm);
     line-height: var(--leading-snug);
     color: var(--fg-muted);
-    white-space: pre-line;
     overflow: hidden;
     display: -webkit-box;
     -webkit-line-clamp: 4;

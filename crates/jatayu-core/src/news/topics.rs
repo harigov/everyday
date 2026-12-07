@@ -187,7 +187,13 @@ pub fn numbered(lines: &[Line], range: std::ops::Range<usize>) -> String {
 /// on whole lines: what one ask can take. Every line is in exactly one.
 pub fn pieces(lines: &[Line], max_chars: usize) -> Vec<std::ops::Range<usize>> {
     let _ = max_chars;
-    if lines.is_empty() { Vec::new() } else { vec![0..lines.len()] }
+    // One range over the whole transcript until pieces are cut on `max_chars`.
+    // Not `vec![0..len]`: that reads as the integers in the range.
+    let mut pieces = Vec::new();
+    if !lines.is_empty() {
+        pieces.push(0..lines.len());
+    }
+    pieces
 }
 
 /// What the model answers: line numbers (from 1, as [`numbered`] shows them)

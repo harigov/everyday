@@ -1,10 +1,19 @@
 <script lang="ts">
   // A message: who it is from -- their face, their name and address -- and
-  // when, then the subject and its first lines, and what came with it. Drawn
-  // on the card itself rather than in a tile: on a mail card it is the card.
+  // when, then the subject and the body as Mail draws it, and what came with
+  // it. Drawn on the card itself rather than in a tile: on a mail card it is
+  // the card.
+  //
+  // The body is the sanitised document Mail's frame shows, in its own
+  // sandboxed frame. It is never put into this page: a message is somebody
+  // else's HTML. Until that document is here, the flattened first words stand
+  // in for it.
+  import { applyBodyTheme, bodyDocument, loadBody } from '../../lib/mailview'
+  import { THEMES } from '../../lib/themes'
   import Avatar from '../Avatar.svelte'
   import Glyph from '../Glyph.svelte'
   import { plural, repeats } from '../cards'
+  import { MOCK } from '../source'
   import type { PanelBlock } from '../panel'
 
   let {
@@ -19,6 +28,39 @@
   const address = $derived(
     block.from.email && block.from.email !== block.from.name ? block.from.email : null,
   )
+
+  let html = $state<string | null>(null)
+  // Which message `html` is. Not state: reading it must not run the fetch again.
+  let loadedFor = ''
+
+  function themed(doc: string): string {
+    const id = document.documentElement.getAttribute('data-theme') ?? ''
+    const theme = THEMES.find((item) => item.id === id)
+    return applyBodyTheme(doc, theme?.scheme === 'dark', theme?.frame)
+  }
+
+  $effect(() => {
+    const id = block.messageId
+    if (!id || MOCK) {
+      html = null
+      loadedFor = ''
+      return
+    }
+    if (loadedFor === id) return
+    let gone = false
+    void loadBody(bodyDocument(id))
+      .then((loaded) => {
+        if (gone) return
+        html = themed(loaded.html)
+        loadedFor = id
+      })
+      .catch(() => {
+        if (!gone) html = null
+      })
+    return () => {
+      gone = true
+    }
+  })
 </script>
 
 <div class="mail">
@@ -33,7 +75,14 @@
   {#if !repeats(block.subject, cardTitle)}
     <p class="subject">{block.subject}</p>
   {/if}
-  {#if block.snippet}
+  {#if html}
+    <iframe
+      class="body"
+      title={block.subject || 'Message'}
+      sandbox="allow-popups allow-popups-to-escape-sandbox"
+      srcdoc={html}
+    ></iframe>
+  {:else if block.snippet}
     <p class="snippet">{block.snippet}</p>
   {/if}
   {#if block.attachments > 0 || block.account}
@@ -114,6 +163,14 @@
     -webkit-line-clamp: 3;
     line-clamp: 3;
     -webkit-box-orient: vertical;
+  }
+
+  .body {
+    width: 100%;
+    height: 11rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
   }
 
   .meta {

@@ -979,6 +979,7 @@ fn mail_block(held: &Held, now: Timestamp, zone: &TimeZone) -> MailCard {
         },
         subject: subject_or(&notice.subject),
         snippet: (!snippet.is_empty() && !repeats).then(|| clip(snippet, SNIPPET_CHARS)),
+        message_id: Some(notice.message_id.clone()),
         received: Some(received_words(notice.date, now, zone)),
         account: held.account.clone(),
         attachments: notice.attachments,
@@ -1423,6 +1424,7 @@ mod tests {
         assert_eq!(mail.from.name, "Ada Lovelace");
         assert_eq!(mail.from.email.as_deref(), Some("ada@example.com"));
         assert_eq!(mail.snippet.as_deref(), Some("Here is the second half."));
+        assert_eq!(mail.message_id.as_deref(), Some("m1"));
         assert_eq!(mail.received.as_deref(), Some("10:03 pm"));
         assert_eq!(mail.attachments, 2);
         let reply = input(&panel).expect("a box");
