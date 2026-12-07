@@ -11,6 +11,48 @@ The owner's asks (Dec 6 2026):
    to **skip an ad**.
 3. The player on a phone does not look good: make it look better.
 
+## Delivered (Dec 6 2026)
+
+Built by six agents against the contract below, reviewed (/code-review: six
+findings, all fixed), and checked in Chromium and WebKit at phone and desktop
+sizes on the mock. What differs from the body of this file:
+
+- **Find with nothing to go on asks for the transcript.** A press of Find on
+  an episode with no chapters and no transcript queues its transcript ahead of
+  what nobody is waiting for (`transcribe::request_first`) and the topics
+  follow when it lands, listened to or not (`Listening::topics_after_transcript`).
+  A first play with nothing to go on still asks nothing: the show's own
+  transcribing policy decides. A transcript that could not be made shows as the
+  topics' failure, with its reason and Try again.
+- **Auto-skip only when playing across an ad's start.** A tap on the scrubber
+  at an ad's start, a place left inside an ad, or "Play it" after a skip: the ad
+  plays.
+- **An episode that opens with an ad** has its first topic at the ad's end, so
+  no topic is "playing" during the opening ad.
+- **The episode's length** for timing the last lines is the downloaded file's
+  own, then the player's, then the feed's: a feed's stale figure would have
+  cut topics off.
+- **Chapters**: ID3 read through `read_file_range` (sealed files too), MP4
+  through a plain copy; Vorbis `CHAPTERnnn` is not read. Fewer than two
+  chapters, or none left after tidying, falls through to the transcript.
+- **Several pieces**: a number outside the piece shown is dropped, and an ad
+  running off the end of a piece ends at the next piece's first line.
+- **No Small model, or a publisher's untimed transcript**, leaves a failed
+  Topics item, once per episode per unlock.
+- **Restore** loads with `preload = 'metadata'` until Play, so a reload does
+  not download an episode; a restored file that will not load before anybody
+  touches it is let go of quietly.
+- **Listen's place** is used even for a finished article: the service forgets
+  the sentence when a reading says it finished, so a finished record with a
+  sentence is one read on screen and then listened to part way. Listen heard to
+  the end on the desktop now always reports finished, Up Next's or not.
+- **The phone sheet** sits at z-index 63 (over the bar of apps), and the film's
+  stage at 64 on a phone. The top bar's pill also offers "Ad skipped · Play it"
+  for a moment after a skip by itself.
+- **Not tried on real hardware or a real model**: the Small model's answers on
+  a real transcript, an iPhone's lock-screen Skip ad, restore and Listen resume
+  on an iPhone, and touch scrubbing on a phone.
+
 ## What was true before this change (the answer to 1)
 
 | What | Stored? | After a pause and a reload |

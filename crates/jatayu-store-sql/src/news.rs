@@ -62,6 +62,14 @@
 //! over whatever it was handed, which is what stops a refresh that read a
 //! story before a download finished from unlinking the episode.
 //!
+//! An episode's topics ([`Story::topics`]) ride on the same rule. They are
+//! written only by [`change_story_topics`](NewsStore::change_story_topics),
+//! which refuses to give them to a story with no files, and dropped by every
+//! write that leaves a story with none -- so a story has topics only while it
+//! has a row in `news_story_files`, and `update_story` can carry them over
+//! from the stored copy it already reads for the files, at no extra cost for
+//! the hundreds of stories a refresh rewrites that have neither.
+//!
 //! # Up Next, what was consumed, and ranks
 //!
 //! Three small tables on one pattern: a clear `target` -- [`ContentRef::key`],
@@ -79,8 +87,8 @@
 use jatayu_core::error::{Error, Result};
 use jatayu_core::id::{BlobId, ConsumptionId, MailMessageId, NewsSourceId, QueueEntryId, StoryId};
 use jatayu_core::news::{
-    ConsumedQuery, Consumption, ContentRef, ExpireReport, ExpiryRule, FeedSettings, FetchState,
-    NewsSource, QueueEntry, Rank, Retention, SourceCount, Story, StoryBody, StoryFiles,
+    ConsumedQuery, Consumption, ContentRef, EpisodeTopics, ExpireReport, ExpiryRule, FeedSettings,
+    FetchState, NewsSource, QueueEntry, Rank, Retention, SourceCount, Story, StoryBody, StoryFiles,
     TOMBSTONE_DAYS,
 };
 use jatayu_core::record::RecordKind;
@@ -390,6 +398,11 @@ impl NewsStore for SqlStore {
             }
             let mut stored = story.clone();
             stored.has_body = body.is_some();
+            // Topics only with files: the rule `update_story` relies on to
+            // find them where it finds the files.
+            if stored.files.is_empty() {
+                stored.topics = None;
+            }
             let data = self.seal(&story_aad(story.id), &stored)?;
             let body =
                 body.as_ref().map(|b| self.seal(&story_body_aad(story.id), b)).transpose()?;
@@ -475,12 +488,13 @@ impl NewsStore for SqlStore {
         // would put a title back into a row whose whole point is to hold
         // none.
         //
-        // Nor are `has_body` and `files` taken from the caller. A refresh
-        // updating a story's points holds a copy read before an extraction
-        // may have stored a body or a download linked an episode, and
-        // resealing that copy as it stands would say neither is there. Both
-        // are answered by what is stored, read inside the same transaction as
-        // the write: the body by its row, the files by the stored copy's own.
+        // Nor are `has_body`, `files` and `topics` taken from the caller. A
+        // refresh updating a story's points holds a copy read before an
+        // extraction may have stored a body, a download linked an episode or
+        // the episode's topics were found, and resealing that copy as it
+        // stands would say none of them is there. All are answered by what is
+        // stored, read inside the same transaction as the write: the body by
+        // its row, the files and the topics by the stored copy's own.
         let mut conn = self.write();
         let mut tx = conn.begin()?;
         let has_body = !tx
@@ -491,14 +505,16 @@ impl NewsStore for SqlStore {
         // The stored copy is read for its files only when the index says it
         // has any: a Hacker News refresh rewrites hundreds of stories, almost
         // none of which link a file, and each would otherwise pay a sealed
-        // read and a decrypt under the write lock for nothing.
+        // read and a decrypt under the write lock for nothing. A story with
+        // no files has no topics either (see the module's notes), so the
+        // same read answers both.
         let linked = !tx
             .query(
                 "SELECT 1 FROM news_story_files WHERE story_id = ?1",
                 &vals![story.id.to_string()],
             )?
             .is_empty();
-        story.files = if linked {
+        (story.files, story.topics) = if linked {
             let stored = tx
                 .sealed(
                     "SELECT data FROM news_stories WHERE id = ?1 AND expired = ?2",
@@ -506,9 +522,9 @@ impl NewsStore for SqlStore {
                 )?
                 .ok_or_else(|| Error::not_found(RecordKind::Story.not_found_noun(), story.id))?;
             let stored: Story = self.unseal(&story_aad(story.id), &stored)?;
-            stored.files
+            (stored.files, stored.topics)
         } else {
-            StoryFiles::default()
+            (StoryFiles::default(), None)
         };
         let data = self.seal(&story_aad(story.id), &story)?;
         let changed = tx.execute(
@@ -922,6 +938,11 @@ impl NewsStore for SqlStore {
             .ok_or_else(|| Error::not_found(RecordKind::Story.not_found_noun(), id))?;
         let mut story: Story = self.unseal(&story_aad(id), &sealed)?;
         change(&mut story.files);
+        // The last file gone takes the topics with it: they were found in a
+        // file, and kept only while there are files to keep them by.
+        if story.files.is_empty() {
+            story.topics = None;
+        }
         tx.execute(
             "UPDATE news_stories SET data = ?2 WHERE id = ?1",
             &vals![id.to_string(), self.seal(&story_aad(id), &story)?],
@@ -935,6 +956,39 @@ impl NewsStore for SqlStore {
                 &vals![id.to_string(), story.files.media.is_some()],
             )?;
         }
+        tx.commit()?;
+        Ok(story)
+    }
+
+    fn change_story_topics(
+        &self,
+        id: StoryId,
+        change: &mut dyn FnMut(&mut Option<EpisodeTopics>),
+    ) -> Result<Story> {
+        // On the writer and in one transaction, for `change_story_files`'s
+        // reason: topics found while a refresh or a download writes the same
+        // story neither revert that write nor are reverted by it. A tombstone
+        // has nothing to find topics in.
+        let mut conn = self.write();
+        let mut tx = conn.begin()?;
+        let sealed = tx
+            .sealed(
+                "SELECT data FROM news_stories WHERE id = ?1 AND expired = ?2",
+                &vals![id.to_string(), false],
+            )?
+            .ok_or_else(|| Error::not_found(RecordKind::Story.not_found_noun(), id))?;
+        let mut story: Story = self.unseal(&story_aad(id), &sealed)?;
+        change(&mut story.topics);
+        // Topics only with files, checked on the copy being resealed: that is
+        // what lets `update_story` look for them only where it looks for the
+        // files. Clearing what a story without files never had is no fault.
+        if story.files.is_empty() && story.topics.is_some() {
+            return Err(Error::Invalid("only a story with files can have topics".into()));
+        }
+        tx.execute(
+            "UPDATE news_stories SET data = ?2 WHERE id = ?1",
+            &vals![id.to_string(), self.seal(&story_aad(id), &story)?],
+        )?;
         tx.commit()?;
         Ok(story)
     }

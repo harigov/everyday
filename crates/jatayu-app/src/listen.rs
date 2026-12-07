@@ -193,9 +193,11 @@ fn abandon(listen: &Mutex<Option<ListenHandle>>, id: u64) {
     drop(old);
 }
 
-/// Start listening to `source`, at `speed` times the voice's own: the
-/// speakers go on, and `channel` hears everything the session says until it
-/// ends.
+/// Start listening to `source`, at `speed` times the voice's own, from
+/// sentence `from`: where it was left, so a reading stopped part way picks
+/// up there. Absent, as a window from before there was a place to keep, it
+/// is the top. The speakers go on, and `channel` hears everything the session
+/// says until it ends.
 ///
 /// Refuses when a voice conversation is under way. Listening to something else already
 /// replaces it.
@@ -206,6 +208,7 @@ pub async fn listen_start(
     state: State<'_, AppState>,
     source: ListenSource,
     speed: f32,
+    from: Option<u32>,
     channel: tauri::ipc::Channel<ListenEvent>,
 ) -> CommandResult<()> {
     let id = reserve(
@@ -215,7 +218,7 @@ pub async fn listen_start(
         state.dictation(),
         webview.label(),
     )?;
-    match try_start(&app, &state, id, source, speed, channel).await {
+    match try_start(&app, &state, id, source, speed, from.unwrap_or(0), channel).await {
         Ok(()) => Ok(()),
         Err(e) => {
             abandon(state.listen(), id);
@@ -233,10 +236,11 @@ async fn try_start(
     id: u64,
     source: ListenSource,
     speed: f32,
+    from: u32,
     channel: tauri::ipc::Channel<ListenEvent>,
 ) -> CommandResult<()> {
     let ListenOpened { link, title: _, notice } =
-        state.session().as_session().listen_open(source, speed).await?;
+        state.session().as_session().listen_open(source, speed, from).await?;
     let jatayu_service::speech::listen::ListenLink { input, output } = link;
 
     if let Some(message) = notice {

@@ -58,6 +58,60 @@ const scrollStoryToEnd = async ({ page, settle }) => {
   await settle()
 }
 
+/** Play the episode whose row has `title` from its page, then open the player. */
+const openPlayer = (title) => async (ctx) => {
+  await openStory(title)(ctx)
+  await press(ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }))
+  await ctx.settle(900)
+  await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
+  await ctx.settle(600)
+}
+
+/**
+ * Play the Up Next entry whose title begins `title`, through the page's own
+ * stores: the Feed's list draws only the rows on screen, so an older episode
+ * has no row to press until it is scrolled to.
+ */
+const playQueued = (title) => async (ctx) => {
+  await ctx.page.evaluate(async (title) => {
+    const { upnext } = await import('/src/lib/upnext.svelte.ts')
+    const { player } = await import('/src/lib/player.svelte.ts')
+    await upnext.load()
+    const item = upnext.items.find((i) => i.entry.title.startsWith(title))
+    if (item) await player.playItem(item)
+  }, title)
+  await ctx.settle(900)
+}
+
+/** `playQueued`, then the player opened. */
+const openQueued = (title) => async (ctx) => {
+  await playQueued(title)(ctx)
+  await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
+  await ctx.settle(600)
+}
+
+/** The player's own controls: the panel, or a phone's Now Playing sheet. */
+const inPlayer = (page) => page.getByRole('complementary', { name: 'Player' })
+
+/**
+ * Wait for the topics of what is playing (the mock's Episode 40 has them),
+ * then jump into its first ad, a couple of seconds in, so Skip ad shows. The
+ * stores are the page's own modules, imported at the address the app loads
+ * them from.
+ */
+const intoAd = async ({ page, settle }) => {
+  await page.evaluate(async () => {
+    const { topics } = await import('/src/lib/topics.svelte.ts')
+    const { player } = await import('/src/lib/player.svelte.ts')
+    for (let i = 0; i < 40 && topics.ads.length === 0; i++) {
+      await new Promise((done) => setTimeout(done, 100))
+    }
+    const ad = topics.ads[0]
+    if (ad) player.seek(ad.startMs + 2000)
+  })
+  await settle(600)
+}
+
 const quick = (run) => async (ctx) => {
   // A scenario that cannot find its control fails in seconds, not half a minute.
   ctx.page.setDefaultTimeout(8000)
@@ -146,18 +200,7 @@ const scenarios = [
       await ctx.settle(900)
     },
   },
-  {
-    name: 'player',
-    run: async (ctx) => {
-      await openStory('Episode 41')(ctx)
-      await press(
-        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
-      )
-      await ctx.settle(900)
-      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
-      await ctx.settle(600)
-    },
-  },
+  { name: 'player', run: openPlayer('Episode 41') },
   {
     // A search kept while an episode plays: the field and Cancel, and what
     // is playing still in reach at the end.
@@ -178,14 +221,8 @@ const scenarios = [
     // The sleep timer's menu, from the open player.
     name: 'player-sleep',
     run: async (ctx) => {
-      await openStory('Episode 41')(ctx)
-      await press(
-        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
-      )
-      await ctx.settle(900)
-      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
-      await ctx.settle(600)
-      await press(ctx.page.getByRole('button', { name: /^Sleep timer/ }))
+      await openPlayer('Episode 41')(ctx)
+      await press(inPlayer(ctx.page).getByRole('button', { name: /^Sleep timer/ }))
       await ctx.settle()
     },
   },
@@ -193,14 +230,8 @@ const scenarios = [
     // A timer set: the panel's button counts down.
     name: 'player-sleep-set',
     run: async (ctx) => {
-      await openStory('Episode 41')(ctx)
-      await press(
-        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
-      )
-      await ctx.settle(900)
-      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
-      await ctx.settle(600)
-      await press(ctx.page.getByRole('button', { name: /^Sleep timer/ }))
+      await openPlayer('Episode 41')(ctx)
+      await press(inPlayer(ctx.page).getByRole('button', { name: /^Sleep timer/ }))
       await ctx.settle()
       await press(ctx.page.getByRole('menuitem', { name: 'In 30 minutes' }))
       await ctx.settle()
@@ -210,48 +241,78 @@ const scenarios = [
     // "Custom…": a length of one's own.
     name: 'player-sleep-custom',
     run: async (ctx) => {
-      await openStory('Episode 41')(ctx)
-      await press(
-        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
-      )
-      await ctx.settle(900)
-      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
-      await ctx.settle(600)
-      await press(ctx.page.getByRole('button', { name: /^Sleep timer/ }))
+      await openPlayer('Episode 41')(ctx)
+      await press(inPlayer(ctx.page).getByRole('button', { name: /^Sleep timer/ }))
       await ctx.settle()
       await press(ctx.page.getByRole('menuitem', { name: 'Custom…' }))
       await ctx.settle()
     },
   },
   {
-    // The round assistant button in the player's corner: the conversation
-    // opens, and names what is playing.
+    // A phone's menu at the top of the sheet: Mark played, Stop, and the
+    // conversation typed.
+    name: 'player-more',
+    run: async (ctx) => {
+      await openPlayer('Episode 41')(ctx)
+      if (desktop()) return
+      await press(inPlayer(ctx.page).getByRole('button', { name: 'More', exact: true }))
+      await ctx.settle()
+    },
+  },
+  {
+    // The conversation about what is playing, typed: the round button in the
+    // desktop panel's corner, "Chat about this" in a phone's menu. It opens,
+    // and names what is playing.
     name: 'player-ask',
     run: async (ctx) => {
-      await openStory('Episode 41')(ctx)
-      await press(
-        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
-      )
-      await ctx.settle(900)
-      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
-      await ctx.settle(600)
-      await press(ctx.page.getByRole('button', { name: 'Ask the assistant about what is playing' }))
+      await openPlayer('Episode 41')(ctx)
+      if (desktop()) {
+        await press(
+          ctx.page.getByRole('button', { name: 'Ask the assistant about what is playing' }),
+        )
+      } else {
+        await press(inPlayer(ctx.page).getByRole('button', { name: 'More', exact: true }))
+        await ctx.settle()
+        await press(ctx.page.getByRole('menuitem', { name: 'Chat about this' }))
+      }
       await ctx.settle(900)
     },
   },
   {
     name: 'player-back',
     run: async (ctx) => {
-      await openStory('Episode 41')(ctx)
-      await press(
-        ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
-      )
-      await ctx.settle(900)
-      await press(ctx.page.getByRole('button', { name: /^Open the player/ }))
-      await ctx.settle(600)
+      await openPlayer('Episode 41')(ctx)
       if (desktop()) return
       await back(ctx.page)
       await ctx.settle()
+    },
+  },
+  {
+    // An episode with topics (the mock's Episode 40): the list of them, the
+    // one playing marked, an ad between two.
+    name: 'player-topics',
+    run: async (ctx) => {
+      await openQueued('Episode 40')(ctx)
+      await press(inPlayer(ctx.page).getByRole('tab', { name: /^Topics/ }))
+      await ctx.settle()
+    },
+  },
+  {
+    // In an ad: Skip ad, with the time it has left, between the times under
+    // the scrubber.
+    name: 'player-ad',
+    run: async (ctx) => {
+      await openQueued('Episode 40')(ctx)
+      await intoAd(ctx)
+    },
+  },
+  {
+    // In an ad with the player shut: the top bar's pill offers Skip ad -- on a
+    // phone, in the title's place.
+    name: 'player-ad-bar',
+    run: async (ctx) => {
+      await playQueued('Episode 40')(ctx)
+      await intoAd(ctx)
     },
   },
   {

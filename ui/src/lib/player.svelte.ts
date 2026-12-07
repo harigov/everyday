@@ -12,7 +12,11 @@
 //
 // Progress goes to the service with `record_progress` every 15 s while
 // playing, on pause, on seek and at the end, so where something was left and
-// what of it was heard are remembered -- see `docs/plans/podcasts.md`.
+// what of it was heard are remembered -- see `docs/plans/podcasts.md`. What
+// is loaded is also kept on this device, as ids and a place, so that a
+// reload or an unlock brings it back, paused where it was (`restore`); and a
+// reading aloud writes down the sentence it is at, so the next Listen of the
+// article begins there (`docs/plans/podcast-topics.md`).
 //
 // Three rules shape most of what is below:
 //
@@ -37,28 +41,40 @@
 // and G2 code against the public names): keep every public name and
 // signature below.
 
-import { listenAudioUrl, listenTimelineUrl, mediaUrl, playUrl } from './api'
+import { api, listenAudioUrl, listenTimelineUrl, mediaUrl, playUrl } from './api'
+import { pinned } from './appwindow'
 import { isIOS } from './longpress'
 import { isReadable } from './documents'
+import { sourceLabel } from './feed'
 import { feed } from './feed.svelte'
 import { library } from './library.svelte'
 import { listening } from './listen.svelte'
-import { fetchTimeline, newStreamName, sentenceAt } from './listen-stream'
+import {
+  fetchTimeline,
+  newStreamName,
+  resumeSentence,
+  sentenceAt,
+  type Timeline,
+} from './listen-stream'
 import { notify } from './notify.svelte'
-import { playRequestForFile } from './podcast'
+import { playRequestForEpisode, playRequestForFile } from './podcast'
 import { reader } from './reader.svelte'
 import { sleep } from './sleep.svelte'
 import { app, errorMessage } from './state.svelte'
-import type {
-  ContentRef,
-  EnclosureKind,
-  FileEntry,
-  FileId,
-  ListenSource,
-  PlayingAt,
-  ProgressReport,
-  QueueItem,
-  Span,
+import {
+  VaultError,
+  type Consumption,
+  type ContentRef,
+  type EnclosureKind,
+  type FileEntry,
+  type FileId,
+  type ListenSource,
+  type NewsSource,
+  type PlayingAt,
+  type ProgressReport,
+  type QueueItem,
+  type Span,
+  type Story,
 } from './types'
 import { upnext } from './upnext.svelte'
 
@@ -92,6 +108,16 @@ const SKIP_FORWARD_S = 30
 /** How often a reading in a browser tells the server where it is. */
 const READING_REPORT_MS = 5_000
 
+/**
+ * How often a reading in a browser writes down the sentence it is at while
+ * it plays, so the next Listen picks it up there. Its pauses, a stop and the
+ * page going say it at once.
+ */
+const READING_PLACE_MS = 30_000
+
+/** Where what is loaded is kept on this device, to be found again after a reload. */
+const NOW_KEY = 'jatayu.player.now'
+
 /** The speed kept from last time, or normal speed. */
 function savedSpeed(): number {
   try {
@@ -100,6 +126,76 @@ function savedSpeed(): number {
   } catch {
     return 1
   }
+}
+
+/**
+ * What is loaded, kept on this device so that a reload -- or an unlock --
+ * finds it again (`restore`): ids and a place, and never a title or a show's
+ * name. localStorage is not sealed, and what somebody listens to is theirs;
+ * an id says nothing to anyone without the vault.
+ */
+interface Kept {
+  what: ContentRef
+  fileId: FileId
+  kind: EnclosureKind
+  fromQueue: boolean
+  positionMs: number
+  /** When it was at `positionMs`, in ms since the epoch: weighed against the server's `lastAt`. */
+  at: number
+}
+
+/**
+ * Only the main window keeps it. A window of one app has a player too, but
+ * the main window is where it is looked for after a reload, and two windows
+ * writing the one key would each bring back the other's.
+ */
+const KEEPS = pinned === null
+
+function readKept(): Kept | null {
+  if (!KEEPS) return null
+  try {
+    const raw = localStorage.getItem(NOW_KEY)
+    return raw ? keptFrom(JSON.parse(raw)) : null
+  } catch {
+    return null
+  }
+}
+
+/** `value` when it is what `writeKept` writes, else `null`: a key from an older build, or garbled. */
+function keptFrom(value: unknown): Kept | null {
+  if (!value || typeof value !== 'object') return null
+  const v = value as Record<string, unknown>
+  const what = v.what as Record<string, unknown> | null | undefined
+  const types: unknown[] = ['story', 'file', 'item']
+  if (!what || !types.includes(what.type) || typeof what.id !== 'string' || !what.id) return null
+  if (typeof v.fileId !== 'string' || !v.fileId) return null
+  if (v.kind !== 'audio' && v.kind !== 'video') return null
+  const positionMs = Number(v.positionMs)
+  const at = Number(v.at)
+  if (!Number.isFinite(positionMs) || positionMs < 0 || !Number.isFinite(at)) return null
+  return {
+    what: { type: what.type, id: what.id } as ContentRef,
+    fileId: v.fileId,
+    kind: v.kind,
+    fromQueue: v.fromQueue === true,
+    positionMs: Math.round(positionMs),
+    at,
+  }
+}
+
+function writeKept(kept: Kept | null): void {
+  if (!KEEPS) return
+  try {
+    if (kept) localStorage.setItem(NOW_KEY, JSON.stringify(kept))
+    else localStorage.removeItem(NOW_KEY)
+  } catch {
+    // Not kept: a reload starts with nothing loaded, as it always did.
+  }
+}
+
+/** The vault says the thing is not there any more. */
+function isGone(e: unknown): boolean {
+  return e instanceof VaultError && e.code === 'not_found'
 }
 
 /**
@@ -124,8 +220,15 @@ export interface PlayRequest {
   source: string
   /** A picture to show beside it: an address the webview may load. */
   artwork?: string | null
-  /** Where to start, in ms. Absent: where it was left, else the start. */
+  /** Where to start, in ms. Absent: where it was left, else `introMs`, else the start. */
   startMs?: number | null
+  /**
+   * Where to start when there is nowhere to resume from: the end of a show's
+   * intro. Unlike `startMs`, never over a place it was left at -- whether
+   * there is one is the server's word, asked as it is played, and not a
+   * list's that may not have been read yet.
+   */
+  introMs?: number | null
   durationMs?: number | null
   /** The show's own speed, over the player's. */
   speed?: number | null
@@ -185,6 +288,23 @@ class Player {
   #lastSentAt = 0
   /** Reports sent and not yet answered, so a flush can wait for them. */
   #sending: Promise<unknown> = Promise.resolve()
+
+  /**
+   * What is loaded was brought back by `restore` and nobody has pressed
+   * anything since: a file that will not load then is let go of without a
+   * word, as if it had never come back.
+   */
+  #restored = false
+
+  /**
+   * The newest timeline of the reading playing (web access), as the server
+   * answered the page's word on where it is (`#tellReading`) -- every few
+   * seconds while it plays, and at each pause. What says which sentence it is
+   * at without asking for the timeline again.
+   */
+  #timeline: { stream: string; line: Timeline } | null = null
+  /** When the timeline was last asked for only to say where a reading is. */
+  #timelineAskedAt = 0
 
   /** What the queue is playing aloud through Listen, so its end is the queue's. */
   #listened: ContentRef | null = null
@@ -313,6 +433,7 @@ class Player {
     const el = this.#el
     const token = ++this.#token
     this.error = null
+    this.#restored = false
 
     // What is already loaded, and is the same: carry on rather than start over.
     const loaded = this.current
@@ -363,6 +484,16 @@ class Player {
     const speed = request.speed ?? this.#deviceSpeed
     this.speed = speed
     this.#pendingStart = start > 0 ? start : null
+    this.#timeline = null
+    // Kept to be found again after a reload; a reading is not (its place is
+    // a sentence, kept with the article), and so what it replaced is not
+    // either -- it is no longer what is loaded. As of no time: nothing has
+    // been played here yet, so the server's word on it, when it has one, is
+    // the newer.
+    if (request.reading) writeKept(null)
+    else this.#keep(request, start, 0)
+    // Fetched in full again, after a restore asked for only its header.
+    el.preload = 'auto'
     el.defaultPlaybackRate = speed
     el.src = src
     el.playbackRate = speed
@@ -386,19 +517,28 @@ class Player {
 
   /**
    * Read `source` aloud in this player (web access): an audio file the
-   * server makes as it is played, from sentence `from`. Asked again for what
-   * it is already reading, it carries on rather than starting over.
+   * server makes as it is played, from sentence `from` -- absent, where an
+   * article was left, or its top. Asked again for what it is already
+   * reading, it carries on rather than starting over.
    */
   async playListen(
     source: ListenSource,
     title: string,
-    from = 0,
+    from?: number,
     fromQueue = false,
   ): Promise<void> {
     const loaded = this.current?.reading
-    if (loaded && sameSource(loaded.source, source) && from === 0) {
+    if (loaded && sameSource(loaded.source, source) && !from) {
       this.resume()
       return
+    }
+    // Only an article keeps where it was read to: a mail thread's briefing
+    // and a brief are made again each time.
+    if (from === undefined) {
+      from =
+        source.type === 'story'
+          ? resumeSentence(await upnext.lookup({ type: 'story', id: source.storyId }))
+          : 0
     }
     await this.play({
       what: readingRef(source),
@@ -470,8 +610,17 @@ class Player {
     const now = Date.now()
     if (!force && now - this.#toldAt < READING_REPORT_MS) return
     this.#toldAt = now
-    const url = `${listenTimelineUrl(reading.stream)}&at=${Math.round(el.currentTime * 1000)}&playing=${el.paused ? 0 : 1}`
-    void fetch(url, { cache: 'no-store', keepalive: true }).catch(() => {})
+    const stream = reading.stream
+    const url = `${listenTimelineUrl(stream)}&at=${Math.round(el.currentTime * 1000)}&playing=${el.paused ? 0 : 1}`
+    // The answer is the stream's timeline, kept: what says which sentence is
+    // playing when that is to be written down, with no request of its own.
+    void fetch(url, { cache: 'no-store', keepalive: true })
+      .then(async (res) => {
+        if (!res.ok) return
+        const line = (await res.json()) as Timeline
+        if (this.current?.reading?.stream === stream) this.#timeline = { stream, line }
+      })
+      .catch(() => {})
   }
   #toldAt = 0
 
@@ -553,6 +702,7 @@ class Player {
     const el = this.#el
     if (!el || !this.current) return
     this.error = null
+    this.#restored = false
     // A reading whose connection went while it was paused, or that ended
     // with nothing left to send: picked up again from the sentence it was at.
     if (this.current.reading && el.error) {
@@ -585,9 +735,25 @@ class Player {
     // stretch ends: where it lands is a new one.
     this.#sync()
     this.#report()
+    this.#moveTo(el, to)
+  }
+
+  /** Put the element at `to` ms, and say so, once what was heard before it is reported. */
+  #moveTo(el: HTMLMediaElement, to: number): void {
+    // Somebody moved it -- the scrubber, a skip, a topic, Skip ad: what was
+    // brought back after a reload is theirs now, and a file that will not
+    // load is said, not let go of in silence.
+    this.#restored = false
+    // Closed whether or not the report took it: a stretch begun by the last
+    // report and not yet played on is nothing, and where this lands is a new one.
+    this.#resetStretch()
     el.currentTime = to / 1000
     this.positionMs = to
     this.#unsent = true
+    // Not loaded far enough yet to have taken a start -- just restored, and
+    // not played: this, and not the start it was waiting for, is where it
+    // is to begin.
+    if (this.#pendingStart !== null) this.#pendingStart = to > 0 ? to : null
   }
 
   /**
@@ -596,7 +762,19 @@ class Player {
    * Nothing for a reading, or when nothing is loaded.
    */
   jumpOver(span: Span): void {
-    this.seek(span.endMs)
+    const el = this.#el
+    const current = this.current
+    if (!el || !current || current.reading) return
+    const longest = this.durationMs > 0 ? this.durationMs : Number.POSITIVE_INFINITY
+    const to = Math.round(Math.min(Math.max(0, span.endMs), longest))
+    const from = Math.round(Math.min(Math.max(0, span.startMs), to))
+    // What was played up to here is written down first and the stretch ends,
+    // as at any jump; then the stretch stepped over, as heard and with where
+    // it ends as the place. In that order, after whatever is on its way.
+    this.#sync()
+    this.#report()
+    if (to > from) void this.#queue(current, to, { startMs: from, endMs: to }, false)
+    this.#moveTo(el, to)
   }
 
   /**
@@ -605,7 +783,125 @@ class Player {
    * on this device as ids and a position only. Nothing when nothing was, or
    * when it is gone or finished.
    */
-  async restore(): Promise<void> {}
+  async restore(): Promise<void> {
+    const el = this.#el
+    if (!el || this.current) return
+    const kept = readKept()
+    if (!kept) return
+    // A play, a stop or a lock while this is looking things up wins.
+    const token = ++this.#token
+    try {
+      await this.#restore(el, kept, token)
+    } catch {
+      // Quietly: a player that did not come back is one somebody presses
+      // Play on, as before there was any of this. What is kept stays for
+      // the next try; only what is gone or finished is let go of.
+    }
+  }
+
+  async #restore(el: HTMLMediaElement, kept: Kept, token: number): Promise<void> {
+    const overtaken = () => token !== this.#token || this.current !== null || this.#el !== el
+    // The server's word on it, which another device may have moved on.
+    const stored = await upnext.lookup(kept.what)
+    if (overtaken()) return
+    if (stored?.finished) {
+      writeKept(null)
+      return
+    }
+    let request: PlayRequest | null
+    try {
+      request = await this.#requestFor(kept, stored)
+    } catch (e) {
+      if (isGone(e)) writeKept(null)
+      throw e
+    }
+    if (overtaken()) return
+    if (!request) {
+      writeKept(null)
+      return
+    }
+
+    // The newer place: this device's, when its last report never arrived --
+    // the page went first -- else the server's.
+    const told = stored ? Date.parse(stored.lastAt) : Number.NaN
+    const mine = !stored || !Number.isFinite(told) || kept.at > told
+    let position = mine ? kept.positionMs : (stored?.positionMs ?? 0)
+    const length = request.durationMs ?? stored?.durationMs ?? 0
+    // Left at its very end: from the top, as `#resumeAt` would start it.
+    if (length > 0 && position >= length - NEAR_END_MS) position = 0
+
+    const src = await playUrl(request.fileId)
+    if (overtaken()) return
+
+    // Loaded as `play` loads it, and not played: a page may not start sound
+    // by itself, and nobody asked it to. `resume` plays it from here.
+    this.#resetStretch()
+    this.current = request
+    this.positionMs = position
+    this.#second = Math.floor(position / 1000)
+    this.durationMs = request.durationMs ?? 0
+    this.playing = false
+    this.buffering = false
+    this.error = null
+    this.#unsent = false
+    const speed = request.speed ?? this.#deviceSpeed
+    this.speed = speed
+    this.#pendingStart = position > 0 ? position : null
+    this.#timeline = null
+    // Only its header until it is played: a phone need not fetch an episode
+    // over the network for having been reloaded.
+    el.preload = 'metadata'
+    el.defaultPlaybackRate = speed
+    el.src = src
+    el.playbackRate = speed
+    this.#restored = true
+    this.#describe(request)
+    this.#setSessionState('paused')
+    this.#updatePosition()
+    this.#keep(request, position, mine ? kept.at : told)
+    // This device's place was the newer, and the server never heard it. Not
+    // a place it was only loaded at, where nothing was played to tell of.
+    if (mine && kept.at > 0 && position > 0 && position !== stored?.positionMs) {
+      void this.#queue(request, position, null, false)
+    }
+  }
+
+  /**
+   * What to play for what was kept, looked up afresh -- the show's speed and
+   * picture now, the file the story links now. `null` when there is nothing
+   * to play: the download was removed, the file trashed.
+   */
+  async #requestFor(kept: Kept, stored: Consumption | undefined): Promise<PlayRequest | null> {
+    const what = kept.what
+    let request: PlayRequest | null
+    if (what.type === 'story') {
+      const story = await api.story(what.id)
+      const show = await this.#sourceQuietly(story)
+      request = playRequestForEpisode(
+        story,
+        show ? sourceLabel(show) : '',
+        show?.podcast,
+        show?.icon ? mediaUrl(show.icon) : null,
+        true,
+      )
+    } else if (what.type === 'file') {
+      request = playRequestForFile((await api.getFile(what.id)).file)
+    } else {
+      // A Library item has no request of its own to make: what the record
+      // says of it, with the file that was playing.
+      request = stored
+        ? {
+            what,
+            fileId: kept.fileId,
+            kind: kept.kind,
+            title: stored.title,
+            source: stored.source,
+            durationMs: stored.durationMs ?? null,
+          }
+        : null
+    }
+    return request && { ...request, fromQueue: kept.fromQueue }
+  }
 
   /** Jump by `seconds`, back when negative. */
   skip(seconds: number): void {
@@ -659,6 +955,8 @@ class Player {
     this.#token += 1
     this.#sync()
     this.#report()
+    // Put away on purpose: nothing to bring back after a reload.
+    writeKept(null)
     this.#unload()
   }
 
@@ -672,6 +970,9 @@ class Player {
     // keeps telling it where playback is: the sleep timer looks here too.
     sleep.check()
     this.#tellReading()
+    // Not loaded far enough to have taken its start: the element's clock is
+    // not where it is yet.
+    if (this.#pendingStart !== null) return
     const ms = Math.round(el.currentTime * 1000)
     this.positionMs = ms
     this.#second = Math.floor(ms / 1000)
@@ -689,7 +990,9 @@ class Player {
         this.#heardTo = ms
       }
       this.#unsent = true
-      if (Date.now() - this.#lastSentAt >= REPORT_EVERY_MS) this.#report({ carryOn: true })
+      // A reading's place is a sentence, worth writing down less often.
+      const every = this.current.reading ? READING_PLACE_MS : REPORT_EVERY_MS
+      if (Date.now() - this.#lastSentAt >= every) this.#report({ carryOn: true })
     }
     this.#updatePosition()
   }
@@ -697,7 +1000,9 @@ class Player {
   /** Read where the element is, for a report that cannot wait for the next tick. */
   #sync(): void {
     const el = this.#el
-    if (!el || !this.current) return
+    // Before the element has taken its start -- restored and not yet played --
+    // its clock says the top, and the place is still where it was put.
+    if (!el || !this.current || this.#pendingStart !== null) return
     this.positionMs = Math.round(el.currentTime * 1000)
     this.#extend(this.positionMs)
   }
@@ -741,7 +1046,9 @@ class Player {
     this.#setSessionState('paused')
     this.#tellReading(true)
     // At the end `pause` comes first, and `ended` reports the whole of it.
-    if (!el || el.ended || !this.current) return
+    // Paused before it took its start, nothing was played and it is not where
+    // the element's clock says.
+    if (!el || el.ended || !this.current || this.#pendingStart !== null) return
     this.positionMs = Math.round(el.currentTime * 1000)
     this.#extend(this.positionMs)
     this.#report()
@@ -791,6 +1098,14 @@ class Player {
     const el = this.#el
     // Unloading a file is itself reported by some webviews, and is not a fault.
     if (!el || !this.current || !el.getAttribute('src')) return
+    // Brought back after a reload, and its file will not load: let go of
+    // without a word, as if it had not come back.
+    if (this.#restored) {
+      this.#token += 1
+      writeKept(null)
+      this.#unload()
+      return
+    }
     this.playing = false
     this.buffering = false
     this.error = mediaErrorText(el.error)
@@ -857,10 +1172,10 @@ class Player {
   #report(options: { at?: number; carryOn?: boolean } = {}): void {
     const current = this.current
     if (!current || !this.#unsent) return
-    // A reading's place is a sentence, not a time in one stream of it: only
-    // its end is told (`#reportFinished`).
+    // A reading's place is a sentence, not a time in one stream of it.
     if (current.reading) {
       this.#unsent = false
+      this.#reportReading(current)
       return
     }
     const position = options.at ?? this.positionMs
@@ -877,10 +1192,10 @@ class Player {
   #reportFinished(current: PlayRequest, position: number): Promise<unknown> {
     if (current.reading) {
       this.#unsent = false
-      // An article heard to the end, as Listen on the desktop reports it.
-      return current.reading.source.type === 'story'
-        ? upnext.report({ what: current.what, mode: 'listen', finished: true }).catch(() => {})
-        : Promise.resolve()
+      // An article heard to the end, as Listen on the desktop reports it --
+      // after any word on where it was, so the end is the last thing said.
+      if (current.reading.source.type !== 'story') return Promise.resolve()
+      return this.#send({ what: current.what, mode: 'listen', finished: true })
     }
     const heard = this.#takeStretch(position)
     this.#unsent = false
@@ -903,18 +1218,78 @@ class Player {
       heard,
       ...(finished ? { finished: true } : {}),
     }
+    // Kept on this device as it is told, so a page that goes before the
+    // report arrives still comes back here. Finished, there is nothing to
+    // come back to: what plays next is kept as it loads.
+    if (finished) writeKept(null)
+    else this.#keep(current, position, Date.now())
+    return this.#send(progress)
+  }
+
+  /** One report, after every one before it. */
+  #send(progress: ProgressReport): Promise<unknown> {
     this.#lastSentAt = Date.now()
     this.#sending = this.#sending.then(() => upnext.report(progress)).catch(() => {})
     return this.#sending
   }
 
-  /** Where to start `request`: where it was left, unless it was finished or nearly. */
+  /** Write down what is loaded, at `position` as of `at`, for `restore`. Never a reading. */
+  #keep(current: PlayRequest, position: number, at: number): void {
+    if (current.reading) return
+    writeKept({
+      what: current.what,
+      fileId: current.fileId,
+      kind: current.kind,
+      fromQueue: !!current.fromQueue,
+      positionMs: Math.max(0, Math.round(position)),
+      at,
+    })
+  }
+
+  /**
+   * Write down the sentence a reading of an article is at (web access), so
+   * the next Listen picks it up there: the one the stream's timeline says is
+   * playing. A mail thread's briefing and a brief keep no place.
+   */
+  #reportReading(current: PlayRequest): void {
+    const reading = current.reading
+    if (!reading || reading.source.type !== 'story') return
+    const what = current.what
+    const ms = Math.round((this.#el?.currentTime ?? 0) * 1000)
+    const kept = this.#timeline?.stream === reading.stream ? this.#timeline.line : null
+    if (kept || Date.now() - this.#timelineAskedAt < READING_PLACE_MS) {
+      void this.#send({
+        what,
+        mode: 'listen',
+        sentence: kept ? sentenceAt(kept, ms) : reading.from,
+      })
+      return
+    }
+    // No word from the server yet on this stream: asked once, and not again
+    // for a while -- the sentence it began at will do until then.
+    this.#timelineAskedAt = Date.now()
+    this.#lastSentAt = Date.now()
+    this.#sending = this.#sending
+      .then(async () => {
+        const line = await fetchTimeline(reading.stream)
+        const sentence = line ? sentenceAt(line, ms) : reading.from
+        await upnext.report({ what, mode: 'listen', sentence })
+      })
+      .catch(() => {})
+  }
+
+  /**
+   * Where to start `request`: where it was left, unless it was finished or
+   * nearly; else past the show's intro, when it has one to skip.
+   */
   async #resumeAt(request: PlayRequest): Promise<number> {
+    const intro = request.introMs && request.introMs > 0 ? request.introMs : 0
     const stored = await upnext.lookup(request.what)
-    if (!stored || stored.finished) return 0
+    if (!stored || stored.finished) return intro
     const at = stored.positionMs ?? 0
+    if (at <= 0) return intro
     const length = request.durationMs ?? stored.durationMs ?? 0
-    return length > 0 && at >= length - NEAR_END_MS ? 0 : at
+    return length > 0 && at >= length - NEAR_END_MS ? intro : at
   }
 
   // ── what comes next ──────────────────────────────────────────────────
@@ -938,12 +1313,32 @@ class Player {
   async #showOf(item: QueueItem): Promise<{ speed: number | null; artwork: string | null }> {
     const story = item.story
     if (!story) return { speed: null, artwork: null }
-    // The Feed may not have been opened yet, and a show's speed is in its sources.
-    if (feed.sources.length === 0) await feed.refreshSources()
-    const show = feed.sourceOf(story)?.source
+    const show = await this.#sourceOf(story)
     return {
       speed: show?.podcast?.speed ?? null,
       artwork: show?.icon ? mediaUrl(show.icon) : null,
+    }
+  }
+
+  /** Where a story is from. The Feed may not have been opened yet, and a show's speed is in its sources. */
+  async #sourceOf(story: Story): Promise<NewsSource | null> {
+    if (feed.sources.length === 0) await feed.refreshSources()
+    return feed.sourceOf(story)?.source ?? null
+  }
+
+  /**
+   * `#sourceOf`, for what nobody pressed anything for (`restore`): read
+   * without the Feed's store, which says so when it cannot, and so without a
+   * word -- the show's speed and picture are then left out.
+   */
+  async #sourceQuietly(story: Story): Promise<NewsSource | null> {
+    const known = feed.sourceOf(story)?.source
+    if (known) return known
+    try {
+      const sources = await api.newsSources()
+      return sources.find((s) => s.source.id === story.sourceId)?.source ?? null
+    } catch {
+      return null
     }
   }
 
@@ -957,9 +1352,10 @@ class Player {
       if (await app.goTo('feed')) await feed.open(what.id)
       return
     }
-    // In a browser this player reads it, and Up Next goes on after it.
+    // In a browser this player reads it, from where it was left, and Up
+    // Next goes on after it.
     if (listening.streamed) {
-      await this.playListen({ type: 'story', storyId: what.id }, item.entry.title, 0, true)
+      await this.playListen({ type: 'story', storyId: what.id }, item.entry.title, undefined, true)
       return
     }
     // What was playing is put down first; Listen's own start would pause it,
@@ -978,20 +1374,24 @@ class Player {
     }
   }
 
-  /** Listen read to the end: the article is heard, and the queue goes on. */
+  /**
+   * Listen read to the end: the article is heard -- however it was started,
+   * so the next Listen of it begins at the top again rather than at the last
+   * place written down -- and, when it was Up Next's, the queue goes on.
+   */
   async #listenEnded(source: ListenSource): Promise<void> {
     // Whether or not it was Up Next's, a reading heard to its end is the end
     // a sleep timer set to "when this one ends" waits for.
     const asleep = sleep.takeEnd()
-    const what = this.#listened
+    const queued = this.#listened
     this.#listened = null
-    if (!what || what.type !== 'story' || source.type !== 'story' || source.storyId !== what.id) {
-      return
-    }
-    const next = !asleep && (upnext.settings?.autoplay ?? true) ? this.#nextOf(what) : null
+    if (source.type !== 'story') return
+    const what: ContentRef = { type: 'story', id: source.storyId }
+    const mine = queued?.type === 'story' && queued.id === source.storyId
+    const next = mine && !asleep && (upnext.settings?.autoplay ?? true) ? this.#nextOf(what) : null
     await upnext.report({ what, mode: 'listen', finished: true })
     // Something was started while the report was on its way.
-    if (this.current || listening.active) return
+    if (!mine || this.current || listening.active) return
     if (next) await this.playItem(next)
   }
 
@@ -1083,7 +1483,11 @@ class Player {
     await this.#sending
   }
 
-  /** The vault locked: nothing can be written, and nothing is kept. */
+  /**
+   * The vault locked: nothing can be written, and nothing is held. What was
+   * loaded stays written down on this device (`restore`) -- ids and a place,
+   * nothing the lock exists to put away -- so the unlock brings it back.
+   */
   #lock(): void {
     this.#token += 1
     this.#unsent = false
@@ -1097,6 +1501,8 @@ class Player {
   #unload(): void {
     this.#skipFrom = null
     this.#skipBy = 0
+    this.#restored = false
+    this.#timeline = null
     const el = this.#el
     if (el) {
       el.pause()

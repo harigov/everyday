@@ -53,12 +53,16 @@ pub(super) struct State {
 }
 
 impl State {
+    // `Recs` and `Voices` hold their models only in a build with local speech;
+    // without it they are empty structs, and `default()` is the one way to
+    // make them that compiles either way.
+    #[allow(clippy::default_constructed_unit_structs)]
     pub(super) fn new() -> Self {
         Self {
             fake: fake::enabled(),
             handles: AtomicU64::new(0),
-            recs: speech::Recs,
-            voices: synth::Voices,
+            recs: speech::Recs::default(),
+            voices: synth::Voices::default(),
             vads: vad::Sessions::default(),
         }
     }

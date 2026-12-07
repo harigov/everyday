@@ -89,6 +89,17 @@ pub struct Listening {
     /// What the model wrote for the parts of articles Listen cannot read as
     /// written. See [`listen::Rewrites`].
     pub rewrites: Arc<listen::Rewrites>,
+    /// The episodes whose topics have been asked for since the vault was
+    /// opened, whatever came of it: what keeps a progress report every
+    /// fifteen seconds from asking the model again after it failed. See
+    /// [`topics::request`].
+    pub topics_asked: std::sync::Mutex<std::collections::HashSet<jatayu_core::id::StoryId>>,
+    /// The episodes somebody pressed Find topics on that had nothing to find
+    /// them in -- no chapters and no transcript -- and whose transcript was
+    /// asked for instead: their topics are found when it lands, whether or not
+    /// they have been listened to. See [`topics::find`].
+    pub topics_after_transcript:
+        std::sync::Mutex<std::collections::HashSet<jatayu_core::id::StoryId>>,
 }
 
 impl Listening {
@@ -99,6 +110,8 @@ impl Listening {
         self.transcripts.clear();
         self.audio.clear();
         self.rewrites.clear();
+        self.topics_asked.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.topics_after_transcript.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 

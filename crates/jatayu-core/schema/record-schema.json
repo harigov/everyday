@@ -15486,6 +15486,31 @@
   },
   "Story": {
     "$defs": {
+      "AdBreak": {
+        "description": "One stretch of advertising.",
+        "properties": {
+          "endMs": {
+            "description": "Where the show itself carries on.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sponsor": {
+            "description": "Who it is for, when that was said. Empty when not.",
+            "type": "string"
+          },
+          "startMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "startMs",
+          "endMs"
+        ],
+        "type": "object"
+      },
       "Also": {
         "description": "Another source a stored story also arrived from.",
         "properties": {
@@ -15582,6 +15607,44 @@
         ],
         "type": "object"
       },
+      "EpisodeTopics": {
+        "description": "An episode's topics and ads, as kept on its story.",
+        "properties": {
+          "ads": {
+            "description": "In order, none overlapping.",
+            "items": {
+              "$ref": "#/$defs/AdBreak"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The file they were read from: the transcript, for the model's; the\nrecording, for its own chapters. A transcript made again is a new\nfile, and the topics of the old one are stale ([`Self::stale_for`]).",
+            "format": "uuid",
+            "type": "string"
+          },
+          "madeAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "origin": {
+            "$ref": "#/$defs/TopicsOrigin"
+          },
+          "topics": {
+            "description": "In order, the first from the start -- or, when the episode opens\nwith an ad, from where that ad ends ([`tidy`]). Never empty.",
+            "items": {
+              "$ref": "#/$defs/Topic"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "topics",
+          "origin",
+          "from",
+          "madeAt"
+        ],
+        "type": "object"
+      },
       "StoryFiles": {
         "description": "The files a story has in the files folder. Each is a file like any other,\nreferred to by id, the way [`crate::library::Item::files`] are; the\ncatalog's references table knows them under\n[`crate::files::RefKind::Story`].",
         "properties": {
@@ -15627,6 +15690,40 @@
           }
         },
         "type": "object"
+      },
+      "Topic": {
+        "description": "One topic: where it begins, and what it is about. It runs until the next\nbegins, the last to the end.",
+        "properties": {
+          "startMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "A few words, as a chapter is titled. At most [`TITLE_CHARS`].",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startMs",
+          "title"
+        ],
+        "type": "object"
+      },
+      "TopicsOrigin": {
+        "description": "What an episode's topics were made from.",
+        "oneOf": [
+          {
+            "const": "chapters",
+            "description": "The chapters the publisher put in the recording.",
+            "type": "string"
+          },
+          {
+            "const": "model",
+            "description": "The Small model, reading the transcript.",
+            "type": "string"
+          }
+        ]
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -15743,6 +15840,17 @@
       },
       "title": {
         "type": "string"
+      },
+      "topics": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EpisodeTopics"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "An episode's topics and ads, once found -- see [`topics`]. Written\nthrough [`crate::Vault::update_story_topics`], never by a refresh; kept\nonly while the story has files."
       },
       "url": {
         "default": "",

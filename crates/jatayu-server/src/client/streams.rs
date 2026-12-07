@@ -73,12 +73,14 @@ impl RemoteClient {
         tokio::time::timeout(OPENING, opening).await.unwrap_or_else(|_| Err(too_slow()))
     }
 
-    /// Read `source` aloud on the computer at the other end, played here.
-    /// See `crate::listen`.
+    /// Read `source` aloud on the computer at the other end from sentence
+    /// `from` (0 is the top), played here. A computer too old to know where
+    /// to begin reads from the top. See `crate::listen`.
     pub async fn listen_open(
         &self,
         source: ListenSource,
         speed: f32,
+        from: u32,
     ) -> CommandResult<ListenOpened> {
         use crate::listen::{ClientMessage, ServerMessage};
         let opening = async {
@@ -90,7 +92,7 @@ impl RemoteClient {
                     true,
                 )
                 .await?;
-            let _ = out.send(crate::frames::text(&ClientMessage::Open { source, speed }));
+            let _ = out.send(crate::frames::text(&ClientMessage::Open { source, speed, from }));
             match frames.recv().await {
                 Some(Frame::Text(raw)) => match serde_json::from_str::<ServerMessage>(&raw) {
                     Ok(ServerMessage::Opened { title, notice }) => {

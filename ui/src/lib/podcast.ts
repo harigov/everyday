@@ -156,9 +156,11 @@ export function playRequestForStory(
  * {@link playRequestForStory} with its show's own say: the speed, and the
  * intro skipped when the episode has not been started.
  *
- * `started` is whether there is somewhere to resume from. The player resumes
- * by itself when no start is given, so a start is only ever offered when
- * there is nothing to resume -- an episode being returned to must not jump
+ * `started` is whether there is somewhere to resume from, as far as the
+ * caller knows. The intro is offered as `introMs` and not as a start: the
+ * player takes it only when the server, asked as it plays, has no place it
+ * was left at either. What the caller knows may not have been loaded yet
+ * (after a reload, say), and an episode being returned to must not jump
  * past where it was left.
  */
 export function playRequestForEpisode(
@@ -171,7 +173,7 @@ export function playRequestForEpisode(
   const request = playRequestForStory(story, sourceTitle, artwork, podcast?.speed)
   if (!request) return null
   const skip = podcast?.skipIntroS
-  if (!started && skip && skip > 0) request.startMs = Math.round(skip * 1000)
+  if (!started && skip && skip > 0) request.introMs = Math.round(skip * 1000)
   return request
 }
 
@@ -424,6 +426,10 @@ export function workLine(
   if (item.kind === 'summary') {
     if (item.state === 'waiting') return 'Waiting to summarise'
     return item.state === 'failed' ? 'The summary could not be written' : `Summarising${rate}`
+  }
+  if (item.kind === 'topics') {
+    if (item.state === 'waiting') return 'Waiting to find topics'
+    return item.state === 'failed' ? 'Topics could not be found' : 'Finding topics'
   }
   if (item.state === 'waiting') return 'Waiting to save as audio'
   return item.state === 'failed' ? 'Saving as audio failed' : `Saving as audio${rate}`

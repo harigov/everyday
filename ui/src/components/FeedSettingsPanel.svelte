@@ -423,6 +423,25 @@
       </div>
 
       <label class="check-row">
+        <input type="checkbox" bind:checked={d.topics} />
+        <span>
+          <b>Find topics and ads in episodes you play</b>
+          <small>
+            From the episode’s own chapters, or the Small model reading its transcript. Only for
+            episodes you play, and once each.
+          </small>
+        </span>
+      </label>
+
+      <label class="check-row" class:disabled={!d.topics}>
+        <input type="checkbox" disabled={!d.topics} bind:checked={d.skipAds} />
+        <span>
+          <b>Skip ads by themselves</b>
+          <small>Otherwise the player offers a Skip ad button.</small>
+        </span>
+      </label>
+
+      <label class="check-row">
         <input type="checkbox" bind:checked={d.podcasts.queueNew} />
         <span>
           <b>Put new episodes in Up Next</b>

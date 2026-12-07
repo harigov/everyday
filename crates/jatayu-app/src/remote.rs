@@ -598,16 +598,18 @@ impl Session {
         }
     }
 
-    /// Read `source` aloud, wherever the vault is: the voice of the computer
-    /// holding it, this computer's speakers either way.
+    /// Read `source` aloud from sentence `from` (0 is the top), wherever the
+    /// vault is: the voice of the computer holding it, this computer's
+    /// speakers either way.
     pub async fn listen_open(
         &self,
         source: jatayu_service::listen::ListenSource,
         speed: f32,
+        from: u32,
     ) -> CommandResult<jatayu_service::listen::ListenOpened> {
         match self {
-            Session::Local(service) => service.listen_open(source, speed).await,
-            Session::Remote(remote) => remote.client.listen_open(source, speed).await,
+            Session::Local(service) => service.listen_open_from(source, speed, from as usize).await,
+            Session::Remote(remote) => remote.client.listen_open(source, speed, from).await,
         }
     }
 

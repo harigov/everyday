@@ -1,6 +1,7 @@
 //! The Feed half of the conformance suite: sources, fetch state, stories,
 //! bodies, expiry, a newsletter story's read state read through mail, a
-//! story's files, the Feed's settings, Up Next, what was consumed, and ranks.
+//! story's files and an episode's topics, the Feed's settings, Up Next, what
+//! was consumed, and ranks.
 
 use super::*;
 use crate::id::{
@@ -9,10 +10,11 @@ use crate::id::{
 };
 use crate::mail::{Address, CategorySource, Mailbox, MailboxRole, Message, MessageFlags};
 use crate::news::{
-    AddedBy, Also, BodyOrigin, ConsumeMode, ConsumedQuery, Consumption, ContentRef, Criterion,
-    DownloadPolicy, Enclosure, ExpireReport, ExpiryRule, FeedSettings, FetchState, HnList,
-    KeepPolicy, NewsImage, NewsSource, QueueEntry, Rank, RankAnswer, Ranking, Retention,
-    SourceKind, Span, Story, StoryBody, StoryFiles, TranscribePolicy,
+    AdBreak, AddedBy, Also, BodyOrigin, ConsumeMode, ConsumedQuery, Consumption, ContentRef,
+    Criterion, DownloadPolicy, Enclosure, EpisodeTopics, ExpireReport, ExpiryRule, FeedSettings,
+    FetchState, HnList, KeepPolicy, NewsImage, NewsSource, QueueEntry, Rank, RankAnswer, Ranking,
+    Retention, SourceKind, Span, Story, StoryBody, StoryFiles, Topic, TopicsOrigin,
+    TranscribePolicy,
 };
 use crate::packstore::PackRef as MailPackRef;
 use crate::store::mail::IngestMessage;
@@ -56,6 +58,8 @@ pub fn run_news_suite(store: &dyn JournalStore) {
 
     files_are_written_only_by_set_story_files(news);
     a_story_with_files_or_in_up_next_is_never_expired(news);
+    topics_are_written_only_by_change_story_topics_and_only_with_files(news);
+    topics_go_with_the_last_file_and_with_the_story(news);
     feed_settings_round_trip_and_are_replaced_whole(news);
     up_next_is_ordered_and_holds_one_entry_per_thing(news);
     deleting_from_up_next_ignores_what_is_not_there(news);
@@ -366,6 +370,7 @@ fn a_story_round_trips_every_field(news: &dyn NewsStore) {
         audio: Some(FileId::new()),
         summary: None,
     };
+    story.topics = story.files.transcript.map(|from| topics_from(from, "The interview"));
     assert_eq!(insert(news, &[&story]), vec![story.id]);
 
     assert_eq!(news.get_story(story.id).unwrap(), story, "a story must survive unchanged");
@@ -1527,6 +1532,178 @@ fn a_story_with_files_or_in_up_next_is_never_expired(news: &dyn NewsStore) {
     );
     assert!(news.get_story(with_files.id).unwrap().expired);
     assert!(!news.get_story(saved.id).unwrap().expired);
+
+    forget(news, &[&source]);
+}
+
+// ---- an episode's topics --------------------------------------------------
+
+/// Topics and an ad as the Small model might find them in the file `from`.
+fn topics_from(from: FileId, title: &str) -> EpisodeTopics {
+    EpisodeTopics {
+        topics: vec![
+            Topic { start_ms: 0, title: "Welcome".into() },
+            Topic { start_ms: 120_000, title: title.into() },
+        ],
+        ads: vec![AdBreak { start_ms: 60_000, end_ms: 90_000, sponsor: "Acme".into() }],
+        origin: TopicsOrigin::Model,
+        from,
+        made_at: now(),
+    }
+}
+
+fn topics_are_written_only_by_change_story_topics_and_only_with_files(news: &dyn NewsStore) {
+    let source = followed(news, "talk-show");
+    let other = followed(news, "talk-show-too");
+    let story = new_story(&source, "k-topics", "Episode 7", ago(1));
+    let transcript = FileId::new();
+    let found = topics_from(transcript, "The interview");
+
+    // A story inserted with topics and no files keeps none: topics are kept
+    // only while there are files.
+    let mut carrying = story.clone();
+    carrying.topics = Some(found.clone());
+    assert_eq!(insert(news, &[&carrying]), vec![story.id]);
+    assert_eq!(news.get_story(story.id).unwrap().topics, None, "no files, no topics");
+
+    // Refused while it has no files, and nothing is written.
+    let err = news
+        .change_story_topics(story.id, &mut |t| *t = Some(found.clone()))
+        .expect_err("refused without files");
+    assert!(matches!(err, crate::error::Error::Invalid(_)), "{err:?}");
+    assert_eq!(news.get_story(story.id).unwrap().topics, None);
+    // Clearing what it never had is no fault.
+    news.change_story_topics(story.id, &mut |t| *t = None).expect("clearing nothing");
+    // Only a story that exists has topics to change.
+    super::assert_not_found(news.change_story_topics(StoryId::new(), &mut |t| *t = None));
+
+    // With files, they are kept, and the rest of the story is untouched.
+    news.set_read(&[story.id], true).unwrap();
+    news.set_saved(&[story.id], true).unwrap();
+    let files = StoryFiles {
+        media: Some(FileId::new()),
+        transcript: Some(transcript),
+        ..Default::default()
+    };
+    news.set_story_files(story.id, &files).unwrap();
+    let mut seen = None;
+    let answered = news
+        .change_story_topics(story.id, &mut |t| {
+            seen = Some(t.clone());
+            *t = Some(found.clone());
+        })
+        .expect("change_story_topics");
+    assert_eq!(seen, Some(None), "the change is handed what is stored");
+    assert_eq!(answered.topics.as_ref(), Some(&found), "and answers the story as it now is");
+    assert_eq!(answered.files, files);
+    let back = news.get_story(story.id).unwrap();
+    assert_eq!(back.topics.as_ref(), Some(&found));
+    assert!(back.read && back.saved && back.files == files, "the rest is as stored");
+    assert_eq!(back.title, "Episode 7");
+    assert_eq!(news.stories_with_files().unwrap(), vec![back.clone()]);
+    assert_eq!(list(news, &StoryQuery::default()), vec![back.clone()]);
+    assert_eq!(news.get_stories(&[story.id]).unwrap(), vec![back]);
+
+    // A refresh holding a copy read before they were found -- none -- or one
+    // carrying topics of its own: the stored ones stay.
+    let mut stale = story.clone();
+    stale.score = Some(77);
+    news.update_story(&stale).expect("update_story");
+    let back = news.get_story(story.id).unwrap();
+    assert_eq!(back.topics.as_ref(), Some(&found), "a refresh must not forget the topics");
+    assert_eq!(back.score, Some(77), "but it still updates the rest");
+    let mut meddling = story.clone();
+    meddling.files = files.clone();
+    meddling.topics = Some(topics_from(transcript, "Not these"));
+    news.update_story(&meddling).unwrap();
+    let back = news.get_story(story.id).unwrap();
+    assert_eq!(back.topics.as_ref(), Some(&found), "whatever the record says");
+
+    // Nor do the other writes that reseal a story lose them: a body stored,
+    // a move to another source.
+    news.put_body(&body_of(&story, "<p>Show notes.</p>")).unwrap();
+    assert_eq!(news.move_stories(&[(story.id, other.id)]).unwrap(), 1);
+    let back = news.get_story(story.id).unwrap();
+    assert!(back.has_body && back.source_id == other.id);
+    assert_eq!(back.topics.as_ref(), Some(&found));
+
+    // Changed in place, replaced, and cleared.
+    let mut no_ads = |t: &mut Option<EpisodeTopics>| {
+        t.as_mut().expect("the stored topics").ads.clear();
+    };
+    let answered = news.change_story_topics(story.id, &mut no_ads).unwrap();
+    assert!(answered.topics.as_ref().is_some_and(|t| t.ads.is_empty() && t.topics.len() == 2));
+    assert_eq!(news.get_story(story.id).unwrap().topics, answered.topics);
+    let again = topics_from(FileId::new(), "Made again");
+    news.change_story_topics(story.id, &mut |t| *t = Some(again.clone())).unwrap();
+    assert_eq!(news.get_story(story.id).unwrap().topics, Some(again));
+    news.change_story_topics(story.id, &mut |t| *t = None).unwrap();
+    assert_eq!(news.get_story(story.id).unwrap().topics, None);
+    assert_eq!(news.get_story(story.id).unwrap().files, files, "the files stay");
+
+    forget(news, &[&source, &other]);
+}
+
+/// Link `files` to a story and give it topics, which are then stored.
+fn give_topics(news: &dyn NewsStore, id: StoryId, files: &StoryFiles) -> EpisodeTopics {
+    news.set_story_files(id, files).unwrap();
+    let found = topics_from(FileId::new(), "Found");
+    news.change_story_topics(id, &mut |t| *t = Some(found.clone())).unwrap();
+    assert_eq!(news.get_story(id).unwrap().topics.as_ref(), Some(&found));
+    found
+}
+
+fn topics_go_with_the_last_file_and_with_the_story(news: &dyn NewsStore) {
+    let source = followed(news, "fleeting-show");
+    let rules = [ExpiryRule {
+        source_id: source.id,
+        retention: Retention { read_days: 10, unread_days: 10 },
+    }];
+    let episode = new_story(&source, "k-episode", "Episode", ago(1));
+    let written = new_story(&source, "k-written", "Written up", ago(100));
+    let deleted = new_story(&source, "k-deleted", "Deleted", ago(2));
+    assert_eq!(insert(news, &[&episode, &written, &deleted]).len(), 3);
+
+    // One file of two unlinked: they stay.
+    let found = give_topics(news, episode.id, &files_of(true, true));
+    news.change_story_files(episode.id, &mut |f| f.transcript = None).unwrap();
+    assert_eq!(news.get_story(episode.id).unwrap().topics.as_ref(), Some(&found));
+
+    // The last: they go with it, and a refresh holding a copy read before
+    // does not bring them back.
+    let mut stale = news.get_story(episode.id).unwrap();
+    let emptied = news.change_story_files(episode.id, &mut |f| f.media = None).unwrap();
+    assert!(emptied.files.is_empty());
+    assert_eq!(emptied.topics, None, "the last file takes the topics with it");
+    assert_eq!(news.get_story(episode.id).unwrap().topics, None);
+    stale.score = Some(5);
+    news.update_story(&stale).unwrap();
+    let back = news.get_story(episode.id).unwrap();
+    assert_eq!((back.topics, back.files.is_empty(), back.score), (None, true, Some(5)));
+
+    // Emptied whole, the same.
+    give_topics(news, episode.id, &files_of(false, true));
+    news.set_story_files(episode.id, &StoryFiles::default()).unwrap();
+    assert_eq!(news.get_story(episode.id).unwrap().topics, None);
+
+    // A story expired with only a transcript leaves a tombstone without them,
+    // and a tombstone has none to change.
+    give_topics(news, written.id, &files_of(false, true));
+    assert_eq!(
+        news.expire(&rules, now()).unwrap(),
+        ExpireReport { expired: 1, removed: 0, mail: Vec::new() }
+    );
+    let tombstone = news.get_story(written.id).unwrap();
+    assert!(tombstone.expired && tombstone.topics.is_none());
+    super::assert_not_found(news.change_story_topics(written.id, &mut |t| *t = None));
+
+    // A deleted one, however much it had, the same.
+    let found = give_topics(news, deleted.id, &files_of(true, true));
+    assert_eq!(news.delete_stories(&[deleted.id]).unwrap(), 1);
+    let tombstone = news.get_story(deleted.id).unwrap();
+    assert!(tombstone.expired && tombstone.topics.is_none());
+    let refused = news.change_story_topics(deleted.id, &mut |t| *t = Some(found.clone()));
+    super::assert_not_found(refused);
 
     forget(news, &[&source]);
 }

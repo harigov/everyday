@@ -72,8 +72,11 @@ impl Service {
     }
 
     /// [`listen_open`](Self::listen_open), beginning at sentence `start` --
-    /// where a reading streamed to a browser was left, picked up again.
-    /// The same text gives the same sentences, so a number is a place.
+    /// where a reading was left, picked up again: a browser's stream begun
+    /// anew, or Listen pressed again on what was paused or stopped part way
+    /// ([`Consumption::sentence`](jatayu_core::news::Consumption::sentence)).
+    /// The same text gives the same sentences, so a number is a place; one
+    /// past the end -- the text grew shorter -- is its last sentence.
     pub async fn listen_open_from(
         self: &Arc<Self>,
         source: ListenSource,

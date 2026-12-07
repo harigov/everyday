@@ -455,6 +455,19 @@
     void app.flushAll()
   }
 
+  // A phone puts a page away -- another app, the screen locked -- and may end
+  // it there without a word: an iPhone never says `beforeunload`. So what is
+  // outstanding, where the player and the reader are among it, is written
+  // down as the page goes out of sight and as it is put away. Fired and
+  // forgotten, as above; on web access those last reports go with
+  // `keepalive` (`web.ts`), so they arrive however the page ends.
+  function onPageHide() {
+    void app.flushAll()
+  }
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') void app.flushAll()
+  }
+
   // A wheel is somebody being there too (see the window's listeners below),
   // but heard only once the screen timer is half gone: a wheel listener on
   // the window, even a passive one, makes the webview wait for this script
@@ -480,7 +493,9 @@
     shortcuts.pointerDown(e.target)
   }}
   onbeforeunload={onBeforeUnload}
+  onpagehide={onPageHide}
 />
+<svelte:document onvisibilitychange={onVisibilityChange} />
 
 <!-- An app's view, or Settings, that could not be loaded. On web access that
      is most likely a page older than the build now serving it. -->

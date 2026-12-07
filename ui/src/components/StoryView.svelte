@@ -1,3 +1,23 @@
+<script module lang="ts">
+  /** At most this often, while somebody scrolls an article, is where they are written down. */
+  const PLACE_EVERY_MS = 5_000
+  /** A move smaller than this, of the page's height, is the same place: not written again. */
+  const SAME_PLACE = 0.002
+  /** Nearer the top or the end than these, an article opens at its top. */
+  const RETURN_FROM = 0.02
+  const RETURN_UNTIL = 0.98
+  /** How long an article opened again is given to grow to its height to be taken back to its place. */
+  const RETURN_WAIT_MS = 2_000
+
+  /**
+   * The open article's way to write down where it is read to, for a flush
+   * (`app.onFlush`, registered once below: a hook cannot be taken back, and a
+   * pane is mounted again and again). One pane is open at a time.
+   */
+  let flushPlace: (() => Promise<unknown>) | null = null
+  let flushHooked = false
+</script>
+
 <script lang="ts">
   // The Feed's reading pane: one story, its toolbar, and its body.
   //
@@ -45,7 +65,7 @@
   import { reading as readingPrefs } from '../lib/reading.svelte'
   import { app } from '../lib/state.svelte'
   import { upnext } from '../lib/upnext.svelte'
-  import type { Story } from '../lib/types'
+  import type { ContentRef, Story, StoryId } from '../lib/types'
   import EpisodeActions from './EpisodeActions.svelte'
   import Icon from './Icon.svelte'
   import PhoneBack from './PhoneBack.svelte'
@@ -173,6 +193,135 @@
         failed = true
         body = null
       })
+  })
+
+  // ── Where it was read to ──────────────────────────────────────────────
+  //
+  // An article opens where it was left. How far down the page somebody got
+  // is written down as a fraction (`scroll`, and `progress`, which only grows
+  // and calls an article read at nine tenths): while they scroll, at most
+  // every few seconds; as they leave it; and before the window goes. Opening
+  // it again scrolls back there once the page has its height, unless they
+  // scroll first. An article on its Article tab only -- an episode's notes
+  // and transcript are not reading, nor is a summary the article -- and only
+  // a page that scrolls. Heard through the page's own `scroll` event,
+  // passive: a wheel listener would make WebKitGTK scroll on the main thread.
+
+  /** The pane's scrolling box, while a story is drawn in it. */
+  let scroller = $state<HTMLElement | null>(null)
+  /** Where to take the open article back to, until it has been, or it is given up. */
+  let returnTo = $state.raw<{ id: StoryId; fraction: number } | null>(null)
+  /** An article with a page to be at: not an episode, nor a story whose text is gone. */
+  const readable = $derived(!media && !story.expired)
+
+  if (!flushHooked) {
+    flushHooked = true
+    app.onFlush(() => flushPlace?.() ?? Promise.resolve())
+  }
+
+  /** Whether the Article tab is the one showing (`StoryTabs` draws the tabs). */
+  function articleShowing(node: HTMLElement): boolean {
+    return node.querySelector('[role="tab"][data-tab="article"][aria-selected="true"]') !== null
+  }
+
+  /** How far down `node` is, 0 to 1, or `null` when it does not scroll. */
+  function fractionOf(node: HTMLElement): number | null {
+    const range = node.scrollHeight - node.clientHeight
+    if (range <= 0) return null
+    return Math.min(1, Math.max(0, node.scrollTop / range))
+  }
+
+  /**
+   * Follow article `id`'s place in `node` until it is left: written down as
+   * it moves, and looked up to go back to. Answers what leaving does.
+   */
+  function followPlace(node: HTMLElement, id: StoryId): () => void {
+    const what: ContentRef = { type: 'story', id }
+    /** Where it is now, and where it was last written down (or the record says it was). */
+    let at: number | null = null
+    let sent: number | null = null
+    let sentAt = 0
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let scrolled = false
+    let left = false
+
+    const send = (): Promise<unknown> => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      if (at === null || (sent !== null && Math.abs(at - sent) < SAME_PLACE)) {
+        return Promise.resolve()
+      }
+      sent = at
+      sentAt = Date.now()
+      return upnext.report({ what, mode: 'read', scroll: at, progress: at })
+    }
+
+    const onScroll = () => {
+      // They got there first: where it was left is not where they are going.
+      scrolled = true
+      if (returnTo?.id === id) returnTo = null
+      if (!articleShowing(node)) return
+      const f = fractionOf(node)
+      if (f === null) return
+      at = f
+      if (timer) return
+      const wait = sentAt + PLACE_EVERY_MS - Date.now()
+      if (wait <= 0) void send()
+      else timer = setTimeout(() => void send(), wait)
+    }
+    node.addEventListener('scroll', onScroll, { passive: true })
+    flushPlace = send
+
+    void upnext.lookup(what).then((stored) => {
+      const f = stored?.scroll
+      if (left || f === null || f === undefined || !Number.isFinite(f)) return
+      sent ??= f
+      if (!scrolled && f > RETURN_FROM && f < RETURN_UNTIL) returnTo = { id, fraction: f }
+    })
+
+    return () => {
+      left = true
+      node.removeEventListener('scroll', onScroll)
+      if (flushPlace === send) flushPlace = null
+      if (returnTo?.id === id) returnTo = null
+      // The box may be out of the page by now: what it last said is the place.
+      void send()
+    }
+  }
+
+  $effect(() => {
+    const node = scroller
+    const id = storyId
+    if (!node || !readable) return
+    return untrack(() => followPlace(node, id))
+  })
+
+  // Back to where it was left, once the article's frame has its height. It
+  // is sized from the document as it is drawn (`StoryTabs`), a moment after
+  // the body arrives, so it is looked for frame by frame -- for a couple of
+  // seconds, and then not.
+  $effect(() => {
+    const target = returnTo
+    const node = scroller
+    if (!target || !node || target.id !== storyId || body === null) return
+    const until = Date.now() + RETURN_WAIT_MS
+    let frame = 0
+    const look = () => {
+      if (returnTo !== target) return
+      const sized = !!node.querySelector<HTMLElement>('[role="tabpanel"] iframe')?.style.height
+      const range = node.scrollHeight - node.clientHeight
+      if (sized && range > 0 && articleShowing(node)) {
+        // Taken before the scroll it makes is heard, so it is not their own.
+        returnTo = null
+        node.scrollTop = Math.round(target.fraction * range)
+      } else if (Date.now() < until) {
+        frame = requestAnimationFrame(look)
+      } else {
+        returnTo = null
+      }
+    }
+    frame = requestAnimationFrame(look)
+    return () => cancelAnimationFrame(frame)
   })
 
   // ── What can be done with it ──────────────────────────────────────────
@@ -489,7 +638,7 @@
   {/if}
 
   {#key story.id}
-    <div class="scroll" style={pane}>
+    <div class="scroll" style={pane} bind:this={scroller}>
       <div class="column" style:max-width={columnPx ? `${columnPx}px` : null}>
         <header class="subject-block">
           <div class="head">
