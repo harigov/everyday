@@ -1,11 +1,30 @@
 # Jatayu
 
-Jatayu is a private assistant with a journal, notes, mail, calendar and more,
-all kept in an encrypted vault on your own computer. It is a desktop app for
-macOS, Windows and Linux, built from a Rust core, a [Tauri 2](https://tauri.app)
-shell and a Svelte interface. The assistant uses the model provider you choose,
-or models running on your own machine. Most of what you keep exports to
-Markdown, iCalendar, CSV and OPML, so you can take it elsewhere.
+**A private assistant for everything you do.**
+
+VIDEO_URL
+
+*The launch film (2:42): a week with Sam Weatherby, an illustrator in Lisbon.
+Jatayu plans their week, talks through a podcast and a novel, takes meeting
+notes, drafts a reply to a client, and reads proposals in their files before
+calling them on a walk.*
+
+## Overview
+
+Jatayu keeps your journal, notes, tasks, mail, calendar, library, feeds,
+money, screen time, files and health in one encrypted vault on your own
+computer. An assistant works across all of it: in every app it opens beside
+what you are looking at, and it writes morning, evening and weekly briefs. It
+is a desktop app for macOS, Windows and Linux, built from a Rust core, a
+[Tauri 2](https://tauri.app) shell and a Svelte interface.
+
+- **Private and encrypted.** Everything is sealed under a key that only your
+  password unlocks. There is no telemetry, analytics or update check.
+- **Fully local, if you want it.** The assistant uses the model provider you
+  choose, or models running on your own machine, speech and voice included.
+- **Yours to take elsewhere.** Most of what you keep exports to Markdown,
+  iCalendar, CSV and OPML.
+- **Free and open source,** under the [MIT licence](#licence).
 
 > **Status: 1.0.0-alpha.1**, an alpha for friends and family. Expect rough
 > edges, and expect things to change between alphas. **Back up your vault**
@@ -31,7 +50,7 @@ If you only want to use it, start with the project website (its source is in
 - **Household server:** one `jatayu serve --multi-user` holding several
   people's private vaults.
 
-**Contents:** [What's in it](#whats-in-it) ·
+**Contents:** [Overview](#overview) · [What's in it](#whats-in-it) ·
 [Install a release](#install-a-release) · [First run](#first-run) ·
 [Where your data lives](#where-your-data-lives) ·
 [Updating and uninstalling](#updating-and-uninstalling) ·
