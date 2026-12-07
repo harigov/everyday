@@ -1918,6 +1918,9 @@ async fn every_offline_write_announces_what_was_written_down() {
     skill["instructions"] =
         json!("Check the calendar for conflicts, check the weather, propose blocks.");
     run(&svc, &h, "save_skill", json!({ "skill": skill })).await;
+    let library = call(&svc, &h, "skill_library", json!({})).await;
+    let slug = library[0]["slug"].clone();
+    run(&svc, &h, "add_library_skill", json!({ "slug": slug })).await;
 
     // ---- routines and runs ---------------------------------------------------
     let mut routine = call(&svc, &h, "new_routine", json!({})).await;

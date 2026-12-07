@@ -185,6 +185,7 @@ import type {
   LabResultId,
   LabTrend,
   Latest,
+  LibrarySkillEntry,
   LibraryStats,
   LinkCheck,
   LinkStart,
@@ -462,6 +463,7 @@ export interface Commands {
   }
   addHealthReading: { args: { reading: ManualReading }; result: void }
   addItem: { args: { kindId: KindId; title: string; lookup: boolean }; result: AddedItem }
+  addLibrarySkill: { args: { slug: string }; result: Skill }
   addManualTransaction: { args: { txn: NewTxn }; result: Txn }
   addNewsSource: { args: { source: NewSource }; result: NewsSource }
   addPushPhone: {
@@ -1330,6 +1332,7 @@ export interface Commands {
   setupProgress: { args: Record<string, never>; result: SetupProgress | null }
   shrinkCover: { args: { blob: string }; result: string }
   signOutConnection: { args: { id: ConnectionId }; result: ConnectionView }
+  skillLibrary: { args: Record<string, never>; result: LibrarySkillEntry[] }
   snooze: { args: { threads: ThreadId[]; until: string }; result: Op[] }
   sortOlderMail: {
     args: { account?: AccountId | null; days?: number | null; again?: boolean }
@@ -1426,6 +1429,7 @@ export const COMMAND_NAMES = {
   addHealthDocument: 'add_health_document',
   addHealthReading: 'add_health_reading',
   addItem: 'add_item',
+  addLibrarySkill: 'add_library_skill',
   addManualTransaction: 'add_manual_transaction',
   addNewsSource: 'add_news_source',
   addPushPhone: 'add_push_phone',
@@ -1995,6 +1999,7 @@ export const COMMAND_NAMES = {
   setupProgress: 'setup_progress',
   shrinkCover: 'shrink_cover',
   signOutConnection: 'sign_out_connection',
+  skillLibrary: 'skill_library',
   snooze: 'snooze',
   sortOlderMail: 'sort_older_mail',
   speechModels: 'speech_models',
@@ -2089,6 +2094,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'add_health_document',
   'add_health_reading',
   'add_item',
+  'add_library_skill',
   'add_manual_transaction',
   'add_news_source',
   'add_push_phone',
@@ -2657,6 +2663,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'setup_progress',
   'shrink_cover',
   'sign_out_connection',
+  'skill_library',
   'snooze',
   'sort_older_mail',
   'speech_models',
@@ -2745,6 +2752,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'add_health_document',
   'add_health_reading',
   'add_item',
+  'add_library_skill',
   'add_manual_transaction',
   'add_news_source',
   'add_push_phone',
@@ -3110,6 +3118,7 @@ export const CHANGE_KINDS = {
   add_health_document: 'healthDocument',
   add_health_reading: 'healthSample',
   add_item: 'item',
+  add_library_skill: 'skill',
   add_manual_transaction: 'txn',
   add_news_source: 'newsSource',
   add_push_phone: 'notice',

@@ -17,13 +17,18 @@
   // several fields rather than one sentence typed and blurred, so it gets an
   // explicit editor with a Save and a Cancel the same way a routine does,
   // not an autosaving line.
+  //
+  // Below the person's own skills sits a short list of ready-made ones that
+  // ship with the app, written as Markdown in `crates/jatayu-core/skills/`.
+  // Adding one copies it into an ordinary skill, switched on, which is then
+  // theirs to edit; one they changed can be put back to the shipped text.
 
   import { onDestroy } from 'svelte'
   import { api } from '../lib/api'
   import { notify } from '../lib/notify.svelte'
   import { closesOnBack } from '../lib/phone.svelte'
   import { proposals } from '../lib/proposals.svelte'
-  import type { Skill, SkillId } from '../lib/types'
+  import type { LibrarySkillEntry, Skill, SkillId } from '../lib/types'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -31,7 +36,11 @@
 
   let skills = $state<Skill[]>([])
   let loading = $state(true)
+  let library = $state<LibrarySkillEntry[]>([])
   let editing = $state<Skill | null>(null)
+  let pendingRestore = $state<LibrarySkillEntry | null>(null)
+  // The slug being added, so a second click cannot send a second add.
+  let adding = $state<string | null>(null)
   let pendingDelete = $state<{ id: SkillId; name: string } | null>(null)
 
   // A skill being written takes the place of the list; on a phone, back is Cancel.
@@ -42,13 +51,13 @@
 
   async function load() {
     loading = true
-    try {
-      skills = await api.skills()
-    } catch (e) {
-      notify.error(e instanceof Error ? e.message : String(e))
-    } finally {
-      loading = false
-    }
+    // Loaded apart: a server too old to know the ready-made skills still
+    // lists the person's own, and only the section below goes missing.
+    const [own, shipped] = await Promise.allSettled([api.skills(), api.skillLibrary()])
+    if (own.status === 'fulfilled') skills = own.value
+    else notify.error(own.reason instanceof Error ? own.reason.message : String(own.reason))
+    library = shipped.status === 'fulfilled' ? shipped.value : []
+    loading = false
   }
   void load()
 
@@ -95,6 +104,25 @@
     } catch (e) {
       notify.error(e instanceof Error ? e.message : String(e))
     }
+  }
+
+  async function addFromLibrary(entry: LibrarySkillEntry) {
+    if (adding) return
+    adding = entry.slug
+    try {
+      await api.addLibrarySkill(entry.slug)
+      await load()
+    } catch (e) {
+      notify.error(e instanceof Error ? e.message : String(e))
+    } finally {
+      adding = null
+    }
+  }
+
+  async function restore() {
+    const target = pendingRestore
+    pendingRestore = null
+    if (target) await addFromLibrary(target)
   }
 
   async function remove() {
@@ -197,12 +225,14 @@
         {#snippet note()}
           A skill is a process to follow for a certain kind of request. "Plan a trip", for instance:
           check the calendar for conflicts, check the weather, propose blocks of time, and draft a
-          packing-list task — written once, used whenever you ask.
+          packing-list task — written once, used whenever you ask. Add one of the ready-made skills
+          below, or write your own.
         {/snippet}
         {#snippet action()}
-          <button class="btn btn-primary" onclick={() => void draft()}>Add a skill</button>
+          <button class="btn btn-primary" onclick={() => void draft()}>Write a skill</button>
         {/snippet}
       </EmptyState>
+      {@render ready()}
     {:else}
       <!-- Accounts and Memory both open with a sentence saying what the list
            below is; a populated Skills list had none. -->
@@ -233,9 +263,77 @@
           </footer>
         </article>
       {/each}
+      {@render ready()}
     {/if}
   </div>
 </div>
+
+{#snippet ready()}
+  {#if library.length > 0}
+    <h3 class="section">Ready-made skills</h3>
+    <p class="lead">
+      These come with Jatayu. Adding one copies it into your skills, where you can change it.
+    </p>
+    {#each library as entry (entry.slug)}
+      <article class="card">
+        <header class="cardhead">
+          <span class="name">{entry.name}</span>
+          {#if entry.added && entry.unchanged}
+            <span class="tag">Added</span>
+          {:else if entry.added}
+            <span class="tag">Changed</span>
+          {:else if entry.nameTaken}
+            <span class="tag">Name in use</span>
+          {/if}
+          <span class="spacer"></span>
+        </header>
+        <p class="said">{entry.description}</p>
+        {#if entry.nameTaken}
+          <p class="hint">
+            One of your own skills is already called this. Rename yours to add this one too.
+          </p>
+        {:else if !entry.added || !entry.unchanged}
+          <footer class="cardfoot">
+            {#if !entry.added}
+              <button
+                class="btn btn-sm btn-primary"
+                disabled={adding !== null}
+                onclick={() => void addFromLibrary(entry)}
+              >
+                Add
+              </button>
+            {:else}
+              <button
+                class="btn btn-sm"
+                disabled={adding !== null}
+                onclick={() => (pendingRestore = entry)}
+              >
+                Use the original
+              </button>
+            {/if}
+          </footer>
+        {/if}
+        <details class="preview">
+          <summary>Preview</summary>
+          <pre>{entry.instructions}</pre>
+        </details>
+      </article>
+    {/each}
+  {/if}
+{/snippet}
+
+{#if pendingRestore}
+  <ConfirmDialog
+    title="Use the original?"
+    detail={'Your changes to “' +
+      pendingRestore.name +
+      '” will be replaced by the version that ships with Jatayu.'}
+    confirmLabel="Use the original"
+    danger={false}
+    onconfirm={restore}
+    oncancel={() => (pendingRestore = null)}
+  />
+{/if}
 
 {#if pendingDelete}
   <ConfirmDialog
@@ -308,6 +406,28 @@
     color: var(--fg-muted);
     font-size: var(--text-sm);
     line-height: 1.55;
+  }
+
+  .section {
+    margin-top: var(--sp-3);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+
+  .preview summary {
+    cursor: pointer;
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+
+  .preview pre {
+    margin-top: var(--sp-2);
+    max-height: 14rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    font: inherit;
+    font-size: var(--text-sm);
+    line-height: 1.5;
   }
 
   .editor {

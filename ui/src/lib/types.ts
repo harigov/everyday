@@ -5367,8 +5367,29 @@ export interface Skill {
   instructions: string
   /** Off skills are left out of the prompt's index and cannot be loaded. */
   enabled: boolean
+  /** The ready-made skill this was added from, by slug; absent when written here or by the assistant. */
+  fromLibrary?: string
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * A skill that ships with the app, as Settings -> Skills offers it. Adding
+ * one copies it into an ordinary `Skill`, which is then the person's own.
+ */
+export interface LibrarySkillEntry {
+  /** Stable name of the shipped skill, passed back to add it. */
+  slug: string
+  name: string
+  description: string
+  /** The shipped process, shown read-only as a preview. */
+  instructions: string
+  /** The person's skill that was added from this one, if any. */
+  added: SkillId | null
+  /** True when that skill's description and instructions still match the shipped text. */
+  unchanged: boolean
+  /** Not added, and one of the person's own skills already has this name. */
+  nameTaken: boolean
 }
 
 // ── Proposals ────────────────────────────────────────────────────────────

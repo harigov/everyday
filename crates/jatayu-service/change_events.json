@@ -2943,6 +2943,18 @@
       ]
     },
     {
+      "command": "add_library_skill",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 0,
+          "kind": "skill",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
       "command": "save_routine",
       "events": [
         {

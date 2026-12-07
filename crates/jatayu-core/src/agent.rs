@@ -83,6 +83,7 @@ pub mod growth;
 pub mod onscreen;
 pub mod proactive;
 pub mod sites;
+pub mod skill_library;
 pub mod tools;
 
 // Where the models are and which to ask moved to `crate::llm` when they
