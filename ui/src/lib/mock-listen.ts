@@ -115,20 +115,24 @@ function end(live: Session, error: string | null) {
 }
 
 /**
- * Begin the scripted reading. Resolves at once, as the real one does when the
- * session is up; the events follow on their own timers. Replaces a session
- * already running, which is told it has ended.
+ * Begin the scripted reading, at sentence `from` -- where it was left -- or
+ * the first. Resolves at once, as the real one does when the session is up;
+ * the events follow on their own timers. Replaces a session already running,
+ * which is told it has ended. Begun past the last sentence, it ends at once,
+ * as a real one does.
  */
 export async function mockListenStart(
   source: ListenSource,
   speed: number,
   onEvent: (event: ListenEvent) => void,
+  from?: number,
 ): Promise<void> {
   if (session) end(session, null)
   const live: Session = {
     onEvent,
     sentences: sentencesFor(source),
-    index: 0,
+    // Counted over the whole text, as the real session's are.
+    index: from !== undefined && Number.isFinite(from) && from > 0 ? Math.floor(from) : 0,
     speed: speed > 0 ? speed : 1,
     state: 'preparing',
     timer: null,

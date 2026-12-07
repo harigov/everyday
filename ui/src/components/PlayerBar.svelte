@@ -5,6 +5,13 @@
   is playing. ListenPlayer's neighbour, in the same pill: it stays where it is
   while somebody moves between apps, and the sound goes on.
 
+  While an ad plays in an episode whose ads are known (`topics`), the pill
+  offers to skip it, with the time it has left -- after how far it is on the
+  desktop, and in place of the title on a phone, where the title is the only
+  room there is; an ad stepped over by itself offers itself back the same
+  way for a few seconds. On a phone the pill is the picture and play/pause,
+  with a hairline along its foot for how far it has got.
+
   This only draws the player and passes the buttons on; the store (`player`)
   owns what is loaded, and the one media element is `PlayerHost`'s. When
   something could not be played the pill says so politely, beside what it was
@@ -17,7 +24,8 @@
   import type { IconName } from '../lib/icons'
   import { menu } from '../lib/menu.svelte'
   import { PLAYER_SPEEDS, player } from '../lib/player.svelte'
-  import { formatRemaining } from '../lib/podcast'
+  import { formatDuration, formatRemaining } from '../lib/podcast'
+  import { topics } from '../lib/topics.svelte'
   import { upnext } from '../lib/upnext.svelte'
   import { voice } from '../lib/voice.svelte'
   import Icon from './Icon.svelte'
@@ -43,6 +51,9 @@
   const share = $derived(
     duration > 0 ? Math.min(100, Math.max(0, (player.positionMs / duration) * 100)) : 0,
   )
+
+  /** "0:42": an ad's time left, rounded up, so it never says 0:00 while it plays. */
+  const adLeft = $derived(formatDuration(Math.ceil(topics.adLeftMs / 1000) * 1000))
 
   /** What the speed button shows: "1×", "1.5×". */
   function speedLabel(speed: number): string {
@@ -74,7 +85,13 @@
 </script>
 
 {#if current}
-  <div class="player" class:problem={!!player.error} role="group" aria-label="Player">
+  <div
+    class="player"
+    class:problem={!!player.error}
+    class:ad={!!topics.ad || !!topics.skipped}
+    role="group"
+    aria-label="Player"
+  >
     <button
       class="what"
       aria-expanded={player.expanded}
@@ -142,6 +159,27 @@
       </span>
     {/if}
 
+    {#if topics.ad}
+      <button
+        class="skip-ad"
+        title="Skip the ad"
+        aria-label="Skip the ad, {adLeft} left"
+        onclick={() => topics.skipAd()}
+      >
+        Skip ad · <span class="tabular">{adLeft}</span>
+      </button>
+    {:else if topics.skipped}
+      <!-- Stepped over by itself a moment ago: the way back to it. -->
+      <button
+        class="skip-ad undo"
+        title="Play the ad that was skipped"
+        aria-label="Ad skipped: play it"
+        onclick={() => topics.undoSkip()}
+      >
+        Ad skipped · Play it
+      </button>
+    {/if}
+
     <button
       class="speed"
       title="Speed: {speedLabel(player.speed)}"
@@ -175,6 +213,10 @@
     <button class="ctl" title="Stop" aria-label="Stop" onclick={() => player.stop()}>
       <Icon name="close" size={14} weight={1.6} />
     </button>
+    <!-- How far, along a phone's pill, which has no room for the words. -->
+    {#if duration > 0}
+      <span class="line" aria-hidden="true"><span style:width="{share}%"></span></span>
+    {/if}
   </div>
 {:else if player.error}
   <div class="player trouble" role="alert">
@@ -343,6 +385,43 @@
     background: color-mix(in oklab, var(--accent) 18%, transparent);
   }
 
+  /* Skip ad: the accent's own chip, the one filled thing in the pill, since
+     it is what to press now; the way back from one skipped by itself is
+     quieter. */
+  .skip-ad {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 22px;
+    margin: 0 2px;
+    padding: 0 var(--sp-2);
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--fg-on-accent);
+    font-size: var(--text-xs);
+    font-weight: 650;
+    white-space: nowrap;
+    transition: background var(--fast) var(--ease);
+  }
+  .skip-ad:hover {
+    background: var(--accent-hover);
+  }
+  .skip-ad.undo {
+    background: color-mix(in oklab, var(--accent) 16%, transparent);
+    color: inherit;
+  }
+  .skip-ad.undo:hover {
+    background: color-mix(in oklab, var(--accent) 24%, transparent);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  /* A phone's; the desktop says how far in `.progress`. */
+  .line {
+    display: none;
+  }
+
   /* Narrower windows drop the hairline first, then the words, keeping the
      picture and the controls, so the bar in the middle is never squeezed for
      them. */
@@ -373,17 +452,22 @@
      else (skip, speed, asking about it, stopping it, Up Next) is in the
      player's panel, one press away and with room for a finger. */
   :global([data-phone]) .player {
-    height: 40px;
+    position: relative;
+    height: 44px;
     gap: 2px;
     margin-right: 0;
     padding: 0;
     background: none;
   }
-  :global([data-phone]) .player:not(.trouble) > :not(.what):not(.ctl.main) {
+  :global([data-phone])
+    .player:not(.trouble)
+    > :not(.what):not(.ctl.main):not(.skip-ad):not(.line) {
     display: none;
   }
   :global([data-phone]) .what {
-    height: 40px;
+    justify-content: center;
+    min-width: 44px;
+    height: 44px;
     padding: 0;
     border-radius: 50%;
   }
@@ -400,9 +484,40 @@
     box-shadow: 0 0 0 2px var(--danger);
   }
   :global([data-phone]) .ctl.main {
-    width: 40px;
-    height: 40px;
+    order: 2;
+    width: 44px;
+    height: 44px;
     background: color-mix(in oklab, var(--accent) 16%, transparent);
+  }
+  /* While an ad plays, Skip ad in the title's place, between the picture
+     and play: the one thing worth a press just then. */
+  :global([data-phone]) .skip-ad {
+    order: 1;
+    height: 34px;
+    margin: 0 var(--sp-1);
+    padding: 0 var(--sp-3);
+    font-size: var(--text-sm);
+  }
+  :global([data-phone]) .player.ad .what .title {
+    display: none;
+  }
+  /* How far, as a hairline along the foot of the pill. */
+  :global([data-phone]) .line {
+    position: absolute;
+    left: var(--sp-1);
+    right: var(--sp-1);
+    bottom: 1px;
+    display: block;
+    height: 2px;
+    border-radius: 1px;
+    background: color-mix(in oklab, var(--accent) 20%, transparent);
+    overflow: hidden;
+    pointer-events: none;
+  }
+  :global([data-phone]) .line span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
   }
   /* With the search folded to its button the strip has room, and the
      picture carries the name of what is playing beside it. */
@@ -415,6 +530,12 @@
     display: block;
     max-width: none;
     font-size: var(--text-sm);
+  }
+  :global([data-phone] .strip.search-folded) .player.ad .what {
+    padding-right: 0;
+  }
+  :global([data-phone] .strip.search-folded) .player.ad .what .title {
+    display: none;
   }
 
   /* Said alone, with nothing loaded: a short line and a way to put it away. */
@@ -429,7 +550,7 @@
     max-width: none;
   }
   :global([data-phone]) .player.trouble .ctl {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
 </style>

@@ -232,21 +232,26 @@ function story(over = {}) {
 
 {
   const show = { speed: 1.2, skipIntroS: 30 }
-  // Not started: the intro is skipped, and the show's own speed rides along.
+  // Not started, as far as the caller knows: the intro is offered to skip,
+  // and the show's own speed rides along. Offered, not a start: the player
+  // takes it only when the server has no place it was left at either, so a
+  // list not read yet cannot make it jump past where it was.
   const fresh = playRequestForEpisode(story(), 'S', show, null, false)
-  assert.equal(fresh?.startMs, 30_000)
+  assert.equal(fresh?.introMs, 30_000)
+  assert.equal(fresh?.startMs, undefined)
   assert.equal(fresh?.speed, 1.2)
   // Being returned to: the player resumes by itself, and must not be told otherwise.
   const resumed = playRequestForEpisode(story(), 'S', show, null, true)
   assert.equal(resumed?.startMs, undefined)
+  assert.equal(resumed?.introMs, undefined)
   assert.equal(resumed?.speed, 1.2)
   // No intro to skip.
   assert.equal(
-    playRequestForEpisode(story(), 'S', { speed: null, skipIntroS: null }, null, false)?.startMs,
+    playRequestForEpisode(story(), 'S', { speed: null, skipIntroS: null }, null, false)?.introMs,
     undefined,
   )
   assert.equal(
-    playRequestForEpisode(story(), 'S', { skipIntroS: 0 }, null, false)?.startMs,
+    playRequestForEpisode(story(), 'S', { skipIntroS: 0 }, null, false)?.introMs,
     undefined,
   )
   assert.equal(playRequestForEpisode(story(), 'S', null, null, false)?.speed, null)

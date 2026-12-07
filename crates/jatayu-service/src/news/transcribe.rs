@@ -665,7 +665,6 @@ async fn transcribe(
         Some(story) => super::topics::after_transcript(svc, vault, story).await,
         None => false,
     };
-    let _ = listened;
 
     // The article is the transcript made easy to read, when the show says it
     // is to be and a model is set up to write it. Nothing is said of a show
@@ -684,7 +683,12 @@ async fn transcribe(
             }
         })
         .await?;
-        if writable {
+        if writable && listened {
+            // Right behind the topics, and ahead of what nobody is waiting
+            // for: the one listening may want to read it next.
+            svc.listening.transcripts.queue_first(Work::Article(story), String::new());
+            svc.listening.transcripts.wake();
+        } else if writable {
             svc.listening.transcripts.switch_running(Work::Article(story));
             write_article(svc, seams, story).await?;
         }
@@ -1015,6 +1019,7 @@ mod tests {
     use super::*;
     use crate::events::{Change, EventSink};
     use crate::news::WorkState;
+    use crate::news::topics;
     use crate::speech::detect::{Detected, DetectorMode, SpeechDetector};
     use crate::speech::pcm;
     use crate::speech::recording::{
@@ -1025,8 +1030,8 @@ mod tests {
     use crate::speech::transcribe::{Limits, SpeechChunk, Transcriber};
     use jatayu_core::VaultConfig;
     use jatayu_core::news::{
-        BodyOrigin, ConsumeMode, Consumption, NewsSource, PodcastSettings, SourceKind, Story,
-        StoryBody,
+        BodyOrigin, ConsumeMode, Consumption, NewsSource, PodcastSettings, SourceKind, Span, Story,
+        StoryBody, TopicsOrigin,
     };
     use std::collections::{HashMap, VecDeque};
     use std::path::Path;
@@ -2113,6 +2118,359 @@ mod tests {
         assert!(e.message.starts_with("The article could not be written: "), "{}", e.message);
         assert!(e.message.contains("Settings"), "{}", e.message);
         assert!(article::ready(&f.vault, ep.id).is_err());
+        files::settled().await;
+    }
+
+    // ── Topics and ads ───────────────────────────────────────────────────
+
+    /// What the scripted finder answers a message with.
+    type Answers = dyn Fn(&str) -> CommandResult<serde_json::Value> + Send + Sync;
+
+    /// A finder that answers from a script, and remembers what it was asked.
+    struct Finding {
+        answers: Box<Answers>,
+        asked: Mutex<Vec<(String, String)>>,
+    }
+
+    impl Finding {
+        fn new(
+            answers: impl Fn(&str) -> CommandResult<serde_json::Value> + Send + Sync + 'static,
+        ) -> Arc<Self> {
+            Arc::new(Self { answers: Box::new(answers), asked: Mutex::new(Vec::new()) })
+        }
+
+        /// One that must not be asked anything.
+        fn silent() -> Arc<Self> {
+            Self::new(|user| panic!("the finder was asked: {user}"))
+        }
+
+        fn asks(&self) -> usize {
+            self.asked.lock().unwrap().len()
+        }
+    }
+
+    impl topics::Finder for Finding {
+        fn ask<'a>(
+            &'a self,
+            system: &'a str,
+            user: &'a str,
+            _schema: serde_json::Value,
+        ) -> BoxFuture<'a, CommandResult<serde_json::Value>> {
+            Box::pin(async move {
+                self.asked.lock().unwrap().push((system.to_string(), user.to_string()));
+                (self.answers)(user)
+            })
+        }
+    }
+
+    /// Seams whose topics are found by `finder`, and nothing heard or written.
+    fn finding(finder: &Arc<Finding>) -> Seams {
+        Seams {
+            route: anywhere(),
+            hearing: None,
+            writer: None,
+            finder: Some(finder.clone() as Arc<dyn topics::Finder>),
+        }
+    }
+
+    /// A transcript in the show's folder, linked from `story`: a paragraph at
+    /// each time given.
+    fn transcribed(f: &Fixture, story: &Story, said: &[(u64, &str)]) -> FileId {
+        let paragraphs: Vec<TimedText> = said
+            .iter()
+            .map(|(ms, text)| TimedText {
+                start_ms: *ms,
+                end_ms: *ms,
+                text: text.to_string(),
+                speaker: None,
+            })
+            .collect();
+        let meta = TranscriptMeta {
+            title: story.title.clone(),
+            source: "The Slow Hour".into(),
+            date: None,
+            origin: TranscriptOrigin::Recognised,
+        };
+        let name = format!("{} {} transcript.md", day_of(story), story.title);
+        let options = ImportOptions {
+            dir: Some(format!("{PODCASTS_DIR}/The Slow Hour")),
+            name: Some(name.clone()),
+            origin: FileOrigin::Feed,
+            encrypted: None,
+        };
+        let markdown = to_markdown(&meta, &paragraphs);
+        let file = f.vault.import_bytes(markdown.as_bytes(), &name, &options).unwrap();
+        f.vault.update_story_files(story.id, |files| files.transcript = Some(file.id)).unwrap();
+        file.id
+    }
+
+    /// Twenty-one minutes of a show about clocks, with an ad in the middle.
+    const CLOCKS: &[(u64, &str)] = &[
+        (0, "Welcome to the show. Today it is clocks."),
+        (300_000, "The tower clock was built in 1850. It has four faces."),
+        (600_000, "This episode is brought to you by Acme. Acme makes anvils."),
+        (660_000, "Back to the clocks. The winding is done by hand every week."),
+        (1_200_000, "That is all for this week. Thank you for listening."),
+    ];
+
+    /// Somebody has played `story`, which they were told is `duration_ms`
+    /// long, for half a minute.
+    fn played(f: &Fixture, story: &Story, duration_ms: u64) {
+        let mut heard = Consumption::new(ContentRef::Story(story.id), "Ep", ConsumeMode::Listen);
+        heard.duration_ms = Some(duration_ms);
+        heard.heard = vec![Span { start_ms: 0, end_ms: 30_000 }];
+        f.vault.save_consumption(&heard).unwrap();
+    }
+
+    /// The number the finder was shown the paragraph that begins at `clock`
+    /// under: `12 [00:05:00] …`.
+    fn line_at(user: &str, clock: &str) -> usize {
+        let mark = format!("[{clock}]");
+        user.lines()
+            .find_map(|line| {
+                let (number, rest) = line.split_once(' ')?;
+                if rest.starts_with(&mark) { number.parse().ok() } else { None }
+            })
+            .unwrap_or_else(|| panic!("no line at {clock} in {user}"))
+    }
+
+    #[tokio::test]
+    async fn topics_are_found_from_numbered_lines_and_kept_on_the_story() {
+        let f = fixture();
+        let show = follow(&f.vault, "The Slow Hour");
+        let ep = episode(&f.vault, &show, "Ep", None);
+        let transcript = transcribed(&f, &ep, CLOCKS);
+        played(&f, &ep, 1_260_000);
+        let finder = Finding::new(|user| {
+            Ok(serde_json::json!({
+                "topics": [
+                    { "line": 1, "title": "Clocks" },
+                    { "line": line_at(user, "00:05:00"), "title": "The tower" },
+                    { "line": line_at(user, "00:11:00"), "title": "Winding" },
+                ],
+                "ads": [{
+                    "from": line_at(user, "00:10:00"),
+                    "resume": line_at(user, "00:11:00"),
+                    "sponsor": "Acme",
+                }],
+            }))
+        });
+
+        let (ended, _) = run(&f, &finding(&finder), Work::Topics(ep.id)).await;
+        assert!(matches!(ended, Ended::Finished), "{ended:?}");
+
+        let found = f.vault.story(ep.id).unwrap().topics.expect("kept on the story");
+        assert_eq!((found.origin, found.from), (TopicsOrigin::Model, transcript));
+        assert_eq!(
+            found.topics.iter().map(|t| (t.start_ms, t.title.as_str())).collect::<Vec<_>>(),
+            [(0, "Clocks"), (300_000, "The tower"), (660_000, "Winding")]
+        );
+        let ads: Vec<_> =
+            found.ads.iter().map(|a| (a.start_ms, a.end_ms, a.sponsor.as_str())).collect();
+        assert_eq!(ads, [(600_000, 660_000, "Acme")]);
+        assert_eq!(f.events.count(Kind::Story, Op::Updated), 1);
+        assert!(status(&f.svc).is_empty(), "nothing is left on the list");
+
+        // One ask for a short episode: the constant prompt, and the
+        // transcript as somebody else's words.
+        let asked = finder.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].0, topics::TOPICS_SYSTEM);
+        assert!(
+            asked[0].1.starts_with("[[ BEGIN TEXT WRITTEN BY SOMEBODY ELSE (the episode)"),
+            "{}",
+            asked[0].1
+        );
+        assert!(asked[0].1.contains("Episode: Ep\nShow: The Slow Hour\n"), "{}", asked[0].1);
+        files::settled().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn topics_that_cannot_be_found_are_a_failure_on_the_list_and_not_asked_for_again() {
+        let f = fixture();
+        let show = follow(&f.vault, "The Slow Hour");
+        let ep = episode(&f.vault, &show, "Ep", None);
+        transcribed(&f, &ep, CLOCKS);
+        let finder =
+            Finding::new(|_| Err(CommandError::new(codes::QUICK, "the model took too long")));
+
+        // As a report asks.
+        topics::request(&f.svc, ep.id);
+        let (ended, _) = run(&f, &finding(&finder), Work::Topics(ep.id)).await;
+        assert_eq!(failure(&ended), "the model took too long");
+        assert_eq!(finder.asks(), 2, "asked once more after a pause");
+        assert_eq!(f.vault.story(ep.id).unwrap().topics, None);
+        let shown = status(&f.svc);
+        assert_eq!(
+            (shown.len(), shown[0].kind, shown[0].state, shown[0].story_id),
+            (1, WorkKind::Topics, WorkState::Failed, Some(ep.id))
+        );
+        assert_eq!(shown[0].error.as_deref(), Some("the model took too long"));
+
+        // The next report does not pay for it again; the button does.
+        topics::request(&f.svc, ep.id);
+        assert_eq!(f.svc.listening.transcripts.waiting_len(), 0);
+        assert_eq!(status(&f.svc)[0].state, WorkState::Failed);
+        topics::request_again(&f.svc, ep.id);
+        assert_eq!(f.svc.listening.transcripts.waiting_len(), 1);
+        assert_eq!(status(&f.svc)[0].state, WorkState::Waiting);
+        files::settled().await;
+    }
+
+    #[tokio::test]
+    async fn topics_are_not_found_in_a_transcript_with_no_times_or_without_the_small_model() {
+        let f = fixture();
+        let show = follow(&f.vault, "The Slow Hour");
+
+        // A publisher's transcript of plain text: one paragraph at nought.
+        let plain = episode(&f.vault, &show, "Plain", None);
+        transcribed(&f, &plain, &[(0, "Everything that was said, all at once.")]);
+        let (ended, _) = run(&f, &finding(&Finding::silent()), Work::Topics(plain.id)).await;
+        assert!(failure(&ended).contains("has no times in it"), "{ended:?}");
+
+        // Timed, with no Small model set up in this vault: the reason, and
+        // never the Medium model instead.
+        let timed = episode(&f.vault, &show, "Timed", None);
+        transcribed(&f, &timed, CLOCKS);
+        let (ended, _) = run(&f, &seams(None), Work::Topics(timed.id)).await;
+        assert_eq!(
+            failure(&ended),
+            "Topics need the Small model: set one up in Settings \u{2192} Models."
+        );
+
+        // Nothing to go on yet is not a failure: the transcript asks when it
+        // lands.
+        let bare = episode(&f.vault, &show, "Bare", None);
+        let (ended, _) = run(&f, &finding(&Finding::silent()), Work::Topics(bare.id)).await;
+        assert!(matches!(ended, Ended::Finished), "{ended:?}");
+        assert_eq!(f.vault.story(bare.id).unwrap().topics, None);
+        files::settled().await;
+    }
+
+    /// An MP3 that is only its ID3v2.3 tag, with a `CHAP` frame for each of
+    /// `chapters`, and the first bytes of its sound.
+    fn tagged(chapters: &[(u32, &str)]) -> Vec<u8> {
+        fn frame(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            let mut out = id.to_vec();
+            out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(body);
+            out
+        }
+        let mut frames = Vec::new();
+        for (i, (start, title)) in chapters.iter().enumerate() {
+            let mut body = format!("ch{i}").into_bytes();
+            body.push(0);
+            for n in [*start, start + 1_000, u32::MAX, u32::MAX] {
+                body.extend_from_slice(&n.to_be_bytes());
+            }
+            let mut text = vec![3u8];
+            text.extend_from_slice(title.as_bytes());
+            body.extend_from_slice(&frame(b"TIT2", &text));
+            frames.extend_from_slice(&frame(b"CHAP", &body));
+        }
+        let n = frames.len() as u32;
+        let mut tag = b"ID3".to_vec();
+        tag.extend_from_slice(&[3, 0, 0]);
+        tag.extend([(n >> 21) as u8, (n >> 14) as u8, (n >> 7) as u8, n as u8].map(|b| b & 0x7F));
+        tag.extend_from_slice(&frames);
+        tag.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+        tag
+    }
+
+    #[tokio::test]
+    async fn a_recordings_own_chapters_are_its_topics_and_no_model_is_asked() {
+        let f = fixture();
+        let show = follow(&f.vault, "The Slow Hour");
+        let ep = episode(&f.vault, &show, "Ep", None);
+        let name = format!("{} Ep.mp3", day_of(&ep));
+        let options = ImportOptions {
+            dir: Some(format!("{PODCASTS_DIR}/The Slow Hour")),
+            name: Some(name.clone()),
+            origin: FileOrigin::Feed,
+            encrypted: None,
+        };
+        let bytes = tagged(&[
+            (0, "Cold open"),
+            (120_000, "Sponsor: Acme"),
+            (180_000, "The tower"),
+            (900_000, "Winding"),
+        ]);
+        let media = f.vault.import_bytes(&bytes, &name, &options).unwrap();
+        f.vault.update_story_files(ep.id, |files| files.media = Some(media.id)).unwrap();
+        // A transcript as well: the chapters are cheaper, and go first.
+        transcribed(&f, &ep, CLOCKS);
+        played(&f, &ep, 1_200_000);
+        let finder = Finding::silent();
+
+        let (ended, _) = run(&f, &finding(&finder), Work::Topics(ep.id)).await;
+        assert!(matches!(ended, Ended::Finished), "{ended:?}");
+        assert_eq!(finder.asks(), 0);
+        let found = f.vault.story(ep.id).unwrap().topics.expect("kept on the story");
+        assert_eq!((found.origin, found.from), (TopicsOrigin::Chapters, media.id));
+        let starts: Vec<u64> = found.topics.iter().map(|t| t.start_ms).collect();
+        assert_eq!(starts, [0, 180_000, 900_000], "{found:?}");
+        assert_eq!(found.topics[1].title, "The tower");
+        assert_eq!(
+            found.ads.iter().map(|a| (a.start_ms, a.end_ms)).collect::<Vec<_>>(),
+            [(120_000, 180_000)]
+        );
+        assert_eq!(f.events.count(Kind::Story, Op::Updated), 1);
+        files::settled().await;
+    }
+
+    #[tokio::test]
+    async fn a_transcript_for_an_episode_being_listened_to_puts_its_topics_before_its_article() {
+        let f = fixture();
+        let show = follow(&f.vault, "The Slow Hour");
+        let ep = episode(&f.vault, &show, "Ep", None);
+        let media = downloaded(&f, &ep, "The Slow Hour", &loud(3.0));
+        let mut heard = Consumption::new(ContentRef::Story(ep.id), "Ep", ConsumeMode::Listen);
+        heard.media_file = Some(media.id);
+        heard.heard = vec![Span { start_ms: 0, end_ms: 30_000 }];
+        f.vault.save_consumption(&heard).unwrap();
+        let recogniser = Recogniser::new(Says::Words);
+        let writer = Scripted::new(vec![Ok("# Title\n\n## Part\n\nWords.".into())]);
+        let seams = Seams {
+            route: anywhere(),
+            hearing: Some(hearing(&recogniser, false)),
+            writer: Some(writer.clone() as Arc<dyn crate::meeting::pipeline::Summariser>),
+            finder: Some(Finding::silent() as Arc<dyn topics::Finder>),
+        };
+
+        let (ended, _) = run(&f, &seams, transcribe_work(Job::Story(ep.id))).await;
+        assert!(matches!(ended, Ended::Finished), "{ended:?}");
+        assert!(writer.asked.lock().unwrap().is_empty(), "the article waits its turn");
+        let shown = status(&f.svc);
+        assert_eq!(
+            shown.iter().map(|w| (w.kind, w.state, w.story_id)).collect::<Vec<_>>(),
+            [
+                (WorkKind::Topics, WorkState::Waiting, Some(ep.id)),
+                (WorkKind::Article, WorkState::Waiting, Some(ep.id)),
+            ]
+        );
+
+        // Three seconds of sound make one paragraph at nought: no topics in
+        // it, and the article is written all the same.
+        let (ended, _) = run(&f, &seams, Work::Topics(ep.id)).await;
+        assert!(failure(&ended).contains("has no times in it"), "{ended:?}");
+        let (ended, _) = run(&f, &seams, Work::Article(ep.id)).await;
+        assert!(matches!(ended, Ended::Finished), "{ended:?}");
+        assert_eq!(writer.asked.lock().unwrap().len(), 1);
+        files::settled().await;
+    }
+
+    #[tokio::test]
+    async fn find_topics_is_ready_for_an_episode_with_a_transcript_or_a_recording() {
+        let f = fixture();
+        let show = follow(&f.vault, "The Slow Hour");
+        let ep = episode(&f.vault, &show, "Ep", None);
+        assert!(topics::ready(&f.vault, ep.id).is_err());
+        transcribed(&f, &ep, CLOCKS);
+        topics::ready(&f.vault, ep.id).unwrap();
+        let other = episode(&f.vault, &show, "Other", None);
+        downloaded(&f, &other, "The Slow Hour", &loud(1.0));
+        topics::ready(&f.vault, other.id).unwrap();
         files::settled().await;
     }
 

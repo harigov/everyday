@@ -13,12 +13,19 @@
 // read?" asks here either way. The pill in the top bar is then the media
 // player's, not this one's.
 //
+// An article read aloud picks up where it was left: the sentence being said
+// is written down (`ProgressReport.sentence`) at a pause, a stop, every few
+// sentences and before the window goes, and the next Listen of it begins
+// there. A mail thread's briefing and a brief keep no place.
+//
 // See `docs/plans/listen.md`.
 
 import { api, hasShell, isMock, isWeb, listenStart, mobileShell } from './api'
+import { resumeSentence } from './listen-stream'
 import { app, errorMessage, isLocked, quietly } from './state.svelte'
 import { sleep } from './sleep.svelte'
-import type { ListenEvent, ListenSource, ListenState } from './types'
+import type { ListenEvent, ListenSource, ListenState, StoryId } from './types'
+import { upnext } from './upnext.svelte'
 
 /** The speeds the player offers, as multiples of the voice's own. */
 export const LISTEN_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
@@ -33,6 +40,9 @@ const SPEED_KEY = 'jatayu.listen.speed'
  *  player goes anyway. The shell answers Stop after the session is wound up,
  *  so this is only for one that never says. */
 const ENDED_GRACE_MS = 3000
+
+/** How many sentences are said between two reports of where an article is. */
+const PLACE_EVERY = 5
 
 /** The speed kept from last time, or normal speed. */
 function savedSpeed(): number {
@@ -93,9 +103,20 @@ class Listening {
   #startListeners = new Set<(source: ListenSource) => void>()
   #endListeners = new Set<(source: ListenSource) => void>()
 
+  /** Which start is the newest: a slow look-up of where an older one was
+   *  left must not start it after all. Bumped by Stop and a lock too. */
+  #asked = 0
+  /** Sentences said since where the article is was last written down. */
+  #saidSince = 0
+  /** What was last written down in this session, so the same place is not
+   *  written twice -- a pause, then the Stop after it. */
+  #placed: { storyId: StoryId; sentence: number } | null = null
+
   constructor() {
     // Gone with the key: a session reads the vault aloud.
     app.onLock(() => this.#lock())
+    // Before a lock or the window going: where an article is, written down.
+    app.onFlush(() => this.#reportPlace())
     // The sleep timer pauses a reading as it pauses the player.
     sleep.register({ pause: () => this.pause() })
   }
@@ -178,8 +199,14 @@ class Listening {
       else this.error = 'The player is not ready.'
       return
     }
+    // An article begins where it was left; anything else at its top.
+    const asked = ++this.#asked
+    const from = source.type === 'story' ? await this.#leftAt(source.storyId) : 0
+    if (asked !== this.#asked) return
     this.#tell(this.#startListeners, source)
     if (this.active) {
+      // Where the one before had got to is written down first.
+      void this.#reportPlace()
       // The shell would replace it anyway. Ending it here first means its
       // last events cannot land in the session about to begin.
       const before = this.#run
@@ -200,8 +227,10 @@ class Listening {
     this.source = source
     this.sentences = []
     this.current = null
+    this.#saidSince = 0
+    this.#placed = null
     try {
-      await listenStart(source, this.speed, (event) => this.#hear(run, event))
+      await listenStart(source, this.speed, (event) => this.#hear(run, event), from)
     } catch (e) {
       // It may already have ended, and said why, on the channel.
       if (run === this.#run) this.#reset(isLocked(e) ? null : errorMessage(e))
@@ -212,6 +241,7 @@ class Listening {
   pause(): void {
     if (!this.active || this.state === 'paused') return
     if (this.streamed) return this.#streams?.pause()
+    void this.#reportPlace()
     this.#send(() => api.listenPause())
   }
 
@@ -253,11 +283,14 @@ class Listening {
   }
 
   stop(): void {
+    // A start still looking up where to begin does not begin.
+    this.#asked += 1
     if (this.streamed) {
       if (this.active) this.#streams?.stop()
       return
     }
     if (!this.active || this.#stopping) return
+    void this.#reportPlace()
     this.#stopping = true
     const run = this.#run
     void api.listenStop().then(
@@ -295,8 +328,11 @@ class Listening {
         this.state = event.state
         break
       case 'saying':
+        // Counted over the whole text, wherever the session began, so the
+        // number is a place to begin again from.
         this.sentences[event.index] = event.text
         this.current = event.index
+        if (++this.#saidSince >= PLACE_EVERY) void this.#reportPlace()
         break
       case 'trouble':
         // The session carries on, so the player stays.
@@ -308,11 +344,40 @@ class Listening {
         // the end of the text.
         const source = this.source
         const ofItsOwn = !this.#stopping && event.error === null
+        // Cut short: where it got to is written down, as at a Stop. Heard to
+        // the end, the player says it was (`onEnded`), and the next Listen
+        // starts at the top.
+        if (!ofItsOwn) void this.#reportPlace()
         this.#reset(event.error)
         if (ofItsOwn && source) this.#tell(this.#endListeners, source)
         break
       }
     }
+  }
+
+  /** The sentence to begin an article at: where it was left, or its top. */
+  async #leftAt(storyId: StoryId): Promise<number> {
+    return resumeSentence(await upnext.lookup({ type: 'story', id: storyId }))
+  }
+
+  /**
+   * Write down the sentence an article being read aloud is at, so the next
+   * Listen picks it up there. Nothing for a mail thread or a brief, before
+   * the first sentence, or when it is where it was last written down.
+   */
+  #reportPlace(): Promise<unknown> {
+    const source = this.source
+    const sentence = this.current
+    this.#saidSince = 0
+    if (this.streamed || !this.active || source?.type !== 'story' || sentence === null) {
+      return Promise.resolve()
+    }
+    const placed = this.#placed
+    if (placed?.storyId === source.storyId && placed.sentence === sentence) {
+      return Promise.resolve()
+    }
+    this.#placed = { storyId: source.storyId, sentence }
+    return upnext.report({ what: { type: 'story', id: source.storyId }, mode: 'listen', sentence })
   }
 
   /** Call each listener. One that throws must not stop the session, or the rest. */
@@ -342,6 +407,7 @@ class Listening {
   }
 
   #lock() {
+    this.#asked += 1
     if (this.active && !this.streamed) void api.listenStop().catch(() => {})
     this.#reset(null)
   }

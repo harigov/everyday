@@ -59,7 +59,7 @@ const SLACK_MS: u64 = 2_000;
 
 /// What a player, the reader or Listen reports. Everything but `what` and
 /// `mode` is optional: a reader knows how far down it is, a player where it
-/// is and what it just played.
+/// is and what it just played, Listen which sentence it is reading.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressReport {
@@ -79,10 +79,12 @@ pub struct ProgressReport {
     #[serde(default)]
     pub finished: Option<bool>,
     /// Where a reading aloud is: the sentence to pick up from
-    /// ([`Consumption::sentence`]).
+    /// ([`Consumption::sentence`]). A place, not a measure: it moves neither
+    /// progress nor finished.
     #[serde(default)]
     pub sentence: Option<u32>,
     /// How far down the page a reader is, 0 to 1 ([`Consumption::scroll`]).
+    /// A place too: how much was read is [`Self::progress`].
     #[serde(default)]
     pub scroll: Option<f32>,
 }
@@ -128,10 +130,18 @@ struct Folded {
 /// * What was heard is merged with what was; progress only ever grows, from
 ///   the report's own figure or from how much of the recording has been
 ///   heard.
+/// * The place -- the sentence a reading aloud is on, how far down the page
+///   a reader is -- is the last one said, even one further back: it is where
+///   to pick up, not how much was taken in. A report of a place and nothing
+///   else (Listen paused, the page scrolled) leaves progress and finished as
+///   they were.
 /// * Finished is said, or reached ([`FINISHED_AT`]). Said *not* finished,
-///   with nothing else to report, starts the thing over: what was heard would
-///   otherwise finish it again at the next report.
-/// * Said finished, progress is whole.
+///   with nothing else to report, starts the thing over, its place
+///   included: what was heard would otherwise finish it again at the next
+///   report.
+/// * Said finished, progress is whole, and a reading aloud starts at the top
+///   next time. How far down the page it was read stays: it is where the
+///   page was left, finished or not.
 fn fold(
     old: Option<Consumption>,
     target: Option<Described>,
@@ -167,14 +177,27 @@ fn fold(
     c.mode = report.mode;
     c.last_at = now;
 
+    let measured = report.position_ms.is_some()
+        || report.heard.is_some()
+        || report.progress.is_some()
+        || report.finished.is_some();
+    let placed = report.sentence.is_some() || report.scroll.is_some();
+    // Only a place: said on a pause or as the page moves, it is no word on
+    // how much was taken in, and must not finish what it never measured --
+    // something heard nearly through and said unfinished stays unfinished.
+    let place_only = placed && !measured;
+
     let start_over = report.finished == Some(false)
         && report.position_ms.is_none()
         && report.heard.is_none()
-        && report.progress.is_none();
+        && report.progress.is_none()
+        && !placed;
     if start_over {
         c.heard.clear();
         c.progress = 0.0;
         c.position_ms = None;
+        c.sentence = None;
+        c.scroll = None;
     }
     if let Some(duration) = report.duration_ms.filter(|d| *d > 0) {
         c.duration_ms = Some(duration);
@@ -185,17 +208,28 @@ fn fold(
     if let Some(span) = report.heard {
         c.heard = merge_spans(&c.heard, span, SLACK_MS);
     }
+    if let Some(sentence) = report.sentence {
+        c.sentence = Some(sentence);
+    }
+    if let Some(scroll) = report.scroll.filter(|s| s.is_finite()) {
+        c.scroll = Some(scroll.clamp(0.0, 1.0));
+    }
 
-    let said = report.progress.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1.0));
-    let heard = c.duration_ms.map(|d| covered(&c.heard, d));
-    c.progress = c.progress.max(said.or(heard).unwrap_or(0.0)).clamp(0.0, 1.0);
+    if !place_only {
+        let said = report.progress.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1.0));
+        let heard = c.duration_ms.map(|d| covered(&c.heard, d));
+        c.progress = c.progress.max(said.or(heard).unwrap_or(0.0)).clamp(0.0, 1.0);
+    }
 
     c.finished = match report.finished {
         Some(said) => said,
+        None if place_only => was_finished,
         None => was_finished || c.progress >= FINISHED_AT,
     };
     if report.finished == Some(true) {
         c.progress = 1.0;
+        // Read aloud to the end, it is read from the top next time.
+        c.sentence = None;
     }
     match (c.finished, c.finished_at) {
         (true, None) => c.finished_at = Some(now),
@@ -596,6 +630,142 @@ mod tests {
         };
         let c = fold(Some(c.consumption), None, &seek, at(30)).unwrap();
         assert!(!c.consumption.finished);
+    }
+
+    #[test]
+    fn the_last_place_said_is_kept_back_up_the_page_included() {
+        let what = ContentRef::Story(StoryId::new());
+        let listen = |sentence| ProgressReport { sentence: Some(sentence), ..report(what) };
+        let read = |s| ProgressReport { mode: ConsumeMode::Read, scroll: Some(s), ..report(what) };
+
+        let c = fold(None, Some(described()), &listen(12), at(0)).unwrap().consumption;
+        assert_eq!(c.sentence, Some(12));
+        let c = fold(Some(c), None, &listen(4), at(5)).unwrap().consumption;
+        assert_eq!(c.sentence, Some(4), "skipped back, it picks up there");
+
+        let c = fold(Some(c), None, &read(0.6), at(10)).unwrap().consumption;
+        assert_eq!(c.scroll, Some(0.6));
+        assert_eq!(c.sentence, Some(4), "each place is its own");
+        let c = fold(Some(c), None, &read(0.25), at(15)).unwrap().consumption;
+        assert_eq!(c.scroll, Some(0.25), "unlike progress, it goes back up");
+
+        // Nonsense is held to the range, and a number that is not one is
+        // ignored.
+        let c = fold(Some(c), None, &read(f32::NAN), at(20)).unwrap().consumption;
+        assert_eq!(c.scroll, Some(0.25));
+        let c = fold(Some(c), None, &read(3.0), at(25)).unwrap().consumption;
+        assert_eq!(c.scroll, Some(1.0));
+
+        // A report that says no place leaves both where they were.
+        let c = fold(Some(c), None, &report(what), at(30)).unwrap().consumption;
+        assert_eq!((c.sentence, c.scroll), (Some(4), Some(1.0)));
+
+        // On the wire, as the player and the reader send it.
+        let wire = serde_json::json!({
+            "what": what, "mode": "read", "sentence": 7, "scroll": 0.5
+        });
+        let wire: ProgressReport = serde_json::from_value(wire).unwrap();
+        assert_eq!((wire.sentence, wire.scroll), (Some(7), Some(0.5)));
+    }
+
+    #[test]
+    fn a_place_alone_neither_starts_over_nor_moves_progress_or_finished() {
+        let what = episode();
+        let played = ProgressReport {
+            duration_ms: Some(100_000),
+            heard: Some(span(0, 30_000)),
+            position_ms: Some(30_000),
+            ..report(what)
+        };
+        let c = fold(None, Some(described()), &played, at(0)).unwrap().consumption;
+        assert!((c.progress - 0.3).abs() < 1e-6);
+
+        let paused = ProgressReport { sentence: Some(9), ..report(what) };
+        let folded = fold(Some(c.clone()), None, &paused, at(5)).unwrap();
+        let after = folded.consumption;
+        assert_eq!(after.heard, c.heard, "what was heard stays");
+        assert_eq!(after.position_ms, Some(30_000));
+        assert!((after.progress - 0.3).abs() < 1e-6);
+        assert!(!after.finished && !folded.finishing);
+        assert_eq!(after.sentence, Some(9));
+
+        // Heard nearly through but said unfinished: a place does not finish
+        // it, where the next real report would.
+        let seek = ProgressReport {
+            finished: Some(false),
+            heard: Some(span(30_000, 95_000)),
+            ..report(what)
+        };
+        let c = fold(Some(after), None, &seek, at(10)).unwrap().consumption;
+        assert!(!c.finished && c.progress >= FINISHED_AT);
+        let place = ProgressReport { sentence: Some(30), ..report(what) };
+        let folded = fold(Some(c), None, &place, at(15)).unwrap();
+        assert!(!folded.consumption.finished && !folded.finishing);
+        assert_eq!(folded.consumption.finished_at, None);
+        assert!((folded.consumption.progress - 0.95).abs() < 1e-6);
+
+        // An article scrolled back up is not un-read, nor finished by a
+        // scroll to the bottom alone.
+        let article = ContentRef::Story(StoryId::new());
+        let half = ProgressReport {
+            mode: ConsumeMode::Read,
+            progress: Some(0.4),
+            scroll: Some(0.4),
+            ..report(article)
+        };
+        let c = fold(None, Some(described()), &half, at(0)).unwrap().consumption;
+        let bottom =
+            ProgressReport { mode: ConsumeMode::Read, scroll: Some(1.0), ..report(article) };
+        let c = fold(Some(c), None, &bottom, at(5)).unwrap().consumption;
+        assert!((c.progress - 0.4).abs() < 1e-6);
+        assert!(!c.finished);
+        assert_eq!(c.scroll, Some(1.0));
+    }
+
+    #[test]
+    fn said_finished_a_reading_starts_at_the_top_and_the_page_stays_where_it_was() {
+        let what = ContentRef::Story(StoryId::new());
+        let placed = ProgressReport { sentence: Some(40), scroll: Some(0.8), ..report(what) };
+        let c = fold(None, Some(described()), &placed, at(0)).unwrap().consumption;
+
+        let end = ProgressReport { finished: Some(true), ..report(what) };
+        let folded = fold(Some(c), None, &end, at(5)).unwrap();
+        assert!(folded.consumption.finished && folded.finishing);
+        assert_eq!(folded.consumption.sentence, None, "read aloud to the end");
+        assert_eq!(folded.consumption.scroll, Some(0.8));
+
+        // The last sentence said with the end is not kept either.
+        let last = ProgressReport { finished: Some(true), sentence: Some(41), ..report(what) };
+        let c = fold(Some(folded.consumption), None, &last, at(10)).unwrap().consumption;
+        assert_eq!(c.sentence, None);
+    }
+
+    #[test]
+    fn starting_over_forgets_the_place_and_a_place_said_with_it_is_not_starting_over() {
+        let what = episode();
+        let all = ProgressReport {
+            duration_ms: Some(100_000),
+            heard: Some(span(0, 100_000)),
+            position_ms: Some(100_000),
+            sentence: Some(55),
+            scroll: Some(0.9),
+            ..report(what)
+        };
+        let done = fold(None, Some(described()), &all, at(0)).unwrap().consumption;
+        assert!(done.finished);
+
+        // Unfinished with a place to be: that place, and nothing forgotten.
+        let here = ProgressReport { finished: Some(false), sentence: Some(3), ..report(what) };
+        let c = fold(Some(done.clone()), None, &here, at(5)).unwrap().consumption;
+        assert!(!c.finished);
+        assert_eq!(c.heard, done.heard);
+        assert_eq!((c.sentence, c.scroll), (Some(3), Some(0.9)));
+
+        // Unfinished and nothing else: from the very beginning.
+        let unplayed = ProgressReport { finished: Some(false), ..report(what) };
+        let c = fold(Some(done), None, &unplayed, at(10)).unwrap().consumption;
+        assert!(c.heard.is_empty() && c.progress == 0.0 && c.position_ms.is_none());
+        assert_eq!((c.sentence, c.scroll), (None, None));
     }
 
     #[test]

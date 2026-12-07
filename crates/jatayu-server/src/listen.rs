@@ -1,7 +1,7 @@
 //! Listening on a desktop connected from another computer.
 //!
 //! The words are read aloud by this computer's voice
-//! ([`jatayu_service::Service::listen_open`]) and played on the desktop's
+//! ([`jatayu_service::Service::listen_open_from`]) and played on the desktop's
 //! speakers: one WebSocket, `/v1/listen`, carrying the same play frames as
 //! `/v1/voice`. The desktop's half is `RemoteClient::listen_open`, which hands
 //! its caller the same [`jatayu_service::listen::ListenOpened`] a session on
@@ -10,7 +10,8 @@
 //! # On the wire
 //!
 //! ```text
-//!   client -> here  text    {"type":"open","source":<ListenSource>,"speed":1.0}  first, once
+//!   client -> here  text    {"type":"open","source":<ListenSource>,"speed":1.0,"from":0}
+//!                           first, once
 //!                           played {utterance}, pause, resume, skip {by},
 //!                           speed {multiple}, stop
 //!   here -> client  text    {"type":"opened","title":..,"notice":..} or
@@ -19,6 +20,10 @@
 //!                   binary  audio to play: utterance (u64 LE), sample rate
 //!                           (u32 LE), then the samples (i16 LE)
 //! ```
+//!
+//! `from` is the sentence to begin at: where the reading was left. A desktop
+//! too old to send it is read to from the top, and a computer too old to know
+//! it reads from the top whatever it is sent.
 //!
 //! What may be read is the scope of what it reads: a mail thread needs the
 //! mail scope, a story the news scope, a brief the agent scope.
@@ -40,11 +45,16 @@ pub const ROUTE: &str = crate::wire::path::LISTEN;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ClientMessage {
-    /// Open a session on `source` at `speed`. First, and only once.
+    /// Open a session on `source` at `speed`, beginning at sentence `from`.
+    /// First, and only once.
     Open {
         source: ListenSource,
         #[serde(default = "even")]
         speed: f32,
+        /// Where the reading was left; 0, the top, when an older desktop
+        /// does not say.
+        #[serde(default)]
+        from: u32,
     },
     Played {
         utterance: u64,
@@ -193,7 +203,7 @@ pub async fn serve(
         let _ = out.send(Frame::Close);
     };
     let Some(Frame::Text(first)) = frames.recv().await else { return };
-    let Ok(ClientMessage::Open { source, speed }) = serde_json::from_str(&first) else {
+    let Ok(ClientMessage::Open { source, speed, from }) = serde_json::from_str(&first) else {
         return fail(CommandError::new(
             "invalid",
             "a listen session starts by saying what to read",
@@ -204,7 +214,7 @@ pub async fn serve(
     if let Err(e) = ctx.require(scope_for(&source)) {
         return fail(e);
     }
-    match service.listen_open(source, speed).await {
+    match service.listen_open_from(source, speed, from as usize).await {
         Err(e) => fail(e),
         Ok(ListenOpened { link, title, notice }) => {
             let _ = out.send(text(&ServerMessage::Opened { title, notice }));
@@ -316,12 +326,16 @@ mod tests {
     }
 
     #[test]
-    fn the_open_message_carries_the_source_and_defaults_the_speed() {
+    fn the_open_message_carries_the_source_and_the_place_and_defaults_the_rest() {
         let story = StoryId::new();
-        let open =
-            ClientMessage::Open { source: ListenSource::Story { story_id: story }, speed: 1.25 };
+        let open = ClientMessage::Open {
+            source: ListenSource::Story { story_id: story },
+            speed: 1.25,
+            from: 12,
+        };
         let json = serde_json::to_string(&open).unwrap();
         assert!(json.contains(r#""type":"open""#) && json.contains(r#""storyId""#), "{json}");
+        assert!(json.contains(r#""from":12"#), "{json}");
         // What an older desktop still sends, the choice there no longer is,
         // opens the same reading.
         let older = format!(
@@ -331,16 +345,22 @@ mod tests {
             serde_json::from_str::<ClientMessage>(&older),
             Ok(ClientMessage::Open { source: ListenSource::Story { story_id }, .. }) if story_id == story
         ));
-        let back: ClientMessage = serde_json::from_str(&json).unwrap();
-        assert!(matches!(back, ClientMessage::Open { speed, .. } if (speed - 1.25).abs() < 1e-6));
+        match serde_json::from_str::<ClientMessage>(&json) {
+            Ok(ClientMessage::Open { speed, from, .. }) => {
+                assert!((speed - 1.25).abs() < 1e-6);
+                assert_eq!(from, 12, "where the reading was left");
+            }
+            other => panic!("expected an open, got {other:?}"),
+        }
 
         let thread = ThreadId::new();
         let bare =
             format!(r#"{{"type":"open","source":{{"type":"mailThread","threadId":"{thread}"}}}}"#);
         match serde_json::from_str::<ClientMessage>(&bare) {
-            Ok(ClientMessage::Open { source, speed }) => {
+            Ok(ClientMessage::Open { source, speed, from }) => {
                 assert_eq!(source, ListenSource::MailThread { thread_id: thread });
                 assert_eq!(speed, 1.0);
+                assert_eq!(from, 0, "a desktop that does not say is read to from the top");
             }
             other => panic!("expected an open, got {other:?}"),
         }

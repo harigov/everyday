@@ -4,7 +4,10 @@
 // What is pinned: that events from a session drive the store, that pause,
 // skip, speed and stop reach the session, that starting another thing ends the
 // one before, that the speed is kept, and that however a session ends -- Stop,
-// an error, a lock -- nothing is left running.
+// an error, a lock -- nothing is left running. And that an article read aloud
+// keeps its place: the sentence is written down at a pause, a stop and every
+// few sentences, a mail thread's never, and the next Listen of the article
+// begins where it was left -- unless it was heard to the end.
 
 import { load, makeCheck, stubBrowser } from './harness.mjs'
 
@@ -36,15 +39,46 @@ stubBrowser({
 })
 
 const {
-  modules: [listenModule, stateModule, mockListen],
+  modules: [listenModule, stateModule, mockListen, apiModule, streamModule],
   close,
 } = await load(
-  ['/src/lib/listen.svelte.ts', '/src/lib/state.svelte.ts', '/src/lib/mock-listen.ts'],
+  [
+    '/src/lib/listen.svelte.ts',
+    '/src/lib/state.svelte.ts',
+    '/src/lib/mock-listen.ts',
+    '/src/lib/api.ts',
+    '/src/lib/listen-stream.ts',
+  ],
   { svelte: true },
 )
 const { listening, LISTEN_SPEEDS } = listenModule
 const { app } = stateModule
 const { mockListenEmit, mockListenRunning, mockListenSpeed } = mockListen
+const { api } = apiModule
+const { resumeSentence } = streamModule
+
+// Every report of where something is, and the records the lookups find:
+// the mock Feed has no stories by these ids.
+const reports = []
+const records = new Map()
+api.recordProgress = async (progress) => {
+  reports.push(structuredClone(progress))
+  const now = new Date().toISOString()
+  return {
+    id: `c-${progress.what.id}`,
+    what: progress.what,
+    title: '',
+    source: '',
+    url: '',
+    mode: progress.mode,
+    firstAt: now,
+    lastAt: now,
+    progress: 0,
+    finished: !!progress.finished,
+    sentence: progress.sentence ?? null,
+  }
+}
+api.getConsumption = async (what) => records.get(what.id) ?? null
 
 const { check, ok, finish } = makeCheck()
 
@@ -150,6 +184,49 @@ check(
   [null, '', null, null, 0],
 )
 ok('the session is gone', await until(() => !mockListenRunning(), 1000))
+
+ok(
+  'a mail thread keeps no place',
+  reports.every((r) => r.what.type === 'story'),
+)
+check(
+  'the article read and stopped did',
+  reports.map((r) => [r.what.id, r.mode, typeof r.sentence]),
+  [['story-1', 'listen', 'number']],
+)
+
+// ── where it was left ────────────────────────────────────────────────────
+
+check('never read aloud: from the top', resumeSentence(null), 0)
+check('left at the third: from there', resumeSentence({ finished: false, sentence: 2 }), 2)
+check('heard to the end: from the top', resumeSentence({ finished: true, sentence: 4 }), 0)
+check('a place that is no number: the top', resumeSentence({ finished: false, sentence: NaN }), 0)
+
+records.set('story-2', { what: { type: 'story', id: 'story-2' }, finished: false, sentence: 2 })
+reports.length = 0
+await listening.start({ type: 'story', storyId: 'story-2' }, 'Left half way')
+ok('an article begins where it was left', await until(() => listening.current === 2))
+check('and says nothing before it', listening.sentences[0], undefined)
+listening.pause()
+ok('paused', await until(() => listening.state === 'paused'))
+check(
+  'a pause writes the place down',
+  reports.map((r) => [r.what.id, r.sentence]),
+  [['story-2', 2]],
+)
+listening.stop()
+ok('stopped', await until(() => !listening.active, 1000))
+check('a stop at the same place writes nothing again', reports.length, 1)
+
+// Five sentences said: the place is written down without a pause.
+reports.length = 0
+await listening.start({ type: 'story', storyId: 'story-3' }, 'From the top')
+ok('read to its end', await until(() => !listening.active))
+check(
+  'every five sentences, the place',
+  reports.map((r) => [r.what.id, r.sentence]),
+  [['story-3', 4]],
+)
 
 // ── it fails ─────────────────────────────────────────────────────────────
 

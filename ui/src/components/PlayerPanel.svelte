@@ -1,14 +1,25 @@
 <script lang="ts">
-  // The player, opened out: a video's picture, the large controls, a scrubber,
-  // speed and volume, "Mark played", and Up Next to play from, reorder and
-  // clear. A panel standing over the right edge of the window rather than a
-  // dialog: nothing behind it is blocked, no focus is trapped, and what is
-  // playing goes on whatever is done in the app beside it.
+  // The player, opened out: a video's picture, the large controls, a scrubber
+  // drawn in the episode's topics and ads, speed and volume, "Mark played",
+  // and below them the topics to jump between and Up Next to play from,
+  // reorder and clear. On the desktop a panel standing over the right edge of
+  // the window rather than a dialog: nothing behind it is blocked, no focus is
+  // trapped, and what is playing goes on whatever is done in the app beside it.
+  //
+  // On a phone it is the whole screen, over the top bar and the bar of apps --
+  // a "Now playing" sheet, as a phone's own players have: a chevron to put it
+  // away and a menu at the top, the artwork large, the title, the topic, the
+  // scrubber, large controls, one row of labelled smaller ones, and the topics
+  // or Up Next under them, the whole sheet scrolling as one. No volume there:
+  // a page cannot set it on an iPhone, and a phone has buttons of its own for
+  // it. "Mark played", "Stop" and the typed conversation are in the menu, so
+  // nothing floats over the list.
   //
   // It draws no media element. The one the window has is `PlayerHost`'s, and
   // for a film it is laid over `picture` -- the empty box below, handed up
-  // with a binding -- which is why that box is not inside the scrolling part:
-  // a film that is fixed to the window cannot scroll with a list.
+  // with a binding -- which is why that box is not inside the scrolling part
+  // on either: a film that is fixed to the window cannot scroll with a list.
+  // On a phone it stays at the top while the rest scrolls under it.
   //
   // Escape closes it, but only with the keyboard in it. A panel that took
   // Escape from the whole window would close when somebody meant to leave
@@ -17,11 +28,17 @@
   //
   // "Ask about this" pauses what is playing and starts a spoken conversation
   // with the assistant (`voice.askAboutPlaying`). The round button in the
-  // corner is the same offer typed: the window's own assistant button is
-  // under this panel, and what is playing goes with every message anyway
-  // (`player.playingAt`), so it only has to open the conversation. The
-  // assistant's rail is where either is drawn, which is under this panel's
-  // place, so both put the panel away.
+  // desktop panel's corner (and "Chat about this" in a phone's menu) is the
+  // same offer typed: the window's own assistant button is under this panel,
+  // and what is playing goes with every message anyway (`player.playingAt`),
+  // so it only has to open the conversation. The assistant's rail is where
+  // either is drawn, which is under this panel's place, so both put the panel
+  // away.
+  //
+  // Topics and ads come from `topics` (`topics.svelte.ts`), which reads them
+  // off the episode's story: the topic playing under the title, the scrubber's
+  // stretches, Skip ad while one plays, previous and next topic beside the
+  // large controls, and the Topics list beside Up Next.
   //
   // The sleep timer (`sleep.svelte.ts`) is set from here: a menu of the
   // usual lengths, "when this one ends" and a length of one's own.
@@ -37,14 +54,18 @@
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { PLAYER_SPEEDS, player } from '../lib/player.svelte'
   import { dropBefore, formatDuration, formatRemaining } from '../lib/podcast'
-  import type { QueueEntryId, QueueItem } from '../lib/types'
+  import type { QueueEntryId, QueueItem, Topic } from '../lib/types'
   import { sleep } from '../lib/sleep.svelte'
   import { app } from '../lib/state.svelte'
+  import { topics } from '../lib/topics.svelte'
   import { upnext } from '../lib/upnext.svelte'
   import { voice } from '../lib/voice.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
+  import Scrubber from './Scrubber.svelte'
+  import SubTabs from './SubTabs.svelte'
   import Symbol from './Symbol.svelte'
+  import TopicList from './TopicList.svelte'
 
   interface Props {
     /** The box a film is laid over: only drawn for one. */
@@ -91,6 +112,64 @@
     }
     menu.show(e, sleep.menu(!!current))
   }
+  const sleepLabel = $derived(
+    sleep.endsAt !== null
+      ? `Sleep timer, ${sleep.label} left`
+      : sleep.atEnd
+        ? 'Sleep timer, at the end of this one'
+        : 'Sleep timer',
+  )
+  const sleepTitle = $derived(
+    sleep.on ? 'Sleep timer: change or turn it off' : 'Stop playing after a while',
+  )
+
+  /** The speeds as a menu under the button, as the top bar's pill has them. */
+  function speedMenu(e: MouseEvent) {
+    if (menu.at) {
+      menu.close()
+      return
+    }
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    menu.showAt(
+      box.left,
+      box.bottom + 4,
+      PLAYER_SPEEDS.map((s) => ({
+        label: `${s}×`,
+        checked: player.speed === s,
+        run: () => player.setSpeed(s),
+      })),
+    )
+  }
+
+  /** A phone's menu at the top: what the desktop panel has as buttons and
+   *  the round one in its corner. */
+  function moreMenu(e: MouseEvent) {
+    if (menu.at) {
+      menu.close()
+      return
+    }
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    menu.showAt(
+      box.right,
+      box.bottom + 4,
+      tidyMenu([
+        { label: 'Mark played', icon: 'tick', run: () => void player.finish() },
+        topics.canFind && {
+          label: 'Find topics',
+          icon: 'list',
+          run: () => void topics.find(),
+        },
+        agent.supported && {
+          label: 'Chat about this',
+          icon: 'wing',
+          run: () => void chatAbout(),
+        },
+        SEP,
+        { label: 'Stop', icon: 'stop', run: stop },
+      ]),
+    )
+  }
+
   const back = $derived(upnext.settings?.skipBackS ?? 15)
   const forward = $derived(upnext.settings?.skipForwardS ?? 30)
   /** A reading aloud moves by sentences, having no length to move in. */
@@ -99,11 +178,87 @@
     player.reading ? 'Forward a sentence' : `Forward ${forward} seconds`,
   )
 
-  /** Where the scrubber is while it is being dragged; the player's own
-   *  position moves under it as the sound plays, and would fight the hand. */
+  /** Where the scrubber is while it is being dragged, or `null`. */
   let scrub = $state<number | null>(null)
   const duration = $derived(player.durationMs || current?.durationMs || 0)
-  const position = $derived(Math.min(scrub ?? player.positionMs, duration || Infinity))
+
+  // ── Topics and ads ───────────────────────────────────────────────────
+
+  const segments = $derived(topics.segments(duration))
+  /** There are topics to step between. A reading has none, and moves by sentences. */
+  const topical = $derived(topics.list.length > 0 && !player.reading)
+
+  /** The topic at `ms`: the last to begin by then. */
+  function topicAt(ms: number): Topic | null {
+    let found: Topic | null = null
+    for (const t of topics.list) {
+      if (t.startMs > ms) break
+      found = t
+    }
+    return found
+  }
+
+  /** The topic under the hand while scrubbing, which is where it will land;
+   *  otherwise the one playing. */
+  const shownTopic = $derived(scrub !== null ? topicAt(scrub) : topics.topic)
+
+  /** "0:42": an ad's time left, rounded up, so it never says 0:00 while it plays. */
+  function clock(ms: number): string {
+    return formatDuration(Math.ceil(ms / 1000) * 1000)
+  }
+
+  // ── Topics | Up Next ─────────────────────────────────────────────────
+
+  type Section = 'topics' | 'upnext'
+  /** Topics are offered for an episode, whatever has become of them so far. */
+  const topicsOffered = $derived(topics.state !== 'none')
+  const playingKey = $derived(current ? `${current.what.type}:${current.what.id}` : '')
+  /** What was chosen, and for what: a new episode starts from the default again. */
+  let chosen = $state<{ key: string; section: Section } | null>(null)
+  /** Topics when there are some to show, Up Next otherwise, unless one was chosen. */
+  const section = $derived<Section>(
+    !topicsOffered
+      ? 'upnext'
+      : chosen?.key === playingKey
+        ? chosen.section
+        : topics.list.length > 0
+          ? 'topics'
+          : 'upnext',
+  )
+  function choose(next: Section) {
+    chosen = { key: playingKey, section: next }
+  }
+  const tabs = $derived<{ id: Section; label: string; count?: number }[]>([
+    { id: 'topics', label: 'Topics', count: topics.list.length },
+    { id: 'upnext', label: 'Up Next', count: upnext.items.length },
+  ])
+
+  let lower = $state<HTMLElement | null>(null)
+
+  function smooth(): ScrollBehavior {
+    return matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  }
+
+  /** Bring the list below into view: on a phone it is further down the sheet. */
+  function toList() {
+    lower?.scrollIntoView({ block: 'start', behavior: smooth() })
+  }
+
+  /** The topic line pressed: the topics, open and in view. */
+  function showTopics() {
+    choose('topics')
+    if (phone.on) {
+      requestAnimationFrame(toList)
+      return
+    }
+    // The list is always in view beside the desktop's controls; the keyboard
+    // goes to its tab.
+    requestAnimationFrame(() =>
+      lower?.querySelector<HTMLElement>('[role="tab"][data-tab="topics"]')?.focus(),
+    )
+  }
+
+  // ── Picture ──────────────────────────────────────────────────────────
 
   /** A picture that would not load is not tried again. */
   let broken = $state<string | null>(null)
@@ -269,322 +424,466 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
   class="panel frost"
-  class:asks={agent.supported}
+  class:asks={agent.supported && !phone.on}
+  class:film={!!current && player.video}
+  class:cover={!!current && !player.video}
   aria-label="Player"
   tabindex="-1"
   use:focusOnMount
   {onkeydown}
 >
-  <header class="head">
-    <h2 class="pane-title">{current ? 'Now playing' : 'Player'}</h2>
-    <button class="tool" aria-label="Close the player" title="Close (Esc)" onclick={close}>
-      <Icon name="close" size={16} />
-    </button>
-  </header>
+  {#if phone.on}
+    <!-- The way out first, where a thumb and the keyboard both find it. -->
+    <header class="head">
+      <button class="tool" aria-label="Close the player" title="Close" onclick={close}>
+        <span class="down"><Icon name="chevron" size={22} weight={1.8} /></span>
+      </button>
+      <h2 class="caption">
+        {#if current?.source}
+          <span class="sr-only">Now playing:</span> {current.source}
+        {:else}
+          {current ? 'Now playing' : 'Player'}
+        {/if}
+      </h2>
+      {#if current}
+        <button
+          class="tool"
+          data-menu-trigger
+          aria-haspopup="menu"
+          aria-label="More"
+          title="More"
+          onclick={moreMenu}
+        >
+          <Icon name="more" size={22} />
+        </button>
+      {:else}
+        <span class="tool" aria-hidden="true"></span>
+      {/if}
+    </header>
+  {:else}
+    <header class="head">
+      <h2 class="pane-title">{current ? 'Now playing' : 'Player'}</h2>
+      <button class="tool" aria-label="Close the player" title="Close (Esc)" onclick={close}>
+        <Icon name="close" size={16} />
+      </button>
+    </header>
+  {/if}
 
-  {#if current}
-    {#if player.video}
-      <!-- Empty: the window's film is laid over it. See `PlayerHost`. -->
-      <div class="picture" bind:this={picture} aria-hidden="true"></div>
-    {/if}
+  {#if current && player.video}
+    <!-- Empty: the window's film is laid over it. See `PlayerHost`. -->
+    <div class="picture" bind:this={picture} aria-hidden="true"></div>
+  {/if}
 
-    <div class="now">
-      {#if !player.video}
-        <div class="art">
-          {#if artwork}
-            <img src={artwork} alt="" onerror={() => (broken = artwork)} />
-          {:else}
-            <Icon name={glyph} size={28} weight={1.3} />
+  <div class="body scroll">
+    {#if current}
+      <div class="now">
+        {#if !player.video}
+          <div class="art">
+            {#if artwork}
+              <img src={artwork} alt="" onerror={() => (broken = artwork)} />
+            {:else}
+              <Icon name={glyph} size={phone.on ? 72 : 28} weight={phone.on ? 1.6 : 1.3} />
+            {/if}
+          </div>
+        {/if}
+        <div class="titles">
+          <h3 class="title">{current.title}</h3>
+          {#if current.source}<span class="source">{current.source}</span>{/if}
+          {#if shownTopic}
+            <button
+              class="topic"
+              title="Show the topics"
+              aria-label="{shownTopic.title}: show the topics"
+              onclick={showTopics}
+            >
+              <Icon name="list" size={13} weight={1.7} />
+              <span class="topic-name">{shownTopic.title}</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      {#if player.error}
+        <p class="error" role="alert">
+          {player.error}
+          {#if files.canPickNatively && current.what.type === 'file'}
+            <button class="link" onclick={() => void files.openExternally(current.fileId)}>
+              Open in another program
+            </button>
+          {/if}
+        </p>
+      {/if}
+
+      <div class="scrubber">
+        <Scrubber
+          positionMs={player.positionMs}
+          durationMs={duration}
+          {segments}
+          disabled={player.reading}
+          onseek={(ms: number) => player.seek(ms)}
+          onscrub={(ms: number | null) => (scrub = ms)}
+        >
+          {#if topics.ad}
+            <button
+              class="btn btn-sm btn-primary skip-ad"
+              aria-label="Skip the ad, {clock(topics.adLeftMs)} left"
+              onclick={() => topics.skipAd()}
+            >
+              Skip ad · <span class="tabular">{clock(topics.adLeftMs)}</span>
+              <Icon name="chevron" size={13} weight={2} />
+            </button>
+          {:else if topics.skipped}
+            <span class="skipped" role="status">
+              Ad skipped ·
+              <button class="link" onclick={() => topics.undoSkip()}>Play it</button>
+            </span>
+          {/if}
+        </Scrubber>
+      </div>
+
+      <div class="transport" class:busy={player.buffering} class:topical>
+        {#if topical}
+          <button
+            class="step"
+            aria-label="Previous topic"
+            title="Previous topic"
+            onclick={() => topics.previous()}
+          >
+            <svg viewBox="0 0 24 24" class="draw" aria-hidden="true">
+              <path d="M19 5.5v13L9 12Z" /><path d="M5 5v14" />
+            </svg>
+          </button>
+        {/if}
+        <button
+          class="skip"
+          aria-label={backLabel}
+          title={backLabel}
+          onclick={() => player.skip(-back)}
+        >
+          <Icon name="skip-back" size={phone.on ? 34 : 26} weight={phone.on ? 1.6 : 1.4} />
+          {#if !player.reading}<span class="secs" aria-hidden="true">{back}</span>{/if}
+        </button>
+        <button
+          class="play"
+          aria-label={player.playing ? 'Pause' : 'Play'}
+          title={player.playing ? 'Pause' : 'Play'}
+          aria-busy={player.buffering}
+          onclick={() => player.toggle()}
+        >
+          <Icon
+            name={player.playing ? 'pause' : 'play'}
+            size={phone.on ? 30 : 24}
+            weight={1.6}
+            filled
+          />
+        </button>
+        <button
+          class="skip"
+          aria-label={forwardLabel}
+          title={forwardLabel}
+          onclick={() => player.skip(forward)}
+        >
+          <Icon name="skip-forward" size={phone.on ? 34 : 26} weight={phone.on ? 1.6 : 1.4} />
+          {#if !player.reading}<span class="secs" aria-hidden="true">{forward}</span>{/if}
+        </button>
+        {#if topical}
+          <button
+            class="step"
+            aria-label="Next topic"
+            title="Next topic"
+            disabled={topics.index >= topics.list.length - 1}
+            onclick={() => topics.next()}
+          >
+            <svg viewBox="0 0 24 24" class="draw" aria-hidden="true">
+              <path d="M5 5.5v13l10-6.5Z" /><path d="M19 5v14" />
+            </svg>
+          </button>
+        {/if}
+      </div>
+
+      {#if phone.on}
+        <!-- One row of the smaller controls, each a word under its sign. -->
+        <div class="controls">
+          <button
+            class="control"
+            data-menu-trigger
+            aria-haspopup="menu"
+            aria-label="Speed {player.speed}×, change"
+            title="Speed"
+            onclick={speedMenu}
+          >
+            <span class="sign speed">{player.speed}×</span>
+            <span class="word">Speed</span>
+          </button>
+          <button
+            class="control"
+            class:on={sleep.on}
+            data-menu-trigger
+            aria-haspopup="menu"
+            aria-label={sleepLabel}
+            title={sleepTitle}
+            onclick={sleepMenu}
+          >
+            <span class="sign"><Icon name="moon" size={22} /></span>
+            <span class="word tabular">
+              {sleep.endsAt !== null ? sleep.label : sleep.atEnd ? 'At the end' : 'Sleep'}
+            </span>
+          </button>
+          {#if askable}
+            <button
+              class="control"
+              disabled={voice.active}
+              aria-label="Ask about this"
+              title={voice.active
+                ? 'You are talking to the assistant'
+                : 'Pause this and ask the assistant about it, out loud'}
+              onclick={() => void voice.askAboutPlaying()}
+            >
+              <span class="sign"><Icon name="mic" size={22} /></span>
+              <span class="word">Ask</span>
+            </button>
+          {/if}
+          <button
+            class="control"
+            aria-label={section === 'topics' ? 'Show the topics' : 'Show Up Next'}
+            onclick={toList}
+          >
+            <span class="sign"><Icon name="list" size={22} /></span>
+            <span class="word">{section === 'topics' ? 'Topics' : 'Up Next'}</span>
+          </button>
+        </div>
+      {:else}
+        <div class="extras">
+          <div class="speeds" role="group" aria-label="Speed">
+            {#each PLAYER_SPEEDS as s (s)}
+              <button
+                class="chip"
+                class:on={player.speed === s}
+                aria-pressed={player.speed === s}
+                onclick={() => player.setSpeed(s)}
+              >
+                {s}×
+              </button>
+            {/each}
+          </div>
+          <div class="volume">
+            <button
+              class="tool"
+              aria-label={player.muted ? 'Unmute' : 'Mute'}
+              aria-pressed={player.muted}
+              title={player.muted ? 'Unmute' : 'Mute'}
+              onclick={() => player.toggleMute()}
+            >
+              <Icon
+                name={player.muted || player.volume === 0 ? 'volume-off' : 'volume'}
+                size={17}
+              />
+            </button>
+            <input
+              class="level"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={player.muted ? 0 : player.volume}
+              aria-label="Volume"
+              oninput={(e) => setVolume(Number(e.currentTarget.value))}
+            />
+          </div>
+          <button
+            class="btn btn-sm btn-outline"
+            title="Mark it played and go on to the next"
+            onclick={() => void player.finish()}
+          >
+            <Icon name="tick" size={14} /> Mark played
+          </button>
+          <button
+            class="btn btn-sm btn-outline"
+            class:on={sleep.on}
+            data-menu-trigger
+            aria-haspopup="menu"
+            title={sleepTitle}
+            aria-label={sleepLabel}
+            onclick={sleepMenu}
+          >
+            <Icon name="moon" size={14} />
+            {#if sleep.endsAt !== null}
+              <span class="tabular">{sleep.label}</span>
+            {:else if sleep.atEnd}
+              At the end
+            {:else}
+              Sleep
+            {/if}
+          </button>
+          {#if askable}
+            <button
+              class="btn btn-sm btn-outline"
+              disabled={voice.active}
+              title={voice.active
+                ? 'You are talking to the assistant'
+                : 'Pause this and ask the assistant about it, out loud'}
+              onclick={() => void voice.askAboutPlaying()}
+            >
+              <Icon name="mic" size={14} /> Ask about this
+            </button>
           {/if}
         </div>
       {/if}
-      <div class="titles">
-        <h3 class="title">{current.title}</h3>
-        {#if current.source}<span class="source">{current.source}</span>{/if}
-      </div>
-    </div>
-
-    {#if player.error}
-      <p class="error" role="alert">
-        {player.error}
-        {#if files.canPickNatively && current.what.type === 'file'}
-          <button class="link" onclick={() => void files.openExternally(current.fileId)}>
-            Open in another program
-          </button>
-        {/if}
-      </p>
-    {/if}
-
-    <div class="scrubber">
-      <input
-        class="seek"
-        type="range"
-        min="0"
-        max={duration}
-        step="1000"
-        value={position}
-        disabled={duration <= 0}
-        aria-label="Position"
-        aria-valuetext={formatDuration(position)}
-        oninput={(e) => (scrub = Number(e.currentTarget.value))}
-        onchange={(e) => {
-          player.seek(Number(e.currentTarget.value))
-          scrub = null
-        }}
-      />
-      <div class="times">
-        <span>{formatDuration(position)}</span>
-        {#if duration > 0}<span>{formatRemaining(position, duration)}</span>{/if}
-      </div>
-    </div>
-
-    <div class="transport" class:busy={player.buffering}>
-      <button
-        class="skip"
-        aria-label={backLabel}
-        title={backLabel}
-        onclick={() => player.skip(-back)}
-      >
-        <Icon name="skip-back" size={26} weight={1.4} />
-        {#if !player.reading}<span class="secs" aria-hidden="true">{back}</span>{/if}
-      </button>
-      <button
-        class="play"
-        aria-label={player.playing ? 'Pause' : 'Play'}
-        title={player.playing ? 'Pause' : 'Play'}
-        aria-busy={player.buffering}
-        onclick={() => player.toggle()}
-      >
-        <Icon name={player.playing ? 'pause' : 'play'} size={24} weight={1.6} filled />
-      </button>
-      <button
-        class="skip"
-        aria-label={forwardLabel}
-        title={forwardLabel}
-        onclick={() => player.skip(forward)}
-      >
-        <Icon name="skip-forward" size={26} weight={1.4} />
-        {#if !player.reading}<span class="secs" aria-hidden="true">{forward}</span>{/if}
-      </button>
-    </div>
-
-    <div class="extras">
-      <div class="speeds" role="group" aria-label="Speed">
-        {#each PLAYER_SPEEDS as s (s)}
-          <button
-            class="chip"
-            class:on={player.speed === s}
-            aria-pressed={player.speed === s}
-            onclick={() => player.setSpeed(s)}
-          >
-            {s}×
-          </button>
-        {/each}
-      </div>
-      <div class="volume">
-        <button
-          class="tool"
-          aria-label={player.muted ? 'Unmute' : 'Mute'}
-          aria-pressed={player.muted}
-          title={player.muted ? 'Unmute' : 'Mute'}
-          onclick={() => player.toggleMute()}
-        >
-          <Icon name={player.muted || player.volume === 0 ? 'volume-off' : 'volume'} size={17} />
-        </button>
-        <input
-          class="level"
-          type="range"
-          min="0"
-          max="1"
-          step="0.05"
-          value={player.muted ? 0 : player.volume}
-          aria-label="Volume"
-          oninput={(e) => setVolume(Number(e.currentTarget.value))}
-        />
-      </div>
-      <button
-        class="btn btn-sm btn-outline"
-        title="Mark it played and go on to the next"
-        onclick={() => void player.finish()}
-      >
-        <Icon name="tick" size={14} /> Mark played
-      </button>
-      <button
-        class="btn btn-sm btn-outline"
-        class:on={sleep.on}
-        data-menu-trigger
-        aria-haspopup="menu"
-        title={sleep.on ? 'Sleep timer: change or turn it off' : 'Stop playing after a while'}
-        aria-label={sleep.endsAt !== null
-          ? `Sleep timer, ${sleep.label} left`
-          : sleep.atEnd
-            ? 'Sleep timer, at the end of this one'
-            : 'Sleep timer'}
-        onclick={sleepMenu}
-      >
-        <Icon name="moon" size={14} />
-        {#if sleep.endsAt !== null}
-          <span class="left">{sleep.label}</span>
-        {:else if sleep.atEnd}
-          At the end
-        {:else}
-          Sleep
-        {/if}
-      </button>
-      <button class="btn btn-sm btn-outline phone-only" onclick={stop}>
-        <Icon name="close" size={14} /> Stop
-      </button>
-      {#if askable}
-        <button
-          class="btn btn-sm btn-outline"
-          disabled={voice.active}
-          title={voice.active
-            ? 'You are talking to the assistant'
-            : 'Pause this and ask the assistant about it, out loud'}
-          onclick={() => void voice.askAboutPlaying()}
-        >
-          <Icon name="mic" size={14} /> Ask about this
-        </button>
-      {/if}
-    </div>
-  {:else}
-    <p class="hint idle">
-      Nothing is playing. Press play on anything below, or on an episode, a recording or a film.
-    </p>
-  {/if}
-
-  <section class="queue" aria-label="Up Next">
-    <div class="queue-head">
-      <h3 class="eyebrow">Up Next</h3>
-      {#if upnext.items.length > 0}<span class="count">{upnext.items.length}</span>{/if}
-    </div>
-
-    {#if upnext.error}
-      <p class="error" role="alert">
-        {upnext.error}
-        <button class="link" onclick={() => void upnext.load()}>Try again</button>
-      </p>
-    {/if}
-
-    {#if upnext.items.length === 0}
-      {#if upnext.loading}
-        <Loading label="Loading Up Next" />
-      {:else}
-        <p class="hint empty">
-          Nothing is queued. Add episodes, articles and files from the Feed, the Library or Files.
-        </p>
-      {/if}
     {:else}
-      <ul class="rows scroll">
-        {#each upnext.items as item, i (item.entry.id)}
-          {@const entry = item.entry}
-          {@const seen = upnext.progressOf(entry.what) ?? item.consumption}
-          {@const download = fetching(item)}
-          {@const art = item.file ? thumbnailUrl(item.file) : null}
-          <li
-            class="row list-row"
-            class:sel={player.isCurrent(entry.what)}
-            class:dragging={dragging === entry.id}
-            class:before={over?.id === entry.id && !over.after}
-            class:after={over?.id === entry.id && over.after}
-            draggable={!phone.on}
-            oncontextmenu={phone.on ? (e) => menu.show(e, rowMenu(item, i)) : undefined}
-            ondragstart={(e) => dragStart(e, entry.id)}
-            ondragover={(e) => dragOver(e, entry.id)}
-            ondrop={drop}
-            ondragend={endDrag}
-          >
-            <span class="grip" aria-hidden="true"><Icon name="grip" size={14} /></span>
-            <button
-              class="main"
-              title="{verb(item)} {entry.title}"
-              aria-label="{verb(item)} {entry.title}"
-              onclick={() => void player.playItem(item)}
-            >
-              <span class="thumb">
-                {#if art}
-                  <img src={art} alt="" />
-                {:else}
-                  <Icon name={rowIcon(item)} size={16} weight={1.4} />
-                {/if}
-              </span>
-              <span class="text">
-                <span class="name">{entry.title}</span>
-                <span class="line">{meta(item)}</span>
-                {#if download}
-                  <span class="line fetch" class:failed={download.failed}>{download.text}</span>
-                {/if}
-                {#if seen && !seen.finished && seen.progress > 0}
-                  <span
-                    class="bar"
-                    role="progressbar"
-                    aria-label="Played"
-                    aria-valuemin="0"
-                    aria-valuemax="100"
-                    aria-valuenow={Math.round(seen.progress * 100)}
-                  >
-                    <span style:width="{Math.round(seen.progress * 100)}%"></span>
-                  </span>
-                {/if}
-              </span>
-            </button>
-            {#if download?.failed && item.story}
-              <button
-                class="icon-btn"
-                aria-label="Try the download again"
-                title="Try the download again"
-                onclick={() => void upnext.download(item.story!.id)}
-              >
-                <Icon name="refresh" size={14} />
-              </button>
-            {/if}
-            <button
-              class="icon-btn more phone-only"
-              data-menu-trigger
-              aria-label="More for {entry.title}"
-              aria-haspopup="menu"
-              aria-expanded={menu.at !== null}
-              onclick={(e) => (menu.at ? menu.close() : menu.show(e, rowMenu(item, i)))}
-            >
-              <Icon name="more" size={18} />
-            </button>
-            <div class="actions">
-              <button
-                class="icon-btn up"
-                aria-label="Move {entry.title} up"
-                title="Move up"
-                disabled={i === 0}
-                onclick={() => moveUp(i)}
-              >
-                <Icon name="chevron" size={14} />
-              </button>
-              <button
-                class="icon-btn down"
-                aria-label="Move {entry.title} down"
-                title="Move down"
-                disabled={i === upnext.items.length - 1}
-                onclick={() => moveDown(i)}
-              >
-                <Icon name="chevron" size={14} />
-              </button>
-              <button
-                class="icon-btn"
-                aria-label="Remove {entry.title} from Up Next"
-                title="Remove from Up Next"
-                onclick={() => void upnext.remove(entry.id)}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          </li>
-        {/each}
-      </ul>
+      <p class="hint idle">
+        Nothing is playing. Press play on anything below, or on an episode, a recording or a film.
+      </p>
     {/if}
-  </section>
+
+    <section
+      class="lower"
+      bind:this={lower}
+      aria-label={section === 'topics' ? 'Topics' : 'Up Next'}
+    >
+      {#if topicsOffered}
+        <div class="lower-head">
+          <SubTabs {tabs} bind:value={() => section, choose} label="Topics or Up Next" />
+        </div>
+      {:else}
+        <div class="lower-head">
+          <h3 class="eyebrow">Up Next</h3>
+          {#if upnext.items.length > 0}<span class="count">{upnext.items.length}</span>{/if}
+        </div>
+      {/if}
+
+      {#if section === 'topics'}
+        <TopicList />
+      {:else}
+        {#if upnext.error}
+          <p class="error" role="alert">
+            {upnext.error}
+            <button class="link" onclick={() => void upnext.load()}>Try again</button>
+          </p>
+        {/if}
+
+        {#if upnext.items.length === 0}
+          {#if upnext.loading}
+            <Loading label="Loading Up Next" />
+          {:else}
+            <p class="hint empty">
+              Nothing is queued. Add episodes, articles and files from the Feed, the Library or
+              Files.
+            </p>
+          {/if}
+        {:else}
+          <ul class="rows scroll">
+            {#each upnext.items as item, i (item.entry.id)}
+              {@const entry = item.entry}
+              {@const seen = upnext.progressOf(entry.what) ?? item.consumption}
+              {@const download = fetching(item)}
+              {@const art = item.file ? thumbnailUrl(item.file) : null}
+              <li
+                class="row list-row"
+                class:sel={player.isCurrent(entry.what)}
+                class:dragging={dragging === entry.id}
+                class:before={over?.id === entry.id && !over.after}
+                class:after={over?.id === entry.id && over.after}
+                draggable={!phone.on}
+                oncontextmenu={phone.on ? (e) => menu.show(e, rowMenu(item, i)) : undefined}
+                ondragstart={(e) => dragStart(e, entry.id)}
+                ondragover={(e) => dragOver(e, entry.id)}
+                ondrop={drop}
+                ondragend={endDrag}
+              >
+                <span class="grip" aria-hidden="true"><Icon name="grip" size={14} /></span>
+                <button
+                  class="main"
+                  title="{verb(item)} {entry.title}"
+                  aria-label="{verb(item)} {entry.title}"
+                  onclick={() => void player.playItem(item)}
+                >
+                  <span class="thumb">
+                    {#if art}
+                      <img src={art} alt="" />
+                    {:else}
+                      <Icon name={rowIcon(item)} size={16} weight={1.4} />
+                    {/if}
+                  </span>
+                  <span class="text">
+                    <span class="name">{entry.title}</span>
+                    <span class="line">{meta(item)}</span>
+                    {#if download}
+                      <span class="line fetch" class:failed={download.failed}>{download.text}</span>
+                    {/if}
+                    {#if seen && !seen.finished && seen.progress > 0}
+                      <span
+                        class="bar"
+                        role="progressbar"
+                        aria-label="Played"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        aria-valuenow={Math.round(seen.progress * 100)}
+                      >
+                        <span style:width="{Math.round(seen.progress * 100)}%"></span>
+                      </span>
+                    {/if}
+                  </span>
+                </button>
+                {#if download?.failed && item.story}
+                  <button
+                    class="icon-btn"
+                    aria-label="Try the download again"
+                    title="Try the download again"
+                    onclick={() => void upnext.download(item.story!.id)}
+                  >
+                    <Icon name="refresh" size={14} />
+                  </button>
+                {/if}
+                <button
+                  class="icon-btn more phone-only"
+                  data-menu-trigger
+                  aria-label="More for {entry.title}"
+                  aria-haspopup="menu"
+                  aria-expanded={menu.at !== null}
+                  onclick={(e) => (menu.at ? menu.close() : menu.show(e, rowMenu(item, i)))}
+                >
+                  <Icon name="more" size={18} />
+                </button>
+                <div class="actions">
+                  <button
+                    class="icon-btn up"
+                    aria-label="Move {entry.title} up"
+                    title="Move up"
+                    disabled={i === 0}
+                    onclick={() => moveUp(i)}
+                  >
+                    <Icon name="chevron" size={14} />
+                  </button>
+                  <button
+                    class="icon-btn down"
+                    aria-label="Move {entry.title} down"
+                    title="Move down"
+                    disabled={i === upnext.items.length - 1}
+                    onclick={() => moveDown(i)}
+                  >
+                    <Icon name="chevron" size={14} />
+                  </button>
+                  <button
+                    class="icon-btn"
+                    aria-label="Remove {entry.title} from Up Next"
+                    title="Remove from Up Next"
+                    onclick={() => void upnext.remove(entry.id)}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/if}
+    </section>
+  </div>
 
   <!-- The window's own assistant button, standing in its corner of the
-       panel, since the panel is over the window's. -->
-  {#if agent.supported}
+       panel, since the panel is over the window's. A phone has it in the
+       menu at the top instead, where it covers nothing. -->
+  {#if agent.supported && !phone.on}
     <button
       class="ask-float"
       title="Ask the assistant about what is playing"
@@ -663,6 +962,16 @@
     aspect-ratio: 16 / 9;
   }
 
+  /* Everything under the heading (and the film): the controls, then the
+     lists, which take the rest. It scrolls only on a window too short for
+     them; the lists scroll on their own. */
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   .now {
     flex: none;
     display: flex;
@@ -689,6 +998,7 @@
   .titles {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: 2px;
     min-width: 0;
   }
@@ -705,11 +1015,38 @@
     overflow-wrap: anywhere;
   }
   .source {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--text-sm);
     color: var(--fg-subtle);
+  }
+  /* The topic playing: a line in the accent that opens the topics. */
+  .topic {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    margin-top: 2px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+    font-size: var(--text-sm);
+    font-weight: 550;
+    text-align: left;
+  }
+  .topic :global(svg) {
+    flex: none;
+  }
+  .topic-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topic:hover .topic-name {
+    text-decoration: underline;
   }
 
   .error {
@@ -733,21 +1070,32 @@
     flex: none;
     padding: 0 var(--sp-4);
   }
-  .seek,
   .level {
     width: 100%;
     margin: 0;
     accent-color: var(--accent);
   }
-  .seek:disabled {
-    opacity: 0.4;
-  }
-  .times {
-    display: flex;
-    justify-content: space-between;
-    font-size: var(--text-xs);
-    color: var(--fg-subtle);
+  .tabular {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Skip ad: the accent's pill between the times, where it comes and goes
+     without moving the controls under it. */
+  .skip-ad {
+    gap: 4px;
+    padding: 0 var(--sp-2) 0 var(--sp-3);
+    font-weight: 650;
+  }
+  .skipped {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 2px;
+    white-space: nowrap;
+    color: var(--fg-subtle);
+  }
+  .skipped .link {
+    color: var(--accent);
+    font-weight: 600;
   }
 
   .transport {
@@ -758,7 +1106,11 @@
     gap: var(--sp-6);
     padding: var(--sp-2) var(--sp-4) var(--sp-3);
   }
-  .skip {
+  .transport.topical {
+    gap: var(--sp-4);
+  }
+  .skip,
+  .step {
     position: relative;
     display: grid;
     place-items: center;
@@ -770,9 +1122,29 @@
       background var(--fast) var(--ease),
       color var(--fast) var(--ease);
   }
-  .skip:hover {
+  .skip:hover,
+  .step:hover:not(:disabled) {
     background: var(--bg-hover);
     color: var(--fg);
+  }
+  /* Previous and next topic: quieter than the skips they stand beside. */
+  .step {
+    width: 36px;
+    height: 36px;
+    color: var(--fg-subtle);
+  }
+  .step:disabled {
+    opacity: 0.35;
+  }
+  .draw {
+    display: block;
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   /* The seconds, in the middle of the arrow. */
   .secs {
@@ -786,6 +1158,7 @@
     font-variant-numeric: tabular-nums;
   }
   .play {
+    flex: none;
     display: grid;
     place-items: center;
     width: 56px;
@@ -794,10 +1167,15 @@
     background: var(--accent);
     color: var(--fg-on-accent);
     box-shadow: var(--shadow-sm);
-    transition: background var(--fast) var(--ease);
+    transition:
+      background var(--fast) var(--ease),
+      scale var(--fast) var(--ease);
   }
   .play:hover {
     background: var(--accent-hover);
+  }
+  .play:active {
+    scale: 0.96;
   }
   /* Waiting for data: the button breathes rather than being replaced by a
      spinner that would move the controls. */
@@ -859,23 +1237,84 @@
     margin: 0;
     padding: var(--sp-2) var(--sp-4) var(--sp-4);
   }
+  /* The timer set, in the accent, as a chip that is on. */
+  .extras .btn.on {
+    color: var(--accent);
+    border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+  }
 
-  /* Up Next takes what is left, and is the only part that scrolls. */
-  .queue {
+  /* A phone's row of smaller controls: each its sign over a word, sharing
+     the width evenly. */
+  .controls {
+    flex: none;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+    padding: 0 var(--sp-4) var(--sp-4);
+  }
+  .control {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 56px;
+    padding: var(--sp-1) 2px;
+    border-radius: var(--radius-lg);
+    color: var(--fg-muted);
+    transition:
+      background var(--fast) var(--ease),
+      color var(--fast) var(--ease);
+  }
+  .control:active {
+    background: var(--bg-active);
+  }
+  .control:disabled {
+    opacity: 0.45;
+  }
+  .control.on {
+    color: var(--accent);
+  }
+  .sign {
+    display: grid;
+    place-items: center;
+    height: 24px;
+  }
+  .sign.speed {
+    font-size: var(--text-md);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+  .word {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+    font-weight: 550;
+  }
+
+  /* Topics or Up Next take what is left, and are the only part that scrolls. */
+  .lower {
     flex: 1;
     min-height: 7rem;
     display: flex;
     flex-direction: column;
     border-top: 1px solid var(--border);
   }
-  .queue-head {
+  .lower-head {
     flex: none;
     display: flex;
     align-items: center;
     gap: var(--sp-2);
     padding: var(--sp-3) var(--sp-4) var(--sp-1);
   }
-  .queue-head .eyebrow {
+  .lower-head .eyebrow {
+    margin: 0;
+  }
+  .lower-head :global(.subtabs) {
     margin: 0;
   }
   .count {
@@ -896,8 +1335,9 @@
     overflow-y: auto;
     list-style: none;
   }
-  /* The last of Up Next scrolls clear of the round assistant button. */
-  .panel.asks .rows {
+  /* The last of a list scrolls clear of the round assistant button. */
+  .panel.asks .rows,
+  .panel.asks .lower :global(.topic-list) {
     padding-bottom: calc(var(--fab-size) + var(--sp-6));
   }
   /* The window's assistant button, in the panel's corner: the same size,
@@ -924,14 +1364,6 @@
   }
   .ask-float:active {
     scale: 0.97;
-  }
-  /* The timer set, in the accent, as a chip that is on. */
-  .extras .btn.on {
-    color: var(--accent);
-    border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
-  }
-  .left {
-    font-variant-numeric: tabular-nums;
   }
   .row {
     display: flex;
@@ -1061,45 +1493,203 @@
     transform: rotate(90deg);
   }
 
-  @media (max-width: 520px) {
-    .panel {
-      top: var(--topbar-h);
-      right: 0;
-      bottom: 0;
-      width: 100vw;
-      border-radius: 0;
-    }
-  }
-
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* A page between the top bar, which keeps what is playing, and the bar of
-     apps, whose place the sheets of every app on a phone leave clear. */
+  /* The whole screen: over the top bar, whose pill is this opened out, and
+     over the bar of apps (62) -- at the layer the assistant takes the screen
+     at, under a sheet (65), a menu or a toast. Its edges kept clear of the
+     status bar, the notch and the gesture bar; the accent washes down from
+     the top a little, as a phone's players colour theirs by the artwork. */
   :global([data-phone]) .panel {
-    top: calc(var(--topbar-h) + var(--safe-top));
-    right: 0;
-    bottom: calc(var(--bottombar-h) + var(--safe-bottom));
-    left: 0;
+    z-index: 63;
+    inset: 0;
     width: auto;
-    border-width: 1px 0;
+    padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+    border: none;
     border-radius: 0;
-    padding-left: var(--safe-left);
-    padding-right: var(--safe-right);
+    box-shadow: none;
+    background:
+      linear-gradient(180deg, color-mix(in oklab, var(--accent) 11%, transparent), transparent 55%),
+      var(--float);
+    animation: rise var(--med) var(--ease);
   }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 32px;
+    }
+  }
+  /* Nothing shows through a sheet over the whole screen, and a blur of it
+     redrawn under every frame of a scroll is what a phone feels. */
+  :global([data-phone]) .panel::before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* Put away, what is playing, more: a chevron that points the way it goes. */
   :global([data-phone]) .head {
-    padding: var(--sp-2) var(--sp-2) var(--sp-1) var(--sp-4);
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: var(--sp-2);
+    min-height: 52px;
+    padding: var(--sp-1) var(--sp-3);
   }
   :global([data-phone]) .tool {
     width: 44px;
     height: 44px;
   }
-  :global([data-phone]) .chip {
-    height: 36px;
+  .down {
+    display: grid;
+    rotate: 90deg;
+  }
+  .caption {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--fg-muted);
+  }
+
+  /* The film's box, kept at the top while the rest scrolls under it. */
+  :global([data-phone]) .picture {
+    max-height: 36svh;
+    margin-top: var(--sp-2);
+  }
+
+  /* One scroller for the whole sheet, its foot clear of the gesture bar. */
+  :global([data-phone]) .body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: calc(var(--safe-bottom) + var(--sp-8));
+  }
+
+  /* The artwork large and centred, the words under it. */
+  :global([data-phone]) .now {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-5);
+    padding: var(--sp-3) var(--sp-6) var(--sp-4);
+    text-align: center;
+  }
+  :global([data-phone]) .art {
+    --art: min(calc(100vw - var(--safe-left) - var(--safe-right) - var(--sp-6) * 2), 40svh);
+    align-self: center;
+    width: var(--art);
+    height: var(--art);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-lg);
+    background: linear-gradient(
+      145deg,
+      color-mix(in oklab, var(--accent) 12%, var(--bg-sunken)),
+      var(--bg-sunken)
+    );
+    color: color-mix(in oklab, var(--accent) 45%, var(--fg-faint));
+  }
+  :global([data-phone]) .titles {
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  :global([data-phone]) .title {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: var(--text-lg);
+  }
+  :global([data-phone]) .source {
+    font-size: var(--text-base);
+  }
+  :global([data-phone]) .topic {
+    justify-content: center;
+    min-height: 32px;
+    margin-top: var(--sp-2);
     padding: 0 var(--sp-3);
+    border-radius: var(--radius-pill);
+    background: color-mix(in oklab, var(--accent) 11%, transparent);
   }
-  :global([data-phone]) .speeds {
-    gap: 2px;
+  :global([data-phone]) .topic:hover .topic-name {
+    text-decoration: none;
   }
+  :global([data-phone]) .topic:active {
+    background: color-mix(in oklab, var(--accent) 18%, transparent);
+  }
+  :global([data-phone]) .error {
+    margin: 0 var(--sp-6) var(--sp-3);
+  }
+  :global([data-phone]) .scrubber {
+    padding: 0 var(--sp-6);
+  }
+  :global([data-phone]) .skipped {
+    font-size: var(--text-sm);
+  }
+  :global([data-phone]) .skipped .link {
+    display: inline-grid;
+    place-items: center;
+    min-height: 34px;
+  }
+
+  /* Large controls: play the largest, the skips a thumb's width, previous
+     and next topic smaller at the ends. Narrow enough for 360 pixels with
+     all five. */
+  :global([data-phone]) .transport {
+    gap: clamp(var(--sp-4), 8vw, var(--sp-10));
+    padding: var(--sp-2) var(--sp-4) var(--sp-4);
+  }
+  :global([data-phone]) .transport.topical {
+    gap: clamp(6px, 3.2vw, var(--sp-6));
+  }
+  :global([data-phone]) .skip {
+    width: 56px;
+    height: 56px;
+    color: var(--fg);
+  }
+  :global([data-phone]) .secs {
+    padding-top: 2px;
+    font-size: 11px;
+  }
+  :global([data-phone]) .play {
+    width: 72px;
+    height: 72px;
+    box-shadow: var(--shadow);
+  }
+  :global([data-phone]) .step {
+    width: 44px;
+    height: 44px;
+    color: var(--fg-muted);
+  }
+  :global([data-phone]) .draw {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* Topics or Up Next, as part of the sheet: no scroller of their own, and
+     two halves of one control to choose between them. */
+  :global([data-phone]) .lower {
+    flex: none;
+    min-height: 0;
+    margin-top: var(--sp-2);
+    scroll-margin-top: 0;
+  }
+  :global([data-phone]) .lower-head {
+    padding: var(--sp-4) var(--sp-4) var(--sp-2);
+  }
+  :global([data-phone]) .lower-head :global(.subtabs) {
+    margin: 0;
+  }
+  :global([data-phone]) .lower-head :global(.subtabs .filter) {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+  :global([data-phone]) .rows {
+    flex: none;
+    overflow: visible;
+  }
+  :global([data-phone]) .idle {
+    padding: var(--sp-4) var(--sp-6);
+    text-align: center;
+  }
+
   /* Up Next: the title, the one button for the rest, and no handle -- a
      drag needs a pointer. */
   :global([data-phone]) .grip,
@@ -1118,31 +1708,72 @@
     opacity: 1;
     color: var(--fg-subtle);
   }
-  /* Room for the first screen's controls and the first of Up Next on the
-     shortest phones: the film's box keeps a third of the height. */
-  :global([data-phone]) .picture {
-    max-height: 30vh;
-  }
 
-  /* A slider is a bar a finger can grab. */
-  :global([data-phone]) .seek,
-  :global([data-phone]) .level {
-    height: 32px;
-  }
+  /* On its side there are three or four hundred pixels of height: the
+     artwork goes beside the rest, staying put while it scrolls, so the
+     controls are on the first screen; a film takes the left and the rest
+     scrolls on the right. (`cover`: the artwork's box is drawn, which it is
+     for anything loaded that is not a film.) */
+  @media (max-height: 500px) {
+    :global([data-phone]) .panel.cover .body {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-content: start;
+      column-gap: var(--sp-6);
+      padding-inline: var(--sp-6);
+    }
+    :global([data-phone]) .panel.cover .now {
+      display: contents;
+    }
+    :global([data-phone]) .panel.cover .art {
+      --art: min(40vw, calc(100svh - var(--safe-top) - var(--safe-bottom) - 52px - var(--sp-8)));
+      position: sticky;
+      top: 0;
+      grid-column: 1;
+      grid-row: 1 / span 12;
+      align-self: start;
+      margin-top: var(--sp-2);
+    }
+    :global([data-phone]) .panel.cover .body > :not(.now),
+    :global([data-phone]) .panel.cover .titles {
+      grid-column: 2;
+    }
+    :global([data-phone]) .panel.cover .titles {
+      align-items: flex-start;
+      padding-top: var(--sp-2);
+      text-align: left;
+    }
+    :global([data-phone]) .panel.cover .scrubber,
+    :global([data-phone]) .panel.cover .controls {
+      padding-inline: 0;
+    }
+    :global([data-phone]) .panel.cover .error {
+      margin-inline: 0;
+    }
 
-  /* On its side there is a hundred pixels or so between the two bars: the
-     panel scrolls whole, and Up Next is a list in it and not a list of its
-     own to scroll inside a few rows' room. */
-  @media (max-height: 560px) {
-    :global([data-phone]) .panel {
-      overflow-y: auto;
+    :global([data-phone]) .panel.film {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+      grid-template-rows: auto minmax(0, 1fr);
     }
-    :global([data-phone]) .queue {
-      flex: none;
+    :global([data-phone]) .panel.film .head {
+      grid-column: 1 / -1;
     }
-    :global([data-phone]) .rows {
-      flex: none;
-      overflow: visible;
+    :global([data-phone]) .panel.film .picture {
+      grid-column: 1;
+      grid-row: 2;
+      align-self: start;
+      width: auto;
+      max-height: 100%;
+      margin: 0 var(--sp-2) var(--sp-3) var(--sp-4);
+    }
+    :global([data-phone]) .panel.film .body {
+      grid-column: 2;
+      grid-row: 2;
+    }
+    :global([data-phone]) .play {
+      width: 64px;
+      height: 64px;
     }
   }
 </style>

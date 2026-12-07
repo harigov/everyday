@@ -20,6 +20,11 @@
   // (this is only mounted then), so "In Up Next" is right wherever a button
   // for it is drawn -- an item's page, a file's menu -- without each of them
   // loading the queue.
+  //
+  // And what was loaded when the page last went -- a reload, a lock -- is
+  // loaded again, paused where it was left (`player.restore`), so the bar is
+  // there to press Play on. Never played by itself: a page may not start
+  // sound unasked, and nobody asked.
 
   import { onMount } from 'svelte'
   import { player } from '../lib/player.svelte'
@@ -36,6 +41,9 @@
     if (media) player.attach(media)
     void upnext.load()
     void upnext.loadSettings()
+    // Quiet when it cannot: a player that did not come back is one somebody
+    // presses Play on.
+    void player.restore().catch(() => {})
     return () => player.detach()
   })
 
@@ -123,6 +131,11 @@
     overflow: hidden;
     opacity: 0;
     pointer-events: none;
+  }
+  /* On a phone the panel is a sheet over the whole screen, at the layer the
+     assistant takes it at (63, over the bar of apps): the film goes on it. */
+  :global([data-phone]) .stage {
+    z-index: 64;
   }
   .stage.shown {
     opacity: 1;

@@ -438,7 +438,17 @@ class UpNext {
     }
     this.#remember(stored)
     const queued = this.itemFor(progress.what)
-    if (queued) queued.consumption = stored
+    if (queued) {
+      queued.consumption = stored
+      // Where the entry plays from next, kept in step as the service works it
+      // out (`start_at`): played from the panel again later in this session,
+      // it starts where it was left, not where it was when the list was read.
+      // Nowhere to resume, the service's own start stands -- an intro to skip.
+      if (queued.play) {
+        if (stored.finished) queued.play.startMs = null
+        else if ((stored.positionMs ?? 0) > 0) queued.play.startMs = stored.positionMs
+      }
+    }
     if (stored.finished && !wasFinished) {
       // Finishing takes a thing out of Up Next, and out of Recommended.
       if (queued) this.#leave(queued)

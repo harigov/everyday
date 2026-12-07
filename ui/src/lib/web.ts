@@ -131,7 +131,12 @@ function headers(extra: Record<string, string> = {}): Record<string, string> {
   return { 'X-Jatayu-Protocol': String(protocol), 'X-Jatayu-Tab': TAB, ...extra }
 }
 
-async function post<T>(path: string, body: BodyInit | null, extra: Record<string, string> = {}) {
+async function post<T>(
+  path: string,
+  body: BodyInit | null,
+  extra: Record<string, string> = {},
+  keepalive = false,
+) {
   let res: Response
   try {
     res = await fetch(path, {
@@ -140,6 +145,7 @@ async function post<T>(path: string, body: BodyInit | null, extra: Record<string
       body,
       credentials: 'same-origin',
       cache: 'no-store',
+      keepalive,
     })
   } catch {
     throw new VaultError('unreachable', 'The computer holding this vault did not answer.')
@@ -400,10 +406,24 @@ async function serviceCall<T>(
   return call<T>(cmd, args, requestId)
 }
 
+/**
+ * The commands whose last call is made as the page goes -- a pagehide, a
+ * phone putting the tab away -- and must arrive all the same: where a player
+ * or the reader was. Sent with `keepalive`, which lets a request outlive its
+ * page (a plain one is cut off with it). Only these: a browser allows a page
+ * 64 KiB of such requests in flight, and they are a few hundred bytes.
+ */
+const KEEPALIVE = new Set(['record_progress', 'save_reader_position'])
+
+/** Well under what a browser lets `keepalive` requests carry, all together. */
+const KEEPALIVE_MOST = 16 * 1024
+
 function call<T>(cmd: string, args: Record<string, unknown>, requestId?: string): Promise<T> {
   const extra: Record<string, string> = { 'Content-Type': 'application/json' }
   if (requestId) extra['X-Jatayu-Request'] = requestId
-  return post<T>(`/v1/call/${encodeURIComponent(cmd)}`, JSON.stringify(args), extra)
+  const body = JSON.stringify(args)
+  const keepalive = KEEPALIVE.has(cmd) && body.length < KEEPALIVE_MOST
+  return post<T>(`/v1/call/${encodeURIComponent(cmd)}`, body, extra, keepalive)
 }
 
 // ── The assistant ────────────────────────────────────────────────────────

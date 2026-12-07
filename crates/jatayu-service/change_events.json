@@ -3827,6 +3827,10 @@
       "reason": "fetches a remote image over HTTP"
     },
     {
+      "name": "find_topics",
+      "reason": "starts background work that needs the Small model"
+    },
+    {
       "name": "finish_recording",
       "reason": "moves the recording into the transcription pipeline: background work"
     },

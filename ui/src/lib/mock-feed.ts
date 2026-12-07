@@ -48,6 +48,7 @@ import type {
   DownloadState,
   DownloadStatus,
   Enclosure,
+  EpisodeTopics,
   FeedHit,
   FeedSettings,
   FileDetail,
@@ -543,6 +544,21 @@ const stories: Story[] = [
       season: 3,
     }),
     files: { media: episodeFileOf('st-18') },
+    // Its own chapters, sponsor and all: what the player shows as topics, with
+    // an ad it can step over -- and the place it was left, 3:00, is inside it.
+    topics: {
+      topics: [
+        { startMs: 0, title: 'The last sleeper out of the city' },
+        { startMs: MINUTE + 25_000, title: 'Boarding after midnight' },
+        { startMs: 3 * MINUTE + 40_000, title: 'The guard who walks the corridor' },
+        { startMs: 5 * MINUTE + 30_000, title: 'Crossing the border asleep' },
+        { startMs: 7 * MINUTE + 15_000, title: 'Breakfast as the light comes up' },
+      ],
+      ads: [{ startMs: 2 * MINUTE + 50_000, endMs: 3 * MINUTE + 40_000, sponsor: 'Larkspur Tea' }],
+      origin: 'chapters',
+      from: episodeFileOf('st-18'),
+      madeAt: ago(49),
+    },
   }),
   story({
     id: 'st-19',
@@ -1785,8 +1801,23 @@ export function mockRecordProgress(p: ProgressReport): Consumption {
   if (p.durationMs != null) c.durationMs = p.durationMs
   if (p.positionMs != null) c.positionMs = p.positionMs
   if (p.heard) c.heard = mergeSpans(c.heard ?? [], p.heard)
+  // Where a reading aloud or a reader is: the last place said wins. A report
+  // of a place alone moves nothing else, as the service's fold has it.
+  if (p.sentence != null) c.sentence = p.sentence
+  if (p.scroll != null && Number.isFinite(p.scroll)) c.scroll = Math.min(1, Math.max(0, p.scroll))
+  const placeOnly =
+    (p.sentence != null || p.scroll != null) &&
+    p.positionMs == null &&
+    p.heard == null &&
+    p.progress == null &&
+    p.finished == null
+  if (placeOnly) {
+    consumptions.set(key, c)
+    return structuredClone(c)
+  }
   if (p.progress != null) {
-    c.progress = Math.min(1, Math.max(0, p.progress))
+    // How far through only ever grows.
+    c.progress = Math.max(c.progress, Math.min(1, Math.max(0, p.progress)))
   } else if (c.durationMs) {
     // What was heard, or how far along it is when nothing says what was.
     const along = c.heard?.length
@@ -1799,7 +1830,11 @@ export function mockRecordProgress(p: ProgressReport): Consumption {
   if (finished && !c.finished) c.finishedAt = now
   if (!finished) c.finishedAt = null
   c.finished = finished
-  if (p.finished === true) c.progress = 1
+  if (p.finished === true) {
+    c.progress = 1
+    // Heard to the end: a reading aloud starts at the top next time.
+    c.sentence = null
+  }
   consumptions.set(key, c)
   if (finished) {
     // Finishing takes it out of Up Next, and out of the unread.
@@ -2046,6 +2081,9 @@ export function mockRemoveEpisodeDownload(id: StoryId): void {
   const file = s.files?.media
   if (file) episodeFiles.delete(file)
   s.files = { ...s.files, media: null }
+  // A story has topics only while it has files: they go with the last one.
+  const left = s.files
+  if (!left.transcript && !left.text && !left.audio && !left.summary) delete s.topics
 }
 
 /** What is waiting, coming down or failed. Asking moves what is coming down along, as a clock would. */
@@ -2319,9 +2357,72 @@ export function mockWriteArticle(id: StoryId): void {
  * neither a downloaded recording nor a transcript.
  */
 export function mockFindTopics(id: StoryId): void {
+  ensureSeeded()
   const s = find(id)
-  void s
-  throw new VaultError('invalid', 'Topics are not found in the demo yet.')
+  if (!s.media) throw new VaultError('invalid', 'That story is not an episode.')
+  if (!topicsSource(s)) {
+    throw new VaultError(
+      'invalid',
+      'There is nothing to find its topics in yet: download the episode or transcribe it first.',
+    )
+  }
+  queueWork({ kind: 'topics', storyId: id, title: s.title })
+}
+
+/** What an episode's topics are found in: its transcript, else its downloaded recording. */
+function topicsSource(s: Story): { from: FileId; origin: EpisodeTopics['origin'] } | null {
+  const transcript = s.files?.transcript
+  if (transcript && linkPresent(transcript)) return { from: transcript, origin: 'model' }
+  const media = s.files?.media
+  if (media && linkPresent(media)) return { from: media, origin: 'chapters' }
+  return null
+}
+
+/** What the demo's topics are called, by episode; any other gets the plain ones. */
+const TOPIC_TITLES: Record<StoryId, string[]> = {
+  'st-17': [
+    'A cathedral clock at the top of the stairs',
+    'Winding day, every Sunday',
+    'The ship’s chronometer',
+    'The watchmaker who still visits',
+    'Why anybody keeps them going',
+    'Listening for the hour',
+  ],
+}
+const PLAIN_TITLES = [
+  'How it begins',
+  'The heart of it',
+  'A story from the road',
+  'Questions from listeners',
+  'What it comes to',
+  'Where it leaves us',
+]
+
+/**
+ * Topics as the service would find them: one every minute and a half or so,
+ * the first from the start, and one ad of forty seconds where the second
+ * topic would begin -- which then begins where the ad ends, as the service's
+ * tidying moves a topic out of an ad.
+ */
+function madeTopics(
+  s: Story,
+  source: { from: FileId; origin: EpisodeTopics['origin'] },
+): EpisodeTopics {
+  const length = s.media?.durationMs ?? 8 * MINUTE
+  const count = Math.min(6, Math.max(2, Math.floor(length / (90 * 1000))))
+  const step = Math.floor(length / count / 1000) * 1000
+  const titles = TOPIC_TITLES[s.id] ?? PLAIN_TITLES
+  const ad = { startMs: step, endMs: step + 40_000, sponsor: 'Northgate Bicycles' }
+  return {
+    topics: Array.from({ length: count }, (_, i) => ({
+      startMs: i === 1 ? ad.endMs : i * step,
+      title: titles[i] ?? PLAIN_TITLES[i]!,
+    })),
+    ads: [ad],
+    origin: source.origin,
+    from: source.from,
+    madeAt: new Date().toISOString(),
+  }
 }
 
 /** Summarise an article. An episode's summary is its article, which `write_article` makes. */
@@ -2350,6 +2451,11 @@ function unworkable(w: MockWork): string | null {
     return s.hasBody
       ? null
       : 'There is no article text to summarise yet. Fetch the full article first.'
+  }
+  if (w.kind === 'topics') {
+    return topicsSource(s)
+      ? null
+      : 'The episode is no longer downloaded, and has no transcript to find its topics in.'
   }
   if (w.kind !== 'transcript') return null
   // A show that publishes its transcript needs no file; anything else is listened to.
@@ -2391,6 +2497,10 @@ function finishWork(w: MockWork): void {
     const file = audioFileOf(s.id)
     episodeFiles.set(file, { durationMs: audioLength(s) })
     s.files = { ...s.files, audio: file }
+  } else if (w.kind === 'topics' && w.storyId) {
+    const s = find(w.storyId)
+    const source = topicsSource(s)
+    if (source) s.topics = madeTopics(s, source)
   }
 }
 

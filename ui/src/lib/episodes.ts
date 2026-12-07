@@ -20,9 +20,11 @@ import type { ContentRef, FileId, Story } from './types'
  * what is already playing is not a second start.
  *
  * The show has its say: its speed, and its intro skipped when the episode
- * has not been begun. Played from Up Next when it is in it, so that what
- * follows it in the queue plays after it, which is what somebody who picks
- * an episode out of their queue means.
+ * has not been begun. Whether it has is the player's to find out as it
+ * starts (`PlayRequest.introMs`); what is known here only spares a begun one
+ * the offer. Played from Up Next when it is in it, so that what follows it in
+ * the queue plays after it, which is what somebody who picks an episode out
+ * of their queue means.
  */
 export function playEpisode(story: Story): void {
   const ref: ContentRef = { type: 'story', id: story.id }
@@ -32,7 +34,10 @@ export function playEpisode(story: Story): void {
   }
   const source = feed.sourceOf(story)?.source
   const progress = upnext.progressOf(ref)
-  // Something to resume from: begun, and not finished.
+  // Something to resume from, as far as this window knows: begun, and not
+  // finished. Not knowing is not the same as not begun -- the record may not
+  // have been read yet -- which is why the intro is only the player's
+  // fallback, never a start.
   const started = !!progress && !progress.finished && (progress.positionMs ?? 0) > 0
   const request = playRequestForEpisode(
     story,
