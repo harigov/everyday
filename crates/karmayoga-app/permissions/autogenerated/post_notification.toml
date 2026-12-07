@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-post-notification"
+description = "Enables the post_notification command without any pre-configured scope."
+commands.allow = ["post_notification"]
+
+[[permission]]
+identifier = "deny-post-notification"
+description = "Denies the post_notification command without any pre-configured scope."
+commands.deny = ["post_notification"]

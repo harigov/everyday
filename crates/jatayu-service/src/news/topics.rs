@@ -29,7 +29,7 @@
 
 use super::announce;
 use super::keep::one_line;
-use super::transcribe::Work;
+use super::transcribe::{self, Job, Work};
 use crate::error::{CommandError, CommandResult, codes};
 use crate::events::{Kind, Op};
 use crate::extract::media::chapters::{from_id3v2, read_mp4};
@@ -174,8 +174,16 @@ pub fn request(svc: &Arc<Service>, story: StoryId) {
 /// happened before.
 pub fn request_again(svc: &Arc<Service>, story: StoryId) {
     remember(svc, story);
+    // Somebody wants these: should there be nothing to find them in yet,
+    // [`find`] asks for the transcript and they are found when it lands.
+    pressed(svc).insert(story);
     // Asking again for what failed forgets the failure: that is the retry.
     put_on_list(svc, story);
+}
+
+/// The episodes somebody pressed Find on whose topics are still to come.
+fn pressed(svc: &Service) -> std::sync::MutexGuard<'_, std::collections::HashSet<StoryId>> {
+    svc.listening.topics_after_transcript.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Note that `story`'s topics have been asked for. Whether this is the first
@@ -200,6 +208,14 @@ fn put_on_list(svc: &Service, story: StoryId) {
 /// episode's article behind the topics rather than writing it first, since
 /// somebody listening is waiting for the topics and not for the article.
 pub async fn after_transcript(svc: &Arc<Service>, vault: &Arc<Vault>, story: StoryId) -> bool {
+    // Somebody pressed Find when there was nothing to find them in, and this
+    // is the transcript that was asked for instead: they are wanted, listened
+    // to or not.
+    if pressed(svc).remove(&story) {
+        remember(svc, story);
+        put_on_list(svc, story);
+        return true;
+    }
     let asking = blocking({
         let vault = vault.clone();
         move || {
@@ -300,7 +316,9 @@ pub async fn find(
         }
     }
 
-    let Some(transcript) = episode.story.files.transcript else { return Ok(()) };
+    let Some(transcript) = episode.story.files.transcript else {
+        return nothing_to_go_on(svc, story);
+    };
     let text = blocking({
         let vault = vault.clone();
         move || {
@@ -317,7 +335,7 @@ pub async fn find(
         }
     })
     .await?;
-    let Some(text) = text else { return Ok(()) };
+    let Some(text) = text else { return nothing_to_go_on(svc, story) };
 
     let paragraphs = parse_markdown(&text);
     let lines = lines_of(&paragraphs, episode.duration_ms);
@@ -368,6 +386,18 @@ pub async fn find(
     keep(svc, &vault, story, found).await
 }
 
+/// No chapters and no transcript. Not a failure: for a first play the
+/// transcript, when the show's policy makes one, asks again as it lands
+/// ([`after_transcript`]). But somebody who pressed Find is not to be left
+/// with nothing happening: the transcript is asked for now, ahead of what
+/// nobody is waiting for, and the topics follow it.
+fn nothing_to_go_on(svc: &Arc<Service>, story: StoryId) -> CommandResult<()> {
+    if pressed(svc).contains(&story) {
+        transcribe::request_first(svc, Job::Story(story));
+    }
+    Ok(())
+}
+
 /// Keep `found` on `story` and say so. Topics found meanwhile -- from the same
 /// transcript, by a press of the button -- are written over: they are as good.
 async fn keep(
@@ -384,6 +414,7 @@ async fn keep(
         }
     })
     .await?;
+    pressed(svc).remove(&story);
     announce(svc, Kind::Story, Op::Updated, vec![story.to_string()]);
     Ok(())
 }
@@ -1049,6 +1080,50 @@ mod tests {
         done.finished = true;
         f.vault.save_consumption(&done).unwrap();
         assert!(!after_transcript(&f.svc, &f.vault, other.id).await);
+    }
+
+    #[tokio::test]
+    async fn find_pressed_with_nothing_to_go_on_asks_for_the_transcript_and_the_topics_follow() {
+        let f = fixture();
+        let source = show(&f.vault);
+        let mut story = an_episode(&source);
+        // A transcript linked but not in the files folder: nothing to go on.
+        let gone = story.files.transcript;
+        story.files = StoryFiles::default();
+        f.vault.insert_stories(&[(story.clone(), None)]).unwrap();
+        f.vault.update_story_files(story.id, |files| files.transcript = gone).unwrap();
+        let queue = &f.svc.listening.transcripts;
+
+        // A first play's ask: quietly nothing, and no transcript made unasked.
+        request(&f.svc, story.id);
+        let (work, _, _) = queue.start_next().unwrap();
+        assert_eq!(work, Work::Topics(story.id));
+        find(&f.svc, None, story.id).await.unwrap();
+        queue.end(Ended::Finished);
+        assert_eq!(queue.waiting_len(), 0, "a play does not override the show's transcribing");
+
+        // Find pressed: its transcript is asked for instead...
+        request_again(&f.svc, story.id);
+        let (work, _, _) = queue.start_next().unwrap();
+        assert_eq!(work, Work::Topics(story.id));
+        find(&f.svc, None, story.id).await.unwrap();
+        queue.end(Ended::Finished);
+        assert_eq!(
+            queue.statuses().iter().map(|w| (w.kind, w.story_id)).collect::<Vec<_>>(),
+            [(WorkKind::Transcript, Some(story.id))]
+        );
+
+        // ...and when it lands the topics follow, though nobody has listened.
+        assert!(after_transcript(&f.svc, &f.vault, story.id).await);
+        assert!(
+            queue
+                .statuses()
+                .iter()
+                .any(|w| w.kind == WorkKind::Topics && w.story_id == Some(story.id)),
+            "asked for again"
+        );
+        // Once: the next transcript is a listener's business again.
+        assert!(!after_transcript(&f.svc, &f.vault, story.id).await);
     }
 
     #[test]

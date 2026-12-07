@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-health-push-setup"
+description = "Enables the health_push_setup command without any pre-configured scope."
+commands.allow = ["health_push_setup"]
+
+[[permission]]
+identifier = "deny-health-push-setup"
+description = "Denies the health_push_setup command without any pre-configured scope."
+commands.deny = ["health_push_setup"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-media-address"
+description = "Enables the media_address command without any pre-configured scope."
+commands.allow = ["media_address"]
+
+[[permission]]
+identifier = "deny-media-address"
+description = "Denies the media_address command without any pre-configured scope."
+commands.deny = ["media_address"]

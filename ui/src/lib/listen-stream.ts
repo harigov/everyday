@@ -54,14 +54,18 @@ export function sentenceAt(timeline: Timeline, ms: number): number {
 
 /**
  * The sentence to begin reading an article aloud at, from its record: where
- * it was left, or the top -- for one never read aloud, and for one heard to
- * the end, which is heard from the start again. On the desktop's speakers and
- * in a browser alike, since a sentence's number is the same in both.
+ * it was left, or the top for one never read aloud. One heard to the end has
+ * no place -- the service forgets it when a reading says it finished -- and is
+ * heard from the start again; but an article finished some other way (read on
+ * screen to the end) and then listened to part way picks up where the
+ * listening stopped, so `finished` alone is no reason to start over. On the
+ * desktop's speakers and in a browser alike, since a sentence's number is the
+ * same in both.
  */
 export function resumeSentence(
   stored: Pick<Consumption, 'finished' | 'sentence'> | null | undefined,
 ): number {
-  if (!stored || stored.finished) return 0
+  if (!stored) return 0
   const at = stored.sentence ?? 0
   return Number.isFinite(at) && at > 0 ? Math.floor(at) : 0
 }

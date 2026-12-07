@@ -45,9 +45,9 @@ export interface Segment {
 export const LISTENING_MS = 20_000
 
 /**
- * How far into an ad the position may be and still be taken for having
- * played into it. Past this, the ad was jumped into -- somebody seeking into
- * it on purpose -- and it plays. A few ticks of the clock at the fastest
+ * How far the position may move between two ticks and still be playing
+ * across an ad's start rather than jumping to it -- somebody seeking to it on
+ * purpose, whose ad then plays. A few ticks of the clock at the fastest
  * speed, so a tick that lands late still counts.
  */
 export const ENTER_MS = 3_000
@@ -187,8 +187,9 @@ function active(item: WorkItem | null | undefined): boolean {
  * The store's state. Found topics are shown whatever the setting says. Off
  * means off unless somebody asked anyway -- a Find, or a finding still on the
  * list -- and then what the list says wins: the transcript while it is being
- * made (the topics follow it), the finding, its failure. Otherwise they are
- * waiting for somebody to listen for long enough, or to press Find.
+ * made (the topics follow it), the finding, its failure, the transcript's
+ * failure. Otherwise they are waiting for somebody to listen for long enough,
+ * or to press Find.
  */
 export function topicsState(inputs: StateInputs): TopicsState {
   if (!inputs.episode) return 'none'
@@ -198,6 +199,9 @@ export function topicsState(inputs: StateInputs): TopicsState {
   if (active(inputs.transcript)) return 'transcribing'
   if (inputs.asking || active(inputs.finding)) return 'finding'
   if (inputs.finding?.state === 'failed') return 'failed'
+  // The topics wait on a transcript that could not be made: say so, and let
+  // Find ask for both again.
+  if (inputs.transcript?.state === 'failed') return 'failed'
   return 'waiting'
 }
 

@@ -1753,8 +1753,10 @@
         "windowDays": 7
       },
       "resumeAfterVoice": false,
+      "skipAds": false,
       "skipBackS": 15,
-      "skipForwardS": 30
+      "skipForwardS": 30,
+      "topics": true
     }
   },
   {

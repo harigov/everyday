@@ -740,6 +740,10 @@ class Player {
 
   /** Put the element at `to` ms, and say so, once what was heard before it is reported. */
   #moveTo(el: HTMLMediaElement, to: number): void {
+    // Somebody moved it -- the scrubber, a skip, a topic, Skip ad: what was
+    // brought back after a reload is theirs now, and a file that will not
+    // load is said, not let go of in silence.
+    this.#restored = false
     // Closed whether or not the report took it: a stretch begun by the last
     // report and not yet played on is nothing, and where this lands is a new one.
     this.#resetStretch()

@@ -78,8 +78,14 @@ class Topics {
   error = $derived.by<string | null>(() => {
     const story = this.#story
     if (this.state !== 'failed' || story === null) return null
-    const failed = findWork(upnext.work, { story }, 'topics')
-    return failed?.error || 'The topics could not be found.'
+    const finding = findWork(upnext.work, { story }, 'topics')
+    if (finding?.state === 'failed') return finding.error || 'The topics could not be found.'
+    const transcript = findWork(upnext.work, { story }, 'transcript')
+    if (transcript?.state === 'failed') {
+      const why = transcript.error ? ` ${transcript.error}` : ''
+      return `The topics need a transcript, and it could not be made.${why}`
+    }
+    return 'The topics could not be found.'
   })
   /** How far the transcript has got, 0 to 1, while `state` is `transcribing`, when known. */
   transcribing = $derived.by<number | null>(() => {
@@ -107,6 +113,8 @@ class Topics {
    * to plays.
    */
   #done = new Set<string>()
+  /** The position the last time an ad could have begun, to tell playing into one from a jump. */
+  #lastAt: number | null = null
   #skippedTimer: ReturnType<typeof setTimeout> | null = null
   /** Whether the lock screen's Skip ad is this store's now. */
   #skipAction = false
@@ -377,15 +385,19 @@ class Topics {
 
   /**
    * The position moved, or playing started or stopped. An ad is stepped over
-   * by itself only when it was played into -- the position within its first
-   * moments (`ENTER_MS`) -- and only once: an ad jumped into the middle of
-   * was gone to on purpose, and one gone back to (`undoSkip`) plays.
+   * by itself only when it was played into -- the last position seen was
+   * before it began, and the clock ticked across its start rather than
+   * jumping (`ENTER_MS`) -- and only once. An ad somebody went to on purpose
+   * plays: a tap on the scrubber at its start, a place left inside it, one
+   * gone back to (`undoSkip`).
    */
   #adMoment(ad: AdBreak | null, playing: boolean, on: boolean, at: number): void {
+    const before = this.#lastAt
+    this.#lastAt = at
     if (!ad || !playing || !on) return
     const key = adKey(ad)
     if (this.#done.has(key)) return
-    if (at < ad.startMs || at - ad.startMs > ENTER_MS) return
+    if (before === null || before >= ad.startMs || at - before > ENTER_MS) return
     this.#done.add(key)
     player.jumpOver({ startMs: ad.startMs, endMs: ad.endMs })
     this.#unskip()
@@ -424,6 +436,7 @@ class Topics {
     this.#findable = false
     this.#asking = false
     this.#done.clear()
+    this.#lastAt = null
     this.#lastRecord = undefined
     this.#reads = 0
     this.#readListening = false

@@ -227,7 +227,11 @@ function covers(segments, duration) {
     'a transcript made for its own sake brings no topics while they are off',
   )
   assert.equal(topicsState({ ...base, transcript: work('transcript', 'working') }), 'transcribing')
-  assert.equal(topicsState({ ...base, transcript: work('transcript', 'failed') }), 'waiting')
+  assert.equal(
+    topicsState({ ...base, transcript: work('transcript', 'failed') }),
+    'failed',
+    'the topics wait on a transcript that could not be made: said, with Find to try both again',
+  )
   assert.equal(topicsState({ ...base, finding: work('topics', 'waiting') }), 'finding')
   assert.equal(topicsState({ ...base, finding: work('topics', 'working') }), 'finding')
   assert.equal(topicsState({ ...base, asking: true }), 'finding', 'Find pressed, list not read')

@@ -427,6 +427,10 @@ export function workLine(
     if (item.state === 'waiting') return 'Waiting to summarise'
     return item.state === 'failed' ? 'The summary could not be written' : `Summarising${rate}`
   }
+  if (item.kind === 'topics') {
+    if (item.state === 'waiting') return 'Waiting to find topics'
+    return item.state === 'failed' ? 'Topics could not be found' : 'Finding topics'
+  }
   if (item.state === 'waiting') return 'Waiting to save as audio'
   return item.state === 'failed' ? 'Saving as audio failed' : `Saving as audio${rate}`
 }

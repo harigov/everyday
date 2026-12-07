@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-health-push-revoke"
+description = "Enables the health_push_revoke command without any pre-configured scope."
+commands.allow = ["health_push_revoke"]
+
+[[permission]]
+identifier = "deny-health-push-revoke"
+description = "Denies the health_push_revoke command without any pre-configured scope."
+commands.deny = ["health_push_revoke"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-issue-token"
+description = "Enables the mcp_issue_token command without any pre-configured scope."
+commands.allow = ["mcp_issue_token"]
+
+[[permission]]
+identifier = "deny-mcp-issue-token"
+description = "Denies the mcp_issue_token command without any pre-configured scope."
+commands.deny = ["mcp_issue_token"]

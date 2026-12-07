@@ -231,6 +231,17 @@ pub fn request(svc: &Arc<Service>, job: Job) {
     ask(svc, Work::Transcript { job, again: false, asked: false });
 }
 
+/// [`request`] for what somebody is waiting on -- an episode whose topics
+/// they asked for, which need its transcript first: ahead of what nobody is
+/// waiting for ([`Queue::queue_first`]). A transcript already linked is left
+/// as it is, as for [`request`].
+pub(crate) fn request_first(svc: &Arc<Service>, job: Job) {
+    svc.listening
+        .transcripts
+        .queue_first(Work::Transcript { job, again: false, asked: false }, String::new());
+    svc.listening.transcripts.wake();
+}
+
 /// [`request`] for somebody who wants it made again: a transcript already
 /// linked is not a reason to do nothing. The new one is written beside the
 /// old, which is left where it is.

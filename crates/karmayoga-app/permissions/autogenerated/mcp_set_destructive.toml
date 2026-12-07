@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-set-destructive"
+description = "Enables the mcp_set_destructive command without any pre-configured scope."
+commands.allow = ["mcp_set_destructive"]
+
+[[permission]]
+identifier = "deny-mcp-set-destructive"
+description = "Denies the mcp_set_destructive command without any pre-configured scope."
+commands.deny = ["mcp_set_destructive"]

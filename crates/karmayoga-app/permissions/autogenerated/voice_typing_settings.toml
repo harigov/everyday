@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-typing-settings"
+description = "Enables the voice_typing_settings command without any pre-configured scope."
+commands.allow = ["voice_typing_settings"]
+
+[[permission]]
+identifier = "deny-voice-typing-settings"
+description = "Denies the voice_typing_settings command without any pre-configured scope."
+commands.deny = ["voice_typing_settings"]

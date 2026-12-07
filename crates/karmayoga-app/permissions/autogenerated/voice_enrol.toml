@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-enrol"
+description = "Enables the voice_enrol command without any pre-configured scope."
+commands.allow = ["voice_enrol"]
+
+[[permission]]
+identifier = "deny-voice-enrol"
+description = "Denies the voice_enrol command without any pre-configured scope."
+commands.deny = ["voice_enrol"]

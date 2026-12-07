@@ -199,7 +199,16 @@ check(
 
 check('never read aloud: from the top', resumeSentence(null), 0)
 check('left at the third: from there', resumeSentence({ finished: false, sentence: 2 }), 2)
-check('heard to the end: from the top', resumeSentence({ finished: true, sentence: 4 }), 0)
+check(
+  'heard to the end, its place forgotten: from the top',
+  resumeSentence({ finished: true, sentence: null }),
+  0,
+)
+check(
+  'finished on screen, then heard part way: from where the listening stopped',
+  resumeSentence({ finished: true, sentence: 4 }),
+  4,
+)
 check('a place that is no number: the top', resumeSentence({ finished: false, sentence: NaN }), 0)
 
 records.set('story-2', { what: { type: 'story', id: 'story-2' }, finished: false, sentence: 2 })

@@ -320,9 +320,15 @@ fn store(vault: &Vault, report: &ProgressReport, now: Timestamp) -> CommandResul
         ));
     };
     vault.save_consumption(&folded.consumption)?;
+    // After the save, and never its failure: the report is kept whether or not
+    // the topics could be asked about, and a report that was kept is not
+    // answered with an error.
     let topics = match &story {
         Some(story) if matches!(report.mode, ConsumeMode::Listen | ConsumeMode::Watch) => {
-            super::topics::wanted(vault, story, &folded.consumption)?
+            super::topics::wanted(vault, story, &folded.consumption).unwrap_or_else(|e| {
+                tracing::debug!(error = %e, "could not tell whether an episode wants its topics");
+                false
+            })
         }
         _ => false,
     };

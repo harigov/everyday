@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-stop"
+description = "Enables the web_stop command without any pre-configured scope."
+commands.allow = ["web_stop"]
+
+[[permission]]
+identifier = "deny-web-stop"
+description = "Denies the web_stop command without any pre-configured scope."
+commands.deny = ["web_stop"]

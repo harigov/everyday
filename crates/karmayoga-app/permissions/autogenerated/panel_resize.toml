@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-panel-resize"
+description = "Enables the panel_resize command without any pre-configured scope."
+commands.allow = ["panel_resize"]
+
+[[permission]]
+identifier = "deny-panel-resize"
+description = "Denies the panel_resize command without any pre-configured scope."
+commands.deny = ["panel_resize"]
