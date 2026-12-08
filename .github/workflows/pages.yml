@@ -7,7 +7,7 @@
 #   `CNAME.example`);
 # - fetches the launch film from the release tagged `launch-film`, so large
 #   videos never live in git. Each file is optional: whatever is missing, the
-#   page notices and leaves the player (or the whole film section) out;
+#   page notices and shows a still of the app in the player's place;
 # - makes the link-preview URLs (og:image, og:url, twitter:image) absolute
 #   for whatever address Pages serves the site from, project page or custom
 #   domain, since previews need absolute URLs and the source keeps relative
@@ -22,11 +22,10 @@ on:
   push:
     branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
-  # A new or re-published film: publishing the `launch-film` release
-  # redeploys the page with it. Uploading assets to a release that is
-  # already published does not raise this event; run the workflow by hand.
-  release:
-    types: [published]
+  # A new or replaced film: run this by hand (on main) after changing the
+  # `launch-film` release. A release event cannot deploy: it runs on the
+  # tag, and the github-pages environment only takes deployments from main
+  # ("Tag launch-film is not allowed to deploy", Dec 8 2026).
   workflow_dispatch:
 
 permissions:
@@ -41,7 +40,6 @@ concurrency:
 jobs:
   build:
     name: Build
-    if: github.event_name != 'release' || github.event.release.tag_name == 'launch-film'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -72,7 +70,7 @@ jobs:
             echo "::notice title=No film yet::No release tagged launch-film; the page goes out without the film."
             exit 0
           fi
-          for name in jatayu-film.mp4 jatayu-film.webm hero-loop.mp4 poster.jpg jatayu-film.vtt; do
+          for name in jatayu-film.mp4 jatayu-film.webm poster.jpg jatayu-film.vtt; do
             if gh release download launch-film --repo "$REPO" --pattern "$name" --dir "$dir" --clobber; then
               echo "Fetched $name ($(du -h "$dir/$name" | cut -f1))"
             else

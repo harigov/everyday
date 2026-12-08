@@ -11,7 +11,7 @@ index.html            the page
 site.webmanifest      name, colours, icons
 favicon.ico           from ui/public
 assets/css/site.css   all the styling
-assets/js/site.js     film detection, the hero loop, reveal-on-scroll
+assets/js/site.js     film detection, reveal-on-scroll
 assets/fonts/         Inter and Source Sans 3 (woff2, OFL-1.1, licences beside them)
 assets/brand/         icon.svg (the master icon), tile.svg, tile-feathers.svg
 assets/icons/         PNG icons from ui/public
@@ -39,9 +39,9 @@ python3 -m http.server 8000
 To check it under a sub-path, the way a project page is served, run the server
 from the repository root instead and open `http://localhost:8000/site/`.
 
-Without the film files the page simply leaves the film out (a handful of
-requests for them come back 404 in the console, which is expected). To see the
-film sections, drop the files into `assets/film/`; a `.gitignore` there keeps
+Without the film files the page shows a still of the app where the film goes
+(a handful of requests for them come back 404 in the console, which is
+expected). To see the film, drop the files into `assets/film/`; a `.gitignore` there keeps
 them out of commits.
 
 ## The film
@@ -56,25 +56,23 @@ workflow copies them in at deploy time.
    - `jatayu-film.webm`: the same cut in VP9 or AV1 with Opus (optional, smaller)
    - `jatayu-film.vtt`: English captions for it (WebVTT)
    - `poster.jpg`: the film's poster frame, 1920x1080
-   - `hero-loop.mp4`: a short silent loop for the top of the page, H.264, no
-     audio track, a few seconds and a few MB at most, 16:10 or 16:9
-3. Publishing the release redeploys the page. If you add or replace assets on
-   a release that is already published, run the workflow by hand: Actions,
-   **Pages**, **Run workflow**.
+3. Run the workflow by hand on `main`: Actions, **Pages**, **Run workflow**
+   (or `gh workflow run pages.yml --ref main`). Publishing the release does
+   not redeploy by itself: a release event runs on the tag, and the
+   `github-pages` environment only deploys from `main`.
 
-Whatever is missing, the page copes: no film file, and the player becomes the
-poster alone; no poster either, and the film section and its links go. No
-loop, and the top of the page shows the Overview screenshot. With reduced
-motion asked for, the loop never plays by itself; it waits, paused on the
-poster, with a play button.
+Whatever is missing, the page copes: no film file, and the top of the page
+shows the Overview screenshot instead; no poster, and the player shows the
+film's first frame. The film never plays by itself.
 
 ```sh
-gh release create launch-film --prerelease --title "Launch film" \
+gh release create launch-film --prerelease --latest=false --title "Launch film" \
   --notes "Video files for the web page; not a software release." \
-  jatayu-film.mp4 jatayu-film.webm jatayu-film.vtt poster.jpg hero-loop.mp4
+  jatayu-film.mp4 jatayu-film.webm jatayu-film.vtt poster.jpg
+gh workflow run pages.yml --ref main
 # later, to replace one:
 gh release upload launch-film jatayu-film.mp4 --clobber
-gh workflow run pages.yml
+gh workflow run pages.yml --ref main
 ```
 
 ## Turn on GitHub Pages

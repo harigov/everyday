@@ -9,7 +9,7 @@ resized with Lanczos from a 1440x900 window captured at device scale 2.
 
 | Slot | Where on the page | Source in `launch/video/public/shots/` | What it shows |
 |---|---|---|---|
-| `home.webp` | Under the headline (and behind the hero loop) | `open/home.png` | Overview, Home, Saturday 5 Dec 08:10: Today's brief ("Your morning's clear until one — a good time to finish the chapter four sketches."), 2 meetings, 5h free, 1 due, 16°, the day strip, Read and Listen; Today's events, Tasks for today, Weather beneath |
+| `home.webp` | Under the headline, until the film is published | `open/home.png` | Overview, Home, Saturday 5 Dec 08:10: Today's brief ("Your morning's clear until one — a good time to finish the chapter four sketches."), 2 meetings, 5h free, 1 due, 16°, the day strip, Read and Listen; Today's events, Tasks for today, Weather beneath |
 | `mail.webp` | One quiet place, large | `roll-mail/thread.png` | Mail, All inboxes: mailboxes, the split inbox, and Marta's note from Tinta Press about the chapter four sketches open, with Reply, Reply all, Forward |
 | `calendar.webp` | One quiet place, left | `roll-calendar/moved.png` | Week of 7-13 Dec: meetings, tasks due on their days, and the chapter four sketches block on Wednesday 09:30-12:00, open in the pane on the right |
 | `podcast.webp` | One quiet place, right | `monday/player-panel.png` | Feed on Lantern: "Seneca and the shortness of life" playing, its Notes/Transcript/Summary tabs, the top-bar player, and the player opened out (scrubber at 18:40, speeds, Ask about this, Up Next) |

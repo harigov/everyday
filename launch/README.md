@@ -39,7 +39,7 @@
        node scripts/render.mjs film social encode # out/ and out/web/
 
 4. **Publish**: upload `out/web/{jatayu-film.mp4, jatayu-film.webm,
-   jatayu-film.vtt, poster.jpg, hero-loop.mp4}` to a GitHub release tagged
+   jatayu-film.vtt, poster.jpg}` to a GitHub release tagged
    `launch-film`, then run the Pages workflow (see `site/README.md`). The
    social cut is `out/web/jatayu-social.mp4` (+ `jatayu-social.vtt`).
 

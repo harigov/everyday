@@ -11,7 +11,9 @@ the conversation. Some screens are shown on a phone (the phone apps are remote
 clients of your computer; not released yet). The code check behind every change
 from v1 is in `~/.cache/jatayu-launch/check/*.md`.
 
-Page headline: **The assistant who knows you, always beside you.**
+Page headline: **A private assistant for everything you do.** (the film's
+opening line; until Dec 8 2026 the page led with the closing one, "The
+assistant who knows you, always beside you.")
 Page subline (made literally true): Your mail, calendar, meetings, notes,
 books, podcasts and health, all in one quiet place, and yours alone. It runs on
 your computer, keeps your vault sealed with your key, and speaks up on your

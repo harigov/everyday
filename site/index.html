@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Jatayu: the assistant who knows you, always beside you</title>
+  <title>Jatayu: a private assistant for everything you do</title>
   <meta name="description" content="Your mail, calendar, meetings, notes, books, podcasts and health, all in one quiet place, and yours alone. It runs on your computer, keeps your vault sealed with your key, and speaks up on your terms.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0d1038">
@@ -13,18 +13,18 @@
        site is served from; here they stay relative so the page works anywhere. -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Jatayu">
-  <meta property="og:title" content="Jatayu: the assistant who knows you, always beside you">
+  <meta property="og:title" content="Jatayu: a private assistant for everything you do">
   <meta property="og:description" content="Your mail, calendar, meetings, notes, books, podcasts and health, all in one quiet place, and yours alone. Free and open source for macOS, Windows and Linux.">
   <meta property="og:url" content="./">
   <meta property="og:image" content="assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="The Jatayu app icon, a gold wing on midnight, beside the words: The assistant who knows you, always beside you.">
+  <meta property="og:image:alt" content="The Jatayu app icon, a gold wing on midnight, beside the words: A private assistant for everything you do.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Jatayu: the assistant who knows you, always beside you">
+  <meta name="twitter:title" content="Jatayu: a private assistant for everything you do">
   <meta name="twitter:description" content="Mail, calendar, meetings, notes, books, podcasts and health in one quiet place, and yours alone. Free and open source.">
   <meta name="twitter:image" content="assets/og.png">
-  <meta name="twitter:image:alt" content="The Jatayu app icon, a gold wing on midnight, beside the words: The assistant who knows you, always beside you.">
+  <meta name="twitter:image:alt" content="The Jatayu app icon, a gold wing on midnight, beside the words: A private assistant for everything you do.">
 
   <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="assets/brand/tile.svg" type="image/svg+xml">
@@ -47,7 +47,6 @@
       </a>
       <nav aria-label="On this page">
         <ul class="nav-links">
-          <li data-film-link><a href="#film">Film</a></li>
           <li><a href="#apps">Apps</a></li>
           <li><a href="#assistant">Assistant</a></li>
           <li><a href="#privacy">Privacy</a></li>
@@ -67,51 +66,42 @@
         </div>
         <p class="hero-name wordmark">Jatayu</p>
         <h1 id="hero-title" class="hero-title">
-          <span class="line">The assistant who knows you,</span>
-          <span class="line gold">always beside you.</span>
+          <span class="line">A private assistant</span>
+          <span class="line gold">for everything you do.</span>
         </h1>
         <p class="hero-sub">Your mail, calendar, meetings, notes, books, podcasts and health, all in one quiet place, and yours alone. It runs on your computer, keeps your vault sealed with your key, and speaks up on your terms.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="#get">Get the alpha</a>
-          <a class="btn btn-ghost" href="#film" data-film-link>
-            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></svg>
-            Watch the film
-          </a>
-        </div>
-        <p class="hero-meta"><span class="pill-dot" aria-hidden="true"></span>1.0 alpha &middot; free and open source &middot; macOS, Windows and Linux</p>
       </div>
 
       <div class="wrap-wide">
-        <div class="stage" data-hero-stage>
+        <figure class="stage" id="film" data-film>
           <div class="stage-frame">
-            <img class="stage-still" src="assets/shots/home.webp" width="1600" height="1000" alt="Jatayu&rsquo;s Overview in the Dusk theme on a Saturday morning, led by today&rsquo;s brief: &lsquo;Your morning&rsquo;s clear until one, a good time to finish the chapter four sketches&rsquo;, with the day&rsquo;s meetings, free time, a task due and the weather, and Read and Listen buttons. Today&rsquo;s events, tasks and weather sit beneath it." decoding="async">
-            <video class="stage-loop" data-src="assets/film/hero-loop.mp4" data-poster="assets/film/poster.jpg" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"></video>
-            <button class="stage-toggle" type="button" hidden data-loop-toggle aria-label="Pause the video">
-              <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.5" height="14" rx="1" fill="currentColor"/><rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="currentColor"/></svg>
-              <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></svg>
+            <img class="stage-still" src="assets/shots/home.webp" width="1600" height="1000" alt="Jatayu&rsquo;s Overview in the Dusk theme on a Saturday morning, led by today&rsquo;s brief: &lsquo;Your morning&rsquo;s clear until one, a good time to finish the chapter four sketches&rsquo;, with the day&rsquo;s meetings, free time, a task due and the weather, and Read and Listen buttons. Today&rsquo;s events, tasks and weather sit beneath it." decoding="async" data-film-still>
+            <video class="stage-film" controls preload="none" playsinline poster="assets/film/poster.jpg" hidden data-film-video>
+              <source src="assets/film/jatayu-film.webm" type="video/webm">
+              <source src="assets/film/jatayu-film.mp4" type="video/mp4">
+              <track kind="captions" src="assets/film/jatayu-film.vtt" srclang="en" label="English" default>
+              <p>Your browser cannot play this film. <a href="assets/film/jatayu-film.mp4">Download it</a> instead.</p>
+            </video>
+            <button class="stage-play" type="button" hidden data-film-play>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></svg>
+              <span>Watch the film <span class="stage-play-len">2:42</span></span>
             </button>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- The film -->
-    <section class="section film" id="film" aria-labelledby="film-title" data-film>
-      <div class="wrap center" data-reveal>
-        <p class="eyebrow">The film</p>
-        <h2 id="film-title" class="h2">A week with Jatayu.</h2>
-        <p class="lead">A brief on Sunday, a podcast on Monday, a novel on Tuesday, a meeting on Thursday and a walk on Friday. One ordinary week, with an assistant beside it.</p>
-      </div>
-      <div class="wrap-wide" data-reveal>
-        <figure class="film-frame">
-          <video controls preload="none" playsinline poster="assets/film/poster.jpg" data-film-video>
-            <source src="assets/film/jatayu-film.webm" type="video/webm">
-            <source src="assets/film/jatayu-film.mp4" type="video/mp4">
-            <track kind="captions" src="assets/film/jatayu-film.vtt" srclang="en" label="English" default>
-            <p>Your browser cannot play this film. <a href="assets/film/jatayu-film.mp4">Download it</a> instead.</p>
-          </video>
-          <figcaption class="film-note" data-film-note hidden>The film is on its way.</figcaption>
+          <figcaption class="stage-caption" hidden data-film-caption>A week with Sam Weatherby, an illustrator in Lisbon. Jatayu plans their week, talks through a podcast and a novel, takes meeting notes, drafts a reply to a client, and reads proposals in their files before calling them on a walk.</figcaption>
         </figure>
+      </div>
+
+      <div class="wrap downloads" id="download">
+        <div class="dl-row">
+          <a class="dl" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_aarch64.dmg"><svg class="dl-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span class="dl-text"><span class="dl-top">Download .dmg</span><span class="dl-name">macOS</span></span></a>
+          <a class="dl" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64-setup.exe"><svg class="dl-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h9.4v9.4H2zM12.6 2H22v9.4h-9.4zM2 12.6h9.4V22H2zm10.6 0H22V22h-9.4z"/></svg><span class="dl-text"><span class="dl-top">Download .exe</span><span class="dl-name">Windows</span></span></a>
+          <a class="dl" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.deb"><svg class="dl-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.132 1.884 1.071.771-.06 1.592-.536 2.257-1.306.631-.765 1.683-1.084 2.378-1.503.348-.199.629-.469.649-.853.023-.4-.2-.811-.714-1.376v-.097l-.003-.003c-.17-.2-.25-.535-.338-.926-.085-.401-.182-.786-.492-1.046h-.003c-.059-.054-.123-.067-.188-.135a.357.357 0 00-.19-.064c.431-1.278.264-2.55-.173-3.694-.533-1.41-1.465-2.638-2.175-3.483-.796-1.005-1.576-1.957-1.56-3.368.026-2.152.236-6.133-3.544-6.139zm.529 3.405h.013c.213 0 .396.062.584.198.19.135.33.332.438.533.105.259.158.459.166.724 0-.02.006-.04.006-.06v.105a.086.086 0 01-.004-.021l-.004-.024a1.807 1.807 0 01-.15.706.953.953 0 01-.213.335.71.71 0 00-.088-.042c-.104-.045-.198-.064-.284-.133a1.312 1.312 0 00-.22-.066c.05-.06.146-.133.183-.198.053-.128.082-.264.088-.402v-.02a1.21 1.21 0 00-.061-.4c-.045-.134-.101-.2-.183-.333-.084-.066-.167-.132-.267-.132h-.016c-.093 0-.176.03-.262.132a.8.8 0 00-.205.334 1.18 1.18 0 00-.09.4v.019c.002.089.008.179.02.267-.193-.067-.438-.135-.607-.202a1.635 1.635 0 01-.018-.2v-.02a1.772 1.772 0 01.15-.768c.082-.22.232-.406.43-.533a.985.985 0 01.594-.2zm-2.962.059h.036c.142 0 .27.048.399.135.146.129.264.288.344.465.09.199.14.4.153.667v.004c.007.134.006.2-.002.266v.08c-.03.007-.056.018-.083.024-.152.055-.274.135-.393.2.012-.09.013-.18.003-.267v-.015c-.012-.133-.04-.2-.082-.333a.613.613 0 00-.166-.267.248.248 0 00-.183-.064h-.021c-.071.006-.13.04-.186.132a.552.552 0 00-.12.27.944.944 0 00-.023.33v.015c.012.135.037.2.08.334.046.134.098.2.166.268.01.009.02.018.034.024-.07.057-.117.07-.176.136a.304.304 0 01-.131.068 2.62 2.62 0 01-.275-.402 1.772 1.772 0 01-.155-.667 1.759 1.759 0 01.08-.668 1.43 1.43 0 01.283-.535c.128-.133.26-.2.418-.2zm1.37 1.706c.332 0 .733.065 1.216.399.293.2.523.269 1.052.468h.003c.255.136.405.266.478.399v-.131a.571.571 0 01.016.47c-.123.31-.516.643-1.063.842v.002c-.268.135-.501.333-.775.465-.276.135-.588.292-1.012.267a1.139 1.139 0 01-.448-.067 3.566 3.566 0 01-.322-.198c-.195-.135-.363-.332-.612-.465v-.005h-.005c-.4-.246-.616-.512-.686-.71-.07-.268-.005-.47.193-.6.224-.135.38-.271.483-.336.104-.074.143-.102.176-.131h.002v-.003c.169-.202.436-.47.839-.601.139-.036.294-.065.466-.065zm2.8 2.142c.358 1.417 1.196 3.475 1.735 4.473.286.534.855 1.659 1.102 3.024.156-.005.33.018.513.064.646-1.671-.546-3.467-1.089-3.966-.22-.2-.232-.335-.123-.335.59.534 1.365 1.572 1.646 2.757.13.535.16 1.104.021 1.67.067.028.135.06.205.067 1.032.534 1.413.938 1.23 1.537v-.043c-.06-.003-.12 0-.18 0h-.016c.151-.467-.182-.825-1.065-1.224-.915-.4-1.646-.336-1.77.465-.008.043-.013.066-.018.135-.068.023-.139.053-.209.064-.43.268-.662.669-.793 1.187-.13.533-.17 1.156-.205 1.869v.003c-.02.334-.17.838-.319 1.35-1.5 1.072-3.58 1.538-5.348.334a2.645 2.645 0 00-.402-.533 1.45 1.45 0 00-.275-.333c.182 0 .338-.03.465-.067a.615.615 0 00.314-.334c.108-.267 0-.697-.345-1.163-.345-.467-.931-.995-1.788-1.521-.63-.4-.986-.87-1.15-1.396-.165-.534-.143-1.085-.015-1.645.245-1.07.873-2.11 1.274-2.763.107-.065.037.135-.408.974-.396.751-1.14 2.497-.122 3.854a8.123 8.123 0 01.647-2.876c.564-1.278 1.743-3.504 1.836-5.268.048.036.217.135.289.202.218.133.38.333.59.465.21.201.477.335.876.335.039.003.075.006.11.006.412 0 .73-.134.997-.268.29-.134.52-.334.74-.4h.005c.467-.135.835-.402 1.044-.7zm2.185 8.958c.037.6.343 1.245.882 1.377.588.134 1.434-.333 1.791-.765l.211-.01c.315-.007.577.01.847.268l.003.003c.208.199.305.53.391.876.085.4.154.78.409 1.066.486.527.645.906.636 1.14l.003-.007v.018l-.003-.012c-.015.262-.185.396-.498.595-.63.401-1.746.712-2.457 1.57-.618.737-1.37 1.14-2.036 1.191-.664.053-1.237-.2-1.574-.898l-.005-.003c-.21-.4-.12-1.025.056-1.69.176-.668.428-1.344.463-1.897.037-.714.076-1.335.195-1.814.12-.465.308-.797.641-.984l.045-.022zm-10.814.049h.01c.053 0 .105.005.157.014.376.055.706.333 1.023.752l.91 1.664.003.003c.243.533.754 1.064 1.189 1.637.434.598.77 1.131.729 1.57v.006c-.057.744-.48 1.148-1.125 1.294-.645.135-1.52.002-2.395-.464-.968-.536-2.118-.469-2.857-.602-.369-.066-.61-.2-.723-.4-.11-.2-.113-.602.123-1.23v-.004l.002-.003c.117-.334.03-.752-.027-1.118-.055-.401-.083-.71.043-.94.16-.334.396-.4.69-.533.294-.135.64-.202.915-.47h.002v-.002c.256-.268.445-.601.668-.838.19-.201.38-.336.663-.336zm7.159-9.074c-.435.201-.945.535-1.488.535-.542 0-.97-.267-1.28-.466-.154-.134-.28-.268-.373-.335-.164-.134-.144-.333-.074-.333.109.016.129.134.199.2.096.066.215.2.36.333.292.2.68.467 1.167.467.485 0 1.053-.267 1.398-.466.195-.135.445-.334.648-.467.156-.136.149-.267.279-.267.128.016.034.134-.147.332a8.097 8.097 0 01-.69.468zm-1.082-1.583V5.64c-.006-.02.013-.042.029-.05.074-.043.18-.027.26.004.063 0 .16.067.15.135-.006.049-.085.066-.135.066-.055 0-.092-.043-.141-.068-.052-.018-.146-.008-.163-.065zm-.551 0c-.02.058-.113.049-.166.066-.047.025-.086.068-.14.068-.05 0-.13-.02-.136-.068-.01-.066.088-.133.15-.133.08-.031.184-.047.259-.005.019.009.036.03.03.05v.02h.003z"/></svg><span class="dl-text"><span class="dl-top">Download .deb</span><span class="dl-name">Linux</span></span></a>
+        </div>
+        <p class="dl-note">
+          macOS 11+ on Apple silicon &middot; Windows x64, also as an <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64_en-US.msi">.msi</a> &middot;
+          Linux x86_64 with glibc 2.38+, also as an <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x86_64.rpm">.rpm</a> or <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.AppImage">AppImage</a><br>
+          Free and open source &middot; <a href="#get">Opening an unsigned build</a> &middot; <a href="https://github.com/harigov/jatayu/releases">All releases</a>
+        </p>
       </div>
     </section>
 
@@ -177,7 +167,7 @@
           </li>
           <li class="app" style="--hue:10" data-reveal>
             <span class="app-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M19 14.5c1.5-1.5 2.5-3.2 2.5-5.5A5 5 0 0 0 16.5 4c-1.8 0-3 .6-4.5 2.1C10.5 4.6 9.3 4 7.5 4a5 5 0 0 0-5 5c0 2.3 1 4 2.5 5.5l7 7Z"/><path d="M3.5 12h5l1.5-3 2.5 6 2-4h6"/></svg></span>
-            <div><h4>Health</h4><p>What your watch measured, what you take and eat, and your clinicians&rsquo; papers, on one timeline.</p></div>
+            <div><h4>Health</h4><p>What your watch measured, what you take and eat, and your medical records, on one timeline.</p></div>
           </li>
           <li class="app" style="--hue:172" data-reveal>
             <span class="app-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M19 7.5V5a1.5 1.5 0 0 0-1.5-1.5H5a2 2 0 0 0 0 4h14.5A1.5 1.5 0 0 1 21 9v3"/><path d="M3 5.5v13a2 2 0 0 0 2 2h14.5A1.5 1.5 0 0 0 21 19v-3"/><path d="M21 12h-3.5a2 2 0 0 0 0 4H21Z"/></svg></span>
@@ -215,7 +205,7 @@
           <div class="feature-copy">
             <p class="feature-kicker">Briefs</p>
             <h3 class="h3">A brief to start the day.</h3>
-            <p>Each morning it writes a brief from your calendar, tasks, mail and goals, and points the work with no time set aside at a free stretch that fits it. There is one for the evening too, and a longer one for the week on Sundays. Read it, or press Listen.</p>
+            <p>Each morning it writes a brief from your calendar, tasks, mail and goals, and suggests a free stretch for work that has no time set aside yet. There is one for the evening too, and a longer one for the week on Sundays. Read it, or press Listen.</p>
           </div>
           <div class="feature-visual">
             <div class="card brief-card" role="img" aria-label="A morning brief. Saturday. Good morning, Sam. Your morning's clear until one: a good time to finish the chapter four sketches.">
@@ -240,7 +230,7 @@
         <article class="feature flip" data-reveal>
           <div class="feature-copy">
             <p class="feature-kicker">Reading and listening</p>
-            <h3 class="h3">Talk about what you&rsquo;re reading, and hearing.</h3>
+            <h3 class="h3">Talk about what you&rsquo;re reading, or listening to.</h3>
             <p>Ask about the book open in the reader or the episode that is playing, by typing or by voice. It knows the page in view and the moment you&rsquo;re at, reads what it needs, and its answers cite the page. Start talking and the episode pauses for you.</p>
           </div>
           <div class="feature-visual">
@@ -298,7 +288,7 @@
             <p class="fine">Calls use a Matrix homeserver you choose and a Matrix app on your phone.</p>
           </div>
           <div class="feature-visual">
-            <div class="phone" role="img" aria-label="A phone showing the chat with Jatayu after a voice call. Jatayu says: Drafted. You'll need to approve that in our chat. Below it a card reads: This reaches someone outside your vault, with Yes and No buttons.">
+            <div class="phone" role="img" aria-label="A phone showing the chat with Jatayu after a voice call. Jatayu says: Drafted. You'll need to approve that in our chat. Below it a card reads: This reaches someone outside your vault. Reply yes or no. A check-mark reaction has answered yes.">
               <div class="phone-screen">
                 <div class="phone-bar">
                   <span class="phone-avatar"><svg class="wing" viewBox="2.88 2.01 20.33 20.33" aria-hidden="true" focusable="false"><path d="M4.90 18.60L4.79 18.65L4.72 18.74L4.70 18.86L4.73 18.97L5.10 19.46L5.42 19.79L5.79 20.10L6.37 20.46L7.18 20.80L7.69 20.92L8.17 20.98L9 20.96L9.83 20.79L10.60 20.47L11.10 20.17L11.58 19.78L12.06 19.25L12.29 18.90L11.41 19.11L10.49 19.27L9.59 19.34L8.63 19.35L7.79 19.28L6.94 19.15L6.03 18.93L5.04 18.61L4.90 18.60Z" fill="#ff7424" style="--close:19.6deg;--open:-13.2deg;animation-delay:-3.28s"/><path d="M4.36 16.42L4.25 16.46L4.17 16.55L4.13 16.65L4.14 16.78L4.32 17.23L4.65 17.85L4.89 18.20L5.23 18.62L5.65 19.01L6.03 19.31L6.54 19.62L7.14 19.90L8.03 20.14L8.60 20.21L9.07 20.22L9.96 20.11L10.58 19.94L11.12 19.71L11.67 19.40L12.08 19.09L12.29 18.89L11.22 18.87L10.30 18.77L9.24 18.58L8.24 18.32L7.43 18.04L6.54 17.65L5.64 17.18L4.54 16.46L4.36 16.42Z" fill="#ff862b" style="--close:17.3deg;--open:-11.7deg;animation-delay:-3.37s"/><path d="M4.37 13.92L4.24 13.99L4.19 14.05L4.15 14.29L4.24 14.98L4.39 15.59L4.59 16.15L4.91 16.77L5.26 17.30L5.62 17.73L5.95 18.05L6.55 18.54L6.96 18.79L7.42 19.03L7.80 19.19L8.48 19.39L9.05 19.49L9.59 19.53L10.41 19.48L11.07 19.36L11.71 19.16L12.30 18.88L11.18 18.56L10.12 18.16L9.05 17.65L8.12 17.11L7.34 16.58L6.53 15.95L5.63 15.12L4.61 13.99L4.50 13.93L4.37 13.92Z" fill="#ff9932" style="--close:15.0deg;--open:-10.2deg;animation-delay:-3.46s"/><path d="M5.16 11.24L5.02 11.30L4.96 11.36L4.89 11.52L4.76 12.51L4.76 13.15L4.83 13.81L5.01 14.62L5.23 15.22L5.55 15.87L5.92 16.45L6.27 16.90L6.72 17.37L7.31 17.86L7.74 18.14L8.41 18.49L8.80 18.65L9.59 18.89L10.30 19L11.07 19.04L11.84 18.98L12.30 18.88L11.44 18.37L10.32 17.59L9.51 16.93L9.03 16.49L8.30 15.75L7.50 14.81L6.62 13.58L5.97 12.46L5.44 11.37L5.32 11.26L5.16 11.24Z" fill="#ffab3b" style="--close:12.7deg;--open:-8.7deg;animation-delay:-3.55s"/><path d="M6.75 8.58L6.62 8.64L6.51 8.77L6.20 9.44L5.94 10.22L5.75 11.17L5.71 11.72L5.74 12.67L5.86 13.45L6.03 14.10L6.32 14.85L6.62 15.44L6.96 15.96L7.42 16.55L8.06 17.19L8.54 17.57L9.13 17.96L9.78 18.29L10.23 18.48L11.01 18.71L11.66 18.83L12.30 18.88L11.35 17.88L10.47 16.83L9.69 15.70L8.99 14.52L8.28 13.03L7.75 11.60L7.38 10.26L7.08 8.77L6.95 8.62L6.75 8.58Z" fill="#ffbe49" style="--close:10.4deg;--open:-7.2deg;animation-delay:-3.64s"/><path d="M9.25 6.19L9.11 6.24L8.98 6.36L8.28 7.25L7.82 8.01L7.39 8.98L7.13 9.86L6.98 10.82L6.94 11.39L6.95 11.97L7.05 12.90L7.29 13.87L7.56 14.59L7.99 15.45L8.50 16.21L9.16 16.98L9.71 17.47L10.40 17.98L11.18 18.43L11.81 18.71L12.31 18.87L11.59 17.58L10.98 16.26L10.45 14.84L10.04 13.39L9.70 11.65L9.51 9.88L9.49 8.30L9.61 6.47L9.57 6.35L9.49 6.26L9.38 6.20L9.25 6.19Z" fill="#ffd057" style="--close:8.1deg;--open:-5.7deg;animation-delay:-3.73s"/><path d="M12.66 4.35L12.48 4.41L12.05 4.68L11.20 5.34L10.52 6.03L9.88 6.84L9.36 7.69L8.92 8.65L8.66 9.46L8.43 10.56L8.36 11.40L8.40 12.52L8.55 13.47L8.85 14.55L9.17 15.32L9.59 16.11L10.29 17.09L10.94 17.81L11.58 18.36L12.05 18.71L12.31 18.86L11.91 17.27L11.64 15.67L11.48 14.11L11.44 12.43L11.49 11.34L11.58 10.44L11.72 9.37L11.91 8.38L12.13 7.45L12.39 6.50L13 4.76L13 4.60L12.93 4.47L12.80 4.38L12.66 4.35Z" fill="#ffdd76" style="--close:5.8deg;--open:-4.2deg;animation-delay:-3.82s"/><path d="M16.79 3.36L15.90 3.64L15.14 3.97L14.20 4.50L13.26 5.18L12.75 5.62L12.11 6.30L11.49 7.10L10.91 8.05L10.42 9.16L10.14 10.02L9.95 10.88L9.83 11.99L9.83 12.96L9.96 14.11L10.21 15.17L10.49 15.98L10.87 16.82L11.39 17.70L11.90 18.40L12.31 18.87L12.35 17L12.52 15.19L12.82 13.39L13.27 11.61L13.60 10.56L13.96 9.58L14.36 8.62L14.83 7.63L15.39 6.58L15.86 5.78L16.48 4.82L17.16 3.85L17.19 3.67L17.12 3.50L16.98 3.39L16.79 3.36Z" fill="#ffe89d" style="--close:3.5deg;--open:-2.7deg;animation-delay:-3.91s"/><path d="M21.38 3.50L20.41 3.57L19.18 3.79L18.18 4.08L16.98 4.58L15.88 5.21L14.84 5.98L14.04 6.73L13.31 7.58L12.65 8.54L12.08 9.62L11.60 10.84L11.35 11.81L11.18 12.83L11.11 14.09L11.20 15.33L11.37 16.31L11.60 17.15L11.83 17.81L12.11 18.46L12.32 18.85L12.86 16.96L13.23 15.90L13.65 14.84L14.32 13.38L15.31 11.55L15.99 10.47L16.60 9.59L17.26 8.71L18.05 7.76L18.72 7.01L19.65 6.07L20.74 5.06L21.89 4.10L21.95 3.99L21.97 3.86L21.94 3.74L21.88 3.63L21.69 3.51L21.38 3.50Z" fill="#fff3c4" style="--close:1.2deg;--open:-1.2deg;animation-delay:-4.00s"/></svg></span>
@@ -372,14 +362,15 @@
 
       <div class="wrap">
         <aside class="alpha" aria-labelledby="alpha-title" data-reveal>
-          <p id="alpha-title" class="alpha-title"><span class="pill-dot" aria-hidden="true"></span>This is 1.0.0-alpha.1, for friends and family.</p>
-          <p>Expect rough edges, and expect things to change between alphas. Back up your vault before you rely on it: set up Backups in Settings. The installers are not signed with an Apple or Microsoft certificate yet, so your system asks you to say you mean it, once.</p>
+          <p id="alpha-title" class="alpha-title"><span class="pill-dot" aria-hidden="true"></span>Jatayu is in alpha.</p>
+          <p>Expect rough edges, and expect things to change between releases. Back up your vault before you rely on it: set up Backups in Settings. The installers are not signed with an Apple or Microsoft certificate yet, so your system asks you to confirm, once.</p>
         </aside>
 
         <ul class="platforms" role="list">
           <li class="platform" data-reveal>
             <h3>macOS</h3>
-            <p class="platform-req">Apple silicon &middot; <code>.dmg</code></p>
+            <p class="platform-req">macOS 11 or later &middot; Apple silicon</p>
+            <p class="platform-files"><a class="file" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_aarch64.dmg">Download .dmg</a></p>
             <p>Drag Jatayu to Applications. If it is refused the first time, allow it in System Settings &rarr; Privacy &amp; Security &rarr; <strong>Open Anyway</strong>.</p>
             <details>
               <summary>If macOS still refuses</summary>
@@ -389,28 +380,30 @@
           </li>
           <li class="platform" data-reveal>
             <h3>Windows</h3>
-            <p class="platform-req"><code>.msi</code> or <code>-setup.exe</code></p>
+            <p class="platform-req">x64</p>
+            <p class="platform-files"><a class="file" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64-setup.exe">Download .exe</a><a class="file" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64_en-US.msi">.msi</a></p>
             <p>SmartScreen warns about an unknown publisher: choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
           </li>
           <li class="platform" data-reveal>
             <h3>Linux</h3>
-            <p class="platform-req"><code>.deb</code>, <code>.rpm</code> or AppImage</p>
-            <p>Needs glibc 2.38 or newer: Ubuntu 24.04, Fedora 39, Debian 13 and later.</p>
+            <p class="platform-req">x86_64 &middot; glibc 2.38 or newer</p>
+            <p class="platform-files"><a class="file" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.deb">Download .deb</a><a class="file" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x86_64.rpm">.rpm</a><a class="file" href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.AppImage">AppImage</a></p>
+            <p>Ubuntu 24.04, Debian 13, Fedora 39 or anything newer: the <code>.deb</code> for Ubuntu and Debian, the <code>.rpm</code> for Fedora.</p>
           </li>
         </ul>
 
         <div class="cta-row center" data-reveal>
-          <a class="btn btn-primary btn-large" href="https://github.com/harigov/jatayu/releases">
-            Download from GitHub Releases
+          <a class="btn btn-ghost" href="https://github.com/harigov/jatayu/releases">
+            All releases
             <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </a>
-          <a class="btn btn-ghost btn-large" href="https://github.com/harigov/jatayu#building">Build from source</a>
+          <a class="btn btn-ghost" href="https://github.com/harigov/jatayu#building">Build from source</a>
         </div>
 
         <div class="get-more" data-reveal>
           <details>
             <summary>Check a download</summary>
-            <p>Each release lists a SHA-256 sum for every file, and GitHub keeps a signed record that this repository&rsquo;s release workflow built it:</p>
+            <p>Each release lists a SHA-256 sum for every file in <a href="https://github.com/harigov/jatayu/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>, and GitHub keeps a signed record that this repository&rsquo;s release workflow built it:</p>
             <pre><code>sha256sum -c SHA256SUMS.txt --ignore-missing
 gh attestation verify &lt;file&gt; --repo harigov/jatayu</code></pre>
           </details>
@@ -429,7 +422,7 @@ gh attestation verify &lt;file&gt; --repo harigov/jatayu</code></pre>
         <img src="assets/brand/tile-feathers.svg" width="40" height="40" alt="">
         <div>
           <p class="wordmark footer-name">Jatayu</p>
-          <p class="footer-tag">The assistant who knows you, always beside you.</p>
+          <p class="footer-tag">A private assistant for everything you do.</p>
         </div>
       </div>
       <nav aria-label="Project links">
@@ -440,7 +433,7 @@ gh attestation verify &lt;file&gt; --repo harigov/jatayu</code></pre>
           <li><a href="https://github.com/harigov/jatayu/blob/main/THIRD-PARTY-NOTICES.md">Third-party notices</a></li>
         </ul>
       </nav>
-      <p class="footer-note">Made with care, to be kept by the person who uses it. This page has no cookies, no analytics and no trackers. Set in Inter and Source Sans&nbsp;3.</p>
+      <p class="footer-note">This page has no cookies, no analytics and no trackers. Set in Inter and Source Sans&nbsp;3.</p>
     </div>
   </footer>
 </body>

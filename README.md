@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/a8d50b7c-cfbe-44e7-a051-aed9b2603351
   Linux x86_64 with glibc 2.38+, also as an
   <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x86_64.rpm">.rpm</a> or
   <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.AppImage">AppImage</a><br>
-  Unsigned alpha builds: see <a href="#install-a-release">Install a release</a> to open one and check it ·
+  Free and open source · <a href="#install-a-release">Opening an unsigned build</a> ·
   <a href="https://github.com/harigov/jatayu/releases">All releases</a>
 </sub></p>
 
@@ -41,8 +41,8 @@ is a desktop app for macOS, Windows and Linux, built from a Rust core, a
   iCalendar, CSV and OPML.
 - **Free and open source,** under the [MIT licence](#licence).
 
-> **Status: 1.0.0-alpha.1**, an alpha for friends and family. Expect rough
-> edges, and expect things to change between alphas. **Back up your vault**
+> **Status: alpha.** Expect rough edges, and expect things to change between
+> releases. **Back up your vault**
 > before you rely on it, with Settings → Backup (see
 > [Backups and restore](#backups-and-restore)).
 
