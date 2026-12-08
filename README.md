@@ -4,6 +4,21 @@
 
 https://github.com/user-attachments/assets/a8d50b7c-cfbe-44e7-a051-aed9b2603351
 
+<p align="center">
+  <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_aarch64.dmg"><img src="docs/assets/download-macos.svg" alt="Download for macOS (.dmg)" height="60"></a>
+  <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64-setup.exe"><img src="docs/assets/download-windows.svg" alt="Download for Windows (.exe)" height="60"></a>
+  <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.deb"><img src="docs/assets/download-linux.svg" alt="Download for Linux (.deb)" height="60"></a>
+</p>
+<p align="center"><sub>
+  macOS 11+ on Apple silicon · Windows x64, also as an
+  <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64_en-US.msi">.msi</a> ·
+  Linux x86_64 with glibc 2.38+, also as an
+  <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x86_64.rpm">.rpm</a> or
+  <a href="https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.AppImage">AppImage</a><br>
+  Unsigned alpha builds: see <a href="#install-a-release">Install a release</a> to open one and check it ·
+  <a href="https://github.com/harigov/jatayu/releases">All releases</a>
+</sub></p>
+
 *The launch film (2:42): a week with Sam Weatherby, an illustrator in Lisbon.
 Jatayu plans their week, talks through a podcast and a novel, takes meeting
 notes, drafts a reply to a client, and reads proposals in their files before
@@ -112,16 +127,20 @@ Press `?` in any app for its keyboard shortcuts. All of them are defined in
 
 ## Install a release
 
-Releases are built by hand and published as GitHub **prereleases** on this
-repository's Releases page. **If no 1.0 build is listed there yet, build from
-source** (see [Building](#building)). The older `0.1.0` prerelease is not a
-1.0 build.
+These links always download from the newest release. Older builds are on the
+[Releases page](https://github.com/harigov/jatayu/releases). Releases are built
+by hand; the version is in each release's title.
 
-| Platform | Files | Notes |
+| Platform | Download | Notes |
 |---|---|---|
-| macOS 11 or later, **Apple silicon only** | `.dmg` | No Intel build |
-| Windows, **x64 only** | `.msi` or `-setup.exe` | Downloads WebView2 during install if it is missing |
-| Linux, **x86_64 only**, glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39 or newer) | `.deb`, `.rpm`, `.AppImage` | Needs the runtime libraries below |
+| macOS 11 or later, **Apple silicon only** | [`.dmg`](https://github.com/harigov/jatayu/releases/latest/download/Jatayu_aarch64.dmg) | No Intel build |
+| Windows, **x64 only** | [`-setup.exe`](https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64-setup.exe) · [`.msi`](https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x64_en-US.msi) | Downloads WebView2 during install if it is missing |
+| Linux, **x86_64 only**, glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39 or newer) | [`.deb`](https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.deb) · [`.rpm`](https://github.com/harigov/jatayu/releases/latest/download/Jatayu_x86_64.rpm) · [`.AppImage`](https://github.com/harigov/jatayu/releases/latest/download/Jatayu_amd64.AppImage) | Needs the runtime libraries below |
+
+Each release carries every installer twice, with the same bytes: under the
+name these links use, and under a name with the version in it. If a link
+fails, take the installer from the Releases page or build from source (see
+[Building](#building)).
 
 There are no ARM builds for Linux or Windows, and the phone apps are not
 released (see [Phones](#phones)). On Linux, the `.deb` depends on
@@ -130,7 +149,8 @@ released (see [Phones](#phones)). On Linux, the `.deb` depends on
 `.rpm` depends on `webkit2gtk4.1`, `gtk3`, `vulkan-loader`, `pipewire-libs`
 and `alsa-lib`.
 
-**Check the download.** Every release carries `SHA256SUMS.txt` and a GitHub
+**Check the download.** Every release carries
+[`SHA256SUMS.txt`](https://github.com/harigov/jatayu/releases/latest/download/SHA256SUMS.txt) and a GitHub
 build attestation for each file. The attestation is the check that still means
 something if the release page itself were tampered with.
 
