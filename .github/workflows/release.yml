@@ -551,6 +551,27 @@ jobs:
             g=$(printf '%s' "$f" | sed 's/[^A-Za-z0-9._-]/./g')
             [ "$f" = "$g" ] || mv -- "$f" "$g"
           done
+          # A copy of each installer under a name without the version, so
+          # .../releases/latest/download/<name> -- the README's download
+          # links -- always fetches the newest one. The versioned files stay
+          # for anyone who wants to see what they have. The glob is expanded
+          # once, before the loop, so it never sees the copies it makes.
+          for f in *; do
+            case "$f" in
+              *_aarch64.dmg)    fixed=Jatayu_aarch64.dmg ;;
+              *_x64-setup.exe)  fixed=Jatayu_x64-setup.exe ;;
+              *_x64_en-US.msi)  fixed=Jatayu_x64_en-US.msi ;;
+              *_amd64.deb)      fixed=Jatayu_amd64.deb ;;
+              *.x86_64.rpm)     fixed=Jatayu_x86_64.rpm ;;
+              *_amd64.AppImage) fixed=Jatayu_amd64.AppImage ;;
+              *) continue ;;
+            esac
+            if [ -e "$fixed" ]; then
+              echo "::error::more than one installer would be copied to $fixed" >&2
+              exit 1
+            fi
+            cp -- "$f" "$fixed"
+          done
           # Written outside dist first, so the glob cannot include it.
           sha256sum -- * > ../SHA256SUMS.txt
           mv ../SHA256SUMS.txt .
@@ -590,6 +611,11 @@ jobs:
 
           Verify a download against `SHA256SUMS.txt` before installing it.
 
+          Each installer is here twice, with the same bytes: under its
+          versioned name, and under a name without the version
+          (`Jatayu_aarch64.dmg`, `Jatayu_x64-setup.exe`, ...) that the
+          README's download links use to always fetch the newest release.
+
           The browser extension comes as `jatayu-extension-chrome-<version>.zip`
           and `jatayu-extension-firefox-<version>.zip`. For Chrome, Edge or
           Brave, unzip it, open the extensions page, turn on Developer mode and
@@ -628,14 +654,18 @@ jobs:
           else
             flags=(--title "Jatayu $VERSION" --target "$GITHUB_SHA"
                    --notes "$notes" --generate-notes)
+            # Alphas and betas are published as ordinary releases, not
+            # pre-releases: GitHub never counts a pre-release as the latest
+            # release, and the README's download links go through
+            # .../releases/latest/download/. The title still says
+            # "1.0.0-alpha.1". --latest because a newly created release is
+            # the newest build, whatever GitHub would guess from the tags; a
+            # draft gets the "Set as the latest release" box when published.
             if [ "$MODE" = draft ]; then
               flags+=(--draft)
+            else
+              flags+=(--latest)
             fi
-            # 0.x and any pre-release version (1.0.0-alpha.1) is not a
-            # stable release, whatever the tag says.
-            case "$VERSION" in
-              0.*|*-*) flags+=(--prerelease) ;;
-            esac
             gh release create "$TAG" "${flags[@]}" dist/*
           fi
 
