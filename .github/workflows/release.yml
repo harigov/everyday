@@ -73,6 +73,8 @@ jobs:
           PLATFORMS: ${{ inputs.platforms }}
           RELEASE: ${{ inputs.release }}
           TAG_INPUT: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }} # to look for a release already at the tag
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
@@ -124,6 +126,19 @@ jobs:
           # that is not plainly a tag rather than finding out later.
           if ! printf '%s' "$tag" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/+-]*$'; then
             echo "::error::refusing tag '$tag': expected letters, digits and . _ / + -" >&2
+            exit 1
+          fi
+
+          # A release that already exists cannot take this run's files:
+          # every installer and extension zip is named after the version, and
+          # an asset already published is never replaced (see "Create
+          # release"). Found out here, before the builds, not after 45
+          # minutes of them -- as on Dec 8 2026, when two runs at
+          # 1.0.0-alpha.1 built everything and then could not publish it.
+          # A draft is invisible to this read-only token, so a clash with
+          # one is still caught at the end.
+          if [ "$RELEASE" != none ] && gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::release $tag already exists, and its files would have the same names as this run's. Bump the version first (Cargo.toml, tauri.conf.json and the other numbers checked above), or give another tag." >&2
             exit 1
           fi
 
