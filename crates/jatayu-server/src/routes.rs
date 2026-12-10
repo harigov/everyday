@@ -681,22 +681,28 @@ async fn pair(
     if transport == Transport::Socket {
         return Err(CommandError::new("forbidden", "pair over the network, not the socket").into());
     }
-    // The code first, without spending it: the password is never tried for
-    // somebody who has no code, and a mistyped one does not burn the code.
-    let found = if server.host.is_multi() {
-        server.registry.check_code(&body.code, source)?
-    } else {
-        server.registry.check_code(&body.code, None)?
+    // A code is somebody's on a shared server -- minted for one person, so
+    // the device it buys is theirs -- and throttled by where it was sent
+    // from, so one address guessing cannot lock everybody else out of
+    // pairing. A personal server keeps the one global bucket it always had.
+    let throttle = if server.host.is_multi() { source } else { None };
+    // The code first, taken out while the password is checked: the password
+    // is never tried for somebody who has no code, nothing minted meanwhile
+    // can replace it, and a mistyped password puts it back -- as does this
+    // request being dropped mid-check, which is what the guard is for.
+    let mut held = HeldCode {
+        registry: &server.registry,
+        code: &body.code,
+        taken: Some(server.registry.take_code(&body.code, throttle)?),
     };
-    if !found.password_free {
-        server.host.confirm_pairing_password(found.owner, body.password.as_deref(), source).await?;
+    let taken = held.taken.expect("just taken");
+    if !taken.password_free {
+        server.host.confirm_pairing_password(taken.owner, body.password.as_deref(), source).await?;
     }
+    held.taken = None;
     if server.host.is_multi() {
-        // A code is somebody's -- minted for one person, so the device it
-        // buys is theirs -- and throttled by where it was sent from, so one
-        // address guessing cannot lock everybody else out of pairing.
         let (token, device_id, owner) =
-            server.registry.pair_user(&body.code, &body.device_name, body.scopes, source)?;
+            server.registry.pair_taken(taken, &body.device_name, body.scopes, throttle)?;
         // A code that belonged to nobody would have bought a device that
         // reaches nothing. Not left on the list.
         let Some(user) = owner else {
@@ -706,8 +712,26 @@ async fn pair(
         let handle = server.host.backend().and_then(|b| b.by_id(&user)).map(|e| e.handle);
         return Ok(Json(Paired { token, device_id, protocol: PROTOCOL, user: handle }));
     }
-    let (token, device_id) = server.registry.pair(&body.code, &body.device_name, body.scopes)?;
+    let (token, device_id, _) =
+        server.registry.pair_taken(taken, &body.device_name, body.scopes, throttle)?;
     Ok(Json(Paired { token, device_id, protocol: PROTOCOL, user: None }))
+}
+
+/// A pairing code taken out while its password is checked, put back when it
+/// is dropped still holding it: a wrong password, or a request that went away
+/// before the answer.
+struct HeldCode<'a> {
+    registry: &'a crate::auth::Registry,
+    code: &'a str,
+    taken: Option<crate::auth::CodeFor>,
+}
+
+impl Drop for HeldCode<'_> {
+    fn drop(&mut self) {
+        if let Some(taken) = self.taken.take() {
+            self.registry.put_back(self.code, taken);
+        }
+    }
 }
 
 /// `POST /v1/login`: sign in by name and password. See [`Host::login`], which

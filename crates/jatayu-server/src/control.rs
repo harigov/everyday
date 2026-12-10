@@ -43,8 +43,17 @@ use std::time::Duration;
 
 /// Where the control socket for `vault` lives: beside its local socket, in
 /// the same owner-only directory.
+///
+/// Named after the vault's canonical path, so `--vault Vault` run from the
+/// home directory, `--vault ~/Vault/` and a path through a symlink all find
+/// the same server -- the directory is a hash of the path, and the server and
+/// `jatayu pair` are each handed the path however somebody typed it.
 pub fn socket_path(vault: &Path) -> PathBuf {
-    crate::socket_path(vault).with_file_name("control.sock")
+    crate::socket_path(&canonical(vault)).with_file_name("control.sock")
+}
+
+fn canonical(vault: &Path) -> PathBuf {
+    std::fs::canonicalize(vault).unwrap_or_else(|_| vault.to_path_buf())
 }
 
 /// Every place a server of `vault` may have put its control socket, the one
@@ -58,7 +67,8 @@ pub fn socket_path(vault: &Path) -> PathBuf {
 /// would have put it would find nothing.
 pub fn socket_paths(vault: &Path) -> Vec<PathBuf> {
     let mut paths = vec![socket_path(vault)];
-    let spare = std::env::temp_dir().join(crate::socket_dir_name(vault)).join("control.sock");
+    let spare =
+        std::env::temp_dir().join(crate::socket_dir_name(&canonical(vault))).join("control.sock");
     if !paths.contains(&spare) {
         paths.push(spare);
     }
@@ -127,11 +137,34 @@ impl Pairing {
     }
 }
 
-/// Answer on `path` until the returned sender says stop, or is dropped.
-pub async fn serve(
-    path: PathBuf,
-    pairing: Pairing,
-) -> CommandResult<tokio::sync::watch::Sender<bool>> {
+/// A control socket being answered. Dropping it stops answering, as
+/// [`Answering::stop`] does; [`Answering::stop_and_wait`] also waits until
+/// the socket is gone, for a caller about to answer at the same path.
+pub struct Answering {
+    stop: tokio::sync::watch::Sender<bool>,
+    done: tokio::task::JoinHandle<()>,
+}
+
+impl Answering {
+    pub fn stop(self) {
+        let _ = self.stop.send(true);
+    }
+
+    pub async fn stop_and_wait(self) {
+        let _ = self.stop.send(true);
+        let _ = self.done.await;
+    }
+}
+
+/// Answer on `path` until told to stop.
+///
+/// Refused when something is already answering there: one vault has one
+/// process serving it, and a second -- one that opened the vault read-only
+/// beside it, say -- must not take `jatayu pair` over from the first. A
+/// socket nobody answers on is one left by a process that went away, and is
+/// replaced. Waits a moment before deciding, because the one answering may
+/// be this process's own, on its way out of a restart.
+pub async fn serve(path: PathBuf, pairing: Pairing) -> CommandResult<Answering> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let io = |e: std::io::Error| CommandError::new("io", format!("{}: {e}", path.display()));
     if let Some(parent) = path.parent() {
@@ -139,16 +172,25 @@ pub async fn serve(
             .map_err(|e| CommandError::new("io", format!("{}: {e}", parent.display())))?;
         crate::refuse_a_shared_directory(parent)?;
     }
-    // Left by a process that crashed, it would refuse the bind; a live one
-    // would be answering, and two things serving one vault is already refused
-    // by the vault's own lock.
+    let mut tries = 0;
+    while std::os::unix::net::UnixStream::connect(&path).is_ok() {
+        tries += 1;
+        if tries >= 20 {
+            return Err(CommandError::new(
+                "busy",
+                "another process is already answering `jatayu pair` for this vault",
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let _ = std::fs::remove_file(&path);
     let listener = tokio::net::UnixListener::bind(&path).map_err(io)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
-    let owner = std::fs::metadata(&path).map_err(io)?.uid();
+    let made = std::fs::metadata(&path).map_err(io)?;
+    let (owner, mine) = (made.uid(), (made.dev(), made.ino()));
 
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    tokio::spawn(async move {
+    let done = tokio::spawn(async move {
         loop {
             let accepted = tokio::select! {
                 // A dropped sender is a stop too: the owner went away.
@@ -167,9 +209,14 @@ pub async fn serve(
                 }
             });
         }
-        let _ = std::fs::remove_file(&path);
+        drop(listener);
+        // Only the socket this bound. One made at the same path since -- a
+        // restart that did not wait for this -- is somebody else's to remove.
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| (m.dev(), m.ino()) == mine) {
+            let _ = std::fs::remove_file(&path);
+        }
     });
-    Ok(stop)
+    Ok(Answering { stop, done })
 }
 
 async fn answer_one(
@@ -314,6 +361,69 @@ mod tests {
         let plain = shared.join("plain");
         std::fs::write(&plain, b"").unwrap();
         assert!(!ours(&plain));
+    }
+
+    #[test]
+    fn however_the_vault_is_written_its_socket_is_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&vault, &linked).unwrap();
+        let want = socket_path(&vault);
+        assert_eq!(socket_path(&vault.join(".")), want);
+        assert_eq!(socket_path(&dir.path().join("vault/../vault")), want);
+        assert_eq!(socket_path(&linked), want);
+    }
+
+    #[tokio::test]
+    async fn a_socket_somebody_answers_on_is_not_taken_over_and_a_restart_keeps_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("run");
+        let path = run.join("control.sock");
+        std::fs::create_dir(&run).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let server = test_server();
+        let pairing = || Pairing {
+            server: server.clone(),
+            listen: "127.0.0.1:7397".parse().unwrap(),
+            on_invite: None,
+        };
+
+        let first = serve(path.clone(), pairing()).await.unwrap();
+        let e = serve(path.clone(), pairing()).await.err().expect("a second one refused");
+        assert_eq!(e.code, "busy");
+
+        // Stopped without waiting, then started again at once: the old one
+        // going away must not take the new one's socket with it.
+        first.stop();
+        let second = serve(path.clone(), pairing()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let asked = path.clone();
+        let answer =
+            tokio::task::spawn_blocking(move || ask(&asked, &Request::Ping)).await.unwrap();
+        assert!(answer.is_some_and(|a| a.is_ok()), "the restarted socket was removed");
+
+        second.stop_and_wait().await;
+        assert!(!path.exists(), "a stopped socket was left behind");
+    }
+
+    fn test_server() -> Arc<Server> {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(crate::Registry::open(dir.path().join("devices.json")).unwrap());
+        // The registry has read its file; the directory can go.
+        drop(dir);
+        Server::new(
+            Arc::new(jatayu_service::Service::new()),
+            registry,
+            Arc::new(crate::Broadcaster::new()),
+            "Test".into(),
+            String::new(),
+            true,
+        )
     }
 
     #[test]

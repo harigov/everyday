@@ -564,7 +564,11 @@ pub(crate) fn users(cli: &Cli, cmd: &UsersCmd) -> Result<()> {
             }
             let host = match host {
                 Some(host) => host_with_port(host, *port),
-                None => match jatayu_server::addresses::advertisable().first() {
+                None => match jatayu_server::addresses::advertisable_for(
+                    std::net::SocketAddr::from(([0, 0, 0, 0], *port)),
+                )
+                .first()
+                {
                     Some(ip) => host_with_port(&ip.to_string(), *port),
                     None => {
                         eprintln!(

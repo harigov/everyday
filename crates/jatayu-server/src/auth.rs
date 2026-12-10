@@ -237,7 +237,9 @@ struct PairingCode {
     password_free: bool,
 }
 
-/// Whose a pairing code is and what it needs, found without spending it.
+/// Whose a pairing code is and what it needs: what [`Registry::take_code`]
+/// answers, holding the code out of the outstanding ones until it is spent
+/// ([`Registry::pair_taken`]) or put back ([`Registry::put_back`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CodeFor {
     /// The person it was minted for on a shared server; `None` for the
@@ -247,6 +249,8 @@ pub struct CodeFor {
     pub desktop: bool,
     /// Whether it may be spent without the vault's password.
     pub password_free: bool,
+    /// When it was minted, so one put back expires when it always would have.
+    issued: Instant,
 }
 
 #[derive(Default)]
@@ -521,22 +525,52 @@ impl Registry {
         self.pairing.lock().unwrap().as_ref().is_some_and(|p| p.issued.elapsed() < CODE_TTL)
     }
 
-    /// Is `code` one outstanding, and whose? Without spending it.
+    /// Take `code` out of the outstanding ones, saying whose it is and what
+    /// it needs, without issuing anything yet.
     ///
     /// The first half of pairing, which asks for the vault's password
-    /// between finding the code and spending it: a mistyped password must
-    /// not burn a code somebody has to walk back to the other screen for, and
-    /// the password must not be tried at all for somebody who has no code --
-    /// so this comes first, and counts a wrong code against `source` exactly
-    /// as [`Registry::pair_user`] does. A right one is not counted here; the
-    /// spend that follows counts it.
-    pub fn check_code(&self, code: &str, source: Option<IpAddr>) -> CommandResult<CodeFor> {
+    /// between finding the code and spending it. Taken rather than looked at,
+    /// so that nothing minted meanwhile -- another `jatayu pair`, the pane's
+    /// button -- can replace it while the password is checked and turn a
+    /// right password into "that code is not valid". A wrong password must
+    /// not burn the code either, so the caller puts it back
+    /// ([`Registry::put_back`]) unless it goes on to spend it
+    /// ([`Registry::pair_taken`]). A wrong code is counted against `source`
+    /// here exactly as [`Registry::pair_user`] counts it, and the password is
+    /// never tried for somebody who has no code.
+    pub fn take_code(&self, code: &str, source: Option<IpAddr>) -> CommandResult<CodeFor> {
         self.refuse_a_locked_out_source(source)?;
-        match self.find_code(code, false) {
+        match self.find_code(code) {
             Some(found) => Ok(found),
             None => {
                 self.pair_outcome(source, false);
                 Err(CommandError::new("bad_code", "that pairing code is not valid"))
+            }
+        }
+    }
+
+    /// Put back a code [`Registry::take_code`] took and nobody spent, as it
+    /// was: same code, same expiry. Unless something was minted in its place
+    /// meanwhile -- the newer offer stands -- or it has expired.
+    pub fn put_back(&self, code: &str, taken: CodeFor) {
+        if taken.issued.elapsed() >= CODE_TTL {
+            return;
+        }
+        let again = PairingCode {
+            code: code.to_string(),
+            issued: taken.issued,
+            desktop: taken.desktop,
+            password_free: taken.password_free,
+        };
+        match taken.owner {
+            None => {
+                let mut personal = lock(&self.pairing);
+                if personal.is_none() {
+                    *personal = Some(again);
+                }
+            }
+            Some(user) => {
+                lock(&self.user_pairing).entry(user).or_insert(again);
             }
         }
     }
@@ -587,13 +621,20 @@ impl Registry {
         scopes: Vec<Scope>,
         source: Option<IpAddr>,
     ) -> CommandResult<(String, String, Option<UserId>)> {
-        self.refuse_a_locked_out_source(source)?;
+        let taken = self.take_code(code, source)?;
+        self.pair_taken(taken, name, scopes, source)
+    }
 
-        let spent = self.find_code(code, true);
-        let Some(CodeFor { owner, desktop, .. }) = spent else {
-            self.pair_outcome(source, false);
-            return Err(CommandError::new("bad_code", "that pairing code is not valid"));
-        };
+    /// Issue the device a code [`Registry::take_code`] took: the second half
+    /// of [`Registry::pair_user`].
+    pub fn pair_taken(
+        &self,
+        taken: CodeFor,
+        name: &str,
+        scopes: Vec<Scope>,
+        source: Option<IpAddr>,
+    ) -> CommandResult<(String, String, Option<UserId>)> {
+        let CodeFor { owner, desktop, .. } = taken;
         self.pair_outcome(source, true);
 
         // A pairing request that asks for nothing is asking for a desktop
@@ -624,10 +665,10 @@ impl Registry {
         Ok((token, id, owner))
     }
 
-    /// Find the code among those outstanding, and with `spend` spend it:
-    /// who it was for and what it allows. Every code is compared, in
-    /// constant time, whether or not an earlier one matched.
-    fn find_code(&self, code: &str, spend: bool) -> Option<CodeFor> {
+    /// Find the code among those outstanding and take it out: who it was
+    /// for and what it allows. Every code is compared, in constant time,
+    /// whether or not an earlier one matched.
+    fn find_code(&self, code: &str) -> Option<CodeFor> {
         let mut personal = lock(&self.pairing);
         let mut people = lock(&self.user_pairing);
         // Expired codes are of no use to anybody; forgetting them here keeps
@@ -642,6 +683,7 @@ impl Registry {
                     owner: None,
                     desktop: p.desktop,
                     password_free: p.password_free,
+                    issued: p.issued,
                 });
             }
         }
@@ -652,13 +694,11 @@ impl Registry {
                     owner: Some(*user),
                     desktop: p.desktop,
                     password_free: p.password_free,
+                    issued: p.issued,
                 });
             }
         }
-        if !spend {
-            return found;
-        }
-        // Single use, whatever happens next.
+        // Single use: out of the outstanding ones until spent or put back.
         match found.map(|f| f.owner) {
             Some(None) => *personal = None,
             Some(Some(user)) => {
@@ -1239,6 +1279,45 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = Arc::new(Registry::open(dir.path().join("devices.json")).unwrap());
         (registry, dir)
+    }
+
+    #[test]
+    fn a_code_taken_for_its_password_check_is_held_and_put_back_as_it_was() {
+        let (registry, _dir) = registry();
+        let code = registry.new_pairing_code();
+        let taken = registry.take_code(&code, None).unwrap();
+        assert!(!taken.password_free && taken.owner.is_none());
+        // Held: nobody else can spend it while its password is checked.
+        assert!(!registry.pairing_open());
+        assert!(registry.pair(&code, "Thief", vec![Scope::All]).is_err());
+
+        // A wrong password puts it back, still good.
+        registry.put_back(&code, taken);
+        let taken = registry.take_code(&code, None).unwrap();
+        let (token, _, owner) = registry.pair_taken(taken, "Phone", vec![], None).unwrap();
+        assert!(!token.is_empty() && owner.is_none());
+        assert!(registry.take_code(&code, None).is_err(), "spent twice");
+    }
+
+    #[test]
+    fn a_code_minted_while_another_was_held_is_not_replaced_by_it() {
+        let (registry, _dir) = registry();
+        let old = registry.new_pairing_code();
+        let taken = registry.take_code(&old, None).unwrap();
+        let newer = registry.new_pairing_code();
+        registry.put_back(&old, taken);
+        assert!(registry.take_code(&old, None).is_err(), "the held code displaced the newer");
+        assert!(registry.take_code(&newer, None).is_ok());
+    }
+
+    #[test]
+    fn only_the_apps_own_loopback_code_is_password_free() {
+        let (registry, _dir) = registry();
+        let own = registry.new_pairing_code_without_password();
+        let taken = registry.take_code(&own, None).unwrap();
+        assert!(taken.password_free && taken.desktop);
+        let shown = registry.new_pairing_code_as(true);
+        assert!(!registry.take_code(&shown, None).unwrap().password_free);
     }
 
     #[test]

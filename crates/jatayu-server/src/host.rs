@@ -928,7 +928,7 @@ impl Host {
     /// device went straight in: somebody who saw the link over a shoulder, or
     /// found it in a chat history within its five minutes, had the vault. Now
     /// adding a vault takes what opening it takes. The caller has already
-    /// found the code ([`Registry::check_code`]), so this is never a way to
+    /// taken the code ([`Registry::take_code`]), so this is never a way to
     /// try passwords without one.
     ///
     /// Guesses go through the unlock gate and its lockout, counted per

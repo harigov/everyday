@@ -42,7 +42,9 @@
   let invite = $state('')
   /** The vault's password, which pairing asks for as well as the code: a
    *  link on its own does not add a vault. Its own field rather than the
-   *  sign-in's, so switching between the two ways keeps neither. */
+   *  sign-in's, so switching between the two ways keeps neither. Not
+   *  required here: a vault made without a password asks for none, and the
+   *  other computer says so when one is missing. */
   let vaultPassword = $state('')
   /** This computer is a desk of theirs: the assistant may use its screen and
    *  keys while they sit at it. On for the desktop app, which is one; off for
@@ -107,7 +109,7 @@
    *  whatever was pasted. */
   const pairLink = $derived(picked ? foundServerLink(picked, code) : link.trim())
   const ready = $derived(isPairingLink(link))
-  const pairReady = $derived((picked ? code.trim().length > 0 : ready) && vaultPassword.length > 0)
+  const pairReady = $derived(picked ? code.trim().length > 0 : ready)
   const loginReady = $derived(ready && user.trim().length > 0 && password.length > 0)
   const joinProblem = $derived.by(() => {
     if (password.length > 0 && password.length < 8) return 'Use at least 8 characters.'
@@ -314,6 +316,7 @@
       <input
         type="password"
         bind:value={vaultPassword}
+        placeholder="Leave empty if it has none"
         autocomplete="current-password"
         disabled={busy}
         onkeydown={(e) => e.key === 'Enter' && connect()}

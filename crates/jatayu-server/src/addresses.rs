@@ -98,16 +98,20 @@ pub fn machine_has(ip: &IpAddr) -> bool {
 
 /// Where to actually listen when asked to listen on `listen`.
 ///
-/// `listen` itself, unless it names an address this machine no longer has --
-/// the laptop's home-network address on somebody else's wifi, an address
-/// DHCP has since handed out differently, a tailnet that is down. Then every
-/// address of the same family, rather than failing to bind and leaving
-/// sharing off until somebody goes looking for why: the address was chosen
-/// to narrow where the vault answers, and an address that is not there
-/// narrows it to nowhere.
+/// `listen` itself, unless it names a network address this machine no
+/// longer has -- the home network's address on somebody else's wifi, one
+/// DHCP has since handed out differently. Then every address of the same
+/// family, rather than failing to bind and leaving sharing off until
+/// somebody goes looking for why. That is what an address chosen before the
+/// pane defaulted to every network usually is: the first one in the list,
+/// which nobody meant as a restriction.
+///
+/// Never for a tailnet address. Choosing one is choosing *only* the tailnet,
+/// and a laptop whose tailnet is down on a café's wifi must not answer on
+/// that wifi instead; it fails to bind and says so, as it always did.
 pub fn bindable(listen: SocketAddr) -> SocketAddr {
     let ip = listen.ip();
-    if ip.is_unspecified() || ip.is_loopback() || machine_has(&ip) {
+    if ip.is_unspecified() || ip.is_loopback() || is_tailnet(&ip) || machine_has(&ip) {
         return listen;
     }
     let every = match ip {
@@ -250,7 +254,9 @@ mod tests {
         assert_eq!(bindable(gone), "0.0.0.0:7397".parse().unwrap());
         let gone6: SocketAddr = "[2001:db8::fe]:7397".parse().unwrap();
         assert_eq!(bindable(gone6), "[::]:7397".parse().unwrap());
-        for kept in ["0.0.0.0:7397", "127.0.0.1:7397", "[::]:7397"] {
+        // Choosing the tailnet is choosing nothing else: not widened when it
+        // is down. 100.127.255.253 is in the range and on nobody's machine.
+        for kept in ["0.0.0.0:7397", "127.0.0.1:7397", "[::]:7397", "100.127.255.253:7397"] {
             let kept: SocketAddr = kept.parse().unwrap();
             assert_eq!(bindable(kept), kept);
         }

@@ -86,7 +86,7 @@ pub struct Sharing {
     /// long as the listener is (see [`jatayu_server::control`]). Dropping it
     /// stops it.
     #[cfg(unix)]
-    control: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
+    control: Mutex<Option<jatayu_server::control::Answering>>,
     /// The announcement on the local network, held for as long as the
     /// listener is. Never set for the loopback listener, and dropped (which
     /// withdraws it) wherever the listener stops.
@@ -276,8 +276,20 @@ impl Sharing {
 
     fn stop_control(&self) {
         #[cfg(unix)]
-        if let Some(stop) = self.control.lock().unwrap().take() {
-            let _ = stop.send(true);
+        if let Some(answering) = self.control.lock().unwrap().take() {
+            answering.stop();
+        }
+    }
+
+    /// [`Sharing::stop_control`], waiting until its socket is gone: for a
+    /// caller about to answer at the same path.
+    async fn stop_control_and_wait(&self) {
+        #[cfg(unix)]
+        {
+            let answering = self.control.lock().unwrap().take();
+            if let Some(answering) = answering {
+                answering.stop_and_wait().await;
+            }
         }
     }
 
@@ -294,7 +306,7 @@ impl Sharing {
     /// For a caller that is about to bind the same address. Signalling a
     /// shutdown is not the same as having shut down.
     pub async fn stop_and_wait(&self) {
-        self.stop_control();
+        self.stop_control_and_wait().await;
         *self.announcer.lock().unwrap() = None;
         *self.invitation.lock().unwrap() = None;
         self.listener.stop_and_wait().await;
