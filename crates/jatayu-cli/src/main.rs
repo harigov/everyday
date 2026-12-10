@@ -12,6 +12,7 @@ mod args;
 mod backups;
 mod format;
 mod mcp_pipe;
+mod pair;
 mod serve;
 #[cfg(unix)]
 mod serve_multi;

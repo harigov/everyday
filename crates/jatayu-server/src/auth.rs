@@ -231,6 +231,22 @@ struct PairingCode {
     /// own ([`Device::desktop`]) or an ordinary device. Decided by whoever
     /// minted the code, on the machine showing it.
     desktop: bool,
+    /// Spending this code needs no password. Only for the one code nobody is
+    /// shown: the app pairing with itself over loopback
+    /// ([`Registry::new_pairing_code_without_password`]).
+    password_free: bool,
+}
+
+/// Whose a pairing code is and what it needs, found without spending it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeFor {
+    /// The person it was minted for on a shared server; `None` for the
+    /// personal code.
+    pub owner: Option<UserId>,
+    /// Whether the device that spends it becomes a desk.
+    pub desktop: bool,
+    /// Whether it may be spent without the vault's password.
+    pub password_free: bool,
 }
 
 #[derive(Default)]
@@ -470,9 +486,28 @@ impl Registry {
     /// button that mints a desk's code is on the screen of the machine
     /// holding the vault.
     pub fn new_pairing_code_as(&self, desktop: bool) -> String {
+        self.mint_personal(desktop, false)
+    }
+
+    /// A desk's pairing code that may be spent without the vault's password.
+    ///
+    /// For exactly one caller: the desktop app pairing with a server it is
+    /// running itself, over loopback, to look at its own vault through the
+    /// network path (`JATAYU_FORCE_REMOTE`). That code is never shown to
+    /// anybody, and the process spending it already holds the vault. Every
+    /// code a person carries to another device asks for the password.
+    pub fn new_pairing_code_without_password(&self) -> String {
+        self.mint_personal(true, true)
+    }
+
+    fn mint_personal(&self, desktop: bool, password_free: bool) -> String {
         let code = random_code();
-        *self.pairing.lock().unwrap() =
-            Some(PairingCode { code: code.clone(), issued: Instant::now(), desktop });
+        *self.pairing.lock().unwrap() = Some(PairingCode {
+            code: code.clone(),
+            issued: Instant::now(),
+            desktop,
+            password_free,
+        });
         self.pair_attempts.lock().unwrap().succeeded();
         code
     }
@@ -484,6 +519,40 @@ impl Registry {
 
     pub fn pairing_open(&self) -> bool {
         self.pairing.lock().unwrap().as_ref().is_some_and(|p| p.issued.elapsed() < CODE_TTL)
+    }
+
+    /// Is `code` one outstanding, and whose? Without spending it.
+    ///
+    /// The first half of pairing, which asks for the vault's password
+    /// between finding the code and spending it: a mistyped password must
+    /// not burn a code somebody has to walk back to the other screen for, and
+    /// the password must not be tried at all for somebody who has no code --
+    /// so this comes first, and counts a wrong code against `source` exactly
+    /// as [`Registry::pair_user`] does. A right one is not counted here; the
+    /// spend that follows counts it.
+    pub fn check_code(&self, code: &str, source: Option<IpAddr>) -> CommandResult<CodeFor> {
+        self.refuse_a_locked_out_source(source)?;
+        match self.find_code(code, false) {
+            Some(found) => Ok(found),
+            None => {
+                self.pair_outcome(source, false);
+                Err(CommandError::new("bad_code", "that pairing code is not valid"))
+            }
+        }
+    }
+
+    fn refuse_a_locked_out_source(&self, source: Option<IpAddr>) -> CommandResult<()> {
+        let locked = match source {
+            Some(ip) => lock(&self.pair_attempts_by_source).get(&ip).is_some_and(Attempts::locked),
+            None => lock(&self.pair_attempts).locked(),
+        };
+        if locked {
+            return Err(CommandError::new(
+                "too_many_attempts",
+                "too many pairing attempts; try again in a few minutes",
+            ));
+        }
+        Ok(())
     }
 
     /// Exchange a pairing code for a token.
@@ -518,19 +587,10 @@ impl Registry {
         scopes: Vec<Scope>,
         source: Option<IpAddr>,
     ) -> CommandResult<(String, String, Option<UserId>)> {
-        let locked = match source {
-            Some(ip) => lock(&self.pair_attempts_by_source).get(&ip).is_some_and(Attempts::locked),
-            None => lock(&self.pair_attempts).locked(),
-        };
-        if locked {
-            return Err(CommandError::new(
-                "too_many_attempts",
-                "too many pairing attempts; try again in a few minutes",
-            ));
-        }
+        self.refuse_a_locked_out_source(source)?;
 
-        let spent = self.spend_code(code);
-        let Some((owner, desktop)) = spent else {
+        let spent = self.find_code(code, true);
+        let Some(CodeFor { owner, desktop, .. }) = spent else {
             self.pair_outcome(source, false);
             return Err(CommandError::new("bad_code", "that pairing code is not valid"));
         };
@@ -564,33 +624,44 @@ impl Registry {
         Ok((token, id, owner))
     }
 
-    /// Find the code among those outstanding and spend it: who it was for
-    /// and whether it makes a desk. Every code is compared, in constant
-    /// time, whether or not an earlier one matched.
-    fn spend_code(&self, code: &str) -> Option<(Option<UserId>, bool)> {
+    /// Find the code among those outstanding, and with `spend` spend it:
+    /// who it was for and what it allows. Every code is compared, in
+    /// constant time, whether or not an earlier one matched.
+    fn find_code(&self, code: &str, spend: bool) -> Option<CodeFor> {
         let mut personal = lock(&self.pairing);
         let mut people = lock(&self.user_pairing);
         // Expired codes are of no use to anybody; forgetting them here keeps
         // the map from growing with every code nobody spent.
         people.retain(|_, p| p.issued.elapsed() < CODE_TTL);
 
-        let mut found: Option<(Option<UserId>, bool)> = None;
+        let mut found: Option<CodeFor> = None;
         if let Some(p) = personal.as_ref() {
             // `&`, not `&&`: both sides always run.
             if (p.issued.elapsed() < CODE_TTL) & constant_time_eq(&p.code, code) {
-                found = Some((None, p.desktop));
+                found = Some(CodeFor {
+                    owner: None,
+                    desktop: p.desktop,
+                    password_free: p.password_free,
+                });
             }
         }
         for (user, p) in people.iter() {
             let hit = (p.issued.elapsed() < CODE_TTL) & constant_time_eq(&p.code, code);
             if hit && found.is_none() {
-                found = Some((Some(*user), p.desktop));
+                found = Some(CodeFor {
+                    owner: Some(*user),
+                    desktop: p.desktop,
+                    password_free: p.password_free,
+                });
             }
         }
+        if !spend {
+            return found;
+        }
         // Single use, whatever happens next.
-        match found {
-            Some((None, _)) => *personal = None,
-            Some((Some(user), _)) => {
+        match found.map(|f| f.owner) {
+            Some(None) => *personal = None,
+            Some(Some(user)) => {
                 people.remove(&user);
             }
             None => {}

@@ -681,6 +681,16 @@ async fn pair(
     if transport == Transport::Socket {
         return Err(CommandError::new("forbidden", "pair over the network, not the socket").into());
     }
+    // The code first, without spending it: the password is never tried for
+    // somebody who has no code, and a mistyped one does not burn the code.
+    let found = if server.host.is_multi() {
+        server.registry.check_code(&body.code, source)?
+    } else {
+        server.registry.check_code(&body.code, None)?
+    };
+    if !found.password_free {
+        server.host.confirm_pairing_password(found.owner, body.password.as_deref(), source).await?;
+    }
     if server.host.is_multi() {
         // A code is somebody's -- minted for one person, so the device it
         // buys is theirs -- and throttled by where it was sent from, so one

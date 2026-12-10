@@ -448,12 +448,14 @@ class AppState {
    * The link is what somebody copied from that machine's settings, or scanned.
    * It carries the address, a one-time code, and the certificate to pin -- so
    * the check that this is the right computer happens before anything secret
-   * is sent. See `jatayu_server::client::RemoteClient::pair`.
+   * is sent. See `jatayu_server::client::RemoteClient::pair`. The vault's
+   * password goes with the code: that computer checks it before it adds this
+   * one, and a wrong one leaves the code good to try again.
    */
-  async connectRemote(link: string) {
+  async connectRemote(link: string, password: string) {
     this.screen = 'loading'
     try {
-      await this.afterConnect(await api.connectRemote(link))
+      await this.afterConnect(await api.connectRemote(link, password))
     } catch (e) {
       this.error = errorMessage(e)
       this.screen = 'error'

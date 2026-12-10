@@ -258,9 +258,8 @@ pub async fn find(wait: Duration) -> Vec<FoundServer> {
 ///
 /// Asked of the system rather than of a list: binding to an address only
 /// succeeds when it is on one of this host's interfaces, every interface
-/// included -- a Docker bridge, a VPN -- where the routes
-/// `tls::interface_addresses` probes find only the few a packet would leave
-/// by.
+/// included -- a Docker bridge, a VPN -- where
+/// [`crate::addresses::advertisable`] leaves the bridges out.
 fn is_own(ip: IpAddr) -> bool {
     std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
 }

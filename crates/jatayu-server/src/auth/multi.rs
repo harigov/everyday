@@ -155,7 +155,15 @@ impl Registry {
         let code = random_code();
         let mut people = lock(&self.user_pairing);
         people.retain(|_, p| p.issued.elapsed() < CODE_TTL);
-        people.insert(*user, PairingCode { code: code.clone(), issued: Instant::now(), desktop });
+        people.insert(
+            *user,
+            PairingCode {
+                code: code.clone(),
+                issued: Instant::now(),
+                desktop,
+                password_free: false,
+            },
+        );
         code
     }
 

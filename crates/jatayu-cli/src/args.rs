@@ -179,6 +179,37 @@ pub enum Command {
         #[arg(long)]
         token: Option<String>,
     },
+    /// Print a link that adds another device to a vault being served.
+    ///
+    /// Asks whatever is serving the vault -- the desktop app with sharing on,
+    /// or `jatayu serve` -- for a one-time code, good for five minutes, and
+    /// prints the link and its QR code. Opens no vault itself. The device
+    /// that uses the link also asks for the vault's password: the link alone
+    /// adds nothing.
+    ///
+    /// With `--user`, a link that adds a device for one person on a server
+    /// holding several people's vaults (`serve --multi-user`, found by
+    /// `--root`); the device then asks for that person's password.
+    Pair {
+        /// On a server holding several people's vaults, the person whose
+        /// device this is, by their sign-in name.
+        #[arg(long, value_name = "NAME")]
+        user: Option<String>,
+        /// The device is another desktop of yours, which the assistant may
+        /// use to open a link or type while you sit at it -- rather than a
+        /// phone.
+        #[arg(long)]
+        desktop: bool,
+        /// The address to put in the link, as `HOST` or `HOST:PORT`, when
+        /// the one picked is not the one the device can reach: this
+        /// machine's MagicDNS name, say. The port is the server's when none
+        /// is given.
+        #[arg(long, value_name = "HOST")]
+        host: Option<String>,
+        /// Print only the link, without the QR code or the note.
+        #[arg(long)]
+        link_only: bool,
+    },
     /// The people on a server holding several people's vaults.
     ///
     /// Talks to the running server over the administrator's socket when there

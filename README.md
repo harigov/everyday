@@ -350,19 +350,23 @@ The common case: a Linux machine at home serves one vault, and your laptop
 6. **Pair the laptop.** Run `jatayu --vault /srv/jatayu/vault serve --pair`.
    It prints a pairing link and a QR code, good once for five minutes. On the
    laptop, open the command palette, choose **Use a vault on another
-   computer**, and paste the link (on a fresh install, use the first screen's
-   **Connect to an existing one**). The first client to connect unlocks the
-   vault with its password. Stop the server with Ctrl-C.
+   computer**, paste the link and enter the vault's password (on a fresh
+   install, use the first screen's **Connect to an existing one**). The link
+   alone adds nothing: the server checks the password before it adds the
+   laptop. The first client to connect unlocks the vault. Stop the server
+   with Ctrl-C.
 7. **Run it as a service** ([below](#run-it-as-a-service)), so it comes back
    after a reboot. It comes back **locked**: the first client to connect
    unlocks it.
-8. **Pair more devices** the same way: stop the service, run
-   `serve --pair` in a terminal, pair, then start the service again.
+8. **Pair more devices** while it runs: `jatayu --vault /srv/jatayu/vault
+   pair`, as the account running the service, prints a fresh link and QR
+   code.
 
 ### Serve one vault
 
 ```sh
 jatayu --vault /srv/jatayu/vault serve --pair   # prints a pairing link and a QR code
+jatayu --vault /srv/jatayu/vault pair           # another link, from a server already running
 ```
 
 | `serve` flag | Default | What it does |
@@ -461,11 +465,20 @@ computer** (it opens Settings → Vault). **Stop using the other computer**
 switches back. A desktop sharing its vault adds another computer from
 Settings → Vault → Share on the network → *Add a computer*.
 
-**To pair another device to a headless server**, restart it with `--pair` and
-use the new link within five minutes. The server mints that one code at start,
-and only one code is live at a time. Under systemd, stop the service, run
-`serve --pair` in a terminal (so you can see the QR code), pair, press Ctrl-C
-and start the service again.
+**To pair another device**, run `jatayu pair` on the machine holding the vault,
+as the same account. It asks whatever is serving the vault (the desktop app
+with sharing on, or `jatayu serve`) for a link and a QR code, good once for
+five minutes; only one code is live at a time. `--vault` picks the vault
+(default: the one the app last opened), `--host box.tailnet.ts.net` puts a
+different address in the link, `--desktop` pairs another desk of yours rather
+than a phone, and `--link-only` prints just the link. Every pairing also asks
+for the vault's password on the new device: a link someone saw over your
+shoulder is not enough.
+
+A link names this machine's tailnet address when it has one, then its home
+network address. Sharing in the app answers on every network unless you pick
+one address, and if the address you picked is gone (a different Wi-Fi, say)
+it answers on every network until it is back.
 
 Servers announce themselves on the local network as `_jatayu._tcp.local.`
 over mDNS (pairing still needs the link). Clients also probe tailnet peers on
@@ -526,6 +539,7 @@ jatayu $R serve --multi-user          # runs in the foreground: do the rest in a
 jatayu $R admin unlock                # after each start, unless a systemd credential holds the key
 jatayu $R users add sam --name "Sam" --host <address clients use>
 jatayu $R users list
+jatayu $R pair --user sam             # a link adding another device of Sam's; asks Sam's password
 ```
 
 `/run/jatayu` exists only under the unit's `RuntimeDirectory`

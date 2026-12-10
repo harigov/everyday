@@ -40,6 +40,10 @@
   let password = $state('')
   let repeat = $state('')
   let invite = $state('')
+  /** The vault's password, which pairing asks for as well as the code: a
+   *  link on its own does not add a vault. Its own field rather than the
+   *  sign-in's, so switching between the two ways keeps neither. */
+  let vaultPassword = $state('')
   /** This computer is a desk of theirs: the assistant may use its screen and
    *  keys while they sit at it. On for the desktop app, which is one; off for
    *  a phone. */
@@ -103,7 +107,7 @@
    *  whatever was pasted. */
   const pairLink = $derived(picked ? foundServerLink(picked, code) : link.trim())
   const ready = $derived(isPairingLink(link))
-  const pairReady = $derived(picked ? code.trim().length > 0 : ready)
+  const pairReady = $derived((picked ? code.trim().length > 0 : ready) && vaultPassword.length > 0)
   const loginReady = $derived(ready && user.trim().length > 0 && password.length > 0)
   const joinProblem = $derived.by(() => {
     if (password.length > 0 && password.length < 8) return 'Use at least 8 characters.'
@@ -161,8 +165,9 @@
     if (!pairReady || busy) return
     busy = true
     try {
-      await app.connectRemote(pairLink)
+      await app.connectRemote(pairLink, vaultPassword)
     } finally {
+      vaultPassword = ''
       busy = false
     }
   }
@@ -304,6 +309,16 @@
   </label>
 
   {#if way === 'pair'}
+    <label class="linkfield">
+      <span>That vault's password</span>
+      <input
+        type="password"
+        bind:value={vaultPassword}
+        autocomplete="current-password"
+        disabled={busy}
+        onkeydown={(e) => e.key === 'Enter' && connect()}
+      />
+    </label>
     <button class="primary" onclick={connect} disabled={!pairReady || busy}>
       {busy ? 'Connecting…' : 'Connect'}
     </button>
