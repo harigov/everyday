@@ -564,7 +564,11 @@ pub(crate) fn users(cli: &Cli, cmd: &UsersCmd) -> Result<()> {
             }
             let host = match host {
                 Some(host) => host_with_port(host, *port),
-                None => match jatayu_server::tls::interface_addresses().first() {
+                None => match jatayu_server::addresses::advertisable_for(
+                    std::net::SocketAddr::from(([0, 0, 0, 0], *port)),
+                )
+                .first()
+                {
                     Some(ip) => host_with_port(&ip.to_string(), *port),
                     None => {
                         eprintln!(
@@ -690,16 +694,7 @@ pub(crate) fn tls_fingerprint(layout: &ServerLayout) -> String {
 /// `raw` as `host:port`: left alone when it already says a port, otherwise
 /// given `port`. A bare IPv6 address is bracketed first.
 pub(crate) fn host_with_port(raw: &str, port: u16) -> String {
-    let raw = raw.trim();
-    if raw.parse::<std::net::SocketAddr>().is_ok() {
-        return raw.to_string();
-    }
-    if let Ok(ip) = raw.parse::<std::net::IpAddr>() {
-        return std::net::SocketAddr::new(ip, port).to_string();
-    }
-    // A name: it names a port only if it has a colon (and a name has no
-    // other reason to).
-    if raw.contains(':') { raw.to_string() } else { format!("{raw}:{port}") }
+    jatayu_server::addresses::with_port(raw, port)
 }
 
 /// The link somebody opens to join: where to dial, the certificate to pin,

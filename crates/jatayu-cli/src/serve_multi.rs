@@ -41,8 +41,7 @@ use crate::args::{Cli, Command};
 use crate::mcp_pipe::{command_error, mcp_address};
 use crate::serve::{Brought, bring_up};
 use crate::users::{
-    apply, apply_ledger, control_socket, ensure_layout, host_with_port, server_layout, text,
-    tls_fingerprint,
+    apply, apply_ledger, control_socket, ensure_layout, server_layout, text, tls_fingerprint,
 };
 use jatayu_core::crypto::KdfParams;
 use jatayu_core::host::{HostMode, set_host_mode};
@@ -1383,22 +1382,54 @@ impl Inner {
     /// machine's first.
     fn invitation_link(&self, code: &str, handle: &str) -> String {
         let fingerprint = if self.no_tls { String::new() } else { tls_fingerprint(&self.layout) };
-        let ip = self.listen.ip();
-        let host = if ip.is_unspecified() {
-            jatayu_server::tls::interface_addresses()
-                .first()
-                .map(|a| a.to_string())
-                .unwrap_or_else(|| "127.0.0.1".to_string())
-        } else {
-            ip.to_string()
-        };
         crate::users::enroll_link(
-            &host_with_port(&host, self.listen.port()),
+            &jatayu_server::addresses::link_host(self.listen),
             &fingerprint,
             code,
             handle,
             SERVER_NAME,
         )
+    }
+
+    /// `jatayu pair --user`: a pairing link that adds a device for `handle`,
+    /// good once for five minutes. Spending it asks for their vault's
+    /// password, as a sign-in does; the code only says which person.
+    fn pairing_link(
+        &self,
+        handle: &str,
+        desktop: bool,
+        host: Option<&str>,
+    ) -> std::result::Result<Value, String> {
+        let handle = handle.trim().to_lowercase();
+        let record = self
+            .directory
+            .by_handle(&handle)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("there is nobody called {handle}"))?;
+        match record.state {
+            UserState::Active => {}
+            UserState::Invited { .. } => {
+                return Err(format!(
+                    "{handle} has not joined yet, so there is no vault to add a device to. \
+                     They join with the invitation `jatayu users add` printed."
+                ));
+            }
+            UserState::Disabled { .. } => {
+                return Err(format!("{handle} is switched off: `jatayu users enable` first"));
+            }
+        }
+        let code = self.registry.new_pairing_code_for(&record.id, desktop);
+        let fingerprint = if self.no_tls { String::new() } else { tls_fingerprint(&self.layout) };
+        let host = host
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(|h| crate::users::host_with_port(h, self.listen.port()))
+            .unwrap_or_else(|| jatayu_server::addresses::link_host(self.listen));
+        let invitation =
+            jatayu_server::pairing::invitation(&host, &fingerprint, &code, SERVER_NAME);
+        let mut answer = serde_json::to_value(&invitation).map_err(|e| e.to_string())?;
+        answer["user"] = json!(handle);
+        Ok(answer)
     }
 }
 
@@ -1751,6 +1782,14 @@ async fn dispatch(inner: &Arc<Inner>, op: Value) -> std::result::Result<Value, S
         Some("backups_run") => inner.backups_run(op.get("handle").and_then(Value::as_str)),
         Some("restore_begin") => inner.restore_begin(text(&op, "handle")?).await,
         Some("restore_end") => inner.restore_end(text(&op, "handle")?),
+        // Only here, never in `apply`'s offline path: a pairing code lives in
+        // the running server's memory, and one minted with no server running
+        // would be a link to nothing.
+        Some("pair") => inner.pairing_link(
+            text(&op, "handle")?,
+            op.get("desktop").and_then(Value::as_bool).unwrap_or(false),
+            op.get("host").and_then(Value::as_str),
+        ),
         _ => apply(&inner.directory, &inner.registry, &inner.layout, &op),
     }
 }

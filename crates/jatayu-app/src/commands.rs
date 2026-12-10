@@ -300,7 +300,10 @@ async fn force_remote(
     })
     .await?;
 
-    let (client, _token) = RemoteClient::pair(&invite, "This computer (forced remote)").await?;
+    // The code `start_loopback` minted needs no password: nobody was shown
+    // it, and this process holds the vault already.
+    let (client, _token) =
+        RemoteClient::pair(&invite, "This computer (forced remote)", None).await?;
     tracing::info!(host = %invite.host, "JATAYU_FORCE_REMOTE: looking at this vault over loopback");
     attach(app, state, client).await
 }
@@ -675,6 +678,9 @@ pub struct Connected {
 
 /// Pair with a server from the link somebody copied, and connect to it.
 ///
+/// `password` is the vault's, which the server asks for before it spends the
+/// code: a link on its own does not add a vault.
+///
 /// One command rather than pair-then-connect, for the reason `subscribe_calendar`
 /// is one command: the two are not independent. A pairing that succeeded and a
 /// connection that then failed would leave a row in the picker whose token the
@@ -684,6 +690,7 @@ pub async fn connect_remote(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     link: String,
+    password: Option<String>,
 ) -> CommandResult<Connected> {
     let invite = jatayu_server::pairing::parse(&link)
         .map_err(|message| CommandError::new("invalid", message))?;
@@ -691,7 +698,8 @@ pub async fn connect_remote(
     let device_name = tauri::async_runtime::spawn_blocking(device_name)
         .await
         .unwrap_or_else(|_| "A computer".to_string());
-    let (client, token) = RemoteClient::pair(&invite, &device_name).await?;
+    let password = password.filter(|p| !p.is_empty());
+    let (client, token) = RemoteClient::pair(&invite, &device_name, password.as_deref()).await?;
     remotes::remember(client.connection(), &token)?;
     attach(&app, &state, client).await
 }

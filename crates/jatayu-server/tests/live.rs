@@ -76,7 +76,7 @@ async fn a_client_pairs_with_a_server_started_from_the_command_line() {
     assert!(!link.is_empty(), "the server printed no pairing link");
 
     let invite = pairing::parse(&link).unwrap();
-    let paired = RemoteClient::pair(&invite, "A test client").await;
+    let paired = RemoteClient::pair(&invite, "A test client", Some("a test password here")).await;
     let outcome = match paired {
         Ok((client, _token)) => {
             let ctx = jatayu_service::Ctx::local();

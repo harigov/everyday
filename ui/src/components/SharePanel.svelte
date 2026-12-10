@@ -44,7 +44,10 @@
   async function load() {
     try {
       share = await api.shareStatus()
-      address = share.addresses[0] ?? ''
+      // Every network unless somebody picks one. Defaulting to the first
+      // address bound sharing to the home network's alone, out of reach of
+      // the tailnet, without anybody having chosen that.
+      address = ''
     } catch {
       // Sharing is unavailable on this build or this window is remote. The
       // panel simply does not draw; there is nothing useful to say about it.
@@ -95,7 +98,7 @@
       </span>
     </label>
 
-    {#if !share.sharing && share.addresses.length > 1}
+    {#if !share.sharing && share.addresses.length > 0}
       <label class="field-row">
         <span>Answer on</span>
         <select bind:value={address} disabled={busy}>
@@ -122,8 +125,8 @@
           <div class="qr">{@html share.invitation.qrSvg}</div>
           <div class="invite-what">
             <p class="hint">
-              Paste this into Jatayu on the other computer, or scan it. It works once, for five
-              minutes.
+              Paste this into Jatayu on the other computer, or scan it, and enter this vault's
+              password there. It works once, for five minutes.
             </p>
             <code class="link">{share.invitation.url}</code>
             <div class="row">

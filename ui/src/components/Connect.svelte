@@ -40,6 +40,12 @@
   let password = $state('')
   let repeat = $state('')
   let invite = $state('')
+  /** The vault's password, which pairing asks for as well as the code: a
+   *  link on its own does not add a vault. Its own field rather than the
+   *  sign-in's, so switching between the two ways keeps neither. Not
+   *  required here: a vault made without a password asks for none, and the
+   *  other computer says so when one is missing. */
+  let vaultPassword = $state('')
   /** This computer is a desk of theirs: the assistant may use its screen and
    *  keys while they sit at it. On for the desktop app, which is one; off for
    *  a phone. */
@@ -161,8 +167,9 @@
     if (!pairReady || busy) return
     busy = true
     try {
-      await app.connectRemote(pairLink)
+      await app.connectRemote(pairLink, vaultPassword)
     } finally {
+      vaultPassword = ''
       busy = false
     }
   }
@@ -304,6 +311,17 @@
   </label>
 
   {#if way === 'pair'}
+    <label class="linkfield">
+      <span>That vault's password</span>
+      <input
+        type="password"
+        bind:value={vaultPassword}
+        placeholder="Leave empty if it has none"
+        autocomplete="current-password"
+        disabled={busy}
+        onkeydown={(e) => e.key === 'Enter' && connect()}
+      />
+    </label>
     <button class="primary" onclick={connect} disabled={!pairReady || busy}>
       {busy ? 'Connecting…' : 'Connect'}
     </button>

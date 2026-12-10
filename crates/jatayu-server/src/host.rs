@@ -96,6 +96,10 @@ const MAX_PASSWORD_BYTES: usize = 4096;
 /// whatever did not.
 const NOT_RIGHT: &str = "that name and password do not match";
 
+/// A pairing request that came without the vault's password, from a client
+/// that may be too old to send one: see [`Host::confirm_pairing_password`].
+pub const PASSWORD_REQUIRED: &str = "password_required";
+
 /// See the module docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostMode {
@@ -914,6 +918,83 @@ impl Host {
     /// sign-in. Only one did.
     pub fn deliver_oauth(&self, state: &str, code: &str) -> bool {
         self.runtimes().iter().any(|rt| rt.service.deliver_oauth(state, code))
+    }
+
+    /// Before a pairing code is spent: is `password` the password of the
+    /// vault the code would add -- `owner`'s on a shared server, the one
+    /// vault on a personal one?
+    ///
+    /// A code alone used to be enough, and with the vault already open the
+    /// device went straight in: somebody who saw the link over a shoulder, or
+    /// found it in a chat history within its five minutes, had the vault. Now
+    /// adding a vault takes what opening it takes. The caller has already
+    /// taken the code ([`Registry::take_code`]), so this is never a way to
+    /// try passwords without one.
+    ///
+    /// Guesses go through the unlock gate and its lockout, counted per
+    /// address (and per person on a shared server), exactly as an unlock's
+    /// are. The password is only checked, never used to open anything:
+    /// pairing adds a device and leaves the vault as it was, open or locked.
+    /// That holds under `--no-remote-unlock` too, which keeps the *opening*
+    /// on the machine holding the vault; somebody holding a code minted there
+    /// is not guessing, and opening is still refused them.
+    ///
+    /// A vault with no password asks for none, and nor does a personal
+    /// server with no vault open yet.
+    pub async fn confirm_pairing_password(
+        &self,
+        owner: Option<UserId>,
+        password: Option<&str>,
+        source: Option<IpAddr>,
+    ) -> CommandResult<()> {
+        let rt = match &owner {
+            Some(user) => self.runtime_for(user).await?,
+            None => self.sole().ok_or_else(|| {
+                CommandError::new(codes::UNSUPPORTED, "this server has no vault to pair with")
+            })?,
+        };
+        // No vault yet, or one with no password: nothing to ask for.
+        if owner.is_none() && rt.service.get().is_none_or(|v| !v.is_encrypted()) {
+            return Ok(());
+        }
+        let Some(password) = password.filter(|p| !p.is_empty()) else {
+            return Err(CommandError::new(
+                PASSWORD_REQUIRED,
+                "enter the vault's password to add it. If there is nowhere to type it, update \
+                 Jatayu on this device first.",
+            ));
+        };
+        if password.len() > MAX_PASSWORD_BYTES {
+            return Err(CommandError::new(codes::BAD_PASSWORD, "that is not the vault's password"));
+        }
+        let counted_as = owner.map_or_else(|| "pairing".to_string(), |u| u.to_string());
+        let caller = Caller::Device(format!("pair:{counted_as}:{}", source_label(source)));
+        let gate = self.registry.unlock_gate(&caller).await?;
+        let ctx = Ctx {
+            caller,
+            scopes: vec![Scope::All],
+            proved_at: None,
+            request_id: None,
+            window: None,
+            user: owner,
+        };
+        let outcome =
+            rt.service.call(ctx, "verify_password", json!({ "password": password })).await;
+        match &outcome {
+            Ok(_) => gate.record(true),
+            Err(e) if e.code == codes::BAD_PASSWORD => gate.record(false),
+            // Not a guess: the vault could not be asked, for a reason that is
+            // not the password's.
+            Err(_) => {}
+        }
+        drop(gate);
+        match outcome {
+            Ok(_) => Ok(()),
+            Err(e) if e.code == codes::BAD_PASSWORD => {
+                Err(CommandError::new(codes::BAD_PASSWORD, "that is not the vault's password"))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// `/v1/login`: sign in by name and password, and get this device a

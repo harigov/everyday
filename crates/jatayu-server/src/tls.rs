@@ -244,53 +244,6 @@ pub fn local_names(listen: &std::net::SocketAddr) -> Vec<String> {
 /// This machine's name on the local network, among [`local_names`].
 const LOCAL_NAME: &str = "jatayu.local";
 
-/// The addresses of this machine's own interfaces.
-///
-/// Read from the operating system rather than guessed. There is no portable
-/// standard-library way to enumerate interfaces, and pulling a crate in for it
-/// would be a dependency for one screen, so this asks the kernel the way each
-/// platform allows and answers with nothing when it cannot.
-pub fn interface_addresses() -> Vec<IpAddr> {
-    #[cfg(target_os = "linux")]
-    {
-        // A connected UDP socket picks the source address the routing table
-        // would use, without sending a packet. That is the address a client on
-        // that network reaches us at, which is the one worth putting in the
-        // certificate.
-        let mut out = Vec::new();
-        for probe in ["100.64.0.1:9", "10.0.0.1:9", "192.168.1.1:9", "8.8.8.8:9"] {
-            if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0")
-                && socket.connect(probe).is_ok()
-                && let Ok(addr) = socket.local_addr()
-                && !addr.ip().is_loopback()
-                && !addr.ip().is_unspecified()
-            {
-                out.push(addr.ip());
-            }
-        }
-        out.sort();
-        out.dedup();
-        out
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let mut out = Vec::new();
-        for probe in ["100.64.0.1:9", "192.168.1.1:9", "8.8.8.8:9"] {
-            if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0")
-                && socket.connect(probe).is_ok()
-                && let Ok(addr) = socket.local_addr()
-                && !addr.ip().is_loopback()
-                && !addr.ip().is_unspecified()
-            {
-                out.push(addr.ip());
-            }
-        }
-        out.sort();
-        out.dedup();
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

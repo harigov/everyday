@@ -78,7 +78,15 @@ pub struct Sharing {
     /// that needs it is handed the same `Arc` that a running server
     /// authenticates against, whether or not one happens to be running.
     parts: Mutex<Option<SharedParts>>,
-    invitation: Mutex<Option<jatayu_server::pairing::Invitation>>,
+    /// Shared with the control socket, which offers to pair on `jatayu
+    /// pair`'s behalf and puts what it offered here, so this pane shows it
+    /// and can withdraw it like one made from the pane.
+    invitation: Arc<Mutex<Option<jatayu_server::pairing::Invitation>>>,
+    /// The control socket `jatayu pair` asks for a link, answering for as
+    /// long as the listener is (see [`jatayu_server::control`]). Dropping it
+    /// stops it.
+    #[cfg(unix)]
+    control: Mutex<Option<jatayu_server::control::Answering>>,
     /// The announcement on the local network, held for as long as the
     /// listener is. Never set for the loopback listener, and dropped (which
     /// withdraws it) wherever the listener stops.
@@ -148,11 +156,26 @@ impl Sharing {
         jatayu_server::install_crypto_provider();
 
         let dir = Self::dir();
-        let parts = jatayu_server::prepare_with(&dir, &config, registry.clone())?;
+        // Where it was asked to answer, unless that is an address this
+        // machine no longer has -- see `addresses::bindable`. Only for this
+        // run: what was chosen is what is saved, so the address is used again
+        // the day it is back.
+        let mut serving = config.clone();
+        serving.listen = jatayu_server::addresses::bindable(config.listen);
+        if serving.listen != config.listen {
+            tracing::warn!(
+                chosen = %config.listen,
+                instead = %serving.listen,
+                "this computer no longer has the address sharing was set to answer on; \
+                 answering on every network instead"
+            );
+        }
+        let parts = jatayu_server::prepare_with(&dir, &serving, registry.clone())?;
         let broadcaster = parts.broadcaster.clone();
 
+        let vault_path = service.get().map(|v| v.path().to_path_buf());
         let name = service.get().map(|v| v.name()).unwrap_or_else(|| "Jatayu".into());
-        let running = jatayu_server::start(service, parts, &config, name).await?;
+        let running = jatayu_server::start(service, parts, &serving, name).await?;
         // Findable by other machines on this network while it is on, under
         // this machine's name rather than the vault's (which is often its
         // owner's). Nothing listens for it, so nothing is lost where the
@@ -165,6 +188,12 @@ impl Sharing {
         config.enabled = true;
         config.save(&dir)?;
         *self.parts.lock().unwrap() = Some(SharedParts { broadcaster });
+        #[cfg(unix)]
+        if let Some(vault_path) = vault_path {
+            self.serve_control(&running, &vault_path).await;
+        }
+        #[cfg(not(unix))]
+        let _ = vault_path;
         self.listener.set(running);
         *self.announcer.lock().unwrap() = jatayu_server::discovery::Announcer::start_for(
             &jatayu_server::discovery::machine_name(),
@@ -210,7 +239,7 @@ impl Sharing {
         let invite = jatayu_server::pairing::Invite {
             host: running.address.to_string(),
             fingerprint: running.fingerprint().to_string(),
-            code: running.server.registry.new_pairing_code_as(true),
+            code: running.server.registry.new_pairing_code_without_password(),
             name: running.server.name.clone(),
             user: String::new(),
         };
@@ -219,8 +248,54 @@ impl Sharing {
         Ok(invite)
     }
 
+    /// Answer `jatayu pair` for the vault at `vault_path` while `running`
+    /// is. Not fatal: sharing works without it, and the command says it
+    /// found nothing to ask.
+    #[cfg(unix)]
+    async fn serve_control(
+        &self,
+        running: &jatayu_server::Running<Arc<Server>>,
+        vault_path: &std::path::Path,
+    ) {
+        let shown = self.invitation.clone();
+        let pairing = jatayu_server::control::Pairing {
+            server: running.server.clone(),
+            listen: running.address,
+            on_invite: Some(Arc::new(move |invitation| {
+                *shown.lock().unwrap() = Some(invitation.clone());
+            })),
+        };
+        let path = jatayu_server::control::socket_path(vault_path);
+        match jatayu_server::control::serve(path, pairing).await {
+            Ok(stop) => *self.control.lock().unwrap() = Some(stop),
+            Err(e) => {
+                tracing::warn!(error = %e.message, "`jatayu pair` will not find this vault")
+            }
+        }
+    }
+
+    fn stop_control(&self) {
+        #[cfg(unix)]
+        if let Some(answering) = self.control.lock().unwrap().take() {
+            answering.stop();
+        }
+    }
+
+    /// [`Sharing::stop_control`], waiting until its socket is gone: for a
+    /// caller about to answer at the same path.
+    async fn stop_control_and_wait(&self) {
+        #[cfg(unix)]
+        {
+            let answering = self.control.lock().unwrap().take();
+            if let Some(answering) = answering {
+                answering.stop_and_wait().await;
+            }
+        }
+    }
+
     /// Stop answering. Paired devices are remembered.
     pub fn stop(&self) {
+        self.stop_control();
         *self.announcer.lock().unwrap() = None;
         self.listener.stop();
         *self.invitation.lock().unwrap() = None;
@@ -231,6 +306,7 @@ impl Sharing {
     /// For a caller that is about to bind the same address. Signalling a
     /// shutdown is not the same as having shut down.
     pub async fn stop_and_wait(&self) {
+        self.stop_control_and_wait().await;
         *self.announcer.lock().unwrap() = None;
         *self.invitation.lock().unwrap() = None;
         self.listener.stop_and_wait().await;
@@ -346,41 +422,19 @@ impl Sharing {
     }
 }
 
-/// The address to put in a pairing link.
-///
-/// The listening address when it names one, and otherwise the first address
-/// this machine actually has -- because `0.0.0.0:7397` is the right thing to
-/// *listen* on and a useless thing to hand somebody.
+/// The address to put in a pairing link: see
+/// [`jatayu_server::addresses::link_host`].
 fn advertised_host(running: &jatayu_server::Running<Arc<Server>>) -> String {
-    if !running.address.ip().is_unspecified() {
-        return running.address.to_string();
-    }
-    match advertisable_addresses().first() {
-        Some(ip) => format!("{ip}:{}", running.address.port()),
-        None => format!("127.0.0.1:{}", running.address.port()),
-    }
+    jatayu_server::addresses::link_host(running.address)
 }
 
-/// The addresses worth offering, best first.
-///
-/// A Tailscale or other CGNAT address comes first when there is one: it is
-/// reachable from outside the building, it is already encrypted, and it does
-/// not change when somebody joins a different wifi -- which is three reasons why
-/// it is the address somebody sharing a vault actually wants.
+/// The addresses worth offering, best first: a tailnet address, then the
+/// home network's. See [`jatayu_server::addresses`] for the order and for
+/// what is left out.
 ///
 /// `pub(crate)` rather than private: [`crate::mcp::Mcp`] offers the same
 /// picker for the same reason, over a listener that defaults to loopback
-/// instead of every interface, and there is no second way to rank a
-/// Tailscale address above an ordinary LAN one worth writing twice.
+/// instead of every interface.
 pub(crate) fn advertisable_addresses() -> Vec<String> {
-    let mut addresses = jatayu_server::tls::interface_addresses();
-    addresses.sort_by_key(|ip| match ip {
-        std::net::IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            // 100.64.0.0/10 is the shared address space Tailscale uses.
-            if a == 100 && (64..128).contains(&b) { 0 } else { 1 }
-        }
-        std::net::IpAddr::V6(_) => 2,
-    });
-    addresses.into_iter().map(|ip| ip.to_string()).collect()
+    jatayu_server::addresses::advertisable().into_iter().map(|ip| ip.to_string()).collect()
 }

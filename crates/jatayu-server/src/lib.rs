@@ -39,9 +39,12 @@
 //! what this arrangement exists to avoid, and a client that could edit offline
 //! would be doing it.
 
+pub mod addresses;
 pub mod admin;
 pub mod auth;
 pub mod client;
+#[cfg(unix)]
+pub mod control;
 pub mod desk;
 pub mod dictation;
 pub mod discovery;
@@ -581,7 +584,7 @@ impl axum::serve::Listener for CredentialedListener {
 /// in the shared temporary one, say -- is refused here, before anything is
 /// listening in it.
 #[cfg(unix)]
-fn refuse_a_shared_directory(dir: &Path) -> CommandResult<()> {
+pub(crate) fn refuse_a_shared_directory(dir: &Path) -> CommandResult<()> {
     use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::symlink_metadata(dir)
         .map_err(|e| CommandError::new("io", format!("{}: {e}", dir.display())))?;
@@ -617,10 +620,16 @@ fn restrict_socket(path: &Path) {
 /// whatever its parent is. Short, too: macOS allows a socket path 104 bytes,
 /// and its temporary directory alone is half of that.
 pub fn socket_path(vault: &Path) -> PathBuf {
-    let key = blake3::hash(vault.to_string_lossy().as_bytes()).to_hex();
     let base =
         std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(format!("jatayu-{}", &key[..16])).join("vault.sock")
+    base.join(socket_dir_name(vault)).join("vault.sock")
+}
+
+/// The name of the directory [`socket_path`] puts `vault`'s sockets in,
+/// under whichever base it chose.
+pub(crate) fn socket_dir_name(vault: &Path) -> String {
+    let key = blake3::hash(vault.to_string_lossy().as_bytes()).to_hex();
+    format!("jatayu-{}", &key[..16])
 }
 
 fn tls_config(identity: &tls::Identity) -> CommandResult<rustls::ServerConfig> {

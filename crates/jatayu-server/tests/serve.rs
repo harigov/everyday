@@ -17,6 +17,9 @@ struct Harness {
     _config_dir: tempfile::TempDir,
     running: jatayu_server::Running,
     service: Arc<Service>,
+    /// The vault's password, which pairing asks for. `None` for a vault
+    /// without one.
+    password: Option<String>,
     base: String,
     /// A client that trusts this server's certificate and nothing else.
     http: reqwest::Client,
@@ -76,7 +79,15 @@ impl Harness {
         let http = jatayu_server::client::pinned_client(&cert_pem).unwrap();
 
         let base = format!("https://localhost:{}", running.address.port());
-        Harness { _dir: dir, _config_dir: config_dir, running, service, base, http }
+        Harness {
+            _dir: dir,
+            _config_dir: config_dir,
+            running,
+            service,
+            password: password.map(str::to_string),
+            base,
+            http,
+        }
     }
 
     fn url(&self, path: &str) -> String {
@@ -94,7 +105,12 @@ impl Harness {
             .http
             .post(self.url("/v1/pair"))
             .header("x-jatayu-protocol", PROTOCOL.to_string())
-            .json(&json!({ "code": code, "deviceName": name, "scopes": [] }))
+            .json(&json!({
+                "code": code,
+                "deviceName": name,
+                "scopes": [],
+                "password": self.password,
+            }))
             .send()
             .await
             .unwrap();
@@ -113,7 +129,13 @@ impl Harness {
             .post(self.url("/v1/pair"))
             .header("x-jatayu-protocol", PROTOCOL.to_string())
             // A request cannot ask to be a desk: this is ignored on purpose.
-            .json(&json!({ "code": code, "deviceName": name, "scopes": [], "desktop": true }))
+            .json(&json!({
+                "code": code,
+                "deviceName": name,
+                "scopes": [],
+                "desktop": true,
+                "password": self.password,
+            }))
             .send()
             .await
             .unwrap();
@@ -475,6 +497,120 @@ async fn pairing_is_refused_over_the_local_socket() {
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
 }
 
+/// Spend `code` over the wire with `password`, the way a client does, and
+/// answer what came back.
+async fn post_pair(h: &Harness, code: &str, password: Option<&str>) -> (u16, Value) {
+    let response = h
+        .http
+        .post(h.url("/v1/pair"))
+        .header("x-jatayu-protocol", PROTOCOL.to_string())
+        .json(&json!({ "code": code, "deviceName": "Phone", "scopes": [], "password": password }))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
+const PASSWORD: &str = "correct horse battery staple";
+
+#[tokio::test]
+async fn adding_a_vault_that_is_open_still_takes_its_password() {
+    let h = Harness::start_with(Some(PASSWORD)).await;
+    // Open, as it was the day a link on its own was enough to add it.
+    h.service.get().unwrap().unlock(Some(PASSWORD)).unwrap();
+    let code = h.running.server.registry.new_pairing_code();
+
+    let (_, body) = post_pair(&h, &code, None).await;
+    assert_eq!(body["code"], "password_required", "{body}");
+    assert!(h.running.server.registry.pairing_open(), "asking for the password spent the code");
+
+    let (_, body) = post_pair(&h, &code, Some("not the password")).await;
+    assert_eq!(body["code"], "bad_password", "{body}");
+    assert!(h.running.server.registry.pairing_open(), "a mistyped password burned the code");
+
+    let (status, body) = post_pair(&h, &code, Some(PASSWORD)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["token"].is_string());
+    assert!(!h.running.server.registry.pairing_open(), "the code was not spent");
+}
+
+#[tokio::test]
+async fn pairing_checks_a_locked_vaults_password_and_leaves_it_locked() {
+    let h = Harness::start_with(Some(PASSWORD)).await;
+    let code = h.running.server.registry.new_pairing_code();
+    let (_, body) = post_pair(&h, &code, Some("not the password")).await;
+    assert_eq!(body["code"], "bad_password", "{body}");
+    let (status, body) = post_pair(&h, &code, Some(PASSWORD)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!h.service.get().unwrap().is_unlocked(), "pairing opened the vault");
+}
+
+#[tokio::test]
+async fn a_wrong_code_is_refused_before_any_password_is_tried() {
+    let h = Harness::start_with(Some(PASSWORD)).await;
+    let _real = h.running.server.registry.new_pairing_code();
+    let (_, body) = post_pair(&h, "NOT-A-CODE", Some(PASSWORD)).await;
+    assert_eq!(body["code"], "bad_code", "{body}");
+    let (_, body) = post_pair(&h, "NOT-A-CODE", None).await;
+    assert_eq!(body["code"], "bad_code", "{body}");
+}
+
+#[tokio::test]
+async fn the_code_the_app_mints_to_look_at_itself_needs_no_password() {
+    let h = Harness::start_with(Some(PASSWORD)).await;
+    let code = h.running.server.registry.new_pairing_code_without_password();
+    let (status, body) = post_pair(&h, &code, None).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_control_socket_hands_out_a_link_that_pairs_with_the_password() {
+    use jatayu_server::client::RemoteClient;
+    use jatayu_server::control;
+    use std::sync::Mutex;
+
+    let h = Harness::start_with(Some(PASSWORD)).await;
+    let path = h._config_dir.path().join("run").join("control.sock");
+    let shown: Arc<Mutex<Option<String>>> = Arc::default();
+    let shown_here = shown.clone();
+    let _stop = control::serve(
+        path.clone(),
+        control::Pairing {
+            server: h.running.server.clone(),
+            listen: h.running.address,
+            on_invite: Some(Arc::new(move |invitation| {
+                *shown_here.lock().unwrap() = Some(invitation.url.clone());
+            })),
+        },
+    )
+    .await
+    .unwrap();
+
+    let asked = path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        assert!(control::ask(&asked, &control::Request::Ping).is_some_and(|a| a.is_ok()));
+        control::ask(&asked, &control::Request::Pair { desktop: false, host: None })
+    })
+    .await
+    .unwrap()
+    .expect("something answered")
+    .expect("a link");
+    let url = answer["url"].as_str().unwrap().to_string();
+    assert_eq!(shown.lock().unwrap().as_deref(), Some(url.as_str()), "the pane was not told");
+
+    // A listener on one address is reached at that address.
+    let invite = pairing::parse(&url).unwrap();
+    assert_eq!(invite.host, h.running.address.to_string());
+    assert_eq!(invite.fingerprint, h.running.fingerprint());
+
+    let e = RemoteClient::pair(&invite, "Phone", Some("not the password")).await.err().unwrap();
+    assert_eq!(e.code, "bad_password");
+    let (client, _) = RemoteClient::pair(&invite, "Phone", Some(PASSWORD)).await.unwrap();
+    assert!(!client.connection().id.is_empty());
+}
+
 #[tokio::test]
 async fn the_right_password_unlocks_a_vault_over_the_wire() {
     let h = Harness::start_with(Some("correct horse battery staple")).await;
@@ -522,10 +658,16 @@ async fn a_vault_that_refuses_remote_unlocking_says_so() {
     let base = format!("https://localhost:{}", running.address.port());
 
     let code = running.server.registry.new_pairing_code();
+    // Pairing checks the password even here, and opens nothing with it.
     let paired: Value = http
         .post(format!("{base}/v1/pair"))
         .header("x-jatayu-protocol", PROTOCOL.to_string())
-        .json(&json!({ "code": code, "deviceName": "Phone", "scopes": [] }))
+        .json(&json!({
+            "code": code,
+            "deviceName": "Phone",
+            "scopes": [],
+            "password": "a password nobody will guess",
+        }))
         .send()
         .await
         .unwrap()
@@ -586,7 +728,7 @@ async fn a_client_pairs_from_a_link_and_then_speaks_for_the_vault() {
     );
     let invite = pairing::parse(&invitation.url).unwrap();
 
-    let (client, _token) = RemoteClient::pair(&invite, "Second laptop").await.unwrap();
+    let (client, _token) = RemoteClient::pair(&invite, "Second laptop", None).await.unwrap();
     let ctx = jatayu_service::Ctx::local();
 
     let journals = client.call(&ctx, "list_journals", json!({})).await.unwrap();
@@ -613,7 +755,7 @@ async fn a_link_whose_fingerprint_does_not_match_is_refused_before_anything_is_s
         name: "Test".into(),
         user: String::new(),
     };
-    let e = RemoteClient::pair(&invite, "Impostor").await.err().expect("a wrong fingerprint");
+    let e = RemoteClient::pair(&invite, "Impostor", None).await.err().expect("a wrong fingerprint");
     assert_eq!(e.code, "fingerprint");
 
     // ...and the one-time code was not spent, so the honest client can still
@@ -625,7 +767,7 @@ async fn a_link_whose_fingerprint_does_not_match_is_refused_before_anything_is_s
         "Test",
     );
     let good = pairing::parse(&invitation.url).unwrap();
-    assert!(RemoteClient::pair(&good, "Laptop").await.is_ok());
+    assert!(RemoteClient::pair(&good, "Laptop", None).await.is_ok());
 }
 
 #[tokio::test]
@@ -640,8 +782,9 @@ async fn a_client_reads_an_attachment_and_then_reads_it_from_memory() {
         &code,
         "Test",
     );
-    let (client, _) =
-        RemoteClient::pair(&pairing::parse(&invitation.url).unwrap(), "Laptop").await.unwrap();
+    let (client, _) = RemoteClient::pair(&pairing::parse(&invitation.url).unwrap(), "Laptop", None)
+        .await
+        .unwrap();
 
     let payload: Vec<u8> = (0..500_000u32).map(|n| (n % 251) as u8).collect();
     let id = client.put_blob(payload.clone()).await.unwrap();
@@ -674,7 +817,9 @@ async fn a_client_hears_what_the_server_says() {
         "Test",
     );
     let (client, _) =
-        RemoteClient::pair(&pairing::parse(&invitation.url).unwrap(), "Watcher").await.unwrap();
+        RemoteClient::pair(&pairing::parse(&invitation.url).unwrap(), "Watcher", None)
+            .await
+            .unwrap();
     let client = Arc::new(client);
 
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -924,7 +1069,7 @@ async fn a_paired_device_reaches_the_voice_session_here() {
     );
     let invite = pairing::parse(&link).unwrap();
     let (client, _token) =
-        jatayu_server::client::RemoteClient::pair(&invite, "Phone").await.unwrap();
+        jatayu_server::client::RemoteClient::pair(&invite, "Phone", None).await.unwrap();
 
     let conversation = jatayu_core::ConversationId::new();
     let refused = match client.voice_open(conversation, None).await {
@@ -1121,8 +1266,9 @@ async fn a_paired_desktop_lends_its_desk_to_the_computer_holding_the_vault() {
         &code,
         "Test",
     );
-    let (client, _) =
-        RemoteClient::pair(&pairing::parse(&invitation.url).unwrap(), "Laptop").await.unwrap();
+    let (client, _) = RemoteClient::pair(&pairing::parse(&invitation.url).unwrap(), "Laptop", None)
+        .await
+        .unwrap();
     let client = Arc::new(client);
     let id = h.running.server.registry.devices()[0].id.clone();
     let who = Caller::Desktop(id);

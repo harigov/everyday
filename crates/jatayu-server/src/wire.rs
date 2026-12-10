@@ -183,6 +183,13 @@ pub struct PairRequest {
     pub device_name: String,
     #[serde(default)]
     pub scopes: Vec<Scope>,
+    /// The vault's password. Spending a code takes it as well, so that a
+    /// link seen over somebody's shoulder is not the vault: see
+    /// `Host::confirm_pairing_password`. Optional on the wire only so that
+    /// a client too old to send it is told what is missing rather than that
+    /// its request was malformed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
 }
 
 /// What a spent pairing code buys.
@@ -330,7 +337,12 @@ mod tests {
 
     #[test]
     fn a_pair_request_serialises_as_the_client_always_sent_it() {
-        let request = PairRequest { code: "K".into(), device_name: "phone".into(), scopes: vec![] };
+        let request = PairRequest {
+            code: "K".into(),
+            device_name: "phone".into(),
+            scopes: vec![],
+            password: None,
+        };
         assert_eq!(
             serde_json::to_string(&request).unwrap(),
             r#"{"code":"K","deviceName":"phone","scopes":[]}"#
@@ -338,6 +350,12 @@ mod tests {
         let back: PairRequest =
             serde_json::from_value(json!({"code":"K","deviceName":"phone"})).unwrap();
         assert!(back.scopes.is_empty());
+        assert!(back.password.is_none(), "an older client's request still reads");
+        let with = PairRequest { password: Some("pw".into()), ..request };
+        assert_eq!(
+            serde_json::to_string(&with).unwrap(),
+            r#"{"code":"K","deviceName":"phone","scopes":[],"password":"pw"}"#
+        );
     }
 
     #[test]

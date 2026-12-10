@@ -204,7 +204,15 @@ impl RemoteClient {
     /// authority vouches for, naming the host dialled. This used to pin
     /// whatever answered, which vouched for nothing -- anybody between the two
     /// machines could answer, be pinned, and be handed the code.
-    pub async fn pair(invite: &Invite, device_name: &str) -> CommandResult<(Self, String)> {
+    ///
+    /// `password` is the vault's: a code is not enough to add a vault on its
+    /// own (see `Host::confirm_pairing_password`). A wrong one leaves the
+    /// code unspent, so the person can try again within its five minutes.
+    pub async fn pair(
+        invite: &Invite,
+        device_name: &str,
+        password: Option<&str>,
+    ) -> CommandResult<(Self, String)> {
         let pinned = !invite.fingerprint.is_empty();
         let cert_pem = if pinned {
             let cert_pem = fetch_certificate(&invite.host).await?;
@@ -248,6 +256,7 @@ impl RemoteClient {
             code: invite.code.clone(),
             device_name: device_name.to_string(),
             scopes: Vec::new(),
+            password: password.map(str::to_string),
         };
         let paired: Paired = protocol_headers(http.post(format!("{base}{}", path::PAIR)))
             .json(&request)
@@ -1462,7 +1471,7 @@ mod tests {
             user: String::new(),
         };
         assert!(
-            RemoteClient::pair(&invite, "Laptop").await.is_err(),
+            RemoteClient::pair(&invite, "Laptop", Some("password")).await.is_err(),
             "a certificate nobody vouched for was trusted with no fingerprint to check"
         );
         assert!(running.server.registry.pairing_open(), "the code was spent anyway");

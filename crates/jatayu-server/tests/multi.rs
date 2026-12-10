@@ -365,6 +365,28 @@ async fn a_name_nobody_has_is_answered_exactly_as_a_wrong_password_is() {
 }
 
 #[tokio::test]
+async fn a_code_for_one_person_adds_their_device_only_with_their_password() {
+    let w = world().await;
+    // What `jatayu pair --user bob` asks the running server for.
+    let code = w.server.registry.new_pairing_code_for(&w.bob.id, false);
+    let pair = |password: Option<&str>| json!({"code": code, "deviceName": "Bob's phone", "scopes": [], "password": password});
+
+    let (_, answer, _) = send(&w.server, "POST", "/v1/pair", None, pair(None)).await;
+    assert_eq!(answer["code"], "password_required", "{answer}");
+    // Somebody else's password is not his, even one that opens a vault here.
+    let (_, answer, _) =
+        send(&w.server, "POST", "/v1/pair", None, pair(Some(&w.ada.password))).await;
+    assert_eq!(answer["code"], "bad_password", "{answer}");
+    assert!(w.server.registry.pairing_open_for(&w.bob.id), "a wrong password spent his code");
+
+    let (status, paired, _) =
+        send(&w.server, "POST", "/v1/pair", None, pair(Some(&w.bob.password))).await;
+    assert_eq!(status, StatusCode::OK, "{paired}");
+    assert_eq!(paired["user"], "bob");
+    assert!(!w.server.registry.pairing_open_for(&w.bob.id));
+}
+
+#[tokio::test]
 async fn signing_in_gives_a_token_for_that_person_only() {
     let w = world().await;
     let (status, paired, _) = send(

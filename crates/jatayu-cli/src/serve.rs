@@ -226,6 +226,25 @@ pub(crate) fn serve(
             }
         };
 
+        // And `jatayu pair`'s: a link for this vault while it is served,
+        // from another terminal. See `jatayu_server::control`.
+        #[cfg(unix)]
+        let _control = {
+            let pairing = jatayu_server::control::Pairing {
+                server: running.server.clone(),
+                listen: running.address,
+                on_invite: None,
+            };
+            let path = jatayu_server::control::socket_path(vault_path);
+            match jatayu_server::control::serve(path, pairing).await {
+                Ok(stop) => Some(stop),
+                Err(e) => {
+                    eprintln!("warning: `jatayu pair` will not find this server ({e})");
+                    None
+                }
+            }
+        };
+
         println!("Serving {name} on {}", running.address);
         if locked {
             println!("The vault is locked. The first client to connect can unlock it.");
@@ -233,21 +252,15 @@ pub(crate) fn serve(
 
         if pair {
             let code = registry.new_pairing_code();
-            let host = if running.address.ip().is_unspecified() {
-                match jatayu_server::tls::interface_addresses().first() {
-                    Some(ip) => format!("{ip}:{}", running.address.port()),
-                    None => format!("127.0.0.1:{}", running.address.port()),
-                }
-            } else {
-                running.address.to_string()
-            };
+            let host = jatayu_server::addresses::link_host(running.address);
             let invitation =
                 jatayu_server::pairing::invitation(&host, running.fingerprint(), &code, &name);
             println!();
             println!("{}", terminal_qr(&invitation.url));
             println!("{}", invitation.url);
             println!();
-            println!("Good once, for five minutes.");
+            println!("Good once, for five minutes. The device asks for the vault's password.");
+            println!("For another, run `jatayu pair` while this is serving.");
         }
 
         println!("Press Ctrl-C to stop.");

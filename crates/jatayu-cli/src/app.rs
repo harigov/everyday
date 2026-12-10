@@ -63,6 +63,20 @@ pub fn run(cli: Cli) -> Result<()> {
         return mcp_pipe::mcp(*port, token.clone());
     }
 
+    // `pair` opens no vault either: the pairing code has to come from the
+    // process serving it, which this asks. See `pair.rs`.
+    if let Command::Pair { user, desktop, host, link_only } = &cli.command {
+        return crate::pair::pair(
+            &cli,
+            crate::pair::PairOptions {
+                user: user.as_deref(),
+                desktop: *desktop,
+                host: host.as_deref(),
+                link_only: *link_only,
+            },
+        );
+    }
+
     // `restore` makes a vault rather than opening one: the day it is needed
     // is the day there is none.
     if let Command::Restore { from, into, snapshot, config, files_to, unencrypted, location } =
@@ -207,7 +221,7 @@ pub fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Serve { .. } => unreachable!("handled above"),
-        Command::Mcp { .. } => unreachable!("handled above"),
+        Command::Mcp { .. } | Command::Pair { .. } => unreachable!("handled above"),
         Command::Users(_) | Command::Admin(_) => unreachable!("handled above"),
         Command::Do { name, arguments, list, confirm_destructive } => {
             verbs::run_tool(vault, name, &arguments, list, confirm_destructive)

@@ -1094,7 +1094,8 @@ export const api = {
    * connection that then failed would leave a row in the picker whose token
    * there is no way to know is good.
    */
-  connectRemote: (link: string) => invoke<Connected>('connect_remote', { link }),
+  connectRemote: (link: string, password: string) =>
+    invoke<Connected>('connect_remote', { link, password }),
 
   /** Reconnect to one already paired with. */
   reconnectRemote: (id: string) => invoke<Connected>('reconnect_remote', { id }),
