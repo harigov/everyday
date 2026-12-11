@@ -131,6 +131,11 @@ pub(crate) struct Shared {
     /// going. Kept outside [`Loaded`], so a lock does not lose count of
     /// what is still out there.
     pub(crate) sending: Mutex<Vec<Going>>,
+    /// The apps the person switched off, as last read from the vault: at the
+    /// unlock, when its log is read, and whenever the setup record is saved
+    /// ([`NoticeRouter::apps_changed`]); emptied when it locks. A desktop notification about
+    /// one of them is not shown -- see [`sink::NoticeSink`].
+    pub(crate) apps_off: Mutex<Vec<String>>,
 }
 
 /// One delivery on its way: see [`Shared::sending`].
@@ -244,6 +249,12 @@ pub(crate) enum Work {
 }
 
 impl NoticeRouter {
+    /// The person saved which apps are switched off: notifications about the
+    /// ones now off stop, and those back on start again, from now.
+    pub(crate) fn apps_changed(&self, apps_off: Vec<String>) {
+        *lock(&self.shared.apps_off) = apps_off;
+    }
+
     /// `inner`, wrapped so the router sees every desktop notification on its
     /// way through. See [`sink::NoticeSink`].
     ///
@@ -413,6 +424,7 @@ impl Shared {
             self.forget();
         }
         lock(&self.log).owner = Some(mark.path.clone());
+        *lock(&self.apps_off) = vault.apps_off();
         let mut saved = match vault.notice_log() {
             Ok(saved) => saved,
             Err(e) => {
@@ -481,6 +493,9 @@ impl Shared {
         lock(&self.queue).clear();
         *lock(&self.presence) = Presence::default();
         *lock(&self.last_saved) = None;
+        // Another vault's, or this one's from before a lock: read again at
+        // the unlock (`Service::unlocked`) and when the log is next loaded.
+        lock(&self.apps_off).clear();
     }
 
     /// The vault was unlocked: its saved log is read again at the next

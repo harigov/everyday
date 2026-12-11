@@ -10,6 +10,7 @@
 
 import { api, hasShell } from './api'
 import { pref } from './prefs'
+import { app } from './state.svelte'
 import type { BadgeSources } from './types'
 
 const NOTHING: BadgeSources = { tasks: 'off', mail: false, assistant: false }
@@ -59,7 +60,11 @@ class Badge {
       $effect(() => {
         // A badge is a convenience: failing to set one must not put an
         // error over the window somebody is working in.
-        void api.setBadge($state.snapshot(this.sources)).catch(() => {})
+        // What a switched-off app would add is left out of the sum.
+        const sources = $state.snapshot(this.sources)
+        if (!app.canShow('todo')) sources.tasks = 'off'
+        if (!app.canShow('mail')) sources.mail = false
+        void api.setBadge(sources).catch(() => {})
       })
     })
   }

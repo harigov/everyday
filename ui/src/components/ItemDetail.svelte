@@ -746,7 +746,7 @@
               <Icon name="sparkle" size={14} /> Ask
             </button>
           {/if}
-          {#if !person}
+          {#if !person && app.canShow('feed')}
             <button
               class="btn btn-sm btn-outline"
               aria-pressed={queued}

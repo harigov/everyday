@@ -127,7 +127,12 @@
   }
 
   const status = $derived(app.status)
-  const tab = $derived(panels.settings ?? 'general')
+  // A link can ask for a page whose app is switched off; `shown` leaves it out
+  // of the list, so General is what opens rather than a page nobody can reach.
+  const tab = $derived.by(() => {
+    const asked = panels.settings ?? 'general'
+    return shown.some((t) => t.id === asked) ? asked : 'general'
+  })
   /** The page's component when it is one `lib/settings-pages.ts` lists. */
   const Page = $derived(settingsPage(tab))
 
@@ -524,17 +529,18 @@
       .filter((t) => (t.id !== 'routines' && t.id !== 'runs') || app.supportsRoutines)
       .filter((t) => t.id !== 'briefs' || (agent.supported && app.supportsRoutines))
       .filter((t) => t.id !== 'proposals' || app.supportsProposals)
-      .filter((t) => t.id !== 'meetings' || meetings.supported)
+      .filter((t) => t.id !== 'meetings' || (meetings.supported && app.canShow('notes')))
       .filter((t) => t.id !== 'templates' || app.supportsNotes)
-      .filter((t) => t.id !== 'money' || app.supportsMoney)
-      .filter((t) => t.id !== 'screentime' || app.supportsScreenTime)
-      .filter((t) => t.id !== 'files' || files.supported)
+      .filter((t) => t.id !== 'money' || app.canShow('money'))
+      .filter((t) => t.id !== 'screentime' || app.canShow('screentime'))
+      .filter((t) => t.id !== 'files' || (files.supported && app.canShow('files')))
       .filter((t) => t.id !== 'server' || admin.visible)
-      .filter((t) => t.id !== 'feed' || app.supportsNews)
-      .filter((t) => t.id !== 'health' || app.supportsHealth)
-      .filter((t) => t.id !== 'keepintouch' || app.supportsLibrary)
-      .filter((t) => t.id !== 'sorting' || (agent.supported && app.supportsMail))
-      .filter((t) => t.id !== 'writing' || (agent.supported && app.supportsMail)),
+      .filter((t) => t.id !== 'feed' || app.canShow('feed'))
+      .filter((t) => t.id !== 'health' || app.canShow('health'))
+      .filter((t) => t.id !== 'keepintouch' || app.canShow('library'))
+      .filter((t) => t.id !== 'sorting' || (agent.supported && app.canShow('mail')))
+      .filter((t) => t.id !== 'writing' || (agent.supported && app.canShow('mail')))
+      .filter((t) => t.id !== 'accounts' || app.canShow('mail') || app.canShow('calendar')),
   )
 
   /** `shown`, under its group headings. A group with nothing left in it on
@@ -899,25 +905,27 @@
                  rather than hidden, the same way the lock choices above are
                  suspended while the keychain switch is on, so the choice
                  underneath is still visible for when it is turned back on. -->
-              <label class="check-row" class:disabled={!tray.enabled}>
-                <input
-                  type="checkbox"
-                  checked={tray.meetingEnabled}
-                  disabled={!tray.enabled}
-                  onchange={(e) => tray.setMeetingEnabled(e.currentTarget.checked)}
-                />
-                <span>
-                  <b>Show the next meeting in the {TRAY_WORD}</b>
-                  <small>
-                    {#if !tray.enabled}
-                      Only shown while Jatayu is in the {TRAY_WORD}.
-                    {:else}
-                      The meeting you are in, or the next one starting soon today. Nothing is shown
-                      while the vault is locked.
-                    {/if}
-                  </small>
-                </span>
-              </label>
+              {#if app.canShow('calendar')}
+                <label class="check-row" class:disabled={!tray.enabled}>
+                  <input
+                    type="checkbox"
+                    checked={tray.meetingEnabled}
+                    disabled={!tray.enabled}
+                    onchange={(e) => tray.setMeetingEnabled(e.currentTarget.checked)}
+                  />
+                  <span>
+                    <b>Show the next meeting in the {TRAY_WORD}</b>
+                    <small>
+                      {#if !tray.enabled}
+                        Only shown while Jatayu is in the {TRAY_WORD}.
+                      {:else}
+                        The meeting you are in, or the next one starting soon today. Nothing is
+                        shown while the vault is locked.
+                      {/if}
+                    </small>
+                  </span>
+                </label>
+              {/if}
             </section>
           {/if}
 
@@ -928,37 +936,43 @@
                 A number on Jatayu's icon in the {DOCK_WORD}, adding up whatever you choose here.
                 Nothing is shown while the vault is locked.
               </p>
-              <div class="seg-group" role="radiogroup" aria-label="Tasks to count on the icon">
-                {#each BADGE_TASKS as c (c.value)}
-                  <button
-                    class="seg-opt"
-                    class:on={badge.sources.tasks === c.value}
-                    role="radio"
-                    aria-checked={badge.sources.tasks === c.value}
-                    onclick={() => badge.set({ tasks: c.value })}
-                  >
-                    {c.label}
-                  </button>
-                {/each}
-              </div>
-              {#if badge.sources.tasks === 'due'}
-                <p class="hint">
-                  Open tasks due today or overdue, the number beside Today in Todo.
-                </p>
-              {:else if badge.sources.tasks === 'open'}
-                <p class="hint">Every task not yet done, the number beside All tasks in Todo.</p>
+              {#if app.canShow('todo')}
+                <div class="seg-group" role="radiogroup" aria-label="Tasks to count on the icon">
+                  {#each BADGE_TASKS as c (c.value)}
+                    <button
+                      class="seg-opt"
+                      class:on={badge.sources.tasks === c.value}
+                      role="radio"
+                      aria-checked={badge.sources.tasks === c.value}
+                      onclick={() => badge.set({ tasks: c.value })}
+                    >
+                      {c.label}
+                    </button>
+                  {/each}
+                </div>
+                {#if badge.sources.tasks === 'due'}
+                  <p class="hint">
+                    Open tasks due today or overdue, the number beside Today in Todo.
+                  </p>
+                {:else if badge.sources.tasks === 'open'}
+                  <p class="hint">Every task not yet done, the number beside All tasks in Todo.</p>
+                {/if}
               {/if}
-              <label class="check-row">
-                <input
-                  type="checkbox"
-                  checked={badge.sources.mail}
-                  onchange={(e) => badge.set({ mail: e.currentTarget.checked })}
-                />
-                <span>
-                  <b>Unread mail</b>
-                  <small>Unread messages in every account's inbox, leaving out snoozed ones.</small>
-                </span>
-              </label>
+              {#if app.canShow('mail')}
+                <label class="check-row">
+                  <input
+                    type="checkbox"
+                    checked={badge.sources.mail}
+                    onchange={(e) => badge.set({ mail: e.currentTarget.checked })}
+                  />
+                  <span>
+                    <b>Unread mail</b>
+                    <small
+                      >Unread messages in every account's inbox, leaving out snoozed ones.</small
+                    >
+                  </span>
+                </label>
+              {/if}
               <label class="check-row">
                 <input
                   type="checkbox"
@@ -1034,8 +1048,10 @@
           <section>
             <h3 class="eyebrow">Apps</h3>
             <p class="hint">
-              Switch off the apps you do not use and they leave the sidebar. Nothing in them is
-              deleted, and you can turn one back on whenever you like.
+              Switch off the apps you do not use and they step out of the way: the sidebar, search,
+              Home, notifications, and Jatayu's own tools. Jatayu still keeps your library and its
+              own memory. Nothing in them is deleted, and you can turn one back on whenever you
+              like.
             </p>
             {#each APP_ORDER.filter((s) => APPS[s].supported(app)) as s (s)}
               <label class="check-row" class:disabled={s === 'journal'}>

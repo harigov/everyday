@@ -21,11 +21,13 @@ import type { InterviewAnswers, SetupProgress } from './types'
 /** The wizard's steps after the vault exists, in order. */
 export type StepId = 'ai' | 'you' | 'accounts' | 'apps' | 'devices' | 'done'
 
+// Apps comes before Accounts: what someone picks there decides whether there
+// is a mailbox or a calendar to add at all (see `Onboarding.steps`).
 export const STEPS: { id: StepId; label: string; title: string }[] = [
   { id: 'ai', label: 'AI', title: 'Choose your AI' },
   { id: 'you', label: 'You', title: 'Getting to know you' },
+  { id: 'apps', label: 'Apps', title: 'Pick your apps' },
   { id: 'accounts', label: 'Accounts', title: 'Mail and calendar' },
-  { id: 'apps', label: 'Apps', title: 'Your apps' },
   { id: 'devices', label: 'Devices', title: 'Devices and people' },
   { id: 'done', label: 'Done', title: 'You are set up' },
 ]
@@ -120,9 +122,32 @@ class Onboarding {
     return { ...emptyAnswers(), ...(this.progress.answers ?? {}) }
   }
 
-  /** The steps this person is shown, in order. */
+  /** The steps this person is shown, in order: Accounts only while Mail or
+   *  the Calendar is one of their apps, since it adds nothing else. */
   get steps(): StepId[] {
-    return STEPS.map((s) => s.id)
+    return this.shown.map((s) => s.id)
+  }
+
+  /** `STEPS` as this person is shown them -- what the wizard's progress, its
+   *  Back and the summary count. */
+  get shown(): typeof STEPS {
+    const mail = this.wantsMail
+    const calendar = this.wantsCalendar
+    return STEPS.filter((s) => s.id !== 'accounts' || mail || calendar).map((s) =>
+      s.id !== 'accounts' || (mail && calendar)
+        ? s
+        : { ...s, title: mail ? 'Your mail' : 'Your calendars' },
+    )
+  }
+
+  /** Mail is one of their apps, on a vault that has mail. */
+  get wantsMail(): boolean {
+    return app.supportsMail && !this.isAppOff('mail')
+  }
+
+  /** The Calendar is one of their apps, on a vault that has calendars. */
+  get wantsCalendar(): boolean {
+    return app.supportsCalendar && !this.isAppOff('calendar')
   }
 
   /** Skipped and never since done: what the "Finish setting up" card offers. */
@@ -144,18 +169,37 @@ class Onboarding {
       'done'
   }
 
-  /** Write `patch` into the record, whole. */
-  async save(patch: Partial<SetupProgress>): Promise<void> {
-    this.busy = true
-    this.error = null
-    try {
-      app.setup = await api.saveSetupProgress({ ...this.progress, ...patch })
-    } catch (e) {
-      this.error = errorMessage(e)
-      throw e
-    } finally {
-      this.busy = false
+  /** The last write asked for, which the next one waits behind. */
+  #saving: Promise<unknown> = Promise.resolve()
+
+  /**
+   * Write `patch` into the record, whole. Writes go one at a time, and a patch
+   * given as a function is worked out from the record the write before left:
+   * two apps ticked off in quick succession each read the record before either
+   * was saved, and the second save put the first app back on.
+   */
+  save(
+    patch: Partial<SetupProgress> | ((p: SetupProgress) => Partial<SetupProgress>),
+  ): Promise<void> {
+    const write = async () => {
+      this.busy = true
+      this.error = null
+      try {
+        const p = this.progress
+        app.setup = await api.saveSetupProgress({
+          ...p,
+          ...(typeof patch === 'function' ? patch(p) : patch),
+        })
+      } catch (e) {
+        this.error = errorMessage(e)
+        throw e
+      } finally {
+        this.busy = false
+      }
     }
+    const written = this.#saving.then(write, write)
+    this.#saving = written.catch(() => {})
+    return written
   }
 
   private next(from: StepId) {
@@ -165,18 +209,18 @@ class Onboarding {
 
   /** `step` is done: keep that, and move on. */
   async complete(step: StepId) {
-    const p = this.progress
-    await this.save({
+    await this.save((p) => ({
       done: p.done.includes(step) ? p.done : [...p.done, step],
       skipped: p.skipped.filter((s) => s !== step),
-    })
+    }))
     this.next(step)
   }
 
   /** `step` is passed over: keep that for the card, and move on. */
   async skip(step: StepId) {
-    const p = this.progress
-    await this.save({ skipped: p.skipped.includes(step) ? p.skipped : [...p.skipped, step] })
+    await this.save((p) => ({
+      skipped: p.skipped.includes(step) ? p.skipped : [...p.skipped, step],
+    }))
     this.next(step)
   }
 
@@ -203,9 +247,10 @@ class Onboarding {
 
   /** "Skip setup": everything not done yet is skipped, and the wizard closes. */
   async skipAll() {
-    const p = this.progress
-    const rest = this.steps.filter((s) => s !== 'done' && !p.done.includes(s))
-    await this.save({ finished: true, skipped: [...new Set([...p.skipped, ...rest])] })
+    await this.save((p) => {
+      const rest = this.steps.filter((s) => s !== 'done' && !p.done.includes(s))
+      return { finished: true, skipped: [...new Set([...p.skipped, ...rest])] }
+    })
     await this.land()
   }
 
@@ -228,8 +273,10 @@ class Onboarding {
 
   async setAppOff(section: string, off: boolean) {
     if (section === 'journal') return
-    const rest = this.progress.appsOff.filter((s) => s !== section)
-    await this.save({ appsOff: off ? [...rest, section] : rest })
+    await this.save((p) => {
+      const rest = p.appsOff.filter((s) => s !== section)
+      return { appsOff: off ? [...rest, section] : rest }
+    })
     // The app showing was just switched off: leave it for one that is on.
     if (off && app.section === section) {
       if (!(await app.goTo('overview'))) await app.goTo('journal')

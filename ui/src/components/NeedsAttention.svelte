@@ -23,6 +23,7 @@
   import { proposals, recordAs } from '../lib/proposals.svelte'
   import { app } from '../lib/state.svelte'
   import { PROPOSAL_KINDS } from '../lib/types'
+  import type { Section } from '../lib/apps'
   import type { Proposal, ProposalKind } from '../lib/types'
   import Icon from './Icon.svelte'
   import ProposalGhost from './ProposalGhost.svelte'
@@ -42,13 +43,27 @@
   const unfolded = new SvelteSet<ProposalKind | 'noticed'>()
   let hidden = $state(false)
 
+  /** The app a proposal's record lands in; the assistant's own kinds have none to switch off. */
+  const TARGET: Partial<Record<ProposalKind, Section>> = {
+    task: 'todo',
+    block: 'calendar',
+    note: 'notes',
+    mail: 'mail',
+    log: 'library',
+  }
+
+  // A proposal for an app that is switched off is not asked about here: its
+  // answer would land in an app nobody is looking at.
   const groups = $derived(
-    PROPOSAL_KINDS.map((kind) => ({ kind, rows: proposals.forKind(kind) })).filter(
-      (g) => g.rows.length > 0,
-    ),
+    PROPOSAL_KINDS.filter((kind) => {
+      const target = TARGET[kind]
+      return !target || app.canShow(target)
+    })
+      .map((kind) => ({ kind, rows: proposals.forKind(kind) }))
+      .filter((g) => g.rows.length > 0),
   )
   const noticed = $derived(groupMemories(assistant.memories).noticed)
-  const count = $derived(proposals.pending.length + noticed.length)
+  const count = $derived(groups.reduce((n, g) => n + g.rows.length, 0) + noticed.length)
 
   function shown<T>(key: ProposalKind | 'noticed', rows: T[]): T[] {
     return unfolded.has(key) ? rows : rows.slice(0, FOLD)

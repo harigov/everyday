@@ -463,7 +463,7 @@
                somebody wrote by hand. -->
           <Suggestions
             scope={note.id}
-            items={taskChips}
+            items={app.canShow('todo') ? taskChips : []}
             busy={scanning}
             label="Make a task:"
             onaccept={(key: string) => void acceptTask(key)}

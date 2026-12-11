@@ -105,9 +105,18 @@ tracing = "0.1"
 # them. `vendor/` holds 2.0.1 reading them (its CHANGELOG says how); the
 # native library, from `sherpa-onnx-sys`, is untouched. Goes when upstream's
 # wrapper reads them.
+#
+# wry 0.55.1 puts a macOS request for a new window -- a `target="_blank"` link
+# in a mail or a story -- to the navigation handler before the new window
+# handler, and ours refuses every address outside the interface, so links in
+# mail did nothing on a Mac. `vendor/wry` allows those to reach the new window
+# handler, as WebKitGTK already does (its CHANGELOG says how). Goes when
+# upstream tells the two apart; `jatayu-app`'s navigation tests fail once the
+# patch is not the wry in use.
 [patch.crates-io]
 ruma-identifiers-validation = { path = "vendor/ruma-identifiers-validation" }
 sherpa-onnx = { path = "vendor/sherpa-onnx" }
+wry = { path = "vendor/wry" }
 
 # What `make build` (a bare `cargo tauri build`) makes: the app you run
 # yourself, optimised, and built for the time it takes. No cross-crate LTO,

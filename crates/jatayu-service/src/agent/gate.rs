@@ -96,6 +96,11 @@ impl AgentHook for ConfirmGate {
             return self.as_answered(together, call_id, name, arguments);
         }
 
+        // A page the page rule would ask about, on a website a model vouches
+        // for, is opened as one on a safe website would be -- see `vet`.
+        if let Some(address) = self.address_to_vet(&name, &arguments) {
+            self.vet(&name, address).await;
+        }
         let kind = self.confirmation(&name, &arguments);
         let Some(kind) = kind else {
             (self.channel)(AgentEvent::ToolStarted { call_id, name, arguments });
@@ -475,6 +480,9 @@ impl ConfirmGate {
             return ToolCallAction::Run;
         };
         let mail_read = self.mail_read_this_turn.load(Ordering::Acquire);
+        if let BrowserAction::Open { url } = &action {
+            self.vet(&name, url).await;
+        }
         let (verdict, approval) = match &action {
             BrowserAction::Open { url } => {
                 let verdict = match self.fetch_question(url) {
@@ -1036,8 +1044,14 @@ impl ConfirmGate {
     /// from, what is in it, and whether anything a stranger wrote -- mail
     /// read, or a search or page come back -- is in the turn yet.
     pub(super) fn fetch_question(&self, address: &str) -> Option<&'static str> {
+        let safe_site = self.on_safe_site(address.trim());
+        self.fetch_question_as(address, safe_site)
+    }
+
+    /// [`Self::fetch_question`], as it would be with `address`'s site on the
+    /// safe list (`safe_site`) or off it -- what [`Self::vet`] weighs.
+    fn fetch_question_as(&self, address: &str, safe_site: bool) -> Option<&'static str> {
         let address = address.trim();
-        let safe_site = self.on_safe_site(address);
         let (open, heard) = {
             let seen = self.provenance.lock().unwrap();
             let open = Opening {
@@ -1120,9 +1134,60 @@ impl ConfirmGate {
     }
 
     /// Whether `address` is on a website the person has said may be opened
-    /// without asking -- one on [`Self::safe_sites`], or a name under one.
+    /// without asking -- one on [`Self::safe_sites`], or a name under one --
+    /// or on one a model vouched for this turn. A vouched host covers itself
+    /// only, never a name under it: the model was shown that one host, and
+    /// `sites.google.com` is not `google.com`.
     pub(super) fn on_safe_site(&self, address: &str) -> bool {
         on_safe_site(&self.safe_sites.lock().unwrap(), address)
+            || vetting::host_to_vet(address)
+                .is_some_and(|host| self.vouched_sites.lock().unwrap().contains(&host))
+    }
+
+    /// Before a call that opens `address` is judged: ask whether a model
+    /// vouches for its website ([`vetting`]), when that is the one thing that
+    /// would keep the page question from being put -- the question would be
+    /// asked as things stand, and would not be on a safe website. A vouched
+    /// host joins [`Self::vouched_sites`] for the rest of the turn.
+    ///
+    /// Not asked otherwise: a page that opens anyway costs nothing to judge,
+    /// and one that would still ask on a safe website -- an address carrying
+    /// what could be data, once a stranger's words are in the turn -- is asked
+    /// about whoever owns the site. Nor for an address opened in the person's
+    /// own browser in a conversation the wake word opened, which always asks
+    /// ([`Self::open_question`]).
+    pub(super) async fn vet(&self, name: &str, address: &str) {
+        let address = address.trim();
+        if name == crate::desk::tools::OPEN
+            && self.woken
+            && self.confirm_web
+            && self.provenance.lock().unwrap().check(address) == Trust::Unseen
+        {
+            return;
+        }
+        if self.fetch_question_as(address, false).is_none()
+            || self.fetch_question_as(address, true).is_some()
+            || self.on_safe_site(address)
+        {
+            return;
+        }
+        let Some(host) = vetting::host_to_vet(address) else { return };
+        if vetting::vouches(&self.vault, &host).await {
+            let mut vouched = self.vouched_sites.lock().unwrap();
+            if !vouched.contains(&host) {
+                vouched.push(host);
+            }
+        }
+    }
+
+    /// The address a call would open that [`Self::confirmation`] holds to the
+    /// page rule, and so that [`Self::vet`] may vouch for: a page, a lookup, a
+    /// cover or a feed, or an address opened in the person's own browser.
+    pub(super) fn address_to_vet<'a>(&self, name: &str, arguments: &'a Value) -> Option<&'a str> {
+        if name == crate::desk::tools::SEARCH_SITE {
+            return None;
+        }
+        fetched_address(name, arguments)
     }
 
     /// The website a "fetch" question about `address` offers to "always

@@ -19,6 +19,7 @@
 
   import { untrack } from 'svelte'
   import { api } from '../lib/api'
+  import { app } from '../lib/state.svelte'
   import { calendar } from '../lib/calendar.svelte'
   import { errorMessage } from '../lib/errors'
   import {
@@ -699,10 +700,12 @@
             <Icon name="play" size={14} />
             I'm in it now
           </button>
-          <button class="btn" onclick={() => void makeTask(event)}>
-            <Icon name="check" size={14} />
-            Make a task
-          </button>
+          {#if app.canShow('todo')}
+            <button class="btn" onclick={() => void makeTask(event)}>
+              <Icon name="check" size={14} />
+              Make a task
+            </button>
+          {/if}
           {#if meetings.canRecord && !meetings.capture && takeNotesWindow(event)}
             {@const join = joinLink(event)}
             <button

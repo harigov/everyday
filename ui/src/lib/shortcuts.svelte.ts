@@ -1184,7 +1184,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keys: 'l',
     label: 'Add to the library',
     group: 'Feed',
-    when: () => anywhere() && inApp('feed')() && !!feed.selected && app.supportsLibrary,
+    when: () => anywhere() && inApp('feed')() && !!feed.selected && app.canShow('library'),
     run: () => void feed.addToLibrary(feed.selected!),
   },
   {
@@ -1394,7 +1394,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     group: 'Overview',
     keywords: ['now', 'day', 'week', 'balance', 'dashboard', 'chart', 'progress'],
     icon: 'compass',
-    when: () => app.screen === 'main' && app.supportsOverview,
+    when: () => app.screen === 'main' && app.canShow('overview'),
     run: () => void app.goTo('overview'),
   },
   {
@@ -1404,7 +1404,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['tracker', 'habit', 'dose', 'tick'],
     icon: 'plus',
     tray: true,
-    when: () => app.screen === 'main' && app.supportsOverview,
+    when: () => app.screen === 'main' && app.canShow('overview'),
     run: async () => {
       // Straight to the page, and the field opens itself. A quick action from
       // the menu bar has no component to reach for, which is the same problem
@@ -1418,7 +1418,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     group: 'Overview',
     keywords: ['widget', 'dashboard', 'layout', 'customise', 'customize'],
     icon: 'grip',
-    when: () => app.screen === 'main' && app.supportsOverview,
+    when: () => app.screen === 'main' && app.canShow('overview'),
     run: async () => {
       // Arranging is the Home page's; the Brief page has no cards to move.
       if (await app.goTo('overview')) {
@@ -1547,7 +1547,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['usage', 'apps', 'sites', 'how long', 'today', 'screen time'],
     icon: 'hourglass',
     quick: true,
-    when: () => app.screen === 'main' && app.supportsScreenTime,
+    when: () => app.screen === 'main' && app.canShow('screentime'),
     run: async () => {
       if (!(await app.goTo('screentime'))) return
       screentime.setView('summary')
@@ -1743,7 +1743,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     group: 'Everywhere',
     keywords: ['mail', 'email', 'google', 'microsoft', 'icloud', 'fastmail', 'sign in', 'oauth'],
     icon: 'inbox',
-    when: () => app.screen === 'main',
+    when: () => app.screen === 'main' && (app.canShow('mail') || app.canShow('calendar')),
     run: () => panels.openSettings('accounts'),
   },
   {

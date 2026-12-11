@@ -1,27 +1,29 @@
 <script lang="ts">
-  // Which apps are on, then a quick setup for the ones left on.
+  // Which apps this person uses, and a quick setup for the Feed if it is one.
   //
-  // Switching an app off hides it from the app bar and search, nothing more:
-  // its records stay in the vault and it comes back with the same tick. Each
-  // tick is kept at once (`onboarding.setAppOff`), so leaving the step any way
-  // at all keeps the choice; the per-app choices below are written by
-  // Continue, so unticking something first costs nothing.
+  // Only the apps picked here show: the sidebar, search, Home, notifications,
+  // and the assistant's own tools (`Domain::app` in jatayu-core keeps a
+  // switched-off app's tools from it). Nothing is deleted -- its records stay in
+  // the vault and it comes back with the same tick. Each tick is kept at once
+  // (`onboarding.setAppOff`), so leaving the step any way at all keeps the
+  // choice; the feed picks below are written by Continue.
+  //
+  // It comes before Accounts, which then asks only for what was picked (or is
+  // left out when neither Mail nor the Calendar was). Mail's categories are
+  // chosen there, once there is a mailbox to sort.
   import { APP_ORDER, APPS, type Section } from '../../lib/apps'
-  import { accounts } from '../../lib/accounts.svelte'
   import { app } from '../../lib/state.svelte'
   import { errorMessage } from '../../lib/errors'
   import { onboarding, type StepProps } from '../../lib/onboarding.svelte'
-  import { panels } from '../../lib/panels.svelte'
   import Icon from '../Icon.svelte'
   import FeedPicks from './FeedPicks.svelte'
-  import MailCategories from './MailCategories.svelte'
 
   let { done }: StepProps = $props()
 
   /** What each app is for, in a line. */
   const BLURB: Record<Section, string> = {
     overview: '',
-    notes: 'Notes and ideas, with tags.',
+    notes: 'Notes and ideas, with tags, and meeting notes.',
     todo: 'Tasks, projects and goals.',
     calendar: 'Your days and events.',
     library: 'Books, films, recipes, people: anything you keep a shelf of.',
@@ -38,20 +40,15 @@
   const apps = $derived(
     APP_ORDER.filter((s) => s !== 'overview' && APPS[s].supported(app)).map((s) => APPS[s]),
   )
+  const picked = $derived(apps.filter((a) => !onboarding.isAppOff(a.section)).length)
 
   let busy = $state(false)
   let error = $state<string | null>(null)
-  // Typed by what is called on them: `ReturnType<typeof Component>` reads as
+  // Typed by what is called on it: `ReturnType<typeof Component>` reads as
   // `any` to the linter.
   let feedPicks = $state<{ save: () => Promise<unknown> }>()
-  let mailCats = $state<{ save: () => Promise<unknown> }>()
-
-  void accounts.load()
 
   const feedOn = $derived(!onboarding.isAppOff('feed') && app.supportsNews)
-  const mailOn = $derived(
-    !onboarding.isAppOff('mail') && app.supportsMail && accounts.list.length > 0,
-  )
 
   async function toggle(section: Section, on: boolean) {
     error = null
@@ -62,35 +59,25 @@
     }
   }
 
-  async function save(): Promise<boolean> {
+  async function next() {
     busy = true
     error = null
     try {
       await feedPicks?.save()
-      await mailCats?.save()
-      return true
+      await done()
     } catch (e) {
       error = errorMessage(e)
-      return false
     } finally {
       busy = false
     }
-  }
-
-  async function next() {
-    if (await save()) await done()
-  }
-
-  // Settings takes the window, so what was chosen here is kept first.
-  async function moreInSettings() {
-    if (await save()) panels.openSettings('sorting')
   }
 </script>
 
 <section class="step">
   <p class="hint">
-    Turn off the apps you will not use and they step out of the way. Nothing is deleted, and you can
-    turn them back on in Settings → General.
+    Pick the apps you want to use. Only these show up in the sidebar, search, Home and
+    notifications, and Jatayu works only with these. Your journal is always there, and you can
+    change this any time in Settings → General.
   </p>
 
   <div class="grid">
@@ -112,15 +99,13 @@
     {/each}
   </div>
 
+  <p class="hint small">
+    {picked} of {apps.length} picked. Jatayu still keeps your library and its own memory behind the scenes,
+    whichever you pick, so it knows the people and things in your life.
+  </p>
+
   {#if feedOn}
     <FeedPicks bind:this={feedPicks} />
-  {/if}
-
-  {#if mailOn}
-    <MailCategories bind:this={mailCats} />
-    <div>
-      <button class="btn" disabled={busy} onclick={moreInSettings}>More in Settings</button>
-    </div>
   {/if}
 
   {#if error ?? onboarding.error}<p class="error">{error ?? onboarding.error}</p>{/if}
@@ -146,6 +131,11 @@
 
   .hint {
     margin: 0;
+  }
+
+  .hint.small {
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
 
   .grid {

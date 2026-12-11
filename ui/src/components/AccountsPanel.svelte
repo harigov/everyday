@@ -49,7 +49,7 @@
     }
   }
   $effect(() => {
-    if (app.supportsMail) void loadRemoteImages()
+    if (app.canShow('mail')) void loadRemoteImages()
   })
 
   async function revokeSender(sender: string) {
@@ -165,7 +165,7 @@
   </ul>
 </section>
 
-{#if app.supportsMail}
+{#if app.canShow('mail')}
   <section>
     <h3 class="eyebrow">Remote images</h3>
     <p class="hint">

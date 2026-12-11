@@ -181,6 +181,7 @@ mod stream;
 mod summary;
 mod trust;
 mod turn;
+mod vetting;
 
 pub use confirm::*;
 use notes::*;

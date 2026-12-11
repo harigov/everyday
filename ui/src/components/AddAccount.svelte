@@ -47,7 +47,16 @@
   import Icon from './Icon.svelte'
   import SignInLink from './SignInLink.svelte'
 
-  let { onclose }: { onclose: () => void } = $props()
+  let {
+    onclose,
+    defaults = { mail: true, calendar: false },
+  }: {
+    onclose: () => void
+    /** What a new account starts with ticked -- the setup wizard's Accounts
+     *  step passes what the person picked, so a calendar-only setup does not
+     *  start syncing a mailbox it hid. */
+    defaults?: Services
+  } = $props()
 
   void accounts.loadPresets()
   void agent.loadSettings()
@@ -80,7 +89,9 @@
   let password = $state('')
   let customImap = $state<Endpoint>({ host: '', port: 993, security: 'tls' })
   let customSmtp = $state<Endpoint>({ host: '', port: 587, security: 'startTls' })
-  let services = $state<Services>({ mail: true, calendar: false })
+  // Read once, as the sheet opens: the person's own ticks win from then on.
+  // svelte-ignore state_referenced_locally
+  let services = $state<Services>({ ...defaults })
   let assistantAccess = $state<AgentMailAccess>({ ...DEFAULT_AGENT_ACCESS })
   let mcpAccess = $state<AgentMailAccess>({ ...DEFAULT_AGENT_ACCESS })
   let acknowledged = $state(false)

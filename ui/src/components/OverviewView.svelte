@@ -125,7 +125,7 @@
   const today = $derived(currentDay())
   /** Does anything on the page care which week is showing? */
   const weekly = $derived(
-    home && overview.widgets.some((w) => specOf(w.type).needs.includes('balance')),
+    home && overview.shownWidgets.some((w) => specOf(w.type).needs.includes('balance')),
   )
 
   const weekLabel = $derived(
@@ -163,7 +163,7 @@
     }
   })
   /** Spans widened to fill every row, computed only when they will be used. */
-  const filled = $derived(trueSizes ? null : fillRows(overview.widgets, columns))
+  const filled = $derived(trueSizes ? null : fillRows(overview.shownWidgets, columns))
   /** What a slot's `--span` should read, given the toggle above. */
   function spanOf(w: Widget): number {
     return trueSizes ? SPAN[w.size] : (filled?.get(w.id) ?? SPAN[w.size])
@@ -387,7 +387,7 @@
     {/if}
     {#if !home}
       <BriefView />
-    {:else if overview.widgets.length === 0}
+    {:else if overview.shownWidgets.length === 0}
       <EmptyState lead="This page is empty, which is a thing you are allowed to do.">
         {#snippet icon()}<Icon name="compass" size={28} />{/snippet}
         {#snippet note()}
@@ -403,7 +403,7 @@
       </EmptyState>
     {:else}
       <div class="grid">
-        {#each overview.widgets as w, i (w.id)}
+        {#each overview.shownWidgets as w, i (w.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="slot"
@@ -426,7 +426,7 @@
             <WidgetCard
               widget={w}
               index={i}
-              count={overview.widgets.length}
+              count={overview.shownWidgets.length}
               dragOver={over === w.id}
             >
               <OverviewWidget widget={w} />

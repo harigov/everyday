@@ -15,9 +15,7 @@
 
   import { GROUPS, SIZE_LABELS, WIDGET_TYPES, specOf, type WidgetType } from '../lib/dashboard'
   import { focusOnMount, trapFocus } from '../lib/focus'
-  import { briefs } from '../lib/brief.svelte'
-  import { overview } from '../lib/overview.svelte'
-  import { app } from '../lib/state.svelte'
+  import { overview, widgetShown } from '../lib/overview.svelte'
   import Icon from './Icon.svelte'
 
   const { onpick, onclose }: { onpick: (type: WidgetType) => void; onclose: () => void } = $props()
@@ -37,7 +35,7 @@
    * it needs routines.
    */
   function offered(type: WidgetType): boolean {
-    return type === 'brief' ? briefs.enabled : app.canShow(specOf(type).app)
+    return widgetShown(type)
   }
 
   const byGroup = $derived(
