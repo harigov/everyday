@@ -117,7 +117,10 @@ fn env_with_entry(
 
     let tz = vault.person_tz();
     let today = svc.now().to_zoned(jiff::tz::TimeZone::get(&tz).unwrap()).date();
-    let journal = vault.journals().unwrap().remove(0);
+    let mut journal = vault.journals().unwrap().remove(0);
+    // Closed to the assistant until its owner opens it.
+    journal.assistant_learns = true;
+    vault.save_journal(&journal).unwrap();
     let mut entry = jatayu_core::Entry::new(journal.id, &tz);
     entry.local_date = today;
     entry.body = jatayu_core::richtext::RichDoc::from_plain_text(text);
@@ -158,6 +161,23 @@ async fn a_check_reads_the_journal_and_logs_who_it_names_once() {
     let status = call(&svc, "keep_in_touch_status").await;
     assert_eq!(status["lastReport"]["entriesRead"], 1);
     assert_eq!(status["settings"]["enabled"], true);
+}
+
+#[tokio::test]
+async fn a_journal_not_opened_to_the_assistant_is_never_sent_to_a_model() {
+    let fake =
+        fake_model(json!({ "people": [{ "name": "Rafa", "via": "call", "note": "the move" }]}))
+            .await;
+    let (svc, _dir, rafa) = env(&fake.endpoint, true);
+    let vault = svc.get().unwrap();
+    let mut journal = vault.journals().unwrap().remove(0);
+    journal.assistant_learns = false;
+    vault.save_journal(&journal).unwrap();
+
+    let report = call(&svc, "run_keep_in_touch").await;
+    assert_eq!(report["entriesRead"], 0, "{report}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0, "nothing was sent anywhere");
+    assert!(vault.logs(&LogQuery::for_item(rafa.id)).unwrap().is_empty());
 }
 
 #[tokio::test]

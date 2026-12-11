@@ -89,6 +89,8 @@ const KINDS = [
   'goal',
   'conversation',
   'memory',
+  'memoryTopic',
+  'change',
   'skill',
   'settings',
   'account',
@@ -158,7 +160,10 @@ assert.deepEqual(targetsFor(['area', 'goal']), ['purpose'])
 assert.deepEqual(new Set(targetsFor(['task', 'item'])), new Set(['todo', 'library']))
 
 // A kind that deliberately reloads nothing contributes nothing.
-assert.deepEqual(targetsFor(['conversation', 'memory']), [])
+assert.deepEqual(targetsFor(['conversation', 'skill']), [])
+// A memory, the topics it is filed in and the log of what the assistant changed
+// are one store's, drawn in its panes.
+assert.deepEqual(targetsFor(['memory', 'memoryTopic', 'change']), ['assistant'])
 assert.deepEqual(targetsFor(['conversation', 'task']), ['todo'])
 // A transcript is read again by the open panel, through the one target.
 assert.deepEqual(targetsFor(['transcript']), ['meetings'])
@@ -279,7 +284,7 @@ assert.deepEqual(
   'an hour logged elsewhere moves a goal meter',
 )
 assert.deepEqual(new Set(targetsFor(['log'], false, true)), new Set(['library', 'goalTargets']))
-assert.deepEqual(targetsFor(['memory'], false, true), [], 'nothing a meter reads')
+assert.deepEqual(targetsFor(['skill'], false, true), [], 'nothing a meter reads')
 
 // ── A purpose changes the reports without naming them ────────────────
 //
@@ -297,7 +302,7 @@ assert.deepEqual(
   'a task filed under a goal changes the charts',
 )
 // And a kind that cannot carry one does not drag the Overview along.
-assert.deepEqual(targetsFor(['memory'], true), [])
+assert.deepEqual(targetsFor(['memory'], true), ['assistant'])
 assert.deepEqual(targetsFor(['journal'], true), ['journals'])
 // A goal reloads the store that holds it whether or not the Overview is up,
 // because the todo app draws the same list -- and reloads the Overview's own
