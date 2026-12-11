@@ -254,10 +254,8 @@ fn undoing_a_move_puts_the_task_back() {
         json!({ "task_id": task.id.to_string(), "due_date": "2030-06-06" }),
     )
     .unwrap();
-    let change = v
-        .changes(&ChangeQuery { run_id: Some(run_id), ..Default::default() })
-        .unwrap()
-        .remove(0);
+    let change =
+        v.changes(&ChangeQuery { run_id: Some(run_id), ..Default::default() }).unwrap().remove(0);
     v.undo_change(change.id).unwrap();
     assert_eq!(v.task(task.id).unwrap().due_date, Some("2030-06-04".parse().unwrap()));
 }
@@ -304,9 +302,8 @@ fn a_run_working_unasked_reads_only_journals_opened_to_it() {
     assert_eq!(entries["count"], 1, "{entries}");
     assert_eq!(entries["entries"][0]["journal_id"], open.id.to_string());
 
-    let err =
-        call(&v, &drafting, "list_entries", json!({ "journal_id": closed.id.to_string() }))
-            .unwrap_err();
+    let err = call(&v, &drafting, "list_entries", json!({ "journal_id": closed.id.to_string() }))
+        .unwrap_err();
     assert!(err.contains("has not opened"), "{err}");
 
     let all = support::call(&v, "list_entries", json!({}));

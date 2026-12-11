@@ -3135,6 +3135,36 @@ fn a_dream_is_not_asked_to_keep_what_it_only_proposes() {
     }
 }
 
+/// A dream lets go of a memory of its own without a yes nobody is there to
+/// give, since it is kept to undo. Every other delete still stops, and so do
+/// these two anywhere but in a dream.
+#[test]
+fn a_dream_may_tidy_its_own_memory_and_delete_nothing_else() {
+    let (vault, _dir) = test_vault();
+    let dream = ConfirmGate {
+        unattended: true,
+        watched: false,
+        enabled: true,
+        note_budget: Some(Arc::new(AtomicU32::new(1))),
+        ..test_gate(vault.clone(), ConversationId::new())
+    };
+    let routine = ConfirmGate {
+        unattended: true,
+        watched: false,
+        enabled: true,
+        ..test_gate(vault, ConversationId::new())
+    };
+    let id = jatayu_core::id::MemoryId::new().to_string();
+    let args = serde_json::json!({ "memory_id": id, "topic": "Films" });
+    for name in tools::A_DREAM_LETS_GO {
+        assert_eq!(dream.confirmation(name, &args), None, "{name}");
+        assert_eq!(routine.confirmation(name, &args), Some("destructive"), "{name}");
+    }
+    for name in ["forget", "delete_task", "delete_note"] {
+        assert_eq!(dream.confirmation(name, &args), Some("destructive"), "{name}");
+    }
+}
+
 /// A tool in a kit the turn has not loaded sends the model to load_tools;
 /// one it may not use, or a name nobody knows, is answered without ending
 /// the turn.
@@ -4825,7 +4855,8 @@ fn a_brief_and_a_dream_each_have_a_context_of_their_own() {
     for said in [
         "one of the app's own dreams",
         "do not ask one",
-        "saved as proposals and memories for them to accept or decline in the app",
+        "saved as proposals for them to accept or decline in the app, except your own memory of them",
+        "you change directly with a reason they can read and undo",
         "the account of this run",
     ] {
         assert!(dream.contains(said), "{said:?}: {dream}");

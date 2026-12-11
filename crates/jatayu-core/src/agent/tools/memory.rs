@@ -126,10 +126,7 @@ pub(super) static TOOLS: &[Tool] = &[
                              have opened to you. Give journal_day with it."
                         )
                     ),
-                    (
-                        "journal_day",
-                        day("The day of the journal entry it was learned from.")
-                    ),
+                    ("journal_day", day("The day of the journal entry it was learned from.")),
                 ],
                 &["fact"]
             ),
@@ -302,16 +299,10 @@ pub(super) static TOOLS: &[Tool] = &[
             schema(
                 vec![
                     ("memory_ids", list("Two or more ids from list_memories.")),
-                    (
-                        "text",
-                        text("The one sentence that replaces them, in the third person.")
-                    ),
+                    ("text", text("The one sentence that replaces them, in the third person.")),
                     (
                         "kind",
-                        one_of(
-                            "What it is. Left out, it keeps the kind of the first one.",
-                            KINDS
-                        )
+                        one_of("What it is. Left out, it keeps the kind of the first one.", KINDS)
                     ),
                     (
                         "topic",
@@ -327,7 +318,10 @@ pub(super) static TOOLS: &[Tool] = &[
                              together, the strongest eight lines."
                         )
                     ),
-                    ("prediction", text("What it predicts. Left out, the first prediction there was.")),
+                    (
+                        "prediction",
+                        text("What it predicts. Left out, the first prediction there was.")
+                    ),
                 ],
                 &["memory_ids", "text"]
             ),
@@ -390,10 +384,7 @@ pub(super) static TOOLS: &[Tool] = &[
                 vec![
                     ("memory_id", text("A memory that has a prediction.")),
                     ("held", flag("True when what it predicts happened; false when it did not.")),
-                    (
-                        "note",
-                        text("What happened, in a line: 'Rated Devs 5 of 5 on 8 Dec'.")
-                    ),
+                    ("note", text("What happened, in a line: 'Rated Devs 5 of 5 on 8 Dec'.")),
                 ],
                 &["memory_id", "held", "note"]
             ),
@@ -554,7 +545,14 @@ fn check_rests_on_something(kind: MemoryKind, lines: usize, alone: bool) -> Resu
                      and let the weekly dream decide"
                 )));
             }
-            (1, if kind == MemoryKind::Taste { "a taste rests on what they chose" } else { "a judgment shows its evidence" })
+            (
+                1,
+                if kind == MemoryKind::Taste {
+                    "a taste rests on what they chose"
+                } else {
+                    "a judgment shows its evidence"
+                },
+            )
         }
         MemoryKind::Value => (
             1,
@@ -605,7 +603,9 @@ fn prediction_arg(args: &Args<'_>) -> Result<Option<String>> {
     let Some(raw) = args.opt_str("prediction") else { return Ok(None) };
     let line = one_line_fact(raw);
     if line.chars().count() > MAX_PREDICTION_CHARS {
-        return Err(args.bad(format!("a prediction must be under {MAX_PREDICTION_CHARS} characters")));
+        return Err(
+            args.bad(format!("a prediction must be under {MAX_PREDICTION_CHARS} characters"))
+        );
     }
     Ok(Some(line).filter(|l| !l.is_empty()))
 }
@@ -904,7 +904,11 @@ fn run_list_memories(ctx: &ToolContext<'_>, _args: &Args<'_>) -> Result<Value> {
 }
 
 /// The same memory the way `read_memory_topic` shows it.
-fn memory_row(ctx: &ToolContext<'_>, m: &Memory, journals: &[crate::model::Journal]) -> Result<Value> {
+fn memory_row(
+    ctx: &ToolContext<'_>,
+    m: &Memory,
+    journals: &[crate::model::Journal],
+) -> Result<Value> {
     let mut row = json!({
         "id": m.id.to_string(),
         "fact": m.text,
@@ -987,7 +991,9 @@ fn run_read_memory_topic(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value
         .filter(|t| t.parent_id == parent || (parent.is_none() && t.parent_id.is_none()))
         .collect();
     subs.sort_by(|a, b| {
-        a.sort_order.cmp(&b.sort_order).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        a.sort_order
+            .cmp(&b.sort_order)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     let subtopics: Vec<Value> = subs
         .iter()
@@ -1045,12 +1051,14 @@ fn run_file_memories(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
                     "{:?} is theirs (they told you it, confirmed it or wrote it), so it cannot \
                      be made a {}. File it as it is",
                     snippet(&m.text),
-                    serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+                    serde_json::to_value(kind)
+                        .ok()
+                        .and_then(|v| v.as_str().map(String::from))
+                        .unwrap_or_default(),
                 )));
             }
-            check_rests_on_something(kind, m.evidence.len(), alone(ctx)).map_err(|e| {
-                args.bad(format!("{:?}: {e}", snippet(&m.text)))
-            })?;
+            check_rests_on_something(kind, m.evidence.len(), alone(ctx))
+                .map_err(|e| args.bad(format!("{:?}: {e}", snippet(&m.text))))?;
         }
         before.push(Before::Memory(Box::new(m.clone())));
     }
@@ -1125,7 +1133,11 @@ fn run_write_memory_topic(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Valu
     log(
         ctx,
         args,
-        if summary.is_some() { format!("Rewrote what it knows about {now}") } else { format!("Changed the topic {path} to {now}") },
+        if summary.is_some() {
+            format!("Rewrote what it knows about {now}")
+        } else {
+            format!("Changed the topic {path} to {now}")
+        },
         vec![Before::MemoryTopic(Box::new(topic))],
         Vec::new(),
     )?;
@@ -1137,10 +1149,8 @@ fn run_write_memory_topic(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Valu
 /// lines folded. The prompt cleans it again when it reads it.
 fn block_text(text: &str) -> String {
     let visible = crate::hidden::strip_hidden(text).replace("\r\n", "\n");
-    let cleaned: String = visible
-        .chars()
-        .map(|c| if c != '\n' && c.is_control() { ' ' } else { c })
-        .collect();
+    let cleaned: String =
+        visible.chars().map(|c| if c != '\n' && c.is_control() { ' ' } else { c }).collect();
     let mut out: Vec<&str> = Vec::new();
     for line in cleaned.lines().map(str::trim_end) {
         if line.trim().is_empty() && out.last().is_none_or(|l| l.trim().is_empty()) {
@@ -1168,8 +1178,11 @@ fn run_merge_memories(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
                 .ok_or_else(|| Error::Invalid(format!("no memory with id {id}")))?,
         );
     }
-    let theirs: Vec<String> =
-        sources.iter().filter(|m| m.protected()).map(|m| format!("{:?}", snippet(&m.text))).collect();
+    let theirs: Vec<String> = sources
+        .iter()
+        .filter(|m| m.protected())
+        .map(|m| format!("{:?}", snippet(&m.text)))
+        .collect();
     if !theirs.is_empty() {
         return Err(args.bad(format!(
             "these are theirs (they told you, confirmed or wrote them), and are never merged \
@@ -1210,7 +1223,8 @@ fn run_merge_memories(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     merged.from_journal = sources.iter().find_map(|m| m.from_journal);
     merged.source_id = sources.iter().find_map(|m| m.source_id);
     merged.validate()?;
-    let before: Vec<Before> = sources.iter().map(|m| Before::Memory(Box::new((*m).clone()))).collect();
+    let before: Vec<Before> =
+        sources.iter().map(|m| Before::Memory(Box::new((*m).clone()))).collect();
     let (saved, removed) = ctx.vault.merge_memories(&ids, merged)?;
 
     let mut created: Vec<RecordRef> = made.iter().map(|t| RecordRef::MemoryTopic(t.id)).collect();
@@ -1218,7 +1232,11 @@ fn run_merge_memories(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     log(
         ctx,
         args,
-        format!("Merged {} into: {}", count(removed.len(), "memory", "memories"), snippet(&saved.text)),
+        format!(
+            "Merged {} into: {}",
+            count(removed.len(), "memory", "memories"),
+            snippet(&saved.text)
+        ),
         before,
         created,
     )?;

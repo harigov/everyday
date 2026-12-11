@@ -188,7 +188,12 @@ impl Portable for AssistantPart {
                 let _ = writeln!(body, "## What it was told\n");
                 for memory in told {
                     let pin = if memory.pinned { " *(yours)*" } else { "" };
-                    let _ = writeln!(body, "- {}{pin}{}", memory.text.trim(), detail(memory, &topic_list));
+                    let _ = writeln!(
+                        body,
+                        "- {}{pin}{}",
+                        memory.text.trim(),
+                        detail(memory, &topic_list)
+                    );
                 }
                 body.push('\n');
             }
@@ -260,7 +265,12 @@ fn detail(memory: &Memory, all: &[MemoryTopic]) -> String {
 }
 
 fn describe_topic(body: &mut String, topic: &MemoryTopic) {
-    let _ = writeln!(body, "id: {}{}\n", topic.id, if topic.pinned { " (summary is yours)" } else { "" });
+    let _ = writeln!(
+        body,
+        "id: {}{}\n",
+        topic.id,
+        if topic.pinned { " (summary is yours)" } else { "" }
+    );
     if !topic.summary.trim().is_empty() {
         let _ = writeln!(body, "{}\n", topic.summary.trim());
     }

@@ -25,8 +25,8 @@
 //! again with the same sentence, which would mint a second memory rather
 //! than touch the first. So a run's final message may end with a section
 //! headed exactly `Confirmed memories:`, one memory id per line -- copied
-//! from the digest's own "Inferred memories" section, which lists each by
-//! id -- and [`parse_confirmed_memory_ids`] reads it back out.
+//! from the digest's own "Inferred memories" section, or the topic tree the
+//! wider scopes read, which list each by id -- and [`parse_confirmed_memory_ids`] reads it back out.
 //! `jatayu_service::scheduler` applies it after the run: each id that
 //! still names an inferred (or confirmed) memory has its `last_supported`
 //! moved to the digest's own [`Digest::as_of`] day, through
@@ -651,16 +651,19 @@ impl Digest {
         section(&mut out, "Not yet filed", &self.inbox);
         section(&mut out, "Predictions waiting for a test", &self.predictions);
         section(&mut out, "Judgments not yet said to them", &self.unsaid);
-        if !self.memories.is_empty() {
-            out.push_str("## Inferred memories\n\n");
-            for m in &self.memories {
+        // The wider scopes read the whole tree, inferred memories and their
+        // ids included, so only the nightly one needs them as a list.
+        if self.scope == DreamScope::Day && !self.memories.is_empty() {
+            let mut memories: Vec<&Memory> = self.memories.iter().collect();
+            memories.sort_by_key(|m| std::cmp::Reverse((m.last_supported, m.created_at)));
+            let lines = capped(memories, MAX_INFERRED_LISTED, |m| {
                 let supported = m
                     .last_supported
                     .map(|d| d.to_string())
                     .unwrap_or_else(|| "never confirmed".to_string());
-                out.push_str(&format!("- ({}) {} -- last supported {supported}\n", m.id, m.text));
-            }
-            out.push('\n');
+                format!("({}) {} -- last supported {supported}", m.id, m.text)
+            });
+            section(&mut out, "Inferred memories", &lines);
         }
 
         section(&mut out, "Waiting for an answer", &self.waiting);
@@ -835,6 +838,11 @@ const MAX_PREDICTIONS_WEEKLY: usize = 24;
 /// Memories listed under "Not yet filed", beyond which the rest is a count.
 const MAX_INBOX_LISTED: usize = 30;
 
+/// Inferred memories the nightly dream is asked to confirm, the most recently
+/// supported first. Filed ones can run to thousands; the weekly dream, which
+/// reads the whole tree, looks after the rest.
+const MAX_INFERRED_LISTED: usize = 80;
+
 /// Topic-tree characters a wide scope reads, past which the oldest
 /// unsupported details are left out first. Generous: this is what the weekly
 /// dream thinks with.
@@ -944,12 +952,9 @@ fn feed_section(vault: &Vault, from: Date, to: Date, zone: &TimeZone) -> Vec<Str
     use crate::news::listening::{ConsumeMode, ConsumedQuery, ContentRef};
     let since = start_of(from, zone);
     let until = to.checked_add(Span::new().days(1)).ok().and_then(|d| start_of(d, zone));
-    let Ok(consumed) = vault.consumptions(&ConsumedQuery {
-        since,
-        until,
-        finished_only: false,
-        limit: 200,
-    }) else {
+    let Ok(consumed) =
+        vault.consumptions(&ConsumedQuery { since, until, finished_only: false, limit: 200 })
+    else {
         return Vec::new();
     };
     let rows: Vec<_> = consumed.into_iter().filter(|c| c.finished || c.progress >= 0.25).collect();
@@ -1246,26 +1251,18 @@ pub fn topic_tree(topics: &[MemoryTopic], memories: &[Memory], budget: usize) ->
         });
     }
 
-    let size = |blocks: &[Block<'_>]| -> usize {
-        blocks
-            .iter()
-            .map(|b| {
-                b.head.chars().count()
-                    + 1
-                    + b.rows
-                        .iter()
-                        .map(|r| match r.state {
-                            0 => r.full.chars().count() + 3,
-                            1 => r.short.chars().count() + 3,
-                            _ => 0,
-                        })
-                        .sum::<usize>()
-            })
-            .sum()
+    let row_size = |r: &Row<'_>| match r.state {
+        0 => r.full.chars().count() + 3,
+        1 => r.short.chars().count() + 3,
+        _ => 0,
     };
+    let mut size: usize = blocks
+        .iter()
+        .map(|b| b.head.chars().count() + 1 + b.rows.iter().map(row_size).sum::<usize>())
+        .sum();
     let mut details_cut = 0usize;
     let mut left_out = 0usize;
-    if size(&blocks) > budget {
+    if size > budget {
         // The oldest unsupported first: no support date reads as the oldest,
         // then by when it was written. What they said themselves is the last
         // to go.
@@ -1279,19 +1276,27 @@ pub fn topic_tree(topics: &[MemoryTopic], memories: &[Memory], budget: usize) ->
             (m.protected(), m.last_supported, m.created_at)
         });
         for &(b, r) in &order {
-            if size(&blocks) <= budget {
+            if size <= budget {
                 break;
             }
-            if blocks[b].rows[r].full != blocks[b].rows[r].short {
-                blocks[b].rows[r].state = 1;
+            let row = &mut blocks[b].rows[r];
+            if row.full != row.short {
+                size -= row_size(row);
+                row.state = 1;
+                size += row_size(row);
                 details_cut += 1;
             }
         }
         for &(b, r) in &order {
-            if size(&blocks) <= budget {
+            if size <= budget {
                 break;
             }
-            blocks[b].rows[r].state = 2;
+            let row = &mut blocks[b].rows[r];
+            size -= row_size(row);
+            if row.state == 1 {
+                details_cut -= 1;
+            }
+            row.state = 2;
             left_out += 1;
         }
     }
@@ -1644,7 +1649,10 @@ fn day_entries(vault: &Vault, from: Date, to: Date) -> Vec<String> {
         let Ok(entry) = vault.entry(s.id) else { continue };
         let title = entry.display_title();
         let body = entry.body.to_markdown();
-        let piece = format!("### {title} (journal \u{201c}{}\u{201d}, {})\n\n{body}", journal.name, entry.local_date);
+        let piece = format!(
+            "### {title} (journal \u{201c}{}\u{201d}, {})\n\n{body}",
+            journal.name, entry.local_date
+        );
         let piece = truncate_on_char_boundary(&piece, budget);
         budget = budget.saturating_sub(piece.chars().count());
         out.push(piece);
@@ -2766,7 +2774,8 @@ mod understanding_tests {
         d.topics = "- Family (t1) -- 0 filed\n".into();
         d.predictions = vec!["(m2) Reads on Sundays -- predicts: reads this Sunday".into()];
         d.unsaid = vec!["(m3) [judgment, inferred] Overcommits on Mondays".into()];
-        d.put_back = vec!["Moved \u{201c}Report\u{201d} to Friday -- put back on 2026-12-10".into()];
+        d.put_back =
+            vec!["Moved \u{201c}Report\u{201d} to Friday -- put back on 2026-12-10".into()];
         d.driven = vec!["**Run a marathon** (under way)\n- this week: 2 of 3 sessions".into()];
         let md = d.to_markdown();
         for heading in [
@@ -2833,13 +2842,13 @@ mod understanding_tests {
         tastes.summary = "Likes cerebral science fiction.".into();
         tastes.pinned = true;
         let films = topic("Films", Some(&tastes));
-        let paths = topic_paths(
-            &[films.clone(), tastes.clone()],
-            &[filed("Loved Arrival", &films)],
-            0,
-        );
+        let paths =
+            topic_paths(&[films.clone(), tastes.clone()], &[filed("Loved Arrival", &films)], 0);
         assert!(paths.contains(&format!("Tastes ({}), summary is theirs -- 0 filed", tastes.id)));
-        assert!(paths.contains(&format!("Tastes \u{203a} Films ({}) -- 1 filed", films.id)), "{paths}");
+        assert!(
+            paths.contains(&format!("Tastes \u{203a} Films ({}) -- 1 filed", films.id)),
+            "{paths}"
+        );
         assert!(!paths.contains("cerebral"), "the summary is in the instructions already");
         assert!(paths.find("Tastes (").unwrap() < paths.find("Tastes \u{203a} Films").unwrap());
         // No tree yet, and something to file: told how a topic comes to be.
@@ -2854,17 +2863,24 @@ mod understanding_tests {
         let mut taste = filed("Likes science fiction about what is real", &films);
         taste.kind = MemoryKind::Taste;
         taste.origin = MemoryOrigin::Inferred;
-        taste.evidence = vec!["Rated Arrival 5 of 5".into(), "Finished Blade Runner in two nights".into()];
+        taste.evidence =
+            vec!["Rated Arrival 5 of 5".into(), "Finished Blade Runner in two nights".into()];
         taste.prediction = Some("Would pick Arrival over an action sequel".into());
-        taste.tests = vec![PredictionTest { on: date(2026, 12, 1), held: true, note: "Rated Devs 5".into() }];
+        taste.tests =
+            vec![PredictionTest { on: date(2026, 12, 1), held: true, note: "Rated Devs 5".into() }];
         taste.last_supported = Some(date(2026, 12, 1));
         let loose = Memory::new("Has two children");
-        let tree = topic_tree(&[films.clone()], &[taste.clone(), loose.clone()], 10_000);
+        let tree =
+            topic_tree(std::slice::from_ref(&films), &[taste.clone(), loose.clone()], 10_000);
         assert!(tree.contains(&format!("### Films ({})", films.id)));
         assert!(tree.contains("Summary: Cerebral science fiction."));
         assert!(tree.contains(&format!("({}) [taste, inferred]", taste.id)));
-        assert!(tree.contains("evidence: Rated Arrival 5 of 5 | Finished Blade Runner in two nights"));
-        assert!(tree.contains("predicts: Would pick Arrival over an action sequel (held 1 of 1, last held 2026-12-01)"));
+        assert!(
+            tree.contains("evidence: Rated Arrival 5 of 5 | Finished Blade Runner in two nights")
+        );
+        assert!(tree.contains(
+            "predicts: Would pick Arrival over an action sequel (held 1 of 1, last held 2026-12-01)"
+        ));
         assert!(tree.contains("last supported 2026-12-01"));
         assert!(tree.contains("### Not yet filed (the inbox)"));
         assert!(tree.contains(&format!("({}) [fact, told] Has two children", loose.id)));
@@ -2885,12 +2901,12 @@ mod understanding_tests {
         let middle = make("The middle one", date(2026, 10, 1));
         let fresh = make("The fresh one", date(2026, 12, 9));
         let all = [fresh.clone(), old.clone(), middle.clone()];
-        let whole = topic_tree(&[films.clone()], &all, usize::MAX);
+        let whole = topic_tree(std::slice::from_ref(&films), &all, usize::MAX);
         assert!(whole.matches("evidence:").count() == 3 && !whole.contains("Left out"));
 
         // Room for every line but not every line's evidence: the oldest loses
         // its evidence first.
-        let shortened = topic_tree(&[films.clone()], &all, whole.chars().count() - 100);
+        let shortened = topic_tree(std::slice::from_ref(&films), &all, whole.chars().count() - 100);
         assert!(shortened.contains("The old one"), "{shortened}");
         let evidence_of = |tree: &str, text: &str| {
             tree.lines().find(|l| l.contains(text)).map(|l| l.contains("evidence:")).unwrap()
@@ -2901,9 +2917,9 @@ mod understanding_tests {
 
         // Room for little: the old ones go, the fresh one stays, and the
         // count of what went is said.
-        let bare = topic_tree(&[films.clone()], &all, 0);
+        let bare = topic_tree(std::slice::from_ref(&films), &all, 0);
         assert!(bare.contains("memories altogether"), "{bare}");
-        let tight = topic_tree(&[films.clone()], &all, whole.chars().count() - 3 * 170);
+        let tight = topic_tree(std::slice::from_ref(&films), &all, whole.chars().count() - 3 * 170);
         assert!(!tight.contains("The old one"), "{tight}");
         assert!(tight.contains("The fresh one"), "{tight}");
         assert!(tight.contains("memories altogether"), "{tight}");
@@ -2918,7 +2934,8 @@ mod understanding_tests {
         recent.origin = MemoryOrigin::Inferred;
         recent.last_supported = Some(date(2026, 12, 9));
         recent.evidence = vec!["y".repeat(150)];
-        let whole = topic_tree(&[films.clone()], &[told.clone(), recent.clone()], usize::MAX);
+        let whole =
+            topic_tree(std::slice::from_ref(&films), &[told.clone(), recent.clone()], usize::MAX);
         let tree = topic_tree(&[films], &[told, recent], whole.chars().count() - 200);
         assert!(tree.contains("Told it long ago"), "{tree}");
         assert!(!tree.contains("Worked out lately"), "{tree}");
@@ -2947,7 +2964,10 @@ mod understanding_tests {
         let plain = Memory::new("No prediction here");
         let lines = predictions_section(&[tested, fresh, plain], DreamScope::Day);
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].contains("Prefers mornings") && lines[0].contains("not tested yet"), "{lines:?}");
+        assert!(
+            lines[0].contains("Prefers mornings") && lines[0].contains("not tested yet"),
+            "{lines:?}"
+        );
         assert!(lines[1].contains("held 1 of 2, last failed 2026-12-08"), "{lines:?}");
     }
 
@@ -2962,7 +2982,8 @@ mod understanding_tests {
         let recent = judgment("Overcommits on Mondays");
         let mut held = judgment("Avoids phone calls");
         held.created_at = "2026-01-01T00:00:00Z".parse().unwrap();
-        held.tests = vec![PredictionTest { on: date(2026, 12, 1), held: true, note: String::new() }];
+        held.tests =
+            vec![PredictionTest { on: date(2026, 12, 1), held: true, note: String::new() }];
         let mut stale = judgment("An old untested hunch");
         stale.created_at = "2026-01-01T00:00:00Z".parse().unwrap();
         let mut said = judgment("Already raised");
@@ -2970,7 +2991,10 @@ mod understanding_tests {
         let fact = Memory::new("Not a judgment");
         let lines = unsaid_section(&[recent, held, stale, said, fact], today);
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].contains("Avoids phone calls"), "the one that held comes first: {lines:?}");
+        assert!(
+            lines[0].contains("Avoids phone calls"),
+            "the one that held comes first: {lines:?}"
+        );
         assert!(lines.iter().all(|l| !l.contains("hunch") && !l.contains("Already")), "{lines:?}");
 
         let many: Vec<Memory> = (0..12).map(|n| judgment(&format!("Judgment {n}"))).collect();

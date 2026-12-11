@@ -872,9 +872,9 @@ fn existing_for(
             let wanted = workouts_source(args)?;
             live.into_iter().find(|t| t.source == wanted && t.purpose == purpose)
         }
-        "tasks_done" => live
-            .into_iter()
-            .find(|t| t.source == TrackerSource::TasksDone && t.purpose == purpose),
+        "tasks_done" => {
+            live.into_iter().find(|t| t.source == TrackerSource::TasksDone && t.purpose == purpose)
+        }
         "new" => {
             let name = args.opt_str("name").map(str::trim).unwrap_or_default();
             live.into_iter()
@@ -994,21 +994,18 @@ fn new_tracker(
 fn workouts_source(args: &Args<'_>) -> Result<TrackerSource> {
     use crate::health::Activity;
     use crate::tracker::WorkoutMeasure;
-    let activity = match args.opt_str("activity").map(|a| a.trim().to_lowercase().replace([' ', '-'], "_"))
-    {
-        None => None,
-        Some(a) if a.is_empty() || a == "any" || a == "all" => None,
-        Some(a) => Some(serde_json::from_value::<Activity>(json!(a)).map_err(|_| {
-            args.bad(format!(
-                "no activity called {a:?}; try running, walking, cycling, swimming, hiking, \
+    let activity =
+        match args.opt_str("activity").map(|a| a.trim().to_lowercase().replace([' ', '-'], "_")) {
+            None => None,
+            Some(a) if a.is_empty() || a == "any" || a == "all" => None,
+            Some(a) => Some(serde_json::from_value::<Activity>(json!(a)).map_err(|_| {
+                args.bad(format!(
+                    "no activity called {a:?}; try running, walking, cycling, swimming, hiking, \
                  rowing, strength_training, yoga, pilates, hiit, dance, tennis or other"
-            ))
-        })?),
-    };
-    let measure = match args
-        .opt_str("workout_measure")
-        .map(|m| m.trim().to_lowercase())
-        .as_deref()
+                ))
+            })?),
+        };
+    let measure = match args.opt_str("workout_measure").map(|m| m.trim().to_lowercase()).as_deref()
     {
         None | Some("sessions") => WorkoutMeasure::Sessions,
         Some("minutes") => WorkoutMeasure::Minutes,
@@ -1049,7 +1046,8 @@ fn workout_words(
     measure: crate::tracker::WorkoutMeasure,
 ) -> String {
     use crate::tracker::WorkoutMeasure;
-    let what = activity.map_or("every workout".to_string(), |a| format!("{} workouts", activity_word(a)));
+    let what =
+        activity.map_or("every workout".to_string(), |a| format!("{} workouts", activity_word(a)));
     match measure {
         WorkoutMeasure::Sessions => format!("how many of {what} a day, from the Health app"),
         WorkoutMeasure::Minutes => format!("minutes of {what} a day, from the Health app"),

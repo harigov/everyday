@@ -749,8 +749,14 @@ fn catalogue_kit(name: &str, domain: Domain) -> Option<Kit> {
         // What it knows by topic: reading a topic is how a conversation uses
         // it (the core is kept to forty tools, so the rest of it is a kit).
         "read_memory_topic" => return None,
-        "mark_raised" | "reject_memory" | "file_memories" | "write_memory_topic" | "merge_memories" | "retire_memory"
-        | "remove_memory_topic" | "test_prediction" => return Some(Kit::Assistant),
+        "mark_raised"
+        | "reject_memory"
+        | "file_memories"
+        | "write_memory_topic"
+        | "merge_memories"
+        | "retire_memory"
+        | "remove_memory_topic"
+        | "test_prediction" => return Some(Kit::Assistant),
         // The assistant's tools. What the person tells you matters, and the days
         // they are away, are said in any conversation, so those two are
         // core; Karma is part of where they stand, with the goals; the

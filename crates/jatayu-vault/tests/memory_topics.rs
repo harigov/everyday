@@ -10,7 +10,7 @@ use jatayu_core::agent::{
     MAX_ALL_MEMORIES, MAX_MEMORIES, MAX_TESTS, Memory, MemoryKind, MemoryOrigin, PredictionTest,
 };
 use jatayu_core::task::{BlockSubject, TimeBlock};
-use jatayu_core::{Task, Vault};
+use jatayu_core::{Area, Goal, Task, Vault};
 use jiff::civil::date;
 use support::vault;
 
@@ -49,8 +49,9 @@ fn the_tree_keeps_its_rules() {
     topic(&v, "Films", None);
 
     // Three deep, no further.
-    assert!(err(v.save_memory_topic(&MemoryTopic::new("Space opera", Some(scifi.id))))
-        .contains("deep"));
+    assert!(
+        err(v.save_memory_topic(&MemoryTopic::new("Space opera", Some(scifi.id)))).contains("deep")
+    );
     // A topic with a subtree cannot be moved where the subtree would not fit.
     let mut tastes_moved = tastes.clone();
     tastes_moved.parent_id = Some(films.id);
@@ -60,7 +61,10 @@ fn the_tree_keeps_its_rules() {
     let mut cyc = tastes.clone();
     cyc.parent_id = Some(scifi.id);
     assert!(v.save_memory_topic(&cyc).is_err());
-    assert!(v.save_memory_topic(&MemoryTopic::new("Orphan", Some(MemoryTopic::new("x", None).id))).is_err());
+    assert!(
+        v.save_memory_topic(&MemoryTopic::new("Orphan", Some(MemoryTopic::new("x", None).id)))
+            .is_err()
+    );
 
     // Renaming is an ordinary save.
     let mut renamed = films.clone();
@@ -143,8 +147,10 @@ fn filing_keeps_protected_memories_as_they_are_said() {
     // A protected memory can be filed, but not made a worked-out kind.
     let filed = v.file_memories(&[said.id, noticed.id], Some(films.id), None).unwrap();
     assert!(filed.iter().all(|m| m.topic_id == Some(films.id)));
-    assert!(err(v.file_memories(&[said.id], Some(films.id), Some(MemoryKind::Judgment)))
-        .contains("Hates horror"));
+    assert!(
+        err(v.file_memories(&[said.id], Some(films.id), Some(MemoryKind::Judgment)))
+            .contains("Hates horror")
+    );
     let v2 = v.file_memories(&[noticed.id], None, Some(MemoryKind::Taste)).unwrap();
     assert_eq!((v2[0].kind, v2[0].topic_id), (MemoryKind::Taste, None));
     assert!(v.file_memories(&[said.id], Some(MemoryTopic::new("x", None).id), None).is_err());
@@ -170,7 +176,11 @@ fn a_filed_memory_is_not_evicted_by_the_prompt_cap() {
     assert_eq!(evicted.len(), 1);
     assert_eq!(evicted[0].text, "inbox 0");
     // An instruction counts toward the prompt wherever it is filed.
-    let rule = Memory { kind: MemoryKind::Instruction, topic_id: Some(films.id), ..Memory::new("Never call before nine") };
+    let rule = Memory {
+        kind: MemoryKind::Instruction,
+        topic_id: Some(films.id),
+        ..Memory::new("Never call before nine")
+    };
     let evicted = v.save_memory(&rule).unwrap();
     assert_eq!(evicted.len(), 1);
     assert_eq!(evicted[0].text, "inbox 1");
@@ -181,13 +191,26 @@ fn the_overall_cap_lets_go_of_the_oldest_supported_filed_inferred_ones() {
     let dir = tempfile::tempdir().unwrap();
     let v = vault(dir.path());
     let films = topic(&v, "Films", None);
-    let keep = Memory { pinned: true, topic_id: Some(films.id), ..Memory::inferred("Pinned", date(2020, 1, 1)) };
+    let keep = Memory {
+        pinned: true,
+        topic_id: Some(films.id),
+        ..Memory::inferred("Pinned", date(2020, 1, 1))
+    };
     v.save_memory(&keep).unwrap();
-    for i in 0..MAX_ALL_MEMORIES - 1 {
-        let mut m = Memory::inferred(format!("filed {i}"), date(2026, 1, 1) + jiff::Span::new().days(i as i64 % 300));
-        m.topic_id = Some(films.id);
-        assert!(v.save_memory(&m).unwrap().is_empty(), "at {i}");
-    }
+    // Straight into the store: through `save_memory` each one reads all the
+    // ones before it, which is a minute's work.
+    v.with_store_writing(|s| {
+        for i in 0..MAX_ALL_MEMORIES - 1 {
+            let mut m = Memory::inferred(
+                format!("filed {i}"),
+                date(2026, 1, 1) + jiff::Span::new().days(i as i64 % 300),
+            );
+            m.topic_id = Some(films.id);
+            s.agent().expect("the assistant's tables").put_memory(&m)?;
+        }
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(v.memories().unwrap().len(), MAX_ALL_MEMORIES);
     let mut newest = Memory::inferred("newest", date(2026, 12, 1));
     newest.topic_id = Some(films.id);
@@ -208,20 +231,34 @@ fn merging_and_retiring_refuse_the_persons_own_words() {
     let pinned = Memory { pinned: true, ..Memory::inferred("Typed by hand", date(2026, 1, 1)) };
     v.save_memory(&pinned).unwrap();
 
-    assert!(err(v.merge_memories(&[a.id, said.id], Memory::inferred("x", date(2026, 12, 1))))
-        .contains("Never mention my brother"));
-    assert!(err(v.merge_memories(&[a.id, pinned.id], Memory::inferred("x", date(2026, 12, 1))))
-        .contains("Typed by hand"));
+    assert!(
+        err(v.merge_memories(&[a.id, said.id], Memory::inferred("x", date(2026, 12, 1))))
+            .contains("Never mention my brother")
+    );
+    assert!(
+        err(v.merge_memories(&[a.id, pinned.id], Memory::inferred("x", date(2026, 12, 1))))
+            .contains("Typed by hand")
+    );
     assert!(err(v.retire_memory(said.id)).contains("Never mention my brother"));
     assert!(v.retire_memory(pinned.id).is_err());
     assert_eq!(v.memories().unwrap().len(), 4, "nothing was written");
 
-    let merged = Memory { kind: MemoryKind::Taste, ..Memory::new("Likes cerebral science fiction") };
+    let merged =
+        Memory { kind: MemoryKind::Taste, ..Memory::new("Likes cerebral science fiction") };
     let (saved, removed) = v.merge_memories(&[a.id, b.id], merged).unwrap();
     assert_eq!(saved.origin, MemoryOrigin::Inferred);
     assert_eq!(removed.len(), 2);
     let ids: Vec<_> = v.memories().unwrap().iter().map(|m| m.id).collect();
     assert!(ids.contains(&saved.id) && !ids.contains(&a.id) && !ids.contains(&b.id));
+
+    // What they struck out stays struck out.
+    let wrong = inferred(&v, "Hates mornings");
+    v.set_memory_origin(wrong.id, MemoryOrigin::Rejected).unwrap();
+    assert!(err(v.retire_memory(wrong.id)).contains("struck out"));
+    assert!(
+        err(v.merge_memories(&[saved.id, wrong.id], Memory::inferred("x", date(2026, 12, 1))))
+            .contains("struck out")
+    );
 
     let gone = v.retire_memory(saved.id).unwrap();
     assert_eq!(gone.id, saved.id);
@@ -234,25 +271,42 @@ fn testing_a_prediction_keeps_the_newest_and_moves_last_supported() {
     let v = vault(dir.path());
     let m = inferred(&v, "Likes Arrival");
     for i in 0..MAX_TESTS + 3 {
-        let test = PredictionTest { on: date(2026, 12, 1) + jiff::Span::new().days(i as i64), held: true, note: format!("test {i}") };
+        let test = PredictionTest {
+            on: date(2026, 12, 1) + jiff::Span::new().days(i as i64),
+            held: true,
+            note: format!("test {i}"),
+        };
         v.test_memory(m.id, test).unwrap();
     }
     let got = v.memories().unwrap().into_iter().find(|x| x.id == m.id).unwrap();
     assert_eq!(got.tests.len(), MAX_TESTS);
     assert_eq!(got.tests[0].note, "test 3");
     assert_eq!(got.tests.last().unwrap().note, format!("test {}", MAX_TESTS + 2));
-    assert_eq!(got.last_supported, Some(date(2026, 12, 1) + jiff::Span::new().days(MAX_TESTS as i64 + 2)));
+    assert_eq!(
+        got.last_supported,
+        Some(date(2026, 12, 1) + jiff::Span::new().days(MAX_TESTS as i64 + 2))
+    );
 
     // A failed test leaves the day where it was.
     let before = got.last_supported;
     let failed = PredictionTest { on: date(2027, 6, 1), held: false, note: "no".into() };
     assert_eq!(v.test_memory(m.id, failed).unwrap().last_supported, before);
 
-    assert_eq!(v.mark_raised(m.id, date(2026, 12, 20)).unwrap().raised_on, Some(date(2026, 12, 20)));
+    assert_eq!(
+        v.mark_raised(m.id, date(2026, 12, 20)).unwrap().raised_on,
+        Some(date(2026, 12, 20))
+    );
 }
 
 fn draft(area: ChangeArea, before: Vec<Before>, created: Vec<RecordRef>) -> ChangeDraft {
-    ChangeDraft { tool: "merge_memories".into(), area, summary: "Did a thing".into(), why: "Because".into(), before, created }
+    ChangeDraft {
+        tool: "merge_memories".into(),
+        area,
+        summary: "Did a thing".into(),
+        why: "Because".into(),
+        before,
+        created,
+    }
 }
 
 #[test]
@@ -267,14 +321,31 @@ fn undoing_a_memory_merge_puts_both_back_and_removes_the_merged_one() {
     let b = v.memories().unwrap().into_iter().find(|m| m.id == b.id).unwrap();
 
     let (merged, _) = v
-        .merge_memories(&[a.id, b.id], Memory { topic_id: Some(films.id), ..Memory::new("Likes cerebral science fiction") })
+        .merge_memories(
+            &[a.id, b.id],
+            Memory { topic_id: Some(films.id), ..Memory::new("Likes cerebral science fiction") },
+        )
         .unwrap();
     let change = v
-        .record_change(None, draft(ChangeArea::Memory, vec![Before::Memory(Box::new(a.clone())), Before::Memory(Box::new(b.clone()))], vec![RecordRef::Memory(merged.id)]))
+        .record_change(
+            None,
+            draft(
+                ChangeArea::Memory,
+                vec![Before::Memory(Box::new(a.clone())), Before::Memory(Box::new(b.clone()))],
+                vec![RecordRef::Memory(merged.id)],
+            ),
+        )
         .unwrap();
     assert_eq!(change.after.len(), 3);
-    assert!(change.after.iter().any(|s| s.record == RecordRef::Memory(a.id) && s.updated_at.is_none()));
-    assert!(change.after.iter().any(|s| s.record == RecordRef::Memory(merged.id) && s.updated_at.is_some()));
+    assert!(
+        change.after.iter().any(|s| s.record == RecordRef::Memory(a.id) && s.updated_at.is_none())
+    );
+    assert!(
+        change
+            .after
+            .iter()
+            .any(|s| s.record == RecordRef::Memory(merged.id) && s.updated_at.is_some())
+    );
 
     let undone = v.undo_change(change.id).unwrap();
     assert!(undone.undone_at.is_some());
@@ -285,7 +356,10 @@ fn undoing_a_memory_merge_puts_both_back_and_removes_the_merged_one() {
     // Once only.
     assert!(err(v.undo_change(change.id)).contains("already"));
     assert!(v.changes(&ChangeQuery::default()).unwrap().is_empty());
-    assert_eq!(v.changes(&ChangeQuery { include_undone: true, ..Default::default() }).unwrap().len(), 1);
+    assert_eq!(
+        v.changes(&ChangeQuery { include_undone: true, ..Default::default() }).unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -302,7 +376,10 @@ fn undoing_a_task_reschedule_and_refusing_after_a_later_edit() {
     moved.updated_at = was.updated_at + jiff::SignedDuration::from_secs(60);
     v.save_task(&moved).unwrap();
     let change = v
-        .record_change(None, draft(ChangeArea::Schedule, vec![Before::Task(Box::new(was.clone()))], vec![]))
+        .record_change(
+            None,
+            draft(ChangeArea::Schedule, vec![Before::Task(Box::new(was.clone()))], vec![]),
+        )
         .unwrap();
     v.undo_change(change.id).unwrap();
     assert_eq!(v.task(task.id).unwrap().due_date, Some(date(2030, 6, 4)));
@@ -328,10 +405,60 @@ fn undoing_a_task_reschedule_and_refusing_after_a_later_edit() {
 }
 
 #[test]
+fn undoing_a_task_moved_earlier_does_not_count_as_putting_it_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let mut task = Task::new("Draft the Q1 plan");
+    task.due_date = Some(date(2030, 6, 4));
+    v.save_task(&task).unwrap();
+    let was = v.task(task.id).unwrap();
+
+    let mut moved = was.clone();
+    moved.due_date = Some(date(2030, 6, 2));
+    moved.updated_at += jiff::SignedDuration::from_secs(60);
+    v.save_task(&moved).unwrap();
+    let change = v
+        .record_change(
+            None,
+            draft(ChangeArea::Schedule, vec![Before::Task(Box::new(was.clone()))], vec![]),
+        )
+        .unwrap();
+    v.undo_change(change.id).unwrap();
+    assert_eq!(v.task(task.id).unwrap(), was);
+}
+
+#[test]
+fn undoing_a_change_to_a_goal_puts_its_drive_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let area = Area::new("Health");
+    v.save_area(&area).unwrap();
+    let goal = Goal::new(area.id, "Run a marathon");
+    v.save_goal(&goal).unwrap();
+    v.drive_goal(goal.id, true, date(2026, 12, 1)).unwrap();
+    let was = v.goal(goal.id).unwrap();
+    v.update_drive(goal.id, |d| {
+        d.why = "My kids".into();
+        Ok(())
+    })
+    .unwrap();
+
+    let change = v
+        .record_change(
+            None,
+            draft(ChangeArea::Goal, vec![Before::Goal(Box::new(was.clone()))], vec![]),
+        )
+        .unwrap();
+    v.undo_change(change.id).unwrap();
+    assert_eq!(v.goal(goal.id).unwrap(), was);
+}
+
+#[test]
 fn undoing_a_created_block_removes_it() {
     let dir = tempfile::tempdir().unwrap();
     let v = vault(dir.path());
-    let block = TimeBlock::new(BlockSubject::Adhoc, "2030-06-03T09:00:00Z".parse().unwrap(), 60, "UTC");
+    let block =
+        TimeBlock::new(BlockSubject::Adhoc, "2030-06-03T09:00:00Z".parse().unwrap(), 60, "UTC");
     v.save_block(&block).unwrap();
     let change = v
         .record_change(None, draft(ChangeArea::Schedule, vec![], vec![RecordRef::Block(block.id)]))
@@ -373,11 +500,21 @@ fn undoing_a_created_topic_with_its_memories_and_a_removed_topic() {
     let topics = v.memory_topics().unwrap();
     assert_eq!(topics.len(), 2);
     assert_eq!(topics.iter().find(|t| t.id == child.id).unwrap().parent_id, Some(parent.id));
-    assert_eq!(v.memories().unwrap().iter().find(|x| x.id == m.id).unwrap().topic_id, Some(child.id));
+    assert_eq!(
+        v.memories().unwrap().iter().find(|x| x.id == m.id).unwrap().topic_id,
+        Some(child.id)
+    );
 
     // Undoing the making of them takes both away again.
     let change = v
-        .record_change(None, draft(ChangeArea::Memory, vec![], vec![RecordRef::MemoryTopic(parent.id), RecordRef::MemoryTopic(child.id)]))
+        .record_change(
+            None,
+            draft(
+                ChangeArea::Memory,
+                vec![],
+                vec![RecordRef::MemoryTopic(parent.id), RecordRef::MemoryTopic(child.id)],
+            ),
+        )
         .unwrap();
     v.undo_change(change.id).unwrap();
     assert!(v.memory_topics().unwrap().is_empty());
@@ -388,15 +525,26 @@ fn undoing_a_created_topic_with_its_memories_and_a_removed_topic() {
 fn recording_a_change_trims_what_is_long_and_purging_forgets_old_ones() {
     let dir = tempfile::tempdir().unwrap();
     let v = vault(dir.path());
-    let long = ChangeDraft { summary: "s".repeat(5_000), why: "w".repeat(5_000), ..draft(ChangeArea::Goal, vec![], vec![]) };
+    let long = ChangeDraft {
+        summary: "s".repeat(5_000),
+        why: "w".repeat(5_000),
+        ..draft(ChangeArea::Goal, vec![], vec![])
+    };
     let c = v.record_change(None, long).unwrap();
     assert!(c.summary.chars().count() <= jatayu_core::agent::changes::MAX_CHANGE_SUMMARY_CHARS);
     assert!(c.why.chars().count() < 5_000);
-    assert!(v.record_change(None, ChangeDraft { summary: " ".into(), ..draft(ChangeArea::Goal, vec![], vec![]) }).is_err());
+    assert!(
+        v.record_change(
+            None,
+            ChangeDraft { summary: " ".into(), ..draft(ChangeArea::Goal, vec![], vec![]) }
+        )
+        .is_err()
+    );
 
     let now = jiff::Timestamp::now();
     assert_eq!(v.purge_changes(now).unwrap(), 0);
-    let later = now + jiff::SignedDuration::from_hours((jatayu_core::agent::changes::CHANGE_DAYS + 1) * 24);
+    let later =
+        now + jiff::SignedDuration::from_hours((jatayu_core::agent::changes::CHANGE_DAYS + 1) * 24);
     assert_eq!(v.purge_changes(later).unwrap(), 1);
     assert!(v.changes(&ChangeQuery::default()).unwrap().is_empty());
 }

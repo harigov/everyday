@@ -8,11 +8,11 @@
 
 use serde_json::{Value, json};
 
+use super::tasks::{direct_moves_left, long_day, only_args};
 use super::{
     Args, Built, Hears, Keeps, Recoverable, Tool, ToolContext, Window, day, done, limit_arg,
     load_by_id, resolve_purpose, run_delete, schema, text,
 };
-use super::tasks::{direct_moves_left, long_day, only_args};
 use crate::agent::changes::{Before, ChangeArea, RecordRef};
 use crate::error::Result;
 use crate::id::{BlockId, ProjectId, TaskId};
@@ -561,8 +561,7 @@ fn run_update_block(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let when = |b: &TimeBlock| {
         format!("{} {}", long_day(b.local_date), b.start.to_zoned(zone.clone()).strftime("%H:%M"))
     };
-    let summary =
-        format!("Moved \u{201c}{name}\u{201d} from {} to {}", when(&was), when(&block));
+    let summary = format!("Moved \u{201c}{name}\u{201d} from {} to {}", when(&was), when(&block));
     super::log_change(
         ctx,
         args,

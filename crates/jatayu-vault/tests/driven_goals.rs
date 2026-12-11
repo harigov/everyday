@@ -8,7 +8,7 @@ mod support;
 use jatayu_core::health::{Activity, Workout};
 use jatayu_core::purpose::{Drive, DriveStage, Forecast, GoalReview, MAX_GOAL_REVIEWS};
 use jatayu_core::store::trackers::ReadingQuery;
-use jatayu_core::tracker::{WorkoutMeasure, MAX_QUESTION_CHARS};
+use jatayu_core::tracker::{MAX_QUESTION_CHARS, WorkoutMeasure};
 use jatayu_core::{
     Area, BlockSubject, Completable, Goal, NoteOrigin, Project, Reading, Task, TaskStatus,
     TimeBlock, Tracker, TrackerKind, TrackerSource, Vault, WorkoutId,
@@ -88,7 +88,13 @@ fn a_goal_is_driven_planned_finished_and_taken_up_again() {
         Ok(())
     })
     .unwrap();
-    assert!(v.update_drive(goal.id, |d| { d.why = "x".repeat(601); Ok(()) }).is_err());
+    assert!(
+        v.update_drive(goal.id, |d| {
+            d.why = "x".repeat(601);
+            Ok(())
+        })
+        .is_err()
+    );
 
     // The first plan makes a note under the goal, by the assistant, and the
     // goal goes under way.
@@ -233,8 +239,13 @@ fn progress_reads_measures_sessions_and_tasks_filed_under_the_goal() {
         tiny: None,
     });
     v.save_tracker(&runs).unwrap();
-    v.save_workout(&workout(Activity::Running, Timestamp::now() - SignedDuration::from_mins(90), 45, Some(8.0)))
-        .unwrap();
+    v.save_workout(&workout(
+        Activity::Running,
+        Timestamp::now() - SignedDuration::from_mins(90),
+        45,
+        Some(8.0),
+    ))
+    .unwrap();
 
     // A check-in question with no target: reads as its last answer.
     let mut presence = Tracker::new("Presence", TrackerKind::Scale);
@@ -259,8 +270,10 @@ fn progress_reads_measures_sessions_and_tasks_filed_under_the_goal() {
         if jatayu_core::model::local_date_in(start, &tz) < week_start {
             continue; // just after midnight on a Monday: nothing to compare
         }
-        v.save_block(&TimeBlock::new(BlockSubject::Adhoc, start, mins, &tz).for_purpose(goal.purpose()))
-            .unwrap();
+        v.save_block(
+            &TimeBlock::new(BlockSubject::Adhoc, start, mins, &tz).for_purpose(goal.purpose()),
+        )
+        .unwrap();
     }
 
     // Tasks: one open and one done under the goal's project, one elsewhere.
@@ -284,7 +297,11 @@ fn progress_reads_measures_sessions_and_tasks_filed_under_the_goal() {
     assert_eq!(p.plan.as_deref().map(str::trim), Some("Run."));
     assert_eq!(p.measures.len(), 2, "the archived one is left out: {:?}", p.measures);
     let run_line = p.measures.iter().find(|m| m.name == "Runs").unwrap();
-    assert!(run_line.line.contains("1 sessions") && run_line.line.contains("at least 3"), "{}", run_line.line);
+    assert!(
+        run_line.line.contains("1 sessions") && run_line.line.contains("at least 3"),
+        "{}",
+        run_line.line
+    );
     assert!(matches!(run_line.standing.as_deref(), Some("short" | "onPace")));
     let ask = p.measures.iter().find(|m| m.name == "Presence").unwrap();
     assert!(ask.line.contains("4/10") || ask.line.contains("last"), "{}", ask.line);
@@ -361,11 +378,19 @@ fn workouts_count_on_the_day_each_started_by_their_own_measure_and_hidden_ones_n
     let runs = make("Runs", Some(Activity::Running), WorkoutMeasure::Sessions);
     let minutes = make("Minutes", None, WorkoutMeasure::Minutes);
     let km = make("Run km", Some(Activity::Running), WorkoutMeasure::Kilometres);
-    assert_eq!((runs.unit.as_str(), minutes.unit.as_str(), km.unit.as_str()), ("sessions", "min", "km"));
+    assert_eq!(
+        (runs.unit.as_str(), minutes.unit.as_str(), km.unit.as_str()),
+        ("sessions", "min", "km")
+    );
 
     v.save_workout(&workout(Activity::Running, noon(&v, 2), 30, Some(5.0))).unwrap();
-    v.save_workout(&workout(Activity::Running, noon(&v, 2) + SignedDuration::from_hours(3), 40, Some(7.5)))
-        .unwrap();
+    v.save_workout(&workout(
+        Activity::Running,
+        noon(&v, 2) + SignedDuration::from_hours(3),
+        40,
+        Some(7.5),
+    ))
+    .unwrap();
     v.save_workout(&workout(Activity::Yoga, noon(&v, 1), 60, None)).unwrap();
     let hidden = v.save_workout(&workout(Activity::Running, noon(&v, 3), 90, Some(20.0))).unwrap();
     v.delete_workout(hidden.id).unwrap(); // a watch's workout stays, hidden; one typed in goes
@@ -428,7 +453,10 @@ fn a_check_in_question_is_one_short_line_and_only_for_a_tracker_kept_by_hand() {
     let mut manual = Tracker::new("Presence", TrackerKind::Scale);
     manual.question = Some("  How present were you, 1 to 5?  ".into());
     v.save_tracker(&manual).unwrap();
-    assert_eq!(v.tracker(manual.id).unwrap().question.as_deref(), Some("How present were you, 1 to 5?"));
+    assert_eq!(
+        v.tracker(manual.id).unwrap().question.as_deref(),
+        Some("How present were you, 1 to 5?")
+    );
 
     manual.question = Some("x".repeat(MAX_QUESTION_CHARS + 1));
     assert!(v.save_tracker(&manual).is_err());

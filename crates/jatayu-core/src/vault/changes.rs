@@ -3,12 +3,12 @@
 
 use super::Vault;
 use super::topics::quoted;
+use crate::agent::Memory;
 use crate::agent::changes::{
     Before, CHANGE_DAYS, Change, ChangeDraft, ChangeQuery, MAX_CHANGE_SUMMARY_CHARS, RecordRef,
     Stamp,
 };
 use crate::agent::topics::{self as topic_tree, MemoryTopic};
-use crate::agent::Memory;
 use crate::error::{Error, Result};
 use crate::id::{ChangeId, RoutineRunId};
 use crate::record::RecordKind;
@@ -40,8 +40,7 @@ impl Vault {
         }
         let mut seen = Seen::default();
         let mut after = Vec::new();
-        let touched =
-            draft.before.iter().map(Before::record).chain(draft.created.iter().copied());
+        let touched = draft.before.iter().map(Before::record).chain(draft.created.iter().copied());
         for record in touched {
             if after.iter().any(|s: &Stamp| s.record == record) {
                 continue;
@@ -89,7 +88,9 @@ impl Vault {
             if now != stamp.updated_at {
                 let name = self.name_of(&change, stamp.record, &mut seen);
                 return Err(Error::Invalid(match (stamp.updated_at, now) {
-                    (Some(_), None) => format!("{name} has been deleted since, so this cannot be undone."),
+                    (Some(_), None) => {
+                        format!("{name} has been deleted since, so this cannot be undone.")
+                    }
                     (None, Some(_)) => {
                         format!("{name} has been made again since, so this cannot be undone.")
                     }
@@ -131,10 +132,21 @@ impl Vault {
                     }
                     self.put_memory_raw(&m)?;
                 }
-                Before::Task(t) => self.save_task(t)?,
+                // Not `save_task`, which would count a date put back to a
+                // later one as the task being put off again. A reminder that
+                // has gone out since has still gone out.
+                Before::Task(t) => {
+                    let mut t = (**t).clone();
+                    if let Ok(stored) = self.task(t.id) {
+                        t.nudged_at = t.nudged_at.max(stored.nudged_at);
+                    }
+                    self.put_back_tasks(None, &[t], &[])?;
+                }
                 Before::Block(b) => self.save_block(b)?,
                 Before::Note(n) => self.overwrite_note(n)?,
-                Before::Goal(g) => self.save_goal(g)?,
+                // Not `save_goal`, which keeps the stored drive: the drive is
+                // most of what the assistant changes on a goal.
+                Before::Goal(g) => self.put_back_goal(g)?,
             }
         }
 

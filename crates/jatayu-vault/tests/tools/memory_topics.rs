@@ -20,7 +20,13 @@ fn remember(v: &jatayu_core::Vault, args: Value) -> Value {
 /// memory tools named as direct, as the scheduler names them.
 fn dreaming(v: &jatayu_core::Vault) -> tools::ToolContext<'_> {
     ctx(v).with_unattended(true).with_drafting(Some(Drafting {
-        direct: vec!["remember", "retire_memory", "remove_memory_topic", "file_memories", "reject_memory"],
+        direct: vec![
+            "remember",
+            "retire_memory",
+            "remove_memory_topic",
+            "file_memories",
+            "reject_memory",
+        ],
         moves_directly: true,
         ..Default::default()
     }))
@@ -53,7 +59,11 @@ fn a_memory_is_filed_under_a_path_that_is_made_on_the_way() {
         json!({ "fact": "x", "topic": "A \u{203a} B \u{203a} C \u{203a} D" }),
     );
     assert!(err.contains("levels"), "{err}");
-    let err = call_err(&v, "remember", json!({ "fact": "x", "topic": "Tastes \u{203a} Films \u{203a} SF \u{203a} Deep" }));
+    let err = call_err(
+        &v,
+        "remember",
+        json!({ "fact": "x", "topic": "Tastes \u{203a} Films \u{203a} SF \u{203a} Deep" }),
+    );
     assert!(err.contains("levels"), "{err}");
     assert_eq!(v.memory_topics().unwrap().len(), 2);
 
@@ -76,7 +86,10 @@ fn what_is_worked_out_must_show_what_it_rests_on() {
     assert_eq!(ok["memory_kind"], "pattern");
 
     // In a chat one line is enough for a taste; alone it is two.
-    remember(&v, json!({ "fact": "Likes quiet films", "kind": "taste", "evidence": ["Rated Arrival 5"] }));
+    remember(
+        &v,
+        json!({ "fact": "Likes quiet films", "kind": "taste", "evidence": ["Rated Arrival 5"] }),
+    );
     let err = dream(
         &v,
         "remember",
@@ -135,7 +148,8 @@ fn a_journal_is_a_source_only_when_it_is_open_and_a_closed_one_is_marked() {
     let id = out["id"].as_str().unwrap().to_string();
 
     // Only half of a source is refused.
-    let err = call_err(&v, "remember", json!({ "fact": "x", "journal_id": journal.id.to_string() }));
+    let err =
+        call_err(&v, "remember", json!({ "fact": "x", "journal_id": journal.id.to_string() }));
     assert!(err.contains("go together"), "{err}");
 
     let read = call(&v, "read_memory_topic", json!({}));
@@ -188,7 +202,10 @@ fn reading_a_topic_gives_its_memories_with_their_evidence_and_its_subtopics() {
 fn what_they_told_you_can_be_filed_but_never_merged_retired_or_made_a_judgment() {
     let dir = tempfile::tempdir().unwrap();
     let v = vault(dir.path());
-    let told = remember(&v, json!({ "fact": "Never call before nine" }))["id"].as_str().unwrap().to_string();
+    let told = remember(&v, json!({ "fact": "Never call before nine" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let guess = dream(&v, "remember", json!({ "fact": "Prefers mornings" })).unwrap()["id"]
         .as_str()
         .unwrap()
@@ -199,7 +216,11 @@ fn what_they_told_you_can_be_filed_but_never_merged_retired_or_made_a_judgment()
         .to_string();
 
     // Filing is allowed.
-    let out = call(&v, "file_memories", json!({ "memory_ids": [told.clone()], "topic": "How to help them" }));
+    let out = call(
+        &v,
+        "file_memories",
+        json!({ "memory_ids": [told.clone()], "topic": "How to help them" }),
+    );
     assert_eq!(out["filed_under"], "How to help them");
     let kept = v.memories().unwrap().into_iter().find(|m| m.id.to_string() == told).unwrap();
     assert!(kept.topic_id.is_some());
@@ -213,7 +234,11 @@ fn what_they_told_you_can_be_filed_but_never_merged_retired_or_made_a_judgment()
     assert!(err.contains("is theirs"), "{err}");
 
     // Neither is merging or retiring it, and the refusal names it.
-    let err = call_err(&v, "merge_memories", json!({ "memory_ids": [told.clone(), guess.clone()], "text": "x" }));
+    let err = call_err(
+        &v,
+        "merge_memories",
+        json!({ "memory_ids": [told.clone(), guess.clone()], "text": "x" }),
+    );
     assert!(err.contains("Never call before nine"), "{err}");
     let err = call_err(&v, "retire_memory", json!({ "memory_id": told }));
     assert!(err.contains("is theirs"), "{err}");
@@ -266,12 +291,17 @@ fn a_gist_they_wrote_is_left_alone_and_a_topic_can_be_renamed_moved_and_removed(
     assert!(err.contains("no topic"), "{err}");
     assert_eq!(v.memory_topics().unwrap().len(), 2);
 
-    call(&v, "write_memory_topic", json!({ "topic": "Work \u{203a} Habits", "summary": "Dislikes\n\n\n\nmeetings\u{200b}.", "name": "Ways" }));
+    call(
+        &v,
+        "write_memory_topic",
+        json!({ "topic": "Work \u{203a} Habits", "summary": "Dislikes\n\n\n\nmeetings\u{200b}.", "name": "Ways" }),
+    );
     let ways = v.memory_topics().unwrap().into_iter().find(|t| t.name == "Ways").unwrap();
     assert_eq!(ways.summary, "Dislikes\n\nmeetings.");
     assert!(!ways.pinned, "the assistant's writing is never theirs");
 
-    let out = call(&v, "remove_memory_topic", json!({ "topic": "Work \u{203a} Ways", "into": "Work" }));
+    let out =
+        call(&v, "remove_memory_topic", json!({ "topic": "Work \u{203a} Ways", "into": "Work" }));
     assert_eq!(out["memories_moved"], 1, "{out}");
     assert_eq!(v.memory_topics().unwrap().len(), 1);
     let work_id = v.memory_topics().unwrap()[0].id;
@@ -292,13 +322,19 @@ fn predictions_are_tested_a_judgment_is_raised_and_only_a_person_rejects() {
         .as_str()
         .unwrap()
         .to_string();
-    let plain = remember(&v, json!({ "fact": "Plans on Sundays" }))["id"].as_str().unwrap().to_string();
+    let plain =
+        remember(&v, json!({ "fact": "Plans on Sundays" }))["id"].as_str().unwrap().to_string();
 
-    let out = call(&v, "test_prediction", json!({ "memory_id": id, "held": false, "note": "Kept a clear Monday on 16 Nov" }));
+    let out = call(
+        &v,
+        "test_prediction",
+        json!({ "memory_id": id, "held": false, "note": "Kept a clear Monday on 16 Nov" }),
+    );
     assert_eq!(out["tests_missed"], 1, "{out}");
     let m = v.memories().unwrap().into_iter().find(|m| m.id.to_string() == id).unwrap();
     assert_eq!(m.tests.len(), 1);
-    let err = call_err(&v, "test_prediction", json!({ "memory_id": plain, "held": true, "note": "x" }));
+    let err =
+        call_err(&v, "test_prediction", json!({ "memory_id": plain, "held": true, "note": "x" }));
     assert!(err.contains("predicts nothing"), "{err}");
 
     call(&v, "mark_raised", json!({ "memory_id": id }));
@@ -322,7 +358,10 @@ fn a_dreams_own_changes_are_logged_with_what_they_made_and_a_chats_are_not() {
     let v = vault(dir.path());
 
     remember(&v, json!({ "fact": "Told in a chat", "topic": "Chat topic" }));
-    assert!(v.changes(&ChangeQuery::default()).unwrap().is_empty(), "nobody is owed an undo for what they watched");
+    assert!(
+        v.changes(&ChangeQuery::default()).unwrap().is_empty(),
+        "nobody is owed an undo for what they watched"
+    );
 
     let out = tools::dispatch(
         &dreaming(&v),

@@ -307,7 +307,11 @@ impl Vault {
     /// how many, their minutes, or their kilometres, on the day each started
     /// in this vault's time zone. Hidden workouts never count, and a day with
     /// nothing has no row. Reaches back at most as far as Health will read.
-    fn workout_days(&self, trackers: &[&Tracker], window: PurposeWindow) -> Result<Vec<TrackerDay>> {
+    fn workout_days(
+        &self,
+        trackers: &[&Tracker],
+        window: PurposeWindow,
+    ) -> Result<Vec<TrackerDay>> {
         let tz = self.zone();
         let today = jiff::Timestamp::now().to_zoned(tz.clone()).date();
         let to = window.to.min(today);
@@ -384,9 +388,9 @@ impl Vault {
             Purpose::Goal { .. } => task == mine,
             Purpose::Area { id } => {
                 task == mine
-                    || task
-                        .goal_id()
-                        .is_some_and(|g| goals.iter().any(|goal| goal.id == g && goal.area_id == *id))
+                    || task.goal_id().is_some_and(|g| {
+                        goals.iter().any(|goal| goal.id == g && goal.area_id == *id)
+                    })
             }
         };
         let mut out = Vec::new();

@@ -673,6 +673,48 @@ async fn a_dream_proposes_a_task_rather_than_creating_it() {
     assert_eq!(proposals.len(), 1, "the write became a proposal instead");
 }
 
+#[tokio::test]
+async fn a_weekly_dream_lets_go_of_a_memory_and_the_change_can_be_undone() {
+    let _serial = SERIAL.lock().await;
+    let memory =
+        jatayu_core::Memory::inferred("Never reads at night", "2026-01-02".parse().unwrap());
+    let model = fake_model(calls(
+        "retire_memory",
+        format!(r#"{{"memory_id":"{}","why":"it failed its prediction twice"}}"#, memory.id),
+        "Let one go.",
+    ))
+    .await;
+    let (svc, _dir) = service(&model.endpoint);
+    dreaming_on(&svc);
+    seed_yesterday(&svc);
+    let vault = svc.get().unwrap();
+    vault.save_memory(&memory).unwrap();
+    let weekly = vault
+        .routines()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.kind == RoutineKind::Dream { scope: DreamScope::Week })
+        .expect("the weekly dream");
+
+    svc.call(
+        jatayu_service::ctx::Ctx::local(),
+        "run_routine",
+        serde_json::json!({ "id": weekly.id }),
+    )
+    .await
+    .expect("run_routine queues it");
+    jatayu_service::scheduler::tick(&svc).await;
+
+    assert!(vault.memories().unwrap().is_empty(), "let go, with nobody there to ask");
+    let changes = vault.changes(&Default::default()).unwrap();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].why, "it failed its prediction twice");
+    let runs = vault.runs(&RunQuery::default()).unwrap();
+    assert!(runs[0].summary.contains("1 change made directly"), "{:?}", runs[0].summary);
+    vault.undo_change(changes[0].id).unwrap();
+    assert_eq!(vault.memories().unwrap(), vec![memory]);
+}
+
 // ---- a dream asked for by hand ----------------------------------------------
 
 #[tokio::test]
@@ -839,9 +881,7 @@ async fn a_quiet_night_with_only_memories_is_still_empty_and_a_driven_goal_is_no
     let (svc, _dir) = service("http://127.0.0.1:9");
     let vault = svc.get().unwrap();
     let now = vault.agent_settings().unwrap().now();
-    vault
-        .save_memory(&jatayu_core::Memory::inferred("Walks after lunch", now.date()))
-        .unwrap();
+    vault.save_memory(&jatayu_core::Memory::inferred("Walks after lunch", now.date())).unwrap();
     let d = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
     // Inferred, but nowhere to file it yet and no activity: the inbox holds it.
     assert!(d.inbox.len() == 1, "{:?}", d.inbox);

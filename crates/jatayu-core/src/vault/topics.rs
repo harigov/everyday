@@ -89,8 +89,7 @@ impl Vault {
             None => topic.parent_id,
         };
         // Check everything that could refuse before writing anything.
-        let children: Vec<&MemoryTopic> =
-            all.iter().filter(|t| t.parent_id == Some(id)).collect();
+        let children: Vec<&MemoryTopic> = all.iter().filter(|t| t.parent_id == Some(id)).collect();
         let target_depth = target.map_or(0, |t| topics::depth(&all, t));
         for (i, child) in children.iter().enumerate() {
             if target_depth + 1 + subtree_height(&all, child.id) > MAX_TOPIC_DEPTH {
@@ -99,9 +98,10 @@ impl Vault {
                     topics::path(&all, child.id)
                 )));
             }
-            let clash = all.iter().any(|t| {
-                t.id != id && t.parent_id == target && same_name(&t.name, &child.name)
-            }) || children[..i].iter().any(|c| same_name(&c.name, &child.name));
+            let clash = all
+                .iter()
+                .any(|t| t.id != id && t.parent_id == target && same_name(&t.name, &child.name))
+                || children[..i].iter().any(|c| same_name(&c.name, &child.name));
             if clash {
                 return Err(Error::Invalid(format!(
                     "{} cannot move there: a topic called \"{}\" is already there",
@@ -189,6 +189,9 @@ impl Vault {
                 quoted(&m.text)
             )));
         }
+        if let Some(m) = originals.iter().find(|m| m.origin == MemoryOrigin::Rejected) {
+            return Err(struck_out(m));
+        }
         if let Some(topic) = merged.topic_id
             && !self.memory_topics()?.iter().any(|t| t.id == topic)
         {
@@ -223,6 +226,9 @@ impl Vault {
                 "{} is in your own words, so it cannot be retired",
                 quoted(&memory.text)
             )));
+        }
+        if memory.origin == MemoryOrigin::Rejected {
+            return Err(struck_out(&memory));
         }
         self.with_agent(|a| a.delete_memory(id))?;
         self.wrote(RecordKind::Memory, id);
@@ -331,6 +337,15 @@ fn is_under(all: &[MemoryTopic], id: MemoryTopicId, ancestor: MemoryTopicId) -> 
         }
     }
     false
+}
+
+/// A memory they struck out is kept so that it is not worked out again, so
+/// no dream merges it back in or lets it go.
+fn struck_out(m: &Memory) -> Error {
+    Error::Invalid(format!(
+        "{} was struck out, and is kept so that it is not learned again",
+        quoted(&m.text)
+    ))
 }
 
 /// A memory's text, shortened and in quotes, for a sentence naming it.

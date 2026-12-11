@@ -92,7 +92,9 @@ impl Vault {
     /// does.
     fn put_driven(&self, mut goal: Goal) -> Result<Goal> {
         goal.touch();
-        self.with_domain(super::session::Domain::Purpose, |s| s.purpose().map(|p| p.put_goal(&goal)))?;
+        self.with_domain(super::session::Domain::Purpose, |s| {
+            s.purpose().map(|p| p.put_goal(&goal))
+        })?;
         self.wrote(RecordKind::Goal, goal.id);
         self.goal(goal.id)
     }
@@ -244,22 +246,19 @@ impl Vault {
         for b in blocks {
             let purpose = match (b.purpose, &b.subject) {
                 (Some(p), _) => Some(p),
-                (None, BlockSubject::Task { id }) => {
-                    let task = match tasks.get(id) {
-                        Some(p) => *p,
-                        None => {
-                            let task = self.task(*id).ok();
-                            let p = task.as_ref().and_then(|t| t.purpose).or_else(|| {
-                                task.as_ref()
-                                    .and_then(|t| t.project_id)
-                                    .and_then(|pid| self.project_purpose(pid, &mut projects))
-                            });
-                            tasks.insert(*id, p);
-                            p
-                        }
-                    };
-                    task
-                }
+                (None, BlockSubject::Task { id }) => match tasks.get(id) {
+                    Some(p) => *p,
+                    None => {
+                        let task = self.task(*id).ok();
+                        let p = task.as_ref().and_then(|t| t.purpose).or_else(|| {
+                            task.as_ref()
+                                .and_then(|t| t.project_id)
+                                .and_then(|pid| self.project_purpose(pid, &mut projects))
+                        });
+                        tasks.insert(*id, p);
+                        p
+                    }
+                },
                 (None, BlockSubject::Project { id }) => self.project_purpose(*id, &mut projects),
                 (None, BlockSubject::Adhoc) => None,
             };
@@ -316,10 +315,8 @@ impl Vault {
     /// The latest value a tracker without a target has, in words.
     fn last_answer(&self, tracker: &Tracker, today: Date) -> Result<String> {
         let from = today.checked_sub(jiff::Span::new().days(90)).unwrap_or(today);
-        let query = ReadingQuery {
-            tracker_ids: vec![tracker.id],
-            ..ReadingQuery::between(from, today)
-        };
+        let query =
+            ReadingQuery { tracker_ids: vec![tracker.id], ..ReadingQuery::between(from, today) };
         let days = self.tracker_days(&query)?;
         Ok(match days.iter().filter(|d| tracker.recorded(d)).max_by_key(|d| d.date) {
             Some(d) => format!(
@@ -423,11 +420,8 @@ impl Vault {
             ));
 
             if let Ok(yesterday) = today.yesterday() {
-                let held: Vec<String> = self
-                    .goal_sessions(&goal, yesterday, yesterday)?
-                    .iter()
-                    .map(|b| clock(b))
-                    .collect();
+                let held: Vec<String> =
+                    self.goal_sessions(&goal, yesterday, yesterday)?.iter().map(clock).collect();
                 if !held.is_empty() {
                     let moved = self.measures_moved(&goal, yesterday)?;
                     lines.push(format!(
@@ -448,7 +442,8 @@ impl Vault {
                     Forecast::AtRisk => "at risk",
                     Forecast::OffTrack => "off track",
                 };
-                let mut line = format!("Last review {}: {forecast}. {}", r.on, short(&r.summary, 200));
+                let mut line =
+                    format!("Last review {}: {forecast}. {}", r.on, short(&r.summary, 200));
                 if !r.next.trim().is_empty() {
                     line.push_str(&format!(" Next: {}", short(&r.next, 200)));
                 }
@@ -513,9 +508,7 @@ fn measure_words(t: &Tracker, target: &Target, p: &TargetProgress) -> (String, &
     };
     let standing = if p.standing == Standing::Over {
         "over"
-    } else if target.min.is_none() {
-        "met"
-    } else if p.standing == Standing::Within || p.kept {
+    } else if target.min.is_none() || p.standing == Standing::Within || p.kept {
         "met"
     } else if p.value <= 0.0 {
         "unrecorded"
@@ -532,7 +525,11 @@ fn measure_words(t: &Tracker, target: &Target, p: &TargetProgress) -> (String, &
         _ => "behind",
     };
     (
-        format!("{} {when}; target {} -- {word}", t.format_value(p.value), target.describe(&t.unit)),
+        format!(
+            "{} {when}; target {} -- {word}",
+            t.format_value(p.value),
+            target.describe(&t.unit)
+        ),
         standing,
     )
 }

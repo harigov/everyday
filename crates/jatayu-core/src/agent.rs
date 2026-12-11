@@ -1514,7 +1514,11 @@ mod tests {
         )
     }
 
-    fn topic(name: &str, parent: Option<&topics::MemoryTopic>, summary: &str) -> topics::MemoryTopic {
+    fn topic(
+        name: &str,
+        parent: Option<&topics::MemoryTopic>,
+        summary: &str,
+    ) -> topics::MemoryTopic {
         let mut t = topics::MemoryTopic::new(name, parent.map(|p| p.id));
         t.summary = summary.into();
         t
@@ -1575,7 +1579,9 @@ mod tests {
         assert!(!p.contains("- Likes Arrival"), "{p}");
         // A rejection is read wherever it is filed.
         assert!(
-            p.contains("Do not assume any of the following about this person:\n<memories>\n- Wants a dog\n"),
+            p.contains(
+                "Do not assume any of the following about this person:\n<memories>\n- Wants a dog\n"
+            ),
             "{p}"
         );
 
@@ -1594,7 +1600,8 @@ mod tests {
         assert!(p[..start].contains("before you advise or recommend"), "{p}");
         // After the guesses and before the rejections.
         assert!(
-            p.find("Things you have noticed").is_none() || p.find("Things you have noticed") < Some(start),
+            p.find("Things you have noticed").is_none()
+                || p.find("Things you have noticed") < Some(start),
             "{p}"
         );
         assert!(start < p.find("Do not assume any").unwrap(), "{p}");
@@ -1605,10 +1612,7 @@ mod tests {
         let long = "word ".repeat(200); // 1,000 characters, under the summary's own cap
         let many: Vec<topics::MemoryTopic> =
             (0..30).map(|i| topic(&format!("Topic {i:02}"), None, long.trim())).collect();
-        let p = prompt_with(
-            &[],
-            &PromptContext { topics: many.clone(), ..Default::default() },
-        );
+        let p = prompt_with(&[], &PromptContext { topics: many.clone(), ..Default::default() });
         let start = p.find("<what_you_know>\n").unwrap();
         let end = p.find("</what_you_know>").unwrap();
         assert!(end - start <= topics::MAX_TOPICS_PROMPT_CHARS + 2_000, "{}", end - start);
@@ -1641,7 +1645,9 @@ mod tests {
         // Every line but the headings is indented, so none can pass for one.
         for line in inside.lines().skip(1).filter(|l| !l.is_empty()) {
             assert!(
-                line.starts_with("  ") || line.starts_with("Work\u{2039}") || line.starts_with("Work\u{203a}")
+                line.starts_with("  ")
+                    || line.starts_with("Work\u{2039}")
+                    || line.starts_with("Work\u{203a}")
                     || line.contains(" \u{203a} "),
                 "a stray line that is not a topic's: {line:?}"
             );
@@ -1683,7 +1689,9 @@ mod tests {
         assert_eq!(p.matches(proactive::prompts::DRIVING).count(), 1, "{p}");
         assert!(!p.contains(proactive::prompts::KICKOFF), "{p}");
         // After the block, not inside it.
-        assert!(p.find("</their_priorities>").unwrap() < p.find(proactive::prompts::DRIVING).unwrap());
+        assert!(
+            p.find("</their_priorities>").unwrap() < p.find(proactive::prompts::DRIVING).unwrap()
+        );
     }
 
     #[test]
@@ -1699,7 +1707,10 @@ mod tests {
         });
         assert!(p.contains("you drive this -- just handed over, no plan yet"), "{p}");
         assert!(p.contains("you drive this -- paused for now"), "{p}");
-        assert!(p.contains("Goals they have just handed you, with no plan yet: Read thirty books.\n"), "{p}");
+        assert!(
+            p.contains("Goals they have just handed you, with no plan yet: Read thirty books.\n"),
+            "{p}"
+        );
         assert!(!p.contains("yet: Read thirty books and"), "{p}");
         assert_eq!(p.matches(proactive::prompts::DRIVING).count(), 1, "{p}");
         assert_eq!(p.matches(proactive::prompts::KICKOFF).count(), 1, "{p}");

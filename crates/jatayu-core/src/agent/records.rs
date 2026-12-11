@@ -442,12 +442,13 @@ impl Default for AgentSettings {
     }
 }
 
-/// A settings record from before the switch acts on the desktop: the
-/// switch is on unless somebody turned it off, so a missing key is on.
+/// On, since each journal is opened on its own and starts shut.
 fn learn_from_journals_default() -> bool {
     true
 }
 
+/// A settings record from before the switch acts on the desktop: the
+/// switch is on unless somebody turned it off, so a missing key is on.
 fn desktop_default() -> bool {
     true
 }

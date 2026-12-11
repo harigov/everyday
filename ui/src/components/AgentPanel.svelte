@@ -1159,8 +1159,8 @@
         <p class="hint">
           {#if agent.memories.length > 0}
             {agent.memories.length}
-            {agent.memories.length === 1 ? 'thing' : 'things'}, read at the start of every
-            conversation.
+            {agent.memories.length === 1 ? 'thing' : 'things'}, kept by topic. It reads the gist of
+            each topic at the start of every conversation.
             <button class="link" onclick={() => panels.openSettings('memory')}>See them</button>
           {:else if draft.remember}
             Nothing yet. What it learns about you is listed under

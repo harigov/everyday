@@ -541,7 +541,10 @@ fn changes_list_newest_first_filter_and_purge(store: &dyn AgentStore) {
         why: "because".into(),
         before: vec![Before::Memory(Box::new(Memory::new("Old text")))],
         created: vec![RecordRef::Memory(crate::id::MemoryId::new())],
-        after: vec![Stamp { record: RecordRef::Memory(crate::id::MemoryId::new()), updated_at: None }],
+        after: vec![Stamp {
+            record: RecordRef::Memory(crate::id::MemoryId::new()),
+            updated_at: None,
+        }],
         undone_at: None,
     };
     let old = make(0, ChangeArea::Memory, "old");

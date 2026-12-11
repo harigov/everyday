@@ -1103,13 +1103,16 @@ mod tests {
             provenance_for_save(Some(&inferred), &with_evidence),
             (MemoryOrigin::Confirmed, Some(day))
         );
-        let with_prediction =
-            Memory { prediction: Some("will run on Tuesday".into()), ..incoming(MemoryOrigin::Told) };
+        let with_prediction = Memory {
+            prediction: Some("will run on Tuesday".into()),
+            ..incoming(MemoryOrigin::Told)
+        };
         assert_eq!(
             provenance_for_save(Some(&inferred), &with_prediction),
             (MemoryOrigin::Confirmed, Some(day))
         );
-        let refiled = Memory { topic_id: Some(MemoryTopicId::new()), ..incoming(MemoryOrigin::Told) };
+        let refiled =
+            Memory { topic_id: Some(MemoryTopicId::new()), ..incoming(MemoryOrigin::Told) };
         assert_eq!(
             provenance_for_save(Some(&inferred), &refiled),
             (MemoryOrigin::Inferred, Some(day))

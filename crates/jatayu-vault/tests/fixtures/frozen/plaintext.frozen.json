@@ -178,6 +178,7 @@
           }
         },
         "instructions": "Be a fixture.",
+        "learnFromJournals": true,
         "maxChecks": 48,
         "maxContacts": 8,
         "maxDeep": 3,

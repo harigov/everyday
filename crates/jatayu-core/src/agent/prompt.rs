@@ -305,11 +305,7 @@ fn push_topics(out: &mut String, topics: &[MemoryTopic], memories: &[Memory]) {
     let left_out = &blocks[kept..];
     if !left_out.is_empty() {
         let names: Vec<&str> = left_out.iter().map(|(path, _)| path.as_str()).collect();
-        out.push_str(&format!(
-            "and {} more topics: {}\n",
-            left_out.len(),
-            names.join("; ")
-        ));
+        out.push_str(&format!("and {} more topics: {}\n", left_out.len(), names.join("; ")));
     }
     out.push_str("</what_you_know>");
 }
@@ -645,7 +641,7 @@ fn drive_line(drive: &PriorityDrive) -> String {
     if let Some(note) = drive.plan_note_id {
         parts.push(format!("plan note id {note}"));
     }
-    if let Some(skill) = drive.skill.as_deref().map(|s| capped(s)).filter(|s| !s.is_empty()) {
+    if let Some(skill) = drive.skill.as_deref().map(capped).filter(|s| !s.is_empty()) {
         parts.push(format!("skill {skill}"));
     }
     if let Some(push) = drive.push {
@@ -892,9 +888,8 @@ pub fn system_prompt(
     // lost -- and with no topics at all, this is every memory, as before
     // topics existed.
     let topics = &context.topics;
-    let on_its_own = |m: &&Memory| {
-        m.in_every_prompt() || !topics.iter().any(|t| Some(t.id) == m.topic_id)
-    };
+    let on_its_own =
+        |m: &&Memory| m.in_every_prompt() || !topics.iter().any(|t| Some(t.id) == m.topic_id);
 
     // Told and confirmed memories are standing instructions, in the order
     // they were written -- `memories` arrives oldest-first, so that a later
@@ -916,11 +911,8 @@ pub fn system_prompt(
     // the data still supported one rather than by when it was written -- the
     // one confirmed by yesterday is the one that should read last, whatever
     // order it happened to be typed in.
-    let mut inferred: Vec<&Memory> = memories
-        .iter()
-        .filter(on_its_own)
-        .filter(|m| m.origin == MemoryOrigin::Inferred)
-        .collect();
+    let mut inferred: Vec<&Memory> =
+        memories.iter().filter(on_its_own).filter(|m| m.origin == MemoryOrigin::Inferred).collect();
     inferred.sort_by(|a, b| {
         a.last_supported.cmp(&b.last_supported).then_with(|| a.created_at.cmp(&b.created_at))
     });

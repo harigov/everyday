@@ -846,6 +846,14 @@ pub const NOT_OVER_MCP: &[&str] = &[
     "set_priority",
     "set_next_wake",
     "add_pause",
+    // The goals it drives: whether it drives one, why and how hard, the plan
+    // and review it reads back every morning, and the question it asks for a
+    // tracker. `goal_progress` is a read.
+    "drive_goal",
+    "set_goal_drive",
+    "write_goal_plan",
+    "review_goal",
+    "set_check_in",
     // Its feedback to them -- a note, a look back, what they are working on,
     // the week's theme and the month's review. Reading what it has offered
     // (`feedback_record`) is a read, like `outreach_record`.
@@ -862,6 +870,14 @@ pub const NOT_OVER_MCP: &[&str] = &[
     // token withheld any domain is not offered it -- see its `draws_from`.)
     "restore_deleted",
 ];
+
+/// The destructive tools a dream runs for real, with nobody there to ask:
+/// letting go of a memory of its own, and of a topic nothing needs. Each is
+/// kept as a [`crate::agent::changes::Change`] with what it removed, and
+/// refuses the person's own words, so it is undone in one tap; every other
+/// destructive call still stops for a yes. The run has to name the tool in
+/// [`Drafting::direct`] besides.
+pub const A_DREAM_LETS_GO: &[&str] = &["retire_memory", "remove_memory_topic"];
 
 /// Whether `name` is one of [`NOT_OVER_MCP`].
 pub fn is_not_over_mcp(name: &str) -> bool {

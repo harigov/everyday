@@ -567,9 +567,9 @@
           <span>
             <b>The assistant may learn from this journal</b>
             <small>
-              While it dreams, it reads new pages, and remembers patterns with the page they came
-              from. It never quotes them back to you or to anyone else. Off until you turn it on,
-              and you can turn it off again at any time.
+              When it works on its own — dreaming, feedback, keeping in touch — it may read new
+              pages here and remember what they show, naming the page. It never quotes one to
+              anybody. Off until you turn it on.
             </small>
           </span>
         </label>

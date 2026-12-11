@@ -446,7 +446,8 @@ impl Vault {
         let told_and_confirmed: Vec<Memory> = existing
             .iter()
             .filter(|m| {
-                m.in_every_prompt() && matches!(m.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed)
+                m.in_every_prompt()
+                    && matches!(m.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed)
             })
             .cloned()
             .collect();

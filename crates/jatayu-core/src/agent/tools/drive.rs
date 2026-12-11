@@ -10,9 +10,7 @@
 
 use serde_json::{Value, json};
 
-use super::{
-    Args, Hears, Keeps, Tool, ToolContext, flag, log_change, one_of, schema, text,
-};
+use super::{Args, Hears, Keeps, Tool, ToolContext, flag, log_change, one_of, schema, text};
 use crate::agent::changes::{Before, ChangeArea, RecordRef};
 use crate::agent::proactive::Push;
 use crate::error::{Error, Result};
@@ -139,10 +137,7 @@ pub(super) static TOOLS: &[Tool] = &[
                     ("goal", text(GOAL_ARG)),
                     (
                         "forecast",
-                        one_of(
-                            "Will they make it, honestly, against the time left.",
-                            &FORECASTS
-                        )
+                        one_of("Will they make it, honestly, against the time left.", &FORECASTS)
                     ),
                     ("summary", text("What the week showed against the plan, with the numbers.")),
                     ("next", text("What changes next week, if anything.")),
@@ -273,9 +268,9 @@ fn push_from(args: &Args<'_>) -> Result<Option<Option<Push>>> {
         Some("firm") => Some(Some(Push::Firm)),
         Some("default") => Some(None),
         Some(other) => {
-            return Err(args.bad(format!(
-                "`push` must be gentle, steady, firm or default, not {other:?}"
-            )));
+            return Err(
+                args.bad(format!("`push` must be gentle, steady, firm or default, not {other:?}"))
+            );
         }
     })
 }
@@ -323,9 +318,8 @@ fn skill_from(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Option<crate::id
 fn limited(args: &Args<'_>, key: &str, text: &str) -> Result<String> {
     let text = text.trim();
     if text.chars().count() > MAX_DRIVE_TEXT_CHARS {
-        return Err(args.bad(format!(
-            "`{key}` is at most {MAX_DRIVE_TEXT_CHARS} characters; say it shorter"
-        )));
+        return Err(args
+            .bad(format!("`{key}` is at most {MAX_DRIVE_TEXT_CHARS} characters; say it shorter")));
     }
     Ok(text.to_string())
 }
@@ -388,7 +382,11 @@ fn run_drive_goal(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         ctx,
         args,
         ChangeArea::Goal,
-        format!("{} driving \u{201c}{}\u{201d}", if on { "Started" } else { "Stopped" }, goal.title),
+        format!(
+            "{} driving \u{201c}{}\u{201d}",
+            if on { "Started" } else { "Stopped" },
+            goal.title
+        ),
         vec![Before::Goal(Box::new(before))],
         vec![],
     )?;
@@ -535,9 +533,9 @@ fn forecast_from(args: &Args<'_>) -> Result<Forecast> {
         "ontrack" => Ok(Forecast::OnTrack),
         "atrisk" => Ok(Forecast::AtRisk),
         "offtrack" => Ok(Forecast::OffTrack),
-        _ => Err(args.bad(format!(
-            "`forecast` must be on track, at risk or off track, not {raw:?}"
-        ))),
+        _ => {
+            Err(args.bad(format!("`forecast` must be on track, at risk or off track, not {raw:?}")))
+        }
     }
 }
 
@@ -609,7 +607,8 @@ fn run_goal_progress(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         .measures
         .iter()
         .map(|m| {
-            let mut row = json!({ "tracker_id": m.tracker_id.to_string(), "name": m.name, "line": m.line });
+            let mut row =
+                json!({ "tracker_id": m.tracker_id.to_string(), "name": m.name, "line": m.line });
             let o = row.as_object_mut().expect("an object");
             if let Some(s) = &m.standing {
                 o.insert("standing".into(), json!(s));
@@ -647,7 +646,6 @@ fn run_goal_progress(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         },
         "open_tasks": progress.open_tasks,
         "tasks_done_this_week": progress.tasks_done_this_week,
-        "reviews": reviews,
     });
     let o = out.as_object_mut().expect("an object");
     match &goal.drive {
@@ -666,11 +664,14 @@ fn run_goal_progress(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
             o.insert("driven".into(), json!(false));
         }
     }
+    // The plan and the reviews are the assistant's own words, which may rest
+    // on records this caller cannot read.
     if ctx.hides_assistants_writing() {
-        if progress.plan.is_some() {
+        if progress.plan.is_some() || !reviews.is_empty() {
             o.insert("withheld".into(), json!(ctx.withheld_note()));
         }
     } else {
+        o.insert("reviews".into(), json!(reviews));
         match &progress.plan {
             Some(plan) => o.insert("plan".into(), json!(plan)),
             None if goal.drive.as_ref().is_some_and(Drive::is_live) => {

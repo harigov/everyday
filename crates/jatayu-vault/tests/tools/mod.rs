@@ -181,6 +181,8 @@ fn the_catalogue_marks_exactly_the_tools_the_confirmation_gate_must_catch() {
             "delete_goal",
             "delete_routine",
             "forget",
+            "retire_memory",
+            "remove_memory_topic",
             "delete_skill",
             "unfollow_source",
             "trash_files",
