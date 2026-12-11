@@ -39,7 +39,7 @@ pub(crate) mod status;
 #[cfg(mobile)]
 pub(crate) mod commands;
 #[cfg(mobile)]
-mod sync;
+pub(crate) mod sync;
 
 #[cfg(mobile)]
-pub(crate) use sync::{NATIVE_LIMIT, ask, native_error, start};
+pub(crate) use sync::start;

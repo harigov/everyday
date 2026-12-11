@@ -66,9 +66,14 @@ pub fn install(app: &AppHandle) {
     if let Some(engines) = platform::engines(app) {
         builtin::set(engines);
     }
-    let choice = choice();
-    app.state::<AppState>().service().set_device_speech(choice.clone());
+    tell_service(app, choice());
+}
+
+/// Tell the service in this process, whichever vault the window is looking
+/// at: it keeps the choice for the next vault opened here too.
+fn tell_service(app: &AppHandle, choice: DeviceSpeech) {
     prepare(&choice);
+    app.state::<AppState>().service().set_device_speech(choice);
 }
 
 /// Have the system fetch what its recogniser needs, when it was chosen, so
@@ -143,8 +148,7 @@ pub async fn set_device_speech(
     check(&choice, builtin::availability())?;
     crate::machine_config::save(FILE, &choice).map_err(|e| CommandError::new(codes::IO, e))?;
     *CHOICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(choice.clone());
-    app.state::<AppState>().service().set_device_speech(choice.clone());
-    prepare(&choice);
+    tell_service(&app, choice);
     // The wake word listens with the recogniser it opened with.
     #[cfg(desktop)]
     crate::wake::relisten(&app);
