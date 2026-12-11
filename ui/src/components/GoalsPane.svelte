@@ -23,15 +23,25 @@
   import { purpose } from '../lib/purpose.svelte'
   import { todo } from '../lib/todo.svelte'
   import { app } from '../lib/state.svelte'
+  import { activityName } from '../lib/health'
+  import {
+    FORECAST_LABELS,
+    WORKOUT_ACTIVITIES,
+    WORKOUT_MEASURES,
+    latestForecast,
+    workoutsName,
+  } from '../lib/goal-drive'
   import { focusOnMount } from '../lib/focus'
   import type {
     AreaId,
+    Activity,
     Goal,
     GoalId,
     GoalStatus,
     QuickBackfillPick,
     Target,
     Tracker,
+    WorkoutMeasure,
   } from '../lib/types'
   import { api } from '../lib/api'
   import { ask, quick, slot } from '../lib/quick.svelte'
@@ -51,6 +61,7 @@
   import Suggestions from './Suggestions.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import EmptyState from './EmptyState.svelte'
+  import GoalDrive from './GoalDrive.svelte'
   import Icon from './Icon.svelte'
   import Meter from './Meter.svelte'
   import PhoneBack from './PhoneBack.svelte'
@@ -300,6 +311,9 @@
     measure: string
     name: string
     unit: string
+    /** For a workouts measure: one activity, or `''` for every one. */
+    activity: string
+    workout: WorkoutMeasure
     draft: Target[]
   } | null>(null)
 
@@ -350,8 +364,22 @@
       measure: 'time',
       name: '',
       unit: 'min',
+      activity: '',
+      workout: 'sessions',
       draft: [{ min: null, max: null, per: 'week', tally: 'value' }],
     }
+  }
+
+  function workoutsSource(): Extract<Tracker['source'], { type: 'workouts' }> {
+    return {
+      type: 'workouts',
+      activity: (adding?.activity || null) as Activity | null,
+      measure: adding?.workout ?? 'sessions',
+    }
+  }
+
+  function workoutUnit(): string {
+    return WORKOUT_MEASURES.find((w) => w.id === adding?.workout)?.unit ?? ''
   }
 
   /** The shape the draft is being written against, for the editor's words. */
@@ -361,6 +389,10 @@
     if (m.startsWith('finished:')) return { kind: 'amount', unit: '', source: { type: 'finished' } }
     if (m === 'screen' || m.startsWith('screen:'))
       return { kind: 'amount', unit: 'min', source: screenSource(m) }
+    if (m === 'workouts') {
+      return { kind: 'amount', unit: workoutUnit(), source: workoutsSource() }
+    }
+    if (m === 'tasksDone') return { kind: 'amount', unit: '', source: { type: 'tasksDone' } }
     const health = healthMeasure(m)
     if (health) return { kind: 'amount', unit: health.unit, source: healthSource(health) }
     if (m.startsWith('tracker:')) {
@@ -451,6 +483,15 @@
         name = `Time on ${rowName(row)}`
         source = { type: 'screenTime', item: key }
         icon = 'stopwatch'
+      } else if (form.measure === 'workouts') {
+        const source_ = workoutsSource()
+        name = workoutsName(source_.activity)
+        source = source_
+        icon = 'run'
+      } else if (form.measure === 'tasksDone') {
+        name = `Tasks finished for ${g.title}`
+        source = { type: 'tasksDone' }
+        icon = 'check'
       } else if (health) {
         // A metric's day, counted one way: steps summed, resting heart rate
         // averaged, glucose as a share in range.
@@ -470,9 +511,11 @@
             ? form.unit.trim()
             : form.measure.startsWith('screen')
               ? 'min'
-              : health
-                ? health.unit
-                : made.unit,
+              : form.measure === 'workouts'
+                ? workoutUnit()
+                : health
+                  ? health.unit
+                  : made.unit,
         source,
         purpose: filed,
         targets: draft,
@@ -642,6 +685,18 @@
                     {#if row.goal.status !== 'active'}
                       <span class="tag">{STATUS_LABELS[row.goal.status]}</span>
                     {/if}
+                    {#if row.goal.drive && row.goal.drive.stage !== 'finished'}
+                      {@const forecast = latestForecast(row.goal)}
+                      <span
+                        class="drivemark {forecast ?? ''}"
+                        title={forecast
+                          ? `The assistant is driving this: ${FORECAST_LABELS[forecast].toLowerCase()}`
+                          : 'The assistant is driving this'}
+                      >
+                        <Icon name="wing" size={11} />
+                        {forecast ? FORECAST_LABELS[forecast] : 'Driven'}
+                      </span>
+                    {/if}
                     {#if row.activity}
                       <span class="num">
                         {#if row.activity.actualMinutes > 0}
@@ -805,6 +860,8 @@
       onchange={(e) => purpose.saveGoal({ ...$state.snapshot(goal), notes: e.currentTarget.value })}
     ></textarea>
 
+    <GoalDrive {goal} />
+
     <h3>Targets</h3>
     {#if measured.length === 0 && !adding}
       <p class="dim small">
@@ -881,6 +938,10 @@
             {/each}
           {/if}
           {#if app.supportsHealth}
+            <option value="workouts">Workouts from Health</option>
+          {/if}
+          <option value="tasksDone">Tasks finished</option>
+          {#if app.supportsHealth}
             {#each HEALTH_MEASURES as h (h.id)}
               <option value="health:{h.id}">Health: {h.name}</option>
             {/each}
@@ -890,6 +951,42 @@
           {/each}
           <option value="new">Something new…</option>
         </select>
+        {#if adding.measure === 'workouts'}
+          <label class="eyebrow lab" for="t-activity">Activity</label>
+          <select
+            id="t-activity"
+            value={adding.activity}
+            onchange={(e) => {
+              if (adding) adding.activity = e.currentTarget.value
+            }}
+          >
+            <option value="">Any workout</option>
+            {#each WORKOUT_ACTIVITIES as a (a)}
+              <option value={a}>{activityName(a)}</option>
+            {/each}
+          </select>
+          <label class="eyebrow lab" for="t-count">What to count</label>
+          <select
+            id="t-count"
+            value={adding.workout}
+            onchange={(e) => {
+              if (!adding) return
+              adding.workout = e.currentTarget.value as WorkoutMeasure
+              adding.draft = fitPeriods(fitTallies(adding.draft, addingShape), addingShape)
+            }}
+          >
+            {#each WORKOUT_MEASURES as w (w.id)}
+              <option value={w.id}>{w.label}</option>
+            {/each}
+          </select>
+          <p class="dim small">
+            Counted on the day each workout started, from what Health has recorded.
+          </p>
+        {:else if adding.measure === 'tasksDone'}
+          <p class="dim small">
+            Tasks you finish under this goal, counted on the day you finish them.
+          </p>
+        {/if}
         {#if adding.measure === 'new'}
           <div class="pair">
             <input placeholder="What, e.g. TV" aria-label="Name" bind:value={adding.name} />
@@ -1231,6 +1328,31 @@
     padding: 2px var(--sp-2);
     font-size: var(--text-md);
     font-weight: 650;
+  }
+
+  .drivemark {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+    padding: 0 var(--sp-2);
+    border-radius: var(--radius-pill);
+    background: var(--bg-hover);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+  .drivemark.onTrack {
+    background: color-mix(in oklab, var(--success) 18%, var(--bg-hover));
+    color: var(--fg);
+  }
+  .drivemark.atRisk {
+    background: color-mix(in oklab, var(--warning) 22%, var(--bg-hover));
+    color: var(--fg);
+  }
+  .drivemark.offTrack {
+    background: color-mix(in oklab, var(--danger) 18%, var(--bg-hover));
+    color: var(--fg);
   }
 
   .quiet {

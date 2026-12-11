@@ -119,7 +119,8 @@ pub(super) static TOOLS: &[Tool] = &[
             "Journal entries matching a filter, newest first. Returns summaries \u{2014} \
              id, date, title, tags \u{2014} not the text. Call get_entry for the body. \
              Without journal_id, their own journals only: your own notes are read with \
-             read_own_journal.",
+             read_own_journal. While you are working unasked, only journals they have \
+             opened to you can be read.",
             run_list_entries
         )
     },
@@ -556,7 +557,21 @@ fn note_origin(id: NoteId, origins: &HashMap<NoteId, NoteOrigin>) -> NoteOrigin 
 
 fn run_search(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let scope = parse_search_scope(args)?;
-    let mut hits = ctx.vault.search(args.str("query")?, scope, args.limit() as usize)?;
+    if let SearchScope::Entries(Some(id)) = scope {
+        check_readable(ctx, id)?;
+    }
+    let readable = readable_journals(ctx)?;
+    // Unasked, entries of a journal not opened to it are not found, and are
+    // left out before the limit so they never take the place of one that is.
+    let mut hits = ctx.vault.search_where(
+        args.str("query")?,
+        scope,
+        args.limit() as usize,
+        |found| match (found, &readable) {
+            (Found::Entry { journal_id, .. }, Some(readable)) => readable.contains(journal_id),
+            _ => true,
+        },
+    )?;
     let own = ctx.vault.assistant_journal()?.map(|j| j.id);
     // Every summary in one read, not a note per hit: a summary is what the
     // list tool reads, already carries who started the note, and is the
@@ -585,11 +600,43 @@ fn run_search(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     Ok(out)
 }
 
+/// The journals a run working unasked may read: those their owner has opened
+/// to the assistant, and its own. `None` in a conversation, where they are
+/// asking and everything is theirs to share -- and so no limit.
+///
+/// A dream or a daytime run reads on nobody's say-so, and what it reads can
+/// end up remembered, so it reads only what was opened (see
+/// [`crate::vault::Vault::journals_open_to_assistant`]).
+fn readable_journals(ctx: &ToolContext<'_>) -> Result<Option<Vec<JournalId>>> {
+    if ctx.drafting.is_none() {
+        return Ok(None);
+    }
+    let mut ids: Vec<JournalId> =
+        ctx.vault.journals_open_to_assistant()?.into_iter().map(|j| j.id).collect();
+    ids.extend(ctx.vault.assistant_journal()?.map(|j| j.id));
+    Ok(Some(ids))
+}
+
+/// Refuses a journal a run working unasked may not read, saying why.
+fn check_readable(ctx: &ToolContext<'_>, journal: JournalId) -> Result<()> {
+    let Some(readable) = readable_journals(ctx)? else { return Ok(()) };
+    if readable.contains(&journal) {
+        return Ok(());
+    }
+    let name = ctx.vault.journal(journal).map(|j| j.name).unwrap_or_else(|_| "that journal".into());
+    Err(Error::Invalid(format!(
+        "\u{201c}{name}\u{201d} is a journal its owner has not opened to you, so you cannot \
+         read it while working unasked. Read the journals list_journals shows, or leave it."
+    )))
+}
+
 fn run_list_journals(ctx: &ToolContext<'_>, _args: &Args<'_>) -> Result<Value> {
+    let readable = readable_journals(ctx)?;
     Ok(json!(
         ctx.vault
             .journals()?
             .iter()
+            .filter(|j| readable.as_ref().is_none_or(|ids| ids.contains(&j.id)))
             .map(|j: &Journal| {
                 let mut row = json!({
                     "id": j.id.to_string(),
@@ -705,6 +752,35 @@ fn run_read_own_journal(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value>
 
 fn run_list_entries(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let journal_id = args.opt_id("journal_id", "journal")?;
+    if let Some(id) = journal_id {
+        check_readable(ctx, id)?;
+    }
+    let own = ctx.vault.assistant_journal()?.map(|j| j.id);
+    // Unasked, with none named: only the journals opened to it, one query
+    // each, merged newest first.
+    if let (None, Some(readable)) = (journal_id, readable_journals(ctx)?) {
+        let (from, to) = (args.opt_date("from")?, args.opt_date("to")?);
+        let mut rows = Vec::new();
+        for id in readable.into_iter().filter(|id| Some(*id) != own) {
+            rows.extend(ctx.vault.entries(&EntryQuery {
+                journal_id: Some(id),
+                from,
+                to,
+                tags: args.strings("tags"),
+                starred: args.opt_bool("starred"),
+                sort: SortOrder::DateDesc,
+                offset: 0,
+                limit: Some(args.limit()),
+                ..EntryQuery::default()
+            })?);
+        }
+        rows.sort_by(|a, b| b.local_date.cmp(&a.local_date).then(b.created_at.cmp(&a.created_at)));
+        rows.truncate(args.limit() as usize);
+        return Ok(json!({
+            "count": rows.len(),
+            "entries": rows.iter().map(|e| entry_summary_json(e, own)).collect::<Vec<_>>(),
+        }));
+    }
     let query = EntryQuery {
         journal_id,
         // Their writing, unless a journal is named: "what did I write last
@@ -723,7 +799,6 @@ fn run_list_entries(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         limit: Some(args.limit()),
     };
     let rows = ctx.vault.entries(&query)?;
-    let own = ctx.vault.assistant_journal()?.map(|j| j.id);
     Ok(json!({
         "count": rows.len(),
         "entries": rows.iter().map(|e| entry_summary_json(e, own)).collect::<Vec<_>>(),
@@ -732,6 +807,7 @@ fn run_list_entries(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
 
 fn run_get_entry(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let entry: Entry = load_by_id(args, "entry_id", "entry", |id| ctx.vault.entry(id))?;
+    check_readable(ctx, entry.journal_id)?;
     let own = ctx.vault.assistant_journal()?.map(|j| j.id);
     Ok(entry_json(ctx, &entry, own))
 }

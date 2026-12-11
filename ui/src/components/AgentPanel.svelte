@@ -122,6 +122,9 @@
   // Plain fields of the draft, saved with the rest. Whether the assistant is
   // proactive at all is dreaming's switch, so these only show while it is on.
 
+  /** The journals the owner has opened to the assistant, one by one. */
+  const opened = $derived(app.ownJournals.filter((j) => j.assistantLearns))
+
   const PUSHES: { id: Push; label: string; about: string }[] = [
     { id: 'gentle', label: 'Gentle', about: 'Mentions things once, and lets them go.' },
     { id: 'steady', label: 'Steady', about: 'Comes back to what matters, without nagging.' },
@@ -625,19 +628,40 @@
             <span>
               <b>Let it dream</b>
               <small>
-                Overnight, the assistant reads yesterday's journal entries, tasks, calendar, time,
-                readings, notes, meeting notes and mail headers, revises what it has noticed about
-                you, and leaves proposals for you to accept or decline. It also plans your day: it
-                prepares what you keep putting off and decides when and where to talk with you. All
-                of that is sent to the large model, which is asked to think hard. Through the day it
-                looks in when something happens, sending the small model what it can see of the
-                moment -- the app in front, whether the microphone is in use, how long you have been
-                away -- and, if you let it, reaches out.
+                Overnight, the assistant reads yesterday's tasks, calendar, time, readings, notes,
+                meeting notes and mail headers, revises what it has noticed about you, and leaves
+                proposals for you to accept or decline. It also plans your day: it prepares what you
+                keep putting off and decides when and where to talk with you. All of that is sent to
+                the large model, which is asked to think hard. Through the day it looks in when
+                something happens, sending the small model what it can see of the moment -- the app
+                in front, whether the microphone is in use, how long you have been away -- and, if
+                you let it, reaches out.
               </small>
             </span>
           </label>
 
           {#if draft.dreaming}
+            <label class="check-row">
+              <input
+                type="checkbox"
+                checked={draft.learnFromJournals ?? true}
+                onchange={(e) => draft && (draft.learnFromJournals = e.currentTarget.checked)}
+              />
+              <span>
+                <b>Learn from journals opened to it</b>
+                <small>
+                  {#if opened.length === 0}
+                    No journal is open to it. Each journal has its own switch in its settings, off
+                    until you turn it on. What it learns names the journal and the day, and is never
+                    quoted back.
+                  {:else}
+                    Open to it: {opened.map((j) => j.name).join(', ')}. Each journal has its own
+                    switch in its settings. What it learns names the journal and the day, and is
+                    never quoted back. Switched off here, it reads none of them.
+                  {/if}
+                </small>
+              </span>
+            </label>
             <div class="switches">
               <div class="group">
                 <span class="group-name">What it may propose</span>
@@ -1135,8 +1159,8 @@
         <p class="hint">
           {#if agent.memories.length > 0}
             {agent.memories.length}
-            {agent.memories.length === 1 ? 'thing' : 'things'}, read at the start of every
-            conversation.
+            {agent.memories.length === 1 ? 'thing' : 'things'}, kept by topic. It reads the gist of
+            each topic at the start of every conversation.
             <button class="link" onclick={() => panels.openSettings('memory')}>See them</button>
           {:else if draft.remember}
             Nothing yet. What it learns about you is listed under

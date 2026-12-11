@@ -116,6 +116,14 @@ fn sections(service: &Arc<Service>, vault: &Vault, with_yesterday: bool) -> Stri
     section(&mut out, "Their priorities", &priorities(&book, today));
     section(&mut out, "The picture as it stands", &picture(vault));
     section(&mut out, "Goals and projects", &goals_and_projects(vault));
+    if with_yesterday {
+        // The nightly dream's own digest carries these; a daytime run has no
+        // such digest, so it reads them here.
+        let driven = vault.driven_goals_digest(today).unwrap_or_default().join("\n\n");
+        if !driven.trim().is_empty() {
+            section(&mut out, "Goals you drive", &driven);
+        }
+    }
     section(&mut out, "Habits", &habits(vault, &book, today));
     section(&mut out, "Karma", &karma(vault, today));
     // Said rather than left as "(nothing)": nothing here means none may be
@@ -271,9 +279,23 @@ fn goals_and_projects(vault: &Vault) -> String {
                     break;
                 }
                 shown += 1;
+                // A goal it drives is told in full under "Goals you drive";
+                // here it is only marked, so the same plan
+                // and measures are not read twice.
+                let driven = if goal.drive.as_ref().is_some_and(|d| {
+                    matches!(
+                        d.stage,
+                        jatayu_core::purpose::DriveStage::Kickoff
+                            | jatayu_core::purpose::DriveStage::UnderWay
+                    )
+                }) {
+                    " [you drive this one]"
+                } else {
+                    ""
+                };
                 let _ = match goal.horizon {
-                    Some(h) => writeln!(out, "- {} (by {h})", goal.title),
-                    None => writeln!(out, "- {}", goal.title),
+                    Some(h) => writeln!(out, "- {} (by {h}){driven}", goal.title),
+                    None => writeln!(out, "- {}{driven}", goal.title),
                 };
             }
         }

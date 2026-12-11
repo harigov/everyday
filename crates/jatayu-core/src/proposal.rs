@@ -165,6 +165,8 @@ impl TryFrom<RecordKind> for ProposalKind {
             RecordKind::Skill => Ok(ProposalKind::Skill),
             RecordKind::Log => Ok(ProposalKind::Log),
             RecordKind::Journal
+            | RecordKind::MemoryTopic
+            | RecordKind::Change
             | RecordKind::Entry
             | RecordKind::Template
             | RecordKind::Project
@@ -458,6 +460,8 @@ impl TryFrom<RecordKind> for AboutKind {
             RecordKind::Goal => Ok(AboutKind::Goal),
             RecordKind::Item => Ok(AboutKind::Item),
             RecordKind::Journal
+            | RecordKind::MemoryTopic
+            | RecordKind::Change
             | RecordKind::Template
             | RecordKind::Project
             | RecordKind::Calendar

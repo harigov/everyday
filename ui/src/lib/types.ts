@@ -42,6 +42,9 @@ export type ReadingId = string
 export type ConversationId = string
 export type MessageId = string
 export type MemoryId = string
+export type MemoryTopicId = string
+/** One change the assistant made on its own; see `AssistantChange`. */
+export type ChangeId = string
 export type SkillId = string
 export type AreaId = string
 export type GoalId = string
@@ -92,6 +95,12 @@ export interface Journal {
    * what is stored. Theirs to read, but not their writing.
    */
   assistant?: boolean
+  /**
+   * Whether the assistant may learn from this journal: read its entries while
+   * it dreams, and remember and judge from what it reads. Off until opened
+   * here; `AgentSettings.learnFromJournals` turns every journal off at once.
+   */
+  assistantLearns?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -152,6 +161,74 @@ export interface Goal {
   createdAt: string
   updatedAt: string
   completedAt?: string | null
+  /** Set when the assistant is driving this goal. Kept by the core on a whole
+   *  save: change it with `driveGoal` and `setGoalDrive`. */
+  drive?: Drive | null
+}
+
+/**
+ * The assistant driving a goal: it agrees a plan with the owner, puts the
+ * sessions in the calendar, checks in, reviews every week with a forecast,
+ * and replans when a week slips.
+ */
+export interface Drive {
+  /** `YYYY-MM-DD`. */
+  since: string
+  stage: DriveStage
+  /** Why it matters to them, in their words. */
+  why: string
+  /** The weekly rhythm agreed: "three runs, long one on Sunday". */
+  rhythm: string
+  /** The skill followed while coaching it, if any. */
+  skillId?: SkillId | null
+  /** The note holding the plan, rewritten as it changes. */
+  planNoteId?: NoteId | null
+  /** How hard to push on this goal; absent is the assistant's own setting. */
+  push?: Push | null
+  /** Weekly reviews, oldest first. */
+  reviews?: GoalReview[]
+}
+
+/** `kickoff` waits for the conversation that agrees the plan. */
+export type DriveStage = 'kickoff' | 'underWay' | 'paused' | 'finished'
+
+export interface GoalReview {
+  /** `YYYY-MM-DD`. */
+  on: string
+  forecast: Forecast
+  summary: string
+  /** What changes next week. */
+  next: string
+}
+
+export type Forecast = 'onTrack' | 'atRisk' | 'offTrack'
+
+/** Where a driven goal stands, worked out from the vault. */
+export interface GoalProgress {
+  goalId: GoalId
+  /** The plan note's text, if there is one. */
+  plan?: string | null
+  measures: MeasureLine[]
+  /** This week's sessions: time blocks filed under the goal. */
+  sessionsPlanned: number
+  sessionsDone: number
+  minutesPlanned: number
+  minutesDone: number
+  openTasks: number
+  tasksDoneThisWeek: number
+  /** Until the horizon; absent when there is none. Negative once past. */
+  weeksLeft?: number | null
+  lastReview?: GoalReview | null
+}
+
+export interface MeasureLine {
+  trackerId: TrackerId
+  name: string
+  /** "2 of 3 sessions this week". */
+  line: string
+  standing?: string | null
+  /** The check-in question, when this is read by asking. */
+  question?: string | null
 }
 
 /**
@@ -394,6 +471,13 @@ export type TrackerSource =
   /** One value a day from Health: a metric's day under `stat`, in its
    *  canonical unit (an `inRange` share as a percentage). */
   | { type: 'health'; metric: Metric; stat: Stat }
+  /** Workouts from Health, on the day each started: sessions, minutes or
+   *  kilometres, of one activity or (absent) every one. */
+  | { type: 'workouts'; activity?: Activity | null; measure?: WorkoutMeasure }
+  /** Tasks finished under the tracker's purpose, or every task when it has none. */
+  | { type: 'tasksDone' }
+
+export type WorkoutMeasure = 'sessions' | 'minutes' | 'kilometres'
 
 /**
  * A thing you have decided to record.
@@ -442,6 +526,11 @@ export interface Tracker {
    * `defaultKarma` in `karma.ts` -- and `0` is nothing either way.
    */
   karma?: number | null
+  /**
+   * A question the assistant asks to take a reading nothing else measures:
+   * "How was the evening with the kids, 0 to 5?". Manual trackers only.
+   */
+  question?: string | null
   /** Retired: keeps its history, leaves the day's chips. */
   archived: boolean
   sortOrder: number
@@ -4809,6 +4898,9 @@ export interface AgentSettings {
    * routines; turning it off disables them.
    */
   dreaming?: boolean
+  /** The global switch over every journal's `assistantLearns`. Default on;
+   *  off means no journal is read while dreaming, whatever each one says. */
+  learnFromJournals?: boolean
   /** Which kinds of record the assistant may propose. */
   proposals?: ProposalPolicy
   /** Filing new tasks, projects and goals. Absent while it is the default: all on. */
@@ -5338,8 +5430,115 @@ export interface Memory {
   origin?: MemoryOrigin
   /** `YYYY-MM-DD`. The last day the data supported an inferred memory. */
   lastSupported?: string | null
+  /** What sort of thing this is. Absent means `'fact'`. */
+  kind?: MemoryKind
+  /** The topic it is filed under; absent is the inbox. */
+  topicId?: MemoryTopicId | null
+  /** What a worked-out memory rests on, one short line each. */
+  evidence?: string[]
+  /** For a worked-out one: what should happen if it is true. */
+  prediction?: string | null
+  /** How its prediction has held, oldest first. */
+  tests?: PredictionTest[]
+  /** The journal page it came from, when it came from one. */
+  fromJournal?: JournalSource | null
+  /** `YYYY-MM-DD`. When the assistant last said this one out loud. */
+  raisedOn?: string | null
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * Layers of knowing somebody, from what was seen to what is judged. An
+ * instruction is how they want the assistant to work; a pattern is what the
+ * record shows repeating; a taste generalizes across them; a value is what
+ * they said matters; a judgment is what the assistant thinks, with evidence,
+ * and open to being struck out.
+ */
+export const MEMORY_KINDS = [
+  'fact',
+  'instruction',
+  'pattern',
+  'taste',
+  'value',
+  'judgment',
+] as const
+export type MemoryKind = (typeof MEMORY_KINDS)[number]
+
+export interface PredictionTest {
+  /** `YYYY-MM-DD`. */
+  on: string
+  held: boolean
+  note: string
+}
+
+export interface JournalSource {
+  journalId: JournalId
+  /** `YYYY-MM-DD`. */
+  day: string
+}
+
+/** One topic of memory: "Films" under "Tastes". Its summary is read into
+ *  every prompt; what is filed under it is read when a conversation turns
+ *  to it. */
+export interface MemoryTopic {
+  id: MemoryTopicId
+  parentId?: MemoryTopicId | null
+  name: string
+  summary: string
+  /** The owner wrote the summary: a dream files under it, never rewrites it. */
+  pinned?: boolean
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+// What the assistant changed on its own, and can be undone for 30 days:
+// `jatayu_core::agent::changes`.
+
+export type ChangeArea = 'memory' | 'schedule' | 'goal'
+
+/** Named so as not to clash with the `Change` an event carries. */
+export interface AssistantChange {
+  id: ChangeId
+  at: string
+  runId?: RoutineRunId | null
+  /** The tool it made it with. */
+  tool: string
+  area: ChangeArea
+  /** "Moved “Draft the Q1 plan” to Thursday". */
+  summary: string
+  why: string
+  /** The records as they were; the interface only names them. */
+  before?: ChangeBefore[]
+  created?: ChangeRecord[]
+  after?: ChangeStamp[]
+  undoneAt?: string | null
+}
+
+export type ChangeRecordKind = 'memory' | 'memoryTopic' | 'task' | 'block' | 'note' | 'goal'
+
+export type ChangeRecord = { kind: ChangeRecordKind; id: string }
+
+export type ChangeBefore =
+  | { kind: 'memory'; value: Memory }
+  | { kind: 'memoryTopic'; value: MemoryTopic }
+  | { kind: 'task'; value: Task }
+  | { kind: 'block'; value: TimeBlock }
+  | { kind: 'note'; value: Note }
+  | { kind: 'goal'; value: Goal }
+
+export interface ChangeStamp {
+  record: ChangeRecord
+  updatedAt?: string | null
+}
+
+export interface ChangeQuery {
+  since?: string | null
+  area?: ChangeArea | null
+  runId?: RoutineRunId | null
+  includeUndone?: boolean
+  limit?: number
 }
 
 export const MEMORY_ORIGINS = ['told', 'inferred', 'confirmed', 'rejected'] as const

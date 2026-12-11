@@ -174,7 +174,9 @@
     "assistantBook",
     "backgroundTask",
     "trash",
-    "notice"
+    "notice",
+    "memoryTopic",
+    "change"
   ],
   "ops": [
     "created",

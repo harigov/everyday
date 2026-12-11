@@ -105,6 +105,14 @@ fn agent_domain_aad_labels_are_pinned() {
         store::agent::skill_aad(id::<SkillId>()),
         b"jatayu.skill.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
     );
+    assert_eq!(
+        store::agent::memory_topic_aad(id::<jatayu_core::id::MemoryTopicId>()),
+        b"jatayu.memory_topic.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+    );
+    assert_eq!(
+        store::agent::change_aad(id::<jatayu_core::id::ChangeId>()),
+        b"jatayu.change.v1:01234567-89ab-cdef-0123-456789abcdef".to_vec()
+    );
     assert_eq!(store::agent::settings_aad(), b"jatayu.agent-settings.v1".to_vec());
     assert_eq!(store::agent::secret_aad(), b"jatayu.agent-secret.v1".to_vec());
 }

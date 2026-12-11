@@ -60,6 +60,14 @@ pub struct Journal {
     /// -- a streak, an insight, a dream -- leaves it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub assistant: bool,
+    /// Whether the assistant may learn from this journal: read its entries
+    /// while it dreams, and remember and judge from what it reads -- always
+    /// with the journal and the day named, and never quoted back word for
+    /// word outside a conversation with them. Off until they open it.
+    /// [`AgentSettings::learn_from_journals`](crate::agent::AgentSettings::learn_from_journals)
+    /// turns every journal off at once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assistant_learns: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -77,6 +85,7 @@ impl Journal {
             shown_trackers: Vec::new(),
             templates: JournalTemplates::default(),
             assistant: false,
+            assistant_learns: false,
             created_at: now,
             updated_at: now,
         }

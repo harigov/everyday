@@ -162,17 +162,36 @@ impl Vault {
         // `PurposeStore::delete_area` for why — and a goal under an area that
         // was never written would be invisible in every view the Overview
         // has, all of which are grouped by area.
+        //
+        // The drive is never the caller's to set here -- a screen that read the
+        // goal before it was handed over would write it back as none -- so
+        // what is stored stays, and a new goal has none. `update_drive` and
+        // `drive_goal` are the paths that change it.
         self.with_purpose(|p| {
             p.get_area(goal.area_id)?;
-            p.put_goal(goal)
+            let mut goal = goal.clone();
+            goal.drive = p.get_goal(goal.id).ok().and_then(|stored| stored.drive);
+            p.put_goal(&goal)
         })?;
         self.wrote(RecordKind::Goal, goal.id);
         Ok(())
     }
 
+    /// As [`Vault::save_goal`] for several at once, with the same rule about
+    /// the drive.
     pub fn save_goals(&self, goals: &[Goal]) -> Result<()> {
         self.writable()?;
-        self.with_purpose(|p| p.put_goals(goals))?;
+        self.with_purpose(|p| {
+            let kept: Vec<Goal> = goals
+                .iter()
+                .map(|g| {
+                    let mut g = g.clone();
+                    g.drive = p.get_goal(g.id).ok().and_then(|stored| stored.drive);
+                    g
+                })
+                .collect();
+            p.put_goals(&kept)
+        })?;
         for goal in goals {
             self.wrote(RecordKind::Goal, goal.id);
         }

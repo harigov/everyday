@@ -19,7 +19,9 @@ use crate::command;
 use crate::ctx::Ctx;
 use crate::error::CommandResult;
 use crate::service::{Service, blocking};
-use jatayu_core::purpose::{Area, AreaEventMinutes, Goal, GoalActivity, PurposeMinutes};
+use jatayu_core::purpose::{
+    Area, AreaEventMinutes, Drive, Goal, GoalActivity, GoalProgress, PurposeMinutes,
+};
 use jatayu_core::store::purpose::GoalQuery;
 use jatayu_core::{AreaId, GoalId, PurposeWindow};
 use jiff::civil::Date;
@@ -95,6 +97,21 @@ pub struct SaveGoal {
 #[serde(rename_all = "camelCase")]
 pub struct SaveGoals {
     pub goals: Vec<Goal>,
+}
+
+/// Hand a goal to the assistant to drive, or take it back.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveGoal {
+    pub id: GoalId,
+    pub on: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetGoalDrive {
+    pub id: GoalId,
+    pub drive: Drive,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +206,40 @@ async fn goal_activity(svc: Arc<Service>, _ctx: Ctx, args: GoalRef) -> CommandRe
     svc.on_vault(move |vault| vault.goal_activity(args.id)).await
 }
 
+/// Start driving a goal (it begins in kickoff, waiting for the
+/// conversation that agrees the plan), or stop. Stopping keeps the drive's
+/// history on the goal, marked finished, rather than throwing it away.
+async fn drive_goal(svc: Arc<Service>, _ctx: Ctx, args: DriveGoal) -> CommandResult<Goal> {
+    let today = svc.today();
+    svc.on_vault(move |vault| vault.drive_goal(args.id, args.on, today)).await
+}
+
+/// The owner's edit of how a goal is driven: why it matters, the rhythm,
+/// the stage (pause, resume), the skill, how hard to push. The plan note,
+/// the start date and the reviews are the assistant's record of what
+/// happened and are kept as stored, whatever the editor sent.
+async fn set_goal_drive(svc: Arc<Service>, _ctx: Ctx, args: SetGoalDrive) -> CommandResult<Goal> {
+    svc.on_vault(move |vault| {
+        let new = args.drive;
+        vault.update_drive(args.id, move |drive| {
+            drive.why = new.why;
+            drive.rhythm = new.rhythm;
+            drive.stage = new.stage;
+            drive.skill_id = new.skill_id;
+            drive.push = new.push;
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Where a driven goal stands this week: plan, measures, sessions, tasks,
+/// weeks left and the last review.
+async fn goal_progress(svc: Arc<Service>, _ctx: Ctx, args: GoalRef) -> CommandResult<GoalProgress> {
+    let today = svc.today();
+    svc.on_vault(move |vault| vault.goal_progress(args.id, today)).await
+}
+
 pub static COMMANDS: &[crate::command::Command] = &[
     command! {
         name: "list_areas", scope: Purpose, effect: Read,
@@ -276,5 +327,27 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: GoalRef, returns: "GoalActivity",
         signature: &[("id", "GoalId", true)],
         run: goal_activity,
+    },
+    command! {
+        name: "drive_goal", scope: Purpose, effect: Write,
+        change: Goal / Updated,
+        id: |a: &DriveGoal| Some(a.id.to_string()),
+        args: DriveGoal, returns: "Goal",
+        signature: &[("id", "GoalId", true), ("on", "boolean", true)],
+        run: drive_goal,
+    },
+    command! {
+        name: "set_goal_drive", scope: Purpose, effect: Write,
+        change: Goal / Updated,
+        id: |a: &SetGoalDrive| Some(a.id.to_string()),
+        args: SetGoalDrive, returns: "Goal",
+        signature: &[("id", "GoalId", true), ("drive", "Drive", true)],
+        run: set_goal_drive,
+    },
+    command! {
+        name: "goal_progress", scope: Purpose, effect: Read,
+        args: GoalRef, returns: "GoalProgress",
+        signature: &[("id", "GoalId", true)],
+        run: goal_progress,
     },
 ];

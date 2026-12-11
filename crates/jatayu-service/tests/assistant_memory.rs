@@ -100,3 +100,28 @@ async fn set_memory_origin_goes_through_the_command_layer_and_keeps_its_refusal(
         .expect_err("only a dream infers");
     assert!(err.message.contains("infers"), "{}", err.message);
 }
+
+#[tokio::test]
+async fn changing_what_a_judgment_rests_on_confirms_it_and_filing_it_does_not() {
+    let (svc, _dir) = env();
+    let vault = svc.get().unwrap();
+
+    let inferred = Memory::inferred("Overcommits on Mondays", jiff::civil::date(2026, 12, 1));
+    vault.save_memory(&inferred).unwrap();
+
+    // Moving it to a topic changes where it is kept, not whose words they are.
+    let mut topic = jatayu_core::agent::topics::MemoryTopic::new("How they work", None);
+    topic.summary = String::new();
+    vault.save_memory_topic(&topic).unwrap();
+    let mut filed = inferred.clone();
+    filed.topic_id = Some(topic.id);
+    let saved = save(&svc, &filed).await;
+    assert_eq!(saved.origin, MemoryOrigin::Inferred, "filing is not standing behind it");
+    assert_eq!(saved.topic_id, Some(topic.id));
+
+    // Correcting its evidence is.
+    let mut corrected = saved.clone();
+    corrected.evidence = vec!["Said on 8 Dec that Mondays are fine".into()];
+    let saved = save(&svc, &corrected).await;
+    assert_eq!(saved.origin, MemoryOrigin::Confirmed, "their own correction is theirs");
+}

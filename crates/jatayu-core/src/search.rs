@@ -395,6 +395,19 @@ impl SearchIndex {
 
     /// As [`SearchIndex::search`], over one kind of record or one journal.
     pub fn search_in(&self, query: &str, scope: SearchScope, limit: usize) -> Vec<SearchHit> {
+        self.search_where(query, scope, limit, |_| true)
+    }
+
+    /// As [`SearchIndex::search_in`], over only the records `keep` says yes
+    /// to. They are left out before the best `limit` are taken, so one the
+    /// asker may not read never takes the place of one they may.
+    pub fn search_where(
+        &self,
+        query: &str,
+        scope: SearchScope,
+        limit: usize,
+        keep: impl Fn(&Found) -> bool,
+    ) -> Vec<SearchHit> {
         let terms: Vec<String> = tokenize(query).into_iter().map(|t| t.text).collect();
         if terms.is_empty() || self.live_docs == 0 {
             return Vec::new();
@@ -439,7 +452,7 @@ impl SearchIndex {
                     if !doc.live {
                         continue;
                     }
-                    if !scope.admits(&doc.found) {
+                    if !scope.admits(&doc.found) || !keep(&doc.found) {
                         continue;
                     }
                     let tf = p.tf as f32;

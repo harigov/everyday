@@ -23,12 +23,12 @@
 //! `min..max per period` with either bound left out when there is none and
 //! `days` before `per` when it counts days rather than adding values up:
 //! `60..120 per week`, `..60 per day`, `3.. days per week`, and `30.. per day tiny 5` with a tiny
-//! version. Its source is
-//! `manual`, `time`, or `finished` with a shelf's id after it when it counts
-//! one shelf; a tracker counting screen time or a health metric has what it
-//! counts after the word, as JSON. A derived tracker's file holds no
-//! readings: they are worked out from the blocks, the library log, screen
-//! time and health data, which travel on their own.
+//! version. Its source is `manual`, `time`, `tasksDone`, or `finished` with a
+//! shelf's id after it when it counts one shelf; a tracker counting screen
+//! time, a health metric or workouts has what it counts after the word, as
+//! JSON. A derived tracker's file holds no readings: they are worked out from
+//! the blocks, the tasks, the library log, screen time and health data, which
+//! travel on their own.
 //!
 //! Archives written before targets had a `target` column (a daily amount)
 //! and a `cadence` column (`3 per week`); both are still read.
@@ -37,10 +37,12 @@ use super::doc;
 use super::index::{Namer, index_map, owner};
 use crate::text::{Csv, Table, safe_name};
 use crate::{Files, Mode, Options, Part, Portable, Report, Spec, land};
-use jatayu_core::health::{Metric, Stat};
+use jatayu_core::health::{Activity, Metric, Stat};
 use jatayu_core::store::JournalStore;
 use jatayu_core::store::trackers::{ReadingQuery, TrackerStore};
-use jatayu_core::tracker::{Period, Reading, Tally, Target, Tracker, TrackerKind, TrackerSource};
+use jatayu_core::tracker::{
+    Period, Reading, Tally, Target, Tracker, TrackerKind, TrackerSource, WorkoutMeasure,
+};
 use jatayu_core::{JournalId, KindId, ReadingId, Result, TrackerId};
 use std::collections::BTreeMap;
 
@@ -71,6 +73,7 @@ const INDEX_COLUMNS: &[&str] = &[
     "source",
     "on_calendar",
     "purpose",
+    "question",
     "archived",
     "order",
     "id",
@@ -112,6 +115,7 @@ impl Portable for TrackersPart {
                 source_text(&tracker.source),
                 tracker.on_calendar.to_string(),
                 doc::purpose_text(tracker.purpose.as_ref()),
+                tracker.question.clone().unwrap_or_default(),
                 tracker.archived.to_string(),
                 tracker.sort_order.to_string(),
                 tracker.id.to_string(),
@@ -249,6 +253,7 @@ fn read_tracker(
     tracker.source = parse_source(row.get("source"));
     tracker.on_calendar = row.flag("on_calendar");
     tracker.purpose = doc::parse_purpose(row.get("purpose"));
+    tracker.question = Some(row.get("question").trim().to_string()).filter(|q| !q.is_empty());
     tracker.archived = row.flag("archived");
     if let Some(order) = row.parse("order") {
         tracker.sort_order = order;
@@ -410,6 +415,10 @@ fn source_text(source: &TrackerSource) -> String {
             let what = serde_json::json!({ "metric": metric, "stat": stat });
             format!("health {what}")
         }
+        TrackerSource::Workouts { activity, measure } => {
+            let what = serde_json::json!({ "activity": activity, "measure": measure });
+            format!("workouts {what}")
+        }
         other => other.as_str().to_string(),
     }
 }
@@ -446,6 +455,20 @@ fn parse_source(text: &str) -> TrackerSource {
                 Err(_) => TrackerSource::Manual,
             }
         }
+        ("workouts", what) => {
+            #[derive(serde::Deserialize)]
+            struct What {
+                #[serde(default)]
+                activity: Option<Activity>,
+                #[serde(default)]
+                measure: WorkoutMeasure,
+            }
+            match serde_json::from_str::<What>(what) {
+                Ok(What { activity, measure }) => TrackerSource::Workouts { activity, measure },
+                Err(_) => TrackerSource::Manual,
+            }
+        }
+        ("tasksDone", _) => TrackerSource::TasksDone,
         _ => TrackerSource::Manual,
     }
 }
@@ -505,6 +528,12 @@ mod tests {
                 metric: Metric::BloodGlucose,
                 stat: Stat::InRange { low: 70, high: 180 },
             },
+            TrackerSource::Workouts { activity: None, measure: WorkoutMeasure::Sessions },
+            TrackerSource::Workouts {
+                activity: Some(Activity::Running),
+                measure: WorkoutMeasure::Kilometres,
+            },
+            TrackerSource::TasksDone,
         ] {
             assert_eq!(parse_source(&source_text(&source)), source);
         }

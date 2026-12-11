@@ -1237,6 +1237,9 @@ mod tests {
             "update_skill",
             "delete_skill",
             "write_own_journal",
+            "write_memory_topic",
+            "drive_goal",
+            "write_goal_plan",
             "accept_proposal",
         ] {
             assert!(kept_for_the_app(name), "{name} must not be reachable over MCP");

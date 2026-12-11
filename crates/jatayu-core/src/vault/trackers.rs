@@ -47,6 +47,7 @@ impl Vault {
         self.writable()?;
         let mut tracker = tracker.clone();
         tracker.normalize();
+        tracker.check_question()?;
         // Only a new or changed name is held to the cap; one already stored
         // over it must not block saving anything else about the tracker.
         let changed = self
@@ -289,7 +290,144 @@ impl Vault {
         if !health.is_empty() && self.supports_health() {
             out.extend(self.health_tracker_days(&health, window)?);
         }
+        let workouts: Vec<&Tracker> =
+            derived.iter().filter(|t| matches!(t.source, TrackerSource::Workouts { .. })).collect();
+        if !workouts.is_empty() && self.supports_health() {
+            out.extend(self.workout_days(&workouts, window)?);
+        }
+        let done: Vec<&Tracker> =
+            derived.iter().filter(|t| t.source == TrackerSource::TasksDone).collect();
+        if !done.is_empty() && self.supports_tasks() {
+            out.extend(self.tasks_done_days(&done, window)?);
+        }
         Ok(out)
+    }
+
+    /// Workouts per day, for each tracker's own activity (or every one):
+    /// how many, their minutes, or their kilometres, on the day each started
+    /// in this vault's time zone. Hidden workouts never count, and a day with
+    /// nothing has no row. Reaches back nearly as far as Health will read: a
+    /// day short of it, because Health measures the span in hours and a clock
+    /// change can make a span of days an hour longer than its days.
+    fn workout_days(
+        &self,
+        trackers: &[&Tracker],
+        window: PurposeWindow,
+    ) -> Result<Vec<TrackerDay>> {
+        let tz = self.zone();
+        let today = jiff::Timestamp::now().to_zoned(tz.clone()).date();
+        let to = window.to.min(today);
+        let from = window.from.max(
+            to.checked_sub(jiff::Span::new().days(crate::health::MAX_RANGE_DAYS - 2)).unwrap_or(to),
+        );
+        if from > to {
+            return Ok(Vec::new());
+        }
+        let (Ok(start), Ok(end)) =
+            (from.to_zoned(tz.clone()), to.tomorrow().and_then(|d| d.to_zoned(tz.clone())))
+        else {
+            return Ok(Vec::new());
+        };
+        let workouts = self.list_workouts(start.timestamp(), end.timestamp())?;
+        let mut out = Vec::new();
+        for tracker in trackers {
+            let TrackerSource::Workouts { activity, measure } = &tracker.source else { continue };
+            let mut by_day: BTreeMap<Date, f64> = BTreeMap::new();
+            for w in &workouts {
+                if w.hidden || activity.is_some_and(|a| a != w.activity) {
+                    continue;
+                }
+                let day = w.start.to_zoned(tz.clone()).date();
+                if day < from || day > to {
+                    continue;
+                }
+                let value = match measure {
+                    crate::tracker::WorkoutMeasure::Sessions => 1.0,
+                    crate::tracker::WorkoutMeasure::Minutes => {
+                        (w.end.as_second() - w.start.as_second()).max(0) as f64 / 60.0
+                    }
+                    crate::tracker::WorkoutMeasure::Kilometres => {
+                        w.distance_m.filter(|m| m.is_finite()).unwrap_or(0.0).max(0.0) / 1000.0
+                    }
+                };
+                *by_day.entry(day).or_default() += value;
+            }
+            out.extend(
+                by_day
+                    .into_iter()
+                    .filter(|(_, v)| *v > 0.0)
+                    .map(|(date, v)| derived_day(tracker.id, date, v)),
+            );
+        }
+        Ok(out)
+    }
+
+    /// Tasks finished per day, on the day each was completed in this vault's
+    /// time zone: those filed under the tracker's own purpose -- by the
+    /// task's pointer, else its project's -- or every task for a tracker
+    /// filed under nothing. An area counts its goals' tasks too, as time does.
+    fn tasks_done_days(
+        &self,
+        trackers: &[&Tracker],
+        window: PurposeWindow,
+    ) -> Result<Vec<TrackerDay>> {
+        let tz = self.zone();
+        let done = self.tasks(&crate::store::tasks::TaskQuery {
+            statuses: vec![crate::task::TaskStatus::Done],
+            ..Default::default()
+        })?;
+        let done: Vec<(Date, &crate::task::Task)> = done
+            .iter()
+            .filter_map(|t| Some((t.completed_at?.to_zoned(tz.clone()).date(), t)))
+            .filter(|(day, _)| *day >= window.from && *day <= window.to)
+            .collect();
+        if done.is_empty() {
+            return Ok(Vec::new());
+        }
+        let filed = self.purposes_of_tasks(done.iter().map(|(_, t)| *t))?;
+        let goals = self.goals(&GoalQuery::default())?;
+        let counts = |mine: &Purpose, task: &Purpose| match mine {
+            Purpose::Goal { .. } => task == mine,
+            Purpose::Area { id } => {
+                task == mine
+                    || task.goal_id().is_some_and(|g| {
+                        goals.iter().any(|goal| goal.id == g && goal.area_id == *id)
+                    })
+            }
+        };
+        let mut out = Vec::new();
+        for tracker in trackers {
+            let mut by_day: BTreeMap<Date, u64> = BTreeMap::new();
+            for (day, task) in &done {
+                let counted = match &tracker.purpose {
+                    None => true,
+                    Some(mine) => filed.get(&task.id).is_some_and(|p| counts(mine, p)),
+                };
+                if counted {
+                    *by_day.entry(*day).or_default() += 1;
+                }
+            }
+            out.extend(by_day.into_iter().map(|(date, n)| derived_day(tracker.id, date, n as f64)));
+        }
+        Ok(out)
+    }
+
+    /// What each of these tasks is filed under: its own purpose, else its
+    /// project's. A task filed under nothing is left out.
+    pub(super) fn purposes_of_tasks<'a>(
+        &self,
+        tasks: impl IntoIterator<Item = &'a crate::task::Task>,
+    ) -> Result<std::collections::HashMap<crate::id::TaskId, Purpose>> {
+        let projects: std::collections::HashMap<_, _> =
+            self.projects()?.into_iter().filter_map(|p| Some((p.id, p.purpose?))).collect();
+        Ok(tasks
+            .into_iter()
+            .filter_map(|t| {
+                let purpose =
+                    t.purpose.or_else(|| t.project_id.and_then(|p| projects.get(&p).copied()))?;
+                Some((t.id, purpose))
+            })
+            .collect())
     }
 
     /// Minutes of screen time per day, for each tracker's own choice of all

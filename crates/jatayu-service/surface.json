@@ -2657,6 +2657,31 @@
         {
           "name": "id",
           "required": true,
+          "type": "MemoryTopicId"
+        },
+        {
+          "name": "into",
+          "required": false,
+          "type": "MemoryTopicId | null"
+        }
+      ],
+      "changes": {
+        "kind": "memoryTopic",
+        "op": "deleted"
+      },
+      "effect": "destructive",
+      "name": "delete_memory_topic",
+      "orScope": null,
+      "returns": "void",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
           "type": "MoneyCategoryId"
         }
       ],
@@ -3532,6 +3557,31 @@
     {
       "args": [
         {
+          "name": "id",
+          "required": true,
+          "type": "GoalId"
+        },
+        {
+          "name": "on",
+          "required": true,
+          "type": "boolean"
+        }
+      ],
+      "changes": {
+        "kind": "goal",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "drive_goal",
+      "orScope": null,
+      "returns": "Goal",
+      "scope": "purpose",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "copies",
           "required": true,
           "type": "MailMessageId[]"
@@ -3839,6 +3889,31 @@
       "orScope": null,
       "returns": "FileContents",
       "scope": "files",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "MemoryId"
+        },
+        {
+          "name": "topicId",
+          "required": false,
+          "type": "MemoryTopicId | null"
+        }
+      ],
+      "changes": {
+        "kind": "memory",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "file_memory",
+      "orScope": null,
+      "returns": "Memory",
+      "scope": "agent",
       "sensitive": false,
       "streams": false
     },
@@ -4392,6 +4467,23 @@
       "name": "goal_activity",
       "orScope": null,
       "returns": "GoalActivity",
+      "scope": "purpose",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "GoalId"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "goal_progress",
+      "orScope": null,
+      "returns": "GoalProgress",
       "scope": "purpose",
       "sensitive": false,
       "streams": false
@@ -5217,6 +5309,23 @@
       "streams": false
     },
     {
+      "args": [
+        {
+          "name": "query",
+          "required": false,
+          "type": "ChangeQuery"
+        }
+      ],
+      "changes": null,
+      "effect": "read",
+      "name": "list_changes",
+      "orScope": null,
+      "returns": "AssistantChange[]",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
       "args": [],
       "changes": null,
       "effect": "read",
@@ -5636,6 +5745,17 @@
       "name": "list_memories",
       "orScope": null,
       "returns": "Memory[]",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "list_memory_topics",
+      "orScope": null,
+      "returns": "MemoryTopic[]",
       "scope": "agent",
       "sensitive": false,
       "streams": false
@@ -7287,6 +7407,17 @@
       "name": "new_memory",
       "orScope": null,
       "returns": "Memory",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [],
+      "changes": null,
+      "effect": "read",
+      "name": "new_memory_topic",
+      "orScope": null,
+      "returns": "MemoryTopic",
       "scope": "agent",
       "sensitive": false,
       "streams": false
@@ -9904,6 +10035,26 @@
     {
       "args": [
         {
+          "name": "topic",
+          "required": true,
+          "type": "MemoryTopic"
+        }
+      ],
+      "changes": {
+        "kind": "memoryTopic",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "save_memory_topic",
+      "orScope": null,
+      "returns": "MemoryTopic",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
           "name": "settings",
           "required": true,
           "type": "ModelSettings"
@@ -11157,6 +11308,31 @@
       "orScope": null,
       "returns": "void",
       "scope": "journals",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "GoalId"
+        },
+        {
+          "name": "drive",
+          "required": true,
+          "type": "Drive"
+        }
+      ],
+      "changes": {
+        "kind": "goal",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "set_goal_drive",
+      "orScope": null,
+      "returns": "Goal",
+      "scope": "purpose",
       "sensitive": false,
       "streams": false
     },
@@ -12417,6 +12593,26 @@
       "name": "trust_site",
       "orScope": null,
       "returns": "AgentSettings",
+      "scope": "agent",
+      "sensitive": false,
+      "streams": false
+    },
+    {
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "type": "ChangeId"
+        }
+      ],
+      "changes": {
+        "kind": "change",
+        "op": "updated"
+      },
+      "effect": "write",
+      "name": "undo_change",
+      "orScope": null,
+      "returns": "AssistantChange",
       "scope": "agent",
       "sensitive": false,
       "streams": false

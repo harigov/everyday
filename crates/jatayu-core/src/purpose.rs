@@ -274,6 +274,201 @@ pub struct Goal {
     pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<Timestamp>,
+    /// Set while the assistant drives this goal: it owns the plan, keeps the
+    /// sessions on the calendar, checks in, and reviews it weekly with an
+    /// honest forecast. `None` for a goal they keep themselves. See
+    /// [`Drive`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<Drive>,
+}
+
+/// The assistant driving a goal -- "hold me to this".
+///
+/// Any goal can be driven: a marathon, time with the family, reading more,
+/// a lower A1c, shipping a project. What differs is how progress is measured
+/// (the trackers filed under the goal, including ones that read workouts,
+/// finished tasks or a check-in question) and what the assistant does about
+/// it (the plan). The method is the same and lives in the assistant's
+/// playbook; a [skill](crate::agent::Skill) can add what one domain knows.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Drive {
+    /// The day they handed it over.
+    pub since: Date,
+    pub stage: DriveStage,
+    /// Why it matters to them, in their own words -- what the assistant
+    /// leans on in a low week. Asked at kickoff, never guessed.
+    #[serde(default)]
+    pub why: String,
+    /// How they agreed to work on it: the sessions, when to check in, the
+    /// review day. Plain words from the kickoff.
+    #[serde(default)]
+    pub rhythm: String,
+    /// The skill that knows this kind of goal, when one fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_id: Option<crate::id::SkillId>,
+    /// The plan: a note the assistant rewrites rather than adds to, filed
+    /// under the goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_note_id: Option<crate::id::NoteId>,
+    /// How hard to push on this goal, over the assistant's own setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<crate::agent::proactive::Push>,
+    /// Weekly reviews, oldest first, at most [`MAX_GOAL_REVIEWS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<GoalReview>,
+}
+
+/// Where a driven goal is.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriveStage {
+    /// Just handed over: the assistant is learning where they are, their
+    /// reason, their constraints, and writing the first plan.
+    #[default]
+    Kickoff,
+    /// The plan is running.
+    UnderWay,
+    /// Set aside for now -- ill, travelling, other priorities. No check-ins.
+    Paused,
+    /// Reached, or let go, with a last review.
+    Finished,
+}
+
+/// One weekly review of a driven goal.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalReview {
+    pub on: Date,
+    pub forecast: Forecast,
+    /// What happened against the plan, with the numbers.
+    pub summary: String,
+    /// What changes next week, if anything.
+    #[serde(default)]
+    pub next: String,
+}
+
+/// The honest answer to "will I make it?".
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Forecast {
+    OnTrack,
+    AtRisk,
+    OffTrack,
+}
+
+/// How a goal is doing: what the assistant reads before a check-in or a
+/// review, and what the goal's page draws.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalProgress {
+    pub goal_id: GoalId,
+    /// The plan note's text, as Markdown, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// Each tracker filed under the goal, against its targets.
+    #[serde(default)]
+    pub measures: Vec<MeasureLine>,
+    /// This week (Monday to Sunday): time blocks filed under the goal --
+    /// how many, and how many have already ended -- with their minutes.
+    pub sessions_planned: u32,
+    pub sessions_done: u32,
+    pub minutes_planned: u32,
+    pub minutes_done: u32,
+    /// Tasks filed under the goal still open, and those finished this week.
+    pub open_tasks: u32,
+    pub tasks_done_this_week: u32,
+    /// Whole weeks until the horizon; negative once it has passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weeks_left: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_review: Option<GoalReview>,
+}
+
+/// One measure of a goal, in words.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeasureLine {
+    pub tracker_id: crate::id::TrackerId,
+    pub name: String,
+    /// "18 km this week, of at least 20 -- on pace", or the last answer to a
+    /// check-in question.
+    pub line: String,
+    /// `met`, `onPace`, `short`, `over` or `unrecorded`, when it has a
+    /// target this period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<String>,
+    /// The check-in question, for a tracker that has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+}
+
+/// The most weekly reviews a driven goal keeps; the oldest goes first.
+pub const MAX_GOAL_REVIEWS: usize = 26;
+
+/// The longest a driven goal's `why` or `rhythm` may be.
+pub const MAX_DRIVE_TEXT_CHARS: usize = 600;
+
+/// The longest a review's summary or next step may be.
+pub const MAX_REVIEW_CHARS: usize = 800;
+
+/// The longest a driven goal's plan note may be, in characters.
+pub const MAX_PLAN_CHARS: usize = 8_000;
+
+impl Drive {
+    pub fn new(since: Date) -> Self {
+        Self {
+            since,
+            stage: DriveStage::Kickoff,
+            why: String::new(),
+            rhythm: String::new(),
+            skill_id: None,
+            plan_note_id: None,
+            push: None,
+            reviews: Vec::new(),
+        }
+    }
+
+    /// Whether the assistant is working on it now: kickoff or under way.
+    pub fn is_live(&self) -> bool {
+        matches!(self.stage, DriveStage::Kickoff | DriveStage::UnderWay)
+    }
+
+    /// The latest review, if any.
+    pub fn last_review(&self) -> Option<&GoalReview> {
+        self.reviews.last()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        for (what, text) in [("why", &self.why), ("rhythm", &self.rhythm)] {
+            if text.chars().count() > MAX_DRIVE_TEXT_CHARS {
+                return Err(Error::Invalid(format!(
+                    "a driven goal's {what} is at most {MAX_DRIVE_TEXT_CHARS} characters"
+                )));
+            }
+        }
+        if self.reviews.len() > MAX_GOAL_REVIEWS {
+            return Err(Error::Invalid(format!(
+                "a driven goal keeps at most {MAX_GOAL_REVIEWS} reviews"
+            )));
+        }
+        for r in &self.reviews {
+            if r.summary.chars().count() > MAX_REVIEW_CHARS
+                || r.next.chars().count() > MAX_REVIEW_CHARS
+            {
+                return Err(Error::Invalid(format!(
+                    "a review's summary and next step are at most {MAX_REVIEW_CHARS} characters"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Goal {
@@ -304,6 +499,7 @@ impl Goal {
             created_at: now,
             updated_at: now,
             completed_at: None,
+            drive: None,
         }
     }
 

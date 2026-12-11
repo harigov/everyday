@@ -346,6 +346,12 @@ pub enum Kind {
     /// A process the assistant was given for a certain kind of request. See
     /// `jatayu_core::agent::Skill`.
     Skill,
+    /// A topic in the tree the assistant's memories are filed under. See
+    /// `jatayu_core::agent::topics`.
+    MemoryTopic,
+    /// Something the assistant changed on its own, kept to be undone. See
+    /// `jatayu_core::agent::changes`.
+    Change,
     /// A call being recorded, or the history row of one that was. See
     /// `jatayu_core::meeting`.
     Recording,
@@ -472,6 +478,8 @@ impl Kind {
             | Kind::Proposal
             | Kind::Memory
             | Kind::Skill
+            | Kind::MemoryTopic
+            | Kind::Change
             | Kind::AssistantBook
             | Kind::Notice => Some(Scope::Agent),
             Kind::Recording | Kind::Transcript | Kind::Voiceprint => Some(Scope::Meetings),
@@ -539,6 +547,8 @@ impl TryFrom<Kind> for RecordKind {
             Kind::Proposal => Ok(RecordKind::Proposal),
             Kind::Memory => Ok(RecordKind::Memory),
             Kind::Skill => Ok(RecordKind::Skill),
+            Kind::MemoryTopic => Ok(RecordKind::MemoryTopic),
+            Kind::Change => Ok(RecordKind::Change),
             Kind::Recording => Ok(RecordKind::Recording),
             Kind::Transcript => Ok(RecordKind::Transcript),
             Kind::Voiceprint => Ok(RecordKind::Voiceprint),
@@ -620,6 +630,8 @@ impl TryFrom<RecordKind> for Kind {
             RecordKind::Proposal => Ok(Kind::Proposal),
             RecordKind::Memory => Ok(Kind::Memory),
             RecordKind::Skill => Ok(Kind::Skill),
+            RecordKind::MemoryTopic => Ok(Kind::MemoryTopic),
+            RecordKind::Change => Ok(Kind::Change),
             RecordKind::Recording => Ok(Kind::Recording),
             RecordKind::Transcript => Ok(Kind::Transcript),
             RecordKind::Voiceprint => Ok(Kind::Voiceprint),
@@ -854,7 +866,7 @@ mod tests {
     //! the docs on those impls name.
     use super::*;
 
-    const RECORD_KINDS: [Kind; 50] = [
+    const RECORD_KINDS: [Kind; 52] = [
         Kind::Journal,
         Kind::Entry,
         Kind::Note,
@@ -905,6 +917,8 @@ mod tests {
         Kind::Allergy,
         Kind::Food,
         Kind::Meal,
+        Kind::MemoryTopic,
+        Kind::Change,
     ];
 
     #[test]

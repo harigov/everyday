@@ -7,6 +7,11 @@
 
 import type {
   Account,
+  ChangeId,
+  ChangeQuery,
+  Drive,
+  MemoryTopic,
+  MemoryTopicId,
   FoundServer,
   InterviewAnswers,
   ModelKind,
@@ -2212,6 +2217,12 @@ export const api = {
 
   goalActivity: (id: GoalId) => call('goalActivity', { id }),
 
+  /** Hand a goal to the assistant to drive (it starts in kickoff), or stop. */
+  driveGoal: (id: GoalId, on: boolean) => call('driveGoal', { id, on }),
+  /** The owner's edits to why, rhythm, stage, skill and push. The rest is kept. */
+  setGoalDrive: (id: GoalId, drive: Drive) => call('setGoalDrive', { id, drive }),
+  goalProgress: (id: GoalId) => call('goalProgress', { id }),
+
   /**
    * A window of mail and of meetings, counted, for the Overview. Each is a
    * decrypt of every record in the window, so a window is a quarter at most
@@ -2431,6 +2442,22 @@ export const api = {
    */
   saveMemory: (memory: Memory) => call('saveMemory', { memory }),
   deleteMemory: (id: MemoryId) => call('deleteMemory', { id }),
+
+  /** The topics memories are filed under; a tree by `parentId`. */
+  memoryTopics: () => call('listMemoryTopics', {}),
+  newMemoryTopic: () => call('newMemoryTopic', {}),
+  /** A summary rewritten here comes back pinned: the owner's words win. */
+  saveMemoryTopic: (topic: MemoryTopic) => call('saveMemoryTopic', { topic }),
+  /** Its memories and subtopics move to `into`, or to its parent (the inbox, at the top). */
+  deleteMemoryTopic: (id: MemoryTopicId, into: MemoryTopicId | null = null) =>
+    call('deleteMemoryTopic', { id, into }),
+  /** File one memory under a topic; `null` puts it back in the inbox. */
+  fileMemory: (id: MemoryId, topicId: MemoryTopicId | null) => call('fileMemory', { id, topicId }),
+
+  /** What the assistant changed on its own, newest first. */
+  assistantChanges: (query: ChangeQuery = {}) => call('listChanges', { query }),
+  /** Put one back. Refused when something it touched has changed since. */
+  undoChange: (id: ChangeId) => call('undoChange', { id }),
 
   skills: () => call('listSkills', {}),
 

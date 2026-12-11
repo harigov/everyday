@@ -193,6 +193,30 @@
       ]
     },
     {
+      "command": "drive_goal",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "goal",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "set_goal_drive",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "goal",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
       "command": "save_task",
       "events": [
         {
@@ -2926,6 +2950,68 @@
           "idsLen": 0,
           "kind": "memory",
           "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "save_memory_topic",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "memoryTopic",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "file_memory",
+      "events": [
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "memory",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "undo_change",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 1,
+          "kind": "memory",
+          "op": "updated",
+          "origin": null
+        },
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "change",
+          "op": "updated",
+          "origin": "local"
+        }
+      ]
+    },
+    {
+      "command": "delete_memory_topic",
+      "events": [
+        {
+          "idPresent": false,
+          "idsLen": 1,
+          "kind": "memory",
+          "op": "updated",
+          "origin": null
+        },
+        {
+          "idPresent": true,
+          "idsLen": 0,
+          "kind": "memoryTopic",
+          "op": "deleted",
           "origin": "local"
         }
       ]

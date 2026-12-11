@@ -3867,6 +3867,129 @@
   },
   "Goal": {
     "$defs": {
+      "Drive": {
+        "description": "The assistant driving a goal -- \"hold me to this\".\n\nAny goal can be driven: a marathon, time with the family, reading more,\na lower A1c, shipping a project. What differs is how progress is measured\n(the trackers filed under the goal, including ones that read workouts,\nfinished tasks or a check-in question) and what the assistant does about\nit (the plan). The method is the same and lives in the assistant's\nplaybook; a [skill](crate::agent::Skill) can add what one domain knows.",
+        "properties": {
+          "planNoteId": {
+            "description": "The plan: a note the assistant rewrites rather than adds to, filed\nunder the goal.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "push": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Push"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How hard to push on this goal, over the assistant's own setting."
+          },
+          "reviews": {
+            "description": "Weekly reviews, oldest first, at most [`MAX_GOAL_REVIEWS`].",
+            "items": {
+              "$ref": "#/$defs/GoalReview"
+            },
+            "type": "array"
+          },
+          "rhythm": {
+            "default": "",
+            "description": "How they agreed to work on it: the sessions, when to check in, the\nreview day. Plain words from the kickoff.",
+            "type": "string"
+          },
+          "since": {
+            "description": "The day they handed it over.",
+            "format": "date",
+            "type": "string"
+          },
+          "skillId": {
+            "description": "The skill that knows this kind of goal, when one fits.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "$ref": "#/$defs/DriveStage"
+          },
+          "why": {
+            "default": "",
+            "description": "Why it matters to them, in their own words -- what the assistant\nleans on in a low week. Asked at kickoff, never guessed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "stage"
+        ],
+        "type": "object"
+      },
+      "DriveStage": {
+        "description": "Where a driven goal is.",
+        "oneOf": [
+          {
+            "const": "kickoff",
+            "description": "Just handed over: the assistant is learning where they are, their\nreason, their constraints, and writing the first plan.",
+            "type": "string"
+          },
+          {
+            "const": "underWay",
+            "description": "The plan is running.",
+            "type": "string"
+          },
+          {
+            "const": "paused",
+            "description": "Set aside for now -- ill, travelling, other priorities. No check-ins.",
+            "type": "string"
+          },
+          {
+            "const": "finished",
+            "description": "Reached, or let go, with a last review.",
+            "type": "string"
+          }
+        ]
+      },
+      "Forecast": {
+        "description": "The honest answer to \"will I make it?\".",
+        "enum": [
+          "onTrack",
+          "atRisk",
+          "offTrack"
+        ],
+        "type": "string"
+      },
+      "GoalReview": {
+        "description": "One weekly review of a driven goal.",
+        "properties": {
+          "forecast": {
+            "$ref": "#/$defs/Forecast"
+          },
+          "next": {
+            "default": "",
+            "description": "What changes next week, if anything.",
+            "type": "string"
+          },
+          "on": {
+            "format": "date",
+            "type": "string"
+          },
+          "summary": {
+            "description": "What happened against the plan, with the numbers.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "on",
+          "forecast",
+          "summary"
+        ],
+        "type": "object"
+      },
       "GoalStatus": {
         "description": "How a goal is going.\n\nA closed set, and the same closed set for every area, which is the\nargument [`TaskStatus`](crate::task::TaskStatus) and\n[`ItemStatus`](crate::library::ItemStatus) both make: \"how long do my\ngoals sit paused\" has to be askable across a whole life at once, and\nper-area vocabularies would make it unanswerable.",
         "oneOf": [
@@ -3885,6 +4008,26 @@
           {
             "const": "dropped",
             "description": "Decided against. Kept rather than deleted, so the hours already spent\nagainst it still add up to something.",
+            "type": "string"
+          }
+        ]
+      },
+      "Push": {
+        "description": "How hard the assistant pushes.",
+        "oneOf": [
+          {
+            "const": "gentle",
+            "description": "Few contacts, soft wording, never blunt.",
+            "type": "string"
+          },
+          {
+            "const": "steady",
+            "description": "The default: present every day, direct when it matters.",
+            "type": "string"
+          },
+          {
+            "const": "firm",
+            "description": "Holds the owner to what they said, says plainly when something is\nslipping, and follows up.",
             "type": "string"
           }
         ]
@@ -3908,6 +4051,17 @@
       "createdAt": {
         "format": "date-time",
         "type": "string"
+      },
+      "drive": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Drive"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Set while the assistant drives this goal: it owns the plan, keeps the\nsessions on the calendar, checks in, and reviews it weekly with an\nhonest forecast. `None` for a goal they keep themselves. See\n[`Drive`]."
       },
       "horizon": {
         "description": "When you would like this to be true by. Deliberately not called a due\ndate and deliberately soft — nothing is ever *overdue* against it and\nno notification is raised. A goal is not a task and a horizon that\nnagged would turn it into one.",
@@ -5739,6 +5893,10 @@
     "properties": {
       "assistant": {
         "description": "The assistant's own journal, rather than one of the person's: notes\nit leaves itself, filed under the day they are about -- what a weekly\nplan wants raised on Thursday, what a quarterly review thought of the\nfirst of next month -- for the run on that day to read.\n\nThere is at most one, made by\n[`crate::vault::Vault::assistant_journal_or_new`] the first time the\nassistant writes to it, and only the vault sets this: a save from the\ninterface keeps whatever is stored. It is the person's to read, and to\ndelete, but it is not their writing, so what reads a journal as theirs\n-- a streak, an insight, a dream -- leaves it out.",
+        "type": "boolean"
+      },
+      "assistantLearns": {
+        "description": "Whether the assistant may learn from this journal: read its entries\nwhile it dreams, and remember and judge from what it reads -- always\nwith the journal and the day named, and never quoted back word for\nword outside a conversation with them. Off until they open it.\n[`AgentSettings::learn_from_journals`](crate::agent::AgentSettings::learn_from_journals)\nturns every journal off at once.",
         "type": "boolean"
       },
       "color": {
@@ -7742,6 +7900,59 @@
   },
   "Memory": {
     "$defs": {
+      "JournalSource": {
+        "description": "Which journal a memory was learned from, and the day of the entry.",
+        "properties": {
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "journalId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "journalId",
+          "day"
+        ],
+        "type": "object"
+      },
+      "MemoryKind": {
+        "description": "What sort of thing a memory is.\n\nThe layers run from what was seen to what it means: a fact, a pattern in\nfacts, a taste or a value behind patterns, and a judgment -- the\nassistant's own read of how they work or how they are doing. An\ninstruction is the odd one out: how they want the assistant to work, read\ninto every prompt wherever it is filed.",
+        "oneOf": [
+          {
+            "const": "fact",
+            "description": "Something true about them: \"Has two children, Asha and Ravi\".",
+            "type": "string"
+          },
+          {
+            "const": "instruction",
+            "description": "How they want the assistant to work: \"Never call before nine\".\nAlways in the prompt, filed or not.",
+            "type": "string"
+          },
+          {
+            "const": "pattern",
+            "description": "What they do, seen more than once: \"Runs on Tuesday and Thursday\nmornings\".",
+            "type": "string"
+          },
+          {
+            "const": "taste",
+            "description": "What they like and why: \"Drawn to cerebral science fiction about\nidentity and AI\".",
+            "type": "string"
+          },
+          {
+            "const": "value",
+            "description": "What matters to them and why: \"Wants to be fit for the children\".\nOnly from what they said or wrote, never guessed.",
+            "type": "string"
+          },
+          {
+            "const": "judgment",
+            "description": "The assistant's own read: \"Overcommits on Mondays\". Shown with its\nevidence, said to them before it is relied on, and never a clinical\nlabel.",
+            "type": "string"
+          }
+        ]
+      },
       "MemoryOrigin": {
         "description": "Where a memory came from, and so how much weight it carries.\n\nTold and confirmed memories are standing instructions. An inferred one is\nan observation a dream made, used lightly and under a heading that says\nit may be wrong. A rejected one is kept, as \"do not assume\", so that a\nlater dream cannot learn it again. See `docs/plans/dreaming.md`.",
         "oneOf": [
@@ -7766,6 +7977,28 @@
             "type": "string"
           }
         ]
+      },
+      "PredictionTest": {
+        "description": "One test of a memory's prediction: on this day, did it hold?",
+        "properties": {
+          "held": {
+            "type": "boolean"
+          },
+          "note": {
+            "description": "What happened, in a line: \"Rated Devs 5 of 5\".",
+            "type": "string"
+          },
+          "on": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "on",
+          "held",
+          "note"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -7775,9 +8008,31 @@
         "format": "date-time",
         "type": "string"
       },
+      "evidence": {
+        "description": "What it rests on, a short line each -- \"Rated Arrival 5 of 5 (2 Dec)\",\n\"Said so on 9 Dec\". Lines beginning \"Against:\" are evidence the other\nway. At most [`MAX_EVIDENCE`] lines of [`MAX_EVIDENCE_CHARS`].",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "fromJournal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/JournalSource"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Set when it was learned from one of their journals -- which one, and\nthe day of the entry. Only a journal they opened to the assistant can\nbe named here, and a memory from one is never quoted back word for\nword outside a conversation with them."
+      },
       "id": {
         "format": "uuid",
         "type": "string"
+      },
+      "kind": {
+        "$ref": "#/$defs/MemoryKind",
+        "description": "What sort of thing it is: a plain fact, a standing instruction, or\nsomething the assistant worked out -- a pattern, a taste, a value, a\njudgment. Everything written before kinds existed is a fact."
       },
       "lastSupported": {
         "description": "The last day the data still supported an inferred memory. A dream\nmoves it forward or lets it lapse; eviction among inferred memories\nis oldest-supported first. Meaningless for any other origin.",
@@ -7797,6 +8052,21 @@
         "description": "Set when a person wrote or edited the memory by hand.\n\nProtects it from the assistant's own housekeeping: an agent trimming\nits memories to fit [`MAX_MEMORIES`] must not drop the line somebody\ntyped themselves.",
         "type": "boolean"
       },
+      "prediction": {
+        "description": "For something worked out, what it predicts they will do or like --\n\"would enjoy Devs; would not enjoy Transformers\". A generalization that\npredicts nothing cannot be tested, and one that is never tested is a\nhoroscope.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "raisedOn": {
+        "description": "The day the assistant put this to them. A judgment is said to them\nbefore it is relied on; until then it is read as something to raise.",
+        "format": "date",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "sourceId": {
         "default": null,
         "description": "Which conversation produced it, if it is still around. Kept so the\nmemory list can answer \"why does it think that\", which is the first\nquestion anyone asks of a remembered fact they disagree with.",
@@ -7806,9 +8076,24 @@
           "null"
         ]
       },
+      "tests": {
+        "description": "How its predictions fared, oldest first, at most [`MAX_TESTS`].",
+        "items": {
+          "$ref": "#/$defs/PredictionTest"
+        },
+        "type": "array"
+      },
       "text": {
         "description": "One fact, as a sentence.",
         "type": "string"
+      },
+      "topicId": {
+        "description": "The topic it is filed under. `None` is the inbox: not filed yet, and\nread into every prompt until a dream files it. A filed memory reaches\na prompt through its topic's summary, and in full only when the\ntopic is read. See [`crate::agent::topics`].",
+        "format": "uuid",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "updatedAt": {
         "format": "date-time",
@@ -10485,6 +10770,24 @@
           }
         ]
       },
+      "JournalSource": {
+        "description": "Which journal a memory was learned from, and the day of the entry.",
+        "properties": {
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "journalId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "journalId",
+          "day"
+        ],
+        "type": "object"
+      },
       "Link": {
         "description": "A link kept beside an item: where it was found, where to buy it, where\nthe recipe actually is.",
         "properties": {
@@ -10749,9 +11052,31 @@
             "format": "date-time",
             "type": "string"
           },
+          "evidence": {
+            "description": "What it rests on, a short line each -- \"Rated Arrival 5 of 5 (2 Dec)\",\n\"Said so on 9 Dec\". Lines beginning \"Against:\" are evidence the other\nway. At most [`MAX_EVIDENCE`] lines of [`MAX_EVIDENCE_CHARS`].",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fromJournal": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/JournalSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when it was learned from one of their journals -- which one, and\nthe day of the entry. Only a journal they opened to the assistant can\nbe named here, and a memory from one is never quoted back word for\nword outside a conversation with them."
+          },
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/MemoryKind",
+            "description": "What sort of thing it is: a plain fact, a standing instruction, or\nsomething the assistant worked out -- a pattern, a taste, a value, a\njudgment. Everything written before kinds existed is a fact."
           },
           "lastSupported": {
             "description": "The last day the data still supported an inferred memory. A dream\nmoves it forward or lets it lapse; eviction among inferred memories\nis oldest-supported first. Meaningless for any other origin.",
@@ -10771,6 +11096,21 @@
             "description": "Set when a person wrote or edited the memory by hand.\n\nProtects it from the assistant's own housekeeping: an agent trimming\nits memories to fit [`MAX_MEMORIES`] must not drop the line somebody\ntyped themselves.",
             "type": "boolean"
           },
+          "prediction": {
+            "description": "For something worked out, what it predicts they will do or like --\n\"would enjoy Devs; would not enjoy Transformers\". A generalization that\npredicts nothing cannot be tested, and one that is never tested is a\nhoroscope.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raisedOn": {
+            "description": "The day the assistant put this to them. A judgment is said to them\nbefore it is relied on; until then it is read as something to raise.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sourceId": {
             "default": null,
             "description": "Which conversation produced it, if it is still around. Kept so the\nmemory list can answer \"why does it think that\", which is the first\nquestion anyone asks of a remembered fact they disagree with.",
@@ -10780,9 +11120,24 @@
               "null"
             ]
           },
+          "tests": {
+            "description": "How its predictions fared, oldest first, at most [`MAX_TESTS`].",
+            "items": {
+              "$ref": "#/$defs/PredictionTest"
+            },
+            "type": "array"
+          },
           "text": {
             "description": "One fact, as a sentence.",
             "type": "string"
+          },
+          "topicId": {
+            "description": "The topic it is filed under. `None` is the inbox: not filed yet, and\nread into every prompt until a dream files it. A filed memory reaches\na prompt through its topic's summary, and in full only when the\ntopic is read. See [`crate::agent::topics`].",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updatedAt": {
             "format": "date-time",
@@ -10796,6 +11151,41 @@
           "updatedAt"
         ],
         "type": "object"
+      },
+      "MemoryKind": {
+        "description": "What sort of thing a memory is.\n\nThe layers run from what was seen to what it means: a fact, a pattern in\nfacts, a taste or a value behind patterns, and a judgment -- the\nassistant's own read of how they work or how they are doing. An\ninstruction is the odd one out: how they want the assistant to work, read\ninto every prompt wherever it is filed.",
+        "oneOf": [
+          {
+            "const": "fact",
+            "description": "Something true about them: \"Has two children, Asha and Ravi\".",
+            "type": "string"
+          },
+          {
+            "const": "instruction",
+            "description": "How they want the assistant to work: \"Never call before nine\".\nAlways in the prompt, filed or not.",
+            "type": "string"
+          },
+          {
+            "const": "pattern",
+            "description": "What they do, seen more than once: \"Runs on Tuesday and Thursday\nmornings\".",
+            "type": "string"
+          },
+          {
+            "const": "taste",
+            "description": "What they like and why: \"Drawn to cerebral science fiction about\nidentity and AI\".",
+            "type": "string"
+          },
+          {
+            "const": "value",
+            "description": "What matters to them and why: \"Wants to be fit for the children\".\nOnly from what they said or wrote, never guessed.",
+            "type": "string"
+          },
+          {
+            "const": "judgment",
+            "description": "The assistant's own read: \"Overcommits on Mondays\". Shown with its\nevidence, said to them before it is relied on, and never a clinical\nlabel.",
+            "type": "string"
+          }
+        ]
       },
       "MemoryOrigin": {
         "description": "Where a memory came from, and so how much weight it carries.\n\nTold and confirmed memories are standing instructions. An inferred one is\nan observation a dream made, used lightly and under a heading that says\nit may be wrong. A rejected one is kept, as \"do not assume\", so that a\nlater dream cannot learn it again. See `docs/plans/dreaming.md`.",
@@ -11202,6 +11592,28 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "PredictionTest": {
+        "description": "One test of a memory's prediction: on this day, did it hold?",
+        "properties": {
+          "held": {
+            "type": "boolean"
+          },
+          "note": {
+            "description": "What happened, in a line: \"Rated Devs 5 of 5\".",
+            "type": "string"
+          },
+          "on": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "on",
+          "held",
+          "note"
+        ],
         "type": "object"
       },
       "Priority": {
@@ -17157,6 +17569,35 @@
   },
   "Tracker": {
     "$defs": {
+      "Activity": {
+        "description": "The kinds of workout told apart. Apple has some eighty; the rest are\n[`Activity::Other`] with the source's name kept on the workout.",
+        "enum": [
+          "walking",
+          "running",
+          "cycling",
+          "swimming",
+          "hiking",
+          "rowing",
+          "elliptical",
+          "stair_climbing",
+          "strength_training",
+          "functional_training",
+          "core_training",
+          "hiit",
+          "yoga",
+          "pilates",
+          "dance",
+          "martial_arts",
+          "tennis",
+          "soccer",
+          "basketball",
+          "golf",
+          "cooldown",
+          "mindfulness",
+          "other"
+        ],
+        "type": "string"
+      },
       "Metric": {
         "oneOf": [
           {
@@ -17562,6 +18003,66 @@
               "metric"
             ],
             "type": "object"
+          },
+          {
+            "description": "Workouts from the Health app, counted on the day each started (in\nthis machine's time zone): how many, their minutes, or their\nkilometres -- of one activity, or of every one when `activity` is\n`None`. \"Run 30 km a week\" and \"three strength sessions a week\" are\ntargets on one of these. Hidden workouts never count.",
+            "properties": {
+              "activity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Activity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "measure": {
+                "$ref": "#/$defs/WorkoutMeasure",
+                "default": "sessions"
+              },
+              "type": {
+                "const": "workouts",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Tasks finished, counted on the day each was completed: those filed\nunder the tracker's own [`purpose`](Tracker::purpose) -- by the\ntask's own pointer or its project's -- or every task when the tracker\nis filed under nothing. \"Five tasks a week on the launch\" is a\ntarget on one of these.",
+            "properties": {
+              "type": {
+                "const": "tasksDone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "WorkoutMeasure": {
+        "description": "What a [`TrackerSource::Workouts`] tracker counts.",
+        "oneOf": [
+          {
+            "const": "sessions",
+            "description": "One a workout.",
+            "type": "string"
+          },
+          {
+            "const": "minutes",
+            "description": "Minutes, start to end.",
+            "type": "string"
+          },
+          {
+            "const": "kilometres",
+            "description": "Kilometres, where the workout recorded a distance.",
+            "type": "string"
           }
         ]
       }
@@ -17627,6 +18128,13 @@
           }
         ],
         "description": "What this measures, if it measures a goal.\n\nA run tracker under \"run 10k without stopping\" is evidence the goal\nis alive in a way no task can be: the goal has no work under it and\nnever will, and the only thing that says it is being pursued is that\nthe number keeps arriving."
+      },
+      "question": {
+        "description": "A question the assistant asks to take a reading, for what cannot be\ncounted: \"How present were you with the kids this week, 1 to 5?\". Asked\nat the rhythm a driven goal agreed; the answer is logged as a reading.\nManual trackers only. At most [`MAX_QUESTION_CHARS`].",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "scaleMax": {
         "default": 10.0,

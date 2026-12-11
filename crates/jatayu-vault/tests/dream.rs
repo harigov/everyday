@@ -69,7 +69,8 @@ fn the_day_digest_reads_tasks_and_entries_from_yesterday() {
     overdue.due_date = Some(jiff::civil::date(2026, 9, 10));
     vault.save_task(&overdue).unwrap();
 
-    let journal = jatayu_core::model::Journal::new("Journal");
+    let mut journal = jatayu_core::model::Journal::new("Journal");
+    journal.assistant_learns = true;
     vault.save_journal(&journal).unwrap();
     let mut entry = jatayu_core::model::Entry::new(journal.id, "UTC");
     entry.local_date = jiff::civil::date(2026, 9, 15);
@@ -118,7 +119,8 @@ fn the_week_digest_reads_the_nightly_dreams_run_summaries_not_raw_entries() {
 
     // An entry in the same window must NOT appear directly -- only the
     // nightly dream's own words about it should.
-    let journal = jatayu_core::model::Journal::new("Journal");
+    let mut journal = jatayu_core::model::Journal::new("Journal");
+    journal.assistant_learns = true;
     vault.save_journal(&journal).unwrap();
     let mut entry = jatayu_core::model::Entry::new(journal.id, "UTC");
     entry.local_date = jiff::civil::date(2026, 9, 14);

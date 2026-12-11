@@ -290,6 +290,82 @@
         "foreign_keys": [],
         "indexes": {}
       },
+      "assistant_changes": {
+        "checks": [],
+        "columns": [
+          {
+            "default": null,
+            "hidden": 0,
+            "name": "id",
+            "notnull": 1,
+            "pk": 1,
+            "type": "TEXT"
+          },
+          {
+            "default": null,
+            "hidden": 0,
+            "name": "at_us",
+            "notnull": 1,
+            "pk": 0,
+            "type": "INTEGER"
+          },
+          {
+            "default": null,
+            "hidden": 0,
+            "name": "run_id",
+            "notnull": 0,
+            "pk": 0,
+            "type": "TEXT"
+          },
+          {
+            "default": null,
+            "hidden": 0,
+            "name": "data",
+            "notnull": 1,
+            "pk": 0,
+            "type": "BLOB"
+          }
+        ],
+        "foreign_keys": [],
+        "indexes": {
+          "<pk:id>": {
+            "columns": [
+              {
+                "coll": "BINARY",
+                "column": "id",
+                "desc": 0
+              }
+            ],
+            "origin": "pk",
+            "partial": 0,
+            "unique": 1
+          },
+          "assistant_changes_by_at": {
+            "columns": [
+              {
+                "coll": "BINARY",
+                "column": "at_us",
+                "desc": 0
+              }
+            ],
+            "origin": "c",
+            "partial": 0,
+            "unique": 0
+          },
+          "assistant_changes_by_run": {
+            "columns": [
+              {
+                "coll": "BINARY",
+                "column": "run_id",
+                "desc": 0
+              }
+            ],
+            "origin": "c",
+            "partial": 0,
+            "unique": 0
+          }
+        }
+      },
       "backup_settings": {
         "checks": [
           "CHECK (id = 1)"
@@ -3722,6 +3798,50 @@
           }
         }
       },
+      "memory_topics": {
+        "checks": [],
+        "columns": [
+          {
+            "default": null,
+            "hidden": 0,
+            "name": "id",
+            "notnull": 1,
+            "pk": 1,
+            "type": "TEXT"
+          },
+          {
+            "default": null,
+            "hidden": 0,
+            "name": "created_us",
+            "notnull": 1,
+            "pk": 0,
+            "type": "INTEGER"
+          },
+          {
+            "default": null,
+            "hidden": 0,
+            "name": "data",
+            "notnull": 1,
+            "pk": 0,
+            "type": "BLOB"
+          }
+        ],
+        "foreign_keys": [],
+        "indexes": {
+          "<pk:id>": {
+            "columns": [
+              {
+                "coll": "BINARY",
+                "column": "id",
+                "desc": 0
+              }
+            ],
+            "origin": "pk",
+            "partial": 0,
+            "unique": 1
+          }
+        }
+      },
       "message_mailboxes": {
         "checks": [],
         "columns": [
@@ -7132,5 +7252,5 @@
     "triggers": {},
     "views": {}
   },
-  "user_version": 40
+  "user_version": 2
 }

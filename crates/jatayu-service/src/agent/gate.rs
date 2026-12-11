@@ -1282,6 +1282,12 @@ impl ConfirmGate {
         }
         let own = || {
             let kind = must_confirm(self.effect_of(name, arguments), self.enabled)?;
+            // A dream tidying its own memory, which is undone in one tap:
+            // see `A_DREAM_LETS_GO`. `note_budget` is set exactly when the
+            // turn is drafting.
+            if self.note_budget.is_some() && tools::A_DREAM_LETS_GO.contains(&name) {
+                return None;
+            }
             (!self.approved_by_words(name, arguments, kind)).then_some(kind)
         };
         if name == READ_WEB_PAGE {
@@ -1489,12 +1495,12 @@ impl ConfirmGate {
         if !self.strangers_heard() {
             return false;
         }
-        // A dream asks this question in its own form already: every write it
+        // A dream asks this question in its own form already: a write it
         // makes is turned into a proposal the person accepts or declines from
-        // its card, and nothing in this list is one of the two tools it may
-        // use for real (`create_note`, `write_own_journal`). Asking here as
-        // well would find nobody to ask and decline the very proposals the
-        // dream is for -- every one of them, now that its digest is fenced as
+        // its card, or -- for what it may do itself, its memory and a driven
+        // goal's plan among them -- is kept as a change they can read and
+        // undo. Asking here as well would find nobody to ask and decline the
+        // very work the dream is for -- every one of them, now that its digest is fenced as
         // the strangers' writing much of it is. `note_budget` is set exactly
         // when the turn is drafting.
         if self.note_budget.is_some() {

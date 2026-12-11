@@ -499,6 +499,51 @@ pub enum TrackerSource {
         #[serde(default)]
         stat: crate::health::Stat,
     },
+    /// Workouts from the Health app, counted on the day each started (in
+    /// this machine's time zone): how many, their minutes, or their
+    /// kilometres -- of one activity, or of every one when `activity` is
+    /// `None`. "Run 30 km a week" and "three strength sessions a week" are
+    /// targets on one of these. Hidden workouts never count.
+    Workouts {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<crate::health::Activity>,
+        #[serde(default)]
+        measure: WorkoutMeasure,
+    },
+    /// Tasks finished, counted on the day each was completed: those filed
+    /// under the tracker's own [`purpose`](Tracker::purpose) -- by the
+    /// task's own pointer or its project's -- or every task when the tracker
+    /// is filed under nothing. "Five tasks a week on the launch" is a
+    /// target on one of these.
+    TasksDone,
+}
+
+/// The longest a tracker's check-in question may be.
+pub const MAX_QUESTION_CHARS: usize = 200;
+
+/// What a [`TrackerSource::Workouts`] tracker counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum WorkoutMeasure {
+    /// One a workout.
+    #[default]
+    Sessions,
+    /// Minutes, start to end.
+    Minutes,
+    /// Kilometres, where the workout recorded a distance.
+    Kilometres,
+}
+
+impl WorkoutMeasure {
+    /// The unit its readings are shown in.
+    pub fn unit(&self) -> &'static str {
+        match self {
+            WorkoutMeasure::Sessions => "sessions",
+            WorkoutMeasure::Minutes => "min",
+            WorkoutMeasure::Kilometres => "km",
+        }
+    }
 }
 
 /// The unit a Health tracker's readings are shown in: a word a person would
@@ -536,7 +581,7 @@ impl TrackerSource {
     /// tracker is a Trackers record, and the figure on it is somebody's
     /// heart rate.
     pub fn reads_health(&self) -> bool {
-        matches!(self, TrackerSource::Health { .. })
+        matches!(self, TrackerSource::Health { .. } | TrackerSource::Workouts { .. })
     }
 
     /// Does this tracker's every value come out of Screen time? The same
@@ -553,6 +598,8 @@ impl TrackerSource {
             TrackerSource::Finished { .. } => "finished",
             TrackerSource::ScreenTime { .. } => "screenTime",
             TrackerSource::Health { .. } => "health",
+            TrackerSource::Workouts { .. } => "workouts",
+            TrackerSource::TasksDone => "tasksDone",
         }
     }
 }
@@ -631,6 +678,12 @@ pub struct Tracker {
     /// is "nothing either way". Held to ±[`crate::karma::HABIT_LIMIT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub karma: Option<i32>,
+    /// A question the assistant asks to take a reading, for what cannot be
+    /// counted: "How present were you with the kids this week, 1 to 5?". Asked
+    /// at the rhythm a driven goal agreed; the answer is logged as a reading.
+    /// Manual trackers only. At most [`MAX_QUESTION_CHARS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
     /// Retired: kept for its history, gone from the day's chips.
     ///
     /// The alternative — deleting the tracker — would take a year of
@@ -688,6 +741,7 @@ impl Tracker {
             source: TrackerSource::Manual,
             targets: Vec::new(),
             karma: None,
+            question: None,
             archived: false,
             sort_order: 0,
             created_at: now,
@@ -796,6 +850,24 @@ impl Tracker {
                  {chars}."
             )));
         }
+        self.check_question()
+    }
+
+    /// Whether the check-in question is one the assistant can ask in a line:
+    /// at most [`MAX_QUESTION_CHARS`], and no line break. Held on every save,
+    /// as it is a new or changed question the person reads, never an old one.
+    pub fn check_question(&self) -> Result<()> {
+        let Some(question) = &self.question else { return Ok(()) };
+        let chars = question.trim().chars().count();
+        if chars > MAX_QUESTION_CHARS {
+            return Err(Error::Invalid(format!(
+                "a check-in question is at most {MAX_QUESTION_CHARS} characters; this one is \
+                 {chars}."
+            )));
+        }
+        if question.trim().contains(['\n', '\r']) {
+            return Err(Error::Invalid("a check-in question is one line".into()));
+        }
         Ok(())
     }
 
@@ -821,6 +893,11 @@ impl Tracker {
         self.scale_max = self.scale_max.min(100.0);
         self.karma =
             self.karma.map(|k| k.clamp(-crate::karma::HABIT_LIMIT, crate::karma::HABIT_LIMIT));
+        // A check-in question is how a reading is taken by hand; a tracker
+        // worked out from other records has no reading to ask for.
+        let manual = self.is_manual();
+        self.question =
+            self.question.take().map(|q| q.trim().to_string()).filter(|q| manual && !q.is_empty());
         // A derived tracker's readings are a sum of something: minutes, or
         // things finished. Nothing is ever recorded at a minute, so there is
         // nothing to put on the calendar either.
@@ -837,6 +914,8 @@ impl Tracker {
                 self.unit = "%".into()
             }
             TrackerSource::Health { metric, .. } => self.unit = health_unit(metric).to_string(),
+            TrackerSource::Workouts { measure, .. } => self.unit = measure.unit().to_string(),
+            TrackerSource::TasksDone => self.unit = "tasks".into(),
             TrackerSource::Manual => {}
         }
         if self.kind == TrackerKind::Check {

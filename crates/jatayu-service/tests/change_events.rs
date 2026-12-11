@@ -530,6 +530,13 @@ async fn every_offline_write_announces_what_was_written_down() {
         call(&svc, &h, "new_goal", json!({ "areaId": area_id, "title": "A tidier house" })).await;
     run(&svc, &h, "save_goals", json!({ "goals": [goal2] })).await;
 
+    // Handing a goal over to be driven, and the owner's edit of how.
+    let driven = run(&svc, &h, "drive_goal", json!({ "id": goal2["id"], "on": true })).await;
+    let mut drive = driven["drive"].clone();
+    drive["why"] = json!("So that guests can stay without the clutter.");
+    drive["rhythm"] = json!("Two evenings a week");
+    run(&svc, &h, "set_goal_drive", json!({ "id": goal2["id"], "drive": drive })).await;
+
     // Filing: two tasks waiting on a new goal, one agreed to (which makes the
     // goal, announcing it before the task's own update) and one declined. Saved
     // already marked, so `save_task` has nothing to file in the background.
@@ -1911,6 +1918,42 @@ async fn every_offline_write_announces_what_was_written_down() {
         json!({ "id": memory_id, "origin": "rejected" }),
     )
     .await;
+
+    // The memory tree: a topic, a memory filed under it, and a change the
+    // assistant made on its own put back. The change is written the way a
+    // dream's tool writes one -- a memory it made, with its stamp -- because
+    // nothing here runs a dream.
+    let mut topic = call(&svc, &h, "new_memory_topic", json!({})).await;
+    topic["name"] = json!("Habits");
+    let topic_id = topic["id"].clone();
+    run(&svc, &h, "save_memory_topic", json!({ "topic": topic })).await;
+    run(&svc, &h, "file_memory", json!({ "id": memory_id, "topicId": topic_id })).await;
+    {
+        let vault = svc.get().unwrap();
+        let made = jatayu_core::agent::Memory::inferred(
+            "Walks after lunch.",
+            jiff::civil::date(2026, 12, 10),
+        );
+        vault.save_memory(&made).unwrap();
+        vault
+            .record_change(
+                None,
+                jatayu_core::agent::changes::ChangeDraft {
+                    tool: "remember".into(),
+                    area: jatayu_core::agent::changes::ChangeArea::Memory,
+                    summary: "Remembered that they walk after lunch".into(),
+                    why: "Seen on three days.".into(),
+                    before: Vec::new(),
+                    created: vec![jatayu_core::agent::changes::RecordRef::Memory(made.id)],
+                },
+            )
+            .unwrap();
+    }
+    let changes = call(&svc, &h, "list_changes", json!({})).await;
+    run(&svc, &h, "undo_change", json!({ "id": changes[0]["id"] })).await;
+    // Destructive, so not part of the completeness check below, but its
+    // announcement is pinned all the same.
+    run(&svc, &h, "delete_memory_topic", json!({ "id": topic_id })).await;
 
     let mut skill = call(&svc, &h, "new_skill", json!({})).await;
     skill["name"] = json!("Plan a trip");

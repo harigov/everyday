@@ -231,6 +231,12 @@ impl Vault {
     /// pass counts, and so does anything dated on or after the day it ran,
     /// whenever it was written: the pass that night left today's entry alone,
     /// and it may have been written before the pass ran.
+    ///
+    /// Only journals opened to the assistant, and none while the owner has the
+    /// switch for learning from journals off (see
+    /// [`Vault::journals_open_to_assistant`]) -- said here, ahead of the cap,
+    /// so that a closed journal's entries never take the place of one the pass
+    /// may read.
     pub fn entries_to_read(
         &self,
         record: &KeepInTouch,
@@ -238,6 +244,10 @@ impl Vault {
         through: Date,
         tz: &str,
     ) -> Result<Vec<EntrySummary>> {
+        let open: Vec<_> = self.journals_open_to_assistant()?.into_iter().map(|j| j.id).collect();
+        if open.is_empty() {
+            return Ok(Vec::new());
+        }
         let not_journal = self.assistant_journal().ok().flatten().map(|j| j.id);
         let from = today.checked_sub(Span::new().days(LOOK_BACK_DAYS)).unwrap_or(today);
         let summaries = self.entries(&EntryQuery {
@@ -250,6 +260,7 @@ impl Vault {
         let read_day = record.read_up_to.map(|at| at.to_zoned(zone.clone()).date());
         let mut wanted: Vec<EntrySummary> = summaries
             .into_iter()
+            .filter(|s| open.contains(&s.journal_id))
             .filter(|s| {
                 record.retry.contains(&s.id)
                     || match (record.read_up_to, read_day) {

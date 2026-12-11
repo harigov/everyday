@@ -28,6 +28,7 @@ import type {
   AreaId,
   AreaInfo,
   AreaSuggestion,
+  AssistantChange,
   AssistantDay,
   Attachment,
   AttachmentPreview,
@@ -53,6 +54,8 @@ import type {
   CalendarInfo,
   CashFlowMonth,
   CategoryCount,
+  ChangeId,
+  ChangeQuery,
   ChatDevice,
   ChatLink,
   ChatLinkId,
@@ -98,6 +101,7 @@ import type {
   Draft,
   DraftCheckReport,
   DraftId,
+  Drive,
   DueDose,
   EditableEvent,
   Entry,
@@ -137,6 +141,7 @@ import type {
   Goal,
   GoalActivity,
   GoalId,
+  GoalProgress,
   GoalQuery,
   GrowthFocus,
   GrowthResponse,
@@ -225,6 +230,8 @@ import type {
   Memory,
   MemoryId,
   MemoryOrigin,
+  MemoryTopic,
+  MemoryTopicId,
   Metric,
   MetricEntry,
   MirrorPage,
@@ -649,6 +656,7 @@ export interface Commands {
   deleteMeal: { args: { id: MealId }; result: void }
   deleteMedication: { args: { id: MedicationId }; result: void }
   deleteMemory: { args: { id: MemoryId }; result: void }
+  deleteMemoryTopic: { args: { id: MemoryTopicId; into?: MemoryTopicId | null }; result: void }
   deleteMoneyCategory: { args: { id: MoneyCategoryId }; result: void }
   deleteMoneyRule: { args: { id: MoneyRuleId }; result: void }
   deleteNewsSource: { args: { id: NewsSourceId }; result: void }
@@ -704,6 +712,7 @@ export interface Commands {
     }
     result: WrittenText
   }
+  driveGoal: { args: { id: GoalId; on: boolean }; result: Goal }
   editThreadDraft: { args: { copies: MailMessageId[] }; result: Draft }
   emptyFilesTrash: { args: Record<string, never>; result: number }
   emptyMailbox: { args: { mailbox: MailboxId }; result: number }
@@ -725,6 +734,7 @@ export interface Commands {
   fetchFullArticle: { args: { id: StoryId }; result: Story }
   fetchImage: { args: { url: string }; result: string }
   fileContents: { args: { id: FileId }; result: FileContents }
+  fileMemory: { args: { id: MemoryId; topicId?: MemoryTopicId | null }; result: Memory }
   filesFacets: { args: Record<string, never>; result: FilesFacets }
   filesStatus: { args: Record<string, never>; result: FilesStatus }
   findTopics: { args: { id: StoryId }; result: void }
@@ -757,6 +767,7 @@ export interface Commands {
   getWorkout: { args: { id: WorkoutId }; result: WorkoutDetail }
   glance: { args: { stats: GlanceStat[]; weekStart?: string | null }; result: Glance }
   goalActivity: { args: { id: GoalId }; result: GoalActivity }
+  goalProgress: { args: { id: GoalId }; result: GoalProgress }
   growth: { args: Record<string, never>; result: GrowthView }
   healthActivity: { args: { from: string; to: string; tz: string }; result: ActivityDay[] }
   healthCatalog: { args: Record<string, never>; result: MetricEntry[] }
@@ -835,6 +846,7 @@ export interface Commands {
   listBankLinks: { args: Record<string, never>; result: LinkSummary[] }
   listBlocks: { args: { query: BlockQuery }; result: TimeBlock[] }
   listCalendars: { args: Record<string, never>; result: CalendarInfo[] }
+  listChanges: { args: { query?: ChangeQuery }; result: AssistantChange[] }
   listCommands: { args: Record<string, never>; result: Surface }
   listConditions: { args: Record<string, never>; result: Condition[] }
   listConsumed: { args: { query: ConsumedQuery }; result: Consumption[] }
@@ -868,6 +880,7 @@ export interface Commands {
   listMeals: { args: { from: string; to: string }; result: Meal[] }
   listMedications: { args: Record<string, never>; result: Medication[] }
   listMemories: { args: Record<string, never>; result: Memory[] }
+  listMemoryTopics: { args: Record<string, never>; result: MemoryTopic[] }
   listModels: {
     args: { kind: ModelKind; endpoint: string; key?: string | null }
     result: ModelChoice[]
@@ -1012,6 +1025,7 @@ export interface Commands {
   newKind: { args: { name: string; singular: string }; result: Kind }
   newLog: { args: { itemId: ItemId; event: LogEvent }; result: LogEntry }
   newMemory: { args: Record<string, never>; result: Memory }
+  newMemoryTopic: { args: Record<string, never>; result: MemoryTopic }
   newNote: { args: { templateId?: TemplateId | null }; result: Note }
   newProject: { args: { name: string }; result: Project }
   newRoutine: { args: Record<string, never>; result: Routine }
@@ -1204,6 +1218,7 @@ export interface Commands {
   saveMedication: { args: { medication: Medication }; result: Medication }
   saveMeetingSettings: { args: { settings: MeetingSettings }; result: MeetingSettingsView }
   saveMemory: { args: { memory: Memory }; result: Memory[] }
+  saveMemoryTopic: { args: { topic: MemoryTopic }; result: MemoryTopic }
   saveModelSettings: { args: { settings: ModelSettings }; result: ModelSettingsView }
   saveMoneyCategory: { args: { category: MoneyCategory }; result: void }
   saveMoneyRule: { args: { rule: MoneyRule }; result: void }
@@ -1311,6 +1326,7 @@ export interface Commands {
   setFileEncrypted: { args: { id: string; encrypted: boolean }; result: FileEntry }
   setFileThumbnail: { args: { id: string; image: string }; result: FileEntry }
   setForgetKey: { args: { seconds: number }; result: void }
+  setGoalDrive: { args: { id: GoalId; drive: Drive }; result: Goal }
   setHealthSourceToken: { args: { sourceId: HealthSourceId; tokenId: string }; result: void }
   setItemProgress: {
     args: { id: ItemId; position: number; total?: number | null; log: boolean }
@@ -1386,6 +1402,7 @@ export interface Commands {
   trashFolder: { args: { path: string }; result: number }
   traySummary: { args: { meeting?: boolean }; result: TraySummary }
   trustSite: { args: { site: string }; result: AgentSettings }
+  undoChange: { args: { id: ChangeId }; result: AssistantChange }
   undoSend: { args: { draftId: DraftId }; result: Draft }
   unlabel: { args: { threads: ThreadId[]; label: string }; result: Op[] }
   unlock: { args: { password: string }; result: VaultStatus }
@@ -1544,6 +1561,7 @@ export const COMMAND_NAMES = {
   deleteMeal: 'delete_meal',
   deleteMedication: 'delete_medication',
   deleteMemory: 'delete_memory',
+  deleteMemoryTopic: 'delete_memory_topic',
   deleteMoneyCategory: 'delete_money_category',
   deleteMoneyRule: 'delete_money_rule',
   deleteNewsSource: 'delete_news_source',
@@ -1586,6 +1604,7 @@ export const COMMAND_NAMES = {
   downloadVoiceModel: 'download_voice_model',
   draftInterview: 'draft_interview',
   draftWithAi: 'draft_with_ai',
+  driveGoal: 'drive_goal',
   editThreadDraft: 'edit_thread_draft',
   emptyFilesTrash: 'empty_files_trash',
   emptyMailbox: 'empty_mailbox',
@@ -1604,6 +1623,7 @@ export const COMMAND_NAMES = {
   fetchFullArticle: 'fetch_full_article',
   fetchImage: 'fetch_image',
   fileContents: 'file_contents',
+  fileMemory: 'file_memory',
   filesFacets: 'files_facets',
   filesStatus: 'files_status',
   findTopics: 'find_topics',
@@ -1636,6 +1656,7 @@ export const COMMAND_NAMES = {
   getWorkout: 'get_workout',
   glance: 'glance',
   goalActivity: 'goal_activity',
+  goalProgress: 'goal_progress',
   growth: 'growth',
   healthActivity: 'health_activity',
   healthCatalog: 'health_catalog',
@@ -1677,6 +1698,7 @@ export const COMMAND_NAMES = {
   listBankLinks: 'list_bank_links',
   listBlocks: 'list_blocks',
   listCalendars: 'list_calendars',
+  listChanges: 'list_changes',
   listCommands: 'list_commands',
   listConditions: 'list_conditions',
   listConsumed: 'list_consumed',
@@ -1704,6 +1726,7 @@ export const COMMAND_NAMES = {
   listMeals: 'list_meals',
   listMedications: 'list_medications',
   listMemories: 'list_memories',
+  listMemoryTopics: 'list_memory_topics',
   listModels: 'list_models',
   listMoneyCategories: 'list_money_categories',
   listMoneyRules: 'list_money_rules',
@@ -1793,6 +1816,7 @@ export const COMMAND_NAMES = {
   newKind: 'new_kind',
   newLog: 'new_log',
   newMemory: 'new_memory',
+  newMemoryTopic: 'new_memory_topic',
   newNote: 'new_note',
   newProject: 'new_project',
   newRoutine: 'new_routine',
@@ -1926,6 +1950,7 @@ export const COMMAND_NAMES = {
   saveMedication: 'save_medication',
   saveMeetingSettings: 'save_meeting_settings',
   saveMemory: 'save_memory',
+  saveMemoryTopic: 'save_memory_topic',
   saveModelSettings: 'save_model_settings',
   saveMoneyCategory: 'save_money_category',
   saveMoneyRule: 'save_money_rule',
@@ -1981,6 +2006,7 @@ export const COMMAND_NAMES = {
   setFileEncrypted: 'set_file_encrypted',
   setFileThumbnail: 'set_file_thumbnail',
   setForgetKey: 'set_forget_key',
+  setGoalDrive: 'set_goal_drive',
   setHealthSourceToken: 'set_health_source_token',
   setItemProgress: 'set_item_progress',
   setItemStatus: 'set_item_status',
@@ -2044,6 +2070,7 @@ export const COMMAND_NAMES = {
   trashFolder: 'trash_folder',
   traySummary: 'tray_summary',
   trustSite: 'trust_site',
+  undoChange: 'undo_change',
   undoSend: 'undo_send',
   unlabel: 'unlabel',
   unlock: 'unlock',
@@ -2209,6 +2236,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_meal',
   'delete_medication',
   'delete_memory',
+  'delete_memory_topic',
   'delete_money_category',
   'delete_money_rule',
   'delete_news_source',
@@ -2251,6 +2279,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'download_voice_model',
   'draft_interview',
   'draft_with_ai',
+  'drive_goal',
   'edit_thread_draft',
   'empty_files_trash',
   'empty_mailbox',
@@ -2269,6 +2298,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'fetch_full_article',
   'fetch_image',
   'file_contents',
+  'file_memory',
   'files_facets',
   'files_status',
   'find_topics',
@@ -2301,6 +2331,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'get_workout',
   'glance',
   'goal_activity',
+  'goal_progress',
   'growth',
   'health_activity',
   'health_catalog',
@@ -2342,6 +2373,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_bank_links',
   'list_blocks',
   'list_calendars',
+  'list_changes',
   'list_commands',
   'list_conditions',
   'list_consumed',
@@ -2369,6 +2401,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'list_meals',
   'list_medications',
   'list_memories',
+  'list_memory_topics',
   'list_models',
   'list_money_categories',
   'list_money_rules',
@@ -2458,6 +2491,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'new_kind',
   'new_log',
   'new_memory',
+  'new_memory_topic',
   'new_note',
   'new_project',
   'new_routine',
@@ -2591,6 +2625,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'save_medication',
   'save_meeting_settings',
   'save_memory',
+  'save_memory_topic',
   'save_model_settings',
   'save_money_category',
   'save_money_rule',
@@ -2645,6 +2680,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'set_file_encrypted',
   'set_file_thumbnail',
   'set_forget_key',
+  'set_goal_drive',
   'set_health_source_token',
   'set_item_progress',
   'set_item_status',
@@ -2708,6 +2744,7 @@ export const SERVICE_COMMANDS: ReadonlySet<string> = new Set([
   'trash_folder',
   'tray_summary',
   'trust_site',
+  'undo_change',
   'undo_send',
   'unlabel',
   'unlock',
@@ -2845,6 +2882,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'delete_meal',
   'delete_medication',
   'delete_memory',
+  'delete_memory_topic',
   'delete_money_category',
   'delete_money_rule',
   'delete_news_source',
@@ -2880,6 +2918,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'download_image_model',
   'download_speech_model',
   'download_voice_model',
+  'drive_goal',
   'edit_thread_draft',
   'empty_files_trash',
   'empty_mailbox',
@@ -2892,6 +2931,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'fetch_attachment',
   'fetch_full_article',
   'fetch_image',
+  'file_memory',
   'find_topics',
   'finish_recording',
   'finish_upload',
@@ -3009,6 +3049,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'save_medication',
   'save_meeting_settings',
   'save_memory',
+  'save_memory_topic',
   'save_model_settings',
   'save_money_category',
   'save_money_rule',
@@ -3051,6 +3092,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'set_file_encrypted',
   'set_file_thumbnail',
   'set_forget_key',
+  'set_goal_drive',
   'set_health_source_token',
   'set_item_progress',
   'set_item_status',
@@ -3093,6 +3135,7 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set([
   'trash_files',
   'trash_folder',
   'trust_site',
+  'undo_change',
   'undo_send',
   'unlabel',
   'unlock',
@@ -3192,6 +3235,7 @@ export const CHANGE_KINDS = {
   delete_meal: 'meal',
   delete_medication: 'medication',
   delete_memory: 'memory',
+  delete_memory_topic: 'memoryTopic',
   delete_money_category: 'moneyCategory',
   delete_money_rule: 'moneyRule',
   delete_news_source: 'newsSource',
@@ -3225,6 +3269,7 @@ export const CHANGE_KINDS = {
   download_image_model: 'settings',
   download_speech_model: 'settings',
   download_voice_model: 'settings',
+  drive_goal: 'goal',
   edit_thread_draft: 'draft',
   empty_files_trash: 'file',
   empty_mailbox: 'thread',
@@ -3234,6 +3279,7 @@ export const CHANGE_KINDS = {
   enrol_voice: 'voiceprint',
   extract_health_document: 'healthDocument',
   fetch_full_article: 'story',
+  file_memory: 'memory',
   finish_recording: 'recording',
   finish_upload: 'file',
   follow_helpers: 'job',
@@ -3334,6 +3380,7 @@ export const CHANGE_KINDS = {
   save_medication: 'medication',
   save_meeting_settings: 'settings',
   save_memory: 'memory',
+  save_memory_topic: 'memoryTopic',
   save_model_settings: 'settings',
   save_money_category: 'moneyCategory',
   save_money_rule: 'moneyRule',
@@ -3375,6 +3422,7 @@ export const CHANGE_KINDS = {
   set_file_encrypted: 'file',
   set_file_thumbnail: 'file',
   set_forget_key: 'settings',
+  set_goal_drive: 'goal',
   set_health_source_token: 'healthSource',
   set_item_progress: 'item',
   set_item_status: 'item',
@@ -3405,6 +3453,7 @@ export const CHANGE_KINDS = {
   trash_files: 'file',
   trash_folder: 'file',
   trust_site: 'settings',
+  undo_change: 'change',
   undo_send: 'draft',
   unlabel: 'thread',
   unsnooze: 'thread',

@@ -225,6 +225,22 @@ fn counts(v: &Vault) -> Counts {
 /// or `Destructive` tool that is in neither this list nor has a builder
 /// fails it outright.
 const REFUSED_WHILE_DRAFTING: &[&str] = &[
+    // Memory and goal tools that a run works through for real, by naming
+    // them in `Drafting::direct` (they log a change to undo), and that a
+    // drafting caller which has not is refused.
+    "file_memories",
+    "write_memory_topic",
+    "merge_memories",
+    "retire_memory",
+    "remove_memory_topic",
+    "test_prediction",
+    "mark_raised",
+    "reject_memory",
+    "drive_goal",
+    "set_goal_drive",
+    "write_goal_plan",
+    "review_goal",
+    "set_check_in",
     // The journal is the person's own record of a day they lived; a dream
     // never writes to it, in either direction.
     "create_entry",
@@ -328,6 +344,19 @@ const REFUSED_WHILE_DRAFTING: &[&str] = &[
     // says "still true" through its "Confirmed memories:" section instead,
     // which moves `last_supported` and leaves the origin alone.
     "confirm_memory",
+    // Organising what the assistant knows is its own work, written for real
+    // by the dreams that name these in `Drafting::direct` (each logged so it
+    // can be undone), and in a conversation by the assistant's own hand.
+    // There is no proposal form for any of it. Rejecting is the person's act,
+    // like confirming.
+    "file_memories",
+    "write_memory_topic",
+    "merge_memories",
+    "retire_memory",
+    "remove_memory_topic",
+    "test_prediction",
+    "mark_raised",
+    "reject_memory",
     // Who somebody is, typed in Settings -- changed when they say so, never
     // on a dream's guess.
     "update_profile",
@@ -618,6 +647,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
         direct: Vec::new(),
         max_proposals: Some(2),
         pass: None,
+        moves_directly: false,
     };
     let drafting_ctx = ctx_drafting(&v, drafting);
 
@@ -649,6 +679,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
             direct: Vec::new(),
             max_proposals: Some(1),
             pass: None,
+            moves_directly: false,
         },
     );
     tools::dispatch(&unbounded, "remember", &json!({ "fact": "Not a run" }))

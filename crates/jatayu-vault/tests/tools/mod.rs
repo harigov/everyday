@@ -8,6 +8,7 @@ mod support;
 
 mod calendar;
 mod documents;
+mod drive;
 mod growth;
 mod health;
 mod jobs;
@@ -15,6 +16,7 @@ mod journals;
 mod library;
 mod listening;
 mod memory;
+mod memory_topics;
 mod money;
 mod news;
 mod notes;
@@ -212,6 +214,8 @@ fn the_catalogue_marks_exactly_the_tools_the_confirmation_gate_must_catch() {
             "delete_goal",
             "delete_routine",
             "forget",
+            "retire_memory",
+            "remove_memory_topic",
             "delete_skill",
             "unfollow_source",
             "trash_files",

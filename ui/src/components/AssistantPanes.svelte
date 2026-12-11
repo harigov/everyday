@@ -12,10 +12,8 @@
   // Opening a run's transcript leaves Settings for the Assistant app, where
   // the run is drawn as the conversation it was.
 
-  import { onDestroy } from 'svelte'
   import { assistant, type Pane } from '../lib/assistant.svelte'
   import { agent } from '../lib/agent.svelte'
-  import { api } from '../lib/api'
   import { assistantDay } from '../lib/assistant-day.svelte'
   import { isLive, isWatch, jobs } from '../lib/jobs.svelte'
   import { models } from '../lib/models.svelte'
@@ -28,15 +26,8 @@
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { relativeTime } from '../lib/format'
   import { renderMarkdown } from '../lib/markdown'
-  import { focusOnMount } from '../lib/focus'
   import { closesOnBack } from '../lib/phone.svelte'
-  import {
-    DREAM_SCOPE_LABELS,
-    groupMemories,
-    monthlySchedule,
-    ordinal,
-    PROPOSAL_KIND_LABELS,
-  } from '../lib/dream'
+  import { DREAM_SCOPE_LABELS, monthlySchedule, ordinal, PROPOSAL_KIND_LABELS } from '../lib/dream'
   import { isBriefRoutine } from '../lib/brief'
   import { PROPOSAL_KINDS } from '../lib/types'
   import type {
@@ -51,15 +42,16 @@
     Weekday,
     ChatLinkView,
   } from '../lib/types'
-  import AssistantPicture from './AssistantPicture.svelte'
   import AssistantToday from './AssistantToday.svelte'
-  import ConfirmDialog from './ConfirmDialog.svelte'
+  import ChangeLog from './ChangeLog.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
   import JobCard from './JobCard.svelte'
+  import MemoryView from './MemoryView.svelte'
   import ProposalGhost from './ProposalGhost.svelte'
   import SkillProposalPreview from './SkillProposalPreview.svelte'
+  import SubTabs from './SubTabs.svelte'
 
   let { pane }: { pane: Pane } = $props()
 
@@ -68,25 +60,24 @@
   // again each time Settings opens, so coming back is never stale.
   void assistant.start()
 
+  // The change log is read when "What it did" opens, so its tab can say how
+  // many changes can still be put back.
+  $effect(() => {
+    if (pane === 'runs') void assistant.refreshChanges()
+  })
+  const didTabs = $derived([
+    { id: 'runs' as const, label: 'Runs' },
+    {
+      id: 'changes' as const,
+      label: 'Changes',
+      count: assistant.changes.filter((c) => !c.undoneAt).length || undefined,
+    },
+  ])
+
   // Showing a tab is what marks it read. See `show`.
   $effect(() => {
     void assistant.show(pane)
   })
-
-  let adding = $state(false)
-  let draftMemory = $state('')
-  let editingMemory = $state<string | null>(null)
-  let memoryDraft = $state('')
-  let pendingForget = $state<{ id: string; text: string } | null>(null)
-
-  // A proposal saved somewhere else's store, from in here, does not come back
-  // as a change event this window raises itself -- see `onAccepted` on
-  // `proposals.svelte.ts`. Memory is the one record this app also owns, so it
-  // is the one store this view has to reload for itself.
-  const unsubscribeMemoryAccepted = proposals.onAccepted('memory', async () => {
-    assistant.memories = await api.memories()
-  })
-  onDestroy(unsubscribeMemoryAccepted)
 
   const DAYS: { value: Weekday; label: string }[] = [
     { value: 'mon', label: 'M' },
@@ -244,19 +235,6 @@
     return monthlySchedule(routine.trigger) ?? routine.when
   }
 
-  // ── Memory, in the three groups it is drawn in ──────────────────────────
-
-  const memoryGroups = $derived(groupMemories(assistant.memories))
-  const memoryProposals = $derived(proposals.forKind('memory'))
-
-  const confirmNoticed = (id: string) => assistant.answerNoticed(id, 'confirmed')
-  const rejectNoticed = (id: string) => assistant.answerNoticed(id, 'rejected')
-
-  async function restoreRejected(id: string) {
-    await api.setMemoryOrigin(id, 'confirmed')
-    assistant.memories = await api.memories()
-  }
-
   // ── "Waiting for you" ────────────────────────────────────────────────────
 
   let answered = $state<Proposal[]>([])
@@ -406,133 +384,121 @@
       },
     ])
   }
-
-  function commitMemory() {
-    const text = draftMemory
-    draftMemory = ''
-    adding = false
-    void assistant.remember(text)
-  }
-
-  function commitRewrite(id: string) {
-    const memory = assistant.memories.find((m) => m.id === id)
-    const text = memoryDraft
-    editingMemory = null
-    memoryDraft = ''
-    if (memory) void assistant.rewrite(memory, text)
-  }
-
-  async function forget() {
-    const target = pendingForget
-    pendingForget = null
-    if (target) await assistant.forget(target.id)
-  }
 </script>
 
 <div class="panes">
-  {#if (pane === 'routines' && app.supportsRoutines && !editing) || pane === 'memory' || assistant.loading}
+  {#if (pane === 'routines' && app.supportsRoutines && !editing) || assistant.loading}
     <header class="head">
       {#if assistant.loading}<Loading />{/if}
       <span class="spacer"></span>
       {#if pane === 'routines' && app.supportsRoutines && !editing}
         <button class="btn btn-primary" onclick={() => void assistant.draft()}>New routine</button>
-      {:else if pane === 'memory'}
-        <button class="btn btn-primary" onclick={() => (adding = true)}>Add a fact</button>
       {/if}
     </header>
   {/if}
 
   <div class="body">
     {#if pane === 'runs'}
-      <AssistantToday />
-      {#if assistant.runs.length === 0 && jobs.jobs.length === 0}
-        <EmptyState lead="{agent.displayName} has not done anything yet">
-          {#snippet icon()}<Icon name="sparkle" size={34} weight={1.4} />{/snippet}
-          {#snippet note()}
-            Set up a routine and it will start turning up here on its own. Whatever it makes — a
-            note, a task, an hour set aside — goes to the app that owns it.
-            {#if jobs.enabled}
-              A question that needs more than a few searches is taken away and worked on in the
-              background, and so is something to keep an eye on. They turn up here too.
-            {/if}
-          {/snippet}
-          {#snippet action()}
-            {#if app.supportsRoutines}
-              <button class="btn btn-primary" onclick={() => assistant.setPane('routines')}>
-                Set one up
-              </button>
-            {/if}
-          {/snippet}
-        </EmptyState>
+      <!-- The runs, and beside them what it changed without asking, which can
+           be put back. -->
+      <SubTabs
+        tabs={didTabs}
+        bind:value={() => assistant.didView, (v: 'runs' | 'changes') => (assistant.didView = v)}
+        label="Runs or changes"
+      />
+      {#if assistant.didView === 'changes'}
+        <ChangeLog />
       {:else}
-        {#if jobs.jobs.length > 0}
-          <!-- Work it took away to do, beside what its routines did. Above
+        <AssistantToday />
+        {#if assistant.runs.length === 0 && jobs.jobs.length === 0}
+          <EmptyState lead="{agent.displayName} has not done anything yet">
+            {#snippet icon()}<Icon name="sparkle" size={34} weight={1.4} />{/snippet}
+            {#snippet note()}
+              Set up a routine and it will start turning up here on its own. Whatever it makes — a
+              note, a task, an hour set aside — goes to the app that owns it.
+              {#if jobs.enabled}
+                A question that needs more than a few searches is taken away and worked on in the
+                background, and so is something to keep an eye on. They turn up here too.
+              {/if}
+            {/snippet}
+            {#snippet action()}
+              {#if app.supportsRoutines}
+                <button class="btn btn-primary" onclick={() => assistant.setPane('routines')}>
+                  Set one up
+                </button>
+              {/if}
+            {/snippet}
+          </EmptyState>
+        {:else}
+          {#if jobs.jobs.length > 0}
+            <!-- Work it took away to do, beside what its routines did. Above
                them because there is little of it and it is the part that is
                still moving: a job or a watch is the one thing on this page
                that can be going while it is read. -->
-          {#if watching.length > 0}
-            <p class="lead heading">Watching</p>
-            {#each watching as job (job.id)}
-              <JobCard {job} onremove={() => void jobs.remove(job.id)} />
-            {/each}
-          {/if}
-          {#if otherJobs.length > 0}
-            <p class="lead heading">Background work</p>
-            {#each otherJobs as job (job.id)}
-              <JobCard {job} onremove={() => void jobs.remove(job.id)} />
-            {/each}
-          {/if}
-          {#if assistant.runs.length > 0}
-            <p class="lead heading">Routine runs</p>
-          {/if}
-        {/if}
-        {#each assistant.runs as run (run.id)}
-          <article
-            class="card"
-            class:unseen={!run.seen}
-            oncontextmenu={(e) => menu.show(e, runMenu(run))}
-          >
-            <header class="cardhead">
-              <span class="name">{run.routineName}</span>
-              <span class="pill {run.outcome}">{OUTCOME_WORDS[run.outcome]}</span>
-              <span class="spacer"></span>
-              <span class="dim">{relativeTime(run.startedAt)}</span>
-            </header>
-
-            {#if run.reason}
-              <p class="reason">{run.reason}</p>
+            {#if watching.length > 0}
+              <p class="lead heading">Watching</p>
+              {#each watching as job (job.id)}
+                <JobCard {job} onremove={() => void jobs.remove(job.id)} />
+              {/each}
             {/if}
+            {#if otherJobs.length > 0}
+              <p class="lead heading">Background work</p>
+              {#each otherJobs as job (job.id)}
+                <JobCard {job} onremove={() => void jobs.remove(job.id)} />
+              {/each}
+            {/if}
+            {#if assistant.runs.length > 0}
+              <p class="lead heading">Routine runs</p>
+            {/if}
+          {/if}
+          {#each assistant.runs as run (run.id)}
+            <article
+              class="card"
+              class:unseen={!run.seen}
+              oncontextmenu={(e) => menu.show(e, runMenu(run))}
+            >
+              <header class="cardhead">
+                <span class="name">{run.routineName}</span>
+                <span class="pill {run.outcome}">{OUTCOME_WORDS[run.outcome]}</span>
+                <span class="spacer"></span>
+                <span class="dim">{relativeTime(run.startedAt)}</span>
+              </header>
 
-            {#if run.summary}
-              <!-- Safe by construction, and checked: `renderMarkdown` escapes
+              {#if run.reason}
+                <p class="reason">{run.reason}</p>
+              {/if}
+
+              {#if run.summary}
+                <!-- Safe by construction, and checked: `renderMarkdown` escapes
                    the text before it converts any of it, so every angle
                    bracket that comes back was written by that module. The
                    same argument the rail makes, with the same tests behind it
                    in `scripts/markdown.test.mjs`. -->
-              <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-              <div class="said">{@html renderMarkdown(run.summary)}</div>
-            {/if}
+                <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                <div class="said">{@html renderMarkdown(run.summary)}</div>
+              {/if}
 
-            {#if run.delivered?.length}
-              {@const words = deliveredWords(run)}
-              {#if words.ok}<p class="hint">{words.ok}</p>{/if}
-              {#each words.failed as line, i (i)}
-                <p class="reason">{line}</p>
-              {/each}
-            {/if}
+              {#if run.delivered?.length}
+                {@const words = deliveredWords(run)}
+                {#if words.ok}<p class="hint">{words.ok}</p>{/if}
+                {#each words.failed as line, i (i)}
+                  <p class="reason">{line}</p>
+                {/each}
+              {/if}
 
-            {#if run.conversationId}
-              <footer class="cardfoot">
-                <button class="link" onclick={() => void openRun(run)}>
-                  What it did, step by step
-                </button>
-                {#if run.steps > 0}
-                  <span class="dim">· {run.steps} {run.steps === 1 ? 'step' : 'steps'}</span>
-                {/if}
-              </footer>
-            {/if}
-          </article>
-        {/each}
+              {#if run.conversationId}
+                <footer class="cardfoot">
+                  <button class="link" onclick={() => void openRun(run)}>
+                    What it did, step by step
+                  </button>
+                  {#if run.steps > 0}
+                    <span class="dim">· {run.steps} {run.steps === 1 ? 'step' : 'steps'}</span>
+                  {/if}
+                </footer>
+              {/if}
+            </article>
+          {/each}
+        {/if}
       {/if}
     {:else if pane === 'routines'}
       {#if editing}
@@ -932,138 +898,7 @@
         {/each}
       {/if}
     {:else if pane === 'memory'}
-      <p class="lead">
-        Short facts it keeps between conversations, and reads at the start of every one. Anything
-        that will not change — your name, where you live — belongs in
-        <button class="link" onclick={() => panels.openSettings('profile')}>About you</button>
-        instead.
-      </p>
-
-      <AssistantPicture />
-
-      {#if adding}
-        <input
-          class="field"
-          placeholder="Plans the week on Sunday evening"
-          bind:value={draftMemory}
-          use:focusOnMount
-          onblur={commitMemory}
-          onkeydown={(e) => {
-            if (e.key === 'Enter') commitMemory()
-            if (e.key === 'Escape') {
-              draftMemory = ''
-              adding = false
-            }
-          }}
-        />
-      {/if}
-
-      <p class="lead heading">What you've told it</p>
-      {#if memoryGroups.told.length === 0 && !adding}
-        <p class="hint">Nothing yet. It will remember things as you talk to it.</p>
-      {/if}
-      {#each memoryGroups.told as memory (memory.id)}
-        <div class="memory">
-          {#if editingMemory === memory.id}
-            <input
-              class="field"
-              bind:value={memoryDraft}
-              use:focusOnMount
-              onblur={() => commitRewrite(memory.id)}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') commitRewrite(memory.id)
-                if (e.key === 'Escape') editingMemory = null
-              }}
-            />
-          {:else}
-            <button
-              class="memtext"
-              onclick={() => {
-                editingMemory = memory.id
-                memoryDraft = memory.text
-              }}
-            >
-              {memory.text}
-            </button>
-            <button
-              class="pinbtn"
-              class:on={memory.pinned}
-              title={memory.pinned ? 'It may forget this to make room' : 'Keep this'}
-              onclick={() => void assistant.togglePinned(memory)}
-            >
-              <Icon name="pin" size={13} />
-            </button>
-            <button
-              class="link"
-              onclick={() => (pendingForget = { id: memory.id, text: memory.text })}
-            >
-              Forget
-            </button>
-          {/if}
-        </div>
-      {/each}
-
-      {#if memoryGroups.noticed.length > 0 || memoryProposals.length > 0}
-        <p class="lead heading">What it has noticed</p>
-        <p class="hint">
-          Noticed by a dream, not told to it. It may be wrong — say so, and it stops assuming it.
-        </p>
-        {#each memoryProposals as p (p.id)}
-          <ProposalGhost proposal={p} confirm={true} color="var(--accent)">
-            {recordAs(p, 'memory')?.text ?? p.caption}
-          </ProposalGhost>
-        {/each}
-        {#each memoryGroups.noticed as memory (memory.id)}
-          <div class="memory noticed">
-            {#if editingMemory === memory.id}
-              <input
-                class="field"
-                bind:value={memoryDraft}
-                use:focusOnMount
-                onblur={() => commitRewrite(memory.id)}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') commitRewrite(memory.id)
-                  if (e.key === 'Escape') editingMemory = null
-                }}
-              />
-            {:else}
-              <button
-                class="memtext"
-                onclick={() => {
-                  editingMemory = memory.id
-                  memoryDraft = memory.text
-                }}
-              >
-                {memory.text}
-              </button>
-              {#if memory.lastSupported}
-                <span class="dim">last seen {relativeTime(memory.lastSupported)}</span>
-              {/if}
-              <button class="link" onclick={() => void confirmNoticed(memory.id)}>
-                That’s right
-              </button>
-              <button class="link" onclick={() => void rejectNoticed(memory.id)}>Not true</button>
-            {/if}
-          </div>
-        {/each}
-      {/if}
-
-      {#if memoryGroups.unassumed.length > 0}
-        <p class="lead heading">What it won’t assume</p>
-        <p class="hint">Struck out, and kept — so a later dream cannot learn them again.</p>
-        {#each memoryGroups.unassumed as memory (memory.id)}
-          <div class="memory rejected">
-            <span class="memtext">{memory.text}</span>
-            <button class="link" onclick={() => void restoreRejected(memory.id)}>Restore</button>
-            <button
-              class="link"
-              onclick={() => (pendingForget = { id: memory.id, text: memory.text })}
-            >
-              Delete
-            </button>
-          </div>
-        {/each}
-      {/if}
+      <MemoryView />
     {:else}
       <!-- "Waiting for you": every pending proposal, grouped by kind, and a
            short history of what has been answered lately. -->
@@ -1115,18 +950,6 @@
     {/if}
   </div>
 </div>
-
-{#if pendingForget}
-  <ConfirmDialog
-    title="Forget this?"
-    detail={'“' +
-      pendingForget.text +
-      '” will be removed. It goes to Recently deleted first, where it can be put back.'}
-    confirmLabel="Forget"
-    onconfirm={forget}
-    oncancel={() => (pendingForget = null)}
-  />
-{/if}
 
 <style>
   .panes {
@@ -1374,14 +1197,6 @@
     font-size: var(--text-sm);
   }
 
-  .memory {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    padding: var(--sp-2) 0;
-    border-bottom: 1px solid var(--border);
-  }
-
   .memtext {
     flex: 1;
     color: var(--fg);
@@ -1393,20 +1208,6 @@
     text-decoration: underline dotted;
   }
 
-  .pinbtn {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border-radius: var(--radius-sm);
-    color: var(--fg-faint);
-  }
-
-  .pinbtn.on {
-    background: var(--bg-active);
-    color: var(--fg);
-  }
-
   /* A group heading in the memory list and the "Waiting for you" pane --
      the same weight as `.lead` but a touch heavier, so it reads as a label
      rather than another sentence of explanation. */
@@ -1415,16 +1216,6 @@
     color: var(--fg);
     font-size: var(--text-sm);
     font-weight: 600;
-  }
-
-  .memory.noticed .memtext,
-  .memory.rejected .memtext {
-    opacity: 0.8;
-  }
-
-  .memory.rejected .memtext {
-    text-decoration: line-through;
-    text-decoration-color: var(--fg-faint);
   }
 
   /* The dream's scope, beside its name. Its own colour would be one too many
@@ -1477,8 +1268,7 @@
     margin-inline: calc(var(--sp-2) * -1);
   }
   :global([data-phone]) .cardfoot .link,
-  :global([data-phone]) .runrow .link,
-  :global([data-phone]) .memory .link {
+  :global([data-phone]) .runrow .link {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
@@ -1488,21 +1278,10 @@
   :global([data-phone]) .cardfoot .dim {
     padding: 0 var(--sp-2);
   }
-  :global([data-phone]) .memory {
-    flex-wrap: wrap;
-    gap: 0 var(--sp-1);
-  }
   :global([data-phone]) .memtext {
     flex: 1 1 100%;
     min-height: 44px;
     padding: var(--sp-2) 0;
-  }
-  :global([data-phone]) .memory .dim {
-    flex: 1;
-  }
-  :global([data-phone]) .pinbtn {
-    width: 44px;
-    height: 44px;
   }
   :global([data-phone]) .days {
     width: 100%;

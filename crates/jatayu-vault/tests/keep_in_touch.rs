@@ -13,7 +13,7 @@ use jatayu_core::proposal::{
 use jatayu_core::store::library::LogQuery;
 use jatayu_core::store::proposals::ProposalQuery;
 use jatayu_core::task::TaskStatus;
-use jatayu_core::{EntryId, ItemId, Vault, VaultConfig};
+use jatayu_core::{Entry, EntryId, ItemId, Journal, RichDoc, Vault, VaultConfig};
 use jatayu_vault::create;
 use jiff::civil::{Date, date};
 use jiff::{SignedDuration, Timestamp};
@@ -515,4 +515,36 @@ fn nothing_is_proposed_when_task_proposals_are_off() {
         vault.propose_follow_ups(EntryId::new(), TODAY, &said, 3, TODAY, now(), "UTC").unwrap(),
         0
     );
+}
+
+#[test]
+fn only_open_journals_are_read_and_closed_ones_take_nobodys_place() {
+    let (_dir, vault) = vault_for_test();
+    let mut open = Journal::new("Daily");
+    open.assistant_learns = true;
+    let closed = Journal::new("Private");
+    vault.save_journal(&open).unwrap();
+    vault.save_journal(&closed).unwrap();
+    let write = |journal: &Journal, day: Date| {
+        let mut e = Entry::new(journal.id, "UTC");
+        e.local_date = day;
+        e.body = RichDoc::from_plain_text("Lunch with Ana.");
+        vault.save_entry(&e, None).unwrap();
+        e.id
+    };
+    // More closed ones than a pass reads, every one newer than the open one.
+    let mine = write(&open, date(2026, 11, 1));
+    for _ in 0..60 {
+        write(&closed, date(2026, 11, 3));
+    }
+    let record = vault.keep_in_touch().unwrap();
+    let read = |v: &Vault| -> Vec<EntryId> {
+        v.entries_to_read(&record, TODAY, TODAY, "UTC").unwrap().iter().map(|e| e.id).collect()
+    };
+    assert_eq!(read(&vault), [mine]);
+
+    let mut settings = vault.agent_settings().unwrap();
+    settings.learn_from_journals = false;
+    vault.save_agent_settings(&settings).unwrap();
+    assert!(read(&vault).is_empty());
 }

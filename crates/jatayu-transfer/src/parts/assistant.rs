@@ -31,11 +31,19 @@
 //! dream's guess is only as good as the day it was last supported), and what
 //! it was asked not to assume -- because "the assistant thinks this" and "a
 //! person said this" are different claims and the page should not blur them.
+//!
+//! Memories are also filed under topics -- "Tastes › Films" -- each with a
+//! summary, the gist a prompt reads. The page says where each memory is filed,
+//! what kind it is and what it rests on, and ends with the topics and their
+//! summaries, so the tree can be read from it. Like the rest of this part it
+//! is not read back in: the topics and their ids come back with `jatayu
+//! backup`.
 
 use crate::text::{FrontMatter, safe_name};
 use crate::{Files, Options, Portable, Spec};
 use jatayu_core::Result;
-use jatayu_core::agent::{MemoryOrigin, Role};
+use jatayu_core::agent::topics::{self, MemoryTopic};
+use jatayu_core::agent::{Memory, MemoryKind, MemoryOrigin, Role};
 use jatayu_core::store::JournalStore;
 use jatayu_core::store::agent::ConversationQuery;
 use std::fmt::Write as _;
@@ -162,7 +170,8 @@ impl Portable for AssistantPart {
         }
 
         let memories = agent.list_memories()?;
-        if !memories.is_empty() {
+        let topic_list = agent.list_memory_topics()?;
+        if !memories.is_empty() || !topic_list.is_empty() {
             let mut body = String::from("# What the assistant remembers\n\n");
 
             // Told and confirmed read as one group -- both are things the
@@ -179,7 +188,12 @@ impl Portable for AssistantPart {
                 let _ = writeln!(body, "## What it was told\n");
                 for memory in told {
                     let pin = if memory.pinned { " *(yours)*" } else { "" };
-                    let _ = writeln!(body, "- {}{pin}", memory.text.trim());
+                    let _ = writeln!(
+                        body,
+                        "- {}{pin}{}",
+                        memory.text.trim(),
+                        detail(memory, &topic_list)
+                    );
                 }
                 body.push('\n');
             }
@@ -193,7 +207,12 @@ impl Portable for AssistantPart {
                         .last_supported
                         .map(|d| format!(" *(as of {d})*"))
                         .unwrap_or_default();
-                    let _ = writeln!(body, "- {}{as_of}", memory.text.trim());
+                    let _ = writeln!(
+                        body,
+                        "- {}{as_of}{}",
+                        memory.text.trim(),
+                        detail(memory, &topic_list)
+                    );
                 }
                 body.push('\n');
             }
@@ -205,10 +224,54 @@ impl Portable for AssistantPart {
                 for memory in rejected {
                     let _ = writeln!(body, "- {}", memory.text.trim());
                 }
+                body.push('\n');
             }
 
-            out.records("memories.md", body, memories.len() as u64)?;
+            if !topic_list.is_empty() {
+                let _ = writeln!(body, "## Topics\n");
+                for topic in &topic_list {
+                    let _ = writeln!(body, "### {}\n", topics::path(&topic_list, topic.id));
+                    describe_topic(&mut body, topic);
+                }
+            }
+
+            out.records("memories.md", body.trim_end().to_string() + "\n", memories.len() as u64)?;
         }
         Ok(())
+    }
+}
+
+/// What follows a memory's line: its kind when it is not a plain fact, where
+/// it is filed, and what it rests on.
+fn detail(memory: &Memory, all: &[MemoryTopic]) -> String {
+    let mut out = String::new();
+    let mut marks = Vec::new();
+    if memory.kind != MemoryKind::Fact {
+        marks.push(format!("{:?}", memory.kind).to_lowercase());
+    }
+    if let Some(topic) = memory.topic_id.filter(|t| all.iter().any(|x| x.id == *t)) {
+        marks.push(format!("filed under {}", topics::path(all, topic)));
+    }
+    if !marks.is_empty() {
+        let _ = write!(out, " *({})*", marks.join("; "));
+    }
+    if let Some(prediction) = memory.prediction.as_deref().filter(|p| !p.trim().is_empty()) {
+        let _ = write!(out, "\n  - Predicts: {}", prediction.trim());
+    }
+    for line in &memory.evidence {
+        let _ = write!(out, "\n  - {}", line.trim());
+    }
+    out
+}
+
+fn describe_topic(body: &mut String, topic: &MemoryTopic) {
+    let _ = writeln!(
+        body,
+        "id: {}{}\n",
+        topic.id,
+        if topic.pinned { " (summary is yours)" } else { "" }
+    );
+    if !topic.summary.trim().is_empty() {
+        let _ = writeln!(body, "{}\n", topic.summary.trim());
     }
 }

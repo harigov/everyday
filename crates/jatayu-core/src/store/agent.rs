@@ -39,10 +39,12 @@
 //! see [`crate::llm`] -- on the same principle; what is left here is the
 //! old singleton, read once to be carried over.
 
+use crate::agent::changes::{Change, ChangeQuery};
+use crate::agent::topics::MemoryTopic;
 use crate::agent::{AgentSettings, Conversation, Memory, Message, Skill};
 use crate::chat::ChatSettings;
 use crate::error::Result;
-use crate::id::{ConversationId, MemoryId, MessageId, SkillId};
+use crate::id::{ChangeId, ConversationId, MemoryId, MemoryTopicId, MessageId, SkillId};
 use serde::{Deserialize, Serialize};
 
 /// Filter for [`AgentStore::list_conversations`].
@@ -284,6 +286,29 @@ pub trait AgentStore: Send + Sync {
     fn put_skill(&self, skill: &Skill) -> Result<()>;
 
     fn delete_skill(&self, id: SkillId) -> Result<()>;
+
+    // ---- memory topics ----------------------------------------------------
+
+    /// Every topic in the tree, by `sort_order` then name. See
+    /// [`crate::agent::topics`].
+    fn list_memory_topics(&self) -> Result<Vec<MemoryTopic>>;
+
+    fn put_memory_topic(&self, topic: &MemoryTopic) -> Result<()>;
+
+    fn delete_memory_topic(&self, id: MemoryTopicId) -> Result<()>;
+
+    // ---- changes ----------------------------------------------------------
+
+    /// Changes the assistant made on its own, newest first, filtered by
+    /// `query`. See [`crate::agent::changes`].
+    fn list_changes(&self, query: &ChangeQuery) -> Result<Vec<Change>>;
+
+    fn get_change(&self, id: ChangeId) -> Result<Change>;
+
+    fn put_change(&self, change: &Change) -> Result<()>;
+
+    /// Removes every change made before `before`; returns how many.
+    fn purge_changes(&self, before: jiff::Timestamp) -> Result<u64>;
 }
 
 /// Associated data binding a conversation's ciphertext to its row. See
@@ -302,6 +327,14 @@ pub fn memory_aad(id: MemoryId) -> Vec<u8> {
 
 pub fn skill_aad(id: SkillId) -> Vec<u8> {
     format!("jatayu.skill.v1:{id}").into_bytes()
+}
+
+pub fn memory_topic_aad(id: MemoryTopicId) -> Vec<u8> {
+    format!("jatayu.memory_topic.v1:{id}").into_bytes()
+}
+
+pub fn change_aad(id: ChangeId) -> Vec<u8> {
+    format!("jatayu.change.v1:{id}").into_bytes()
 }
 
 /// Associated data for the settings record.

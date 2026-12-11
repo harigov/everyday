@@ -39,6 +39,9 @@ const FILES: &[(&str, &str)] = &[
     ("socratic-tutor", include_str!("../../skills/socratic-tutor.md")),
     ("decision-making", include_str!("../../skills/decision-making.md")),
     ("meal-planning", include_str!("../../skills/meal-planning.md")),
+    ("exercise-coaching", include_str!("../../skills/exercise-coaching.md")),
+    ("reading-goals", include_str!("../../skills/reading-goals.md")),
+    ("family-time", include_str!("../../skills/family-time.md")),
 ];
 
 /// The files, parsed once. One that does not parse is left out and logged

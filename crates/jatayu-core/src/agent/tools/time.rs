@@ -8,10 +8,12 @@
 
 use serde_json::{Value, json};
 
+use super::tasks::{direct_moves_left, long_day, only_args};
 use super::{
     Args, Built, Hears, Keeps, Recoverable, Tool, ToolContext, Window, day, done, limit_arg,
     load_by_id, resolve_purpose, run_delete, schema, text,
 };
+use crate::agent::changes::{Before, ChangeArea, RecordRef};
 use crate::error::Result;
 use crate::id::{BlockId, ProjectId, TaskId};
 use crate::proposal::{About, AboutKind, Payload, ProposalKind, ProposedRecord};
@@ -67,6 +69,7 @@ pub(super) static TOOLS: &[Tool] = &[
     },
     Tool {
         keeps: Some(Keeps::No),
+        direct_when: Some(plans_block_directly),
         ..tool!(
             "create_time_block",
             Write,
@@ -90,7 +93,10 @@ pub(super) static TOOLS: &[Tool] = &[
              Give exactly one of task_id, project_id or label to say what the time is for. \
              For an appointment \
              or a meeting -- anything the person calls an event -- use create_event instead, \
-             which puts it on their default calendar.",
+             which puts it on their default calendar. While you are working unasked, \
+             a block set aside for later is made at once and can be undone: give `why` in a \
+             sentence. Recording time already spent, or more than 12 such changes in one run, \
+             is proposed for them to accept instead.",
             run_create_block,
             None,
             Some(build_create_block)
@@ -98,6 +104,7 @@ pub(super) static TOOLS: &[Tool] = &[
     },
     Tool {
         keeps: Some(Keeps::No),
+        direct_when: Some(moves_block_directly),
         ..tool!(
             "update_time_block",
             Write,
@@ -119,7 +126,10 @@ pub(super) static TOOLS: &[Tool] = &[
             "Move a block of time to a new day or time, or change what it is for -- the one call \
              instead of deleting it and creating another. Every field but block_id is optional \
              and anything left out stays as it is; give exactly one of task_id, project_id or \
-             label if you are changing what the time is for.",
+             label if you are changing what the time is for. While you are working unasked, \
+             moving a planned block to another day or time, and nothing else about it, is done \
+             at once and can be undone: give `why` in a sentence. Anything more, or more than \
+             12 such changes in one run, is proposed for them to accept instead.",
             run_update_block,
             None,
             Some(build_update_block)
@@ -397,11 +407,79 @@ fn local_time_allowed(ctx: &ToolContext<'_>) -> Result<()> {
     ))
 }
 
+/// "1 h 30 min", "45 min", "2 h".
+fn length_in_words(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// [`Tool::direct_when`] for `create_time_block`: time set aside for later.
+/// A block already in the past is a record of what was spent, which only the
+/// person says; it is proposed. So is anything past the run's
+/// [`super::tasks::MAX_DIRECT_MOVES`].
+fn plans_block_directly(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
+    ctx.vault.this_computer_on()
+        && block_from_args(ctx, args).is_ok_and(|(b, _)| b.kind == BlockKind::Planned)
+        && direct_moves_left(ctx)
+}
+
+/// How many days back a session may have ended and still be moved directly:
+/// the week it was missed in.
+const MISSED_DAYS: i64 = 7;
+
+/// [`Tool::direct_when`] for `update_time_block`: time set aside given
+/// another day or time still to come, and nothing more -- not what it is for,
+/// which is what the block says.
+///
+/// Where it lands has to be ahead: the vault reads a block that has ended as
+/// time spent, so moving one into the past would put hours in the person's
+/// record that only they can say they spent. A block that ended within the
+/// last [`MISSED_DAYS`] may be moved all the same, though it reads as spent:
+/// it is how a session that did not happen is put back on the week, and it
+/// takes time out of the record rather than adding any. Whatever is older is
+/// history, and proposed.
+fn moves_block_directly(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
+    let times = ["date", "start_time", "end_time"];
+    let mut allowed = vec!["block_id", super::WHY_ARG];
+    allowed.extend_from_slice(&times);
+    if !only_args(args, &allowed) || !times.iter().any(|k| args.has_key(k)) {
+        return false;
+    }
+    let Ok(Some(id)) = args.opt_id::<BlockId>("block_id", "time block") else { return false };
+    let Ok(block) = ctx.vault.block(id) else { return false };
+    let now = ctx.now().timestamp();
+    let recent = block.kind == BlockKind::Planned
+        || block.end >= now - jiff::SignedDuration::from_hours(MISSED_DAYS * 24);
+    recent
+        && apply_update_block_args(ctx, args, block).is_ok_and(|(b, _)| b.start >= now)
+        && direct_moves_left(ctx)
+}
+
 fn run_create_block(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     local_time_allowed(ctx)?;
     let (block, name) = block_from_args(ctx, args)?;
     let date = block.local_date;
     ctx.vault.save_block(&block)?;
+    // Only a run working unasked records it; see `log_change`.
+    let zone = ctx.zone();
+    let start = block.start.to_zoned(zone);
+    let summary = format!(
+        "Planned \u{201c}{name}\u{201d} on {} at {}, {}",
+        long_day(date),
+        start.strftime("%H:%M"),
+        length_in_words(block.minutes()),
+    );
+    super::log_change(
+        ctx,
+        args,
+        ChangeArea::Schedule,
+        summary,
+        Vec::new(),
+        vec![RecordRef::Block(block.id)],
+    )?;
     done("created", "time block", &format!("{name} on {date}"), block.id.to_string())
 }
 
@@ -493,9 +571,33 @@ fn apply_update_block_args(
 
 fn run_update_block(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let block: TimeBlock = load_by_id(args, "block_id", "time block", |id| ctx.vault.block(id))?;
+    let was = block.clone();
     let (block, name) = apply_update_block_args(ctx, args, block)?;
     let date = block.local_date;
     ctx.vault.save_block(&block)?;
+    let zone = ctx.zone();
+    let when = |b: &TimeBlock| {
+        format!("{} {}", long_day(b.local_date), b.start.to_zoned(zone.clone()).strftime("%H:%M"))
+    };
+    let summary = if was.start != block.start {
+        format!("Moved \u{201c}{name}\u{201d} from {} to {}", when(&was), when(&block))
+    } else if was.end != block.end {
+        format!(
+            "Changed \u{201c}{name}\u{201d} on {} to {}",
+            when(&block),
+            length_in_words(block.minutes())
+        )
+    } else {
+        format!("Changed what the time on {} is for: \u{201c}{name}\u{201d}", when(&block))
+    };
+    super::log_change(
+        ctx,
+        args,
+        ChangeArea::Schedule,
+        summary,
+        vec![Before::Block(Box::new(was))],
+        Vec::new(),
+    )?;
     done("updated", "time block", &format!("{name} on {date}"), block.id.to_string())
 }
 

@@ -458,9 +458,13 @@ export const RELOADS: Record<ChangeKind, ReloadTarget | null> = {
   // The assistant's own thread. The panel reads it when it is opened, and a
   // reply arriving on another machine is not something to interrupt this one
   // with -- so nothing reloads, and the event exists for a future history
-  // list. Its memory is the same argument: the list is read when it is shown.
+  // list. Its memory is drawn by the Memory pane, which redraws.
   conversation: null,
-  memory: null,
+  memory: 'assistant',
+  // The tree it is filed in, and the log of what the assistant changed on
+  // its own (which Undo writes to). Both are drawn in the assistant's panes.
+  memoryTopic: 'assistant',
+  change: 'assistant',
   // Skills too: Settings → Skills reads its list each time it is shown, and
   // the assistant reads them fresh on every turn.
   skill: null,

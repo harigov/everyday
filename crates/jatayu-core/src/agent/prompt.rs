@@ -5,10 +5,14 @@
 //! Pure text-building, with no model and no socket. The records it reads are in
 //! the sibling `records` module; `agent` re-exports everything public here.
 
+use super::proactive::Push;
+use super::proactive::prompts::{DRIVING, KICKOFF};
 use super::records::{
     ASSISTANT_NAME, AgentSettings, MAX_INFERRED, MAX_MEMORIES, MAX_REJECTED, Memory, MemoryOrigin,
     Skill,
 };
+use super::topics::{MAX_TOPICS_PROMPT_CHARS, MemoryTopic};
+use crate::purpose::{DriveStage, Forecast};
 
 /// Render the index of enabled skills, or nothing at all when there are
 /// none — the same "say nothing for an empty group" rule
@@ -199,6 +203,113 @@ fn push_memory_group(out: &mut String, heading: &str, mems: &[&Memory], cap: usi
     out.push_str("</memories>");
 }
 
+/// The topics in the order the tree is drawn: each one's children straight
+/// after it, siblings by their order and then their name. A topic whose
+/// parent is missing is read as a top one, and none is visited twice, so a
+/// tree written by hand with a cycle in it still ends.
+fn in_tree_order(topics: &[MemoryTopic]) -> Vec<&MemoryTopic> {
+    fn visit<'a>(
+        topics: &'a [MemoryTopic],
+        parent: Option<crate::id::MemoryTopicId>,
+        seen: &mut Vec<crate::id::MemoryTopicId>,
+        out: &mut Vec<&'a MemoryTopic>,
+    ) {
+        let mut siblings: Vec<&MemoryTopic> = topics
+            .iter()
+            .filter(|t| match parent {
+                Some(p) => t.parent_id == Some(p),
+                None => t.parent_id.is_none_or(|p| !topics.iter().any(|x| x.id == p)),
+            })
+            .collect();
+        siblings.sort_by(|a, b| {
+            a.sort_order
+                .cmp(&b.sort_order)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        for t in siblings {
+            if seen.contains(&t.id) {
+                continue;
+            }
+            seen.push(t.id);
+            out.push(t);
+            visit(topics, Some(t.id), seen, out);
+        }
+    }
+    let mut out = Vec::new();
+    visit(topics, None, &mut Vec::new(), &mut out);
+    out
+}
+
+/// What they are known to be, by topic: each topic's gist, which is what a
+/// prompt reads of everything filed under it. Said as the assistant's own
+/// notes -- judgments among them open to correction -- with how many
+/// memories sit under each, so it knows there is more, and to read the topic
+/// a conversation turns to. Nothing at all when there are no topics.
+///
+/// Capped at [`MAX_TOPICS_PROMPT_CHARS`] altogether: past it the topics at
+/// the end of the tree are left out and only named, which `read_memory_topic`
+/// answers for. The summary is the person's or the assistant's writing, so
+/// every line of it goes through [`prompt_block`] and the path through
+/// [`prompt_line`], and nothing in it can end the tag it sits in.
+fn push_topics(out: &mut String, topics: &[MemoryTopic], memories: &[Memory]) {
+    if topics.is_empty() {
+        return;
+    }
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    for t in in_tree_order(topics) {
+        let path = prompt_line(&super::topics::path(topics, t.id));
+        let n = memories
+            .iter()
+            .filter(|m| m.topic_id == Some(t.id) && m.origin != MemoryOrigin::Rejected)
+            .count();
+        let mut block = path.clone();
+        if t.pinned {
+            block.push_str(" (theirs)");
+        }
+        block.push('\n');
+        let summary = prompt_block(&t.summary, super::topics::MAX_TOPIC_SUMMARY_CHARS);
+        if summary.is_empty() {
+            block.push_str("  (no gist yet)\n");
+        } else {
+            // Indented, so a line of the gist cannot pass for the next
+            // topic's heading.
+            for line in summary.lines() {
+                block.push_str("  ");
+                block.push_str(line);
+                block.push('\n');
+            }
+        }
+        block.push_str(&format!("  {n} {}\n", if n == 1 { "memory" } else { "memories" }));
+        blocks.push((path, block));
+    }
+    out.push_str(
+        "\n\n## What you know about them, by topic\n\
+         This is your own gist of them, put together from what they told you and what you \
+         noticed. A judgment in it is your read, open to correction: hold it loosely, say it \
+         lightly, and take their word over it. The details and what each rests on are one \
+         read_memory_topic away, and when a conversation turns to one of these topics, read it \
+         before you advise or recommend.\n<what_you_know>\n",
+    );
+    let mut used = 0;
+    let mut kept = 0;
+    for (_, block) in &blocks {
+        let size = block.chars().count() + 1;
+        if used + size > MAX_TOPICS_PROMPT_CHARS && kept > 0 {
+            break;
+        }
+        used += size;
+        kept += 1;
+        out.push_str(block);
+        out.push('\n');
+    }
+    let left_out = &blocks[kept..];
+    if !left_out.is_empty() {
+        let names: Vec<&str> = left_out.iter().map(|(path, _)| path.as_str()).collect();
+        out.push_str(&format!("and {} more topics: {}\n", left_out.len(), names.join("; ")));
+    }
+    out.push_str("</what_you_know>");
+}
+
 /// What [`system_prompt`] is told about one vault, which the core cannot read
 /// for itself: the caller has the vault and passes it in as data.
 ///
@@ -216,6 +327,11 @@ pub struct PromptContext {
     /// Their stated priorities and the assistant's picture of their life;
     /// `None` leaves the prompt exactly as it was. See [`PicturePrompt`].
     pub picture: Option<PicturePrompt>,
+    /// The tree the memories are filed under: every topic's summary is read
+    /// into the prompt, and the memories filed under one are not (only
+    /// instructions and the inbox are). Empty leaves the memories as one
+    /// list, as before topics existed. See [`crate::agent::topics`].
+    pub topics: Vec<crate::agent::topics::MemoryTopic>,
 }
 
 /// The longest the assistant's picture is read into a prompt, in characters. The
@@ -281,6 +397,31 @@ pub struct PriorityGoal {
     /// [`PRIORITY_NOTE_CHARS`]: it is where the owner writes "Tier 1", so the
     /// first line carries the tier without the prompt knowing the convention.
     pub notes: String,
+    /// Set when the assistant drives this goal: what the prompt says of it,
+    /// and what switches on the rules for driving one. See
+    /// [`crate::purpose::Drive`].
+    pub drive: Option<PriorityDrive>,
+}
+
+/// What the prompt says of a goal the assistant drives. Only what changes as
+/// often as the drive itself does -- the stage, their reason, the plan's
+/// note, the last forecast -- so a prompt stays the same from turn to turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PriorityDrive {
+    pub stage: crate::purpose::DriveStage,
+    /// Their reason, in their words.
+    pub why: String,
+    /// How they agreed to work on it.
+    pub rhythm: String,
+    /// The plan note's id, for `read_note`.
+    pub plan_note_id: Option<crate::id::NoteId>,
+    /// The skill that knows this kind of goal, by name.
+    pub skill: Option<String>,
+    /// The last weekly review's forecast and its day.
+    pub forecast: Option<(crate::purpose::Forecast, jiff::civil::Date)>,
+    /// How hard to push on this goal, when it differs from the assistant's
+    /// own setting.
+    pub push: Option<crate::agent::proactive::Push>,
 }
 
 /// One standard in [`Priorities`]: a tracker with targets, which is how the
@@ -374,9 +515,33 @@ fn push_priorities(out: &mut String, priorities: &Priorities) {
                 line.push_str(". ");
                 line.push_str(&note);
             }
+            if let Some(drive) = &goal.drive {
+                line.push_str("\n  ");
+                line.push_str(&drive_line(drive));
+            }
             line
         })
         .collect();
+    let (live, kickoff): (bool, Vec<String>) = {
+        let shown = priorities
+            .goals
+            .iter()
+            .filter(|goal| !prompt_line(&goal.title).is_empty())
+            .take(MAX_PRIORITY_GOALS);
+        let mut live = false;
+        let mut kickoff = Vec::new();
+        for goal in shown {
+            match goal.drive.as_ref().map(|d| d.stage) {
+                Some(DriveStage::Kickoff) => {
+                    live = true;
+                    kickoff.push(prompt_line(&goal.title));
+                }
+                Some(DriveStage::UnderWay) => live = true,
+                _ => {}
+            }
+        }
+        (live, kickoff)
+    };
     let standards: Vec<String> = priorities
         .standards
         .iter()
@@ -426,6 +591,70 @@ fn push_priorities(out: &mut String, priorities: &Priorities) {
          goal untouched for weeks, a day booked solid before a deadline -- which you raise \
          once, as above, and do not raise again in the same conversation.",
     );
+    // What driving a goal asks, said once and only when there is one to
+    // drive: a paused or finished goal is not asked about.
+    if live {
+        out.push_str("\n\n");
+        out.push_str(DRIVING);
+    }
+    if !kickoff.is_empty() {
+        out.push_str(&format!(
+            "\n\nGoals they have just handed you, with no plan yet: {}.\n",
+            joined(&kickoff)
+        ));
+        out.push_str(KICKOFF);
+    }
+}
+
+/// The longest one thing about a driven goal is in the prompt -- their
+/// reason, or the rhythm -- in characters.
+const PRIORITY_DRIVE_CHARS: usize = 200;
+
+/// A goal's drive as one prompt-safe line: that the assistant drives it, the
+/// stage, and what it needs to carry on without asking again. Everything but
+/// the stage and the forecast was written by somebody, so each is cleaned and
+/// cut like the rest of the block.
+fn drive_line(drive: &PriorityDrive) -> String {
+    let mut parts = vec![match drive.stage {
+        DriveStage::Kickoff => "just handed over, no plan yet".to_string(),
+        DriveStage::UnderWay => "under way".to_string(),
+        DriveStage::Paused => "paused for now".to_string(),
+        DriveStage::Finished => "finished".to_string(),
+    }];
+    let capped = |text: &str| first_line_of(text, PRIORITY_DRIVE_CHARS);
+    let why = capped(&drive.why);
+    if !why.is_empty() {
+        parts.push(format!("why: {why}"));
+    }
+    let rhythm = capped(&drive.rhythm);
+    if !rhythm.is_empty() {
+        parts.push(format!("rhythm: {rhythm}"));
+    }
+    if let Some((forecast, on)) = drive.forecast {
+        let said = match forecast {
+            Forecast::OnTrack => "on track",
+            Forecast::AtRisk => "at risk",
+            Forecast::OffTrack => "off track",
+        };
+        parts.push(format!("last review {said} on {}", on.strftime("%-d %b %Y")));
+    }
+    if let Some(note) = drive.plan_note_id {
+        parts.push(format!("plan note id {note}"));
+    }
+    if let Some(skill) = drive.skill.as_deref().map(capped).filter(|s| !s.is_empty()) {
+        parts.push(format!("skill {skill}"));
+    }
+    if let Some(push) = drive.push {
+        parts.push(format!(
+            "push {}",
+            match push {
+                Push::Gentle => "gentle",
+                Push::Steady => "steady",
+                Push::Firm => "firm",
+            }
+        ));
+    }
+    format!("you drive this -- {}", parts.join("; "))
 }
 
 /// What the assistant is for and how it works, after the sentence that says
@@ -652,11 +881,22 @@ pub fn system_prompt(
     // progressive disclosure".
     push_skill_index(&mut out, skills);
 
+    // What reaches the prompt on its own line: an instruction wherever it is
+    // filed, and anything not filed yet. A filed memory reaches it through
+    // its topic's summary, below. A memory filed under a topic that is not
+    // there (the caller passed none) is read as not filed, so it is never
+    // lost -- and with no topics at all, this is every memory, as before
+    // topics existed.
+    let topics = &context.topics;
+    let on_its_own =
+        |m: &&Memory| m.in_every_prompt() || !topics.iter().any(|t| Some(t.id) == m.topic_id);
+
     // Told and confirmed memories are standing instructions, in the order
     // they were written -- `memories` arrives oldest-first, so that a later
     // instruction wins.
     let told_and_confirmed: Vec<&Memory> = memories
         .iter()
+        .filter(on_its_own)
         .filter(|m| matches!(m.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed))
         .collect();
     push_memory_group(
@@ -672,7 +912,7 @@ pub fn system_prompt(
     // one confirmed by yesterday is the one that should read last, whatever
     // order it happened to be typed in.
     let mut inferred: Vec<&Memory> =
-        memories.iter().filter(|m| m.origin == MemoryOrigin::Inferred).collect();
+        memories.iter().filter(on_its_own).filter(|m| m.origin == MemoryOrigin::Inferred).collect();
     inferred.sort_by(|a, b| {
         a.last_supported.cmp(&b.last_supported).then_with(|| a.created_at.cmp(&b.created_at))
     });
@@ -684,8 +924,13 @@ pub fn system_prompt(
         MAX_INFERRED,
     );
 
+    // What is known by topic, between the guesses and the things not to
+    // assume.
+    push_topics(&mut out, topics, memories);
+
     // Rejected memories are kept, not deleted, precisely so a later dream
-    // cannot re-learn what was already struck out.
+    // cannot re-learn what was already struck out -- filed or not, since a
+    // rejection that hid inside a topic would be assumed all over again.
     let rejected: Vec<&Memory> =
         memories.iter().filter(|m| m.origin == MemoryOrigin::Rejected).collect();
     push_memory_group(

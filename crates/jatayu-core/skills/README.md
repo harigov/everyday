@@ -42,3 +42,8 @@ process of a published skill. Nothing is copied verbatim.
   contributors). Changed from the original: rewritten for Jatayu's
   Library, calendar, Health and notes, with a disordered-eating safeguard
   added.
+
+- **exercise-coaching.md**, **reading-goals.md**, **family-time.md** --
+  written for Jatayu from general knowledge of training, reading habits and
+  family routines. Nothing is adapted from a published source, so no
+  credit is due in this file or in `THIRD-PARTY-NOTICES.md`.

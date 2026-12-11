@@ -989,17 +989,26 @@
             "type": "string"
           },
           "kind": {
-            "description": "'check' for a yes/no habit, 'amount' for a quantity (the default), 'dose' for medication taken in the unit given.",
+            "description": "'check' for a yes/no habit, 'amount' for a quantity (the default), 'dose' for medication taken in the unit given, 'scale' for a rating out of `scale_max`.",
             "enum": [
               "check",
               "amount",
-              "dose"
+              "dose",
+              "scale"
             ],
             "type": "string"
           },
           "name": {
             "description": "What is being recorded, e.g. 'Water', 'Creatine', 'Flossed'.",
             "type": "string"
+          },
+          "question": {
+            "description": "What to ask to take a reading, in one line, for something nothing else measures: 'How present were you with the kids this week, 1 to 5?'. The answer is logged with log_reading.",
+            "type": "string"
+          },
+          "scale_max": {
+            "description": "For 'scale': the top of the rating. Defaults to 10.",
+            "type": "number"
           },
           "unit": {
             "description": "The unit, e.g. 'min', 'glasses', 'mg'. Empty for a plain count.",
@@ -1467,6 +1476,53 @@
       "title": "Draft reply"
     },
     {
+      "domain": "purpose",
+      "effect": "write",
+      "name": "drive_goal",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "description": "A goal's id, or its exact title.",
+            "type": "string"
+          },
+          "on": {
+            "description": "True (the default) to start driving it, or to take it up again after it was finished or paused; false to stop.",
+            "type": "boolean"
+          },
+          "push": {
+            "description": "How hard to push on this goal; 'default' follows your own setting.",
+            "enum": [
+              "gentle",
+              "steady",
+              "firm",
+              "default"
+            ],
+            "type": "string"
+          },
+          "rhythm": {
+            "description": "How they agreed to work on it: the sessions, the check-ins.",
+            "type": "string"
+          },
+          "skill": {
+            "description": "The name of the skill that knows this kind of goal.",
+            "type": "string"
+          },
+          "why": {
+            "description": "Why it matters to them, in their own words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "type": "object"
+      },
+      "scope": "purpose",
+      "sensitivity": "ordinary",
+      "title": "Drive goal"
+    },
+    {
       "domain": "agent",
       "effect": "read",
       "name": "feedback_record",
@@ -1505,6 +1561,47 @@
       "scope": "files",
       "sensitivity": "ordinary",
       "title": "File info"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "file_memories",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Change what kind they are while you file them.",
+            "enum": [
+              "fact",
+              "instruction",
+              "pattern",
+              "taste",
+              "value",
+              "judgment"
+            ],
+            "type": "string"
+          },
+          "memory_ids": {
+            "description": "Ids from list_memories or read_memory_topic.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "topic": {
+            "description": "The topic to file them under: its id or its path, like 'Tastes › Films'. A path that does not exist yet is made, with any parent it lacks, down to three levels.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_ids",
+          "topic"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "File memories"
     },
     {
       "domain": "mail",
@@ -1924,6 +2021,27 @@
       "scope": "health",
       "sensitivity": "ordinary",
       "title": "Glucose report"
+    },
+    {
+      "domain": "purpose",
+      "effect": "read",
+      "name": "goal_progress",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "description": "A goal's id, or its exact title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "type": "object"
+      },
+      "scope": "purpose",
+      "sensitivity": "ordinary",
+      "title": "Goal progress"
     },
     {
       "domain": "trackers",
@@ -3540,6 +3658,27 @@
       "title": "Log reading"
     },
     {
+      "domain": "agent",
+      "effect": "write",
+      "name": "mark_raised",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "memory_id": {
+            "description": "The memory you put to them.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Mark raised"
+    },
+    {
       "domain": "mail",
       "effect": "write",
       "name": "mark_read",
@@ -3635,6 +3774,62 @@
       "scope": "health",
       "sensitivity": "ordinary",
       "title": "Meal response"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "merge_memories",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "description": "Replaces the evidence. Left out, it is the evidence of all of them together, the strongest eight lines.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "What it is. Left out, it keeps the kind of the first one.",
+            "enum": [
+              "fact",
+              "instruction",
+              "pattern",
+              "taste",
+              "value",
+              "judgment"
+            ],
+            "type": "string"
+          },
+          "memory_ids": {
+            "description": "Two or more ids from list_memories.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "prediction": {
+            "description": "What it predicts. Left out, the first prediction there was.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The one sentence that replaces them, in the third person.",
+            "type": "string"
+          },
+          "topic": {
+            "description": "Where to file it: an id or a path. Left out, it stays where they were filed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_ids",
+          "text"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Merge memories"
     },
     {
       "domain": "mail",
@@ -4094,6 +4289,25 @@
       "title": "Read karma"
     },
     {
+      "domain": "agent",
+      "effect": "read",
+      "name": "read_memory_topic",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "topic": {
+            "description": "A topic's id or its path, like 'Tastes › Films'. Leave it out to read what is not filed yet.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Read memory topic"
+    },
+    {
       "domain": "journals",
       "effect": "read",
       "name": "read_own_journal",
@@ -4217,17 +4431,73 @@
     {
       "domain": "agent",
       "effect": "write",
+      "name": "reject_memory",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "memory_id": {
+            "description": "From list_memories.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Reject memory"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
       "name": "remember",
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "evidence": {
+            "description": "What it rests on, one short line each (at most 200 characters, at most 8 lines): 'Rated Arrival 5 of 5 on 2 Dec', 'Said so on 9 Dec'. A line starting 'Against:' is evidence the other way.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "fact": {
-            "description": "One sentence, in the third person: 'Plans the week on Sunday evening.'",
+            "description": "One sentence, in the third person: 'Plans the week on Sunday evening.' For a pattern, taste, value or judgment, the sentence that says it.",
+            "type": "string"
+          },
+          "journal_day": {
+            "description": "The day of the journal entry it was learned from. Format: YYYY-MM-DD.",
+            "type": "string"
+          },
+          "journal_id": {
+            "description": "The journal this was learned from, when it was; only a journal they have opened to you. Give journal_day with it.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What sort of thing it is. fact (the default): something true about them. instruction: how they want you to work. pattern: what they do, seen more than once. taste: what they like and why. value: what matters to them, only from their own words. judgment: your own read of how they work, with evidence.",
+            "enum": [
+              "fact",
+              "instruction",
+              "pattern",
+              "taste",
+              "value",
+              "judgment"
+            ],
             "type": "string"
           },
           "learned": {
             "description": "True when you worked this out from a choice they made -- an option they picked over others -- rather than were told it in so many words. It is kept as something you noticed, for them to confirm.",
             "type": "boolean"
+          },
+          "prediction": {
+            "description": "For a pattern, taste or judgment: what it says they will do or like, so a later night can test it -- 'would pick Arrival over an action sequel'. Without one it cannot be tested.",
+            "type": "string"
+          },
+          "topic": {
+            "description": "Where to file it: a topic's id or its path, like 'Tastes › Films'. A path that does not exist yet is made, with any parent it lacks, and the answer says so. Leave it out and the memory waits unfiled for the nightly dream to file.",
+            "type": "string"
           }
         },
         "required": [
@@ -4259,6 +4529,31 @@
       "scope": "news",
       "sensitivity": "ordinary",
       "title": "Remove from up next"
+    },
+    {
+      "domain": "agent",
+      "effect": "destructive",
+      "name": "remove_memory_topic",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "into": {
+            "description": "Where its memories and subtopics go: an id or a path. Left out, they move up to its parent, or become unfiled from the top level.",
+            "type": "string"
+          },
+          "topic": {
+            "description": "The topic: its id or its path.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Remove memory topic"
     },
     {
       "domain": "jobs",
@@ -4336,6 +4631,67 @@
       "scope": "agent",
       "sensitivity": "ordinary",
       "title": "Restore deleted"
+    },
+    {
+      "domain": "agent",
+      "effect": "destructive",
+      "name": "retire_memory",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "memory_id": {
+            "description": "Id from list_memories.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Retire memory"
+    },
+    {
+      "domain": "purpose",
+      "effect": "write",
+      "name": "review_goal",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "forecast": {
+            "description": "Will they make it, honestly, against the time left.",
+            "enum": [
+              "on_track",
+              "at_risk",
+              "off_track"
+            ],
+            "type": "string"
+          },
+          "goal": {
+            "description": "A goal's id, or its exact title.",
+            "type": "string"
+          },
+          "next": {
+            "description": "What changes next week, if anything.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "What the week showed against the plan, with the numbers.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal",
+          "forecast",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "scope": "purpose",
+      "sensitivity": "ordinary",
+      "title": "Review goal"
     },
     {
       "domain": "routines",
@@ -4693,6 +5049,88 @@
       "title": "Set budget"
     },
     {
+      "domain": "trackers",
+      "effect": "write",
+      "name": "set_check_in",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "description": "Take the question off instead of setting one.",
+            "type": "boolean"
+          },
+          "question": {
+            "description": "What to ask to take a reading, in one line, e.g. 'How present were you with the kids this week, 1 to 5?'.",
+            "type": "string"
+          },
+          "tracker": {
+            "description": "A tracker's id, or its exact name. From list_trackers.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tracker"
+        ],
+        "type": "object"
+      },
+      "scope": "trackers",
+      "sensitivity": "ordinary",
+      "title": "Set check in"
+    },
+    {
+      "domain": "purpose",
+      "effect": "write",
+      "name": "set_goal_drive",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "description": "A goal's id, or its exact title.",
+            "type": "string"
+          },
+          "push": {
+            "description": "How hard to push on this goal; 'default' follows your own setting.",
+            "enum": [
+              "gentle",
+              "steady",
+              "firm",
+              "default"
+            ],
+            "type": "string"
+          },
+          "rhythm": {
+            "description": "How they agreed to work on it: the sessions, the check-ins.",
+            "type": "string"
+          },
+          "skill": {
+            "description": "The name of the skill that knows this kind of goal.",
+            "type": "string"
+          },
+          "stage": {
+            "description": "Where the drive is.",
+            "enum": [
+              "kickoff",
+              "under_way",
+              "paused",
+              "finished"
+            ],
+            "type": "string"
+          },
+          "why": {
+            "description": "Why it matters to them, in their own words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "type": "object"
+      },
+      "scope": "purpose",
+      "sensitivity": "ordinary",
+      "title": "Set goal drive"
+    },
+    {
       "domain": "agent",
       "effect": "write",
       "name": "set_growth_focus",
@@ -4837,6 +5275,10 @@
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "description": "For 'workouts': only this activity, e.g. running, cycling, strength_training, yoga. Omit for every workout.",
+            "type": "string"
+          },
           "area_id": {
             "description": "Or under this area directly. From list_areas.",
             "type": "string"
@@ -4876,11 +5318,12 @@
             "type": "string"
           },
           "kind": {
-            "description": "For 'new': 'check' for a yes/no habit, 'amount' for a quantity (the default), 'dose' for medication.",
+            "description": "For 'new': 'check' for a yes/no habit, 'amount' for a quantity (the default), 'dose' for medication, 'scale' for a rating out of 10.",
             "enum": [
               "check",
               "amount",
-              "dose"
+              "dose",
+              "scale"
             ],
             "type": "string"
           },
@@ -4889,12 +5332,14 @@
             "type": "number"
           },
           "measure": {
-            "description": "When there is no tracker_id, what to count: 'time' is minutes of logged time filed under the goal or area; 'finished' is things finished off a shelf (a re-read counts); 'screen' is minutes of screen time from the Screen time app, all of it or narrowed by `screen_category` or `screen_item`; 'health' is a day's figure from the Health app, named by `health_metric` (or written 'health:<metric>'); 'new' makes a tracker recorded by hand, named by `name`.",
+            "description": "When there is no tracker_id, what to count: 'time' is minutes of logged time filed under the goal or area; 'finished' is things finished off a shelf (a re-read counts); 'screen' is minutes of screen time from the Screen time app, all of it or narrowed by `screen_category` or `screen_item`; 'health' is a day's figure from the Health app, named by `health_metric` (or written 'health:<metric>'); 'workouts' counts workouts from the Health app -- `workout_measure` sessions (the default), minutes or kilometres, of one `activity` or of all; 'tasks_done' counts tasks finished, those filed under the goal or area (or all of them with neither); 'new' makes a tracker recorded by hand, named by `name`.",
             "enum": [
               "time",
               "finished",
               "screen",
               "health",
+              "workouts",
+              "tasks_done",
               "new"
             ],
             "type": "string"
@@ -4916,6 +5361,10 @@
               "quarter",
               "year"
             ],
+            "type": "string"
+          },
+          "question": {
+            "description": "For 'new': what to ask to take a reading by hand, in one line, e.g. 'How present were you with the kids this week, 1 to 5?'.",
             "type": "string"
           },
           "remove": {
@@ -4944,6 +5393,15 @@
           },
           "unit": {
             "description": "For 'new': the unit, e.g. 'min', 'pages'. Empty for a count.",
+            "type": "string"
+          },
+          "workout_measure": {
+            "description": "For 'workouts': what to count. Kilometres come from the workout's recorded distance.",
+            "enum": [
+              "sessions",
+              "minutes",
+              "kilometres"
+            ],
             "type": "string"
           }
         },
@@ -5269,6 +5727,37 @@
       "scope": "tasks",
       "sensitivity": "ordinary",
       "title": "Stuck tasks"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "test_prediction",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "held": {
+            "description": "True when what it predicts happened; false when it did not.",
+            "type": "boolean"
+          },
+          "memory_id": {
+            "description": "A memory that has a prediction.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What happened, in a line: 'Rated Devs 5 of 5 on 8 Dec'.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id",
+          "held",
+          "note"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Test prediction"
     },
     {
       "domain": "purpose",
@@ -6406,6 +6895,65 @@
       "scope": "news",
       "sensitivity": "ordinary",
       "title": "What was said"
+    },
+    {
+      "domain": "purpose",
+      "effect": "write",
+      "name": "write_goal_plan",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "description": "A goal's id, or its exact title.",
+            "type": "string"
+          },
+          "markdown": {
+            "description": "The whole plan, as Markdown: why, the rhythm, the next milestones with dates, this week, and what to do when it slips. It replaces the plan that was there, so keep what still holds.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal",
+          "markdown"
+        ],
+        "type": "object"
+      },
+      "scope": "purpose",
+      "sensitivity": "ordinary",
+      "title": "Write goal plan"
+    },
+    {
+      "domain": "agent",
+      "effect": "write",
+      "name": "write_memory_topic",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "A new name for the topic: short, one line, no '›'.",
+            "type": "string"
+          },
+          "parent": {
+            "description": "Move the topic under this one (an id or a path), or write 'top level'. Three levels at most.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The gist, in plain sentences, at most 1200 characters: what you have worked out first -- the patterns, tastes and judgments -- then the facts that matter most. It replaces what is there.",
+            "type": "string"
+          },
+          "topic": {
+            "description": "The topic: its id or its path. It must exist.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "type": "object"
+      },
+      "scope": "agent",
+      "sensitivity": "ordinary",
+      "title": "Write memory topic"
     },
     {
       "domain": "agent",

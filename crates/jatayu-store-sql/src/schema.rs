@@ -21,8 +21,22 @@ use crate::conn::Sql;
 use crate::dialect::Dialect;
 use jatayu_core::error::{Error, Result};
 
-/// Schema the code in this crate expects: the baseline, generation 1.
-pub const SCHEMA_VERSION: i64 = 1;
+/// Schema the code in this crate expects: the baseline, then each of
+/// [`steps`] on top of it.
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// What each version after the baseline adds, in order: `(version, its
+/// statements)`. A fresh database gets the baseline -- which already holds
+/// every step -- and is marked [`SCHEMA_VERSION`]; one at an older version
+/// runs the steps above its own, in one transaction. Every statement here is
+/// `IF NOT EXISTS`, so a step is safe to meet twice.
+///
+/// A step only ever adds. Changing a table an older vault already has would
+/// need a real migration, which this has never needed: records are sealed
+/// JSON, and a new field is a `#[serde(default)]` inside the payload.
+fn steps(d: Dialect) -> Vec<(i64, Vec<String>)> {
+    vec![(2, understanding(d))]
+}
 
 /// How a driver remembers which schema a database has.
 ///
@@ -38,8 +52,9 @@ pub trait VersionStore {
 /// Give a database the schema this crate expects.
 ///
 /// A fresh database (version 0) gets the whole [`baseline`] in one
-/// transaction and is then marked [`SCHEMA_VERSION`]; one already at that
-/// version is left alone.
+/// transaction and is then marked [`SCHEMA_VERSION`]; one at an older version
+/// gets the [`steps`] above its own; one already at [`SCHEMA_VERSION`] is left
+/// alone.
 ///
 /// Any other version is refused rather than opened. Nothing here can know what
 /// a different schema looks like, and the failure is silent in the worst way:
@@ -56,7 +71,7 @@ pub fn migrate(
     if version == SCHEMA_VERSION {
         return Ok(());
     }
-    if version != 0 {
+    if !(0..SCHEMA_VERSION).contains(&version) {
         return Err(Error::UnsupportedVaultVersion {
             found: version as u32,
             supported: SCHEMA_VERSION as u32,
@@ -64,25 +79,35 @@ pub fn migrate(
     }
 
     let mut tx = conn.begin()?;
-    // Two processes opening one fresh Postgres database at once must not
-    // both create it: the second waits here for the first's commit, then
-    // finds the version set and stops. SQLite's file lock already does this.
+    // Two processes opening one Postgres database at once must not both
+    // create or step it: the second waits here for the first's commit, then
+    // reads the version again. SQLite's file lock already does this.
+    let mut version = version;
     if dialect == Dialect::Postgres {
         tx.execute("SELECT pg_advisory_xact_lock(7378196233)", &[])?;
-        match versions.schema_version(&mut *tx)? {
-            0 => {}
-            SCHEMA_VERSION => return tx.commit(),
+        version = versions.schema_version(&mut *tx)?;
+        if version == SCHEMA_VERSION {
+            return tx.commit();
+        }
+        if !(0..SCHEMA_VERSION).contains(&version) {
             // Somebody else made it in the meantime, at a schema this build
             // does not read: the same refusal as before the lock.
-            other => {
-                return Err(Error::UnsupportedVaultVersion {
-                    found: other as u32,
-                    supported: SCHEMA_VERSION as u32,
-                });
-            }
+            return Err(Error::UnsupportedVaultVersion {
+                found: version as u32,
+                supported: SCHEMA_VERSION as u32,
+            });
         }
     }
-    for sql in baseline(dialect) {
+    let statements: Vec<String> = if version == 0 {
+        baseline(dialect)
+    } else {
+        steps(dialect)
+            .into_iter()
+            .filter(|(at, _)| *at > version)
+            .flat_map(|(_, statements)| statements)
+            .collect()
+    };
+    for sql in statements {
         tx.execute(&sql, &[])?;
     }
     // In the same transaction, so a crash leaves either nothing or a
@@ -131,8 +156,39 @@ pub fn baseline(d: Dialect) -> Vec<String> {
         setup_progress(d),
         trash(d),
         notices(d),
+        // Version 2's step, also part of every fresh database.
+        understanding(d),
     ]
     .concat()
+}
+
+/// Version 2: what the assistant knows, organised, and what it changed on its
+/// own. `memory_topics` is the tree its memories are filed under
+/// (`jatayu_core::agent::topics`); `assistant_changes` keeps each change it
+/// made without asking, with what it replaced, so it can be undone
+/// (`jatayu_core::agent::changes`). Both sealed; only the times and the run
+/// are in the clear, to list and purge by.
+fn understanding(d: Dialect) -> Vec<String> {
+    let (blob, int) = (d.blob(), d.int());
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS memory_topics (
+                 id          TEXT    PRIMARY KEY NOT NULL,
+                 created_us  {int} NOT NULL,
+                 data        {blob} NOT NULL
+             )"
+        ),
+        format!(
+            "CREATE TABLE IF NOT EXISTS assistant_changes (
+                 id          TEXT    PRIMARY KEY NOT NULL,
+                 at_us       {int} NOT NULL,
+                 run_id      TEXT,
+                 data        {blob} NOT NULL
+             )"
+        ),
+        "CREATE INDEX IF NOT EXISTS assistant_changes_by_at ON assistant_changes (at_us)".into(),
+        "CREATE INDEX IF NOT EXISTS assistant_changes_by_run ON assistant_changes (run_id)".into(),
+    ]
 }
 
 /// The journal domain.

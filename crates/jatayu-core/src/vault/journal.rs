@@ -58,6 +58,22 @@ impl Vault {
         Ok(self.journals()?.into_iter().filter(|j| j.assistant).min_by_key(|j| j.created_at))
     }
 
+    /// The journals the assistant may learn from: those opened to it
+    /// ([`Journal::assistant_learns`]), never its own, and none at all while
+    /// [`crate::agent::AgentSettings::learn_from_journals`] is off.
+    pub fn journals_open_to_assistant(&self) -> Result<Vec<Journal>> {
+        if !self.agent_settings()?.learn_from_journals {
+            return Ok(Vec::new());
+        }
+        Ok(self.journals()?.into_iter().filter(|j| j.assistant_learns && !j.assistant).collect())
+    }
+
+    /// Whether the assistant may learn from `journal` -- see
+    /// [`Vault::journals_open_to_assistant`].
+    pub fn may_learn_from(&self, journal: crate::id::JournalId) -> Result<bool> {
+        Ok(self.journals_open_to_assistant()?.iter().any(|j| j.id == journal))
+    }
+
     /// The assistant's own journal, made -- called `name` -- if it has none:
     /// the first note it writes itself is what brings it into being, so a
     /// vault whose assistant never keeps one has no empty journal it did not

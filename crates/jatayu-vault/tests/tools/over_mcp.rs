@@ -198,6 +198,39 @@ fn what_a_routine_said_is_left_out_for_a_caller_kept_from_a_domain() {
 }
 
 #[test]
+fn a_driven_goals_plan_and_reviews_are_left_out_for_a_caller_kept_from_a_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let area = jatayu_core::Area::new("Health");
+    vault.save_area(&area).unwrap();
+    let goal = jatayu_core::Goal::new(area.id, "Run a marathon");
+    vault.save_goal(&goal).unwrap();
+    let owner = ctx(&vault);
+    run(&owner, "drive_goal", json!({ "goal": "Run a marathon" }));
+    run(
+        &owner,
+        "write_goal_plan",
+        json!({ "goal": "Run a marathon", "markdown": "Resting pulse is 61: build slowly." }),
+    );
+    run(
+        &owner,
+        "review_goal",
+        json!({ "goal": "Run a marathon", "forecast": "at risk", "summary": "Pulse up to 66." }),
+    );
+
+    let own = run(&owner, "goal_progress", json!({ "goal": "Run a marathon" }));
+    assert_eq!(own["reviews"][0]["summary"], "Pulse up to 66.");
+    let mcp = client(&vault);
+    let theirs = run(&mcp, "goal_progress", json!({ "goal": "Run a marathon" }));
+    assert_eq!(theirs["stage"], "under way", "where it stands is still said");
+    assert!(!theirs.to_string().contains("ulse"), "{theirs}");
+    assert!(theirs["withheld"].as_str().unwrap().contains("Health"), "{theirs}");
+    assert!(
+        refused(&mcp, "drive_goal", json!({ "goal": "Run a marathon" })).contains("in the app")
+    );
+}
+
+#[test]
 fn what_a_job_found_is_left_out_for_a_caller_kept_from_a_domain() {
     let dir = tempfile::tempdir().unwrap();
     let vault = vault(dir.path());
