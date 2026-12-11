@@ -209,6 +209,14 @@ typed_id!(MessageId, "message");
 typed_id!(MemoryId, "memory");
 typed_id!(SkillId, "skill");
 
+// What the assistant knows, organised: a `MemoryTopicId` names one topic in
+// the tree its memories are filed under ("Tastes › Films", "Work"), and a
+// `ChangeId` one change it made on its own while nobody was watching -- a
+// memory merged, a task moved -- kept with what it replaced so it can be
+// undone. See `crate::agent::topics` and `crate::agent::changes`.
+typed_id!(MemoryTopicId, "memory_topic");
+typed_id!(ChangeId, "change");
+
 // The mail domain's storage groundwork, laid in phase 0 of the mail plan
 // ahead of the domain itself. A `PackId` names one pack -- a file of raw
 // messages sealed one at a time, or the row a Postgres vault keeps instead --

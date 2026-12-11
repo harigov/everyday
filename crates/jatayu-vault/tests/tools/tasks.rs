@@ -253,6 +253,7 @@ fn only_a_conversation_may_give_the_assistant_work_for_later() {
         direct: Vec::new(),
         max_proposals: None,
         pass: None,
+        moves_directly: false,
     };
     let dream = ToolContext { unattended: true, ..super::support::ctx_drafting(&vault, drafting) };
     let refused = tools::dispatch(&dream, "create_task", &theirs).unwrap_err();

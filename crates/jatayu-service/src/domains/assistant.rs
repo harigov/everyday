@@ -13,11 +13,13 @@ use crate::ctx::Ctx;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::events::{Kind, Op};
 use crate::service::{Service, blocking};
+use jatayu_core::agent::changes::{Change as AppliedChange, ChangeQuery, RecordRef};
+use jatayu_core::agent::topics::MemoryTopic;
 use jatayu_core::agent::{AgentSettings, Conversation, Memory, Message, Skill, skill_library};
 use jatayu_core::id::BlobId;
 use jatayu_core::model::Attachment;
 use jatayu_core::store::agent::ConversationQuery;
-use jatayu_core::{ConversationId, FileId, MemoryId, SkillId};
+use jatayu_core::{ChangeId, ConversationId, FileId, MemoryId, MemoryTopicId, SkillId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -125,6 +127,44 @@ pub struct MemoryRef {
 pub struct MemoryOriginArgs {
     pub id: MemoryId,
     pub origin: jatayu_core::MemoryOrigin,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveMemoryTopic {
+    pub topic: MemoryTopic,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteMemoryTopic {
+    pub id: MemoryTopicId,
+    /// Where its memories go: another topic, or (absent) back to the
+    /// unfiled ones every prompt carries.
+    #[serde(default)]
+    pub into: Option<MemoryTopicId>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMemory {
+    pub id: MemoryId,
+    /// Absent unfiles it.
+    #[serde(default)]
+    pub topic_id: Option<MemoryTopicId>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListChanges {
+    #[serde(default)]
+    pub query: ChangeQuery,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeRef {
+    pub id: ChangeId,
 }
 
 #[derive(Deserialize)]
@@ -495,6 +535,144 @@ async fn delete_memory(svc: Arc<Service>, _ctx: Ctx, args: MemoryRef) -> Command
     svc.on_vault(move |vault| vault.delete_memory(args.id)).await
 }
 
+async fn list_memory_topics(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    _args: Nothing,
+) -> CommandResult<Vec<MemoryTopic>> {
+    svc.on_vault(move |vault| vault.memory_topics()).await
+}
+
+/// A blank topic with an id, at the top level. Unsaved.
+async fn new_memory_topic(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    _args: Nothing,
+) -> CommandResult<MemoryTopic> {
+    let _ = svc.require()?;
+    Ok(MemoryTopic::new(String::new(), None))
+}
+
+/// Save a topic from the Memory view.
+///
+/// A summary the owner rewrote is theirs from then on: it arrives pinned,
+/// whatever the editor sent, so the next dream adds beside it rather than
+/// rewriting it. An unchanged summary keeps whatever pin the request asks
+/// for, which is how the owner hands one back.
+async fn save_memory_topic(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: SaveMemoryTopic,
+) -> CommandResult<MemoryTopic> {
+    let now = svc.now();
+    svc.on_vault(move |vault| {
+        let mut topic = args.topic;
+        let stored = vault.memory_topics()?.into_iter().find(|t| t.id == topic.id);
+        if let Some(old) = &stored {
+            if old.summary.trim() != topic.summary.trim() {
+                topic.pinned = true;
+            }
+            topic.created_at = old.created_at;
+        } else if !topic.summary.trim().is_empty() {
+            topic.pinned = true;
+        }
+        topic.updated_at = now;
+        vault.save_memory_topic(&topic)?;
+        Ok(topic)
+    })
+    .await
+}
+
+/// Remove a topic, moving what was filed under it (and its subtopics) to
+/// `into`, or back to the unfiled memories.
+async fn delete_memory_topic(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: DeleteMemoryTopic,
+) -> CommandResult<()> {
+    let events = svc.events();
+    let moved = svc.on_vault(move |vault| vault.delete_memory_topic(args.id, args.into)).await?;
+    if !moved.is_empty() {
+        events.changed(crate::events::Change {
+            kind: Kind::Memory,
+            op: Op::Updated,
+            id: None,
+            ids: moved.iter().map(|m| m.id.to_string()).collect(),
+            origin: None,
+        });
+    }
+    Ok(())
+}
+
+/// File one memory under a topic, or unfile it.
+async fn file_memory(svc: Arc<Service>, _ctx: Ctx, args: FileMemory) -> CommandResult<Memory> {
+    svc.on_vault(move |vault| {
+        vault
+            .file_memories(&[args.id], args.topic_id, None)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| jatayu_core::Error::not_found("memory", args.id))
+    })
+    .await
+}
+
+/// What the assistant changed on its own, newest first.
+async fn list_changes(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: ListChanges,
+) -> CommandResult<Vec<AppliedChange>> {
+    svc.on_vault(move |vault| vault.changes(&args.query)).await
+}
+
+/// Put back what one change did. All or nothing: refused, naming the
+/// record, when anything it touched has changed since.
+///
+/// The command's own row announces the change record; the records it put
+/// back are announced here, family by family, so an open task list or
+/// Memory view redraws without knowing undo exists.
+async fn undo_change(
+    svc: Arc<Service>,
+    _ctx: Ctx,
+    args: ChangeRef,
+) -> CommandResult<AppliedChange> {
+    let events = svc.events();
+    let change = svc.on_vault(move |vault| vault.undo_change(args.id)).await?;
+    let mut touched: Vec<(Kind, String)> = Vec::new();
+    for before in &change.before {
+        touched.push(kind_of(&before.record()));
+    }
+    for created in &change.created {
+        touched.push(kind_of(created));
+    }
+    let mut kinds: Vec<Kind> = touched.iter().map(|(k, _)| *k).collect();
+    kinds.sort_by_key(|k| format!("{k:?}"));
+    kinds.dedup();
+    for kind in kinds {
+        let ids: Vec<String> =
+            touched.iter().filter(|(k, _)| *k == kind).map(|(_, id)| id.clone()).collect();
+        events.changed(crate::events::Change {
+            kind,
+            op: Op::Updated,
+            id: None,
+            ids,
+            origin: None,
+        });
+    }
+    Ok(change)
+}
+
+fn kind_of(record: &RecordRef) -> (Kind, String) {
+    match record {
+        RecordRef::Memory(id) => (Kind::Memory, id.to_string()),
+        RecordRef::MemoryTopic(id) => (Kind::MemoryTopic, id.to_string()),
+        RecordRef::Task(id) => (Kind::Task, id.to_string()),
+        RecordRef::Block(id) => (Kind::Block, id.to_string()),
+        RecordRef::Note(id) => (Kind::Note, id.to_string()),
+        RecordRef::Goal(id) => (Kind::Goal, id.to_string()),
+    }
+}
+
 async fn list_skills(svc: Arc<Service>, _ctx: Ctx, _args: Nothing) -> CommandResult<Vec<Skill>> {
     svc.on_vault(move |vault| vault.skills()).await
 }
@@ -771,6 +949,54 @@ pub static COMMANDS: &[crate::command::Command] = &[
         args: MemoryRef, returns: "void",
         signature: &[("id", "MemoryId", true)],
         run: delete_memory,
+    },
+    command! {
+        name: "list_memory_topics", scope: Agent, effect: Read,
+        args: Nothing, returns: "MemoryTopic[]", signature: &[],
+        run: list_memory_topics,
+    },
+    command! {
+        name: "new_memory_topic", scope: Agent, effect: Read,
+        args: Nothing, returns: "MemoryTopic", signature: &[],
+        run: new_memory_topic,
+    },
+    command! {
+        name: "save_memory_topic", scope: Agent, effect: Write,
+        change: MemoryTopic / Updated,
+        id: |a: &SaveMemoryTopic| Some(a.topic.id.to_string()),
+        args: SaveMemoryTopic, returns: "MemoryTopic",
+        signature: &[("topic", "MemoryTopic", true)],
+        run: save_memory_topic,
+    },
+    command! {
+        name: "delete_memory_topic", scope: Agent, effect: Destructive,
+        change: MemoryTopic / Deleted,
+        id: |a: &DeleteMemoryTopic| Some(a.id.to_string()),
+        args: DeleteMemoryTopic, returns: "void",
+        signature: &[("id", "MemoryTopicId", true), ("into", "MemoryTopicId | null", false)],
+        run: delete_memory_topic,
+    },
+    command! {
+        name: "file_memory", scope: Agent, effect: Write,
+        change: Memory / Updated,
+        id: |a: &FileMemory| Some(a.id.to_string()),
+        args: FileMemory, returns: "Memory",
+        signature: &[("id", "MemoryId", true), ("topicId", "MemoryTopicId | null", false)],
+        run: file_memory,
+    },
+    command! {
+        name: "list_changes", scope: Agent, effect: Read,
+        args: ListChanges, returns: "AssistantChange[]",
+        signature: &[("query", "ChangeQuery", false)],
+        run: list_changes,
+    },
+    command! {
+        name: "undo_change", scope: Agent, effect: Write,
+        change: Change / Updated,
+        id: |a: &ChangeRef| Some(a.id.to_string()),
+        args: ChangeRef, returns: "AssistantChange",
+        signature: &[("id", "ChangeId", true)],
+        run: undo_change,
     },
     command! {
         name: "list_skills", scope: Agent, effect: Read,

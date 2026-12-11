@@ -97,6 +97,8 @@ fn all_kinds() -> Vec<Kind> {
         Kind::BackgroundTask,
         Kind::Trash,
         Kind::Notice,
+        Kind::MemoryTopic,
+        Kind::Change,
     ]
 }
 
@@ -168,7 +170,9 @@ fn assert_every_kind_is_named(k: Kind) {
         | Kind::AssistantBook
         | Kind::BackgroundTask
         | Kind::Trash
-        | Kind::Notice => {}
+        | Kind::Notice
+        | Kind::MemoryTopic
+        | Kind::Change => {}
     }
 }
 

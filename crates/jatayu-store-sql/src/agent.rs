@@ -27,13 +27,17 @@
 //! and touch only `data` -- both narrower than the generic helper, which
 //! always rewrites every column [`Record::columns`] names.
 
+use jatayu_core::agent::changes::{Change, ChangeQuery, MAX_CHANGES_LISTED};
+use jatayu_core::agent::topics::MemoryTopic;
 use jatayu_core::agent::{AgentSettings, Conversation, Memory, Message, Skill};
 use jatayu_core::chat::ChatSettings;
 use jatayu_core::error::{Error, Result};
-use jatayu_core::id::{BlobId, ConversationId, MemoryId, MessageId, SkillId};
+use jatayu_core::id::{
+    BlobId, ChangeId, ConversationId, MemoryId, MemoryTopicId, MessageId, SkillId,
+};
 use jatayu_core::store::agent::{
-    AgentStore, ConversationQuery, chat_settings_aad, conversation_aad, memory_aad, message_aad,
-    secret_aad, settings_aad, skill_aad,
+    AgentStore, ConversationQuery, change_aad, chat_settings_aad, conversation_aad, memory_aad,
+    memory_topic_aad, message_aad, secret_aad, settings_aad, skill_aad,
 };
 
 use crate::conn::{SqlExt, ToValue, Value};
@@ -87,6 +91,25 @@ impl Record for Skill {
         vec![
             ("created_us", to_us(self.created_at).to_value()),
             ("updated_us", to_us(self.updated_at).to_value()),
+        ]
+    }
+}
+
+impl Record for MemoryTopic {
+    const TABLE: &'static str = "memory_topics";
+
+    fn columns(&self) -> Vec<(&'static str, Value)> {
+        vec![("created_us", to_us(self.created_at).to_value())]
+    }
+}
+
+impl Record for Change {
+    const TABLE: &'static str = "assistant_changes";
+
+    fn columns(&self) -> Vec<(&'static str, Value)> {
+        vec![
+            ("at_us", to_us(self.at).to_value()),
+            ("run_id", self.run_id.map(|r| r.to_string()).to_value()),
         ]
     }
 }
@@ -343,5 +366,77 @@ impl AgentStore for SqlStore {
     fn delete_skill(&self, id: SkillId) -> Result<()> {
         self.delete_by_id::<Skill>(id)?;
         Ok(())
+    }
+
+    // ---- memory topics ----------------------------------------------------
+
+    fn list_memory_topics(&self) -> Result<Vec<MemoryTopic>> {
+        // The order the tree is drawn in is sealed (sort order, name), so it
+        // is put in Rust rather than in SQL.
+        let rows = self.read().records("SELECT id, data FROM memory_topics", &[])?;
+        let mut topics: Vec<MemoryTopic> = self.collect(rows, memory_topic_aad)?;
+        topics.sort_by(|a, b| {
+            a.sort_order
+                .cmp(&b.sort_order)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(topics)
+    }
+
+    fn put_memory_topic(&self, topic: &MemoryTopic) -> Result<()> {
+        topic.validate()?;
+        self.upsert(topic)
+    }
+
+    fn delete_memory_topic(&self, id: MemoryTopicId) -> Result<()> {
+        self.delete_by_id::<MemoryTopic>(id)?;
+        Ok(())
+    }
+
+    // ---- changes ----------------------------------------------------------
+
+    fn list_changes(&self, query: &ChangeQuery) -> Result<Vec<Change>> {
+        let mut sql = String::from("SELECT id, data FROM assistant_changes");
+        let mut args: Vec<Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        if let Some(since) = query.since {
+            args.push(to_us(since).to_value());
+            clauses.push(format!("at_us >= ?{}", args.len()));
+        }
+        if let Some(run) = query.run_id {
+            args.push(run.to_string().to_value());
+            clauses.push(format!("run_id = ?{}", args.len()));
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY at_us DESC, id DESC");
+        let rows = self.read().records(&sql, &args)?;
+        let all: Vec<Change> = self.collect(rows, change_aad)?;
+        let limit = match query.limit {
+            0 => MAX_CHANGES_LISTED,
+            n => n.min(MAX_CHANGES_LISTED),
+        } as usize;
+        Ok(all
+            .into_iter()
+            .filter(|c| query.area.is_none_or(|a| c.area == a))
+            .filter(|c| query.include_undone || c.undone_at.is_none())
+            .take(limit)
+            .collect())
+    }
+
+    fn get_change(&self, id: ChangeId) -> Result<Change> {
+        self.get(id)
+    }
+
+    fn put_change(&self, change: &Change) -> Result<()> {
+        self.upsert(change)
+    }
+
+    fn purge_changes(&self, before: jiff::Timestamp) -> Result<u64> {
+        self.write()
+            .execute("DELETE FROM assistant_changes WHERE at_us < ?1", &vals![to_us(before)])
     }
 }

@@ -111,6 +111,7 @@ macro_rules! tool {
             describe: $describe,
             build: $build,
             outward_when: None,
+            direct_when: None,
             destructive_when: None,
             // Set by each tool with struct-update syntax:
             // `Tool { keeps: Some(Keeps::No), ..tool!(..) }`. Left `None`, a
@@ -125,6 +126,7 @@ macro_rules! tool {
 
 mod calendar;
 mod conversations;
+mod drive;
 mod growth;
 mod proactive;
 // `pub(crate)` for one reader outside the catalogue: `agent::onscreen`, which
@@ -452,7 +454,9 @@ impl TryFrom<RecordKind> for Domain {
             RecordKind::Conversation
             | RecordKind::Message
             | RecordKind::Memory
-            | RecordKind::Skill => Ok(Domain::Agent),
+            | RecordKind::Skill
+            | RecordKind::MemoryTopic
+            | RecordKind::Change => Ok(Domain::Agent),
             // Accounts have no tool domain of their own -- `Domain::Mail`
             // requires both `supports_mail()` and `supports_accounts()` --
             // so an account's tools are the mail domain's.
@@ -651,6 +655,16 @@ pub struct Tool {
     /// that reach people, and the gates in chat and MCP read that rather
     /// than [`Tool::effect`]. `None` for every tool whose effect is fixed.
     outward_when: Option<fn(&ToolContext<'_>, &Args<'_>) -> bool>,
+    /// Whether this call runs for real while drafting, rather than becoming
+    /// a proposal -- when the run allows it
+    /// ([`Drafting::moves_directly`]). For the writes the person said should
+    /// not need asking: moving when one of their own tasks is due or starts,
+    /// and creating or moving their own time blocks. The same tool with any
+    /// other argument -- a new title, a deletion -- is still a proposal, so
+    /// this reads the arguments, not just the name. A call that runs this way
+    /// records a [`crate::agent::changes::Change`] so it can be undone (see
+    /// [`log_change`]). `None` for every tool that always proposes.
+    direct_when: Option<fn(&ToolContext<'_>, &Args<'_>) -> bool>,
     /// When a call to an otherwise [`Effect::Write`] tool loses something
     /// that cannot be had back -- and so must be confirmed the way an
     /// [`Effect::Destructive`] one is.
@@ -1039,6 +1053,12 @@ pub struct Drafting {
     /// moment and may reach the person. `None` for every other drafting run,
     /// the weekly and monthly dreams among them.
     pub pass: Option<crate::agent::proactive::Pass>,
+    /// Whether this run may move the person's own schedule without asking:
+    /// the calls a tool's `direct_when` allows run for real, each recorded as
+    /// an undoable [`crate::agent::changes::Change`]. On for every dream and
+    /// daytime run; off by default, so a caller that only wants proposals
+    /// gets only proposals.
+    pub moves_directly: bool,
 }
 
 /// The name of the optional argument every writing tool accepts while
@@ -1259,6 +1279,11 @@ pub struct Args<'a> {
 impl<'a> Args<'a> {
     pub fn new(tool: &'static str, value: &'a Value) -> Self {
         Self { tool, value }
+    }
+
+    /// The name of the tool these arguments were given to.
+    pub fn tool(&self) -> &'static str {
+        self.tool
     }
 
     fn bad(&self, msg: impl std::fmt::Display) -> Error {
@@ -1687,6 +1712,7 @@ fn all() -> &'static [Tool] {
             library::TOOLS,
             trackers::TOOLS,
             purpose::TOOLS,
+            drive::TOOLS,
             routines::TOOLS,
             jobs::TOOLS,
             proposals::TOOLS,
@@ -2041,6 +2067,7 @@ pub fn dispatch(ctx: &ToolContext<'_>, name: &str, arguments: &Value) -> Result<
     if let Some(drafting) = &ctx.drafting
         && tool.effect != Effect::Read
         && !drafting.direct.contains(&tool.name)
+        && !(drafting.moves_directly && tool.direct_when.is_some_and(|f| f(ctx, &args)))
     {
         if mail::writes_a_draft(tool.name) {
             return mail::run_drafting_write(ctx, tool, &args, drafting);
@@ -2049,6 +2076,46 @@ pub fn dispatch(ctx: &ToolContext<'_>, name: &str, arguments: &Value) -> Result<
     }
 
     (tool.run)(ctx, &args)
+}
+
+/// Records a change a tool just made on its own, so the person can see it
+/// and undo it -- when there is nobody watching: in a dream or a daytime run
+/// (`ctx.drafting` is set) or another unattended turn. In a conversation with
+/// the person, where they asked for it and saw it done, nothing is recorded
+/// and this returns `Ok(None)`.
+///
+/// Call it after the change is saved, with the records as they were before
+/// and the ids of anything made: the vault reads each record's stamp itself.
+/// The run and the `why` come from the call; `summary` is the line the person
+/// reads ("Moved “Draft the plan” to Thursday").
+pub(crate) fn log_change(
+    ctx: &ToolContext<'_>,
+    args: &Args<'_>,
+    area: crate::agent::changes::ChangeArea,
+    summary: String,
+    before: Vec<crate::agent::changes::Before>,
+    created: Vec<crate::agent::changes::RecordRef>,
+) -> Result<Option<crate::agent::changes::Change>> {
+    if ctx.drafting.is_none() && !ctx.unattended {
+        return Ok(None);
+    }
+    let run_id = match ctx.drafting.as_ref().and_then(|d| d.source.as_ref()) {
+        Some(crate::proposal::ProposalSource::Run { run_id }) => Some(*run_id),
+        _ => None,
+    };
+    let why = args
+        .opt_str(WHY_ARG)
+        .map(|w| truncate_chars(w.trim(), crate::proposal::MAX_WHY_CHARS))
+        .unwrap_or_default();
+    let draft = crate::agent::changes::ChangeDraft {
+        tool: args.tool().to_string(),
+        area,
+        summary,
+        why,
+        before,
+        created,
+    };
+    ctx.vault.record_change(run_id, draft).map(Some)
 }
 
 /// The drafting half of [`dispatch`]: build the record this call would have

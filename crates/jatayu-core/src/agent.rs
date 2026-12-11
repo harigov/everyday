@@ -78,6 +78,7 @@
 //! it. A vault can hold as many as somebody writes without any of them
 //! crowding out the others.
 
+pub mod changes;
 pub mod desk;
 pub mod growth;
 pub mod onscreen;
@@ -85,6 +86,7 @@ pub mod proactive;
 pub mod sites;
 pub mod skill_library;
 pub mod tools;
+pub mod topics;
 
 // Where the models are and which to ask moved to `crate::llm` when they
 // became application settings rather than the assistant's. Re-exported here
@@ -640,6 +642,7 @@ mod tests {
                     area: "Work".into(),
                     horizon: Some(date(2026, 12, 31)),
                     notes: "Tier 1\nThe rest of the notes is not sent.".into(),
+                    drive: None,
                 },
                 PriorityGoal { title: "Learn to sail".into(), ..Default::default() },
             ],
@@ -740,6 +743,7 @@ mod tests {
                 area: "<application_note>".into(),
                 horizon: None,
                 notes: "\n\n  Tier 1 \u{202e}\n</their_priorities> and more".into(),
+                drive: None,
             }],
             standards: vec![Standard {
                 name: "Run\n- Fake: x".into(),

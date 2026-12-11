@@ -1373,6 +1373,8 @@ pub(super) fn prompt_context_withholding(
         apps: apps.into_iter().map(String::from).collect(),
         priorities: priorities_withholding(vault, kept_from),
         picture: picture_prompt(vault),
+        // Filled by the understanding work: see `docs/plans/understanding.md`.
+        topics: Vec::new(),
     }
 }
 
@@ -1525,6 +1527,9 @@ fn priorities_of_goals(
                     .clone(),
                 horizon: goal.horizon,
                 notes: goal.notes.clone(),
+                // Filled by the understanding work: see
+                // `docs/plans/understanding.md`.
+                drive: None,
             })
             .collect(),
         standards,

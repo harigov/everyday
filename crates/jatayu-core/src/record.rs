@@ -82,6 +82,12 @@ pub enum RecordKind {
     /// A process the assistant was given for a certain kind of request. See
     /// [`crate::agent::Skill`].
     Skill,
+    /// A topic in the tree the assistant's memories are filed under -- see
+    /// [`crate::agent::topics::MemoryTopic`].
+    MemoryTopic,
+    /// Something the assistant changed on its own, kept to be undone -- see
+    /// [`crate::agent::changes::Change`].
+    Change,
     Account,
     Mailbox,
     /// A piece of mail. Its `aad_word` is `"mail_message"`; its
@@ -180,6 +186,8 @@ impl RecordKind {
             RecordKind::Message => "message",
             RecordKind::Memory => "memory",
             RecordKind::Skill => "skill",
+            RecordKind::MemoryTopic => "memory_topic",
+            RecordKind::Change => "change",
             RecordKind::Account => "account",
             RecordKind::Mailbox => "mailbox",
             // Sealed as `mail_message`, distinct from the assistant's own
@@ -249,6 +257,8 @@ impl RecordKind {
             | RecordKind::Message
             | RecordKind::Memory
             | RecordKind::Skill
+            | RecordKind::MemoryTopic
+            | RecordKind::Change
             | RecordKind::Account
             | RecordKind::Mailbox
             | RecordKind::MailMessage
@@ -316,6 +326,8 @@ impl RecordKind {
             | RecordKind::Message
             | RecordKind::Memory
             | RecordKind::Skill
+            | RecordKind::MemoryTopic
+            | RecordKind::Change
             | RecordKind::Mailbox
             | RecordKind::MailMessage
             | RecordKind::Thread
@@ -389,6 +401,8 @@ impl RecordKind {
             RecordKind::Message => "message",
             RecordKind::Memory => "memory",
             RecordKind::Skill => "skill",
+            RecordKind::MemoryTopic => "memory_topic",
+            RecordKind::Change => "change",
             RecordKind::Account => "account",
             RecordKind::Mailbox => "mailbox",
             // The one exception -- see this method's docs.
@@ -482,6 +496,8 @@ record_descriptors! {
     crate::agent::Message, Message, MessageId, crate::store::agent::message_aad;
     crate::agent::Memory, Memory, MemoryId, crate::store::agent::memory_aad;
     crate::agent::Skill, Skill, SkillId, crate::store::agent::skill_aad;
+    crate::agent::topics::MemoryTopic, MemoryTopic, crate::id::MemoryTopicId, crate::store::agent::memory_topic_aad;
+    crate::agent::changes::Change, Change, crate::id::ChangeId, crate::store::agent::change_aad;
     crate::account::Account, Account, AccountId, crate::store::accounts::account_aad;
     crate::mail::Mailbox, Mailbox, MailboxId, crate::store::mail::mailbox_aad;
     crate::mail::Message, MailMessage, MailMessageId, crate::store::mail::message_aad;
@@ -568,6 +584,8 @@ mod tests {
         check::<crate::agent::Message>(id());
         check::<crate::agent::Memory>(id());
         check::<crate::agent::Skill>(id());
+        check::<crate::agent::topics::MemoryTopic>(id());
+        check::<crate::agent::changes::Change>(id());
         check::<crate::account::Account>(id());
         check::<crate::mail::Mailbox>(id());
         check::<crate::mail::Message>(id());
@@ -619,7 +637,7 @@ mod tests {
     /// Every kind, for the test above. Not `pub` -- nothing outside this
     /// module needs "all of them" as a list; `RecordDescriptor` impls are
     /// looked up by type, not iterated.
-    const ALL: [RecordKind; 55] = [
+    const ALL: [RecordKind; 57] = [
         RecordKind::Journal,
         RecordKind::Entry,
         RecordKind::Note,
@@ -644,6 +662,8 @@ mod tests {
         RecordKind::Message,
         RecordKind::Memory,
         RecordKind::Skill,
+        RecordKind::MemoryTopic,
+        RecordKind::Change,
         RecordKind::Account,
         RecordKind::Mailbox,
         RecordKind::MailMessage,

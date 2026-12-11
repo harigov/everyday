@@ -8,7 +8,7 @@
 
 use super::{desk, sites};
 use crate::error::{Error, Result};
-use crate::id::{ConversationId, MemoryId, MessageId, SkillId};
+use crate::id::{ConversationId, MemoryId, MemoryTopicId, MessageId, SkillId};
 use crate::quick::QuickPolicy;
 use crate::timestamped::Timestamped;
 use jiff::Timestamp;
@@ -301,6 +301,13 @@ pub struct AgentSettings {
     /// it. See [`crate::agent::growth`].
     #[serde(default)]
     pub growth: crate::agent::growth::GrowthSettings,
+    /// Whether the assistant may learn from any journal at all. Each journal
+    /// is opened to it on its own
+    /// ([`Journal::assistant_learns`](crate::model::Journal::assistant_learns));
+    /// this turns them all off at once, and with it every background read of
+    /// a journal -- dreams, daytime runs, feedback and keeping in touch.
+    #[serde(default = "learn_from_journals_default")]
+    pub learn_from_journals: bool,
 }
 
 /// The default for [`AgentSettings::max_contacts`].
@@ -430,12 +437,17 @@ impl Default for AgentSettings {
             max_deep: max_deep_default(),
             max_checks: max_checks_default(),
             growth: crate::agent::growth::GrowthSettings::default(),
+            learn_from_journals: true,
         }
     }
 }
 
 /// A settings record from before the switch acts on the desktop: the
 /// switch is on unless somebody turned it off, so a missing key is on.
+fn learn_from_journals_default() -> bool {
+    true
+}
+
 fn desktop_default() -> bool {
     true
 }
@@ -881,9 +893,125 @@ pub struct Memory {
     /// is oldest-supported first. Meaningless for any other origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_supported: Option<jiff::civil::Date>,
+    /// What sort of thing it is: a plain fact, a standing instruction, or
+    /// something the assistant worked out -- a pattern, a taste, a value, a
+    /// judgment. Everything written before kinds existed is a fact.
+    #[serde(default, skip_serializing_if = "MemoryKind::is_fact")]
+    pub kind: MemoryKind,
+    /// The topic it is filed under. `None` is the inbox: not filed yet, and
+    /// read into every prompt until a dream files it. A filed memory reaches
+    /// a prompt through its topic's summary, and in full only when the
+    /// topic is read. See [`crate::agent::topics`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_id: Option<MemoryTopicId>,
+    /// What it rests on, a short line each -- "Rated Arrival 5 of 5 (2 Dec)",
+    /// "Said so on 9 Dec". Lines beginning "Against:" are evidence the other
+    /// way. At most [`MAX_EVIDENCE`] lines of [`MAX_EVIDENCE_CHARS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// For something worked out, what it predicts they will do or like --
+    /// "would enjoy Devs; would not enjoy Transformers". A generalization that
+    /// predicts nothing cannot be tested, and one that is never tested is a
+    /// horoscope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prediction: Option<String>,
+    /// How its predictions fared, oldest first, at most [`MAX_TESTS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<PredictionTest>,
+    /// Set when it was learned from one of their journals -- which one, and
+    /// the day of the entry. Only a journal they opened to the assistant can
+    /// be named here, and a memory from one is never quoted back word for
+    /// word outside a conversation with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_journal: Option<JournalSource>,
+    /// The day the assistant put this to them. A judgment is said to them
+    /// before it is relied on; until then it is read as something to raise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised_on: Option<jiff::civil::Date>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
+
+/// What sort of thing a memory is.
+///
+/// The layers run from what was seen to what it means: a fact, a pattern in
+/// facts, a taste or a value behind patterns, and a judgment -- the
+/// assistant's own read of how they work or how they are doing. An
+/// instruction is the odd one out: how they want the assistant to work, read
+/// into every prompt wherever it is filed.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryKind {
+    /// Something true about them: "Has two children, Asha and Ravi".
+    #[default]
+    Fact,
+    /// How they want the assistant to work: "Never call before nine".
+    /// Always in the prompt, filed or not.
+    Instruction,
+    /// What they do, seen more than once: "Runs on Tuesday and Thursday
+    /// mornings".
+    Pattern,
+    /// What they like and why: "Drawn to cerebral science fiction about
+    /// identity and AI".
+    Taste,
+    /// What matters to them and why: "Wants to be fit for the children".
+    /// Only from what they said or wrote, never guessed.
+    Value,
+    /// The assistant's own read: "Overcommits on Mondays". Shown with its
+    /// evidence, said to them before it is relied on, and never a clinical
+    /// label.
+    Judgment,
+}
+
+impl MemoryKind {
+    pub fn is_fact(&self) -> bool {
+        *self == MemoryKind::Fact
+    }
+
+    /// Whether this kind is something worked out rather than seen or said:
+    /// the kinds that carry evidence and a prediction.
+    pub fn is_worked_out(&self) -> bool {
+        matches!(self, MemoryKind::Pattern | MemoryKind::Taste | MemoryKind::Judgment)
+    }
+}
+
+/// One test of a memory's prediction: on this day, did it hold?
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PredictionTest {
+    pub on: jiff::civil::Date,
+    pub held: bool,
+    /// What happened, in a line: "Rated Devs 5 of 5".
+    pub note: String,
+}
+
+/// Which journal a memory was learned from, and the day of the entry.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalSource {
+    pub journal_id: crate::id::JournalId,
+    pub day: jiff::civil::Date,
+}
+
+/// The most evidence lines one memory keeps.
+pub const MAX_EVIDENCE: usize = 8;
+
+/// The longest one evidence line may be.
+pub const MAX_EVIDENCE_CHARS: usize = 200;
+
+/// The longest a prediction may be.
+pub const MAX_PREDICTION_CHARS: usize = 300;
+
+/// The most prediction tests one memory keeps; the oldest goes first.
+pub const MAX_TESTS: usize = 12;
+
+/// The most memories kept in all, filed or not -- a bound on storage, not on
+/// a prompt. Filed memories are not read into every prompt, which is what
+/// lets this be far above [`MAX_MEMORIES`].
+pub const MAX_ALL_MEMORIES: usize = 2_000;
 
 /// Where a memory came from, and so how much weight it carries.
 ///
@@ -941,6 +1069,13 @@ impl Memory {
             pinned: false,
             origin: MemoryOrigin::Told,
             last_supported: None,
+            kind: MemoryKind::Fact,
+            topic_id: None,
+            evidence: Vec::new(),
+            prediction: None,
+            tests: Vec::new(),
+            from_journal: None,
+            raised_on: None,
             created_at: now,
             updated_at: now,
         }
@@ -964,7 +1099,41 @@ impl Memory {
                 "a memory must be under {MAX_MEMORY_CHARS} characters"
             )));
         }
+        if self.evidence.len() > MAX_EVIDENCE {
+            return Err(Error::Invalid(format!(
+                "a memory keeps at most {MAX_EVIDENCE} lines of evidence; keep the strongest"
+            )));
+        }
+        if let Some(long) = self.evidence.iter().find(|e| e.chars().count() > MAX_EVIDENCE_CHARS) {
+            return Err(Error::Invalid(format!(
+                "a line of evidence must be under {MAX_EVIDENCE_CHARS} characters: {long:?}"
+            )));
+        }
+        if self.prediction.as_ref().is_some_and(|p| p.chars().count() > MAX_PREDICTION_CHARS) {
+            return Err(Error::Invalid(format!(
+                "a prediction must be under {MAX_PREDICTION_CHARS} characters"
+            )));
+        }
+        if self.tests.len() > MAX_TESTS {
+            return Err(Error::Invalid(format!("a memory keeps at most {MAX_TESTS} tests")));
+        }
         Ok(())
+    }
+}
+
+impl Memory {
+    /// Whether this is the person's own words, which a dream may file but
+    /// never merge away, retire or rewrite: told, confirmed, or written or
+    /// edited by hand.
+    pub fn protected(&self) -> bool {
+        self.pinned || matches!(self.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed)
+    }
+
+    /// Whether this memory is read into every prompt on its own line: an
+    /// instruction wherever it is filed, and anything not filed yet. A filed
+    /// memory reaches a prompt through its topic's summary.
+    pub fn in_every_prompt(&self) -> bool {
+        self.kind == MemoryKind::Instruction || self.topic_id.is_none()
     }
 }
 

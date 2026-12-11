@@ -264,6 +264,8 @@ import { bindGrowthSettings } from './mock-growth'
 import { MOCK_SECTIONS, mockBrief, mockBriefRoutine, mockBriefRun } from './mock-brief'
 import { isMockDocumentsCommand, mockDocumentFields, mockDocumentsInvoke } from './mock-documents'
 import { mockDomainFor } from './mock-registry'
+import { mockMemoryTopics } from './mock-memory-topics'
+import { connectMockGoals, mockMeasureDays } from './mock-drive'
 import { mockFreshVault } from './mock-setup'
 import { mockScreenMinutes } from './mock-screentime'
 import { isMockFilesCommand, mockFilesInvoke, mockMadePicture } from './mock-files'
@@ -3888,6 +3890,14 @@ const goals: Goal[] = [
   goal('g-read', 'r-self', 'Read twelve books this year', 'active', null, 1),
 ]
 
+connectMockGoals({
+  all: () => goals,
+  put: (goal) => {
+    const at = goals.findIndex((g) => g.id === goal.id)
+    if (at >= 0) goals[at] = goal
+  },
+})
+
 function goal(
   id: string,
   areaId: string,
@@ -5418,6 +5428,9 @@ function derivedDays(q: ReadingQuery): TrackerDay[] {
       for (const [date, value] of mockHealthDaily(t.source.metric, t.source.stat, q.from, q.to)) {
         byDay.set(date, value)
       }
+    } else if (t.source.type === 'tasksDone' || t.source.type === 'workouts') {
+      // Worked out from the mock's tasks and workouts: see `mock-drive.ts`.
+      for (const [date, value] of mockMeasureDays(t)) if (within(date)) byDay.set(date, value)
     } else {
       const kindId = t.source.kindId ?? null
       for (const log of logs) {
@@ -7736,8 +7749,10 @@ export const mockInvoke = async <T>(
           throw new VaultError('notFound', 'no such area')
         }
         const at = goals.findIndex((g) => g.id === goal.id)
-        if (at >= 0) goals[at] = goal
-        else goals.push(goal)
+        // How the assistant drives it is not this command's to change: the
+        // stored one is kept, as the real save does.
+        if (at >= 0) goals[at] = { ...goal, drive: goals[at]?.drive ?? null }
+        else goals.push({ ...goal, drive: null })
       }
       return undefined as T
     }
@@ -8313,7 +8328,20 @@ export const mockInvoke = async <T>(
           ? 'confirmed'
           : (previous.origin ?? 'told')
       const lastSupported = previous ? (previous.lastSupported ?? null) : null
-      const saved = { ...memory, origin, lastSupported }
+      // What the assistant worked out about it -- its kind, its topic, what
+      // it rests on -- is kept as stored too.
+      const worked = previous
+        ? {
+            kind: previous.kind,
+            topicId: previous.topicId,
+            evidence: previous.evidence,
+            prediction: previous.prediction,
+            tests: previous.tests,
+            fromJournal: previous.fromJournal,
+            raisedOn: previous.raisedOn,
+          }
+        : {}
+      const saved = { ...memory, ...worked, origin, lastSupported }
       if (i >= 0) memories[i] = saved
       else memories.push(saved)
       // Answers with the whole list, so a caller can redraw without a second
@@ -8326,6 +8354,19 @@ export const mockInvoke = async <T>(
       const found = memories.find((m) => m.id === args.id)
       if (!found) throw new VaultError('not_found', 'no such memory')
       found.origin = args.origin as MemoryOrigin
+      found.updatedAt = new Date().toISOString()
+      return found as T
+    }
+
+    case 'file_memory': {
+      requireUnlocked()
+      const found = memories.find((m) => m.id === args.id)
+      if (!found) throw new VaultError('not_found', 'no such memory')
+      const topicId = (args.topicId ?? null) as string | null
+      if (topicId && !mockMemoryTopics().some((t) => t.id === topicId)) {
+        throw new VaultError('not_found', 'no such topic')
+      }
+      found.topicId = topicId
       found.updatedAt = new Date().toISOString()
       return found as T
     }

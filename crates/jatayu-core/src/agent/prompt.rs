@@ -216,6 +216,11 @@ pub struct PromptContext {
     /// Their stated priorities and the assistant's picture of their life;
     /// `None` leaves the prompt exactly as it was. See [`PicturePrompt`].
     pub picture: Option<PicturePrompt>,
+    /// The tree the memories are filed under: every topic's summary is read
+    /// into the prompt, and the memories filed under one are not (only
+    /// instructions and the inbox are). Empty leaves the memories as one
+    /// list, as before topics existed. See [`crate::agent::topics`].
+    pub topics: Vec<crate::agent::topics::MemoryTopic>,
 }
 
 /// The longest the assistant's picture is read into a prompt, in characters. The
@@ -281,6 +286,31 @@ pub struct PriorityGoal {
     /// [`PRIORITY_NOTE_CHARS`]: it is where the owner writes "Tier 1", so the
     /// first line carries the tier without the prompt knowing the convention.
     pub notes: String,
+    /// Set when the assistant drives this goal: what the prompt says of it,
+    /// and what switches on the rules for driving one. See
+    /// [`crate::purpose::Drive`].
+    pub drive: Option<PriorityDrive>,
+}
+
+/// What the prompt says of a goal the assistant drives. Only what changes as
+/// often as the drive itself does -- the stage, their reason, the plan's
+/// note, the last forecast -- so a prompt stays the same from turn to turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PriorityDrive {
+    pub stage: crate::purpose::DriveStage,
+    /// Their reason, in their words.
+    pub why: String,
+    /// How they agreed to work on it.
+    pub rhythm: String,
+    /// The plan note's id, for `read_note`.
+    pub plan_note_id: Option<crate::id::NoteId>,
+    /// The skill that knows this kind of goal, by name.
+    pub skill: Option<String>,
+    /// The last weekly review's forecast and its day.
+    pub forecast: Option<(crate::purpose::Forecast, jiff::civil::Date)>,
+    /// How hard to push on this goal, when it differs from the assistant's
+    /// own setting.
+    pub push: Option<crate::agent::proactive::Push>,
 }
 
 /// One standard in [`Priorities`]: a tracker with targets, which is how the

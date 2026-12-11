@@ -618,6 +618,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
         direct: Vec::new(),
         max_proposals: Some(2),
         pass: None,
+        moves_directly: false,
     };
     let drafting_ctx = ctx_drafting(&v, drafting);
 
@@ -649,6 +650,7 @@ fn a_run_refuses_past_its_own_cap_on_proposals() {
             direct: Vec::new(),
             max_proposals: Some(1),
             pass: None,
+            moves_directly: false,
         },
     );
     tools::dispatch(&unbounded, "remember", &json!({ "fact": "Not a run" }))

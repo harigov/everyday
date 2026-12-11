@@ -103,6 +103,7 @@ pub fn book_aad() -> Vec<u8> {
 // ---- settings ---------------------------------------------------------------
 
 /// How hard the assistant pushes.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Push {

@@ -442,7 +442,35 @@ fn a_fresh_database_opens_at_the_baseline_and_reopening_keeps_it() {
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
-        assert_eq!(v, 1);
+        assert_eq!(v, 2);
+    }
+}
+
+#[test]
+fn a_version_1_database_steps_up_and_gains_the_new_tables() {
+    // A vault made by a build before version 2: the baseline without the
+    // topic and change tables. Opening it adds them and marks it 2, and its
+    // rows are untouched.
+    let dir = tempfile::tempdir().unwrap();
+    drop(SqliteStore::open(ctx(dir.path(), true)).unwrap());
+    {
+        let db = raw(dir.path());
+        db.execute_batch("DROP TABLE memory_topics; DROP TABLE assistant_changes;").unwrap();
+        db.pragma_update(None, "user_version", 1i64).unwrap();
+    }
+    drop(SqliteStore::open(ctx(dir.path(), true)).unwrap());
+    let db = raw(dir.path());
+    let v = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(v, SCHEMA_VERSION);
+    for table in ["memory_topics", "assistant_changes"] {
+        let n: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "{table} must exist after the step");
     }
 }
 

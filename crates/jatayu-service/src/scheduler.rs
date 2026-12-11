@@ -1317,6 +1317,7 @@ async fn run_dream(
         direct,
         max_proposals: Some(max_per_run(scope)),
         pass,
+        moves_directly: true,
     };
 
     resume(service, vault, routine, run, prompt, Mode::Dream(drafting)).await;
@@ -1506,6 +1507,7 @@ async fn run_daytime(
         ],
         max_proposals: Some(5),
         pass: Some(Pass::Daytime),
+        moves_directly: true,
     };
     let drafting = if settings.growth.cadence == jatayu_core::agent::growth::Cadence::Off {
         Drafting { direct: without_feedback(drafting.direct), ..drafting }
