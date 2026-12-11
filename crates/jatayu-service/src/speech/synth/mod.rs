@@ -135,6 +135,9 @@ fn engine_of(config: &SynthesiserConfig) -> String {
         SynthesiserConfig::OpenAi { model, .. } => format!("OpenAI {model}"),
         SynthesiserConfig::Google { model, .. } => format!("Google {model}"),
         SynthesiserConfig::Compatible { base_url, model, .. } => format!("{base_url} {model}"),
+        SynthesiserConfig::Builtin { voice } => {
+            format!("built in {}", voice.as_deref().unwrap_or_default())
+        }
     }
 }
 
@@ -177,6 +180,7 @@ pub async fn build_synthesiser_with(
         SynthesiserConfig::Google { model, voice } => {
             Arc::new(gemini::GeminiSynthesiser::new(key, model, voice))
         }
+        SynthesiserConfig::Builtin { voice } => crate::speech::builtin::synthesiser(voice, speed)?,
     };
     // Under the delivery, so that what is counted is what the provider was
     // asked to say -- the words with the pronunciations marked -- and a

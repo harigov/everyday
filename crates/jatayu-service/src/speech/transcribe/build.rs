@@ -53,6 +53,7 @@ pub fn build_transcriber(
             )))
         }
         TranscriberConfig::Local { model } => build_local_transcriber(*model),
+        TranscriberConfig::Builtin => crate::speech::builtin::transcriber(),
     }
 }
 

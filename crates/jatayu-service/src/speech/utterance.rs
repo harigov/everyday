@@ -99,10 +99,17 @@ pub fn build(
     match local {
         Some(model) => local_utterances(model, language, words),
         None => {
+            // The device's own is told words to expect, not a prompt.
+            let reads_prompt = access.config.transcriber != TranscriberConfig::Builtin;
             // Through the builder that counts a shared model's use against
             // the person it is for.
             let transcriber = crate::speech::transcribe::build_transcriber_for(access)?;
-            Ok(Arc::new(RemoteUtterances { transcriber: Arc::from(transcriber), language, words }))
+            Ok(Arc::new(WholeUtterances {
+                transcriber: Arc::from(transcriber),
+                language,
+                words,
+                reads_prompt,
+            }))
         }
     }
 }
@@ -223,16 +230,20 @@ fn gather_early(words: &Arc<ExpectedWords>) {
     tokio::task::spawn_blocking(move || drop(words.current()));
 }
 
-/// A recogniser that is a service somewhere: OpenAI's, Google's or a
-/// compatible server's.
-struct RemoteUtterances {
+/// A recogniser that is handed an utterance whole and answers with what was
+/// said: a service somewhere -- OpenAI's, Google's or a compatible server's --
+/// or the one this device came with.
+struct WholeUtterances {
     transcriber: Arc<dyn Transcriber>,
     language: Option<String>,
     words: Arc<ExpectedWords>,
+    /// Whether it is sent the prompt, as a service is, and so might write it
+    /// back. One only told words to listen for cannot.
+    reads_prompt: bool,
 }
 
-impl RemoteUtterances {
-    async fn hear_remote(&self, samples: &[i16]) -> CommandResult<HeardWords> {
+impl WholeUtterances {
+    async fn hear_whole(&self, samples: &[i16]) -> CommandResult<HeardWords> {
         if too_short(samples) {
             return Ok(HeardWords::default());
         }
@@ -244,7 +255,7 @@ impl RemoteUtterances {
         segments.sort_by_key(|segment| segment.start_ms);
         // A server reads the prompt it is sent, and can write it back.
         let written: Vec<&str> = segments.iter().map(|segment| segment.text.as_str()).collect();
-        if judge(&written.join(" "), &expected, quiet) == Heard::Again {
+        if self.reads_prompt && judge(&written.join(" "), &expected, quiet) == Heard::Again {
             let told_nothing = Hints::new(self.language.clone(), Expected::default());
             match self.transcriber.transcribe(&chunk, &told_nothing).await {
                 Ok(mut again) => {
@@ -257,20 +268,23 @@ impl RemoteUtterances {
                 }
             }
         }
-        let text = words(&segments, &hints.prompt, true, quiet);
-        let confidence =
-            if text.is_empty() { None } else { sureness(&segments, &hints.prompt, true, quiet) };
+        let text = words(&segments, &hints.prompt, self.reads_prompt, quiet);
+        let confidence = if text.is_empty() {
+            None
+        } else {
+            sureness(&segments, &hints.prompt, self.reads_prompt, quiet)
+        };
         Ok(HeardWords { text, confidence })
     }
 }
 
-impl UtteranceTranscriber for RemoteUtterances {
+impl UtteranceTranscriber for WholeUtterances {
     fn hear<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<String>> {
-        Box::pin(async move { Ok(self.hear_remote(samples).await?.text) })
+        Box::pin(async move { Ok(self.hear_whole(samples).await?.text) })
     }
 
     fn hear_scored<'a>(&'a self, samples: &'a [i16]) -> BoxFuture<'a, CommandResult<HeardWords>> {
-        Box::pin(async move { self.hear_remote(samples).await })
+        Box::pin(async move { self.hear_whole(samples).await })
     }
 
     fn warm(&self) {
@@ -455,7 +469,7 @@ mod tests {
         }
     }
 
-    fn hearing(script: &Arc<Scripted>, language: Option<&str>) -> RemoteUtterances {
+    fn hearing(script: &Arc<Scripted>, language: Option<&str>) -> WholeUtterances {
         hearing_expecting(script, language, Expected::default())
     }
 
@@ -463,11 +477,12 @@ mod tests {
         script: &Arc<Scripted>,
         language: Option<&str>,
         expected: Expected,
-    ) -> RemoteUtterances {
-        RemoteUtterances {
+    ) -> WholeUtterances {
+        WholeUtterances {
             transcriber: script.clone(),
             language: language.map(str::to_string),
             words: ExpectedWords::fixed(expected),
+            reads_prompt: true,
         }
     }
 
@@ -663,10 +678,11 @@ mod tests {
 
     #[tokio::test]
     async fn when_hearing_it_again_fails_what_was_first_written_stands() {
-        let hearing = RemoteUtterances {
+        let hearing = WholeUtterances {
             transcriber: Arc::new(FailsAgain),
             language: None,
             words: ExpectedWords::fixed(karla()),
+            reads_prompt: true,
         };
         let heard = hearing.hear(&loud(1_000)).await.unwrap();
         assert_eq!(heard, "Sam talks to Jatayu. Call Petra Shah.");

@@ -290,7 +290,17 @@ impl Vault {
     /// Not switched on is an error, as Small's is.
     ///
     /// Unset on a server's vault, the server's speech model answers.
+    ///
+    /// A choice of this device's own ([`Vault::set_device_speech`]) comes
+    /// before both.
     pub fn speech_access(&self) -> Result<SpeechAccess> {
+        if let Some(config) = self.device_speech().speech {
+            return self.read(|u| {
+                let models = Models::read(u.store.as_ref())?;
+                let (config, key) = card_access(&models, Some(&config), ModelSlot::Speech)?;
+                Ok(SpeechAccess { config, key, meter: None })
+            });
+        }
         let shared = self.shared_models();
         let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
@@ -319,10 +329,16 @@ impl Vault {
     ///
     /// Unset on a server's vault, the server's voice speaks -- with *this*
     /// person's pronunciations, which are theirs and not the server's.
+    ///
+    /// A choice of this device's own comes before both.
     pub fn voice_access(&self) -> Result<VoiceAccess> {
+        let device = self.device_speech().voice;
         let shared = self.shared_models();
         let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
+            if let Some(voice) = &device {
+                return card_access(&models, Some(voice), ModelSlot::Voice).map(Some);
+            }
             if shared.is_some() && models.settings.voice_unset() {
                 return Ok(None);
             }
@@ -397,17 +413,35 @@ impl Vault {
     /// points -- what meeting notes need to say whether they could run,
     /// without the key itself ever leaving this function. `None` when no
     /// speech model is chosen.
+    ///
+    /// This device's own choice when it has one ([`Vault::set_device_speech`]),
+    /// since that is what would run.
     pub fn speech_and_keyed(&self) -> Result<(Option<SpeechConfig>, bool)> {
+        let device = self.device_speech().speech;
         self.read(|u| {
             let models = Models::read(u.store.as_ref())?;
-            let keyed = models
-                .settings
-                .speech
+            let speech = device.or_else(|| models.settings.speech.clone());
+            let keyed = speech
                 .as_ref()
                 .and_then(SpeechConfig::endpoint)
                 .is_some_and(|e| models.key_for(e).is_some());
-            Ok((models.settings.speech, keyed))
+            Ok((speech, keyed))
         })
+    }
+
+    /// What this device hears and speaks with instead of the vault's choice
+    /// -- none by default. Kept in memory only: the app that opened the vault
+    /// here keeps it in its own settings and hands it over, so that a choice
+    /// made for one device never changes another's. Asked for at every
+    /// [`Vault::speech_access`] and [`Vault::voice_access`], so a change
+    /// reaches whatever is built next.
+    pub fn set_device_speech(&self, choice: crate::speech::DeviceSpeech) {
+        *self.device_speech.write().unwrap_or_else(|e| e.into_inner()) = choice;
+    }
+
+    /// This device's own choice, as last handed over.
+    pub fn device_speech(&self) -> crate::speech::DeviceSpeech {
+        self.device_speech.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 

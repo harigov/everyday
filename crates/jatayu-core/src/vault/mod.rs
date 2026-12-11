@@ -308,6 +308,10 @@ pub struct Vault {
     /// The server's models, for the slots this person left to the server;
     /// `None` on a personal installation. See [`Vault::set_shared_models`].
     shared_models: RwLock<Option<Arc<dyn crate::llm::SharedModels>>>,
+    /// What this device hears and speaks with instead of the vault's choice,
+    /// handed over by the app that opened it here and never written to the
+    /// vault: see [`Vault::set_device_speech`].
+    device_speech: RwLock<crate::speech::DeviceSpeech>,
 }
 
 /// One lock for each record this vault changes by reading it whole, changing
@@ -455,6 +459,7 @@ impl Vault {
             edit_locks: EditLocks::default(),
             layout: RwLock::new(None),
             shared_models: RwLock::new(None),
+            device_speech: RwLock::default(),
         };
 
         // A backend that cannot be opened must not leave a vault behind.
@@ -556,6 +561,7 @@ impl Vault {
             edit_locks: EditLocks::default(),
             layout: RwLock::new(None),
             shared_models: RwLock::new(None),
+            device_speech: RwLock::default(),
         };
         if activate && !encrypted {
             vault.activate(None)?;

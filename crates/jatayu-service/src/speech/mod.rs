@@ -16,6 +16,7 @@
 //!   transcribe  chunks of a recording -> words
 //!   local       the models on this computer    tempo     audio faster or slower, same pitch
 //!   qwen        Qwen3-ASR, which local runs through llama.cpp
+//!   builtin     the recogniser and voices the device came with
 //!   expect      the words to expect, from the vault
 //!   hotwords    how Parakeet is told them
 //!
@@ -28,6 +29,7 @@
 //! missing. See `docs/plans/voice.md`.
 
 pub mod access;
+pub mod builtin;
 #[cfg(feature = "speech")]
 pub mod cleanup;
 pub mod decode;

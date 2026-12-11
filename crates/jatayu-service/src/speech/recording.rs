@@ -87,6 +87,7 @@ impl Hearing {
             TranscriberConfig::OpenAi { model }
             | TranscriberConfig::Google { model }
             | TranscriberConfig::Compatible { model, .. } => model.clone(),
+            TranscriberConfig::Builtin => access.config.transcriber.label(),
         };
         let transcriber = build_transcriber_for(access)?;
         Ok(Self {
