@@ -1701,8 +1701,10 @@ pub(super) const BRIEF_RUN: &str = "This is one of the briefs the app writes for
 /// message is the account of the run.
 pub(super) const DREAM_RUN: &str = "This is one of the app's own dreams, run while they are away. Nobody \
      is watching and nobody can answer a question, so do not ask one. What you make is saved \
-     as proposals and memories for them to accept or decline in the app; your final message is \
-     the account of this run, in the shape your instructions give.";
+     as proposals for them to accept or decline in the app, except your own memory of them, \
+     when their own tasks and blocks of time happen, and a driven goal's plan and review, which \
+     you change directly with a reason they can read and undo; your final message is the \
+     account of this run, in the shape your instructions give.";
 
 /// What a turn that carries a web page is told, in the turn's own note: where
 /// the person is asking from, what the page is, and what that makes it. In the

@@ -2448,7 +2448,7 @@ export const api = {
   newMemoryTopic: () => call('newMemoryTopic', {}),
   /** A summary rewritten here comes back pinned: the owner's words win. */
   saveMemoryTopic: (topic: MemoryTopic) => call('saveMemoryTopic', { topic }),
-  /** Its memories move to `into`, or back to the inbox. */
+  /** Its memories and subtopics move to `into`, or to its parent (the inbox, at the top). */
   deleteMemoryTopic: (id: MemoryTopicId, into: MemoryTopicId | null = null) =>
     call('deleteMemoryTopic', { id, into }),
   /** File one memory under a topic; `null` puts it back in the inbox. */

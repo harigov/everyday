@@ -139,8 +139,8 @@ pub struct SaveMemoryTopic {
 #[serde(rename_all = "camelCase")]
 pub struct DeleteMemoryTopic {
     pub id: MemoryTopicId,
-    /// Where its memories go: another topic, or (absent) back to the
-    /// unfiled ones every prompt carries.
+    /// Where its memories and subtopics go: another topic, or (absent) its
+    /// own parent -- the inbox and the top level, for a top topic.
     #[serde(default)]
     pub into: Option<MemoryTopicId>,
 }
@@ -584,7 +584,7 @@ async fn save_memory_topic(
 }
 
 /// Remove a topic, moving what was filed under it (and its subtopics) to
-/// `into`, or back to the unfiled memories.
+/// `into`, or to its parent.
 async fn delete_memory_topic(
     svc: Arc<Service>,
     _ctx: Ctx,
