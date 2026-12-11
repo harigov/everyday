@@ -400,6 +400,14 @@ fn workouts_count_on_the_day_each_started_by_their_own_measure_and_hidden_ones_n
     assert_eq!(days_of(&v, &minutes), [(d2, 70.0), (d1, 60.0)]);
     assert_eq!(days_of(&v, &km), [(d2, 12.5)]);
 
+    // Years back is more than Health reads at once, so it reaches as far as
+    // it can -- whatever the clocks did in between.
+    let years = ReadingQuery {
+        tracker_ids: vec![runs.id],
+        ..ReadingQuery::between(days_ago(&v, 1200), v.today())
+    };
+    assert_eq!(v.tracker_days(&years).unwrap().len(), 1);
+
     // Computed, so never logged to by hand.
     let err = v.save_reading(&Reading::on(runs.id, d2, 1.0)).unwrap_err();
     assert!(err.to_string().contains("worked out"), "{err}");

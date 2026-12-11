@@ -5,7 +5,7 @@
 use super::support::{call, call_err, ctx};
 use jatayu_core::agent::changes::{ChangeArea, ChangeQuery};
 use jatayu_core::agent::tools::{self, Drafting};
-use jatayu_core::agent::{AgentSettings, MemoryKind, MemoryOrigin};
+use jatayu_core::agent::{AgentSettings, Memory, MemoryKind, MemoryOrigin, PredictionTest};
 use serde_json::{Value, json};
 
 fn vault(dir: &std::path::Path) -> jatayu_core::Vault {
@@ -260,6 +260,49 @@ fn what_they_told_you_can_be_filed_but_never_merged_retired_or_made_a_judgment()
     // Merging needs two.
     let err = call_err(&v, "merge_memories", json!({ "memory_ids": [told_id(&v)], "text": "x" }));
     assert!(err.contains("two or more"), "{err}");
+}
+
+#[test]
+fn merging_keeps_how_a_kept_prediction_has_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let day = |d: i8| jiff::civil::date(2026, 9, d);
+    let mut tested = Memory::inferred("Likes quiet science fiction", day(1));
+    tested.prediction = Some("Would pick Arrival".into());
+    tested.raised_on = Some(day(3));
+    tested.tests = (1..=2)
+        .map(|d| PredictionTest { on: day(d), held: d == 2, note: format!("night {d}") })
+        .collect();
+    let other = Memory::inferred("Rewatches Blade Runner", day(1));
+    v.save_memory(&tested).unwrap();
+    v.save_memory(&other).unwrap();
+
+    let ids = json!([other.id.to_string(), tested.id.to_string()]);
+    let merged = merge(&v, json!({ "memory_ids": ids, "text": "Likes slow films" }));
+    assert_eq!(merged.prediction.as_deref(), Some("Would pick Arrival"));
+    assert_eq!(merged.tests.iter().map(|t| t.on).collect::<Vec<_>>(), [day(1), day(2)]);
+    assert_eq!(merged.raised_on, Some(day(3)));
+
+    // A new prediction starts with no record of its own.
+    let third = Memory::inferred("Loved Moon", day(1));
+    v.save_memory(&third).unwrap();
+    let merged = merge(
+        &v,
+        json!({
+            "memory_ids": [merged.id.to_string(), third.id.to_string()],
+            "text": "Likes slow films about being alone",
+            "prediction": "Would pick Solaris"
+        }),
+    );
+    assert!(merged.tests.is_empty(), "{:?}", merged.tests);
+    assert_eq!(merged.raised_on, Some(day(3)));
+}
+
+/// Merges in a conversation, and the memory it made.
+fn merge(v: &jatayu_core::Vault, args: Value) -> Memory {
+    let out = call(v, "merge_memories", args);
+    let id = out["id"].as_str().unwrap().to_string();
+    v.memories().unwrap().into_iter().find(|m| m.id.to_string() == id).unwrap()
 }
 
 fn told_id(v: &jatayu_core::Vault) -> String {

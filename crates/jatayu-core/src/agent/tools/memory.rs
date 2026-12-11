@@ -21,7 +21,7 @@ use crate::agent::changes::{Before, ChangeArea, MAX_CHANGE_SUMMARY_CHARS, Record
 use crate::agent::topics::{self, MAX_TOPIC_DEPTH, MemoryTopic};
 use crate::agent::{
     JournalSource, MAX_EVIDENCE, MAX_EVIDENCE_CHARS, MAX_MEMORY_CHARS, MAX_PREDICTION_CHARS,
-    Memory, MemoryKind, MemoryOrigin, PredictionTest,
+    MAX_TESTS, Memory, MemoryKind, MemoryOrigin, PredictionTest,
 };
 use crate::error::{Error, Result};
 use crate::id::{JournalId, MemoryId, MemoryTopicId};
@@ -1218,7 +1218,22 @@ fn run_merge_memories(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let mut merged = Memory::inferred(text.as_str(), ctx.today);
     merged.kind = kind;
     merged.evidence = evidence;
+    // How a prediction has done so far is what says whether to trust it, so
+    // it goes on with the prediction. Tests of one given up for another say
+    // nothing about the new one.
+    if prediction.is_some() {
+        merged.tests = sources
+            .iter()
+            .filter(|m| m.prediction == prediction)
+            .flat_map(|m| m.tests.iter().cloned())
+            .collect();
+        merged.tests.sort_by_key(|t| t.on);
+        let over = merged.tests.len().saturating_sub(MAX_TESTS);
+        merged.tests.drain(..over);
+    }
     merged.prediction = prediction;
+    // Already put to them once, in one wording or another.
+    merged.raised_on = sources.iter().filter_map(|m| m.raised_on).max();
     merged.topic_id = topic_id;
     merged.from_journal = sources.iter().find_map(|m| m.from_journal);
     merged.source_id = sources.iter().find_map(|m| m.source_id);

@@ -187,6 +187,28 @@ fn a_filed_memory_is_not_evicted_by_the_prompt_cap() {
 }
 
 #[test]
+fn a_topics_worth_of_memories_back_in_the_inbox_is_not_deleted_by_the_next_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let films = topic(&v, "Films", None);
+    let full = MAX_MEMORIES + 40;
+    for i in 0..full {
+        let m = Memory::new(format!("told {i}"));
+        v.save_memory(&m).unwrap();
+        v.file_memories(&[m.id], Some(films.id), None).unwrap();
+    }
+    v.delete_memory_topic(films.id, None).unwrap();
+
+    // One more makes room for itself, and an edit asks for none.
+    let mut one_more = Memory::new("one more");
+    let evicted = v.save_memory(&one_more).unwrap();
+    assert_eq!(evicted.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["told 0"]);
+    one_more.text = "one more, said better".into();
+    assert!(v.save_memory(&one_more).unwrap().is_empty());
+    assert_eq!(v.memories().unwrap().len(), full);
+}
+
+#[test]
 fn the_overall_cap_lets_go_of_the_oldest_supported_filed_inferred_ones() {
     let dir = tempfile::tempdir().unwrap();
     let v = vault(dir.path());
@@ -519,6 +541,54 @@ fn undoing_a_created_topic_with_its_memories_and_a_removed_topic() {
     v.undo_change(change.id).unwrap();
     assert!(v.memory_topics().unwrap().is_empty());
     assert_eq!(v.memories().unwrap()[0].topic_id, None);
+}
+
+#[test]
+fn undoing_a_removed_topic_is_refused_when_its_place_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let films = topic(&v, "Films", None);
+    let m = inferred(&v, "Likes Arrival");
+    v.file_memories(&[m.id], Some(films.id), None).unwrap();
+    let m = v.memories().unwrap().remove(0);
+    v.delete_memory_topic(films.id, None).unwrap();
+    let before =
+        vec![Before::MemoryTopic(Box::new(films.clone())), Before::Memory(Box::new(m.clone()))];
+    let change = v.record_change(None, draft(ChangeArea::Memory, before, vec![])).unwrap();
+
+    let again = topic(&v, "films", None);
+    let said = err(v.undo_change(change.id));
+    assert!(said.contains("another topic called"), "{said}");
+    assert_eq!(v.memory_topics().unwrap().len(), 1, "nothing was put back");
+    assert_eq!(v.memories().unwrap()[0].topic_id, None);
+
+    // Out of the way, it goes back.
+    v.delete_memory_topic(again.id, None).unwrap();
+    v.undo_change(change.id).unwrap();
+    assert_eq!(v.memories().unwrap()[0].topic_id, Some(films.id));
+}
+
+#[test]
+fn undoing_a_made_topic_moves_what_was_put_in_it_since_up_out_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let tastes = topic(&v, "Tastes", None);
+    let films = topic(&v, "Films", Some(&tastes));
+    let change = v
+        .record_change(
+            None,
+            draft(ChangeArea::Memory, vec![], vec![RecordRef::MemoryTopic(films.id)]),
+        )
+        .unwrap();
+    let scifi = topic(&v, "Science fiction", Some(&films));
+    let m = inferred(&v, "Likes Arrival");
+    v.file_memories(&[m.id], Some(films.id), None).unwrap();
+
+    v.undo_change(change.id).unwrap();
+    let topics = v.memory_topics().unwrap();
+    assert_eq!(topics.len(), 2);
+    assert_eq!(topics.iter().find(|t| t.id == scifi.id).unwrap().parent_id, Some(tastes.id));
+    assert_eq!(v.memories().unwrap()[0].topic_id, Some(tastes.id));
 }
 
 #[test]

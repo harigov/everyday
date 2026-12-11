@@ -9,6 +9,7 @@ mod support;
 use jatayu_core::agent::changes::{ChangeArea, ChangeQuery};
 use jatayu_core::agent::tools::{self, Drafting};
 use jatayu_core::proposal::ProposalSource;
+use jatayu_core::task::{BlockKind, BlockSubject, TimeBlock};
 use jatayu_core::{Journal, RoutineRunId, Task, Vault};
 use serde_json::{Value, json};
 use support::{ctx_drafting, vault};
@@ -241,6 +242,110 @@ fn a_block_is_moved_directly_only_when_the_call_is_about_time() {
     assert_eq!(out["action"], "proposed", "{out}");
 }
 
+/// A block of their own, an hour long, `days` from today (before it, when
+/// negative) at ten.
+fn a_block(v: &Vault, title: &str, days: i64) -> TimeBlock {
+    let day = day_from_now(v, days);
+    let start = day.at(10, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap().timestamp();
+    let mut b = TimeBlock::new(BlockSubject::Adhoc, start, 60, "UTC");
+    b.title = title.into();
+    b.local_date = day;
+    v.save_block(&b).unwrap();
+    v.block(b.id).unwrap()
+}
+
+fn day_from_now(v: &Vault, days: i64) -> jiff::civil::Date {
+    jiff::Timestamp::now()
+        .to_zoned(v.zone())
+        .date()
+        .checked_add(jiff::Span::new().days(days))
+        .unwrap()
+}
+
+#[test]
+fn a_planned_block_moved_into_the_past_is_a_proposal() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let (drafting, run_id) = a_run();
+    let block = a_block(&v, "Long run", 3);
+
+    let out = call(
+        &v,
+        &drafting,
+        "update_time_block",
+        json!({ "block_id": block.id.to_string(), "date": day_from_now(&v, -2).to_string() }),
+    )
+    .unwrap();
+    assert_eq!(out["action"], "proposed", "that would be time they never said they spent: {out}");
+    assert_eq!(v.block(block.id).unwrap().start, block.start);
+    assert_eq!(schedule_changes(&v, run_id), 0);
+}
+
+#[test]
+fn a_session_missed_this_week_is_moved_ahead_and_an_old_one_is_proposed() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let (drafting, run_id) = a_run();
+    let missed = a_block(&v, "Long run", -1);
+    assert_eq!(missed.kind, BlockKind::Actual, "the clock has settled it as time spent");
+
+    let ahead = day_from_now(&v, 2).to_string();
+    let out = call(
+        &v,
+        &drafting,
+        "update_time_block",
+        json!({ "block_id": missed.id.to_string(), "date": ahead, "why": "no run recorded" }),
+    )
+    .unwrap();
+    assert_eq!(out["action"], "updated", "{out}");
+    let moved = v.block(missed.id).unwrap();
+    assert_eq!((moved.kind, moved.local_date.to_string()), (BlockKind::Planned, ahead.clone()));
+
+    // Put back, it is the record it was.
+    let change =
+        v.changes(&ChangeQuery { run_id: Some(run_id), ..Default::default() }).unwrap().remove(0);
+    v.undo_change(change.id).unwrap();
+    let back = v.block(missed.id).unwrap();
+    assert_eq!((back.kind, back.start), (BlockKind::Actual, missed.start));
+
+    let old = a_block(&v, "Long run", -20);
+    let out = call(
+        &v,
+        &drafting,
+        "update_time_block",
+        json!({ "block_id": old.id.to_string(), "date": ahead }),
+    )
+    .unwrap();
+    assert_eq!(out["action"], "proposed", "{out}");
+}
+
+#[test]
+fn an_unattended_edit_is_logged_as_what_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let routine = support::ctx(&v).with_unattended(true);
+    let task = a_task(&v, "Draft the plan", "2030-06-04");
+    let block = a_block(&v, "Reading", 3);
+    let summary = |tool: &str, args: Value| {
+        tools::dispatch(&routine, tool, &args).unwrap();
+        v.changes(&ChangeQuery::default()).unwrap().remove(0).summary
+    };
+
+    let id = task.id.to_string();
+    let said = summary("update_task", json!({ "task_id": id, "title": "Draft the Q1 plan" }));
+    assert_eq!(said, "Renamed \u{201c}Draft the plan\u{201d} to \u{201c}Draft the Q1 plan\u{201d}");
+    let said = summary("update_task", json!({ "task_id": id, "priority": "high" }));
+    assert_eq!(said, "Edited \u{201c}Draft the Q1 plan\u{201d}");
+    let said = summary("update_task", json!({ "task_id": id, "status": "done" }));
+    assert_eq!(said, "Finished \u{201c}Draft the Q1 plan\u{201d}");
+
+    let id = block.id.to_string();
+    let said = summary("update_time_block", json!({ "block_id": id, "end_time": "12:00" }));
+    assert!(said.starts_with("Changed \u{201c}Reading\u{201d}"), "{said}");
+    let said = summary("update_time_block", json!({ "block_id": id, "label": "Writing" }));
+    assert!(said.starts_with("Changed what the time"), "{said}");
+}
+
 #[test]
 fn undoing_a_move_puts_the_task_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -320,6 +425,17 @@ fn a_run_working_unasked_reads_only_journals_opened_to_it() {
     assert!(err.contains("has not opened"), "{err}");
 
     let found = call(&v, &drafting, "search", json!({ "query": "rowing" })).unwrap();
+    assert_eq!(found["count"], 1, "{found}");
+    // However few are asked for, a closed journal's entries never take the
+    // place of one it may read.
+    for _ in 0..4 {
+        support::call(
+            &v,
+            "create_entry",
+            json!({ "journal_id": closed.id.to_string(), "body": "rowing rowing", "date": "2030-06-02" }),
+        );
+    }
+    let found = call(&v, &drafting, "search", json!({ "query": "rowing", "limit": 1 })).unwrap();
     assert_eq!(found["count"], 1, "{found}");
 }
 

@@ -432,45 +432,56 @@ impl Vault {
     /// moment a newer one arrives. Past [`MAX_ALL_MEMORIES`] in all, the
     /// oldest-supported filed memories nothing protects go.
     ///
+    /// A write makes room for itself and no more: one memory goes from a
+    /// group this one joined, and none from a group it was already in. A
+    /// group can be far over its cap without a write -- removing a topic
+    /// leaves everything in it unfiled at once -- and trimming it to the cap
+    /// then would delete a topic's worth of what somebody said. The prompt
+    /// reads only the newest of a group anyway, and a dream files the rest.
+    ///
     /// Returns every memory evicted, so a caller can say what it forgot.
     pub fn save_memory(&self, memory: &Memory) -> Result<Vec<Memory>> {
         self.writable()?;
         memory.validate()?;
+        let before = self.memories()?.into_iter().find(|m| m.id == memory.id);
         self.with_agent(|a| a.put_memory(memory))?;
         self.wrote(RecordKind::Memory, memory.id);
+        let joined =
+            |group: fn(&Memory) -> bool| group(memory) && !before.as_ref().is_some_and(group);
 
         let existing = self.memories()?;
 
         // Oldest-written first, which is the order `memories()` already
         // returns -- filtering preserves it.
-        let told_and_confirmed: Vec<Memory> = existing
-            .iter()
-            .filter(|m| {
-                m.in_every_prompt()
-                    && matches!(m.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed)
-            })
-            .cloned()
-            .collect();
-        let mut evicted = self.evict_over_cap(told_and_confirmed, MAX_MEMORIES, memory.id)?;
+        let mut evicted = Vec::new();
+        let told: fn(&Memory) -> bool = |m| {
+            m.in_every_prompt() && matches!(m.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed)
+        };
+        if joined(told) {
+            let group = existing.iter().filter(|m| told(m)).cloned().collect();
+            evicted.extend(self.evict_one_over_cap(group, MAX_MEMORIES, memory.id)?);
+        }
 
         // Oldest-*supported* first, not oldest-written. `None` sorts before
         // any `Some`, which is exactly "a memory nothing has confirmed yet
         // counts as the oldest".
-        let mut inferred: Vec<Memory> = existing
-            .iter()
-            .filter(|m| m.in_every_prompt() && m.origin == MemoryOrigin::Inferred)
-            .cloned()
-            .collect();
-        inferred.sort_by(oldest_supported_first);
-        evicted.extend(self.evict_over_cap(inferred, MAX_INFERRED, memory.id)?);
+        let inferred: fn(&Memory) -> bool =
+            |m| m.in_every_prompt() && m.origin == MemoryOrigin::Inferred;
+        if joined(inferred) {
+            let mut group: Vec<Memory> = existing.iter().filter(|m| inferred(m)).cloned().collect();
+            group.sort_by(oldest_supported_first);
+            evicted.extend(self.evict_one_over_cap(group, MAX_INFERRED, memory.id)?);
+        }
 
-        let rejected: Vec<Memory> =
-            existing.iter().filter(|m| m.origin == MemoryOrigin::Rejected).cloned().collect();
-        evicted.extend(self.evict_over_cap(rejected, MAX_REJECTED, memory.id)?);
+        let rejected: fn(&Memory) -> bool = |m| m.origin == MemoryOrigin::Rejected;
+        if joined(rejected) {
+            let group = existing.iter().filter(|m| rejected(m)).cloned().collect();
+            evicted.extend(self.evict_one_over_cap(group, MAX_REJECTED, memory.id)?);
+        }
 
         // The bound on storage: only filed memories are let go for it.
         let left = existing.len() - evicted.len();
-        if left > MAX_ALL_MEMORIES {
+        if before.is_none() && left > MAX_ALL_MEMORIES {
             let mut filed: Vec<Memory> = existing
                 .iter()
                 .filter(|m| {
@@ -482,42 +493,32 @@ impl Vault {
                 .cloned()
                 .collect();
             filed.sort_by(oldest_supported_first);
-            // `evict_over_cap` keeps the first `cap` and drops the rest of
-            // the group, so the cap is what remains of the group.
             let cap = filed.len().saturating_sub(left - MAX_ALL_MEMORIES);
-            evicted.extend(self.evict_over_cap(filed, cap, memory.id)?);
+            evicted.extend(self.evict_one_over_cap(filed, cap, memory.id)?);
         }
 
         Ok(evicted)
     }
 
-    /// Delete whatever in `group` is over `cap`, oldest first as `group` is
-    /// already ordered, skipping anything protected and `keep`. Shared by the
-    /// groups [`Vault::save_memory`] trims -- each passes its own
-    /// notion of "oldest first" in and gets the same arithmetic back.
-    fn evict_over_cap(
+    /// Delete the first of `group` when it is over `cap` -- the oldest, as
+    /// `group` is already ordered -- skipping anything pinned and `keep`.
+    /// Shared by the groups [`Vault::save_memory`] trims: each passes its own
+    /// notion of "oldest first" in.
+    fn evict_one_over_cap(
         &self,
         group: Vec<Memory>,
         cap: usize,
         keep: MemoryId,
-    ) -> Result<Vec<Memory>> {
+    ) -> Result<Option<Memory>> {
         if group.len() <= cap {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        let over = group.len() - cap;
-        let mut evicted = Vec::new();
-        for m in group {
-            if evicted.len() == over {
-                break;
-            }
-            if m.pinned || m.id == keep {
-                continue;
-            }
-            self.with_agent(|a| a.delete_memory(m.id))?;
-            self.wrote(RecordKind::Memory, m.id);
-            evicted.push(m);
-        }
-        Ok(evicted)
+        let Some(m) = group.into_iter().find(|m| !m.pinned && m.id != keep) else {
+            return Ok(None);
+        };
+        self.with_agent(|a| a.delete_memory(m.id))?;
+        self.wrote(RecordKind::Memory, m.id);
+        Ok(Some(m))
     }
 
     /// Change who stands behind a memory: confirm an inferred one, agree

@@ -306,7 +306,9 @@ impl Vault {
     /// Workouts per day, for each tracker's own activity (or every one):
     /// how many, their minutes, or their kilometres, on the day each started
     /// in this vault's time zone. Hidden workouts never count, and a day with
-    /// nothing has no row. Reaches back at most as far as Health will read.
+    /// nothing has no row. Reaches back nearly as far as Health will read: a
+    /// day short of it, because Health measures the span in hours and a clock
+    /// change can make a span of days an hour longer than its days.
     fn workout_days(
         &self,
         trackers: &[&Tracker],
@@ -316,7 +318,7 @@ impl Vault {
         let today = jiff::Timestamp::now().to_zoned(tz.clone()).date();
         let to = window.to.min(today);
         let from = window.from.max(
-            to.checked_sub(jiff::Span::new().days(crate::health::MAX_RANGE_DAYS - 1)).unwrap_or(to),
+            to.checked_sub(jiff::Span::new().days(crate::health::MAX_RANGE_DAYS - 2)).unwrap_or(to),
         );
         if from > to {
             return Ok(Vec::new());

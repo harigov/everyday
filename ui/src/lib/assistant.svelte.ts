@@ -92,6 +92,7 @@ class AssistantState {
   #loaded = false
   /** Whether the topics have been read, so a change to one is worth reading. */
   #topicsLoaded = false
+  #changesLoaded = false
   /** The newest whole reload of them while it is in the air, for a one-run
    *  patch to wait on. */
   #standing: Promise<void> | null = null
@@ -120,6 +121,7 @@ class AssistantState {
     this.topics = []
     this.changes = []
     this.#topicsLoaded = false
+    this.#changesLoaded = false
     this.didView = 'runs'
     this.changeArea = null
     this.templates = []
@@ -247,6 +249,10 @@ class AssistantState {
     // A topic renamed, moved or rewritten elsewhere -- a dream's, mostly.
     if (this.#topicsLoaded && changes.some((c) => c.kind === 'memoryTopic')) {
       void this.refreshTopics()
+    }
+    // Something moved while the log is being read: the new line, and its Undo.
+    if (this.#changesLoaded && changes.some((c) => c.kind === 'change')) {
+      void this.refreshChanges()
     }
     if (!this.#onScreen()) {
       void this.refreshCount()
@@ -714,7 +720,9 @@ class AssistantState {
     const epoch = this.#epoch
     try {
       const changes = await api.assistantChanges({ includeUndone: true, limit: 200 })
-      if (epoch === this.#epoch) this.changes = changes
+      if (epoch !== this.#epoch) return
+      this.changes = changes
+      this.#changesLoaded = true
     } catch (e) {
       if (isLocked(e)) return
       await handle(e)

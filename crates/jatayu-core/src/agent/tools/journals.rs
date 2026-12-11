@@ -561,7 +561,17 @@ fn run_search(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         check_readable(ctx, id)?;
     }
     let readable = readable_journals(ctx)?;
-    let mut hits = ctx.vault.search(args.str("query")?, scope, args.limit() as usize)?;
+    // Unasked, entries of a journal not opened to it are not found, and are
+    // left out before the limit so they never take the place of one that is.
+    let mut hits = ctx.vault.search_where(
+        args.str("query")?,
+        scope,
+        args.limit() as usize,
+        |found| match (found, &readable) {
+            (Found::Entry { journal_id, .. }, Some(readable)) => readable.contains(journal_id),
+            _ => true,
+        },
+    )?;
     let own = ctx.vault.assistant_journal()?.map(|j| j.id);
     // Every summary in one read, not a note per hit: a summary is what the
     // list tool reads, already carries who started the note, and is the
@@ -575,13 +585,6 @@ fn run_search(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     // What the assistant wrote is left out for a caller kept from a domain it
     // could have quoted -- and so is the *finding* of it: a search that says
     // which of its notes contain a word reads them a letter at a time.
-    // Unasked, entries of a journal not opened to it are not found either.
-    if let Some(readable) = &readable {
-        hits.retain(|h| match h.found {
-            Found::Entry { journal_id, .. } => readable.contains(&journal_id),
-            Found::Note { .. } => true,
-        });
-    }
     let before = hits.len();
     if ctx.hides_assistants_writing() {
         hits.retain(|h| match h.found {

@@ -140,8 +140,22 @@ impl Vault {
     /// found wherever it was written down. [`SearchScope`] narrows it when
     /// the asking is from inside one app.
     pub fn search(&self, query: &str, scope: SearchScope, limit: usize) -> Result<Vec<SearchHit>> {
+        self.search_where(query, scope, limit, |_| true)
+    }
+
+    /// As [`Vault::search`], over only the records `keep` says yes to -- see
+    /// [`crate::search::SearchIndex::search_where`].
+    pub fn search_where(
+        &self,
+        query: &str,
+        scope: SearchScope,
+        limit: usize,
+        keep: impl Fn(&crate::search::Found) -> bool,
+    ) -> Result<Vec<SearchHit>> {
         self.index_ready()?;
-        self.read(|u| Ok(u.index.read(|i| i.search_in(query, scope, limit)).unwrap_or_default()))
+        self.read(|u| {
+            Ok(u.index.read(|i| i.search_where(query, scope, limit, &keep)).unwrap_or_default())
+        })
     }
 
     pub fn suggest_terms(&self, prefix: &str, limit: usize) -> Result<Vec<String>> {

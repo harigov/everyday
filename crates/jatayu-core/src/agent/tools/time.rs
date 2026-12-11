@@ -426,9 +426,21 @@ fn plans_block_directly(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
         && direct_moves_left(ctx)
 }
 
-/// [`Tool::direct_when`] for `update_time_block`: a planned block given
-/// another day or time and nothing more -- not what it is for, which is what
-/// the block says.
+/// How many days back a session may have ended and still be moved directly:
+/// the week it was missed in.
+const MISSED_DAYS: i64 = 7;
+
+/// [`Tool::direct_when`] for `update_time_block`: time set aside given
+/// another day or time still to come, and nothing more -- not what it is for,
+/// which is what the block says.
+///
+/// Where it lands has to be ahead: the vault reads a block that has ended as
+/// time spent, so moving one into the past would put hours in the person's
+/// record that only they can say they spent. A block that ended within the
+/// last [`MISSED_DAYS`] may be moved all the same, though it reads as spent:
+/// it is how a session that did not happen is put back on the week, and it
+/// takes time out of the record rather than adding any. Whatever is older is
+/// history, and proposed.
 fn moves_block_directly(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
     let times = ["date", "start_time", "end_time"];
     let mut allowed = vec!["block_id", super::WHY_ARG];
@@ -437,7 +449,13 @@ fn moves_block_directly(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
         return false;
     }
     let Ok(Some(id)) = args.opt_id::<BlockId>("block_id", "time block") else { return false };
-    ctx.vault.block(id).is_ok_and(|b| b.kind == BlockKind::Planned) && direct_moves_left(ctx)
+    let Ok(block) = ctx.vault.block(id) else { return false };
+    let now = ctx.now().timestamp();
+    let recent = block.kind == BlockKind::Planned
+        || block.end >= now - jiff::SignedDuration::from_hours(MISSED_DAYS * 24);
+    recent
+        && apply_update_block_args(ctx, args, block).is_ok_and(|(b, _)| b.start >= now)
+        && direct_moves_left(ctx)
 }
 
 fn run_create_block(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
@@ -561,7 +579,17 @@ fn run_update_block(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let when = |b: &TimeBlock| {
         format!("{} {}", long_day(b.local_date), b.start.to_zoned(zone.clone()).strftime("%H:%M"))
     };
-    let summary = format!("Moved \u{201c}{name}\u{201d} from {} to {}", when(&was), when(&block));
+    let summary = if was.start != block.start {
+        format!("Moved \u{201c}{name}\u{201d} from {} to {}", when(&was), when(&block))
+    } else if was.end != block.end {
+        format!(
+            "Changed \u{201c}{name}\u{201d} on {} to {}",
+            when(&block),
+            length_in_words(block.minutes())
+        )
+    } else {
+        format!("Changed what the time on {} is for: \u{201c}{name}\u{201d}", when(&block))
+    };
     super::log_change(
         ctx,
         args,

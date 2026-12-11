@@ -910,7 +910,7 @@ fn run_update_task(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
         ctx,
         args,
         ChangeArea::Schedule,
-        task_move_summary(&before, &t),
+        task_change_summary(&before, &t),
         vec![Before::Task(Box::new(before.clone()))],
         Vec::new(),
     )?;
@@ -983,9 +983,21 @@ fn moves_task_directly(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
     task.assignee == Assignee::Owner && task.status.is_open() && direct_moves_left(ctx)
 }
 
-/// The line the change log shows for a task moved on its own.
-fn task_move_summary(before: &Task, after: &Task) -> String {
+/// The line the change log shows for a task changed on its own: what became
+/// of it first, then when it is, then whatever else was edited.
+fn task_change_summary(before: &Task, after: &Task) -> String {
     let title = &after.title;
+    if before.status != after.status {
+        let became = match after.status {
+            TaskStatus::Done => return format!("Finished \u{201c}{title}\u{201d}"),
+            TaskStatus::Cancelled => return format!("Cancelled \u{201c}{title}\u{201d}"),
+            TaskStatus::Backlog => "backlog",
+            TaskStatus::Todo => "to do",
+            TaskStatus::Doing => "in progress",
+            TaskStatus::Blocked => "blocked",
+        };
+        return format!("Marked \u{201c}{title}\u{201d} as {became}");
+    }
     if before.due_date != after.due_date {
         return match (before.due_date, after.due_date) {
             (Some(from), Some(to)) => {
@@ -1007,7 +1019,13 @@ fn task_move_summary(before: &Task, after: &Task) -> String {
             None => format!("Took the start date off \u{201c}{title}\u{201d}"),
         };
     }
-    format!("Changed the reminder on \u{201c}{title}\u{201d}")
+    if before.next_reminder() != after.next_reminder() {
+        return format!("Changed the reminder on \u{201c}{title}\u{201d}");
+    }
+    if before.title != after.title {
+        return format!("Renamed \u{201c}{}\u{201d} to \u{201c}{title}\u{201d}", before.title);
+    }
+    format!("Edited \u{201c}{title}\u{201d}")
 }
 
 /// The reminder `remind_time` and `remind_date` ask for, as a moment: that

@@ -296,8 +296,10 @@ hear what they make of it.\n\n\
 6. Drive their driven goals. For each goal the digest shows you driving: are this week's \
 sessions in the calendar, at times that will really happen? Put missing ones in with \
 create_time_block, filed under the goal, in free stretches in waking hours. Did yesterday's \
-session happen? When it did not, move it to the next stretch that fits -- or, when it cannot \
-fit this week, change the plan rather than pretending. Read the plan before you change \
+session happen? When it did not, move it to the next stretch that fits with update_time_block \
+-- or, when it cannot fit this week, change the plan rather than pretending. A session that has \
+passed counts as time they spent until it is moved, so move one only when something shows it did \
+not happen: nothing recorded where it would be, or their own words. Read the plan before you change \
 anything (goal_progress). A goal still in kickoff has no plan to drive: plan to have the \
 kickoff conversation instead.\n\n\
 7. Prepare. Choose at most three things they keep putting off and make each easier: find what \

@@ -10,9 +10,11 @@ use crate::agent::changes::{
 };
 use crate::agent::topics::{self as topic_tree, MemoryTopic};
 use crate::error::{Error, Result};
-use crate::id::{ChangeId, RoutineRunId};
+use crate::id::{ChangeId, MemoryTopicId, RoutineRunId};
 use crate::record::RecordKind;
+use crate::timestamped::Timestamped;
 use jiff::Timestamp;
+use std::collections::HashMap;
 
 /// The longest the reason a change gives may be.
 const MAX_CHANGE_WHY_CHARS: usize = 600;
@@ -99,27 +101,20 @@ impl Vault {
             }
         }
 
-        // Topics first, parents before the children under them, so a memory
-        // put back finds its topic.
-        let topics: Vec<&MemoryTopic> = change
-            .before
-            .iter()
-            .filter_map(|b| if let Before::MemoryTopic(t) = b { Some(&**t) } else { None })
-            .collect();
-        let depths: Vec<usize> = topics.iter().map(|t| ancestors_among(&topics, t)).collect();
-        let mut topics: Vec<(usize, &MemoryTopic)> = depths.into_iter().zip(topics).collect();
-        topics.sort_by_key(|(d, _)| *d);
-        let mut known: Vec<crate::id::MemoryTopicId> =
-            self.memory_topics()?.iter().map(|t| t.id).collect();
-        for (_, t) in topics {
-            let mut t = t.clone();
-            // A parent that has gone since leaves the topic at the top.
-            if t.parent_id.is_some_and(|p| !known.contains(&p)) {
-                t.parent_id = None;
-            }
-            self.with_agent(|a| a.put_memory_topic(&t))?;
+        // The topics as this leaves them, worked out and checked before a
+        // thing is written: the dream, or the person, may have made another
+        // of the same name since, or put something under one of these.
+        let now = self.memory_topics()?;
+        let tree = topics_after_undo(&now, &change)?;
+        let known: Vec<MemoryTopicId> = tree.topics.iter().map(|t| t.id).collect();
+        // Parents before the children under them, so a memory put back finds
+        // its topic.
+        let mut topics: Vec<&MemoryTopic> =
+            tree.topics.iter().filter(|t| now.iter().find(|n| n.id == t.id) != Some(*t)).collect();
+        topics.sort_by_key(|t| topic_tree::depth(&tree.topics, t.id));
+        for t in topics {
+            self.with_agent(|a| a.put_memory_topic(t))?;
             self.wrote(RecordKind::MemoryTopic, t.id);
-            known.push(t.id);
         }
         for b in &change.before {
             match b {
@@ -150,9 +145,8 @@ impl Vault {
             }
         }
 
-        // What it made goes: memories and the rest first, then topics from
-        // the deepest up, so nothing is left under a topic that is gone.
-        let mut made_topics = Vec::new();
+        // What it made goes: memories and the rest first, then topics, once
+        // what is still filed under them has moved up out of them.
         for record in &change.created {
             match *record {
                 RecordRef::Memory(id) => {
@@ -161,7 +155,7 @@ impl Vault {
                         self.wrote(RecordKind::Memory, id);
                     }
                 }
-                RecordRef::MemoryTopic(id) => made_topics.push(id),
+                RecordRef::MemoryTopic(_) => {}
                 RecordRef::Task(id) => {
                     if self.task(id).is_ok() {
                         self.delete_task(id)?;
@@ -184,11 +178,16 @@ impl Vault {
                 }
             }
         }
-        let all = self.memory_topics()?;
-        made_topics.sort_by_key(|id| std::cmp::Reverse(topic_tree::depth(&all, *id)));
-        for id in made_topics {
-            if self.memory_topics()?.iter().any(|t| t.id == id) {
-                self.delete_memory_topic(id, None)?;
+        if !tree.gone.is_empty() {
+            for mut m in self.memories()? {
+                let Some(up) = m.topic_id.and_then(|t| tree.gone.get(&t)) else { continue };
+                m.topic_id = *up;
+                m.touch();
+                self.put_memory_raw(&m)?;
+            }
+            for id in tree.gone.keys() {
+                self.with_agent(|a| a.delete_memory_topic(*id))?;
+                self.wrote(RecordKind::MemoryTopic, *id);
             }
         }
 
@@ -324,21 +323,85 @@ impl Vault {
     }
 }
 
-/// How many of `topics` sit above `t`: the order parents come before
-/// children in.
-fn ancestors_among(topics: &[&MemoryTopic], t: &MemoryTopic) -> usize {
-    let mut n = 0;
-    let mut at = t.parent_id;
-    for _ in 0..=topic_tree::MAX_TOPIC_DEPTH + 1 {
-        match at.and_then(|id| topics.iter().find(|x| x.id == id)) {
-            Some(parent) => {
-                n += 1;
-                at = parent.parent_id;
-            }
-            None => break,
+/// The topics as undoing a change leaves them.
+struct TreeAfter {
+    topics: Vec<MemoryTopic>,
+    /// The topics the change made, which go, each with the topic its contents
+    /// move up to: the nearest above it that stays, or none -- the inbox, and
+    /// the top level.
+    gone: HashMap<MemoryTopicId, Option<MemoryTopicId>>,
+}
+
+/// Works out [`TreeAfter`] from the topics as they are `now`, refusing an
+/// undo that would break the tree's rules -- the ones
+/// [`Vault::save_memory_topic`] keeps -- because of what has been done to it
+/// since.
+fn topics_after_undo(now: &[MemoryTopic], change: &Change) -> Result<TreeAfter> {
+    let mut topics = now.to_vec();
+    for b in &change.before {
+        let Before::MemoryTopic(old) = b else { continue };
+        match topics.iter_mut().find(|t| t.id == old.id) {
+            Some(t) => *t = (**old).clone(),
+            None => topics.push((**old).clone()),
         }
     }
-    n
+
+    let made: Vec<MemoryTopicId> = change
+        .created
+        .iter()
+        .filter_map(|r| if let RecordRef::MemoryTopic(id) = r { Some(*id) } else { None })
+        .filter(|id| now.iter().any(|t| t.id == *id))
+        .collect();
+    let stays_above = |id: MemoryTopicId| {
+        let mut at = Some(id);
+        for _ in 0..=topics.len() {
+            let here = at.and_then(|id| topics.iter().find(|t| t.id == id))?;
+            if !made.contains(&here.id) {
+                return Some(here.id);
+            }
+            at = here.parent_id;
+        }
+        None
+    };
+    let gone: HashMap<_, _> = made.iter().map(|id| (*id, stays_above(*id))).collect();
+    // A parent that has gone since leaves the topic at the top.
+    let parents: Vec<Option<MemoryTopicId>> =
+        topics.iter().map(|t| t.parent_id.and_then(stays_above)).collect();
+    for (t, parent) in topics.iter_mut().zip(parents) {
+        t.parent_id = parent;
+    }
+    topics.retain(|t| !gone.contains_key(&t.id));
+
+    let refused = |why: String| {
+        Err(Error::Invalid(format!(
+            "the topics have changed since, so this cannot be undone: {why}"
+        )))
+    };
+    // What was already there was already within the rules, so whatever breaks
+    // one now comes of putting these back.
+    if topics.len() > topic_tree::MAX_TOPICS && topics.len() > now.len() {
+        return refused(format!("there are already {} topics", topic_tree::MAX_TOPICS));
+    }
+    for (i, t) in topics.iter().enumerate() {
+        if topic_tree::depth(&topics, t.id) > topic_tree::MAX_TOPIC_DEPTH {
+            return refused(format!(
+                "\u{201c}{}\u{201d} would be more than {} deep",
+                t.name.trim(),
+                topic_tree::MAX_TOPIC_DEPTH
+            ));
+        }
+        let twin = topics[..i].iter().any(|other| {
+            other.parent_id == t.parent_id
+                && other.name.trim().to_lowercase() == t.name.trim().to_lowercase()
+        });
+        if twin {
+            return refused(format!(
+                "there is another topic called \u{201c}{}\u{201d} in the same place",
+                t.name.trim()
+            ));
+        }
+    }
+    Ok(TreeAfter { topics, gone })
 }
 
 /// `s` cut to `max` characters, with an ellipsis when it was cut.
