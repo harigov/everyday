@@ -38,7 +38,14 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use jatayu_service::desk::Abilities;
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use jatayu_service::desk::{
+    Abilities, DeskSetting, InstalledApp, MediaAction, NowPlaying, Volume, VolumeChange,
+};
+use tauri::AppHandle;
+
+use super::off_thread;
 
 /// What this desktop can do, found out by looking.
 pub(super) fn abilities() -> Abilities {
@@ -58,6 +65,52 @@ pub(super) fn abilities() -> Abilities {
         lock: bus,
         copy: true,
     }
+}
+
+/// The applications this desktop lists.
+pub(super) fn installed_apps() -> BoxFuture<'static, Result<Vec<InstalledApp>, String>> {
+    async { off_thread(|| Ok(apps::installed())).await }.boxed()
+}
+
+/// Start the application `id`, which the caller has checked is listed.
+pub(super) fn launch_app(app: AppHandle, id: String) -> BoxFuture<'static, Result<(), String>> {
+    async move { apps::launch(&app, id).await }.boxed()
+}
+
+/// Control the music player.
+pub(super) fn control_media(
+    _app: AppHandle,
+    action: MediaAction,
+) -> BoxFuture<'static, Result<Option<NowPlaying>, String>> {
+    media::control(action).boxed()
+}
+
+/// Change the output volume.
+pub(super) fn change_volume(change: VolumeChange) -> BoxFuture<'static, Result<Volume, String>> {
+    async move { off_thread(move || volume::change(change)).await }.boxed()
+}
+
+/// Apply a desktop setting.
+pub(super) fn apply_setting(
+    setting: DeskSetting,
+    on: Option<bool>,
+) -> BoxFuture<'static, Result<bool, String>> {
+    async move { off_thread(move || settings::apply(setting, on)).await }.boxed()
+}
+
+/// Lock the screen.
+pub(super) fn lock_screen() -> BoxFuture<'static, Result<(), String>> {
+    lock::lock().boxed()
+}
+
+/// Mute or unmute the microphone. Blocking.
+pub(super) fn set_input_muted(muted: bool) -> Result<(), String> {
+    volume::set_input_muted(muted)
+}
+
+/// Whether the microphone is muted. Blocking.
+pub(super) fn input_muted() -> Result<bool, String> {
+    volume::input_muted()
 }
 
 /// Is there a session bus to talk on?

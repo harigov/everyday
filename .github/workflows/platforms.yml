@@ -66,11 +66,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # The version `rust-toolchain.toml` pins, with its components: a target or
+      # component added to any other toolchain is not the one cargo uses here.
       - name: Rust toolchain
         run: |
           set -euo pipefail
-          rustup toolchain install stable --profile minimal --no-self-update --component clippy
-          rustup default stable
+          rustup toolchain install --profile minimal --no-self-update
           rustc --version
 
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -129,9 +130,8 @@ jobs:
       - name: Rust toolchain
         run: |
           set -euo pipefail
-          rustup toolchain install stable --profile minimal --no-self-update --component clippy \
-            --target aarch64-apple-ios
-          rustup default stable
+          rustup toolchain install --profile minimal --no-self-update
+          rustup target add aarch64-apple-ios
           rustc --version
           xcodebuild -version
 
@@ -159,9 +159,8 @@ jobs:
       - name: Rust toolchain
         run: |
           set -euo pipefail
-          rustup toolchain install stable --profile minimal --no-self-update --component clippy \
-            --target aarch64-linux-android
-          rustup default stable
+          rustup toolchain install --profile minimal --no-self-update
+          rustup target add aarch64-linux-android
           rustc --version
 
       # The versions `docs/mobile.md` builds with. The SDK itself is on the

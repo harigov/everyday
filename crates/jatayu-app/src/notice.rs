@@ -77,28 +77,7 @@ pub async fn post_notification(
 
 /// [`show`] with no buttons, answering whether the desktop took it.
 async fn deliver(app: &AppHandle, key: &str, summary: &str, body: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let (done, answer) = tokio::sync::oneshot::channel();
-        linux::send(
-            app,
-            linux::Cmd::Show {
-                key: key.to_string(),
-                summary: summary.to_string(),
-                body: body.to_string(),
-                actions: Vec::new(),
-                alert: false,
-                done: Some(done),
-            },
-        );
-        answer.await.unwrap_or(false)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        use tauri_plugin_notification::NotificationExt;
-        let _ = key;
-        app.notification().builder().title(summary).body(body).show().is_ok()
-    }
+    platform::deliver(app, key, summary, body).await
 }
 
 #[cfg(desktop)]
@@ -111,28 +90,7 @@ async fn deliver(app: &AppHandle, key: &str, summary: &str, body: &str) -> bool 
 /// silent, because the offer is also in the window and the tray, and a
 /// desktop with no daemon has nowhere to put this at all.
 pub fn show(app: &AppHandle, key: &str, summary: &str, body: &str, actions: &[(&str, &str)]) {
-    #[cfg(target_os = "linux")]
-    linux::send(
-        app,
-        linux::Cmd::Show {
-            key: key.to_string(),
-            summary: summary.to_string(),
-            body: body.to_string(),
-            actions: actions.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
-            alert: false,
-            done: None,
-        },
-    );
-    #[cfg(not(target_os = "linux"))]
-    {
-        use tauri_plugin_notification::NotificationExt;
-        // No buttons to give: see the module doc. `key` and `actions` have
-        // nothing to attach to.
-        let _ = (key, actions);
-        if let Err(e) = app.notification().builder().title(summary).body(body).show() {
-            tracing::debug!(error = %e, "a notification could not be shown");
-        }
-    }
+    platform::show(app, key, summary, body, actions);
 }
 
 #[cfg(desktop)]
@@ -145,20 +103,7 @@ pub fn show(app: &AppHandle, key: &str, summary: &str, body: &str, actions: &[(&
 /// the plain notification [`show`] raises, which the platform decides the
 /// manners of.
 pub fn alarm(app: &AppHandle, key: &str, summary: &str, body: &str) {
-    #[cfg(target_os = "linux")]
-    linux::send(
-        app,
-        linux::Cmd::Show {
-            key: key.to_string(),
-            summary: summary.to_string(),
-            body: body.to_string(),
-            actions: Vec::new(),
-            alert: true,
-            done: None,
-        },
-    );
-    #[cfg(not(target_os = "linux"))]
-    show(app, key, summary, body, &[]);
+    platform::alarm(app, key, summary, body);
 }
 
 /// How loudly a notification asks to be noticed, as the freedesktop
@@ -196,10 +141,7 @@ impl Alert {
 /// Take the notification for `key` down, if it is up. A no-op off Linux,
 /// where the plain notification this module raises cannot be recalled.
 pub fn withdraw(app: &AppHandle, key: &str) {
-    #[cfg(target_os = "linux")]
-    linux::send(app, linux::Cmd::Withdraw { key: key.to_string() });
-    #[cfg(not(target_os = "linux"))]
-    let _ = (app, key);
+    platform::withdraw(app, key);
 }
 
 /// `org.freedesktop.Notifications` `Notify`'s flat action list: key, label,
@@ -262,8 +204,16 @@ fn escape_markup(text: &str) -> String {
     out
 }
 
+/// The system's side: Linux posts to the session bus itself, every other
+/// system (macOS, Windows, iOS and Android) goes through the plugin.
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(not(target_os = "linux"))]
+mod plugin;
+#[cfg(not(target_os = "linux"))]
+use plugin as platform;
 
 #[cfg(test)]
 mod tests {
@@ -296,6 +246,7 @@ mod tests {
                     walk(&path, offenders);
                 } else if path.extension().is_some_and(|e| e == "rs")
                     && path.file_name().is_some_and(|n| n != "notice.rs")
+                    && !path.ends_with("notice/plugin.rs")
                     && std::fs::read_to_string(&path).unwrap().contains(".notification()")
                 {
                     offenders.push(path.display().to_string());

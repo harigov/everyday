@@ -7,7 +7,7 @@
 //! opened a microphone that heard nothing. Android has no such step; its
 //! permission is all (`MainActivity.kt`).
 //!
-//! So while an [`super::engine::AudioEngine`] runs, the session is
+//! So while an [`super::super::engine::AudioEngine`] runs, the session is
 //! `PlayAndRecord` (or `Playback`, for an engine with only a speaker), on the
 //! loudspeaker rather than the earpiece and allowed onto a Bluetooth headset,
 //! in the default mode: the echo is cancelled here, by `sonora`, and Apple's

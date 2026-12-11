@@ -93,8 +93,16 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod none;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use none as platform;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -439,25 +447,7 @@ pub fn spawn(app: &AppHandle) {
         tracing::debug!("micwatch: switched off by JATAYU_NO_MICWATCH");
         return;
     }
-    #[cfg(target_os = "linux")]
-    {
-        use tauri::Manager;
-        let shared = app.state::<MicWatch>().shared.clone();
-        linux::spawn(shared.clone());
-        spawn_policy(app.clone(), shared);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::Manager;
-        let shared = app.state::<MicWatch>().shared.clone();
-        macos::spawn(app.clone(), shared.clone());
-        spawn_policy(app.clone(), shared);
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        // See "Other platforms" in the module docs.
-        let _ = app;
-    }
+    platform::start(app);
 }
 
 /// The thread that reads the shared list every [`TICK`], runs the tracker

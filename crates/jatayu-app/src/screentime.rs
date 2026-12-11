@@ -109,6 +109,17 @@ use tauri::{AppHandle, Manager, State};
 use crate::listener::Listener;
 use crate::state::AppState;
 
+// What only GNOME's Shell extension on Linux does -- installing it and asking
+// the Shell about it -- is in one file per system, chosen here once.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(not(target_os = "linux"))]
+mod none;
+#[cfg(not(target_os = "linux"))]
+use none as platform;
+
 /// This machine's screen-time settings, in the configuration directory.
 const CONFIG_FILE: &str = "screentime.json";
 
@@ -721,7 +732,7 @@ impl ScreenTime {
             .map(|(collector, at)| Client { collector, last_seen: at.to_string() })
             .collect();
 
-        let (extension, extension_note) = extension_status(info.backend, &heard).await;
+        let (extension, extension_note) = platform::extension_status(info.backend, &heard).await;
         let listening =
             self.listener.with(|running| running.map(|r| format!("http://{}", r.address)));
 
@@ -797,49 +808,6 @@ impl ScreenTime {
         })
     }
 
-    /// Write the extension, give it a token, and switch it on.
-    #[cfg(target_os = "linux")]
-    async fn install_gnome(&self, app: &AppHandle) -> CommandResult<()> {
-        let _guard = self.setup.lock().await;
-        gnome::write_files()?;
-
-        let registry = app.state::<AppState>().registry()?;
-        let config = self.shared.config();
-        let dir = jatayu_vault::config_dir();
-        let (token, id) = registry.issue("GNOME Shell", vec![Scope::Heartbeats], false)?;
-        let file = GnomeConfig {
-            endpoint: endpoint(config.port),
-            token,
-            device: config.device.clone(),
-            fingerprint: String::new(),
-        };
-        // The old token stays good until the new one is where the extension
-        // will read it, so a failure here leaves it working as it was.
-        if let Err(e) = file.save(&dir) {
-            let _ = registry.revoke(&id);
-            return Err(e);
-        }
-        if let Err(e) = self.update_config(|c| c.gnome_token_device = Some(id.clone())) {
-            tracing::warn!(error = %e, "screentime: the GNOME extension's token works but is not remembered");
-        }
-        if let Some(old) = config.gnome_token_device.filter(|old| *old != id)
-            && let Err(e) = registry.revoke(&old)
-        {
-            tracing::warn!(error = %e, "screentime: could not revoke the GNOME extension's old token");
-        }
-
-        // The running Shell enables an extension it knows at once. One it
-        // has not seen -- the first install, on Wayland -- it will only
-        // discover at the next login, and refuses; listing it in the
-        // settings is what makes that login turn it on.
-        if gnome::enable_over_dbus().await != Some(true) {
-            gnome::enable_in_gsettings().await.map_err(|e| {
-                CommandError::new("gnome", format!("could not enable the extension: {e}"))
-            })?;
-        }
-        Ok(())
-    }
-
     /// Rename this machine. The GNOME extension's file is rewritten to
     /// match, so it sends the new name too (it also asks the listener,
     /// which answers with the current one).
@@ -854,13 +822,6 @@ impl ScreenTime {
             file.save(&dir)?;
         }
         Ok(())
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-impl ScreenTime {
-    async fn install_gnome(&self, _app: &AppHandle) -> CommandResult<()> {
-        Err(CommandError::new("unsupported", "the GNOME Shell extension is for GNOME on Linux"))
     }
 }
 
@@ -1209,278 +1170,6 @@ async fn start_listener(app: AppHandle) {
 }
 
 // ---------------------------------------------------------------------------
-// The GNOME Shell extension
-// ---------------------------------------------------------------------------
-
-#[cfg(target_os = "linux")]
-async fn extension_status(
-    backend: Backend,
-    heard: &BTreeMap<String, Timestamp>,
-) -> (Option<ExtensionStatus>, Option<String>) {
-    let installed = gnome::installed();
-    if backend != Backend::Gnome && !installed {
-        return (None, None);
-    }
-    let active = heard.get("gnome").is_some_and(|at| {
-        Timestamp::now().as_second() - at.as_second() <= gnome::ACTIVE_WITHIN_SECS
-    });
-    let shell = gnome::shell_info().await;
-    let known = shell.as_ref().map(|s| s.known);
-    let enabled = match &shell {
-        Some(s) if s.known => s.enabled,
-        _ => gnome::listed_in_gsettings().await.unwrap_or(false),
-    };
-    let mut note = shell.filter(|s| s.known && !s.error.is_empty()).map(|s| {
-        format!("The GNOME Shell extension did not load: {}.", s.error.trim_end_matches('.'))
-    });
-    if installed && gnome::user_extensions_off().await {
-        note = Some(
-            "GNOME has every extension switched off (Extensions → Use Extensions), so the              Screen time one cannot run until that is on again."
-                .into(),
-        );
-    }
-    let status = ExtensionStatus {
-        installed,
-        enabled,
-        active,
-        needs_login: installed && enabled && known == Some(false),
-    };
-    (Some(status), note)
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn extension_status(
-    _backend: Backend,
-    _heard: &BTreeMap<String, Timestamp>,
-) -> (Option<ExtensionStatus>, Option<String>) {
-    (None, None)
-}
-
-/// Installing the extension and asking GNOME Shell about it.
-///
-/// Over D-Bus first (`org.gnome.Shell.Extensions` on the session bus, the
-/// interface the Extensions app uses), because the running Shell is the only
-/// one that knows whether the extension is actually loaded. The settings
-/// (`org.gnome.shell enabled-extensions`, through the `gsettings` command so
-/// no GSettings binding is linked for two keys) are the fallback: for an
-/// extension the Shell has not discovered yet -- a fresh install on Wayland,
-/// until the next login -- and for a session bus with no Shell on it.
-#[cfg(target_os = "linux")]
-mod gnome {
-    use std::collections::HashMap;
-    use std::path::PathBuf;
-    use std::time::Duration;
-
-    use jatayu_service::error::{CommandError, CommandResult};
-    use zbus::zvariant::OwnedValue;
-
-    /// The app id is `app.jatayu.Jatayu`; the browser extension's Gecko id
-    /// is the same string as this.
-    pub const UUID: &str = "screentime@jatayu.app";
-
-    /// Heard from within this long is "active".
-    pub const ACTIVE_WITHIN_SECS: i64 = 120;
-
-    const BUS: &str = "org.gnome.Shell.Extensions";
-    const PATH: &str = "/org/gnome/Shell/Extensions";
-    const INTERFACE: &str = "org.gnome.Shell.Extensions";
-    const SCHEMA: &str = "org.gnome.shell";
-    /// A Shell that does not answer in this long is treated as absent.
-    const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
-    /// `ExtensionState.ACTIVE` (`ENABLED` before GNOME 45; the same number).
-    const STATE_ACTIVE: f64 = 1.0;
-
-    pub(super) const METADATA: &str =
-        include_str!("../../../extensions/gnome/screentime@jatayu.app/metadata.json");
-    const EXTENSION_JS: &str =
-        include_str!("../../../extensions/gnome/screentime@jatayu.app/extension.js");
-
-    /// `$XDG_DATA_HOME/gnome-shell/extensions`, where the Shell looks for a
-    /// user's own extensions.
-    pub fn extensions_dir() -> Option<PathBuf> {
-        let data = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| PathBuf::from(home).join(".local").join("share"))
-            })?;
-        Some(data.join("gnome-shell").join("extensions"))
-    }
-
-    pub fn installed() -> bool {
-        extensions_dir().is_some_and(|dir| dir.join(UUID).is_dir())
-    }
-
-    /// Copy the extension compiled into this binary over whatever is there:
-    /// installing again is also how it is updated.
-    pub fn write_files() -> CommandResult<PathBuf> {
-        let dir = extensions_dir()
-            .ok_or_else(|| {
-                CommandError::new("io", "no home directory to install the extension into")
-            })?
-            .join(UUID);
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| CommandError::new("io", format!("{}: {e}", dir.display())))?;
-        for (name, text) in [("metadata.json", METADATA), ("extension.js", EXTENSION_JS)] {
-            jatayu_core::fsutil::write_atomic(
-                &dir.join(name),
-                text.as_bytes(),
-                &jatayu_core::fsutil::unique_tag(),
-            )
-            .map_err(|e| CommandError::new("io", e.to_string()))?;
-        }
-        Ok(dir)
-    }
-
-    /// What the running Shell says about the extension.
-    pub struct ShellInfo {
-        /// The Shell has discovered it (it has been there since login).
-        pub known: bool,
-        pub enabled: bool,
-        /// Why it failed to load, if it did.
-        pub error: String,
-    }
-
-    async fn proxy() -> zbus::Result<zbus::Proxy<'static>> {
-        let connection = zbus::Connection::session().await?;
-        zbus::Proxy::new(&connection, BUS, PATH, INTERFACE).await
-    }
-
-    /// `None` when there is no Shell to ask.
-    pub async fn shell_info() -> Option<ShellInfo> {
-        let ask = async {
-            let proxy = proxy().await?;
-            let info: HashMap<String, OwnedValue> =
-                proxy.call("GetExtensionInfo", &(UUID,)).await?;
-            Ok::<_, zbus::Error>(info)
-        };
-        let info = match tokio::time::timeout(DBUS_TIMEOUT, ask).await {
-            Ok(Ok(info)) => info,
-            Ok(Err(e)) => {
-                tracing::debug!(error = %e, "screentime: GNOME Shell did not answer GetExtensionInfo");
-                return None;
-            }
-            Err(_) => return None,
-        };
-        // An extension the Shell has not discovered serializes to nothing.
-        let known = info.contains_key("uuid") || info.contains_key("state");
-        let state = info.get("state").and_then(|v| f64::try_from(v).ok());
-        let enabled = info
-            .get("enabled")
-            .and_then(|v| bool::try_from(v).ok())
-            .unwrap_or(state == Some(STATE_ACTIVE));
-        let error =
-            info.get("error").and_then(|v| <&str>::try_from(v).ok()).unwrap_or("").to_string();
-        Some(ShellInfo { known, enabled, error })
-    }
-
-    /// `Some(true)` when the running Shell enabled it; `Some(false)` when it
-    /// refused (it has not discovered the extension yet); `None` when there
-    /// is no Shell to ask.
-    pub async fn enable_over_dbus() -> Option<bool> {
-        let ask = async {
-            let proxy = proxy().await?;
-            let enabled: bool = proxy.call("EnableExtension", &(UUID,)).await?;
-            Ok::<_, zbus::Error>(enabled)
-        };
-        match tokio::time::timeout(DBUS_TIMEOUT, ask).await {
-            Ok(Ok(enabled)) => Some(enabled),
-            Ok(Err(e)) => {
-                tracing::debug!(error = %e, "screentime: GNOME Shell did not answer EnableExtension");
-                None
-            }
-            Err(_) => None,
-        }
-    }
-
-    /// Has the person switched every user extension off? Ours too, then;
-    /// it is theirs to switch back on, not this application's.
-    pub(super) async fn user_extensions_off() -> bool {
-        blocking(|| gsettings(&["get", SCHEMA, "disable-user-extensions"]))
-            .await
-            .is_ok_and(|v| v == "true")
-    }
-
-    /// Is it in `enabled-extensions`? `None` when that cannot be read.
-    pub async fn listed_in_gsettings() -> Option<bool> {
-        blocking(|| gsettings(&["get", SCHEMA, "enabled-extensions"]))
-            .await
-            .ok()
-            .map(|text| parse_strv(&text).iter().any(|uuid| uuid == UUID))
-    }
-
-    /// List it in `enabled-extensions` (and out of `disabled-extensions`,
-    /// which wins over it), so the next login discovers it switched on.
-    pub async fn enable_in_gsettings() -> Result<(), String> {
-        blocking(|| {
-            let mut enabled = parse_strv(&gsettings(&["get", SCHEMA, "enabled-extensions"])?);
-            if !enabled.iter().any(|uuid| uuid == UUID) {
-                enabled.push(UUID.to_string());
-                let value = format_strv(&enabled);
-                gsettings(&["set", SCHEMA, "enabled-extensions", value.as_str()])?;
-            }
-            if let Ok(text) = gsettings(&["get", SCHEMA, "disabled-extensions"]) {
-                let disabled = parse_strv(&text);
-                if disabled.iter().any(|uuid| uuid == UUID) {
-                    let kept: Vec<String> =
-                        disabled.into_iter().filter(|uuid| uuid != UUID).collect();
-                    let value = format_strv(&kept);
-                    gsettings(&["set", SCHEMA, "disabled-extensions", value.as_str()])?;
-                }
-            }
-            // `disable-user-extensions` is left alone even when it is on:
-            // it switches off every extension the person installed, and
-            // turning it back off for ours would turn all of theirs back on
-            // too. Status says so instead (see `user_extensions_off`).
-            Ok(())
-        })
-        .await
-    }
-
-    async fn blocking<T: Send + 'static>(
-        f: impl FnOnce() -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
-    }
-
-    fn gsettings(args: &[&str]) -> Result<String, String> {
-        let output = std::process::Command::new("gsettings")
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map_err(|e| format!("gsettings: {e}"))?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-        } else {
-            Err(format!(
-                "gsettings {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
-        }
-    }
-
-    /// A GVariant string array as `gsettings get` prints it: `['a', 'b']`,
-    /// or `@as []` when empty. Extension uuids hold no quotes or commas.
-    pub fn parse_strv(text: &str) -> Vec<String> {
-        let text = text.trim();
-        let text = text.strip_prefix("@as").unwrap_or(text).trim();
-        let inner = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).unwrap_or("");
-        inner
-            .split(',')
-            .map(|item| item.trim().trim_matches(|c| c == '\'' || c == '"').to_string())
-            .filter(|item| !item.is_empty())
-            .collect()
-    }
-
-    pub fn format_strv(items: &[String]) -> String {
-        let quoted: Vec<String> = items.iter().map(|item| format!("'{item}'")).collect();
-        format!("[{}]", quoted.join(", "))
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Startup and commands
 // ---------------------------------------------------------------------------
 
@@ -1553,16 +1242,6 @@ pub async fn screentime_connect_browser(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The extension's page and version are Cargo's own: the repository field
-    /// is the one place the project's home is written.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_gnome_extension_names_this_project_and_version() {
-        let meta: serde_json::Value = serde_json::from_str(gnome::METADATA).unwrap();
-        assert_eq!(meta["url"], env!("CARGO_PKG_REPOSITORY"));
-        assert_eq!(meta["version-name"], env!("CARGO_PKG_VERSION"));
-    }
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::from_second(1_800_000_000 + secs).unwrap()
@@ -1788,17 +1467,5 @@ mod tests {
         assert!(clean_browser("fire fox").is_err());
         assert!(clean_browser(&"a".repeat(33)).is_err());
         assert_eq!(display_browser("chrome"), "Chrome");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn gsettings_string_arrays_parse_and_print() {
-        assert_eq!(gnome::parse_strv("@as []"), Vec::<String>::new());
-        assert_eq!(
-            gnome::parse_strv("['a@b', 'screentime@jatayu.app']\n"),
-            vec!["a@b".to_string(), "screentime@jatayu.app".to_string()]
-        );
-        assert_eq!(gnome::format_strv(&["a@b".into(), "c@d".into()]), "['a@b', 'c@d']");
-        assert_eq!(gnome::format_strv(&[]), "[]");
     }
 }

@@ -39,7 +39,14 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use jatayu_service::desk::{Abilities, DeskSetting};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use jatayu_service::desk::{
+    Abilities, DeskSetting, InstalledApp, MediaAction, NowPlaying, Volume, VolumeChange,
+};
+use tauri::AppHandle;
+
+use super::off_thread;
 
 /// Where Apple keeps the scripting tool. A fixed path, not the `PATH`: an
 /// app started from the Dock is given almost none.
@@ -62,6 +69,52 @@ pub(super) fn abilities() -> Abilities {
         lock: true,
         copy: true,
     }
+}
+
+/// The applications this Mac lists.
+pub(super) fn installed_apps() -> BoxFuture<'static, Result<Vec<InstalledApp>, String>> {
+    async { off_thread(|| Ok(apps::installed())).await }.boxed()
+}
+
+/// Start the application `id`, which the caller has checked is listed.
+pub(super) fn launch_app(_app: AppHandle, id: String) -> BoxFuture<'static, Result<(), String>> {
+    async move { off_thread(move || apps::launch(&id)).await }.boxed()
+}
+
+/// Control the music with the keyboard's media keys.
+pub(super) fn control_media(
+    app: AppHandle,
+    action: MediaAction,
+) -> BoxFuture<'static, Result<Option<NowPlaying>, String>> {
+    async move { media::control(&app, action).await }.boxed()
+}
+
+/// Change the output volume.
+pub(super) fn change_volume(change: VolumeChange) -> BoxFuture<'static, Result<Volume, String>> {
+    async move { off_thread(move || volume::change(change)).await }.boxed()
+}
+
+/// Apply a desktop setting.
+pub(super) fn apply_setting(
+    setting: DeskSetting,
+    on: Option<bool>,
+) -> BoxFuture<'static, Result<bool, String>> {
+    async move { off_thread(move || settings::apply(setting, on)).await }.boxed()
+}
+
+/// Lock the screen.
+pub(super) fn lock_screen() -> BoxFuture<'static, Result<(), String>> {
+    lock::lock().boxed()
+}
+
+/// Mute or unmute the microphone. Blocking.
+pub(super) fn set_input_muted(muted: bool) -> Result<(), String> {
+    volume::set_input_muted(muted)
+}
+
+/// Whether the microphone is muted. Blocking.
+pub(super) fn input_muted() -> Result<bool, String> {
+    volume::input_muted()
 }
 
 /// What a finished program printed.

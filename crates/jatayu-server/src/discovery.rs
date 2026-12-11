@@ -22,6 +22,17 @@
 //! tailnet half needs tailscaled's Unix socket and is silently empty without
 //! it.
 
+// The system's way of announcing and listening, picked once: mDNS where there
+// is a network to announce on, and nothing on the phones.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod mdns;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use self::mdns as platform;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod none;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use self::none as platform;
+
 use serde::Serialize;
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
@@ -37,10 +48,6 @@ const PROBE: Duration = Duration::from_millis(1500);
 /// How many machines are probed at once: enough that a tailnet of fifty
 /// answers within a few seconds, few enough not to look like a port scan.
 const CONCURRENCY: usize = 16;
-/// DNS labels and instance names are at most 63 bytes.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-const LABEL_MAX: usize = 63;
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 const FALLBACK_NAME: &str = "Jatayu";
 
 /// How a server was found.
@@ -96,54 +103,15 @@ pub struct FoundServer {
 /// Keeps a server announced while it is held; dropping it withdraws the
 /// announcement and stops the daemon's thread.
 pub struct Announcer {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    daemon: mdns_sd::ServiceDaemon,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fullname: String,
+    _announcement: platform::Announcement,
 }
 
 impl Announcer {
     /// Announce a server called `name` listening on `port`. `None` when the
     /// network refuses (no multicast, no interface): discovery is a
     /// convenience, and nothing else depends on it.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn start(name: &str, port: u16, fingerprint: &str) -> Option<Announcer> {
-        let started = (|| {
-            let daemon = mdns_sd::ServiceDaemon::new()?;
-            let display = instance_name(name);
-            let properties = txt_properties(&display, fingerprint);
-            // No address given, and `enable_addr_auto`: the daemon announces
-            // every interface this machine has and follows it as networks
-            // come and go, which a laptop does all day.
-            let info = mdns_sd::ServiceInfo::new(
-                SERVICE_TYPE,
-                &display,
-                &format!("{}.local.", host_label(&machine_hostname())),
-                "",
-                port,
-                &properties[..],
-            )?
-            .enable_addr_auto();
-            let fullname = info.get_fullname().to_string();
-            daemon.register(info)?;
-            Ok::<_, mdns_sd::Error>(Announcer { daemon, fullname })
-        })();
-        match started {
-            Ok(announcer) => {
-                tracing::info!("announcing this server on the local network");
-                Some(announcer)
-            }
-            Err(e) => {
-                tracing::info!("not announcing on the local network: {e}");
-                None
-            }
-        }
-    }
-
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    pub fn start(name: &str, port: u16, fingerprint: &str) -> Option<Announcer> {
-        let _ = (name, port, fingerprint);
-        None
+        platform::announce(name, port, fingerprint).map(|a| Announcer { _announcement: a })
     }
 
     /// [`Announcer::start`] for a server bound to `address`, unless that is a
@@ -159,62 +127,6 @@ impl Announcer {
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-impl Drop for Announcer {
-    fn drop(&mut self) {
-        // Goodbye first, so other machines drop the entry now rather than at
-        // the end of its time to live; then the daemon's thread. The wait is
-        // short and best-effort, and off the async runtime when there is one:
-        // this is dropped from async code (stopping sharing, a server's
-        // shutdown), where waiting would hold a worker thread still.
-        let daemon = self.daemon.clone();
-        let fullname = std::mem::take(&mut self.fullname);
-        let goodbye = move || {
-            if let Ok(done) = daemon.unregister(&fullname) {
-                let _ = done.recv_timeout(Duration::from_millis(300));
-            }
-            let _ = daemon.shutdown();
-        };
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => {
-                runtime.spawn_blocking(goodbye);
-            }
-            Err(_) => goodbye(),
-        }
-    }
-}
-
-/// The instance name a server is announced under: its display name, kept
-/// human. DNS-SD allows any UTF-8 up to 63 bytes, so this only drops control
-/// characters, trims, and cuts on a character boundary.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-fn instance_name(name: &str) -> String {
-    let cleaned: String = name.chars().filter(|c| !c.is_control()).collect();
-    let mut out = String::new();
-    for c in cleaned.trim().chars() {
-        if out.len() + c.len_utf8() > LABEL_MAX {
-            break;
-        }
-        out.push(c);
-    }
-    let out = out.trim().to_string();
-    if out.is_empty() { FALLBACK_NAME.to_string() } else { out }
-}
-
-/// A machine's name as one DNS label: its first dotted part, lower-case ASCII
-/// letters, digits and hyphens.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-fn host_label(raw: &str) -> String {
-    let first = raw.trim().split('.').next().unwrap_or("");
-    let label: String = first
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-        .collect();
-    let label = label.trim_matches('-');
-    let label = &label[..label.len().min(LABEL_MAX)];
-    if label.is_empty() { "jatayu".to_string() } else { label.to_string() }
-}
-
 /// What a personal server is announced as: this machine's name, not the
 /// vault's. A vault is often named after its owner ("Sam's vault"), and an
 /// announcement goes to everybody on the network, unasked; the vault's name is
@@ -225,7 +137,6 @@ pub fn machine_name() -> String {
     if host.trim().is_empty() { FALLBACK_NAME.to_string() } else { host }
 }
 
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 fn machine_hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .or_else(|_| std::fs::read_to_string("/etc/hostname"))
@@ -233,17 +144,6 @@ fn machine_hostname() -> String {
         .or_else(|| std::env::var("HOSTNAME").ok())
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .unwrap_or_default()
-}
-
-/// The TXT records: the display name, the certificate fingerprint, and the
-/// protocol version. Values stay under a record's 255-byte limit.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-fn txt_properties(name: &str, fingerprint: &str) -> Vec<(String, String)> {
-    vec![
-        ("name".to_string(), name.to_string()),
-        ("fp".to_string(), fingerprint.chars().take(128).collect()),
-        ("v".to_string(), jatayu_service::PROTOCOL.to_string()),
-    ]
 }
 
 /// Every server found within `wait`, on this network and on the tailnet,
@@ -299,7 +199,6 @@ fn host_port(ip: IpAddr, port: u16) -> String {
 /// announcing machine lists every interface it has -- a Docker bridge sorts
 /// before the home network -- so rather than guess which is reachable, each
 /// is tried in turn until one answers (see [`ask_first`]).
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 fn candidates(addresses: &[IpAddr]) -> Vec<IpAddr> {
     let usable = |ip: &IpAddr| match ip {
         IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified(),
@@ -347,9 +246,9 @@ async fn ask_all(servers: Vec<Vec<String>>, via: FoundVia) -> Vec<FoundServer> {
         .await
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn find_lan(wait: Duration) -> Vec<FoundServer> {
-    let services = tokio::task::spawn_blocking(move || browse(wait)).await.unwrap_or_default();
+    let services =
+        tokio::task::spawn_blocking(move || platform::browse(wait)).await.unwrap_or_default();
     // A service all of whose addresses are this machine's is this machine's
     // own announcement, heard back. Any one in common is not enough: two
     // machines running Docker both have 172.17.0.1, and neither is the
@@ -368,43 +267,6 @@ async fn find_lan(wait: Duration) -> Vec<FoundServer> {
         .filter(|hosts: &Vec<String>| !hosts.is_empty())
         .collect();
     ask_all(servers, FoundVia::Lan).await
-}
-
-#[cfg(any(target_os = "android", target_os = "ios"))]
-async fn find_lan(_wait: Duration) -> Vec<FoundServer> {
-    Vec::new()
-}
-
-/// Listen for announcements for `wait`: each service's addresses and port,
-/// once per service.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn browse(wait: Duration) -> Vec<(Vec<IpAddr>, u16)> {
-    let Ok(daemon) = mdns_sd::ServiceDaemon::new() else {
-        return Vec::new();
-    };
-    let Ok(events) = daemon.browse(SERVICE_TYPE) else {
-        let _ = daemon.shutdown();
-        return Vec::new();
-    };
-    let deadline = std::time::Instant::now() + wait;
-    let mut services: Vec<(String, Vec<IpAddr>, u16)> = Vec::new();
-    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
-        match events.recv_timeout(left) {
-            Ok(mdns_sd::ServiceEvent::ServiceResolved(service)) => {
-                let addresses: Vec<IpAddr> =
-                    service.get_addresses().iter().map(|a| a.to_ip_addr()).collect();
-                let name = service.get_fullname().to_string();
-                // Resolved again (a new address came up): the latest wins.
-                services.retain(|(n, _, _)| *n != name);
-                services.push((name, addresses, service.get_port()));
-            }
-            Ok(_) => {}
-            Err(_) => break,
-        }
-    }
-    let _ = daemon.stop_browse(SERVICE_TYPE);
-    let _ = daemon.shutdown();
-    services.into_iter().map(|(_, addresses, port)| (addresses, port)).collect()
 }
 
 /// Probe the tailnet's online peers on Jatayu's port. Empty without
@@ -447,32 +309,6 @@ mod tests {
             multi_user: false,
             locked: false,
         }
-    }
-
-    #[test]
-    fn instance_names_stay_human() {
-        assert_eq!(instance_name("  Sam's vault \n"), "Sam's vault");
-        assert_eq!(instance_name("Café Jatayu"), "Café Jatayu");
-        assert_eq!(instance_name("\u{7}\t"), "Jatayu");
-        let long = "é".repeat(100);
-        let cut = instance_name(&long);
-        assert!(cut.len() <= LABEL_MAX && cut.chars().all(|c| c == 'é'));
-    }
-
-    #[test]
-    fn host_names_become_one_dns_label() {
-        assert_eq!(host_label("My Laptop.local\n"), "my-laptop");
-        assert_eq!(host_label("box.tail1.ts.net"), "box");
-        assert_eq!(host_label("   "), "jatayu");
-        assert_eq!(host_label("--"), "jatayu");
-    }
-
-    #[test]
-    fn the_records_carry_name_fingerprint_and_version() {
-        let txt = txt_properties("Home", "abc123");
-        assert!(txt.contains(&("name".to_string(), "Home".to_string())));
-        assert!(txt.contains(&("fp".to_string(), "abc123".to_string())));
-        assert!(txt.iter().any(|(k, v)| k == "v" && v.parse::<u32>().is_ok()));
     }
 
     #[test]

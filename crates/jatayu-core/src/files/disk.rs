@@ -1259,6 +1259,7 @@ fn restrict(dir: &Path) {
 /// Options for a file that is created owner-only on unix: the staging files
 /// in `INTERNAL_DIR`. The mode applies to a file this call creates.
 fn private_options() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     {

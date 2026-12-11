@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
 
-use super::{MicUser, Shared, TICK};
+use super::{MicUser, MicWatch, Shared, TICK, spawn_policy};
 
 /// A four-character code as CoreAudio writes them, e.g. `'gone'`.
 const fn fourcc(code: &[u8; 4]) -> u32 {
@@ -427,6 +427,14 @@ fn read(app: &AppHandle, own_pid: u32) -> Option<Vec<(u32, MicUser)>> {
             _ => Some(Vec::new()),
         },
     }
+}
+
+/// Start watching: CoreAudio's polling thread, and the policy thread that
+/// reads what it finds.
+pub(super) fn start(app: &AppHandle) {
+    let shared = app.state::<MicWatch>().shared.clone();
+    spawn(app.clone(), shared.clone());
+    spawn_policy(app.clone(), shared);
 }
 
 pub fn spawn(app: AppHandle, shared: Arc<Shared>) {

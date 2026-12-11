@@ -40,8 +40,16 @@
 mod environment;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod none;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use none as platform;
 mod policy;
 mod words;
 
@@ -77,25 +85,9 @@ pub struct AppDesk {
 
 impl AppDesk {
     pub fn new(app: AppHandle) -> Self {
-        let abilities = abilities();
+        let abilities = platform::abilities();
         tracing::debug!(?abilities, "what the assistant can do at this desk");
         Self { app, abilities }
-    }
-}
-
-/// What this desktop can do.
-fn abilities() -> Abilities {
-    #[cfg(target_os = "linux")]
-    {
-        linux::abilities()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        macos::abilities()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        Abilities { files: true, sections: true, copy: true, ..Abilities::default() }
     }
 }
 
@@ -147,18 +139,7 @@ impl Desk for AppDesk {
     }
 
     fn apps(&self) -> BoxFuture<'static, Result<Vec<InstalledApp>, String>> {
-        #[cfg(target_os = "linux")]
-        {
-            async { off_thread(|| Ok(linux::apps::installed())).await }.boxed()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            async { off_thread(|| Ok(macos::apps::installed())).await }.boxed()
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            unavailable("Listing applications")
-        }
+        platform::installed_apps()
     }
 
     fn launch(&self, id: String) -> BoxFuture<'static, Result<(), String>> {
@@ -166,61 +147,23 @@ impl Desk for AppDesk {
         // call from the model or from another computer over the desk link
         // cannot name a path or a desktop file of its own making.
         let listed = self.apps();
-        #[cfg(target_os = "linux")]
         let app = self.app.clone();
         async move {
             let ids: Vec<String> = listed.await?.into_iter().map(|a| a.id).collect();
             policy::DeskPolicy { apps: &ids }
                 .allows(&DeskCall::Launch { id: id.clone() })
                 .map_err(str::to_string)?;
-            #[cfg(target_os = "linux")]
-            {
-                linux::apps::launch(&app, id).await
-            }
-            #[cfg(target_os = "macos")]
-            {
-                off_thread(move || macos::apps::launch(&id)).await
-            }
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-            {
-                let _ = id;
-                unavailable::<()>("Opening applications").await
-            }
+            platform::launch_app(app, id).await
         }
         .boxed()
     }
 
     fn media(&self, action: MediaAction) -> BoxFuture<'static, Result<Option<NowPlaying>, String>> {
-        #[cfg(target_os = "linux")]
-        {
-            linux::media::control(action).boxed()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let app = self.app.clone();
-            async move { macos::media::control(&app, action).await }.boxed()
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            let _ = action;
-            unavailable("Controlling the music")
-        }
+        platform::control_media(self.app.clone(), action)
     }
 
     fn volume(&self, change: VolumeChange) -> BoxFuture<'static, Result<Volume, String>> {
-        #[cfg(target_os = "linux")]
-        {
-            async move { off_thread(move || linux::volume::change(change)).await }.boxed()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            async move { off_thread(move || macos::volume::change(change)).await }.boxed()
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            let _ = change;
-            unavailable("Changing the volume")
-        }
+        platform::change_volume(change)
     }
 
     fn setting(
@@ -228,34 +171,11 @@ impl Desk for AppDesk {
         setting: DeskSetting,
         on: Option<bool>,
     ) -> BoxFuture<'static, Result<bool, String>> {
-        #[cfg(target_os = "linux")]
-        {
-            async move { off_thread(move || linux::settings::apply(setting, on)).await }.boxed()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            async move { off_thread(move || macos::settings::apply(setting, on)).await }.boxed()
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            let _ = (setting, on);
-            unavailable("Changing desktop settings")
-        }
+        platform::apply_setting(setting, on)
     }
 
     fn lock_screen(&self) -> BoxFuture<'static, Result<(), String>> {
-        #[cfg(target_os = "linux")]
-        {
-            linux::lock::lock().boxed()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            macos::lock::lock().boxed()
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            unavailable("Locking the screen")
-        }
+        platform::lock_screen()
     }
 
     fn copy(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
@@ -299,35 +219,12 @@ fn ring_words(timer: &Timer) -> (String, String) {
 /// Mute or unmute this computer's microphone, so a meeting using it stops
 /// hearing the person. Blocking: it waits on the sound server.
 pub(crate) fn set_microphone_muted(muted: bool) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    {
-        linux::volume::set_input_muted(muted)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        macos::volume::set_input_muted(muted)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = muted;
-        Err("Muting the microphone isn't available on this computer yet.".into())
-    }
+    platform::set_input_muted(muted)
 }
 
 /// Whether the microphone is muted now. Blocking, as [`set_microphone_muted`].
 pub(crate) fn microphone_muted() -> Result<bool, String> {
-    #[cfg(target_os = "linux")]
-    {
-        linux::volume::input_muted()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        macos::volume::input_muted()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        Err("Muting the microphone isn't available on this computer yet.".into())
-    }
+    platform::input_muted()
 }
 
 /// Run `work` on a thread that may block, and say what it answered.
@@ -346,17 +243,6 @@ pub(crate) async fn off_thread<T: Send + 'static>(
             Err("That didn't finish.".to_string())
         }
     }
-}
-
-/// The answer of a call this platform cannot make, in words for the person.
-///
-/// Not what is offered -- [`Abilities`] says that, and an assistant is never
-/// offered what it cannot do -- but what a call that arrives regardless is
-/// answered with, rather than a panic or a silence.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn unavailable<T: Send + 'static>(what: &str) -> BoxFuture<'static, Result<T, String>> {
-    let message = format!("{what} isn't available on this computer yet.");
-    async move { Err(message) }.boxed()
 }
 
 #[cfg(test)]

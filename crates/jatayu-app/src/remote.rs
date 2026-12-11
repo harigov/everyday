@@ -43,6 +43,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+mod cache;
+
 /// What this window is looking at.
 pub enum Session {
     /// A vault in this process.
@@ -788,16 +790,7 @@ pub(crate) mod copies {
 
     /// The user's cache directory, by the platform's convention.
     fn cache_dir() -> PathBuf {
-        let from_env =
-            |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-        #[cfg(target_os = "macos")]
-        let found = from_env("HOME").map(|h| h.join("Library").join("Caches"));
-        #[cfg(windows)]
-        let found = from_env("LOCALAPPDATA");
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let found =
-            from_env("XDG_CACHE_HOME").or_else(|| from_env("HOME").map(|h| h.join(".cache")));
-        found.unwrap_or_else(std::env::temp_dir)
+        super::cache::dir().unwrap_or_else(std::env::temp_dir)
     }
 
     /// Where every connection's copies live.
@@ -1008,47 +1001,40 @@ mod tests {
 
     /// A copy made to open is put in a folder of its own and wiped by
     /// connection, and the connection's id cannot reach out of its folder.
+    /// On Linux alone, where a test can say where the cache is.
+    #[cfg(target_os = "linux")]
     #[test]
     fn copies_are_kept_per_connection_and_wiped_with_it() {
         let cache = tempfile::tempdir().unwrap();
         // The only test in this crate that points the cache somewhere: set
         // before anything reads it, and the other tests here never do.
-        #[cfg(target_os = "linux")]
         unsafe {
             std::env::set_var("XDG_CACHE_HOME", cache.path());
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = &cache;
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let id = FileId::new();
-            let a = copies::fresh_dir("conn-a", id).unwrap();
-            let b = copies::fresh_dir("../conn-b", id).unwrap();
-            assert!(a.starts_with(cache.path()) && b.starts_with(cache.path()));
-            assert!(b.starts_with(copies::root()), "a hostile id stays inside the root");
-            std::fs::write(a.join("x.txt"), b"plaintext").unwrap();
-            std::fs::write(b.join("y.txt"), b"plaintext").unwrap();
+        let id = FileId::new();
+        let a = copies::fresh_dir("conn-a", id).unwrap();
+        let b = copies::fresh_dir("../conn-b", id).unwrap();
+        assert!(a.starts_with(cache.path()) && b.starts_with(cache.path()));
+        assert!(b.starts_with(copies::root()), "a hostile id stays inside the root");
+        std::fs::write(a.join("x.txt"), b"plaintext").unwrap();
+        std::fs::write(b.join("y.txt"), b"plaintext").unwrap();
 
-            copies::wipe("conn-a");
-            assert!(!a.exists());
-            assert!(b.exists(), "another connection's copies are not touched");
+        copies::wipe("conn-a");
+        assert!(!a.exists());
+        assert!(b.exists(), "another connection's copies are not touched");
 
-            // Made anew every time: nothing from before is left in the folder.
-            let again = copies::fresh_dir("../conn-b", id).unwrap();
-            assert_eq!(again, b);
-            assert!(!again.join("y.txt").exists());
+        // Made anew every time: nothing from before is left in the folder.
+        let again = copies::fresh_dir("../conn-b", id).unwrap();
+        assert_eq!(again, b);
+        assert!(!again.join("y.txt").exists());
 
-            // Nothing is older than an hour yet, and everything is older than zero.
-            std::fs::write(again.join("z.txt"), b"x").unwrap();
-            copies::sweep_stale(copies::STALE);
-            assert!(again.join("z.txt").exists());
-            copies::sweep_stale(Duration::ZERO);
-            assert!(!again.exists());
-            copies::wipe_all();
-            assert!(!copies::root().exists());
-        }
+        // Nothing is older than an hour yet, and everything is older than zero.
+        std::fs::write(again.join("z.txt"), b"x").unwrap();
+        copies::sweep_stale(copies::STALE);
+        assert!(again.join("z.txt").exists());
+        copies::sweep_stale(Duration::ZERO);
+        assert!(!again.exists());
+        copies::wipe_all();
+        assert!(!copies::root().exists());
     }
 }

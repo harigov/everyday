@@ -114,6 +114,15 @@
 
 #[cfg(target_os = "linux")]
 pub mod child;
+// What is only so where the panel has a child process is one file per system.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(not(target_os = "linux"))]
+mod none;
+#[cfg(not(target_os = "linux"))]
+use none as platform;
 pub mod place;
 pub mod settings;
 pub mod window;
@@ -900,14 +909,7 @@ fn panels(app: &AppHandle) -> tauri::State<'_, Panels> {
 /// the app sends it the stack with the time already filled in, and keeps the
 /// clocks itself.
 fn in_child() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        child::is_child()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
+    platform::is_child()
 }
 
 // ---- the stack, without an app ----------------------------------------------
@@ -1351,8 +1353,7 @@ fn draw(app: &AppHandle, batch: Batch) {
         if window::drawing() {
             let _ = app.emit_to(window::LABEL, LEVEL_EVENT, PanelLevel { id: &id, level });
         }
-        #[cfg(target_os = "linux")]
-        child::level(&id, level);
+        platform::level(&id, level);
     }
 }
 
@@ -1455,9 +1456,8 @@ fn expire(app: &AppHandle, id: &str, action: &str) {
 /// In the panel's child process ([`child`]) nothing here owns a card: the
 /// press goes up the pipe to the app, which calls this there.
 pub fn on_action(app: &AppHandle, id: &str, action: &str, copied: bool, text: Option<String>) {
-    #[cfg(target_os = "linux")]
-    if child::is_child() {
-        child::pressed(id, action, copied, text);
+    if in_child() {
+        platform::pressed(id, action, copied, text);
         return;
     }
     let Some(owner) = get(app, id).map(|p| p.owner) else {
@@ -1482,9 +1482,8 @@ pub fn on_action(app: &AppHandle, id: &str, action: &str, copied: bool, text: Op
 ///
 /// In the child the hold goes up the pipe, to the app that keeps the clocks.
 pub fn hold(app: &AppHandle, id: &str, held: bool) {
-    #[cfg(target_os = "linux")]
-    if child::is_child() {
-        child::held(id, held);
+    if in_child() {
+        platform::held(id, held);
         return;
     }
     if panels(app).hold(id, held, Instant::now()) {
@@ -1518,9 +1517,8 @@ pub fn set_theme(app: &AppHandle, theme: Option<String>) {
     if !panels(app).set_theme(theme.clone()) {
         return;
     }
-    #[cfg(target_os = "linux")]
-    if !child::is_child() {
-        child::theme(theme.clone());
+    if !in_child() {
+        platform::theme(theme.clone());
     }
     let _ = app.emit_to(window::LABEL, THEME_EVENT, theme);
 }
@@ -1536,9 +1534,8 @@ pub fn theme(app: &AppHandle) -> Option<String> {
 /// first time, that is the child ready: its page is up and listening.
 #[tauri::command]
 pub fn panel_state(app: AppHandle) -> Vec<Panel> {
-    #[cfg(target_os = "linux")]
-    if child::is_child() {
-        child::page_loaded();
+    if in_child() {
+        platform::page_loaded();
         return for_renderers(&app);
     }
     renderer_loaded(&app);
