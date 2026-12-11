@@ -37,6 +37,10 @@ const ALLOWED: &[(&str, usize)] = &[
     // life of the process over the local service -- they run where the vault
     // is, and for a vault on another computer that is the server.
     ("lib.rs", 1),
+    // What this device hears and speaks with: a setting of the device's, kept
+    // by the service for whichever vault is opened here next, so told to it
+    // even while the window looks at another computer's.
+    ("device_speech/mod.rs", 1),
 ];
 
 /// Every `.rs` file under `dir`, with its path relative to `root`.

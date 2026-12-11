@@ -11,6 +11,7 @@
 use super::RemoteClient;
 use crate::frames::{Frame, LOST};
 use crate::wire::path;
+use jatayu_core::speech::DeviceSpeech;
 use jatayu_service::agent::Typist;
 use jatayu_service::error::{CommandError, CommandResult};
 use jatayu_service::listen::{ListenOpened, ListenSource};
@@ -41,15 +42,26 @@ pub struct VoiceOpen {
     pub voice_check: Option<Strictness>,
     /// The app with focus here as the session began.
     pub focused_app: Option<String>,
+    /// What this device chose to hear and speak with: see [`crate::engine`].
+    pub device: DeviceSpeech,
+}
+
+/// What an `open` says of `device`: nothing, when it chose nothing.
+fn said(device: DeviceSpeech) -> Option<DeviceSpeech> {
+    (device != DeviceSpeech::default()).then_some(device)
 }
 
 impl RemoteClient {
     /// Dictate on the computer at the other end: this desktop's microphone
     /// up, the words down, as one session there. See `crate::dictation`.
-    pub async fn dictation_open(&self, opts: SpeechOpts) -> CommandResult<DictationLink> {
+    pub async fn dictation_open(
+        &self,
+        opts: SpeechOpts,
+        device: DeviceSpeech,
+    ) -> CommandResult<DictationLink> {
         use crate::dictation::{ClientMessage, ServerMessage};
         let opening = async {
-            let (mut frames, out) = self
+            let (frames, out) = self
                 .open_socket(
                     path::DICTATION,
                     None,
@@ -57,8 +69,9 @@ impl RemoteClient {
                     true,
                 )
                 .await?;
-            let open = ClientMessage::Open { voice_check: opts.voice_check };
+            let open = ClientMessage::Open { voice_check: opts.voice_check, device: said(device) };
             let _ = out.send(crate::frames::text(&open));
+            let mut frames = crate::engine::answering(frames, out.clone());
             match frames.recv().await {
                 Some(Frame::Text(raw)) => match serde_json::from_str::<ServerMessage>(&raw) {
                     Ok(ServerMessage::Opened) => Ok(crate::dictation::link_over(frames, out)),
@@ -81,10 +94,11 @@ impl RemoteClient {
         source: ListenSource,
         speed: f32,
         from: u32,
+        device: DeviceSpeech,
     ) -> CommandResult<ListenOpened> {
         use crate::listen::{ClientMessage, ServerMessage};
         let opening = async {
-            let (mut frames, out) = self
+            let (frames, out) = self
                 .open_socket(
                     path::LISTEN,
                     None,
@@ -92,7 +106,9 @@ impl RemoteClient {
                     true,
                 )
                 .await?;
-            let _ = out.send(crate::frames::text(&ClientMessage::Open { source, speed, from }));
+            let open = ClientMessage::Open { source, speed, from, device: said(device) };
+            let _ = out.send(crate::frames::text(&open));
+            let mut frames = crate::engine::answering(frames, out.clone());
             match frames.recv().await {
                 Some(Frame::Text(raw)) => match serde_json::from_str::<ServerMessage>(&raw) {
                     Ok(ServerMessage::Opened { title, notice }) => {
@@ -119,9 +135,9 @@ impl RemoteClient {
         open: VoiceOpen,
     ) -> CommandResult<VoiceLink> {
         use crate::voice::{ClientMessage, ServerMessage};
-        let VoiceOpen { on_screen, typist, woken, voice_check, focused_app } = open;
+        let VoiceOpen { on_screen, typist, woken, voice_check, focused_app, device } = open;
         let opening = async {
-            let (mut frames, out) = self
+            let (frames, out) = self
                 .open_socket(path::VOICE, None, "that computer did not open a voice session", false)
                 .await?;
             // Typing is offered only with a typist to answer it; the app the
@@ -135,8 +151,10 @@ impl RemoteClient {
                 woken,
                 voice_check,
                 focused_app,
+                device: said(device),
             };
             let _ = out.send(crate::frames::text(&message));
+            let mut frames = crate::engine::answering(frames, out.clone());
             match frames.recv().await {
                 Some(Frame::Text(raw)) => match serde_json::from_str::<ServerMessage>(&raw) {
                     Ok(ServerMessage::Opened) => {

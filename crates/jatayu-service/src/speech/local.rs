@@ -549,12 +549,14 @@ pub fn kit_loaded() -> bool {
 }
 
 /// Let go of the speech kit if it is in memory -- before its files are
-/// deleted. Whether it was free to go.
+/// deleted. Whether it was free to go. Asked of an engine worker.
+#[cfg(unix)]
 pub(crate) fn unload_kit() -> bool {
     KIT.forget(&())
 }
 
 /// Let go of `model` if it is in memory, as [`unload_kit`] does the kit.
+#[cfg(unix)]
 pub(crate) fn unload_recogniser(model: LocalModel) -> bool {
     RECOGNISERS.forget(&model)
 }

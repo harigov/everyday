@@ -49,6 +49,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Manager};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+mod none;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+use none as platform;
+
 pub use jatayu_service::shellview::BadgeSources;
 #[cfg(test)]
 use jatayu_service::shellview::TaskCount;
@@ -72,13 +89,10 @@ pub struct Badge {
     /// so a burst of changes -- a sync touching forty threads -- costs one
     /// recount rather than forty.
     refresh_queued: AtomicBool,
-    /// The session bus, opened on first use and then kept for the life of
-    /// the process. A dock forgets a badge when the connection that sent it
-    /// goes away -- which is what clears it when Jatayu quits -- so a
-    /// connection per signal would take the badge down as soon as it went
-    /// up.
-    #[cfg(target_os = "linux")]
-    bus: Mutex<Option<zbus::blocking::Connection>>,
+    /// What the system keeps for its badge between refreshes: on Linux the
+    /// session bus connection, which has to outlive each signal; nothing
+    /// elsewhere.
+    native: platform::Native,
 }
 
 impl Badge {
@@ -149,71 +163,7 @@ impl Badge {
     /// A failure is logged and otherwise ignored: the badge is a convenience,
     /// and nothing about the vault depends on it.
     fn apply(&self, app: &AppHandle, count: u64) {
-        #[cfg(target_os = "macos")]
-        if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
-            let n = (count > 0).then(|| i64::try_from(count).unwrap_or(i64::MAX));
-            if let Err(e) = window.set_badge_count(n) {
-                tracing::warn!(error = %e, "could not set the Dock badge");
-            }
-        }
-
-        #[cfg(target_os = "windows")]
-        if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
-            let icon = label(count).map(|text| {
-                tauri::image::Image::new_owned(overlay_rgba(&text), OVERLAY_SIZE, OVERLAY_SIZE)
-            });
-            if let Err(e) = window.set_overlay_icon(icon) {
-                tracing::warn!(error = %e, "could not set the taskbar badge");
-            }
-        }
-
-        #[cfg(target_os = "linux")]
-        self.announce(app, count);
-    }
-
-    /// Send the LauncherEntry `Update` signal for every desktop file id this
-    /// process might be known by. See [`desktop_ids`].
-    #[cfg(target_os = "linux")]
-    fn announce(&self, app: &AppHandle, count: u64) {
-        use std::collections::HashMap;
-        use zbus::zvariant::Value;
-
-        let mut bus = self.bus.lock().unwrap();
-        if bus.is_none() {
-            match zbus::blocking::Connection::session() {
-                Ok(connection) => *bus = Some(connection),
-                Err(e) => {
-                    tracing::debug!(error = %e, "no session bus to put a launcher badge on");
-                    return;
-                }
-            }
-        }
-        let Some(connection) = bus.as_ref() else {
-            return;
-        };
-
-        let info = app.package_info();
-        let launched = std::env::var("GIO_LAUNCHED_DESKTOP_FILE").ok();
-        for id in desktop_ids(launched.as_deref(), &info.name, info.crate_name) {
-            let properties: HashMap<&str, Value> = HashMap::from([
-                ("count", Value::from(i64::try_from(count).unwrap_or(i64::MAX))),
-                ("count-visible", Value::from(count > 0)),
-            ]);
-            let body = (format!("application://{id}"), properties);
-            if let Err(e) = connection.emit_signal(
-                None::<&str>,
-                LAUNCHER_PATH,
-                LAUNCHER_INTERFACE,
-                "Update",
-                &body,
-            ) {
-                tracing::debug!(error = %e, "could not announce the launcher badge");
-                // Dropped, so the next refresh opens a fresh connection
-                // rather than failing on this one forever.
-                *bus = None;
-                return;
-            }
-        }
+        platform::apply(&self.native, app, count);
     }
 }
 
@@ -240,11 +190,6 @@ fn count(state: &crate::state::AppState, sources: BadgeSources) -> Option<u64> {
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 // ---- Linux: the LauncherEntry signal ---------------------------------------
-
-#[cfg(target_os = "linux")]
-const LAUNCHER_PATH: &str = "/app/jatayu/LauncherEntry";
-#[cfg(target_os = "linux")]
-const LAUNCHER_INTERFACE: &str = "com.canonical.Unity.LauncherEntry";
 
 /// The desktop file ids this process might be known to a dock by. All of
 /// them are told: a dock ignores an id it has no icon for.

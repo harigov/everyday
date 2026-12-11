@@ -74,6 +74,14 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <!-- The phone's speech recognisers and speech engines, which Android
+             11 and later hide from an app that does not ask. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <!-- Health Connect's app on Android 9 to 13. -->
         <package android:name="com.google.android.apps.healthdata" />
     </queries>

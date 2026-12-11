@@ -206,3 +206,58 @@ async fn connect() -> zbus::Result<zbus::Proxy<'static>> {
     let connection = zbus::Connection::session().await?;
     zbus::Proxy::new(&connection, SERVICE, PATH, INTERFACE).await
 }
+
+/// [`super::show`] with no buttons, answering whether the desktop took it.
+pub(super) async fn deliver(app: &AppHandle, key: &str, summary: &str, body: &str) -> bool {
+    let (done, answer) = tokio::sync::oneshot::channel();
+    send(
+        app,
+        Cmd::Show {
+            key: key.to_string(),
+            summary: summary.to_string(),
+            body: body.to_string(),
+            actions: Vec::new(),
+            alert: false,
+            done: Some(done),
+        },
+    );
+    answer.await.unwrap_or(false)
+}
+
+pub(super) fn show(
+    app: &AppHandle,
+    key: &str,
+    summary: &str,
+    body: &str,
+    actions: &[(&str, &str)],
+) {
+    send(
+        app,
+        Cmd::Show {
+            key: key.to_string(),
+            summary: summary.to_string(),
+            body: body.to_string(),
+            actions: actions.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
+            alert: false,
+            done: None,
+        },
+    );
+}
+
+pub(super) fn alarm(app: &AppHandle, key: &str, summary: &str, body: &str) {
+    send(
+        app,
+        Cmd::Show {
+            key: key.to_string(),
+            summary: summary.to_string(),
+            body: body.to_string(),
+            actions: Vec::new(),
+            alert: true,
+            done: None,
+        },
+    );
+}
+
+pub(super) fn withdraw(app: &AppHandle, key: &str) {
+    send(app, Cmd::Withdraw { key: key.to_string() });
+}

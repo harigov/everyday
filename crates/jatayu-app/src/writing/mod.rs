@@ -10,7 +10,7 @@
 //! This module is the half that is about the desktop, and the desktop is
 //! where it differs:
 //!
-//! * **Wayland** ([`wayland`]): no application may learn where the pointer
+//! * **Wayland** (`wayland`): no application may learn where the pointer
 //!   is, place a window, read another's selection while unfocused or press a
 //!   key in another's window. So the popup is drawn inside a transparent
 //!   window covering the desktop, which learns the pointer's position the
@@ -34,7 +34,21 @@
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub(crate) mod desktop;
 #[cfg(target_os = "linux")]
-mod wayland;
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+mod none;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+use none as platform;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as platform;
 
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -154,15 +168,7 @@ static WAYLAND: OnceLock<bool> = OnceLock::new();
 /// Find out, once, whether the webview is on Wayland. Must be called on the
 /// main thread -- `setup` is -- because GDK is asked.
 pub fn detect(_app: &AppHandle) {
-    WAYLAND.get_or_init(|| {
-        #[cfg(target_os = "linux")]
-        {
-            use gtk::glib::object::ObjectExt;
-            gtk::gdk::Display::default().is_some_and(|d| d.type_().name() == "GdkWaylandDisplay")
-        }
-        #[cfg(not(target_os = "linux"))]
-        false
-    });
+    WAYLAND.get_or_init(platform::detect);
 }
 
 /// Whether the webview is on Wayland -- and so whether keys go through the
@@ -178,7 +184,7 @@ pub fn wayland_session(app: &AppHandle) -> bool {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 // `Overlay` is Wayland's, where a window cannot be placed at the pointer.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[allow(dead_code)]
 pub enum Mode {
     /// Inside a transparent window covering the screen, at `x`/`y` in it.
     Overlay,
@@ -283,23 +289,7 @@ async fn show(
     window: &WebviewWindow,
     token: Option<String>,
 ) -> Result<(), String> {
-    let window = window.clone();
-    #[cfg(target_os = "linux")]
-    let captured = if wayland_session(app) {
-        wayland::open(app, &window, token).await?
-    } else {
-        desktop::open(app, &window).await?
-    };
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let captured = {
-        let _ = token;
-        desktop::open(app, &window).await?
-    };
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-    let captured: Captured = {
-        let _ = (token, &window);
-        return Err("writing help is not available on this platform".into());
-    };
+    let captured = platform::open(app, window, token).await?;
 
     let writing = app.state::<Writing>();
     let text = captured.text.filter(|t| !t.trim().is_empty());
@@ -327,12 +317,7 @@ async fn show(
 /// Hide the popup.
 fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
-        #[cfg(target_os = "linux")]
-        if wayland_session(app) {
-            wayland::hide(app, &window);
-            return;
-        }
-        let _ = window.hide();
+        platform::hide(app, &window);
     }
 }
 
@@ -400,19 +385,7 @@ pub async fn writing_apply(
             message: Some("you moved to another window, so nothing was pasted".into()),
         });
     }
-    #[cfg(target_os = "linux")]
-    let pasted = if wayland_session(&app) {
-        wayland::paste(&app, &window, &text).await
-    } else {
-        desktop::paste(&app, Some(&window), &text).await
-    };
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let pasted = desktop::paste(&app, Some(&window), &text).await;
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-    let pasted: Result<(), String> = {
-        let _ = (&window, &text);
-        Err("writing help is not available on this platform".into())
-    };
+    let pasted = platform::paste(&app, &window, &text).await;
 
     let applied = match pasted {
         Ok(()) => Applied { outcome: "replaced", message: None },
@@ -444,7 +417,7 @@ pub async fn writing_open_main(app: AppHandle) -> CommandResult<()> {
 }
 
 fn notify_copied(app: &AppHandle, why: &str) {
-    let paste = if cfg!(target_os = "macos") { "\u{2318}V" } else { "Ctrl+V" };
+    let paste = platform::PASTE_KEY;
     crate::notice::show(
         app,
         "writing-copied",
@@ -467,16 +440,9 @@ pub struct WritingSettings {
     pub platform: &'static str,
 }
 
-fn platform(app: &AppHandle) -> &'static str {
-    if cfg!(target_os = "macos") {
-        "macos"
-    } else if cfg!(target_os = "windows") {
-        "windows"
-    } else if wayland_session(app) {
-        "wayland"
-    } else {
-        "x11"
-    }
+/// `wayland`, `x11`, `windows` or `macos`, for the settings pane.
+pub(crate) fn platform_label(app: &AppHandle) -> &'static str {
+    platform::label(app)
 }
 
 fn settings(app: &AppHandle) -> WritingSettings {
@@ -485,7 +451,7 @@ fn settings(app: &AppHandle) -> WritingSettings {
         enabled: config.enabled,
         shortcut: config.shortcut,
         key: app.state::<Hotkeys>().status(app, Binding::Writing),
-        platform: platform(app),
+        platform: platform_label(app),
     }
 }
 

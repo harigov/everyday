@@ -103,6 +103,26 @@ use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
 use super::place::{self, Place, Screen};
 
+// What differs by system -- the keyboard, giving it back, placing the window,
+// and which child or desktop draws it -- is in one file per system, chosen
+// here once. Each has the same functions.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+mod none;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+use none as platform;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as platform;
+
 /// Whether the window is wanted up, and whether it is: what [`present`] and
 /// [`dismiss`] say, and what the one task that acts on it has done.
 static GATE: Gate = Gate::new();
@@ -146,12 +166,7 @@ pub fn drawing() -> bool {
 /// Bring whatever draws the panel in line with the stack: shown while there
 /// is a card (`any`), taken down when there is none.
 pub fn refresh(app: &AppHandle, any: bool) {
-    #[cfg(target_os = "linux")]
-    if !super::child::is_child()
-        && crate::writing::wayland_session(app)
-        && super::child::available()
-    {
-        super::child::refresh(app);
+    if platform::refresh_child(app) {
         return;
     }
     if any { present(app) } else { dismiss(app) }
@@ -176,7 +191,7 @@ pub fn resize(app: &AppHandle, height: f64) {
     let height = clamp_height(height, work);
     ASKED.store(height.to_bits(), Ordering::Relaxed);
     let Some(window) = app.get_webview_window(LABEL) else { return };
-    set_height(&window, height);
+    platform::set_height(&window, height);
     put(&window, &screens, primary);
 }
 
@@ -201,8 +216,7 @@ pub fn present(app: &AppHandle) {
 /// Take the panel down. The window stays, hidden, for the next card. Returns
 /// at once; the window is hidden on another task.
 pub fn dismiss(app: &AppHandle) {
-    #[cfg(target_os = "linux")]
-    super::child::dismiss();
+    platform::dismiss_child();
     // No cards: the next one is new, whatever was closed.
     *lock(&CLOSED) = None;
     dismiss_here(app);
@@ -297,11 +311,6 @@ fn reconcile(app: &AppHandle) {
 /// has it.
 static KEYBOARD: AtomicBool = AtomicBool::new(false);
 
-/// On Windows, the window that was in front when the page took the keyboard,
-/// to give it back to.
-#[cfg(windows)]
-static BEFORE_KEYBOARD: Mutex<Option<isize>> = Mutex::new(None);
-
 /// The page wants the keyboard for a box on a card (`want`), or is done with
 /// it. The window takes it without bringing the app forward, and when the
 /// page is done is made unable to take it again and gives it back.
@@ -327,66 +336,7 @@ static BEFORE_KEYBOARD: Mutex<Option<isize>> = Mutex::new(None);
 pub fn focus(app: &AppHandle, want: bool) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
     KEYBOARD.store(want, Ordering::SeqCst);
-    #[cfg(target_os = "macos")]
-    {
-        let _ = window.set_focusable(want);
-        if want {
-            crate::overlay::make_key(&window);
-            let _ = AsRef::<tauri::Webview>::as_ref(&window).set_focus();
-        } else {
-            crate::overlay::give_back_key(&window);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if want {
-            win::remember(&BEFORE_KEYBOARD, &window);
-            let _ = window.set_focusable(true);
-            let _ = window.set_focus();
-            let _ = AsRef::<tauri::Webview>::as_ref(&window).set_focus();
-        } else {
-            let _ = window.set_focusable(false);
-            win::give_back(app, &window, &BEFORE_KEYBOARD);
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if desktop_places_it(app) {
-            if want {
-                let _ = AsRef::<tauri::Webview>::as_ref(&window).set_focus();
-            }
-            return;
-        }
-        let shown = window.clone();
-        let _ = app.run_on_main_thread(move || {
-            use gtk::glib::Cast;
-            use gtk::prelude::*;
-            let Ok(gtk_window) = shown.gtk_window() else { return };
-            gtk_window.set_accept_focus(want);
-            if !want {
-                return;
-            }
-            match gtk_window.window().and_then(|w| w.downcast::<gdkx11::X11Window>().ok()) {
-                Some(x11) => {
-                    gtk_window.present_with_time(gdkx11::functions::x11_get_server_time(&x11))
-                }
-                None => gtk_window.present(),
-            }
-            let _ = AsRef::<tauri::Webview>::as_ref(&shown).set_focus();
-        });
-    }
-}
-
-/// Whether the desktop, not this program, decides where the window is: on
-/// Wayland, in the app (the child is on X11 even there).
-#[cfg(target_os = "linux")]
-fn desktop_places_it(app: &AppHandle) -> bool {
-    !super::child::is_child() && crate::writing::wayland_session(app)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn desktop_places_it(_app: &AppHandle) -> bool {
-    false
+    platform::focus(app, &window, want);
 }
 
 // ---- moving it ------------------------------------------------------------------
@@ -400,12 +350,6 @@ static SAVER: OnceLock<Sender<PhysicalPosition<i32>>> = OnceLock::new();
 /// Where the window last said it was (`WindowEvent::Moved`), whoever moved
 /// it.
 static LAST_AT: Mutex<Option<(i32, i32)>> = Mutex::new(None);
-
-/// On Windows, the window that was in front when a grip was pressed, while
-/// the page did not have the keyboard: moving a window focuses its webview
-/// (wry does, as the move begins), which takes the keyboard from it.
-#[cfg(windows)]
-static BEFORE_DRAG: Mutex<Option<isize>> = Mutex::new(None);
 
 /// How long after a press on a grip the window's first move is still taken
 /// for the person's, where the button cannot be watched (X11). A press that
@@ -424,8 +368,6 @@ const POLL: Duration = Duration::from_millis(30);
 /// by anybody, and under XWayland the X server may not hear the button come
 /// up while the desktop has the pointer.
 const HELD_AT_MOST: Duration = Duration::from_secs(30);
-/// How long the saver waits for the main thread to say where the button is.
-const ASK_WAIT: Duration = Duration::from_millis(200);
 /// How long the window has to be still before where it is is saved: the
 /// person has let go, or paused. The last move wins.
 const SETTLE: Duration = Duration::from_millis(400);
@@ -440,15 +382,12 @@ const _: () = assert!(SETTLE.as_nanos() < DONE.as_nanos(), "the saver waits DONE
 pub fn drag(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
     let pressed = Instant::now();
-    let tracked = !desktop_places_it(app);
+    let tracked = !platform::desktop_places_it(app);
     if tracked {
         DRAG.begin(pressed);
     }
     let started = app.run_on_main_thread(move || {
-        #[cfg(windows)]
-        if !KEYBOARD.load(Ordering::SeqCst) {
-            win::remember(&BEFORE_DRAG, &window);
-        }
+        platform::before_drag(&window);
         if let Err(e) = window.start_dragging() {
             tracing::debug!(error = %e, "the panel could not be moved");
         }
@@ -465,8 +404,7 @@ pub fn drag(app: &AppHandle) {
 /// if the person moved it; the window's own moves are not, nor a "move" to
 /// where it already was -- X11 says the window moved whenever it is resized.
 pub fn moved(app: &AppHandle, at: PhysicalPosition<i32>) {
-    #[cfg(target_os = "macos")]
-    let at = in_points(app, at);
+    let at = platform::moved_at(app, at);
     if !changed(&mut lock(&LAST_AT), (at.x, at.y)) || !DRAG.heard(Instant::now()) {
         return;
     }
@@ -476,21 +414,6 @@ pub fn moved(app: &AppHandle, at: PhysicalPosition<i32>) {
 /// Whether `at` is somewhere else than `last`, which becomes `at`.
 fn changed(last: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     last.replace(at) != Some(at)
-}
-
-/// `at`, which tao gives in the pixels of the screen the window is on --
-/// points times that screen's scale -- in points, the space the place is
-/// worked out in on a Mac (see [`screens`]). Carried in a `PhysicalPosition`
-/// all the same: to the place it is a pair of whole numbers.
-#[cfg(target_os = "macos")]
-fn in_points(app: &AppHandle, at: PhysicalPosition<i32>) -> PhysicalPosition<i32> {
-    let scale = app
-        .get_webview_window(LABEL)
-        .and_then(|window| window.scale_factor().ok())
-        .filter(|scale| scale.is_normal() && *scale > 0.0)
-        .unwrap_or(1.0);
-    let points = at.to_logical::<f64>(scale);
-    PhysicalPosition::new(points.x.round() as i32, points.y.round() as i32)
 }
 
 /// The thread [`moved`] tells where the window is during a drag. It saves the
@@ -518,13 +441,13 @@ fn saver(app: AppHandle) -> Sender<PhysicalPosition<i32>> {
                     }
                     // Still, but with the button held: a pause, not the end.
                     Err(RecvTimeoutError::Timeout)
-                        if pausing(since.elapsed(), || button_asked(&app)) => {}
+                        if pausing(since.elapsed(), || platform::button_asked(&app)) => {}
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
             DRAG.end();
-            after_drag(&app);
+            platform::after_drag(&app);
             if let Some(window) = app.get_webview_window(LABEL) {
                 let (screens, primary) = screens(&app);
                 put(&window, &screens, primary);
@@ -548,7 +471,7 @@ fn pausing(still: Duration, button: impl FnOnce() -> Option<bool>) -> bool {
 /// it comes up, telling [`DRAG`] as it goes; then give the keyboard back if
 /// the drag took it. Elsewhere nothing is watched.
 fn watch_button(app: &AppHandle, pressed: Instant) {
-    if button_now().is_none() {
+    if platform::button_now().is_none() {
         return;
     }
     let app = app.clone();
@@ -556,7 +479,7 @@ fn watch_button(app: &AppHandle, pressed: Instant) {
         loop {
             std::thread::sleep(POLL);
             let now = Instant::now();
-            let button = match button_now() {
+            let button = match platform::button_now() {
                 Some(true) if now.saturating_duration_since(pressed) < HELD_AT_MOST => Button::Down,
                 Some(false) => Button::Up(now),
                 _ => Button::Unknown,
@@ -567,7 +490,7 @@ fn watch_button(app: &AppHandle, pressed: Instant) {
                 return;
             }
             if button != Button::Down {
-                after_drag(&app);
+                platform::after_drag(&app);
                 return;
             }
         }
@@ -577,71 +500,12 @@ fn watch_button(app: &AppHandle, pressed: Instant) {
     }
 }
 
-/// Whether the button that drags windows is down now, where any thread may
-/// ask and the answer is cheap: a Mac, Windows. None where it cannot be.
-#[cfg(target_os = "macos")]
-fn button_now() -> Option<bool> {
-    Some(crate::overlay::primary_button_down())
-}
-
-#[cfg(windows)]
-fn button_now() -> Option<bool> {
-    Some(win::button_down())
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn button_now() -> Option<bool> {
-    None
-}
-
-/// Whether the button that drags windows is down now, asked wherever it can
-/// be: on X11 (in the app or the child) of the X server, on the main thread,
-/// waiting [`ASK_WAIT`] at most. For the saver's thread, never the main one.
-#[cfg(target_os = "linux")]
-fn button_asked(app: &AppHandle) -> Option<bool> {
-    let (tx, rx) = channel::<Option<bool>>();
-    let asked = app.run_on_main_thread(move || {
-        use gtk::prelude::*;
-        let down = gtk::gdk::Display::default().and_then(|display| {
-            let pointer = display.default_seat()?.pointer()?;
-            let root = display.default_screen().root_window()?;
-            let (_, _, _, mask) = root.device_position(&pointer);
-            Some(mask.contains(gtk::gdk::ModifierType::BUTTON1_MASK))
-        });
-        let _ = tx.send(down);
-    });
-    asked.ok()?;
-    rx.recv_timeout(ASK_WAIT).ok().flatten()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn button_asked(_app: &AppHandle) -> Option<bool> {
-    button_now()
-}
-
-/// A drag, or a press that might have begun one, is over. On Windows the
-/// keyboard goes back to the window that was in front at the press, if the
-/// panel took it (see `BEFORE_DRAG`) and the page has not asked for it.
-fn after_drag(app: &AppHandle) {
-    #[cfg(windows)]
-    if !KEYBOARD.load(Ordering::SeqCst)
-        && let Some(window) = app.get_webview_window(LABEL)
-    {
-        win::give_back(app, &window, &BEFORE_DRAG);
-    }
-    #[cfg(not(windows))]
-    let _ = app;
-}
-
 /// Put the window back in its corner and forget where it was moved to: a
 /// double-click on a card's grip, or Settings.
 pub fn reset_place(app: &AppHandle) {
     DRAG.end();
     place::forget();
-    #[cfg(target_os = "linux")]
-    if !super::child::is_child() {
-        super::child::reset_place();
-    }
+    platform::reset_child_place();
     if let Some(window) = app.get_webview_window(LABEL) {
         let (screens, primary) = screens(app);
         put(&window, &screens, primary);
@@ -662,9 +526,9 @@ fn close(app: &AppHandle) -> Result<(), String> {
 /// is shown over whatever the person is doing, and a window that took the
 /// keyboard would take their next words.
 ///
-/// In the child its webview keeps what a webview keeps -- in memory only,
-/// and in a folder of its own -- rather than share the app's, which the app
-/// has open.
+/// In the child ([`platform::build`]) its webview keeps what a webview keeps --
+/// in memory only, and in a folder of its own -- rather than share the app's,
+/// which the app has open.
 fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(window) = app.get_webview_window(LABEL) {
         return Ok(window);
@@ -682,12 +546,7 @@ fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
             // The first click on a window that is never key is the page's,
             // not spent on making it key.
             .accept_first_mouse(true);
-    #[cfg(target_os = "linux")]
-    let builder = match super::child::webview_dir(app) {
-        Some(dir) if super::child::is_child() => builder.data_directory(dir).incognito(true),
-        _ => builder,
-    };
-    builder
+    platform::build(app, builder)
         .build()
         // A call is often full-screen, and the offer to take notes on it has
         // to show over it. See `overlay`, and the module doc for what must
@@ -698,7 +557,7 @@ fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
 
 async fn open(app: &AppHandle) -> Result<(), String> {
     let window = window(app)?;
-    set_height(&window, asked());
+    platform::set_height(&window, asked());
     let (screens, primary) = screens(app);
     if !put(&window, &screens, primary) {
         let _ = window.center();
@@ -706,73 +565,13 @@ async fn open(app: &AppHandle) -> Result<(), String> {
     reveal(app, &window).await
 }
 
-/// Show the window where it is, without the keyboard. On X11 the window
-/// manager decides who gets the keyboard from hints on the window, so it is
-/// told twice -- not on mapping, not at all -- before the window appears.
-///
-/// The child's window is also told it is a utility window that belongs on
-/// every workspace and in no taskbar or pager: there are no other windows in
-/// that program for the window manager to judge it by. A utility window, not
-/// a notification -- Mutter never gives a notification the keyboard, and a
-/// reply box on a card needs it.
+/// Show the window where it is, without the keyboard ([`platform::reveal`]).
 async fn reveal(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
     // Whatever the page had when the window was last hidden -- a box with
     // the keyboard as the last card went, or as the window was closed -- it
     // has nothing now.
     KEYBOARD.store(false, Ordering::SeqCst);
-    #[cfg(target_os = "linux")]
-    {
-        let shown = window.clone();
-        let child = super::child::is_child();
-        crate::writing::on_main(app, move || -> Result<(), String> {
-            use gtk::prelude::*;
-            let gtk_window = shown.gtk_window().map_err(|e| e.to_string())?;
-            gtk_window.set_accept_focus(false);
-            gtk_window.set_focus_on_map(false);
-            gtk_window.set_keep_above(true);
-            if child {
-                gtk_window.stick();
-                gtk_window.set_skip_taskbar_hint(true);
-                gtk_window.set_skip_pager_hint(true);
-                gtk_window.set_type_hint(gtk::gdk::WindowTypeHint::Utility);
-            }
-            gtk_window.show_all();
-            Ok(())
-        })
-        .await??;
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = app;
-        // Unable to take the keyboard before it is shown: a Mac makes a
-        // window that may be key the key window by showing it, and Windows
-        // brings forward one without `WS_EX_NOACTIVATE`.
-        let _ = window.set_focusable(false);
-        window.show().map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-/// Make the window `height` tall.
-///
-/// On Linux this is the window's size request, not a resize. GTK holds a
-/// window that cannot be resized by the person to what its contents ask for
-/// and ignores a resize once it is up -- the window is built that way so that
-/// its edges are not drag handles -- and a size request is what it does heed.
-fn set_height(window: &WebviewWindow, height: f64) {
-    #[cfg(target_os = "linux")]
-    {
-        let shown = window.clone();
-        let size = (WIDTH as i32, height.ceil() as i32);
-        let _ = window.run_on_main_thread(move || {
-            use gtk::prelude::*;
-            if let Ok(gtk_window) = shown.gtk_window() {
-                gtk_window.set_size_request(size.0, size.1);
-            }
-        });
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = window.set_size(tauri::LogicalSize::new(WIDTH, height));
+    platform::reveal(app, window).await
 }
 
 /// Put the window in its place ([`place::position`]): where the person left
@@ -794,10 +593,7 @@ fn put(window: &WebviewWindow, screens: &[Screen], primary: usize) -> bool {
     else {
         return false;
     };
-    #[cfg(target_os = "macos")]
-    let _ = window.set_position(tauri::LogicalPosition::new(f64::from(x), f64::from(y)));
-    #[cfg(not(target_os = "macos"))]
-    let _ = window.set_position(PhysicalPosition::new(x, y));
+    platform::set_position(window, x, y);
     true
 }
 
@@ -809,10 +605,7 @@ fn put(window: &WebviewWindow, screens: &[Screen], primary: usize) -> bool {
 /// Asks the main thread, so never called by the hub's worker: only by the
 /// page's commands and the task that shows the window.
 fn screens(app: &AppHandle) -> (Vec<Screen>, usize) {
-    #[cfg(target_os = "macos")]
-    let describe = Screen::in_points;
-    #[cfg(not(target_os = "macos"))]
-    let describe = Screen::new;
+    let describe = platform::describe;
     let screen = |monitor: &tauri::Monitor| {
         let (position, size, work) = (monitor.position(), monitor.size(), monitor.work_area());
         describe(
@@ -999,80 +792,6 @@ impl Drag {
     /// The drag is over.
     fn end(&self) {
         *lock(&self.state) = None;
-    }
-}
-
-/// Windows' half of handing the keyboard back: which window was in front
-/// before the panel took it, and putting that one in front again -- which
-/// Windows allows a program that is in front itself, as this one is while
-/// the panel has the keyboard. And the state of the mouse's buttons, which
-/// any thread may ask for.
-///
-/// Declared here rather than through the `windows` crate, which this crate
-/// does not otherwise need: five functions of `user32`, plain numbers in and
-/// out.
-#[cfg(windows)]
-mod win {
-    use std::ffi::c_void;
-    use std::sync::Mutex;
-
-    use tauri::{AppHandle, WebviewWindow};
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetForegroundWindow() -> *mut c_void;
-        fn SetForegroundWindow(window: *mut c_void) -> i32;
-        fn IsWindow(window: *mut c_void) -> i32;
-        fn GetAsyncKeyState(key: i32) -> i16;
-        fn GetSystemMetrics(index: i32) -> i32;
-    }
-
-    const VK_LBUTTON: i32 = 0x01;
-    const VK_RBUTTON: i32 = 0x02;
-    const SM_SWAPBUTTON: i32 = 23;
-
-    /// The panel's own window, as a number.
-    fn own(window: &WebviewWindow) -> Option<isize> {
-        window.hwnd().ok().map(|hwnd| hwnd.0 as isize)
-    }
-
-    /// Note in `slot` the window in front now, unless that is the panel.
-    pub fn remember(slot: &Mutex<Option<isize>>, window: &WebviewWindow) {
-        // SAFETY: takes nothing; answers a window, or null.
-        let front = unsafe { GetForegroundWindow() } as isize;
-        let before = (front != 0 && Some(front) != own(window)).then_some(front);
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = before;
-    }
-
-    /// Put the window noted in `slot` in front again, on the main thread --
-    /// if the panel is in front now, and only then: a person who has clicked
-    /// somewhere else since has put the keyboard there, and it stays.
-    pub fn give_back(app: &AppHandle, window: &WebviewWindow, slot: &'static Mutex<Option<isize>>) {
-        let window = window.clone();
-        let _ = app.run_on_main_thread(move || {
-            let Some(before) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-                return;
-            };
-            let Some(panel) = own(&window) else { return };
-            // SAFETY: plain handles. `IsWindow` answers for any number, and
-            // `SetForegroundWindow` is only given one it vouched for.
-            unsafe {
-                if GetForegroundWindow() as isize == panel && IsWindow(before as *mut c_void) != 0 {
-                    SetForegroundWindow(before as *mut c_void);
-                }
-            }
-        });
-    }
-
-    /// Whether the button that drags windows is down: the left, or the right
-    /// where the two are swapped -- `GetAsyncKeyState` reads the buttons as
-    /// they are, not as they are mapped.
-    pub fn button_down() -> bool {
-        // SAFETY: plain numbers in and out.
-        unsafe {
-            let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
-            GetAsyncKeyState(key) < 0
-        }
     }
 }
 

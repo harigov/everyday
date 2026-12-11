@@ -30,9 +30,19 @@ use jatayu_service::error::{CommandError, CommandResult};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+// One token store, picked once: the keychain everywhere but Android, a
+// private file there.
 #[cfg(not(target_os = "android"))]
-/// The keychain entry every token is filed under.
-const SERVICE: &str = "app.jatayu.Jatayu";
+mod keyring;
+#[cfg(not(target_os = "android"))]
+use self::keyring as store;
+#[cfg(target_os = "android")]
+mod file;
+#[cfg(target_os = "android")]
+use self::file as store;
+
+use store::{delete_token, put_token};
+pub use store::{forget_admin_token, forget_unlock_key, put_unlock_key, token, unlock_key};
 
 const FILE: &str = "remotes.json";
 
@@ -154,81 +164,6 @@ pub fn forget(id: &str) -> CommandResult<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "android"))]
-fn delete_token(id: &str) {
-    if let Ok(entry) = keyring::Entry::new(SERVICE, id) {
-        let _ = entry.delete_credential();
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-pub fn token(id: &str) -> CommandResult<String> {
-    refuse_under_test()?;
-    let entry = keyring::Entry::new(SERVICE, id).map_err(keychain_unavailable)?;
-    match entry.get_password() {
-        Ok(token) => Ok(token),
-        Err(keyring::Error::NoEntry) => Err(CommandError::new(
-            "unauthorized",
-            "the token for this connection is not in your keychain any more. Pair again.",
-        )),
-        Err(other) => Err(keychain_unavailable(other)),
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-fn put_token(id: &str, token: &str) -> CommandResult<()> {
-    refuse_under_test()?;
-    let entry = keyring::Entry::new(SERVICE, id).map_err(keychain_unavailable)?;
-    entry.set_password(token).map_err(keychain_unavailable)
-}
-
-/// The tokens on a phone, by connection id: the module doc's "Android".
-#[cfg(target_os = "android")]
-const TOKENS: &str = "tokens.json";
-
-#[cfg(target_os = "android")]
-fn tokens() -> std::collections::BTreeMap<String, String> {
-    std::fs::read_to_string(jatayu_vault::config_dir().join(TOKENS))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
-#[cfg(target_os = "android")]
-fn write_tokens(tokens: &std::collections::BTreeMap<String, String>) -> CommandResult<()> {
-    let dir = jatayu_vault::config_dir();
-    jatayu_core::fsutil::create_private_dir(&dir)
-        .map_err(|e| CommandError::new("io", format!("{}: {e}", dir.display())))?;
-    let text =
-        serde_json::to_string(tokens).map_err(|e| CommandError::new("internal", e.to_string()))?;
-    jatayu_core::fsutil::write_atomic_private(&dir.join(TOKENS), text.as_bytes(), "tokens")
-        .map_err(|e| CommandError::new("io", e.to_string()))
-}
-
-#[cfg(target_os = "android")]
-pub fn token(id: &str) -> CommandResult<String> {
-    refuse_under_test()?;
-    tokens().remove(id).ok_or_else(|| {
-        CommandError::new("unauthorized", "the token for this connection is gone. Pair again.")
-    })
-}
-
-#[cfg(target_os = "android")]
-fn put_token(id: &str, token: &str) -> CommandResult<()> {
-    refuse_under_test()?;
-    let mut all = tokens();
-    all.insert(id.to_string(), token.to_string());
-    write_tokens(&all)
-}
-
-#[cfg(target_os = "android")]
-fn delete_token(id: &str) {
-    let mut all = tokens();
-    if all.remove(id).is_some() {
-        let _ = write_tokens(&all);
-    }
-}
-
 /// A test does not reach this computer's keychain; see
 /// [`jatayu_vault::under_test`].
 fn refuse_under_test() -> CommandResult<()> {
@@ -239,17 +174,6 @@ fn refuse_under_test() -> CommandResult<()> {
         ));
     }
     Ok(())
-}
-
-#[cfg(not(target_os = "android"))]
-fn keychain_unavailable(e: keyring::Error) -> CommandError {
-    CommandError::new(
-        "no_keychain",
-        format!(
-            "this computer's keychain could not be reached, and a token for another machine's \
-             vault is not something to write into a settings file. ({e})"
-        ),
-    )
 }
 
 // ---- this device's half of the vault key ---------------------------------
@@ -265,99 +189,6 @@ fn keychain_unavailable(e: keyring::Error) -> CommandError {
 // same rule as for the token holds: no keychain, no key; it is never written
 // to a settings file. On a phone it goes in the private tokens file, under
 // `unlock:<connection id>`.
-
-/// The keychain account this device's half of `connection`'s vault key is
-/// filed under: the server (its certificate, or its address where nothing was
-/// pinned), the person on it, and this device's id there. All three, because
-/// a laptop shared by two people holds two keys for one server, and a server
-/// that is re-paired makes a new device id whose old key opens nothing.
-#[cfg(not(target_os = "android"))]
-fn unlock_account(connection: &Connection) -> String {
-    let server =
-        if connection.fingerprint.is_empty() { &connection.host } else { &connection.fingerprint };
-    format!("device-unlock:{server}:{}:{}", connection.user, connection.id)
-}
-
-/// Where the same key sits in a phone's tokens file.
-#[cfg(target_os = "android")]
-fn unlock_slot(id: &str) -> String {
-    format!("unlock:{id}")
-}
-
-/// Keep this device's half of `connection`'s vault key.
-#[cfg(not(target_os = "android"))]
-pub fn put_unlock_key(
-    connection: &Connection,
-    key: &jatayu_core::crypto::KeyText,
-) -> CommandResult<()> {
-    refuse_under_test()?;
-    let entry =
-        keyring::Entry::new(SERVICE, &unlock_account(connection)).map_err(keychain_unavailable)?;
-    entry.set_password(key.as_str()).map_err(keychain_unavailable)
-}
-
-/// This device's half of `connection`'s vault key, when it keeps one. `None`
-/// on any failure -- a keychain that does not answer is a device with no key,
-/// and the lock screen is the safe thing to show for either.
-#[cfg(not(target_os = "android"))]
-pub fn unlock_key(connection: &Connection) -> Option<jatayu_core::crypto::KeyText> {
-    if jatayu_vault::under_test() {
-        return None;
-    }
-    keyring::Entry::new(SERVICE, &unlock_account(connection))
-        .ok()?
-        .get_password()
-        .ok()
-        .filter(|key| !key.is_empty())
-        .map(jatayu_core::crypto::KeyText::new)
-}
-
-/// Forget this device's half of `connection`'s vault key.
-#[cfg(not(target_os = "android"))]
-pub fn forget_unlock_key(connection: &Connection) {
-    if jatayu_vault::under_test() {
-        return;
-    }
-    if let Ok(entry) = keyring::Entry::new(SERVICE, &unlock_account(connection)) {
-        let _ = entry.delete_credential();
-    }
-}
-
-/// Keep this device's half of `connection`'s vault key.
-#[cfg(target_os = "android")]
-pub fn put_unlock_key(
-    connection: &Connection,
-    key: &jatayu_core::crypto::KeyText,
-) -> CommandResult<()> {
-    refuse_under_test()?;
-    let mut all = tokens();
-    all.insert(unlock_slot(&connection.id), key.as_str().to_string());
-    write_tokens(&all)
-}
-
-/// This device's half of `connection`'s vault key, when it keeps one.
-#[cfg(target_os = "android")]
-pub fn unlock_key(connection: &Connection) -> Option<jatayu_core::crypto::KeyText> {
-    if jatayu_vault::under_test() {
-        return None;
-    }
-    tokens()
-        .remove(&unlock_slot(&connection.id))
-        .filter(|key| !key.is_empty())
-        .map(jatayu_core::crypto::KeyText::new)
-}
-
-/// Forget this device's half of `connection`'s vault key.
-#[cfg(target_os = "android")]
-pub fn forget_unlock_key(connection: &Connection) {
-    if jatayu_vault::under_test() {
-        return;
-    }
-    let mut all = tokens();
-    if all.remove(&unlock_slot(&connection.id)).is_some() {
-        let _ = write_tokens(&all);
-    }
-}
 
 /// Whether this device keeps a half of `connection`'s vault key.
 pub fn has_unlock_key(connection: &Connection) -> bool {
@@ -391,86 +222,16 @@ fn server_still_paired(remaining: &[Connection], gone: &Connection) -> bool {
     remaining.iter().any(|c| server_of(c) == server_of(gone))
 }
 
-/// The keychain account `connection`'s server's administrator token is filed
-/// under.
-#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
-fn admin_account(connection: &Connection) -> String {
-    format!("admin-token:{}", server_of(connection))
-}
-
-/// Where the same token sits in a phone's tokens file.
-#[cfg(target_os = "android")]
-fn admin_slot(connection: &Connection) -> String {
-    format!("admin:{}", server_of(connection))
-}
-
 /// Keep the administrator's token for `connection`'s server.
-#[cfg(not(target_os = "android"))]
 #[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
 pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()> {
-    refuse_under_test()?;
-    let entry =
-        keyring::Entry::new(SERVICE, &admin_account(connection)).map_err(keychain_unavailable)?;
-    entry.set_password(token).map_err(keychain_unavailable)
+    store::put_admin_token(connection, token)
 }
 
-/// The administrator's token for `connection`'s server, when this computer
-/// keeps one. `None` on any failure: a keychain that does not answer is a device
-/// with no token.
-#[cfg(not(target_os = "android"))]
-#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
+/// The administrator's token for `connection`'s server, when this device
+/// keeps one.
 pub fn admin_token(connection: &Connection) -> Option<String> {
-    if jatayu_vault::under_test() {
-        return None;
-    }
-    keyring::Entry::new(SERVICE, &admin_account(connection))
-        .ok()?
-        .get_password()
-        .ok()
-        .filter(|token| !token.is_empty())
-}
-
-/// Forget the administrator's token for `connection`'s server.
-#[cfg(not(target_os = "android"))]
-pub fn forget_admin_token(connection: &Connection) {
-    if jatayu_vault::under_test() {
-        return;
-    }
-    if let Ok(entry) = keyring::Entry::new(SERVICE, &admin_account(connection)) {
-        let _ = entry.delete_credential();
-    }
-}
-
-/// Keep the administrator's token for `connection`'s server.
-#[cfg(target_os = "android")]
-#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
-pub fn put_admin_token(connection: &Connection, token: &str) -> CommandResult<()> {
-    refuse_under_test()?;
-    let mut all = tokens();
-    all.insert(admin_slot(connection), token.to_string());
-    write_tokens(&all)
-}
-
-/// The administrator's token for `connection`'s server, when this phone keeps one.
-#[cfg(target_os = "android")]
-#[cfg_attr(mobile, allow(dead_code))] // The admin page is the desktop's.
-pub fn admin_token(connection: &Connection) -> Option<String> {
-    if jatayu_vault::under_test() {
-        return None;
-    }
-    tokens().remove(&admin_slot(connection)).filter(|token| !token.is_empty())
-}
-
-/// Forget the administrator's token for `connection`'s server.
-#[cfg(target_os = "android")]
-pub fn forget_admin_token(connection: &Connection) {
-    if jatayu_vault::under_test() {
-        return;
-    }
-    let mut all = tokens();
-    if all.remove(&admin_slot(connection)).is_some() {
-        let _ = write_tokens(&all);
-    }
+    store::admin_token(connection)
 }
 
 /// Whether this device keeps an administrator's token for `connection`'s
@@ -531,13 +292,13 @@ mod tests {
     fn the_device_key_account_names_server_person_and_device() {
         let mut c = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
         c.user = "alma".into();
-        assert_eq!(unlock_account(&c), "device-unlock:ab12:alma:dev1");
+        assert_eq!(super::keyring::unlock_account(&c), "device-unlock:ab12:alma:dev1");
         // Nothing pinned: the address stands in for the certificate.
         c.fingerprint.clear();
-        assert_eq!(unlock_account(&c), "device-unlock:10.0.0.2:7397:alma:dev1");
+        assert_eq!(super::keyring::unlock_account(&c), "device-unlock:10.0.0.2:7397:alma:dev1");
         // Never the account a token or an autounlock key is filed under.
-        assert_ne!(unlock_account(&c), c.id);
-        assert!(!unlock_account(&c).starts_with("vault-key:"));
+        assert_ne!(super::keyring::unlock_account(&c), c.id);
+        assert!(!super::keyring::unlock_account(&c).starts_with("vault-key:"));
     }
 
     #[test]
@@ -551,6 +312,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn the_admin_token_is_filed_under_the_server_and_not_a_person_or_a_device() {
         let mut alma = paired("dev1", "Home", "10.0.0.2:7397", "ab12");
@@ -558,14 +320,16 @@ mod tests {
         let mut rafa = paired("dev2", "Home", "100.64.0.9:7397", "ab12");
         rafa.user = "rafa".into();
         // Two people on one laptop, reaching one server: one token.
-        assert_eq!(admin_account(&alma), "admin-token:ab12");
-        assert_eq!(admin_account(&alma), admin_account(&rafa));
+        assert_eq!(super::keyring::admin_account(&alma), "admin-token:ab12");
+        assert_eq!(super::keyring::admin_account(&alma), super::keyring::admin_account(&rafa));
         // Nothing pinned: the address stands in for the certificate.
         let unpinned = paired("dev3", "Home", "10.0.0.2:7397", "");
-        assert_eq!(admin_account(&unpinned), "admin-token:10.0.0.2:7397");
+        assert_eq!(super::keyring::admin_account(&unpinned), "admin-token:10.0.0.2:7397");
         // Never the account a device token, a vault key or a device's half of one
         // is filed under.
-        for other in [admin_account(&alma), admin_account(&unpinned)] {
+        for other in
+            [super::keyring::admin_account(&alma), super::keyring::admin_account(&unpinned)]
+        {
             assert_ne!(other, alma.id);
             assert!(!other.starts_with("vault-key:"));
             assert!(!other.starts_with("device-unlock:"));

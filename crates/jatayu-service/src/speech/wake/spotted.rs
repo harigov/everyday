@@ -9,7 +9,7 @@ use super::{
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::Service;
 use crate::speech::SAMPLE_RATE;
-use crate::speech::access::HeardFrom;
+use crate::speech::access::{ClientSpeech, HeardFrom};
 use crate::speech::detect::{Detected, Heard, ListenerInput, SpeechDetector, Tuning};
 use crate::speech::expect::Occasion;
 use crate::speech::pcm;
@@ -427,7 +427,12 @@ impl Service {
             ));
         }
         let (detector, transcriber) = self
-            .listening_parts(Tuning::CONVERSATION, Occasion::Wake, HeardFrom::ThisComputer, |t| t)
+            .listening_parts(
+                Tuning::CONVERSATION,
+                Occasion::Wake,
+                HeardFrom::ThisComputer,
+                &ClientSpeech::default(),
+            )
             .await?;
         // Loaded now, so the first call is answered as quickly as later ones. It is let go when it sits idle,
         // and loaded again as the next call is being said.

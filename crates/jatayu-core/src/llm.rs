@@ -888,6 +888,10 @@ impl Default for ModelSettings {
     }
 }
 
+/// What saving a built-in recogniser or voice for the whole vault is told.
+const BUILTIN_IS_A_DEVICES: &str = "what is built into this device is chosen for this device \
+    only, not for the whole vault: choose it under \"On this device\"";
+
 impl ModelSettings {
     /// Every model that is configured, with an error naming the tier it
     /// belongs to -- three cards in one pane share one Save, so "a model
@@ -943,8 +947,13 @@ impl ModelSettings {
         Ok(())
     }
 
+    /// The vault is opened on many devices, and only some have a recogniser or
+    /// voice of their own: see [`crate::speech::DeviceSpeech`].
     fn validate_speech(&self) -> Result<()> {
         if let Some(speech) = &self.speech {
+            if speech.transcriber == crate::speech::TranscriberConfig::Builtin {
+                return Err(Error::Invalid(BUILTIN_IS_A_DEVICES.into()));
+            }
             speech.validate().map_err(|e| match e {
                 Error::Invalid(why) => Error::Invalid(format!("Speech: {why}")),
                 other => other,
@@ -955,6 +964,9 @@ impl ModelSettings {
 
     fn validate_voice(&self) -> Result<()> {
         if let Some(voice) = &self.voice {
+            if matches!(voice.synthesiser, crate::speech::SynthesiserConfig::Builtin { .. }) {
+                return Err(Error::Invalid(BUILTIN_IS_A_DEVICES.into()));
+            }
             voice.validate().map_err(|e| match e {
                 Error::Invalid(why) => Error::Invalid(format!("Voice: {why}")),
                 other => other,

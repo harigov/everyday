@@ -160,7 +160,14 @@ import { WEEKDAYS, expandDays, weekdayOf } from './recurrence'
 import { DIGEST_MARKER, ordinal } from './dream'
 import { sitesCover } from './agent'
 import { noteOrigin } from './note-list'
-import type { Draft, ImproveMode, MailCategory, SenderRef } from './types'
+import type {
+  DeviceSpeech,
+  DeviceSpeechView,
+  Draft,
+  ImproveMode,
+  MailCategory,
+  SenderRef,
+} from './types'
 import type {
   ChatDevice,
   ChatLink,
@@ -10039,6 +10046,16 @@ export const mockInvoke = async <T>(
     case 'set_panel_settings':
       panelSettings = { ...(args.settings as PanelSettings) }
       return { ...panelSettings } as T
+    case 'device_speech':
+      return structuredClone(mockDeviceSpeech) as T
+    case 'set_device_speech':
+      mockDeviceSpeech = {
+        ...mockDeviceSpeech,
+        choice: structuredClone(args.choice as DeviceSpeech),
+      }
+      return structuredClone(mockDeviceSpeech) as T
+    case 'say_on_device':
+      return mockVoiceSample() as T
     case 'set_panel_theme':
     case 'panel_reset_place':
       return undefined as T
@@ -10110,6 +10127,21 @@ export const mockInvoke = async <T>(
     default:
       throw new VaultError('unknown', `no mock for command ${cmd}`)
   }
+}
+
+/** This "machine" as a Mac with three voices of its own. */
+let mockDeviceSpeech: DeviceSpeechView = {
+  choice: {},
+  device: 'Mac',
+  ownSpeech: true,
+  hearing: { available: true },
+  speaking: { available: true },
+  voices: [
+    { id: 'samantha', name: 'Samantha', language: 'English (US)', natural: false },
+    { id: 'ava', name: 'Ava', language: 'English (US)', natural: true },
+    { id: 'daniel', name: 'Daniel', language: 'English (UK)', natural: true },
+  ],
+  remote: false,
 }
 
 /** The panel's settings on this "machine", as `panel/settings.rs` starts

@@ -65,6 +65,11 @@
 //! and all of them when the vault locks: they name people and say what is
 //! being raised with them.
 
+// Half of this answers the microphone being taken and given back, which only
+// `micwatch` notices, and it watches on Linux and macOS alone: see "Other
+// platforms" there. Tested everywhere all the same.
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 

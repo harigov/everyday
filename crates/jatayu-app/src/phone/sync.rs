@@ -80,7 +80,7 @@ const MAX_HEALTH_ROUNDS: usize = 20;
 /// a sync that fails and one that never ends, holding back every sync after
 /// it. Not applied to asking for a permission or to Apple's app picker,
 /// which wait on the person.
-pub(super) const NATIVE_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const NATIVE_LIMIT: Duration = Duration::from_secs(120);
 
 /// The longest turning Health off waits for the computer to pause the
 /// phone's source there. It is a courtesy (see [`pause_source`]), and
@@ -728,7 +728,7 @@ async fn pause(session: &Session, id: &str) -> CommandResult<()> {
 /// answer it, which Tauri also meets with a panic: `limit` stops waiting for
 /// the task, never the task itself, which finishes whenever the native side
 /// answers and its answer is thrown away.
-pub(super) async fn ask<T, F, Fut>(
+pub(crate) async fn ask<T, F, Fut>(
     app: &AppHandle,
     limit: Option<Duration>,
     call: F,
@@ -753,7 +753,7 @@ where
 }
 
 /// A native failure, for a command to answer with.
-pub(super) fn native_error(error: NativeError) -> CommandError {
+pub(crate) fn native_error(error: NativeError) -> CommandError {
     match error {
         NativeError::Unsupported(message) => CommandError::new(codes::UNSUPPORTED, message),
         NativeError::Native(message) => CommandError::new(codes::IO, message),

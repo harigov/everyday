@@ -1078,6 +1078,7 @@ The workspace has 18 crates, layered from bottom to top:
 | `jatayu-server` | Serving a vault: TLS, local socket, pairing, MCP, web access, multi-user |
 | `jatayu-cli` | The `jatayu` binary |
 | `jatayu-focus` | Focused app, idle time and screen lock on Windows, macOS, X11, wlroots and KDE |
+| `jatayu-apple-speech` | The speech recogniser and voices macOS and iOS come with, through a small Swift package |
 | `jatayu-app` | The Tauri shell: window, tray, media, audio, panel, hotkeys. Not a default member |
 | `jatayu-phone` | A Tauri plugin (Kotlin and Swift) for phone usage, the focus guard and health data. Android and iOS only |
 

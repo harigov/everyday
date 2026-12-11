@@ -121,6 +121,12 @@ pub enum TranscriberConfig {
         base_url: String,
         model: String,
     },
+    /// The recogniser that came with this device: Apple's on macOS and iOS,
+    /// Android's. Nothing to download, and nothing leaves the device. Only
+    /// ever a device's own choice ([`DeviceSpeech`]), never the vault's --
+    /// another machine that opens the vault may have none. See
+    /// `jatayu_service::speech::builtin`.
+    Builtin,
 }
 
 impl TranscriberConfig {
@@ -139,7 +145,7 @@ impl TranscriberConfig {
     /// also somebody's language model gateway shares that model's.
     pub fn endpoint(&self) -> Option<&str> {
         match self {
-            TranscriberConfig::Local { .. } => None,
+            TranscriberConfig::Local { .. } | TranscriberConfig::Builtin => None,
             TranscriberConfig::OpenAi { .. } => Some(Provider::OpenAi.default_base_url()),
             TranscriberConfig::Google { .. } => Some(GOOGLE_ENDPOINT),
             TranscriberConfig::Compatible { base_url, .. } => {
@@ -152,7 +158,7 @@ impl TranscriberConfig {
     /// not, the same rule `Provider::needs_key` applies to the assistant.
     pub fn needs_key(&self) -> bool {
         match self {
-            TranscriberConfig::Local { .. } => false,
+            TranscriberConfig::Local { .. } | TranscriberConfig::Builtin => false,
             TranscriberConfig::OpenAi { .. } | TranscriberConfig::Google { .. } => true,
             TranscriberConfig::Compatible { base_url, .. } => !is_loopback(base_url),
         }
@@ -165,13 +171,14 @@ impl TranscriberConfig {
             TranscriberConfig::OpenAi { model } => format!("openai:{model}"),
             TranscriberConfig::Google { model } => format!("google:{model}"),
             TranscriberConfig::Compatible { model, .. } => format!("compatible:{model}"),
+            TranscriberConfig::Builtin => "builtin".to_string(),
         }
     }
 
     /// Whether audio leaves the machine.
     pub fn is_remote(&self) -> bool {
         match self {
-            TranscriberConfig::Local { .. } => false,
+            TranscriberConfig::Local { .. } | TranscriberConfig::Builtin => false,
             TranscriberConfig::Compatible { base_url, .. } => !is_loopback(base_url),
             _ => true,
         }
@@ -197,7 +204,7 @@ impl TranscriberConfig {
     /// machine, since a key would cross the network in the clear.
     pub fn validate(&self) -> Result<()> {
         let model = match self {
-            TranscriberConfig::Local { .. } => return Ok(()),
+            TranscriberConfig::Local { .. } | TranscriberConfig::Builtin => return Ok(()),
             TranscriberConfig::OpenAi { model } | TranscriberConfig::Google { model } => model,
             TranscriberConfig::Compatible { base_url, model } => {
                 if base_url.trim().is_empty() {
@@ -438,6 +445,13 @@ pub enum SynthesiserConfig {
         model: String,
         voice: String,
     },
+    /// A voice that came with this device -- see
+    /// [`TranscriberConfig::Builtin`]. `voice` is the system's own name for
+    /// one, or `None` for the one the device speaks with.
+    Builtin {
+        #[serde(default)]
+        voice: Option<String>,
+    },
 }
 
 impl SynthesiserConfig {
@@ -446,7 +460,7 @@ impl SynthesiserConfig {
     /// voice, speech model and language models share one key.
     pub fn endpoint(&self) -> Option<&str> {
         match self {
-            SynthesiserConfig::Local { .. } => None,
+            SynthesiserConfig::Local { .. } | SynthesiserConfig::Builtin { .. } => None,
             SynthesiserConfig::OpenAi { .. } => Some(Provider::OpenAi.default_base_url()),
             SynthesiserConfig::Google { .. } => Some(GOOGLE_ENDPOINT),
             SynthesiserConfig::Compatible { base_url, .. } => {
@@ -459,7 +473,7 @@ impl SynthesiserConfig {
     /// a compatible server on this machine.
     pub fn needs_key(&self) -> bool {
         match self {
-            SynthesiserConfig::Local { .. } => false,
+            SynthesiserConfig::Local { .. } | SynthesiserConfig::Builtin { .. } => false,
             SynthesiserConfig::OpenAi { .. } | SynthesiserConfig::Google { .. } => true,
             SynthesiserConfig::Compatible { base_url, .. } => !is_loopback(base_url),
         }
@@ -468,7 +482,7 @@ impl SynthesiserConfig {
     /// Whether the assistant's words leave the machine.
     pub fn is_remote(&self) -> bool {
         match self {
-            SynthesiserConfig::Local { .. } => false,
+            SynthesiserConfig::Local { .. } | SynthesiserConfig::Builtin { .. } => false,
             SynthesiserConfig::OpenAi { .. } | SynthesiserConfig::Google { .. } => true,
             SynthesiserConfig::Compatible { base_url, .. } => !is_loopback(base_url),
         }
@@ -496,6 +510,7 @@ impl SynthesiserConfig {
                 }
                 return Ok(());
             }
+            SynthesiserConfig::Builtin { .. } => return Ok(()),
             SynthesiserConfig::OpenAi { model, voice }
             | SynthesiserConfig::Google { model, voice } => (model, voice),
             SynthesiserConfig::Compatible { base_url, model, voice } => {
@@ -578,6 +593,40 @@ impl std::fmt::Debug for VoiceAccess {
             .field("pronunciations", &self.pronunciations.len())
             .field("metered", &self.meter.is_some())
             .finish()
+    }
+}
+
+/// What this device hears and speaks with instead of the vault's choice: kept
+/// by the device, never in the vault, and laid over the vault's choice while
+/// it is open here ([`Vault::set_device_speech`](crate::Vault::set_device_speech)).
+///
+/// Devices differ -- a Mac has a recogniser of its own, a small machine may
+/// not manage the model a big one runs -- and the vault is one record they
+/// all open, so a choice that suits one of them cannot live in it. `None` is
+/// the vault's choice.
+///
+/// It can send what is said nowhere the vault does not already: a provider
+/// answers only with a key, and the vault keeps one only for a place its own
+/// models point at -- which is what an account's mail acknowledgement names.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSpeech {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech: Option<SpeechConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceConfig>,
+}
+
+impl DeviceSpeech {
+    /// Reject a choice no request could be built from, as the vault's are.
+    pub fn validate(&self) -> Result<()> {
+        if let Some(speech) = &self.speech {
+            speech.validate()?;
+        }
+        if let Some(voice) = &self.voice {
+            voice.validate()?;
+        }
+        Ok(())
     }
 }
 

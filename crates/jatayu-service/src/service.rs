@@ -238,6 +238,9 @@ pub struct Service {
     /// Where this person's files live on such a server, handed to each vault
     /// this service opens. See [`Service::set_layout`].
     layout: RwLock<Option<jatayu_core::host::UserLayout>>,
+    /// What this device hears and speaks with instead of the vault's choice.
+    /// See [`Service::set_device_speech`].
+    device_speech: RwLock<jatayu_core::speech::DeviceSpeech>,
     /// The server's models, for the slots this person left to the server.
     /// See [`Service::set_shared_models`].
     shared_models: RwLock<Option<Arc<dyn jatayu_core::llm::SharedModels>>>,
@@ -300,6 +303,7 @@ impl Service {
             state: crate::userstate::UserState::default(),
             user: RwLock::new(None),
             layout: RwLock::new(None),
+            device_speech: RwLock::default(),
             shared_models: RwLock::new(None),
             weather_cache: WeatherCache::new(),
             listen_briefings: std::sync::Mutex::default(),
@@ -781,6 +785,17 @@ impl Service {
         *self.shared_models.write().unwrap() = shared;
     }
 
+    /// What this device hears and speaks with instead of the vault's choice,
+    /// as the app that runs on it keeps it: handed to the vault now if one is
+    /// open, and to every vault opened after. See
+    /// [`Vault::set_device_speech`].
+    pub fn set_device_speech(&self, choice: jatayu_core::speech::DeviceSpeech) {
+        if let Some(vault) = self.get() {
+            vault.set_device_speech(choice.clone());
+        }
+        *self.device_speech.write().unwrap() = choice;
+    }
+
     /// The person's time zone: the open vault's [`Vault::zone`], or the
     /// machine's when no vault is open. On a personal installation always the
     /// machine's, exactly as before servers held several people.
@@ -1136,6 +1151,7 @@ impl Service {
         if let Some(shared) = self.shared_models.read().unwrap().clone() {
             vault.set_shared_models(Some(shared));
         }
+        vault.set_device_speech(self.device_speech.read().unwrap().clone());
         let vault = Arc::new(vault);
         *self.vault.write().unwrap() = Some(vault.clone());
         // Decrypted copies of sealed files, and staged sealed uploads, that a

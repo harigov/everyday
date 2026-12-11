@@ -667,6 +667,7 @@ pub(crate) mod run {
 
     /// Cap the threads one decision uses at `cap` (`0` leaves the default).
     /// Only the engine worker calls it.
+    #[cfg(unix)]
     pub(crate) fn set_threads(cap: u32) {
         THREADS_CAP.store(cap, std::sync::atomic::Ordering::Relaxed);
     }

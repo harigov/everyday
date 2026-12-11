@@ -43,8 +43,14 @@ use crate::capture::CaptureSlot;
 use crate::dictation::DictationHandle;
 use crate::state::AppState;
 
+// A debug build on Android can be handed a recording in place of the
+// microphone; every other build hears the microphone as it is.
+#[cfg(not(all(debug_assertions, target_os = "android")))]
+mod no_test_microphone;
 #[cfg(all(debug_assertions, target_os = "android"))]
 mod test_microphone;
+#[cfg(not(all(debug_assertions, target_os = "android")))]
+use self::no_test_microphone as test_microphone;
 
 /// What `AppState` holds while a conversation is being talked, or being
 /// started.
@@ -383,6 +389,7 @@ async fn try_start(
         woken,
         voice_check,
         focused_app,
+        device: crate::device_speech::choice(),
     };
     let link = state.session().as_session().voice_open(conversation_id, open).await?;
     let jatayu_service::voice::VoiceLink { input, output } = link;
@@ -408,7 +415,6 @@ async fn try_start(
                 // A debug build on Android can be handed a recording in place of
                 // the microphone, for testing on an emulator: see
                 // `test_microphone`.
-                #[cfg(all(debug_assertions, target_os = "android"))]
                 let audio = test_microphone::replace(audio);
                 outlet.heard(&audio);
                 let _ = input.send(VoiceInput::Audio(audio));

@@ -29,6 +29,7 @@
 //! mail scope, a story the news scope, a brief the agent scope.
 
 use crate::frames::{Frame, LOST, parse_play, play_frame, text};
+use jatayu_core::speech::DeviceSpeech;
 use jatayu_service::ctx::Scope;
 use jatayu_service::error::CommandError;
 use jatayu_service::listen::{ListenOpened, ListenSource};
@@ -55,6 +56,11 @@ pub enum ClientMessage {
         /// does not say.
         #[serde(default)]
         from: u32,
+        /// What this device chose to hear and speak with instead of what the
+        /// computer uses: see [`crate::engine`]. A computer too old to know
+        /// it uses its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<DeviceSpeech>,
     },
     Played {
         utterance: u64,
@@ -203,7 +209,8 @@ pub async fn serve(
         let _ = out.send(Frame::Close);
     };
     let Some(Frame::Text(first)) = frames.recv().await else { return };
-    let Ok(ClientMessage::Open { source, speed, from }) = serde_json::from_str(&first) else {
+    let Ok(ClientMessage::Open { source, speed, from, device }) = serde_json::from_str(&first)
+    else {
         return fail(CommandError::new(
             "invalid",
             "a listen session starts by saying what to read",
@@ -214,7 +221,11 @@ pub async fn serve(
     if let Err(e) = ctx.require(scope_for(&source)) {
         return fail(e);
     }
-    match service.listen_open_from(source, speed, from as usize).await {
+    let (frames, client) = match crate::engine::asking(frames, &out, device) {
+        Ok(asking) => asking,
+        Err(e) => return fail(e),
+    };
+    match service.listen_open_for(source, speed, from as usize, client).await {
         Err(e) => fail(e),
         Ok(ListenOpened { link, title, notice }) => {
             let _ = out.send(text(&ServerMessage::Opened { title, notice }));
@@ -332,6 +343,7 @@ mod tests {
             source: ListenSource::Story { story_id: story },
             speed: 1.25,
             from: 12,
+            device: None,
         };
         let json = serde_json::to_string(&open).unwrap();
         assert!(json.contains(r#""type":"open""#) && json.contains(r#""storyId""#), "{json}");
@@ -357,7 +369,8 @@ mod tests {
         let bare =
             format!(r#"{{"type":"open","source":{{"type":"mailThread","threadId":"{thread}"}}}}"#);
         match serde_json::from_str::<ClientMessage>(&bare) {
-            Ok(ClientMessage::Open { source, speed, from }) => {
+            Ok(ClientMessage::Open { source, speed, from, device }) => {
+                assert!(device.is_none());
                 assert_eq!(source, ListenSource::MailThread { thread_id: thread });
                 assert_eq!(speed, 1.0);
                 assert_eq!(from, 0, "a desktop that does not say is read to from the top");

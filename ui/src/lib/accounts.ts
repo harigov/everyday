@@ -413,6 +413,7 @@ const GOOGLE_SPEECH_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta
 export function speechEndpointOf(t: TranscriberConfig): string | null {
   switch (t.type) {
     case 'local':
+    case 'builtin':
       return null
     case 'openAi':
       return OPENAI_BASE_URL
@@ -452,6 +453,7 @@ export function imageEndpointOf(g: ImageGeneratorConfig): string | null {
 export function voiceEndpointOf(s: SynthesiserConfig): string | null {
   switch (s.type) {
     case 'local':
+    case 'builtin':
       return null
     case 'openAi':
       return OPENAI_BASE_URL
@@ -467,6 +469,8 @@ export function speechProviderLabel(t: TranscriberConfig): string {
   switch (t.type) {
     case 'local':
       return 'this computer'
+    case 'builtin':
+      return 'this device'
     case 'openAi':
       return 'OpenAI'
     case 'google':

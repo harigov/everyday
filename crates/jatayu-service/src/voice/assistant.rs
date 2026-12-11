@@ -12,7 +12,7 @@ use crate::desk::Desk;
 use crate::error::{CommandError, CommandResult, codes};
 use crate::listen::ReadAloud;
 use crate::service::{Service, blocking};
-use crate::speech::access::HeardFrom;
+use crate::speech::access::{ClientSpeech, HeardFrom};
 use crate::speech::detect::Tuning;
 use crate::speech::expect::Occasion;
 use crate::speech::listen::PieceStream;
@@ -335,7 +335,8 @@ impl Service {
         conversation: ConversationId,
         via: Option<Via>,
     ) -> CommandResult<VoiceLink> {
-        self.open_voice(conversation, via, None, false, Seat::Here, None).await
+        let here = ClientSpeech::default();
+        self.open_voice(conversation, via, None, false, Seat::Here, None, here).await
     }
 
     /// [`Service::voice_open`], for somebody talking from another device
@@ -355,7 +356,8 @@ impl Service {
         ctx: &crate::ctx::Ctx,
     ) -> CommandResult<VoiceLink> {
         ctx.require(crate::ctx::Scope::Agent)?;
-        self.open_voice(conversation, None, None, false, Seat::Away, None).await
+        let theirs = ClientSpeech::default();
+        self.open_voice(conversation, None, None, false, Seat::Away, None, theirs).await
     }
 
     /// [`Service::voice_open_remote`], for a session a device opened saying
@@ -376,12 +378,15 @@ impl Service {
     /// `/v1/desk` socket not up) does not take those away: the seat is that
     /// desktop's all the same, with no desk to ask on and the typist the voice
     /// socket carries.
+    ///
+    /// `client` is what that device chose to hear and speak with.
     pub async fn voice_open_remote_with(
         self: &Arc<Self>,
         conversation: ConversationId,
         ctx: &crate::ctx::Ctx,
         open: RemoteOpen,
         typist: Option<Arc<dyn Typist>>,
+        client: ClientSpeech,
     ) -> CommandResult<VoiceLink> {
         ctx.require(crate::ctx::Scope::Agent)?;
         // `open.focused_app` has no place of its own on a turn: the typist
@@ -390,7 +395,9 @@ impl Service {
         let desk = if ctx.is_present() { self.desk_for(&ctx.caller) } else { None };
         let desktop = matches!(ctx.caller, crate::ctx::Caller::Desktop(_));
         if desk.is_none() && !(ctx.is_present() && desktop) {
-            return self.open_voice(conversation, None, None, false, Seat::Away, None).await;
+            return self
+                .open_voice(conversation, None, None, false, Seat::Away, None, client)
+                .await;
         }
         // Only a talk-key or wake session types into the desktop.
         let typist =
@@ -402,6 +409,7 @@ impl Service {
             open.woken,
             Seat::AtDesk { desk, typist },
             open.voice_check,
+            client,
         )
         .await
     }
@@ -417,9 +425,11 @@ impl Service {
         typist: Arc<dyn Typist>,
         woken: bool,
     ) -> CommandResult<VoiceLink> {
-        self.open_voice(conversation, None, Some(typist), woken, Seat::Here, None).await
+        let here = ClientSpeech::default();
+        self.open_voice(conversation, None, Some(typist), woken, Seat::Here, None, here).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn open_voice(
         self: &Arc<Self>,
         conversation: ConversationId,
@@ -428,12 +438,13 @@ impl Service {
         woken: bool,
         seat: Seat,
         voice_check: Option<crate::speech::owner::Strictness>,
+        client: ClientSpeech,
     ) -> CommandResult<VoiceLink> {
         self.require_unlocked()?;
         // The voice first: listening starts a recogniser loading, which a
         // voice that is missing would leave running for a session that never
         // opened.
-        let synthesiser = self.speech_synthesiser().await?;
+        let synthesiser = self.client_synthesiser(1.0, &client).await?;
         // A desk is checked as that desktop's own Settings say; a call, a phone
         // or a browser never is; this computer's own is checked by this
         // process's Settings.
@@ -443,8 +454,9 @@ impl Service {
             Seat::Here => HeardFrom::ThisComputer,
             Seat::AtDesk { .. } => HeardFrom::Client(voice_check),
         };
-        let live =
-            self.live_transcription(Tuning::CONVERSATION, Occasion::Conversation, from).await?;
+        let live = self
+            .client_transcription(Tuning::CONVERSATION, Occasion::Conversation, from, &client)
+            .await?;
         let link = session::spawn(VoiceParts {
             live,
             synthesiser,

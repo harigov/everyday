@@ -41,6 +41,7 @@ mod clipboard;
 mod commands;
 #[cfg(desktop)]
 mod desk;
+mod device_speech;
 #[cfg(desktop)]
 mod dictation;
 // A test script's way into a window: `--features drive` only. See `drive`.
@@ -65,7 +66,6 @@ mod hotkey;
 mod listen;
 #[cfg(desktop)]
 mod listener;
-#[cfg(desktop)]
 mod machine_config;
 // New mail and invitations on the panel. See `mailcard`.
 #[cfg(desktop)]
@@ -231,6 +231,9 @@ fn desktop_setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
     // voice: this computer's setting, told to the service. See
     // `microphone`.
     microphone::install(&handle);
+    // What this computer hears and speaks with, when that is its own choice,
+    // and the recogniser and voices its system came with. See `device_speech`.
+    device_speech::install(&handle);
     // Listening for the assistant's name, when that is switched on,
     // whenever nothing else needs the microphone. See `wake`.
     wake::install(&handle);
@@ -649,6 +652,10 @@ pub fn run() {
             wake::set_wake_settings,
             microphone::microphone_settings,
             microphone::set_microphone_settings,
+            // What this device hears and speaks with. See `device_speech`.
+            device_speech::device_speech,
+            device_speech::set_device_speech,
+            device_speech::say_on_device,
             // The panel in the corner of the screen, and its page. See
             // `panel`.
             panel::panel_state,

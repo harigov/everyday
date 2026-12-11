@@ -6227,6 +6227,9 @@ export type SynthesiserConfig =
   /** Gemini speech generation at the Google endpoint (the one Google key). */
   | { type: 'google'; model: string; voice: string }
   | { type: 'compatible'; baseUrl: string; model: string; voice: string }
+  /** The system's own voice (macOS, iOS, Android); `voice` is its id, `null`
+   *  its usual one. Only ever a device's own choice; never the vault's. */
+  | { type: 'builtin'; voice: string | null }
 
 /**
  * The assistant's voice: the sixth card in Settings → Models --
@@ -6297,6 +6300,9 @@ export type TranscriberConfig =
   | { type: 'openAi'; model: string }
   | { type: 'google'; model: string }
   | { type: 'compatible'; baseUrl: string; model: string }
+  /** The system's own recogniser (macOS, iOS, Android). Only ever a device's
+   *  own choice; never the vault's. */
+  | { type: 'builtin' }
 
 /**
  * The speech model: the fifth card in Settings → Models, a platform setting
@@ -6308,6 +6314,45 @@ export interface SpeechConfig {
   transcriber: TranscriberConfig
   /** BCP-47-ish code told to the recogniser. `null`: it detects. */
   language?: string | null
+}
+
+/** What one device hears and speaks with, over the vault's choice --
+ *  `jatayu_core::speech::DeviceSpeech`. Absent or `null` is the same as
+ *  everywhere. */
+export interface DeviceSpeech {
+  speech?: SpeechConfig | null
+  voice?: VoiceConfig | null
+}
+
+/** Whether a device's own recogniser or voice can be used right now. */
+export interface SpeechAvailability {
+  available: boolean
+  /** Why not, when it is not: "needs macOS 26". */
+  reason?: string | null
+}
+
+/** One of the device's own voices. */
+export interface BuiltinVoice {
+  id: string
+  name: string
+  language: string
+  /** One of the better, natural-sounding ones. */
+  natural: boolean
+}
+
+/** The app shell's view of this device's speech: `device_speech`. */
+export interface DeviceSpeechView {
+  choice: DeviceSpeech
+  /** "Mac", "iPhone", "phone", "computer". */
+  device: string
+  /** This system has speech of its own at all (macOS, iOS, Android). */
+  ownSpeech: boolean
+  hearing: SpeechAvailability
+  speaking: SpeechAvailability
+  /** The device's own voices, its usual one first. */
+  voices: BuiltinVoice[]
+  /** The vault is on another computer that this device is connected to. */
+  remote: boolean
 }
 
 export interface MeetingSettings {

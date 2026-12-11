@@ -43,6 +43,7 @@
   } from '../lib/accounts'
   import { isLoopback } from '../lib/agent'
   import { agent } from '../lib/agent.svelte'
+  import { hasShell, isMock } from '../lib/api'
   import { errorMessage, handle, isLocked } from '../lib/errors'
   import { humanBytes } from '../lib/format'
   import { meetings } from '../lib/meetings.svelte'
@@ -68,11 +69,16 @@
     TranscriberConfig,
   } from '../lib/types'
   import { GOOGLE_IMAGE_MODELS, OPENAI_IMAGE_MODELS } from '../lib/types'
+  import DeviceSpeechCard from './DeviceSpeechCard.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
   import Meter from './Meter.svelte'
   import SubTabs from './SubTabs.svelte'
   import UsageCard from './UsageCard.svelte'
+
+  /** Only an app shell knows what this device can hear and speak with; the
+   *  browser preview stands in for one. */
+  const onDevice = hasShell || isMock
 
   // Edited on a copy. The pane has a Save, so a half-typed base URL must not
   // be what the next message is sent to.
@@ -469,7 +475,7 @@
   /** Choosing where speech becomes text. The language stays: it is about
    *  what is said, not who listens. Clicking the chip already on keeps what
    *  was typed under it. */
-  function chooseTranscriber(kind: TranscriberConfig['type']) {
+  function chooseTranscriber(kind: Exclude<TranscriberConfig['type'], 'builtin'>) {
     if (!draft?.speech || draft.speech.transcriber.type === kind) return
     draft.speech.transcriber =
       kind === 'local'
@@ -479,7 +485,7 @@
           : { type: kind, model: '' }
   }
 
-  const SPEECH_CHOICES: { kind: TranscriberConfig['type']; label: string }[] = [
+  const SPEECH_CHOICES: { kind: Exclude<TranscriberConfig['type'], 'builtin'>; label: string }[] = [
     { kind: 'openAi', label: 'OpenAI' },
     { kind: 'google', label: 'Google' },
     { kind: 'compatible', label: 'Compatible server' },
@@ -575,7 +581,7 @@
   /** Choosing where the voice is made. The speed stays: it is about how it
    *  is heard, not who makes it. Clicking the chip already on keeps what was
    *  typed under it. */
-  function chooseSynthesiser(kind: SynthesiserConfig['type']) {
+  function chooseSynthesiser(kind: Exclude<SynthesiserConfig['type'], 'builtin'>) {
     if (!draft?.voice || draft.voice.synthesiser.type === kind) return
     draft.voice.synthesiser =
       kind === 'local'
@@ -587,7 +593,7 @@
             : { type: 'openAi', model: 'gpt-4o-mini-tts', voice: 'alloy' }
   }
 
-  const VOICE_CHOICES: { kind: SynthesiserConfig['type']; label: string }[] = [
+  const VOICE_CHOICES: { kind: Exclude<SynthesiserConfig['type'], 'builtin'>; label: string }[] = [
     { kind: 'openAi', label: 'OpenAI' },
     { kind: 'google', label: 'Google' },
     { kind: 'compatible', label: 'Compatible server' },
@@ -696,6 +702,7 @@
   /** What to call where the voice is made, in a sentence. */
   function voiceProviderLabel(t: SynthesiserConfig): string {
     if (t.type === 'local') return 'this computer'
+    if (t.type === 'builtin') return 'this device'
     if (t.type === 'openAi') return 'OpenAI'
     if (t.type === 'google') return 'Google'
     const endpoint = voiceEndpointOf(t)
@@ -916,6 +923,44 @@
     }
   }
 </script>
+
+<!-- The kit, wherever speech is chosen: for the vault, or for this device alone. -->
+{#snippet speechKitRow()}
+  {#if speechKit}
+    {@const kit = speechKit}
+    <div class="model-row">
+      <div class="model-text">
+        <b>Speech kit</b>
+        <small>{kit.description} · {humanBytes(kit.bytes)}</small>
+        {#if kit.error}<small class="failed">The download failed: {kit.error}</small>{/if}
+      </div>
+      {#if kit.progress}
+        <div class="model-progress">
+          <Meter
+            label="Downloading"
+            value={kit.progress.done / kit.progress.total}
+            note={`${humanBytes(kit.progress.done)} of ${humanBytes(kit.progress.total)}`}
+          />
+          <button class="btn" onclick={() => void onLocal(() => models.cancelSpeech(kit.id))}
+            >Cancel</button
+          >
+        </div>
+      {:else if kit.installed}
+        <button class="btn" onclick={() => void onLocal(() => models.deleteSpeech(kit.id))}
+          >Delete</button
+        >
+      {:else}
+        <button class="btn" onclick={() => void onLocal(() => models.downloadSpeech(kit.id))}
+          >Download</button
+        >
+      {/if}
+    </div>
+    <p class="hint">
+      Needed whichever way speech becomes text: it finds the speech in a call before anything is
+      transcribed, and tells voices apart.
+    </p>
+  {/if}
+{/snippet}
 
 {#if !models.supported}
   <p class="hint">
@@ -1336,42 +1381,7 @@
             t.type === 'google' ||
             (t.type === 'compatible' && !!endpoint && !isLoopback(endpoint))}
 
-          {#if speechKit}
-            {@const kit = speechKit}
-            <div class="model-row">
-              <div class="model-text">
-                <b>Speech kit</b>
-                <small>{kit.description} · {humanBytes(kit.bytes)}</small>
-                {#if kit.error}<small class="failed">The download failed: {kit.error}</small>{/if}
-              </div>
-              {#if kit.progress}
-                <div class="model-progress">
-                  <Meter
-                    label="Downloading"
-                    value={kit.progress.done / kit.progress.total}
-                    note={`${humanBytes(kit.progress.done)} of ${humanBytes(kit.progress.total)}`}
-                  />
-                  <button
-                    class="btn"
-                    onclick={() => void onLocal(() => models.cancelSpeech(kit.id))}>Cancel</button
-                  >
-                </div>
-              {:else if kit.installed}
-                <button class="btn" onclick={() => void onLocal(() => models.deleteSpeech(kit.id))}
-                  >Delete</button
-                >
-              {:else}
-                <button
-                  class="btn"
-                  onclick={() => void onLocal(() => models.downloadSpeech(kit.id))}>Download</button
-                >
-              {/if}
-            </div>
-            <p class="hint">
-              Needed whichever way speech becomes text: it finds the speech in a call before
-              anything is transcribed, and tells voices apart.
-            </p>
-          {/if}
+          {@render speechKitRow()}
 
           <div class="presets" role="group" aria-label="Where speech becomes text">
             {#if models.localSpeech || t.type === 'local'}
@@ -1581,6 +1591,9 @@
           </div>
         {/if}
       </section>
+      {#if onDevice}
+        <DeviceSpeechCard kind="speech" kit={draft.speech ? undefined : speechKitRow} />
+      {/if}
     {/if}
 
     {#if sub === 'voice'}
@@ -1719,7 +1732,7 @@
                 server above can speak it.
               </p>
             {/if}
-          {:else}
+          {:else if t.type !== 'builtin'}
             {#if t.type === 'compatible'}
               <label class="setting">
                 <span>Server address</span>
@@ -1851,6 +1864,7 @@
           </div>
         {/if}
       </section>
+      {#if onDevice}<DeviceSpeechCard kind="voice" />{/if}
 
       <section class="card" aria-labelledby="model-pronunciations">
         <div class="head">

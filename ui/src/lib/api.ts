@@ -237,6 +237,9 @@ import type {
   WebStatus,
   WritingSettings,
   VoiceTypingSettings,
+  DeviceSpeech,
+  DeviceSpeechView,
+  VoiceSample,
   WakeSettings,
   MicrophoneSettings,
   VoiceCheck,
@@ -815,6 +818,9 @@ if (SHELL) {
 const PHONE_SHELL_COMMANDS = new Set([
   'bootstrap',
   'call',
+  'device_speech',
+  'set_device_speech',
+  'say_on_device',
   'list_remotes',
   'connect_remote',
   'reconnect_remote',
@@ -1349,6 +1355,19 @@ export const api = {
       clean,
       finishAfterPause,
     }),
+
+  /**
+   * What this device hears and speaks with, over the vault's choice: a Mac
+   * or an iPhone with its own recogniser and voices. Kept by the shell for
+   * this device alone -- see `jatayu_core::speech::DeviceSpeech`.
+   * `sayOnDevice` is a few seconds in the voice this device would use, a
+   * built-in one by id or `null` for its usual.
+   */
+  deviceSpeech: () => invoke<DeviceSpeechView>('device_speech'),
+  setDeviceSpeech: (choice: DeviceSpeech) =>
+    invoke<DeviceSpeechView>('set_device_speech', { choice }),
+  sayOnDevice: (voice: string | null, speed: number) =>
+    invoke<VoiceSample>('say_on_device', { voice, speed }),
 
   /**
    * The talk key: a fourth OS-wide key, for a spoken conversation with the

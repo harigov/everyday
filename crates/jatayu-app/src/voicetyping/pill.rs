@@ -32,6 +32,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(not(target_os = "linux"))]
+mod other;
+#[cfg(not(target_os = "linux"))]
+use other as platform;
+
 /// The window's label. The dictation slot is claimed under it
 /// (`crate::dictation::claim_for`), and the application's window handling
 /// treats it as a window that is hidden, not closed.
@@ -78,18 +87,7 @@ pub(super) fn existing(app: &AppHandle) -> Option<WebviewWindow> {
 /// and without waiting for the main thread.
 pub fn release(app: &AppHandle) {
     let Some(window) = existing(app) else { return };
-    #[cfg(target_os = "linux")]
-    {
-        use gtk::prelude::*;
-        let _ = app.run_on_main_thread(move || {
-            if let Ok(gtk_window) = window.gtk_window() {
-                gtk_window.hide();
-                gtk_window.set_accept_focus(false);
-            }
-        });
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = window.hide();
+    platform::release(app, window);
 }
 
 /// The window, made hidden on first use. It does not ask for the keyboard, not

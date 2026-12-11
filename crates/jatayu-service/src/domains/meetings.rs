@@ -394,6 +394,18 @@ fn usable(
             }
             Ok(())
         }
+        TranscriberConfig::Builtin => {
+            if !local_recogniser_installed {
+                return Err(format!(
+                    "this device has no speech recognition of its own that can be used -- choose \
+                     another speech model {FIX_IN_MODELS}"
+                ));
+            }
+            if !speech_kit_installed {
+                return Err(no_kit());
+            }
+            Ok(())
+        }
     }
 }
 
@@ -406,6 +418,10 @@ fn installation_state(transcriber: &TranscriberConfig) -> (bool, bool) {
         TranscriberConfig::Local { model } => {
             (crate::local::files::installed(*model), crate::local::files::speech_kit_installed())
         }
+        TranscriberConfig::Builtin => (
+            crate::speech::builtin::availability().0.available,
+            crate::local::files::speech_kit_installed(),
+        ),
         _ => (false, crate::local::files::speech_kit_installed()),
     }
 }

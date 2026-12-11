@@ -135,6 +135,9 @@ fn engine_of(config: &SynthesiserConfig) -> String {
         SynthesiserConfig::OpenAi { model, .. } => format!("OpenAI {model}"),
         SynthesiserConfig::Google { model, .. } => format!("Google {model}"),
         SynthesiserConfig::Compatible { base_url, model, .. } => format!("{base_url} {model}"),
+        SynthesiserConfig::Builtin { voice } => {
+            format!("built in {}", voice.as_deref().unwrap_or_default())
+        }
     }
 }
 
@@ -177,6 +180,7 @@ pub async fn build_synthesiser_with(
         SynthesiserConfig::Google { model, voice } => {
             Arc::new(gemini::GeminiSynthesiser::new(key, model, voice))
         }
+        SynthesiserConfig::Builtin { voice } => crate::speech::builtin::synthesiser(voice, speed)?,
     };
     // Under the delivery, so that what is counted is what the provider was
     // asked to say -- the words with the pronunciations marked -- and a
@@ -185,6 +189,25 @@ pub async fn build_synthesiser_with(
         Some(meter) => Arc::new(MeteredSynth { inner: voice, meter }),
         None => voice,
     };
+    Ok(Arc::new(Delivery { voice, book, speed, rate }))
+}
+
+/// [`build_synthesiser_with`], for a voice of a connected device's own,
+/// asked of it through `engines`
+/// ([`ClientSpeech`](crate::speech::access::ClientSpeech)). Timed apart from
+/// this computer's: the audio has the connection to cross.
+pub(crate) fn build_client_synthesiser(
+    access: VoiceAccess,
+    book: Book,
+    engines: Option<Arc<dyn crate::speech::builtin::BuiltinSpeech>>,
+) -> CommandResult<Arc<dyn Synthesiser>> {
+    let speed = access.config.speed;
+    let rate = rate_of(format!("their {}", engine_of(&access.config.synthesiser)));
+    let voice = match access.config.synthesiser {
+        SynthesiserConfig::Builtin { voice } => voice,
+        _ => None,
+    };
+    let voice = crate::speech::builtin::synthesiser_of(engines, voice, speed)?;
     Ok(Arc::new(Delivery { voice, book, speed, rate }))
 }
 
