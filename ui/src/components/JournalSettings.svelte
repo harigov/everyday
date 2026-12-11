@@ -14,6 +14,7 @@
 
   import { untrack } from 'svelte'
   import { api } from '../lib/api'
+  import { agent } from '../lib/agent.svelte'
   import { app } from '../lib/state.svelte'
   import { panels } from '../lib/panels.svelte'
   import { templates } from '../lib/templates.svelte'
@@ -139,6 +140,11 @@
   // tab chooses a recording's. See `jatayu_core::template::JournalTemplates`.
 
   void templates.load()
+
+  function openAssistantSettings() {
+    onclose()
+    panels.openSettings('assistant')
+  }
 
   const WEEKDAYS: [number, string, string][] = [
     [1, 'M', 'Monday'],
@@ -545,6 +551,39 @@
       </div>
     </section>
 
+    <!-- ── The assistant ───────────────────────────────────────────── -->
+    {#if agent.supported}
+      <section>
+        <h3>The assistant</h3>
+        <label class="check-row">
+          <input
+            type="checkbox"
+            checked={draft.assistantLearns ?? false}
+            onchange={(e) => {
+              draft.assistantLearns = e.currentTarget.checked
+              void save()
+            }}
+          />
+          <span>
+            <b>The assistant may learn from this journal</b>
+            <small>
+              While it dreams, it reads new pages, and remembers patterns with the page they came
+              from. It never quotes them back to you or to anyone else. Off until you turn it on,
+              and you can turn it off again at any time.
+            </small>
+          </span>
+        </label>
+        {#if agent.settings?.learnFromJournals === false}
+          <p class="hint">
+            Learning from journals is switched off for all of them, so this does nothing yet.
+            <button class="inline" onclick={openAssistantSettings}
+              >Change it in the assistant's settings</button
+            >
+          </p>
+        {/if}
+      </section>
+    {/if}
+
     <!-- ── Template ────────────────────────────────────────────────── -->
     {#if templates.enabled}
       <section>
@@ -946,6 +985,26 @@
                   </label>
                 {/if}
               </div>
+            {/if}
+
+            <!-- A reading nothing else measures is taken by asking. The
+                 assistant asks it on the day; the answer is the reading. -->
+            {#if isManual(editing) && agent.supported}
+              <label class="lbl">
+                The assistant asks
+                <input
+                  class="text"
+                  value={editing.question ?? ''}
+                  placeholder="How was the evening with the kids, 0 to 5?"
+                  onchange={(e) => {
+                    if (editing) editing.question = e.currentTarget.value.trim() || null
+                  }}
+                />
+                <small class="hint">
+                  Optional. The question it asks to take this reading on the day, then it records
+                  your answer. Leave it empty and it never asks.
+                </small>
+              </label>
             {/if}
 
             <!-- What it is meant to come to. A habit is "at least 3 days a

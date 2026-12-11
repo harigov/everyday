@@ -328,6 +328,19 @@ const REFUSED_WHILE_DRAFTING: &[&str] = &[
     // says "still true" through its "Confirmed memories:" section instead,
     // which moves `last_supported` and leaves the origin alone.
     "confirm_memory",
+    // Organising what the assistant knows is its own work, written for real
+    // by the dreams that name these in `Drafting::direct` (each logged so it
+    // can be undone), and in a conversation by the assistant's own hand.
+    // There is no proposal form for any of it. Rejecting is the person's act,
+    // like confirming.
+    "file_memories",
+    "write_memory_topic",
+    "merge_memories",
+    "retire_memory",
+    "remove_memory_topic",
+    "test_prediction",
+    "mark_raised",
+    "reject_memory",
     // Who somebody is, typed in Settings -- changed when they say so, never
     // on a dream's guess.
     "update_profile",

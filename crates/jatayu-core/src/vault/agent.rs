@@ -11,8 +11,8 @@
 
 use super::Vault;
 use crate::agent::{
-    AgentSettings, Conversation, MAX_INFERRED, MAX_MEMORIES, MAX_REJECTED, Memory, MemoryOrigin,
-    Message, Skill,
+    AgentSettings, Conversation, MAX_ALL_MEMORIES, MAX_INFERRED, MAX_MEMORIES, MAX_REJECTED,
+    Memory, MemoryOrigin, Message, Skill,
 };
 use crate::error::{Error, Result};
 use crate::files::{RefKind, RefOwner};
@@ -21,6 +21,11 @@ use crate::llm::{ModelAccess, ModelTier};
 use crate::record::RecordKind;
 use crate::store::agent::ConversationQuery;
 use crate::timestamped::Timestamped;
+
+/// Oldest-supported first; one nothing has supported, then the oldest written.
+fn oldest_supported_first(a: &Memory, b: &Memory) -> std::cmp::Ordering {
+    a.last_supported.cmp(&b.last_supported).then_with(|| a.created_at.cmp(&b.created_at))
+}
 
 impl Vault {
     /// Does this vault's backend hold conversations at all?
@@ -405,27 +410,29 @@ impl Vault {
     /// Write a memory, trimming its group if the ceiling has been reached.
     ///
     /// The trim happens here rather than being left to the assistant because
-    /// an agent asked to tidy up after itself does not, and the cost of not
-    /// doing it is paid on every request forever: memories are loaded into
-    /// the system prompt in full. Pinned memories -- the ones a person wrote
-    /// or edited by hand -- are never the ones dropped, which is the whole
-    /// reason that flag exists, and the memory just written is never the one
+    /// an agent asked to tidy up after itself does not. What a prompt carries
+    /// is what is kept small: instructions, the inbox (memories not filed
+    /// under a topic) and the topics' summaries. So the three caps below
+    /// count only the memories read into every prompt
+    /// ([`Memory::in_every_prompt`]); a filed memory costs a prompt nothing
+    /// and counts only toward [`MAX_ALL_MEMORIES`], a bound on storage.
+    /// Pinned memories -- the ones a person wrote or edited by hand -- are
+    /// never the ones dropped, and the memory just written is never the one
     /// dropped either, which is what would otherwise happen at a ceiling of
     /// one.
     ///
     /// Told and confirmed memories are one group, capped at [`MAX_MEMORIES`]
-    /// and evicted oldest-written first, exactly as before this method
-    /// learned about origins. Inferred memories are a second group, capped
-    /// at [`MAX_INFERRED`] and evicted oldest-*supported* first -- a `None`
-    /// counts as the oldest, and ties are broken by when it was written --
-    /// because the one yesterday's data confirmed is the one worth keeping.
-    /// Rejected memories are a third group, capped at [`MAX_REJECTED`] and
-    /// evicted oldest-written first, so the "do not assume" list stays a
-    /// fixed size without forgetting a rejection the moment a newer one
-    /// arrives.
+    /// and evicted oldest-written first. Inferred memories are a second
+    /// group, capped at [`MAX_INFERRED`] and evicted oldest-*supported* first
+    /// -- a `None` counts as the oldest, and ties are broken by when it was
+    /// written -- because the one yesterday's data confirmed is the one worth
+    /// keeping. Rejected memories, filed or not, are a third group, capped at
+    /// [`MAX_REJECTED`] and evicted oldest-written first, so the "do not
+    /// assume" list stays a fixed size without forgetting a rejection the
+    /// moment a newer one arrives. Past [`MAX_ALL_MEMORIES`] in all, the
+    /// oldest-supported filed memories nothing protects go.
     ///
-    /// Returns every memory evicted, across all three groups, so a caller
-    /// can say what it forgot.
+    /// Returns every memory evicted, so a caller can say what it forgot.
     pub fn save_memory(&self, memory: &Memory) -> Result<Vec<Memory>> {
         self.writable()?;
         memory.validate()?;
@@ -438,7 +445,9 @@ impl Vault {
         // returns -- filtering preserves it.
         let told_and_confirmed: Vec<Memory> = existing
             .iter()
-            .filter(|m| matches!(m.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed))
+            .filter(|m| {
+                m.in_every_prompt() && matches!(m.origin, MemoryOrigin::Told | MemoryOrigin::Confirmed)
+            })
             .cloned()
             .collect();
         let mut evicted = self.evict_over_cap(told_and_confirmed, MAX_MEMORIES, memory.id)?;
@@ -446,23 +455,44 @@ impl Vault {
         // Oldest-*supported* first, not oldest-written. `None` sorts before
         // any `Some`, which is exactly "a memory nothing has confirmed yet
         // counts as the oldest".
-        let mut inferred: Vec<Memory> =
-            existing.iter().filter(|m| m.origin == MemoryOrigin::Inferred).cloned().collect();
-        inferred.sort_by(|a, b| {
-            a.last_supported.cmp(&b.last_supported).then_with(|| a.created_at.cmp(&b.created_at))
-        });
+        let mut inferred: Vec<Memory> = existing
+            .iter()
+            .filter(|m| m.in_every_prompt() && m.origin == MemoryOrigin::Inferred)
+            .cloned()
+            .collect();
+        inferred.sort_by(oldest_supported_first);
         evicted.extend(self.evict_over_cap(inferred, MAX_INFERRED, memory.id)?);
 
         let rejected: Vec<Memory> =
             existing.iter().filter(|m| m.origin == MemoryOrigin::Rejected).cloned().collect();
         evicted.extend(self.evict_over_cap(rejected, MAX_REJECTED, memory.id)?);
 
+        // The bound on storage: only filed memories are let go for it.
+        let left = existing.len() - evicted.len();
+        if left > MAX_ALL_MEMORIES {
+            let mut filed: Vec<Memory> = existing
+                .iter()
+                .filter(|m| {
+                    !m.in_every_prompt()
+                        && !m.protected()
+                        && m.origin != MemoryOrigin::Rejected
+                        && !evicted.iter().any(|e| e.id == m.id)
+                })
+                .cloned()
+                .collect();
+            filed.sort_by(oldest_supported_first);
+            // `evict_over_cap` keeps the first `cap` and drops the rest of
+            // the group, so the cap is what remains of the group.
+            let cap = filed.len().saturating_sub(left - MAX_ALL_MEMORIES);
+            evicted.extend(self.evict_over_cap(filed, cap, memory.id)?);
+        }
+
         Ok(evicted)
     }
 
     /// Delete whatever in `group` is over `cap`, oldest first as `group` is
-    /// already ordered, skipping anything pinned and `keep`. Shared by the
-    /// three groups [`Vault::save_memory`] trims -- each passes its own
+    /// already ordered, skipping anything protected and `keep`. Shared by the
+    /// groups [`Vault::save_memory`] trims -- each passes its own
     /// notion of "oldest first" in and gets the same arithmetic back.
     fn evict_over_cap(
         &self,

@@ -746,6 +746,12 @@ fn catalogue_kit(name: &str, domain: Domain) -> Option<Kit> {
         | "search_conversations"
         | "read_conversation" => return None,
         "list_memories" | "confirm_memory" | "forget" => return Some(Kit::Assistant),
+        // What it knows by topic: reading a topic is how a conversation uses
+        // it, and saying a judgment, or hearing it is wrong, happens in any
+        // conversation. Filing, merging and consolidating are housekeeping.
+        "read_memory_topic" | "mark_raised" | "reject_memory" => return None,
+        "file_memories" | "write_memory_topic" | "merge_memories" | "retire_memory"
+        | "remove_memory_topic" | "test_prediction" => return Some(Kit::Assistant),
         // The assistant's tools. What the person tells you matters, and the days
         // they are away, are said in any conversation, so those two are
         // core; Karma is part of where they stand, with the goals; the
@@ -964,6 +970,15 @@ mod tests {
             "list_memories",
             "confirm_memory",
             "forget",
+            "read_memory_topic",
+            "mark_raised",
+            "reject_memory",
+            "file_memories",
+            "write_memory_topic",
+            "merge_memories",
+            "retire_memory",
+            "remove_memory_topic",
+            "test_prediction",
             "set_priority",
             "add_pause",
             "read_karma",

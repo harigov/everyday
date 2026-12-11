@@ -15,6 +15,7 @@ mod journals;
 mod library;
 mod listening;
 mod memory;
+mod memory_topics;
 mod money;
 mod news;
 mod notes;

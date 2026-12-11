@@ -514,7 +514,16 @@ fn provenance_for_save(
     use jatayu_core::MemoryOrigin;
     match stored {
         None => (MemoryOrigin::Told, None),
-        Some(old) if old.origin == MemoryOrigin::Inferred && old.text != incoming.text => {
+        // Rewording what the assistant worked out, or changing what it rests
+        // on or what it predicts, makes it theirs: from then on a dream files
+        // it but never merges, rewrites or retires it. Kind, topic and the
+        // like are filing, and change nothing about whose words they are.
+        Some(old)
+            if old.origin == MemoryOrigin::Inferred
+                && (old.text != incoming.text
+                    || old.evidence != incoming.evidence
+                    || old.prediction != incoming.prediction) =>
+        {
             (MemoryOrigin::Confirmed, old.last_supported)
         }
         Some(old) => (old.origin, old.last_supported),
@@ -1041,6 +1050,7 @@ pub static COMMANDS: &[crate::command::Command] = &[
 #[cfg(test)]
 mod tests {
     use super::provenance_for_save;
+    use jatayu_core::id::MemoryTopicId;
     use jatayu_core::{Memory, MemoryOrigin};
 
     #[test]
@@ -1084,6 +1094,25 @@ mod tests {
         assert_eq!(
             provenance_for_save(Some(&inferred), &rewritten),
             (MemoryOrigin::Confirmed, Some(day))
+        );
+        // Changing what a judgment rests on, or predicts, is theirs too;
+        // filing it elsewhere is not.
+        let with_evidence =
+            Memory { evidence: vec!["Said so on 9 Dec".into()], ..incoming(MemoryOrigin::Told) };
+        assert_eq!(
+            provenance_for_save(Some(&inferred), &with_evidence),
+            (MemoryOrigin::Confirmed, Some(day))
+        );
+        let with_prediction =
+            Memory { prediction: Some("will run on Tuesday".into()), ..incoming(MemoryOrigin::Told) };
+        assert_eq!(
+            provenance_for_save(Some(&inferred), &with_prediction),
+            (MemoryOrigin::Confirmed, Some(day))
+        );
+        let refiled = Memory { topic_id: Some(MemoryTopicId::new()), ..incoming(MemoryOrigin::Told) };
+        assert_eq!(
+            provenance_for_save(Some(&inferred), &refiled),
+            (MemoryOrigin::Inferred, Some(day))
         );
     }
 }

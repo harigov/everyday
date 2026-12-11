@@ -743,3 +743,125 @@ async fn a_dream_run_by_hand_with_dreaming_off_closes_its_own_row() {
     assert!(runs[0].reason.contains("switched off"), "{:?}", runs[0].reason);
     assert!(model.requests.lock().unwrap().is_empty(), "no model call");
 }
+
+// ---- what a dream reads of what they wrote and what it knows ---------------
+
+/// A journal with a page dated yesterday, open to the assistant or not.
+fn journal_with_page(
+    vault: &jatayu_core::Vault,
+    name: &str,
+    open: bool,
+    text: &str,
+) -> jatayu_core::model::Journal {
+    let mut journal = jatayu_core::model::Journal::new(name);
+    journal.assistant_learns = open;
+    vault.save_journal(&journal).unwrap();
+    let yesterday = vault.agent_settings().unwrap().now().date().yesterday().unwrap();
+    let mut entry = jatayu_core::model::Entry::new(journal.id, "UTC");
+    entry.local_date = yesterday;
+    entry.title = format!("A page in {name}");
+    entry.body = jatayu_core::richtext::RichDoc::from_plain_text(text);
+    vault.save_entry(&entry, None).unwrap();
+    journal
+}
+
+#[tokio::test]
+async fn the_digest_reads_only_the_journals_open_to_the_assistant_and_names_each() {
+    let (svc, _dir) = service("http://127.0.0.1:9");
+    let vault = svc.get().unwrap();
+    let now = vault.agent_settings().unwrap().now();
+    let shut = journal_with_page(&vault, "Private", false, "Something I told nobody.");
+    let open = journal_with_page(&vault, "Field notes", true, "Rained all afternoon.");
+
+    let d = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
+    assert_eq!(d.entries.len(), 1, "{:?}", d.entries);
+    assert!(d.entries[0].contains("Rained all afternoon."), "{:?}", d.entries);
+    assert!(d.entries[0].contains("Field notes"), "labelled with its journal: {:?}", d.entries);
+    let md = d.to_markdown();
+    assert!(!md.contains("Something I told nobody."), "{md}");
+    assert!(!md.contains("Private"), "a shut journal is not so much as named: {md}");
+
+    // Closing the one: journals exist, none open, and the digest says nothing.
+    let mut closed = open.clone();
+    closed.assistant_learns = false;
+    vault.save_journal(&closed).unwrap();
+    let d = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
+    assert!(d.entries.is_empty(), "{:?}", d.entries);
+    assert!(!d.to_markdown().contains("Yesterday's writing"));
+
+    // One switch closes them all, whatever each journal says.
+    let mut opened = shut.clone();
+    opened.assistant_learns = true;
+    vault.save_journal(&opened).unwrap();
+    let mut settings = vault.agent_settings().unwrap();
+    settings.learn_from_journals = false;
+    vault.save_agent_settings(&settings).unwrap();
+    let d = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
+    assert!(d.entries.is_empty(), "{:?}", d.entries);
+}
+
+#[tokio::test]
+async fn the_nightly_digest_lists_what_is_not_yet_filed_and_the_weekly_the_whole_tree() {
+    use jatayu_core::agent::topics::MemoryTopic;
+    let (svc, _dir) = service("http://127.0.0.1:9");
+    let vault = svc.get().unwrap();
+    let now = vault.agent_settings().unwrap().now();
+
+    let mut family = MemoryTopic::new("Family", None);
+    family.summary = "Two children, Asha and Ravi.".into();
+    vault.save_memory_topic(&family).unwrap();
+    let loose = jatayu_core::Memory::new("Prefers calls after nine");
+    vault.save_memory(&loose).unwrap();
+    let mut kept = jatayu_core::Memory::new("Asha plays the cello");
+    kept.topic_id = Some(family.id);
+    kept.evidence = vec!["Said so on 9 Dec".into()];
+    vault.save_memory(&kept).unwrap();
+
+    let night = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
+    assert!(!night.is_empty(), "a memory to file is something to do");
+    let md = night.to_markdown();
+    let filing = md.split("## Not yet filed").nth(1).expect("the section");
+    let filing = filing.split("\n## ").next().unwrap();
+    assert!(filing.contains(&loose.id.to_string()) && filing.contains("Prefers calls after nine"));
+    assert!(!filing.contains("Asha plays the cello"), "what is filed is not waiting: {filing}");
+    assert!(md.contains(&format!("Family ({})", family.id)), "the topic to file under: {md}");
+    assert!(!md.contains("Two children, Asha and Ravi."), "the summary is in its instructions");
+
+    let week = jatayu_core::dream::digest(&vault, DreamScope::Week, &now, &[]).unwrap();
+    let md = week.to_markdown();
+    assert!(md.contains("Summary: Two children, Asha and Ravi."), "{md}");
+    assert!(md.contains(&format!("({}) [fact, told] Asha plays the cello", kept.id)), "{md}");
+    assert!(md.contains("evidence: Said so on 9 Dec"), "{md}");
+}
+
+#[tokio::test]
+async fn a_quiet_night_with_only_memories_is_still_empty_and_a_driven_goal_is_not() {
+    let (svc, _dir) = service("http://127.0.0.1:9");
+    let vault = svc.get().unwrap();
+    let now = vault.agent_settings().unwrap().now();
+    vault
+        .save_memory(&jatayu_core::Memory::inferred("Walks after lunch", now.date()))
+        .unwrap();
+    let d = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
+    // Inferred, but nowhere to file it yet and no activity: the inbox holds it.
+    assert!(d.inbox.len() == 1, "{:?}", d.inbox);
+
+    let topic = jatayu_core::agent::topics::MemoryTopic::new("Habits", None);
+    vault.save_memory_topic(&topic).unwrap();
+    let mut memory = vault.memories().unwrap().remove(0);
+    memory.topic_id = Some(topic.id);
+    vault.save_memory(&memory).unwrap();
+    let d = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
+    assert!(d.inbox.is_empty());
+    assert!(d.is_empty(), "filed memories alone are not a night's activity");
+
+    let area = jatayu_core::purpose::Area::new("Health");
+    vault.save_area(&area).unwrap();
+    let goal = jatayu_core::purpose::Goal::new(area.id, "Run a marathon");
+    vault.save_goal(&goal).unwrap();
+    vault.drive_goal(goal.id, true, now.date()).unwrap();
+    let d = jatayu_core::dream::digest(&vault, DreamScope::Day, &now, &[]).unwrap();
+    assert!(!d.driven.is_empty(), "the goal it drives is in the digest");
+    assert!(!d.is_empty());
+    assert!(d.to_markdown().contains("## Goals you drive"));
+}

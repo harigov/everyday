@@ -96,6 +96,9 @@ const RECENT_RUNS: Duration = Duration::from_secs(2 * 60 * 60 + 10 * 60);
 /// process does leaves a run open past [`RECENT_RUNS`].
 const WHOLE_LOOK_EVERY: Duration = Duration::from_secs(30 * 60);
 
+/// How often old changes are let go of. See [`SchedulerMarks::change_purge_due`].
+const CHANGE_PURGE_EVERY: Duration = Duration::from_secs(20 * 60 * 60);
+
 /// How far back a query trigger's guard reads its log, past the trigger's own
 /// window. See [`already_about`].
 const ABOUT_SPAN: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
@@ -241,6 +244,17 @@ pub async fn tick(service: &Arc<Service>) {
         let _ = blocking(move || {
             if vault.supports_proposals() && sweep_proposals(&vault, now) {
                 service.events().changed(Change::new(Kind::Proposal, Op::Updated));
+            }
+            // What the assistant changed on its own is kept for thirty days,
+            // so letting go of the rest is a nightly chore, not a tick's.
+            if vault.supports_agent() && service.state.sched.change_purge_due() {
+                match vault.purge_changes(now) {
+                    Ok(0) => {}
+                    Ok(purged) => {
+                        tracing::info!(changes = purged, "let go of changes kept past their days");
+                    }
+                    Err(e) => tracing::warn!(error = %e, "could not let go of old changes"),
+                }
             }
             Ok(())
         })
@@ -1286,28 +1300,31 @@ async fn run_dream(
     // real for the same reason.
     let (direct, pass) = match scope {
         DreamScope::Day => (
-            vec![
-                "create_note",
-                jatayu_core::agent::tools::WRITE_OWN_JOURNAL,
-                "write_picture",
-                "set_next_wake",
-                "prepare_task",
-                "offer_feedback",
-                "settle_feedback",
-            ],
+            [
+                &["create_note", jatayu_core::agent::tools::WRITE_OWN_JOURNAL][..],
+                &["write_picture", "set_next_wake", "prepare_task"],
+                &["offer_feedback", "settle_feedback"],
+                NIGHTLY_UNDERSTANDING,
+            ]
+            .concat(),
             Some(Pass::Nightly),
         ),
         DreamScope::Week => (
-            vec![
-                "create_note",
-                jatayu_core::agent::tools::WRITE_OWN_JOURNAL,
-                "set_week_theme",
-                "settle_feedback",
-            ],
+            [
+                &["create_note", jatayu_core::agent::tools::WRITE_OWN_JOURNAL][..],
+                &["set_week_theme", "settle_feedback"],
+                WEEKLY_UNDERSTANDING,
+            ]
+            .concat(),
             None,
         ),
         DreamScope::Month => (
-            vec!["create_note", jatayu_core::agent::tools::WRITE_OWN_JOURNAL, "write_month_review"],
+            [
+                &["create_note", jatayu_core::agent::tools::WRITE_OWN_JOURNAL][..],
+                &["write_month_review"],
+                MONTHLY_UNDERSTANDING,
+            ]
+            .concat(),
             None,
         ),
     };
@@ -1397,6 +1414,47 @@ fn dream_prompt(
     ));
     prompt
 }
+
+/// What each dream may do to its memory, to the goals it drives and to a
+/// habit's question directly, each kept as a change with its reason and
+/// undone in one tap. The nightly files and merges but does not retire, and
+/// leaves the topics' summaries to the week unless something they said makes
+/// one wrong; the week keeps the whole of it; the month reshapes the tree,
+/// which is the one that removes a topic. Only the week reviews a goal.
+const NIGHTLY_UNDERSTANDING: &[&str] = &[
+    "remember",
+    "file_memories",
+    "merge_memories",
+    "write_memory_topic",
+    "test_prediction",
+    "write_goal_plan",
+    "set_check_in",
+];
+const WEEKLY_UNDERSTANDING: &[&str] = &[
+    "remember",
+    "file_memories",
+    "merge_memories",
+    "write_memory_topic",
+    "retire_memory",
+    "test_prediction",
+    "write_goal_plan",
+    "review_goal",
+    "set_check_in",
+];
+const MONTHLY_UNDERSTANDING: &[&str] = &[
+    "remember",
+    "file_memories",
+    "merge_memories",
+    "write_memory_topic",
+    "retire_memory",
+    "remove_memory_topic",
+    "test_prediction",
+    "write_goal_plan",
+];
+/// What a daytime run adds to `remember`: raising a judgment is something it
+/// does in the day, and the plan and the tests are worth doing when what
+/// woke it bears on them.
+const DAYTIME_UNDERSTANDING: &[&str] = &["mark_raised", "test_prediction", "write_goal_plan"];
 
 /// The tools that write feedback, which a dream may name in
 /// `Drafting::direct` only while feedback is on.
@@ -1504,7 +1562,10 @@ async fn run_daytime(
             "prepare_task",
             "offer_feedback",
             "settle_feedback",
-        ],
+        ]
+        .into_iter()
+        .chain(DAYTIME_UNDERSTANDING.iter().copied())
+        .collect(),
         max_proposals: Some(5),
         pass: Some(Pass::Daytime),
         moves_directly: true,
@@ -1594,7 +1655,19 @@ fn finish_dream_bookkeeping(vault: &Vault, run_id: RoutineRunId, as_of: jiff::ci
     // function is about to add in front of it.
     let confirmed = dream::parse_confirmed_memory_ids(&run.summary);
 
-    let counts = counts_sentence(proposals.len(), memories, notes);
+    // What it changed directly -- memory, their schedule, a goal it drives --
+    // each undoable from the Memory view and What it did. The count is said
+    // only when there is one, so a night that changed nothing reads as it did.
+    let changes = vault
+        .changes(&jatayu_core::agent::changes::ChangeQuery {
+            run_id: Some(run_id),
+            include_undone: true,
+            ..Default::default()
+        })
+        .map(|changes| changes.len())
+        .unwrap_or(0);
+
+    let counts = counts_sentence(proposals.len(), memories, notes, changes);
     let original = run.summary.trim();
     // The counts on a line of their own: what follows is the dream's account in
     // its three parts ("Noticed:", "Proposed:", "Confirmed memories:"), which
@@ -1649,13 +1722,17 @@ fn tool_counts(vault: &Vault, conversation_id: Option<ConversationId>) -> (usize
     (notes, memories)
 }
 
-fn counts_sentence(proposals: usize, memories: usize, notes: usize) -> String {
-    format!(
+fn counts_sentence(proposals: usize, memories: usize, notes: usize, changes: usize) -> String {
+    let mut counts = format!(
         "{proposals} proposal{}, {memories} memor{}, {notes} note{}",
         plural(proposals),
         if memories == 1 { "y" } else { "ies" },
         plural(notes),
-    )
+    );
+    if changes > 0 {
+        counts.push_str(&format!(", {changes} change{} made directly", plural(changes)));
+    }
+    counts
 }
 
 fn plural(n: usize) -> &'static str {
@@ -2595,6 +2672,9 @@ pub struct SchedulerMarks {
     wide_look_at: std::sync::atomic::AtomicI64,
     /// When the spool's failed-recording expiry last ran.
     pub(crate) last_expire_sweep: std::sync::Mutex<Option<std::time::Instant>>,
+    /// When the assistant's old changes were last let go: once a night is
+    /// enough for something kept thirty days.
+    last_change_purge: std::sync::Mutex<Option<std::time::Instant>>,
     /// Set once `wide_look_at` has been given its "never" value, so the
     /// derived `Default` (which would say 0, a look at the epoch) is not
     /// mistaken for a recent look.
@@ -2647,12 +2727,83 @@ impl SchedulerMarks {
         self.forget_whole_look();
         self.wide_look_seeded.store(false, Ordering::Relaxed);
         *self.last_expire_sweep.lock().unwrap() = None;
+        *self.last_change_purge.lock().unwrap() = None;
+    }
+
+    /// Whether this tick should let go of changes kept past their thirty
+    /// days: the first tick after the vault opened, then once in
+    /// [`CHANGE_PURGE_EVERY`]. Taking it marks it done.
+    fn change_purge_due(&self) -> bool {
+        let mut last = self.last_change_purge.lock().unwrap();
+        if last.is_some_and(|at| at.elapsed() < CHANGE_PURGE_EVERY) {
+            return false;
+        }
+        *last = Some(std::time::Instant::now());
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_dream_may_do_what_its_prompt_asks_of_it_directly_and_no_more() {
+        let has = |list: &[&str], name: &str| list.contains(&name);
+        for name in
+            ["remember", "file_memories", "merge_memories", "test_prediction", "write_goal_plan"]
+        {
+            assert!(has(NIGHTLY_UNDERSTANDING, name), "the night: {name}");
+            assert!(has(WEEKLY_UNDERSTANDING, name), "the week: {name}");
+            assert!(has(MONTHLY_UNDERSTANDING, name), "the month: {name}");
+        }
+        assert!(has(NIGHTLY_UNDERSTANDING, "set_check_in"));
+        assert!(has(NIGHTLY_UNDERSTANDING, "write_memory_topic"));
+        // Retiring, reviewing a goal and removing a topic come with the longer scopes.
+        assert!(!has(NIGHTLY_UNDERSTANDING, "retire_memory"));
+        assert!(!has(NIGHTLY_UNDERSTANDING, "review_goal"));
+        assert!(!has(NIGHTLY_UNDERSTANDING, "remove_memory_topic"));
+        for name in ["write_memory_topic", "retire_memory", "review_goal", "set_check_in"] {
+            assert!(has(WEEKLY_UNDERSTANDING, name), "the week: {name}");
+        }
+        assert!(!has(WEEKLY_UNDERSTANDING, "remove_memory_topic"));
+        assert!(!has(WEEKLY_UNDERSTANDING, "write_picture"));
+        for name in ["write_memory_topic", "retire_memory", "remove_memory_topic"] {
+            assert!(has(MONTHLY_UNDERSTANDING, name), "the month: {name}");
+        }
+        assert!(!has(MONTHLY_UNDERSTANDING, "review_goal"));
+        for name in ["mark_raised", "test_prediction", "write_goal_plan"] {
+            assert!(has(DAYTIME_UNDERSTANDING, name), "the daytime run: {name}");
+        }
+        // Every name is a real tool, so a typo here is not a silently missing one.
+        for name in NIGHTLY_UNDERSTANDING
+            .iter()
+            .chain(WEEKLY_UNDERSTANDING)
+            .chain(MONTHLY_UNDERSTANDING)
+            .chain(DAYTIME_UNDERSTANDING)
+        {
+            assert!(jatayu_core::agent::tools::find(name).is_some(), "{name} is not a tool");
+        }
+    }
+
+    #[test]
+    fn the_counts_say_what_was_changed_directly_only_when_something_was() {
+        assert_eq!(counts_sentence(1, 0, 2, 0), "1 proposal, 0 memories, 2 notes");
+        assert_eq!(
+            counts_sentence(0, 1, 0, 3),
+            "0 proposals, 1 memory, 0 notes, 3 changes made directly"
+        );
+        assert!(counts_sentence(0, 0, 0, 1).ends_with("1 change made directly"));
+    }
+
+    #[test]
+    fn old_changes_are_let_go_once_in_a_while_not_every_tick() {
+        let marks = SchedulerMarks::default();
+        assert!(marks.change_purge_due(), "the first tick after a vault opens");
+        assert!(!marks.change_purge_due(), "and not the next");
+        marks.reset();
+        assert!(marks.change_purge_due(), "a vault opened again starts afresh");
+    }
 
     #[test]
     fn a_used_up_share_pauses_a_run_and_anything_else_fails_it() {

@@ -4991,6 +4991,52 @@ fn the_apps_it_names_are_the_ones_this_vault_has_and_this_turn_may_use() {
 }
 
 #[test]
+fn the_prompt_is_told_the_topics_and_how_each_driven_goal_stands() {
+    use jatayu_core::agent::topics::MemoryTopic;
+    use jatayu_core::purpose::{Area, DriveStage, Goal};
+    let (vault, _dir) = test_vault();
+    assert!(prompt_context(&vault, false, true).topics.is_empty(), "no tree, no topics");
+
+    let mut films = MemoryTopic::new("Films", None);
+    films.summary = "Cerebral science fiction.".into();
+    vault.save_memory_topic(&films).unwrap();
+    let told = prompt_context(&vault, false, true);
+    assert_eq!(told.topics.len(), 1);
+    assert_eq!(told.topics[0].summary, "Cerebral science fiction.");
+
+    let area = Area::new("Health");
+    vault.save_area(&area).unwrap();
+    let marathon = Goal::new(area.id, "Run a marathon");
+    let plain = Goal::new(area.id, "Sleep more");
+    vault.save_goal(&marathon).unwrap();
+    vault.save_goal(&plain).unwrap();
+    vault.drive_goal(marathon.id, true, jiff::civil::date(2026, 12, 11)).unwrap();
+    vault
+        .update_drive(marathon.id, |drive| {
+            drive.why = "To keep up with the children.".into();
+            drive.rhythm = "Three runs a week".into();
+            Ok(())
+        })
+        .unwrap();
+
+    let said = priorities_for(&vault, false);
+    let driven = said.goals.iter().find(|g| g.title == "Run a marathon").unwrap();
+    let drive = driven.drive.as_ref().expect("a driven goal says so, in kickoff too");
+    assert_eq!(drive.stage, DriveStage::Kickoff);
+    assert_eq!(drive.why, "To keep up with the children.");
+    assert_eq!(drive.rhythm, "Three runs a week");
+    assert!(said.goals.iter().find(|g| g.title == "Sleep more").unwrap().drive.is_none());
+
+    // And once stopped, it is no longer said to be driven.
+    vault.drive_goal(marathon.id, false, jiff::civil::date(2026, 12, 12)).unwrap();
+    let stopped = priorities_for(&vault, false);
+    assert!(
+        stopped.goals.iter().find(|g| g.title == "Run a marathon").unwrap().drive.is_none(),
+        "a drive that was stopped is not told"
+    );
+}
+
+#[test]
 fn their_priorities_are_read_from_the_vault_in_their_order_without_what_is_set_aside() {
     use jatayu_core::purpose::{Area, Goal, GoalStatus};
     use jatayu_core::tracker::{Period, Target, Tracker, TrackerKind};

@@ -1,7 +1,9 @@
 //! The assistant half of the conformance suite.
 
 use super::*;
-use crate::agent::{MemoryOrigin, Skill};
+use crate::agent::changes::{Before, Change, ChangeArea, ChangeQuery, RecordRef, Stamp};
+use crate::agent::topics::MemoryTopic;
+use crate::agent::{MemoryKind, MemoryOrigin, PredictionTest, Skill};
 use crate::chat::{ChatLink, ChatService, ChatSettings, MatrixLink, Via};
 use crate::id::{ChatLinkId, SkillId};
 
@@ -27,6 +29,9 @@ pub fn run_agent_suite(store: &dyn AgentStore) {
     listing_conversations_is_newest_first_and_pages(store);
     memory_round_trips_and_outlives_its_conversation(store);
     memory_round_trips_its_origin_and_last_supported_date(store);
+    memory_round_trips_its_kind_topic_and_evidence(store);
+    topics_round_trip_in_tree_order(store);
+    changes_list_newest_first_filter_and_purge(store);
     unicode_survives_an_agent_round_trip(store);
     skill_round_trips_and_can_be_switched_off(store);
 
@@ -40,6 +45,13 @@ fn agent_cleanup(store: &dyn AgentStore) {
     }
     for m in store.list_memories().unwrap() {
         store.delete_memory(m.id).unwrap();
+    }
+    for t in store.list_memory_topics().unwrap() {
+        store.delete_memory_topic(t.id).unwrap();
+    }
+    let everything = ChangeQuery { include_undone: true, ..ChangeQuery::default() };
+    for c in store.list_changes(&everything).unwrap() {
+        store.purge_changes(c.at + jiff::SignedDuration::from_secs(1)).unwrap();
     }
     for s in store.list_skills().unwrap() {
         store.delete_skill(s.id).unwrap();
@@ -473,6 +485,93 @@ fn memory_round_trips_its_origin_and_last_supported_date(store: &dyn AgentStore)
     assert_eq!(back.last_supported, None, "confirming clears what supported the guess");
 
     store.delete_memory(m.id).unwrap();
+}
+
+/// The fields judgments and filing added are on the record, so a backend that
+/// kept only the old ones would file nothing and test nothing.
+fn memory_round_trips_its_kind_topic_and_evidence(store: &dyn AgentStore) {
+    let topic = MemoryTopic::new("Films", None);
+    store.put_memory_topic(&topic).unwrap();
+    let mut m = Memory::inferred("Drawn to cerebral science fiction", date(2026, 12, 1));
+    m.kind = MemoryKind::Taste;
+    m.topic_id = Some(topic.id);
+    m.evidence = vec!["Rated Arrival 5 of 5".into(), "Rated Devs 5 of 5".into()];
+    m.prediction = Some("Would enjoy Severance".into());
+    m.tests = vec![PredictionTest { on: date(2026, 12, 5), held: true, note: "Liked it".into() }];
+    m.raised_on = Some(date(2026, 12, 6));
+    store.put_memory(&m).unwrap();
+
+    let back = store.list_memories().unwrap();
+    assert_eq!(back.iter().find(|x| x.id == m.id), Some(&m));
+    store.delete_memory(m.id).unwrap();
+    store.delete_memory_topic(topic.id).unwrap();
+}
+
+fn topics_round_trip_in_tree_order(store: &dyn AgentStore) {
+    assert!(store.list_memory_topics().unwrap().is_empty());
+    let tastes = MemoryTopic::new("Tastes", None);
+    let mut films = MemoryTopic::new("Films", Some(tastes.id));
+    films.summary = "Likes thoughtful science fiction.".into();
+    films.pinned = true;
+    store.put_memory_topic(&tastes).unwrap();
+    store.put_memory_topic(&films).unwrap();
+
+    let back = store.list_memory_topics().unwrap();
+    assert_eq!(back.len(), 2);
+    assert_eq!(back.iter().find(|t| t.id == films.id), Some(&films));
+
+    films.summary = "Rewritten.".into();
+    store.put_memory_topic(&films).unwrap();
+    assert_eq!(store.list_memory_topics().unwrap().len(), 2);
+
+    store.delete_memory_topic(films.id).unwrap();
+    store.delete_memory_topic(tastes.id).unwrap();
+    assert!(store.list_memory_topics().unwrap().is_empty());
+}
+
+fn changes_list_newest_first_filter_and_purge(store: &dyn AgentStore) {
+    let at = |s| jiff::Timestamp::from_second(1_790_000_000 + s).unwrap();
+    let make = |secs, area, summary: &str| Change {
+        id: crate::id::ChangeId::new(),
+        at: at(secs),
+        run_id: None,
+        tool: "remember".into(),
+        area,
+        summary: summary.into(),
+        why: "because".into(),
+        before: vec![Before::Memory(Box::new(Memory::new("Old text")))],
+        created: vec![RecordRef::Memory(crate::id::MemoryId::new())],
+        after: vec![Stamp { record: RecordRef::Memory(crate::id::MemoryId::new()), updated_at: None }],
+        undone_at: None,
+    };
+    let old = make(0, ChangeArea::Memory, "old");
+    let mid = make(10, ChangeArea::Schedule, "mid");
+    let mut new = make(20, ChangeArea::Memory, "new");
+    for c in [&old, &mid, &new] {
+        store.put_change(c).unwrap();
+    }
+    assert_eq!(store.get_change(mid.id).unwrap(), mid);
+
+    let titles = |q: &ChangeQuery| -> Vec<String> {
+        store.list_changes(q).unwrap().into_iter().map(|c| c.summary).collect()
+    };
+    assert_eq!(titles(&ChangeQuery::default()), ["new", "mid", "old"]);
+    assert_eq!(
+        titles(&ChangeQuery { area: Some(ChangeArea::Memory), ..Default::default() }),
+        ["new", "old"]
+    );
+    assert_eq!(titles(&ChangeQuery { since: Some(at(5)), ..Default::default() }), ["new", "mid"]);
+    assert_eq!(titles(&ChangeQuery { limit: 1, ..Default::default() }), ["new"]);
+
+    new.undone_at = Some(at(30));
+    store.put_change(&new).unwrap();
+    assert_eq!(titles(&ChangeQuery::default()), ["mid", "old"]);
+    assert_eq!(titles(&ChangeQuery { include_undone: true, ..Default::default() }).len(), 3);
+
+    assert_eq!(store.purge_changes(at(15)).unwrap(), 2);
+    assert_eq!(titles(&ChangeQuery { include_undone: true, ..Default::default() }), ["new"]);
+    assert!(matches!(store.get_change(old.id), Err(crate::error::Error::NotFound { .. })));
+    assert_eq!(store.purge_changes(at(100)).unwrap(), 1);
 }
 
 fn seeded_skill(store: &dyn AgentStore, name: &str) -> Skill {

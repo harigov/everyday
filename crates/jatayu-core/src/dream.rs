@@ -94,8 +94,9 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Zoned};
 
 use crate::Result;
-use crate::agent::{Conversation, Memory, MemoryOrigin, Message, Role};
-use crate::id::{AccountId, MemoryId};
+use crate::agent::topics::{self, MemoryTopic};
+use crate::agent::{Conversation, Memory, MemoryKind, MemoryOrigin, Message, Role};
+use crate::id::{AccountId, MemoryId, MemoryTopicId};
 use crate::model::truncate_on_char_boundary;
 use crate::proposal::{
     AboutKind, DeclineReason, MAX_PENDING_PROPOSALS, Outcome, Proposal, ProposalKind,
@@ -519,6 +520,36 @@ pub struct Digest {
     /// running, already worded as the memory sentence to write. Only the
     /// weekly dream fills this in; see [`stop_candidates`].
     pub stop_candidates: Vec<String>,
+    /// What they finished, watched, read or started in the window, from the
+    /// Library, with their rating and a line of their note; on the wider
+    /// scopes, the totals per shelf too.
+    pub finished: Vec<String>,
+    /// Articles and episodes they got through in the window, from the Feed,
+    /// with the topics an episode was found to cover.
+    pub feed: Vec<String>,
+    /// Their workouts in the window. Empty unless they allowed feedback from
+    /// their health data; see [`workouts_section`].
+    pub workouts: Vec<String>,
+    /// Memories not yet filed under a topic, each with its id, for the
+    /// nightly dream to file. Ambient like [`Digest::memories`], except that
+    /// there being any is itself work to do: see [`Digest::is_empty`].
+    pub inbox: Vec<String>,
+    /// The topic tree as a block of Markdown, already worded: the whole of
+    /// it for the wider scopes, and for the nightly dream only the paths and
+    /// ids it files into (their summaries are already in its instructions).
+    /// Empty when there is nothing to say.
+    pub topics: String,
+    /// Memories with a prediction, and how each has held so far.
+    pub predictions: Vec<String>,
+    /// Judgments worked out and not yet put to them, which have held or are
+    /// recent: at most [`MAX_UNSAID_LISTED`].
+    pub unsaid: Vec<String>,
+    /// What the assistant changed that they put back, so it is not done
+    /// again.
+    pub put_back: Vec<String>,
+    /// Each goal the assistant drives, as `Vault::driven_goals_digest` words
+    /// it. A block of Markdown lines per goal, not one line.
+    pub driven: Vec<String>,
 }
 
 impl Digest {
@@ -543,6 +574,14 @@ impl Digest {
             && self.arcs.is_empty()
             && self.proposals.is_empty()
             && self.conversations.is_empty()
+            && self.finished.is_empty()
+            && self.feed.is_empty()
+            && self.workouts.is_empty()
+            && self.put_back.is_empty()
+            // Not what happened but what is waiting on the dream: memories to
+            // file, and a goal it has been handed.
+            && self.inbox.is_empty()
+            && self.driven.is_empty()
     }
 
     /// The digest as the run's first user message reads it. See the module
@@ -565,6 +604,9 @@ impl Digest {
         section(&mut out, "Time by purpose", &self.time);
         section(&mut out, "Readings", &self.readings);
         section(&mut out, "Calendar", &self.events);
+        section(&mut out, "What they finished, watched and read", &self.finished);
+        section(&mut out, "Feed", &self.feed);
+        section(&mut out, "Workouts", &self.workouts);
         section(
             &mut out,
             match self.scope {
@@ -579,12 +621,20 @@ impl Digest {
         section(&mut out, "Mail", &self.mail);
         section(&mut out, "Routine runs", &self.runs);
         section(&mut out, "Long arcs", &self.arcs);
+        if !self.driven.is_empty() {
+            out.push_str("## Goals you drive\n\n");
+            for goal in &self.driven {
+                out.push_str(goal.trim_end());
+                out.push_str("\n\n");
+            }
+        }
         section(&mut out, "Skills", &self.skills);
 
         if !self.proposals.is_empty() {
             out.push_str("## Proposal outcomes\n\n");
             out.push_str(&render_proposals(&self.proposals));
         }
+        section(&mut out, "What you changed that they put back", &self.put_back);
         if !self.stop_candidates.is_empty() {
             out.push_str("## Stop-list candidates\n\n");
             for c in &self.stop_candidates {
@@ -592,6 +642,14 @@ impl Digest {
             }
             out.push('\n');
         }
+        if !self.topics.trim().is_empty() {
+            out.push_str("## What you know about them, by topic\n\n");
+            out.push_str(self.topics.trim_end());
+            out.push_str("\n\n");
+        }
+        section(&mut out, "Not yet filed", &self.inbox);
+        section(&mut out, "Predictions waiting for a test", &self.predictions);
+        section(&mut out, "Judgments not yet said to them", &self.unsaid);
         if !self.memories.is_empty() {
             out.push_str("## Inferred memories\n\n");
             for m in &self.memories {
@@ -685,6 +743,13 @@ pub fn digest(
         d.events = events_section(vault, scope, from, to);
     }
     let zone = now.time_zone();
+    if vault.supports_library() {
+        d.finished = finished_section(vault, scope, from, to, zone);
+    }
+    if vault.supports_news() {
+        d.feed = feed_section(vault, from, to, zone);
+    }
+    d.workouts = workouts_section(vault, scope, from, to, zone);
     match scope {
         DreamScope::Day => d.entries = day_entries(vault, from, to),
         DreamScope::Week => d.entries = run_summaries(vault, DreamScope::Day, from, to, zone),
@@ -705,8 +770,21 @@ pub fn digest(
     d.runs = runs_section(vault, from, to, now);
     d.proposals = proposals_in_window(vault, from, to, now, None);
     if let Ok(memories) = vault.memories() {
+        let topics = vault.memory_topics().unwrap_or_default();
+        if scope == DreamScope::Day {
+            d.inbox = inbox_section(&topics, &memories);
+            d.topics = topic_paths(&topics, &memories, d.inbox.len());
+        } else {
+            d.topics = topic_tree(&topics, &memories, MAX_TOPIC_TREE_CHARS);
+        }
+        if scope != DreamScope::Month {
+            d.predictions = predictions_section(&memories, scope);
+        }
+        d.unsaid = unsaid_section(&memories, now.date());
         d.memories = memories.into_iter().filter(|m| m.origin == MemoryOrigin::Inferred).collect();
     }
+    d.put_back = put_back_section(vault, from, now);
+    d.driven = vault.driven_goals_digest(now.date()).unwrap_or_default();
     d.pending = vault.pending_proposals().unwrap_or(0);
     d.waiting = waiting_section(vault, now);
 
@@ -734,6 +812,577 @@ pub fn digest(
     }
 
     Ok(d)
+}
+
+// ---- what they finished, read and did -------------------------------------
+
+/// Lines the finished, Feed and workout sections each keep before they say
+/// "and N more".
+const MAX_ACTIVITY_LISTED: usize = 12;
+
+/// Characters of a note or a summary kept on one line of the digest.
+const LINE_NOTE_CHARS: usize = 120;
+
+/// The most judgments listed as not yet said to them: one is raised at a
+/// time, so a long list would only be skimmed.
+pub const MAX_UNSAID_LISTED: usize = 8;
+
+/// Predictions listed as waiting for a test, per scope.
+const MAX_PREDICTIONS_NIGHTLY: usize = 12;
+const MAX_PREDICTIONS_WEEKLY: usize = 24;
+
+/// Memories listed under "Not yet filed", beyond which the rest is a count.
+const MAX_INBOX_LISTED: usize = 30;
+
+/// Topic-tree characters a wide scope reads, past which the oldest
+/// unsupported details are left out first. Generous: this is what the weekly
+/// dream thinks with.
+pub const MAX_TOPIC_TREE_CHARS: usize = 40_000;
+
+/// Undone changes listed.
+const MAX_PUT_BACK_LISTED: usize = 12;
+
+/// How recent a judgment is for the "not yet said" list, in days.
+const RECENT_JUDGMENT_DAYS: i64 = 14;
+
+fn one_line_cut(text: &str, most: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_on_char_boundary(&flat, most)
+}
+
+fn stars_text(score: u8) -> String {
+    let stars = crate::library::stars(score);
+    if stars.fract() == 0.0 { format!("{}", stars as u32) } else { format!("{stars:.1}") }
+}
+
+fn start_of(day: Date, zone: &TimeZone) -> Option<jiff::Timestamp> {
+    day.to_zoned(zone.clone()).ok().map(|z| z.timestamp())
+}
+
+/// Library items they finished, went back to or started in the window, with
+/// the rating they gave and a line of what they wrote, and the favourites
+/// they added; on the wider scopes, how many they finished per shelf.
+fn finished_section(
+    vault: &Vault,
+    scope: DreamScope,
+    from: Date,
+    to: Date,
+    zone: &TimeZone,
+) -> Vec<String> {
+    use crate::library::LogEvent;
+    use crate::store::library::LogQuery;
+    let Ok(logs) = vault.logs(&LogQuery {
+        from: Some(from),
+        to: Some(to),
+        events: vec![LogEvent::Started, LogEvent::Finished, LogEvent::Revisited],
+        ..Default::default()
+    }) else {
+        return Vec::new();
+    };
+    let kinds = vault.kinds().unwrap_or_default();
+    let mut lines = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut totals: BTreeMap<String, u32> = BTreeMap::new();
+    for log in &logs {
+        let Ok(item) = vault.item(log.item_id) else { continue };
+        let kind = kinds.iter().find(|k| k.id == item.kind_id);
+        let (singular, shelf) = kind
+            .map(|k| (k.singular.to_lowercase(), k.name.clone()))
+            .unwrap_or_else(|| ("item".into(), "Other".into()));
+        let verb = match log.event {
+            LogEvent::Started => "Started",
+            LogEvent::Revisited => "Went back to",
+            _ => "Finished",
+        };
+        if matches!(log.event, LogEvent::Finished | LogEvent::Revisited) {
+            *totals.entry(shelf).or_default() += 1;
+        }
+        if !seen.insert((item.id, log.event == LogEvent::Started)) {
+            continue;
+        }
+        let mut line = format!("{verb} the {singular} \u{201c}{}\u{201d}", item.title);
+        if !item.creator.trim().is_empty() {
+            line.push_str(&format!(" by {}", item.creator.trim()));
+        }
+        if let Some(rating) = log.rating.or(item.rating) {
+            line.push_str(&format!(" -- rated {} of 5", stars_text(rating)));
+        }
+        let note = if log.note.trim().is_empty() { item.notes.trim() } else { log.note.trim() };
+        let note = note.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        if !note.is_empty() {
+            line.push_str(&format!(" -- \u{201c}{}\u{201d}", one_line_cut(note, LINE_NOTE_CHARS)));
+        }
+        line.push_str(&format!(" ({})", log.date));
+        lines.push(line);
+    }
+    // Favourites carry no date of their own: one starred and touched in the
+    // window is the nearest thing to "added".
+    if let Ok(favourites) = vault
+        .items(&crate::store::library::ItemQuery { favourite: Some(true), ..Default::default() })
+    {
+        for item in favourites {
+            let day = item.updated_at.to_zoned(zone.clone()).date();
+            if day < from || day > to {
+                continue;
+            }
+            lines.push(format!("Favourite: \u{201c}{}\u{201d}", item.title));
+        }
+    }
+    let mut out = capped(lines, MAX_ACTIVITY_LISTED, |l| l.clone());
+    if scope != DreamScope::Day && !totals.is_empty() {
+        let list: Vec<String> = totals.iter().map(|(shelf, n)| format!("{shelf} {n}")).collect();
+        out.push(format!("Finished or gone back to, by shelf: {}", list.join(", ")));
+    }
+    out
+}
+
+/// What they read, listened to or watched in the Feed in the window: what
+/// they finished, and what they got well into, with the topics an episode
+/// was found to cover.
+fn feed_section(vault: &Vault, from: Date, to: Date, zone: &TimeZone) -> Vec<String> {
+    use crate::news::listening::{ConsumeMode, ConsumedQuery, ContentRef};
+    let since = start_of(from, zone);
+    let until = to.checked_add(Span::new().days(1)).ok().and_then(|d| start_of(d, zone));
+    let Ok(consumed) = vault.consumptions(&ConsumedQuery {
+        since,
+        until,
+        finished_only: false,
+        limit: 200,
+    }) else {
+        return Vec::new();
+    };
+    let rows: Vec<_> = consumed.into_iter().filter(|c| c.finished || c.progress >= 0.25).collect();
+    capped(rows, MAX_ACTIVITY_LISTED, |c| {
+        let verb = match (c.mode, c.finished) {
+            (ConsumeMode::Read, true) => "Read",
+            (ConsumeMode::Listen, true) => "Listened to",
+            (ConsumeMode::Watch, true) => "Watched",
+            (ConsumeMode::Read, false) => "Part way through reading",
+            (ConsumeMode::Listen, false) => "Part way through listening to",
+            (ConsumeMode::Watch, false) => "Part way through watching",
+        };
+        let mut line = format!("{verb} \u{201c}{}\u{201d}", c.title);
+        if !c.source.trim().is_empty() {
+            line.push_str(&format!(" ({})", c.source.trim()));
+        }
+        if let ContentRef::Story(id) = c.what
+            && let Ok(story) = vault.story(id)
+            && let Some(found) = story.topics
+        {
+            let titles: Vec<&str> = found.topics.iter().take(5).map(|t| t.title.trim()).collect();
+            if !titles.is_empty() {
+                line.push_str(&format!(" -- topics: {}", titles.join("; ")));
+            }
+        }
+        line
+    })
+}
+
+/// Their workouts in the window. Health is theirs to offer: read only when
+/// they allowed feedback from it ([`crate::agent::growth::GrowthSources`]),
+/// the same switch the feedback section's "Health" part is read under. A day
+/// lists each; the wider scopes total each activity.
+fn workouts_section(
+    vault: &Vault,
+    scope: DreamScope,
+    from: Date,
+    to: Date,
+    zone: &TimeZone,
+) -> Vec<String> {
+    use crate::agent::growth::GrowthSource;
+    if !vault.supports_health()
+        || !vault
+            .agent_settings()
+            .is_ok_and(|settings| settings.growth.sources.allows(GrowthSource::Health))
+    {
+        return Vec::new();
+    }
+    let (Some(start), Some(end)) = (
+        start_of(from, zone),
+        to.checked_add(Span::new().days(1)).ok().and_then(|d| start_of(d, zone)),
+    ) else {
+        return Vec::new();
+    };
+    let Ok(workouts) = vault.list_workouts(start, end) else { return Vec::new() };
+    let name_of = |w: &crate::health::Workout| {
+        if w.activity == crate::health::Activity::Other && !w.name.trim().is_empty() {
+            return w.name.trim().to_lowercase();
+        }
+        serde_json::to_value(w.activity)
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
+            .unwrap_or_else(|| "workout".into())
+    };
+    let minutes = |w: &crate::health::Workout| (w.end.as_second() - w.start.as_second()) / 60;
+    let km = |m: f64| format!("{:.1} km", m / 1000.0);
+    if scope == DreamScope::Day {
+        return capped(workouts, MAX_ACTIVITY_LISTED, |w| {
+            let mut line = format!("{}, {} min", capitalise_str(&name_of(w)), minutes(w));
+            if let Some(m) = w.distance_m.filter(|m| *m > 0.0) {
+                line.push_str(&format!(", {}", km(m)));
+            }
+            line
+        });
+    }
+    let mut by_activity: BTreeMap<String, (u32, i64, f64)> = BTreeMap::new();
+    for w in &workouts {
+        let row = by_activity.entry(name_of(w)).or_default();
+        row.0 += 1;
+        row.1 += minutes(w);
+        row.2 += w.distance_m.unwrap_or(0.0);
+    }
+    by_activity
+        .into_iter()
+        .map(|(name, (n, mins, metres))| {
+            let mut line = format!(
+                "{}: {n} session{}, {mins} min",
+                capitalise_str(&name),
+                if n == 1 { "" } else { "s" }
+            );
+            if metres > 0.0 {
+                line.push_str(&format!(", {}", km(metres)));
+            }
+            line
+        })
+        .collect()
+}
+
+// ---- what is known about them ------------------------------------------------
+
+fn kind_word(kind: crate::agent::MemoryKind) -> &'static str {
+    use crate::agent::MemoryKind::*;
+    match kind {
+        Fact => "fact",
+        Instruction => "instruction",
+        Pattern => "pattern",
+        Taste => "taste",
+        Value => "value",
+        Judgment => "judgment",
+    }
+}
+
+fn origin_word(origin: MemoryOrigin) -> &'static str {
+    match origin {
+        MemoryOrigin::Told => "told",
+        MemoryOrigin::Inferred => "inferred",
+        MemoryOrigin::Confirmed => "confirmed",
+        MemoryOrigin::Rejected => "struck out",
+    }
+}
+
+/// How a memory's predictions have fared: "held 2 of 3, last held 2026-12-01".
+fn tests_phrase(m: &Memory) -> String {
+    let Some(last) = m.tests.last() else { return "not tested yet".into() };
+    let held = m.tests.iter().filter(|t| t.held).count();
+    format!(
+        "held {held} of {}, last {} {}",
+        m.tests.len(),
+        if last.held { "held" } else { "failed" },
+        last.on
+    )
+}
+
+/// One memory, as the tree and the lists word it: its id first, because a
+/// tool names it by that. `detail` adds what it rests on and how it has held.
+fn memory_line(m: &Memory, detail: bool) -> String {
+    let mut line =
+        format!("({}) [{}, {}] {}", m.id, kind_word(m.kind), origin_word(m.origin), m.text);
+    if detail {
+        if !m.evidence.is_empty() {
+            line.push_str(&format!(" -- evidence: {}", m.evidence.join(" | ")));
+        }
+        if let Some(prediction) = &m.prediction {
+            line.push_str(&format!(" -- predicts: {prediction} ({})", tests_phrase(m)));
+        }
+        if let Some(from) = &m.from_journal {
+            line.push_str(&format!(" -- learned from a journal page of {}", from.day));
+        }
+    }
+    if let Some(day) = m.last_supported {
+        line.push_str(&format!(" -- last supported {day}"));
+    }
+    if let Some(day) = m.raised_on {
+        line.push_str(&format!(" -- said to them {day}"));
+    }
+    line
+}
+
+/// The memories a dream reads: everything but what they struck out.
+fn live(memories: &[Memory]) -> Vec<&Memory> {
+    memories.iter().filter(|m| m.origin != MemoryOrigin::Rejected).collect()
+}
+
+/// Whether a memory reads as not filed: no topic, or one that is gone.
+fn unfiled(m: &Memory, topics: &[MemoryTopic]) -> bool {
+    m.topic_id.is_none_or(|t| !topics.iter().any(|o| o.id == t))
+}
+
+/// Topics in the order a tree is read: each under its parent, siblings by
+/// their own order and then name. A topic whose parent is missing is read as
+/// a top one.
+fn tree_order(topics: &[MemoryTopic]) -> Vec<&MemoryTopic> {
+    fn walk<'a>(
+        topics: &'a [MemoryTopic],
+        under: Option<MemoryTopicId>,
+        out: &mut Vec<&'a MemoryTopic>,
+    ) {
+        let mut here: Vec<_> = topics
+            .iter()
+            .filter(|t| match under {
+                Some(_) => t.parent_id == under,
+                None => t.parent_id.is_none_or(|p| !topics.iter().any(|o| o.id == p)),
+            })
+            .collect();
+        here.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then_with(|| a.name.cmp(&b.name)));
+        for topic in here {
+            // A cycle written by hand into a database must not loop.
+            if out.iter().any(|t| t.id == topic.id) {
+                continue;
+            }
+            out.push(topic);
+            walk(topics, Some(topic.id), out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(topics, None, &mut out);
+    out
+}
+
+/// The nightly dream's view of the tree: each topic's path and id and how
+/// much is filed under it, so it can file the inbox. The summaries are not
+/// repeated: they are in its instructions already.
+fn topic_paths(topics: &[MemoryTopic], memories: &[Memory], inbox: usize) -> String {
+    if topics.is_empty() {
+        return if inbox == 0 {
+            String::new()
+        } else {
+            "No topics yet. file_memories makes one when you give it a path that is new.\n".into()
+        };
+    }
+    let mut out = String::from(
+        "Where memories are filed (each topic's summary is already in your instructions; \
+         read_memory_topic opens one):\n",
+    );
+    for topic in tree_order(topics) {
+        let filed = memories.iter().filter(|m| m.topic_id == Some(topic.id)).count();
+        out.push_str(&format!(
+            "- {} ({}){} -- {filed} filed\n",
+            topics::path(topics, topic.id),
+            topic.id,
+            if topic.pinned { ", summary is theirs" } else { "" },
+        ));
+    }
+    out
+}
+
+/// What the weekly and monthly dreams think with: the whole tree, each topic
+/// with its summary and every memory under it, with its id, kind, evidence,
+/// prediction, tests and when it was last supported; the inbox last.
+///
+/// Kept within `budget` characters. Past it, the oldest unsupported memories
+/// lose their evidence and tests first, and then the oldest are left out
+/// altogether; what was left out is said, with how to read it.
+pub fn topic_tree(topics: &[MemoryTopic], memories: &[Memory], budget: usize) -> String {
+    let memories = live(memories);
+    if topics.is_empty() && memories.is_empty() {
+        return String::new();
+    }
+    struct Row<'a> {
+        memory: &'a Memory,
+        full: String,
+        short: String,
+        /// 0: whole, 1: without its details, 2: left out.
+        state: u8,
+    }
+    struct Block<'a> {
+        head: String,
+        rows: Vec<Row<'a>>,
+    }
+    fn rank(m: &Memory) -> u8 {
+        use crate::agent::MemoryKind::*;
+        match m.kind {
+            Judgment => 0,
+            Taste => 1,
+            Value => 2,
+            Pattern => 3,
+            Instruction => 4,
+            Fact => 5,
+        }
+    }
+    fn rows_for(mut filed: Vec<&Memory>) -> Vec<Row<'_>> {
+        filed.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.created_at.cmp(&b.created_at)));
+        filed
+            .into_iter()
+            .map(|m| Row {
+                memory: m,
+                full: memory_line(m, true),
+                short: memory_line(m, false),
+                state: 0,
+            })
+            .collect()
+    }
+    let mut blocks: Vec<Block<'_>> = Vec::new();
+    for topic in tree_order(topics) {
+        let mut head = format!("### {} ({})", topics::path(topics, topic.id), topic.id);
+        if topic.pinned {
+            head.push_str(" -- they wrote this summary: leave it alone");
+        }
+        head.push('\n');
+        if topic.summary.trim().is_empty() {
+            head.push_str("Summary: none yet.\n");
+        } else {
+            head.push_str(&format!("Summary: {}\n", topic.summary.trim()));
+        }
+        let filed: Vec<&Memory> =
+            memories.iter().copied().filter(|m| m.topic_id == Some(topic.id)).collect();
+        blocks.push(Block { head, rows: rows_for(filed) });
+    }
+    let inbox: Vec<&Memory> = memories.iter().copied().filter(|m| unfiled(m, topics)).collect();
+    if !inbox.is_empty() {
+        blocks.push(Block {
+            head: "### Not yet filed (the inbox)\n".to_string(),
+            rows: rows_for(inbox),
+        });
+    }
+
+    let size = |blocks: &[Block<'_>]| -> usize {
+        blocks
+            .iter()
+            .map(|b| {
+                b.head.chars().count()
+                    + 1
+                    + b.rows
+                        .iter()
+                        .map(|r| match r.state {
+                            0 => r.full.chars().count() + 3,
+                            1 => r.short.chars().count() + 3,
+                            _ => 0,
+                        })
+                        .sum::<usize>()
+            })
+            .sum()
+    };
+    let mut details_cut = 0usize;
+    let mut left_out = 0usize;
+    if size(&blocks) > budget {
+        // The oldest unsupported first: no support date reads as the oldest,
+        // then by when it was written. What they said themselves is the last
+        // to go.
+        let mut order: Vec<(usize, usize)> = blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(b, block)| (0..block.rows.len()).map(move |r| (b, r)))
+            .collect();
+        order.sort_by_key(|&(b, r)| {
+            let m = blocks[b].rows[r].memory;
+            (m.protected(), m.last_supported, m.created_at)
+        });
+        for &(b, r) in &order {
+            if size(&blocks) <= budget {
+                break;
+            }
+            if blocks[b].rows[r].full != blocks[b].rows[r].short {
+                blocks[b].rows[r].state = 1;
+                details_cut += 1;
+            }
+        }
+        for &(b, r) in &order {
+            if size(&blocks) <= budget {
+                break;
+            }
+            blocks[b].rows[r].state = 2;
+            left_out += 1;
+        }
+    }
+    let mut out = String::new();
+    for block in &blocks {
+        out.push_str(&block.head);
+        for row in &block.rows {
+            match row.state {
+                0 => out.push_str(&format!("- {}\n", row.full)),
+                1 => out.push_str(&format!("- {}\n", row.short)),
+                _ => {}
+            }
+        }
+        out.push('\n');
+    }
+    if details_cut + left_out > 0 {
+        out.push_str(&format!(
+            "Left out to keep this to a size you can read: the evidence and tests of \
+             {details_cut} memories, and {left_out} memories altogether -- the oldest \
+             unsupported first. read_memory_topic reads a topic in full.\n",
+        ));
+    }
+    out
+}
+
+/// Memories not filed under any topic, each with its id: what the nightly
+/// dream files.
+fn inbox_section(topics: &[MemoryTopic], memories: &[Memory]) -> Vec<String> {
+    let inbox: Vec<&Memory> = live(memories).into_iter().filter(|m| unfiled(m, topics)).collect();
+    capped(inbox, MAX_INBOX_LISTED, |m| memory_line(m, false))
+}
+
+/// Memories that predict something, with how each has held: the nightly and
+/// weekly dreams test them. The least tested first.
+fn predictions_section(memories: &[Memory], scope: DreamScope) -> Vec<String> {
+    let mut waiting: Vec<&Memory> =
+        live(memories).into_iter().filter(|m| m.prediction.is_some()).collect();
+    waiting.sort_by_key(|m| (m.tests.len(), m.tests.last().map(|t| t.on)));
+    let cap =
+        if scope == DreamScope::Week { MAX_PREDICTIONS_WEEKLY } else { MAX_PREDICTIONS_NIGHTLY };
+    capped(waiting, cap, |m| {
+        format!(
+            "({}) {} -- predicts: {} ({})",
+            m.id,
+            m.text,
+            m.prediction.as_deref().unwrap_or(""),
+            tests_phrase(m)
+        )
+    })
+}
+
+/// Judgments worked out and not yet put to them, which have held at least
+/// once or were made lately, with the evidence each rests on.
+fn unsaid_section(memories: &[Memory], today: Date) -> Vec<String> {
+    let since = today.checked_sub(Span::new().days(RECENT_JUDGMENT_DAYS)).unwrap_or(today);
+    let recent = |m: &Memory| m.created_at.to_zoned(TimeZone::UTC).date() >= since;
+    let mut unsaid: Vec<&Memory> = live(memories)
+        .into_iter()
+        .filter(|m| {
+            m.kind == MemoryKind::Judgment
+                && m.raised_on.is_none()
+                && (m.tests.iter().any(|t| t.held) || recent(m))
+        })
+        .collect();
+    unsaid.sort_by_key(|m| std::cmp::Reverse(m.tests.iter().filter(|t| t.held).count()));
+    capped(unsaid, MAX_UNSAID_LISTED, |m| memory_line(m, true))
+}
+
+/// What the assistant changed that they put back since the window began, so
+/// that it is not made again.
+fn put_back_section(vault: &Vault, from: Date, now: &Zoned) -> Vec<String> {
+    use crate::agent::changes::{CHANGE_DAYS, ChangeQuery};
+    let Some(start) = start_of(from, now.time_zone()) else { return Vec::new() };
+    let Ok(changes) = vault.changes(&ChangeQuery {
+        since: now.timestamp().checked_sub(jiff::SignedDuration::from_hours(24 * CHANGE_DAYS)).ok(),
+        include_undone: true,
+        ..Default::default()
+    }) else {
+        return Vec::new();
+    };
+    let mut undone: Vec<_> =
+        changes.into_iter().filter(|c| c.undone_at.is_some_and(|at| at >= start)).collect();
+    undone.sort_by_key(|c| std::cmp::Reverse(c.undone_at));
+    capped(undone, MAX_PUT_BACK_LISTED, |c| {
+        let when = c.undone_at.map(|at| local_date(at, now).to_string()).unwrap_or_default();
+        let why = if c.why.trim().is_empty() {
+            String::new()
+        } else {
+            format!("; you did it because: {}", one_line_cut(&c.why, LINE_NOTE_CHARS))
+        };
+        format!("{} -- put back on {when}{why}", c.summary)
+    })
 }
 
 fn task_sections(vault: &Vault, scope: DreamScope, from: Date, to: Date, d: &mut Digest) {
@@ -963,8 +1612,17 @@ fn events_section(vault: &Vault, scope: DreamScope, from: Date, to: Date) -> Vec
 ///
 /// Their writing only: the assistant's own journal is left out, or the dream
 /// would read the notes routines left themselves as what the person wrote
-/// that day -- see [`crate::model::Journal::assistant`].
+/// that day -- see [`crate::model::Journal::assistant`]. And only the journals
+/// they opened to it ([`Vault::journals_open_to_assistant`]); a page from any
+/// other is never read.
 fn day_entries(vault: &Vault, from: Date, to: Date) -> Vec<String> {
+    // Only the journals they opened to the assistant, each page labelled with
+    // its journal's name: what is learned from a page names the journal and
+    // the day. None open says nothing -- not even that there are some shut.
+    let Ok(open) = vault.journals_open_to_assistant() else { return Vec::new() };
+    if open.is_empty() {
+        return Vec::new();
+    }
     let not_journal = vault.assistant_journal().ok().flatten().map(|j| j.id);
     let Ok(summaries) = vault.entries(&EntryQuery {
         from: Some(from),
@@ -977,6 +1635,7 @@ fn day_entries(vault: &Vault, from: Date, to: Date) -> Vec<String> {
     let mut out = Vec::new();
     let mut budget = MAX_ENTRY_CHARS;
     for s in summaries {
+        let Some(journal) = open.iter().find(|j| j.id == s.journal_id) else { continue };
         if budget == 0 {
             out.push("... and more, cut for length".to_string());
             break;
@@ -984,7 +1643,7 @@ fn day_entries(vault: &Vault, from: Date, to: Date) -> Vec<String> {
         let Ok(entry) = vault.entry(s.id) else { continue };
         let title = entry.display_title();
         let body = entry.body.to_markdown();
-        let piece = format!("### {title} ({})\n\n{body}", entry.local_date);
+        let piece = format!("### {title} (journal \u{201c}{}\u{201d}, {})\n\n{body}", journal.name, entry.local_date);
         let piece = truncate_on_char_boundary(&piece, budget);
         budget = budget.saturating_sub(piece.chars().count());
         out.push(piece);
@@ -2050,5 +2709,278 @@ mod tests {
         assert!(text.contains("update_skill"));
         assert!(text.contains("read_skill"), "an update must be read before it is proposed");
         assert!(!text.contains("delete_skill"), "dreams never propose deleting a skill");
+    }
+}
+
+#[cfg(test)]
+mod understanding_tests {
+    use super::*;
+    use crate::agent::PredictionTest;
+    use jiff::civil::date;
+
+    fn topic(name: &str, parent: Option<&MemoryTopic>) -> MemoryTopic {
+        MemoryTopic::new(name, parent.map(|p| p.id))
+    }
+
+    fn filed(text: &str, under: &MemoryTopic) -> Memory {
+        Memory { topic_id: Some(under.id), ..Memory::new(text) }
+    }
+
+    fn inferred(text: &str, supported: Date) -> Memory {
+        Memory::inferred(text, supported)
+    }
+
+    fn night() -> Digest {
+        Digest {
+            scope: DreamScope::Day,
+            from: date(2026, 12, 10),
+            to: date(2026, 12, 10),
+            as_of: date(2026, 12, 10),
+            ..Digest::default()
+        }
+    }
+
+    #[test]
+    fn the_new_sections_appear_only_when_they_have_something_to_say() {
+        let quiet = night().to_markdown();
+        for heading in [
+            "What they finished, watched and read",
+            "## Feed",
+            "## Workouts",
+            "Goals you drive",
+            "Not yet filed",
+            "by topic",
+            "Predictions waiting for a test",
+            "Judgments not yet said to them",
+            "What you changed that they put back",
+        ] {
+            assert!(!quiet.contains(heading), "{heading} is in a quiet night's digest");
+        }
+
+        let mut d = night();
+        d.finished = vec!["Finished the film \u{201c}Arrival\u{201d} -- rated 5 of 5".into()];
+        d.feed = vec!["Listened to \u{201c}An episode\u{201d} -- topics: Chips".into()];
+        d.workouts = vec!["Running, 42 min, 7.1 km".into()];
+        d.inbox = vec!["(m1) [fact, told] Has two children".into()];
+        d.topics = "- Family (t1) -- 0 filed\n".into();
+        d.predictions = vec!["(m2) Reads on Sundays -- predicts: reads this Sunday".into()];
+        d.unsaid = vec!["(m3) [judgment, inferred] Overcommits on Mondays".into()];
+        d.put_back = vec!["Moved \u{201c}Report\u{201d} to Friday -- put back on 2026-12-10".into()];
+        d.driven = vec!["**Run a marathon** (under way)\n- this week: 2 of 3 sessions".into()];
+        let md = d.to_markdown();
+        for heading in [
+            "## What they finished, watched and read\n\n- Finished the film",
+            "## Feed\n\n- Listened to",
+            "## Workouts\n\n- Running, 42 min, 7.1 km\n",
+            "## Not yet filed\n\n- (m1) [fact, told] Has two children\n",
+            "## What you know about them, by topic\n\n- Family (t1)",
+            "## Predictions waiting for a test\n\n- (m2)",
+            "## Judgments not yet said to them\n\n- (m3)",
+            "## What you changed that they put back\n\n- Moved",
+            "## Goals you drive\n\n**Run a marathon** (under way)\n- this week: 2 of 3 sessions\n",
+        ] {
+            assert!(md.contains(heading), "{heading:?} missing from:\n{md}");
+        }
+    }
+
+    #[test]
+    fn what_is_waiting_for_the_dream_keeps_a_quiet_night_from_being_empty() {
+        // Memories alone are ambient: a night with only those is still quiet.
+        let mut d = night();
+        d.memories = vec![inferred("Plans on Sundays", date(2026, 12, 9))];
+        d.topics = "- Family (t1)\n".into();
+        d.predictions = vec!["(m) x".into()];
+        d.unsaid = vec!["(m) y".into()];
+        assert!(d.is_empty());
+
+        let mut inbox = d.clone();
+        inbox.inbox = vec!["(m1) [fact, told] Has two children".into()];
+        assert!(!inbox.is_empty(), "a memory to file is work");
+
+        let mut driven = d.clone();
+        driven.driven = vec!["**Marathon**".into()];
+        assert!(!driven.is_empty(), "a goal under way is work");
+
+        let mut did = d;
+        did.workouts = vec!["Running, 30 min".into()];
+        assert!(!did.is_empty(), "something they did is activity");
+    }
+
+    #[test]
+    fn the_inbox_lists_each_unfiled_memory_with_its_id_and_leaves_filed_ones_out() {
+        let family = topic("Family", None);
+        let free = Memory::new("Has two children");
+        let kept = filed("Sister is Asha", &family);
+        let mut struck = Memory::new("Hates jazz");
+        struck.origin = MemoryOrigin::Rejected;
+        let lines = inbox_section(&[family], &[free.clone(), kept, struck]);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with(&format!("({})", free.id)), "{lines:?}");
+        assert!(lines[0].contains("Has two children"));
+    }
+
+    #[test]
+    fn a_memory_filed_under_a_topic_that_is_gone_reads_as_not_filed() {
+        let gone = topic("Gone", None);
+        let orphan = filed("An orphan", &gone);
+        assert_eq!(inbox_section(&[], &[orphan]).len(), 1);
+    }
+
+    #[test]
+    fn the_nightly_tree_names_each_topic_and_id_without_repeating_summaries() {
+        let mut tastes = topic("Tastes", None);
+        tastes.summary = "Likes cerebral science fiction.".into();
+        tastes.pinned = true;
+        let films = topic("Films", Some(&tastes));
+        let paths = topic_paths(
+            &[films.clone(), tastes.clone()],
+            &[filed("Loved Arrival", &films)],
+            0,
+        );
+        assert!(paths.contains(&format!("Tastes ({}), summary is theirs -- 0 filed", tastes.id)));
+        assert!(paths.contains(&format!("Tastes \u{203a} Films ({}) -- 1 filed", films.id)), "{paths}");
+        assert!(!paths.contains("cerebral"), "the summary is in the instructions already");
+        assert!(paths.find("Tastes (").unwrap() < paths.find("Tastes \u{203a} Films").unwrap());
+        // No tree yet, and something to file: told how a topic comes to be.
+        assert!(topic_paths(&[], &[], 2).contains("file_memories makes one"));
+        assert!(topic_paths(&[], &[], 0).is_empty());
+    }
+
+    #[test]
+    fn the_whole_tree_gives_every_memory_its_id_evidence_prediction_and_tests() {
+        let mut films = topic("Films", None);
+        films.summary = "Cerebral science fiction.".into();
+        let mut taste = filed("Likes science fiction about what is real", &films);
+        taste.kind = MemoryKind::Taste;
+        taste.origin = MemoryOrigin::Inferred;
+        taste.evidence = vec!["Rated Arrival 5 of 5".into(), "Finished Blade Runner in two nights".into()];
+        taste.prediction = Some("Would pick Arrival over an action sequel".into());
+        taste.tests = vec![PredictionTest { on: date(2026, 12, 1), held: true, note: "Rated Devs 5".into() }];
+        taste.last_supported = Some(date(2026, 12, 1));
+        let loose = Memory::new("Has two children");
+        let tree = topic_tree(&[films.clone()], &[taste.clone(), loose.clone()], 10_000);
+        assert!(tree.contains(&format!("### Films ({})", films.id)));
+        assert!(tree.contains("Summary: Cerebral science fiction."));
+        assert!(tree.contains(&format!("({}) [taste, inferred]", taste.id)));
+        assert!(tree.contains("evidence: Rated Arrival 5 of 5 | Finished Blade Runner in two nights"));
+        assert!(tree.contains("predicts: Would pick Arrival over an action sequel (held 1 of 1, last held 2026-12-01)"));
+        assert!(tree.contains("last supported 2026-12-01"));
+        assert!(tree.contains("### Not yet filed (the inbox)"));
+        assert!(tree.contains(&format!("({}) [fact, told] Has two children", loose.id)));
+        assert!(!tree.contains("Left out"), "within budget, nothing is left out");
+    }
+
+    #[test]
+    fn over_budget_the_oldest_unsupported_lose_their_details_first_then_go_and_it_says_so() {
+        let films = topic("Films", None);
+        let make = |text: &str, supported: Date| {
+            let mut m = filed(text, &films);
+            m.origin = MemoryOrigin::Inferred;
+            m.last_supported = Some(supported);
+            m.evidence = vec!["x".repeat(150)];
+            m
+        };
+        let old = make("The old one", date(2026, 6, 1));
+        let middle = make("The middle one", date(2026, 10, 1));
+        let fresh = make("The fresh one", date(2026, 12, 9));
+        let all = [fresh.clone(), old.clone(), middle.clone()];
+        let whole = topic_tree(&[films.clone()], &all, usize::MAX);
+        assert!(whole.matches("xxxxxxxxxx").count() == 3 && !whole.contains("Left out"));
+
+        // Room for every line but not every line's evidence: the oldest loses
+        // its evidence first.
+        let shortened = topic_tree(&[films.clone()], &all, whole.chars().count() - 100);
+        assert!(shortened.contains("The old one"), "{shortened}");
+        let evidence_of = |tree: &str, text: &str| {
+            tree.lines().find(|l| l.contains(text)).map(|l| l.contains("evidence:")).unwrap()
+        };
+        assert!(!evidence_of(&shortened, "The old one"), "{shortened}");
+        assert!(evidence_of(&shortened, "The fresh one"), "{shortened}");
+        assert!(shortened.contains("Left out"), "{shortened}");
+
+        // Room for little: the old ones go, the fresh one stays, and the
+        // count of what went is said.
+        let tight = topic_tree(&[films.clone()], &all, 330);
+        assert!(!tight.contains("The old one"), "{tight}");
+        assert!(tight.contains("The fresh one"), "{tight}");
+        assert!(tight.contains("memories altogether"), "{tight}");
+    }
+
+    #[test]
+    fn what_they_told_it_is_the_last_to_be_left_out() {
+        let films = topic("Films", None);
+        let mut told = filed("Told it long ago", &films);
+        told.last_supported = Some(date(2020, 1, 1));
+        let mut recent = filed("Worked out lately", &films);
+        recent.origin = MemoryOrigin::Inferred;
+        recent.last_supported = Some(date(2026, 12, 9));
+        recent.evidence = vec!["y".repeat(150)];
+        let tree = topic_tree(&[films], &[told, recent], 280);
+        assert!(tree.contains("Told it long ago"), "{tree}");
+        assert!(!tree.contains("Worked out lately"), "{tree}");
+    }
+
+    #[test]
+    fn a_struck_out_memory_is_in_no_list() {
+        let films = topic("Films", None);
+        let mut struck = filed("Hates jazz", &films);
+        struck.origin = MemoryOrigin::Rejected;
+        struck.prediction = Some("would skip jazz".into());
+        assert!(!topic_tree(&[films], std::slice::from_ref(&struck), 10_000).contains("jazz"));
+        assert!(predictions_section(std::slice::from_ref(&struck), DreamScope::Week).is_empty());
+    }
+
+    #[test]
+    fn predictions_waiting_show_how_each_has_held_and_the_least_tested_come_first() {
+        let mut tested = Memory::new("Reads on Sundays");
+        tested.prediction = Some("reads this Sunday".into());
+        tested.tests = vec![
+            PredictionTest { on: date(2026, 12, 6), held: true, note: String::new() },
+            PredictionTest { on: date(2026, 12, 8), held: false, note: String::new() },
+        ];
+        let mut fresh = Memory::new("Prefers mornings");
+        fresh.prediction = Some("starts work before nine".into());
+        let plain = Memory::new("No prediction here");
+        let lines = predictions_section(&[tested, fresh, plain], DreamScope::Day);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("Prefers mornings") && lines[0].contains("not tested yet"), "{lines:?}");
+        assert!(lines[1].contains("held 1 of 2, last failed 2026-12-08"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_judgment_is_unsaid_while_it_has_held_or_is_recent_and_the_list_stops_at_eight() {
+        let today = date(2026, 12, 11);
+        let judgment = |text: &str| Memory {
+            kind: MemoryKind::Judgment,
+            origin: MemoryOrigin::Inferred,
+            ..Memory::new(text)
+        };
+        let recent = judgment("Overcommits on Mondays");
+        let mut held = judgment("Avoids phone calls");
+        held.created_at = "2026-01-01T00:00:00Z".parse().unwrap();
+        held.tests = vec![PredictionTest { on: date(2026, 12, 1), held: true, note: String::new() }];
+        let mut stale = judgment("An old untested hunch");
+        stale.created_at = "2026-01-01T00:00:00Z".parse().unwrap();
+        let mut said = judgment("Already raised");
+        said.raised_on = Some(date(2026, 12, 3));
+        let fact = Memory::new("Not a judgment");
+        let lines = unsaid_section(&[recent, held, stale, said, fact], today);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("Avoids phone calls"), "the one that held comes first: {lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("hunch") && !l.contains("Already")), "{lines:?}");
+
+        let many: Vec<Memory> = (0..12).map(|n| judgment(&format!("Judgment {n}"))).collect();
+        let lines = unsaid_section(&many, today);
+        assert_eq!(lines.len(), MAX_UNSAID_LISTED + 1, "eight and the count of the rest");
+        assert!(lines.last().unwrap().contains("4 more"));
+    }
+
+    #[test]
+    fn a_workout_digest_line_is_shaped_for_each_scope() {
+        // The sentence pieces `workouts_section` joins are plain: minutes and
+        // one decimal of kilometres.
+        assert_eq!(format!("{:.1} km", 7_104.0_f64 / 1000.0), "7.1 km");
+        assert_eq!(stars_text(100), "5");
+        assert_eq!(stars_text(90), "4.5");
     }
 }

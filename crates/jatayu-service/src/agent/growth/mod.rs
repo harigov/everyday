@@ -128,15 +128,29 @@ pub fn section(service: &Arc<Service>, vault: &Vault, tier: ModelTier, nightly: 
     if sources.allows(GrowthSource::Focus) {
         part("Focus", focus::material(vault, &now), FOCUS_CHARS);
     }
+    // Only the journals their owner has opened to the assistant can be read
+    // (see `Vault::journals_open_to_assistant`); with none open, there is
+    // nothing to notice and the section is left out.
     if sources.allows(GrowthSource::Journal) {
-        part(
-            "Journal",
-            "They allow feedback from their journal. You may notice a pattern they could see \
-             themselves (energy after late nights, what they keep coming back to) with the \
-             journal tools; never quote or retell what they confided."
-                .into(),
-            usize::MAX,
-        );
+        let open: Vec<String> = vault
+            .journals_open_to_assistant()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|j| format!("\u{201c}{}\u{201d}", j.name))
+            .collect();
+        if !open.is_empty() {
+            part(
+                "Journal",
+                format!(
+                    "They allow feedback from their journal, and have opened these to you: {}. \
+                     No other journal can be read. You may notice a pattern they could see \
+                     themselves (energy after late nights, what they keep coming back to) with \
+                     the journal tools; never quote or retell what they confided.",
+                    open.join(", ")
+                ),
+                usize::MAX,
+            );
+        }
     }
     if sources.allows(GrowthSource::Health) {
         part(

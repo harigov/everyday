@@ -850,6 +850,24 @@ impl Tracker {
                  {chars}."
             )));
         }
+        self.check_question()
+    }
+
+    /// Whether the check-in question is one the assistant can ask in a line:
+    /// at most [`MAX_QUESTION_CHARS`], and no line break. Held on every save,
+    /// as it is a new or changed question the person reads, never an old one.
+    pub fn check_question(&self) -> Result<()> {
+        let Some(question) = &self.question else { return Ok(()) };
+        let chars = question.trim().chars().count();
+        if chars > MAX_QUESTION_CHARS {
+            return Err(Error::Invalid(format!(
+                "a check-in question is at most {MAX_QUESTION_CHARS} characters; this one is \
+                 {chars}."
+            )));
+        }
+        if question.trim().contains(['\n', '\r']) {
+            return Err(Error::Invalid("a check-in question is one line".into()));
+        }
         Ok(())
     }
 
@@ -875,6 +893,11 @@ impl Tracker {
         self.scale_max = self.scale_max.min(100.0);
         self.karma =
             self.karma.map(|k| k.clamp(-crate::karma::HABIT_LIMIT, crate::karma::HABIT_LIMIT));
+        // A check-in question is how a reading is taken by hand; a tracker
+        // worked out from other records has no reading to ask for.
+        let manual = self.is_manual();
+        self.question =
+            self.question.take().map(|q| q.trim().to_string()).filter(|q| manual && !q.is_empty());
         // A derived tracker's readings are a sum of something: minutes, or
         // things finished. Nothing is ever recorded at a minute, so there is
         // nothing to put on the calendar either.

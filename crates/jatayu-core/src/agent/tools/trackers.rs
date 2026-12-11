@@ -39,8 +39,10 @@ pub(super) static TOOLS: &[Tool] = &[
              to Sunday. A tracker whose source is not 'manual' is worked out from other \
              records \u{2014} 'time' is minutes of logged time filed under its goal or \
              area, 'finished' is library items finished or re-read, 'health' is a day's \
-             figure from the Health app and 'measures' says which \u{2014} and cannot be \
-             logged to.",
+             figure from the Health app and 'measures' says which, 'workouts' counts \
+             sessions, minutes or kilometres of workouts and 'tasksDone' counts tasks \
+             finished \u{2014} and cannot be logged to. A tracker with a `question` is \
+             one you ask by hand to take a reading.",
             run_list_trackers
         )
     },
@@ -57,13 +59,23 @@ pub(super) static TOOLS: &[Tool] = &[
                         "kind",
                         one_of(
                             "'check' for a yes/no habit, 'amount' for a quantity (the \
-                             default), 'dose' for medication taken in the unit given.",
-                            &["check", "amount", "dose"]
+                             default), 'dose' for medication taken in the unit given, 'scale' \
+                             for a rating out of `scale_max`.",
+                            &["check", "amount", "dose", "scale"]
                         )
                     ),
                     (
                         "unit",
                         text("The unit, e.g. 'min', 'glasses', 'mg'. Empty for a plain count.")
+                    ),
+                    ("scale_max", decimal("For 'scale': the top of the rating. Defaults to 10.")),
+                    (
+                        "question",
+                        text(
+                            "What to ask to take a reading, in one line, for something nothing \
+                             else measures: 'How present were you with the kids this week, 1 \
+                             to 5?'. The answer is logged with log_reading."
+                        )
                     ),
                     ("goal_id", text("File it under this goal, from list_goals.")),
                     ("area_id", text("Or under this area directly, from list_areas.")),
@@ -221,9 +233,20 @@ pub(super) static TOOLS: &[Tool] = &[
                              screen time from the Screen time app, all of it or narrowed by \
                              `screen_category` or `screen_item`; 'health' is a day's figure from \
                              the Health app, named by `health_metric` (or written \
-                             'health:<metric>'); 'new' makes a tracker recorded by hand, named \
-                             by `name`.",
-                            &["time", "finished", "screen", "health", "new"]
+                             'health:<metric>'); 'workouts' counts workouts from the Health app -- \
+                             `workout_measure` sessions (the default), minutes or kilometres, of \
+                             one `activity` or of all; 'tasks_done' counts tasks finished, those \
+                             filed under the goal or area (or all of them with neither); 'new' \
+                             makes a tracker recorded by hand, named by `name`.",
+                            &[
+                                "time",
+                                "finished",
+                                "screen",
+                                "health",
+                                "workouts",
+                                "tasks_done",
+                                "new"
+                            ]
                         )
                     ),
                     ("goal_id", text("File the tracker under this goal. From list_goals.")),
@@ -274,14 +297,37 @@ pub(super) static TOOLS: &[Tool] = &[
                         "health_high",
                         decimal("For health_stat in_range: the top of the range, in their unit.")
                     ),
+                    (
+                        "activity",
+                        text(
+                            "For 'workouts': only this activity, e.g. running, cycling, \
+                             strength_training, yoga. Omit for every workout."
+                        )
+                    ),
+                    (
+                        "workout_measure",
+                        one_of(
+                            "For 'workouts': what to count. Kilometres come from the \
+                             workout's recorded distance.",
+                            &["sessions", "minutes", "kilometres"]
+                        )
+                    ),
                     ("name", text("For 'new': what is being recorded, e.g. 'TV'.")),
+                    (
+                        "question",
+                        text(
+                            "For 'new': what to ask to take a reading by hand, in one line, e.g. \
+                             'How present were you with the kids this week, 1 to 5?'."
+                        )
+                    ),
                     ("unit", text("For 'new': the unit, e.g. 'min', 'pages'. Empty for a count.")),
                     (
                         "kind",
                         one_of(
                             "For 'new': 'check' for a yes/no habit, 'amount' for a quantity \
-                             (the default), 'dose' for medication.",
-                            &["check", "amount", "dose"]
+                             (the default), 'dose' for medication, 'scale' for a rating \
+                             out of 10.",
+                            &["check", "amount", "dose", "scale"]
                         )
                     ),
                     ("per", one_of("The calendar period the target is counted over.", &PERIODS)),
@@ -393,6 +439,12 @@ fn run_list_trackers(ctx: &ToolContext<'_>, _args: &Args<'_>) -> Result<Value> {
             if let TrackerSource::Health { metric, stat } = &t.source {
                 m.insert("measures".into(), json!(health_words(*metric, *stat)));
             }
+            if let TrackerSource::Workouts { activity, measure } = &t.source {
+                m.insert("measures".into(), json!(workout_words(*activity, *measure)));
+            }
+            if let Some(question) = &t.question {
+                m.insert("question".into(), json!(question));
+            }
             if let Some((_, each)) = measured.iter().find(|(m, _)| m.id == t.id) {
                 m.insert(
                     "targets".into(),
@@ -459,14 +511,21 @@ fn run_create_tracker(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let kind = match args.opt_str("kind").map(|k| k.trim().to_lowercase()).as_deref() {
         Some("check") => TrackerKind::Check,
         Some("dose") => TrackerKind::Dose,
+        Some("scale") => TrackerKind::Scale,
         None | Some("amount") => TrackerKind::Amount,
         Some(other) => {
-            return Err(args.bad(format!("`kind` must be check, amount or dose, not {other:?}")));
+            return Err(
+                args.bad(format!("`kind` must be check, amount, dose or scale, not {other:?}"))
+            );
         }
     };
 
     let mut tracker = Tracker::new(name, kind);
     tracker.unit = args.opt_str("unit").unwrap_or_default().trim().to_string();
+    if let Some(max) = args.opt_f64("scale_max").filter(|_| kind == TrackerKind::Scale) {
+        tracker.scale_max = max;
+    }
+    tracker.question = args.opt_str("question").map(str::to_string);
     tracker.purpose = resolve_purpose(ctx, args)?;
 
     tracker.check()?;
@@ -703,7 +762,7 @@ fn run_set_target(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     // steps or on a site's screen time is a tracker that reads them back,
     // and a caller kept out of those is kept out of this too.
     if let Some(measure) = args.opt_str("measure").map(|m| m.trim().to_lowercase()) {
-        if is_health(&measure) && ctx.withholds(Domain::Health) {
+        if (is_health(&measure) || measure == "workouts") && ctx.withholds(Domain::Health) {
             return Err(args
                 .bad("this connection may not see Health, so it cannot measure anything from it"));
         }
@@ -809,6 +868,13 @@ fn existing_for(
             let (wanted, _) = health_source(ctx, args)?;
             live.into_iter().find(|t| same_health(&t.source, &wanted))
         }
+        "workouts" => {
+            let wanted = workouts_source(args)?;
+            live.into_iter().find(|t| t.source == wanted && t.purpose == purpose)
+        }
+        "tasks_done" => live
+            .into_iter()
+            .find(|t| t.source == TrackerSource::TasksDone && t.purpose == purpose),
         "new" => {
             let name = args.opt_str("name").map(str::trim).unwrap_or_default();
             live.into_iter()
@@ -876,6 +942,26 @@ fn new_tracker(
             t.icon = "heart".into();
             t
         }
+        "workouts" => {
+            let source = workouts_source(args)?;
+            let TrackerSource::Workouts { activity, measure } = &source else {
+                unreachable!("workouts_source makes a workouts source")
+            };
+            let mut t = Tracker::new(workout_name(*activity, *measure), TrackerKind::Amount);
+            t.source = source;
+            t.icon = "heart".into();
+            t
+        }
+        "tasks_done" => {
+            let name = match named(purpose) {
+                Some(on) => format!("Tasks done: {on}"),
+                None => "Tasks done".to_string(),
+            };
+            let mut t = Tracker::new(name, TrackerKind::Amount);
+            t.source = TrackerSource::TasksDone;
+            t.icon = "check".into();
+            t
+        }
         "new" => {
             let name = args.opt_str("name").map(str::trim).unwrap_or_default();
             if name.is_empty() {
@@ -884,21 +970,93 @@ fn new_tracker(
             let kind = match args.opt_str("kind").map(|k| k.trim().to_lowercase()).as_deref() {
                 Some("check") => TrackerKind::Check,
                 Some("dose") => TrackerKind::Dose,
+                Some("scale") => TrackerKind::Scale,
                 _ => TrackerKind::Amount,
             };
             let mut t = Tracker::new(name, kind);
             t.unit = args.opt_str("unit").unwrap_or_default().trim().to_string();
+            t.question = args.opt_str("question").map(str::to_string);
             t.icon = "target".into();
             t
         }
         other => {
             return Err(args.bad(format!(
-                "`measure` must be time, finished, screen, health or new, not {other:?}"
+                "`measure` must be time, finished, screen, health, workouts, tasks_done or \
+                 new, not {other:?}"
             )));
         }
     };
     tracker.purpose = purpose;
     Ok(tracker)
+}
+
+/// The workouts source `activity` and `workout_measure` describe.
+fn workouts_source(args: &Args<'_>) -> Result<TrackerSource> {
+    use crate::health::Activity;
+    use crate::tracker::WorkoutMeasure;
+    let activity = match args.opt_str("activity").map(|a| a.trim().to_lowercase().replace([' ', '-'], "_"))
+    {
+        None => None,
+        Some(a) if a.is_empty() || a == "any" || a == "all" => None,
+        Some(a) => Some(serde_json::from_value::<Activity>(json!(a)).map_err(|_| {
+            args.bad(format!(
+                "no activity called {a:?}; try running, walking, cycling, swimming, hiking, \
+                 rowing, strength_training, yoga, pilates, hiit, dance, tennis or other"
+            ))
+        })?),
+    };
+    let measure = match args
+        .opt_str("workout_measure")
+        .map(|m| m.trim().to_lowercase())
+        .as_deref()
+    {
+        None | Some("sessions") => WorkoutMeasure::Sessions,
+        Some("minutes") => WorkoutMeasure::Minutes,
+        Some("kilometres" | "kilometers" | "km") => WorkoutMeasure::Kilometres,
+        Some(other) => {
+            return Err(args.bad(format!(
+                "`workout_measure` must be sessions, minutes or kilometres, not {other:?}"
+            )));
+        }
+    };
+    Ok(TrackerSource::Workouts { activity, measure })
+}
+
+/// What a workouts tracker is called when `set_target` makes it.
+fn workout_name(
+    activity: Option<crate::health::Activity>,
+    measure: crate::tracker::WorkoutMeasure,
+) -> String {
+    use crate::tracker::WorkoutMeasure;
+    let what = activity.map_or("workouts".to_string(), activity_word);
+    match measure {
+        WorkoutMeasure::Sessions => format!("Sessions of {what}"),
+        WorkoutMeasure::Minutes => format!("Minutes of {what}"),
+        WorkoutMeasure::Kilometres => format!("Kilometres of {what}"),
+    }
+}
+
+fn activity_word(activity: crate::health::Activity) -> String {
+    serde_json::to_value(activity)
+        .ok()
+        .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
+        .unwrap_or_else(|| "workouts".into())
+}
+
+/// What a workouts tracker measures, in a sentence.
+fn workout_words(
+    activity: Option<crate::health::Activity>,
+    measure: crate::tracker::WorkoutMeasure,
+) -> String {
+    use crate::tracker::WorkoutMeasure;
+    let what = activity.map_or("every workout".to_string(), |a| format!("{} workouts", activity_word(a)));
+    match measure {
+        WorkoutMeasure::Sessions => format!("how many of {what} a day, from the Health app"),
+        WorkoutMeasure::Minutes => format!("minutes of {what} a day, from the Health app"),
+        WorkoutMeasure::Kilometres => {
+            format!("kilometres of {what} a day, from their recorded distance")
+        }
+    }
 }
 
 /// Is this `measure` the Health app's: "health", or "health:<metric>"?

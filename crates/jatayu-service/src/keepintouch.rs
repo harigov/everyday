@@ -265,7 +265,15 @@ async fn read_journal(
         let vault = vault.clone();
         let record = record.clone();
         let tz = tz.to_string();
-        move || Ok(vault.entries_to_read(&record, today, through, &tz)?)
+        move || {
+            // Only journals opened to the assistant, and none at all while
+            // the owner has the switch for learning from journals off.
+            let open: Vec<_> =
+                vault.journals_open_to_assistant()?.into_iter().map(|j| j.id).collect();
+            let mut entries = vault.entries_to_read(&record, today, through, &tz)?;
+            entries.retain(|e| open.contains(&e.journal_id));
+            Ok(entries)
+        }
     })
     .await;
     let entries = looked.map_err(|e| e.message)?;

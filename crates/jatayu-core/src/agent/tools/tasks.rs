@@ -8,6 +8,7 @@ use super::{
     done, flag, limit_arg, list, load_by_id, number, one_of, resolve_purpose, run_delete, schema,
     text,
 };
+use crate::agent::changes::{Before, ChangeArea, ChangeQuery};
 use crate::completable::Completable;
 use crate::error::{Error, Result};
 use crate::id::{ProjectId, TaskId};
@@ -293,6 +294,7 @@ pub(super) static TOOLS: &[Tool] = &[
     },
     Tool {
         keeps: Some(Keeps::When(update_task_keeps)),
+        direct_when: Some(moves_task_directly),
         ..tool!(
             "update_task",
             Write,
@@ -356,7 +358,10 @@ pub(super) static TOOLS: &[Tool] = &[
              and how a reminder is snoozed: give remind_time for when to send it again. A \
              time_sensitive task cannot be rescheduled: its due date and time are fixed unless \
              the person says the deadline itself changed (deadline_changed). Never \
-             delete a task to mark it finished.",
+             delete a task to mark it finished. While you are working unasked, changing only \
+             when the person's own task is due, starts or reminds them is done at once, and \
+             can be undone: give `why` in a sentence. Anything else in the same call, \
+             or more than 12 such moves in one run, is proposed for them to accept instead.",
             run_update_task,
             None,
             Some(build_update_task)
@@ -899,11 +904,110 @@ fn run_update_task(ctx: &ToolContext<'_>, args: &Args<'_>) -> Result<Value> {
     let t = apply_update_task_args(ctx, args, before.clone())?;
     refuse_handing_over(ctx, Some(&before), &t)?;
     ctx.vault.save_task(&t)?;
+    // Recorded only when nobody is watching -- a run that moved it without
+    // asking -- so it can be undone; `log_change` does nothing in a chat.
+    super::log_change(
+        ctx,
+        args,
+        ChangeArea::Schedule,
+        task_move_summary(&before, &t),
+        vec![Before::Task(Box::new(before.clone()))],
+        Vec::new(),
+    )?;
     let mut out = done("updated", "task", &t.title, t.id.to_string())?;
     if t.next_reminder() != before.next_reminder() {
         say_when(ctx, &t, &mut out);
     }
     Ok(out)
+}
+
+/// The most schedule changes one run makes on its own. Past it a move is
+/// proposed like any other change, so a night can never reshuffle a week.
+pub const MAX_DIRECT_MOVES: usize = 12;
+
+/// The arguments of `update_task` that are only about *when*: the due date
+/// and time, the start date and the reminder.
+const WHEN_ARGS: &[&str] = &[
+    "due_date",
+    "clear_due_date",
+    "due_time",
+    "clear_due_time",
+    "start_date",
+    "remind_time",
+    "remind_date",
+    "clear_reminder",
+];
+
+/// Whether this run may still move something on its own: fewer than
+/// [`MAX_DIRECT_MOVES`] schedule changes made by its run so far, undone ones
+/// included. A run with no id cannot be counted, so it moves nothing.
+pub(super) fn direct_moves_left(ctx: &ToolContext<'_>) -> bool {
+    let Some(crate::proposal::ProposalSource::Run { run_id }) =
+        ctx.drafting.as_ref().and_then(|d| d.source.as_ref())
+    else {
+        return false;
+    };
+    let made = ctx.vault.changes(&ChangeQuery {
+        area: Some(ChangeArea::Schedule),
+        run_id: Some(*run_id),
+        include_undone: true,
+        ..ChangeQuery::default()
+    });
+    made.is_ok_and(|m| m.len() < MAX_DIRECT_MOVES)
+}
+
+/// Whether every argument of this call that says something is in `allowed`.
+pub(super) fn only_args(args: &Args<'_>, allowed: &[&str]) -> bool {
+    args.value
+        .as_object()
+        .is_some_and(|m| m.iter().all(|(k, v)| v.is_null() || allowed.contains(&k.as_str())))
+}
+
+/// A day as the change log says it: "Tuesday 8 December".
+pub(super) fn long_day(d: jiff::civil::Date) -> String {
+    d.strftime("%A %-d %B").to_string()
+}
+
+/// [`Tool::direct_when`] for `update_task`: a call about nothing but when
+/// the person's own, still open task is due, starts or reminds. A new title,
+/// a status, a project -- or finishing it -- is what the task *is*, and is
+/// proposed. Not while the run has made [`MAX_DIRECT_MOVES`] already.
+fn moves_task_directly(ctx: &ToolContext<'_>, args: &Args<'_>) -> bool {
+    let mut allowed = vec!["task_id", super::WHY_ARG];
+    allowed.extend_from_slice(WHEN_ARGS);
+    if !only_args(args, &allowed) || !WHEN_ARGS.iter().any(|k| args.has_key(k)) {
+        return false;
+    }
+    let Ok(Some(id)) = args.opt_id::<TaskId>("task_id", "task") else { return false };
+    let Ok(task) = ctx.vault.task(id) else { return false };
+    task.assignee == Assignee::Owner && task.status.is_open() && direct_moves_left(ctx)
+}
+
+/// The line the change log shows for a task moved on its own.
+fn task_move_summary(before: &Task, after: &Task) -> String {
+    let title = &after.title;
+    if before.due_date != after.due_date {
+        return match (before.due_date, after.due_date) {
+            (Some(from), Some(to)) => {
+                format!("Moved \u{201c}{title}\u{201d} from {} to {}", long_day(from), long_day(to))
+            }
+            (None, Some(to)) => format!("Set \u{201c}{title}\u{201d} due {}", long_day(to)),
+            (_, None) => format!("Took the due date off \u{201c}{title}\u{201d}"),
+        };
+    }
+    if before.due_time != after.due_time {
+        return match after.due_time {
+            Some(t) => format!("Set \u{201c}{title}\u{201d} due at {}", t.strftime("%H:%M")),
+            None => format!("Took the due time off \u{201c}{title}\u{201d}"),
+        };
+    }
+    if before.start_date != after.start_date {
+        return match after.start_date {
+            Some(d) => format!("Moved the start of \u{201c}{title}\u{201d} to {}", long_day(d)),
+            None => format!("Took the start date off \u{201c}{title}\u{201d}"),
+        };
+    }
+    format!("Changed the reminder on \u{201c}{title}\u{201d}")
 }
 
 /// The reminder `remind_time` and `remind_date` ask for, as a moment: that

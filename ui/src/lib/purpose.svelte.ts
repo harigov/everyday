@@ -19,6 +19,7 @@ import { app, handle } from './state.svelte'
 import { guardedRefresh } from './store/refresh'
 import type {
   AreaSuggestion,
+  Drive,
   Goal,
   GoalActivity,
   GoalId,
@@ -309,6 +310,33 @@ class PurposeState {
       await api.saveGoal($state.snapshot(goal))
       await this.load(true)
       await this.refreshActivity()
+      return true
+    } catch (e) {
+      await handle(e)
+      return false
+    }
+  }
+
+  /**
+   * Hand a goal to the assistant, or take it back. The core keeps the drive
+   * itself, so a whole-goal save never touches it: this is the way in.
+   */
+  async driveGoal(id: GoalId, on: boolean): Promise<boolean> {
+    try {
+      await api.driveGoal(id, on)
+      await this.load(true)
+      return true
+    } catch (e) {
+      await handle(e)
+      return false
+    }
+  }
+
+  /** Change what the owner may change of a drive: why, rhythm, push, stage. */
+  async setDrive(id: GoalId, drive: Drive): Promise<boolean> {
+    try {
+      await api.setGoalDrive(id, $state.snapshot(drive))
+      await this.load(true)
       return true
     } catch (e) {
       await handle(e)

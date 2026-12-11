@@ -24,9 +24,14 @@ import { optimisticRemove } from './store/optimistic-remove'
 import { VaultError } from './types'
 import type {
   Account,
+  AssistantChange,
+  ChangeArea,
+  ChangeId,
   ChatLinkView,
   Memory,
   MemoryId,
+  MemoryTopic,
+  MemoryTopicId,
   RoutineId,
   RoutineInfo,
   RoutineRun,
@@ -52,6 +57,14 @@ class AssistantState {
   runs = $state<RoutineRun[]>([])
   memories = $state<Memory[]>([])
   templates = $state<RoutineTemplate[]>([])
+  /** The topics memories are filed under, read when the Memory view opens. */
+  topics = $state<MemoryTopic[]>([])
+  /** What it changed on its own, newest first, the put-back ones included. */
+  changes = $state<AssistantChange[]>([])
+  /** "What it did" shows the runs, or the changes beside them. */
+  didView = $state<'runs' | 'changes'>('runs')
+  /** The change log's filter: one area, or all of them when `null`. */
+  changeArea = $state<ChangeArea | null>(null)
   /** Runs nobody has looked at. Drawn on the app bar. */
   unseen = $state(0)
   loading = $state(false)
@@ -77,6 +90,8 @@ class AssistantState {
 
   /** Whether the tabs' lists have been read since the vault opened. */
   #loaded = false
+  /** Whether the topics have been read, so a change to one is worth reading. */
+  #topicsLoaded = false
   /** The newest whole reload of them while it is in the air, for a one-run
    *  patch to wait on. */
   #standing: Promise<void> | null = null
@@ -102,6 +117,11 @@ class AssistantState {
     this.routines = []
     this.runs = []
     this.memories = []
+    this.topics = []
+    this.changes = []
+    this.#topicsLoaded = false
+    this.didView = 'runs'
+    this.changeArea = null
     this.templates = []
     this.unseen = 0
     this.editing = null
@@ -224,6 +244,10 @@ class AssistantState {
    */
   #applyChanges(changes: ChangeWithIds[]): boolean {
     if (!this.enabled) return true
+    // A topic renamed, moved or rewritten elsewhere -- a dream's, mostly.
+    if (this.#topicsLoaded && changes.some((c) => c.kind === 'memoryTopic')) {
+      void this.refreshTopics()
+    }
     if (!this.#onScreen()) {
       void this.refreshCount()
       if (app.section === 'overview') void this.refreshMemories()
@@ -510,19 +534,24 @@ class AssistantState {
   // ── memory ────────────────────────────────────────────────────────────
 
   /**
-   * Add a fact by hand.
+   * Add a fact by hand, under `topicId` when one is open.
    *
    * Pinned, because a fact somebody typed is not one the assistant's own
    * housekeeping may evict when it runs out of room. The pin can be cleared
    * again from the same list, which is why the service no longer forces it.
    */
-  async remember(text: string) {
+  async remember(text: string, topicId: MemoryTopicId | null = null) {
     const trimmed = text.trim()
     if (!trimmed) return
     try {
       // Minted by the service, as every other record here is.
       const blank = await api.newMemory()
       this.memories = await api.saveMemory({ ...blank, text: trimmed })
+      // Under the topic that was open, so it is where it was typed.
+      if (topicId) {
+        await api.fileMemory(blank.id, topicId)
+        await this.refreshMemories()
+      }
     } catch (e) {
       await handle(e)
     }
@@ -596,6 +625,128 @@ class AssistantState {
     } catch (e) {
       await handle(e)
     }
+  }
+
+  // ── topics and the change log ─────────────────────────────────────────
+
+  /** The topics, read when the Memory view opens and after a change to one. */
+  async refreshTopics() {
+    if (!this.enabled) return
+    const epoch = this.#epoch
+    try {
+      const topics = await api.memoryTopics()
+      if (epoch !== this.#epoch) return
+      this.topics = topics
+      this.#topicsLoaded = true
+    } catch (e) {
+      if (isLocked(e)) return
+      await handle(e)
+    }
+  }
+
+  /**
+   * Save a topic -- a rename, a new summary, a move -- and say why not when
+   * it is refused (a name already used beside it, too deep), so the view can
+   * put the sentence where the person is typing. `null` is success.
+   */
+  async saveTopic(topic: MemoryTopic): Promise<string | null> {
+    try {
+      const saved = await api.saveMemoryTopic($state.snapshot(topic))
+      this.topics = [...this.topics.filter((t) => t.id !== saved.id), saved]
+      return null
+    } catch (e) {
+      if (e instanceof VaultError && e.code !== 'locked') return e.message
+      await handle(e)
+      return 'It could not be saved.'
+    }
+  }
+
+  /** A topic made from nothing, under `parentId` (the top when `null`). */
+  async addTopic(name: string, parentId: MemoryTopicId | null): Promise<string | null> {
+    try {
+      const blank = await api.newMemoryTopic()
+      return await this.saveTopic({ ...blank, name: name.trim(), parentId })
+    } catch (e) {
+      await handle(e)
+      return 'It could not be saved.'
+    }
+  }
+
+  /** Hand a topic's gist back to the assistant to keep up to date. */
+  unpinTopic(topic: MemoryTopic): Promise<string | null> {
+    return this.saveTopic({ ...$state.snapshot(topic), pinned: false })
+  }
+
+  /** Delete a topic; its memories and subtopics go to `into` (its parent when `null`). */
+  async removeTopic(id: MemoryTopicId, into: MemoryTopicId | null): Promise<string | null> {
+    try {
+      await api.deleteMemoryTopic(id, into)
+      await Promise.all([this.refreshTopics(), this.refreshMemories()])
+      return null
+    } catch (e) {
+      if (e instanceof VaultError && e.code !== 'locked') return e.message
+      await handle(e)
+      return 'It could not be deleted.'
+    }
+  }
+
+  /** File a memory under a topic, or back in the inbox with `null`. */
+  async file(id: MemoryId, topicId: MemoryTopicId | null) {
+    const row = this.memories.find((m) => m.id === id)
+    const was = row?.topicId ?? null
+    if (row) row.topicId = topicId
+    try {
+      await api.fileMemory(id, topicId)
+    } catch (e) {
+      if (row) row.topicId = was
+      await handle(e)
+    }
+  }
+
+  /** Put a struck-out memory back as one the person stands behind. */
+  async restore(id: MemoryId) {
+    await this.answerNoticed(id, 'confirmed')
+  }
+
+  /** What the assistant changed on its own, the put-back ones too. */
+  async refreshChanges() {
+    if (!this.enabled) return
+    const epoch = this.#epoch
+    try {
+      const changes = await api.assistantChanges({ includeUndone: true, limit: 200 })
+      if (epoch === this.#epoch) this.changes = changes
+    } catch (e) {
+      if (isLocked(e)) return
+      await handle(e)
+    }
+  }
+
+  /**
+   * Put one change back. A refusal ("“Draft the Q1 plan” has changed
+   * since…") comes back as words for the row to show; `null` is success.
+   */
+  async undoChange(id: ChangeId): Promise<string | null> {
+    try {
+      await api.undoChange(id)
+    } catch (e) {
+      if (e instanceof VaultError && e.code !== 'locked') return e.message
+      await handle(e)
+      return 'It could not be put back.'
+    }
+    // What it put back may be a memory or a topic as well as a task.
+    await Promise.all([
+      this.refreshChanges(),
+      this.refreshMemories(),
+      this.#topicsLoaded ? this.refreshTopics() : Promise.resolve(),
+    ])
+    return null
+  }
+
+  /** Open "What it did" on the change log, filtered to one area. */
+  showChanges(area: ChangeArea | null) {
+    this.changeArea = area
+    this.didView = 'changes'
+    this.setPane('runs')
   }
 }
 

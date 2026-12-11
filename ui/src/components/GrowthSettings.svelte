@@ -133,7 +133,7 @@
     {
       key: 'journal',
       label: 'Journal',
-      note: 'Off until you turn it on. On, the assistant may read your entries for patterns you could see yourself, never to repeat what you confided.',
+      note: 'Only the journals you have opened to the assistant, each in its own settings. It may read their entries for patterns you could see yourself, never to repeat what you confided.',
     },
     {
       key: 'health',

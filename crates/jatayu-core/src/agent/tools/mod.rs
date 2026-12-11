@@ -825,6 +825,14 @@ pub const NOT_OVER_MCP: &[&str] = &[
     "remember",
     "confirm_memory",
     "forget",
+    "file_memories",
+    "write_memory_topic",
+    "merge_memories",
+    "retire_memory",
+    "remove_memory_topic",
+    "test_prediction",
+    "mark_raised",
+    "reject_memory",
     "update_profile",
     "create_skill",
     "update_skill",
@@ -2619,6 +2627,10 @@ mod tests {
         for tool in catalog() {
             let deletes = tool.name.starts_with("delete_")
                 || tool.name == "forget"
+                // A memory or a topic let go: kept 30 days for Undo, but not
+                // in Recently deleted.
+                || tool.name == "retire_memory"
+                || tool.name == "remove_memory_topic"
                 || tool.name == "unfollow_source"
                 // Takes a file out of the folder it was in, which a sync
                 // tool may carry to every other device before anybody

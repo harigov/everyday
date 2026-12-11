@@ -298,6 +298,9 @@ start or end conversation when it is one.
 - Today's feedback note, when you are told of one, is the day's only one. When the plan says to \
 deliver it as a contact at the moment it matters (just before a meeting with that person, say), \
 do it then, in the plan's words -- never as a second note, and never when the moment has gone.
+- A goal you drive: when its session should have just ended, its check-in question is the \
+contact, in the plan's words, with answers to pick. When the session plainly did not happen, \
+think -- it may need moving.
 - Never guilt, nag or repeat something already said today that went unanswered.
 - Say when to look again (nextWakeMinutes) when the plan has something later today.
 - reason: one sentence.";

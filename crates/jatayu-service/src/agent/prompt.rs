@@ -508,13 +508,19 @@ pub(super) fn build(
             let memories = if narrowed { Vec::new() } else { vault.memories()? };
             let skills = if can_read_skills { vault.skills()? } else { Vec::new() };
             let profile = if narrowed { Default::default() } else { vault.profile()? };
+            let mut context = prompt_context_withholding(&vault, &meta.withheld, may_look_at_files);
+            // The topics are the memories' summaries: told on the same terms
+            // the memories are.
+            if narrowed {
+                context.topics = Vec::new();
+            }
             Ok(Some(jatayu_core::agent::system_prompt(
                 settings,
                 &profile,
                 &memories,
                 &skills,
                 settings.now().date(),
-                &prompt_context_withholding(&vault, &meta.withheld, may_look_at_files),
+                &context,
             )))
         })?
         .unwrap_or_default();
@@ -1373,9 +1379,15 @@ pub(super) fn prompt_context_withholding(
         apps: apps.into_iter().map(String::from).collect(),
         priorities: priorities_withholding(vault, kept_from),
         picture: picture_prompt(vault),
-        // Filled by the understanding work: see `docs/plans/understanding.md`.
-        topics: Vec::new(),
+        topics: memory_topics(vault),
     }
+}
+
+/// The tree memories are filed under, whose summaries the prompt reads. A
+/// vault that cannot be read for it says none: a chat does not fail for want
+/// of them, and the memories are then read as one list, as before topics.
+fn memory_topics(vault: &Vault) -> Vec<jatayu_core::agent::topics::MemoryTopic> {
+    vault.memory_topics().unwrap_or_default()
 }
 
 /// What the system prompt says of their life now: the three priorities as
@@ -1516,24 +1528,55 @@ fn priorities_of_goals(
         Vec::new()
     };
 
+    // Read only when a goal is driven: a skill is named, not carried.
+    let skills = if active.iter().any(|(_, goal)| goal.drive.is_some()) {
+        vault.skills().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     Priorities {
         areas: areas.iter().map(|area| area.name.clone()).collect(),
         goals: active
             .into_iter()
             .map(|(_, goal)| PriorityGoal {
+                drive: goal
+                    .drive
+                    .as_ref()
+                    .filter(|drive| drive.stage != jatayu_core::purpose::DriveStage::Finished)
+                    .map(|drive| priority_drive(&skills, drive)),
                 title: goal.title.clone(),
                 area: areas[position(goal.area_id).expect("filtered to a listed area")]
                     .name
                     .clone(),
                 horizon: goal.horizon,
                 notes: goal.notes.clone(),
-                // Filled by the understanding work: see
-                // `docs/plans/understanding.md`.
-                drive: None,
             })
             .collect(),
         standards,
         working_on: Vec::new(),
+    }
+}
+
+/// What the prompt says of a goal the assistant drives: where it stands, why
+/// it matters to them, how they agreed to work, the plan note, the skill that
+/// knows the subject and the last forecast. A kickoff is told too -- it is
+/// the stage that tells the assistant to have the conversation, not make a
+/// plan. A skill that cannot be read is left unnamed.
+fn priority_drive(
+    skills: &[jatayu_core::agent::Skill],
+    drive: &jatayu_core::purpose::Drive,
+) -> jatayu_core::agent::PriorityDrive {
+    jatayu_core::agent::PriorityDrive {
+        stage: drive.stage,
+        why: drive.why.clone(),
+        rhythm: drive.rhythm.clone(),
+        plan_note_id: drive.plan_note_id,
+        skill: drive
+            .skill_id
+            .and_then(|id| skills.iter().find(|skill| skill.id == id))
+            .map(|skill| skill.name.clone()),
+        forecast: drive.reviews.last().map(|review| (review.forecast, review.on)),
+        push: drive.push,
     }
 }
 

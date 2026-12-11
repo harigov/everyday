@@ -2,9 +2,27 @@
 //! assistant changed on its own, listing it, and undoing it.
 
 use super::Vault;
-use crate::agent::changes::{Change, ChangeDraft, ChangeQuery};
+use super::topics::quoted;
+use crate::agent::changes::{
+    Before, CHANGE_DAYS, Change, ChangeDraft, ChangeQuery, MAX_CHANGE_SUMMARY_CHARS, RecordRef,
+    Stamp,
+};
+use crate::agent::topics::{self as topic_tree, MemoryTopic};
+use crate::agent::Memory;
 use crate::error::{Error, Result};
 use crate::id::{ChangeId, RoutineRunId};
+use crate::record::RecordKind;
+use jiff::Timestamp;
+
+/// The longest the reason a change gives may be.
+const MAX_CHANGE_WHY_CHARS: usize = 600;
+
+/// Memories and topics, read at most once while one change is looked at.
+#[derive(Default)]
+struct Seen {
+    memories: Option<Vec<Memory>>,
+    topics: Option<Vec<MemoryTopic>>,
+}
 
 impl Vault {
     /// Records a change a tool has just made: stamps each record in
@@ -15,14 +33,42 @@ impl Vault {
         run_id: Option<RoutineRunId>,
         draft: ChangeDraft,
     ) -> Result<Change> {
-        let _ = (run_id, draft);
-        Err(Error::Invalid("changes are not built yet".into()))
+        self.writable()?;
+        let summary = clip(draft.summary.trim(), MAX_CHANGE_SUMMARY_CHARS);
+        if summary.is_empty() {
+            return Err(Error::Invalid("a change needs a summary".into()));
+        }
+        let mut seen = Seen::default();
+        let mut after = Vec::new();
+        let touched =
+            draft.before.iter().map(Before::record).chain(draft.created.iter().copied());
+        for record in touched {
+            if after.iter().any(|s: &Stamp| s.record == record) {
+                continue;
+            }
+            after.push(Stamp { record, updated_at: self.stamp_of(record, &mut seen)? });
+        }
+        let change = Change {
+            id: ChangeId::new(),
+            at: Timestamp::now(),
+            run_id,
+            tool: draft.tool,
+            area: draft.area,
+            summary,
+            why: clip(draft.why.trim(), MAX_CHANGE_WHY_CHARS),
+            before: draft.before,
+            created: draft.created,
+            after,
+            undone_at: None,
+        };
+        self.with_agent(|a| a.put_change(&change))?;
+        self.wrote(RecordKind::Change, change.id);
+        Ok(change)
     }
 
     /// Changes, newest first.
     pub fn changes(&self, query: &ChangeQuery) -> Result<Vec<Change>> {
-        let _ = query;
-        Err(Error::Invalid("changes are not built yet".into()))
+        self.with_agent(|a| a.list_changes(query))
     }
 
     /// Undoes a change: puts each before-image back and removes what it
@@ -30,14 +76,264 @@ impl Vault {
     /// records has changed since (its `updated_at` is no longer the stamp)
     /// or it was already undone. Returns it, marked undone.
     pub fn undo_change(&self, id: ChangeId) -> Result<Change> {
-        let _ = id;
-        Err(Error::Invalid("changes are not built yet".into()))
+        self.writable()?;
+        let mut change = self.with_agent(|a| a.get_change(id))?;
+        if change.undone_at.is_some() {
+            return Err(Error::Invalid("this has already been undone".into()));
+        }
+
+        // Every record must still be as the change left it.
+        let mut seen = Seen::default();
+        for stamp in &change.after {
+            let now = self.stamp_of(stamp.record, &mut seen)?;
+            if now != stamp.updated_at {
+                let name = self.name_of(&change, stamp.record, &mut seen);
+                return Err(Error::Invalid(match (stamp.updated_at, now) {
+                    (Some(_), None) => format!("{name} has been deleted since, so this cannot be undone."),
+                    (None, Some(_)) => {
+                        format!("{name} has been made again since, so this cannot be undone.")
+                    }
+                    _ => format!("{name} has changed since, so this cannot be undone."),
+                }));
+            }
+        }
+
+        // Topics first, parents before the children under them, so a memory
+        // put back finds its topic.
+        let topics: Vec<&MemoryTopic> = change
+            .before
+            .iter()
+            .filter_map(|b| if let Before::MemoryTopic(t) = b { Some(&**t) } else { None })
+            .collect();
+        let depths: Vec<usize> = topics.iter().map(|t| ancestors_among(&topics, t)).collect();
+        let mut topics: Vec<(usize, &MemoryTopic)> = depths.into_iter().zip(topics).collect();
+        topics.sort_by_key(|(d, _)| *d);
+        let mut known: Vec<crate::id::MemoryTopicId> =
+            self.memory_topics()?.iter().map(|t| t.id).collect();
+        for (_, t) in topics {
+            let mut t = t.clone();
+            // A parent that has gone since leaves the topic at the top.
+            if t.parent_id.is_some_and(|p| !known.contains(&p)) {
+                t.parent_id = None;
+            }
+            self.with_agent(|a| a.put_memory_topic(&t))?;
+            self.wrote(RecordKind::MemoryTopic, t.id);
+            known.push(t.id);
+        }
+        for b in &change.before {
+            match b {
+                Before::MemoryTopic(_) => {}
+                Before::Memory(m) => {
+                    let mut m = (**m).clone();
+                    // A topic that has gone since leaves it in the inbox.
+                    if m.topic_id.is_some_and(|t| !known.contains(&t)) {
+                        m.topic_id = None;
+                    }
+                    self.put_memory_raw(&m)?;
+                }
+                Before::Task(t) => self.save_task(t)?,
+                Before::Block(b) => self.save_block(b)?,
+                Before::Note(n) => self.overwrite_note(n)?,
+                Before::Goal(g) => self.save_goal(g)?,
+            }
+        }
+
+        // What it made goes: memories and the rest first, then topics from
+        // the deepest up, so nothing is left under a topic that is gone.
+        let mut made_topics = Vec::new();
+        for record in &change.created {
+            match *record {
+                RecordRef::Memory(id) => {
+                    if self.memories()?.iter().any(|m| m.id == id) {
+                        self.with_agent(|a| a.delete_memory(id))?;
+                        self.wrote(RecordKind::Memory, id);
+                    }
+                }
+                RecordRef::MemoryTopic(id) => made_topics.push(id),
+                RecordRef::Task(id) => {
+                    if self.task(id).is_ok() {
+                        self.delete_task(id)?;
+                    }
+                }
+                RecordRef::Block(id) => {
+                    if self.block(id).is_ok() {
+                        self.delete_block(id)?;
+                    }
+                }
+                RecordRef::Note(id) => {
+                    if self.note(id).is_ok() {
+                        self.delete_note(id)?;
+                    }
+                }
+                RecordRef::Goal(id) => {
+                    if self.goal(id).is_ok() {
+                        self.delete_goal(id)?;
+                    }
+                }
+            }
+        }
+        let all = self.memory_topics()?;
+        made_topics.sort_by_key(|id| std::cmp::Reverse(topic_tree::depth(&all, *id)));
+        for id in made_topics {
+            if self.memory_topics()?.iter().any(|t| t.id == id) {
+                self.delete_memory_topic(id, None)?;
+            }
+        }
+
+        change.undone_at = Some(Timestamp::now());
+        self.with_agent(|a| a.put_change(&change))?;
+        self.wrote(RecordKind::Change, change.id);
+        Ok(change)
     }
 
     /// Removes changes older than [`crate::agent::changes::CHANGE_DAYS`];
     /// returns how many.
     pub fn purge_changes(&self, now: jiff::Timestamp) -> Result<u64> {
-        let _ = now;
-        Err(Error::Invalid("changes are not built yet".into()))
+        self.writable()?;
+        let before = now
+            .checked_sub(jiff::SignedDuration::from_hours(CHANGE_DAYS * 24))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        self.with_agent(|a| a.purge_changes(before))
     }
+
+    /// A record's `updated_at` as it is now; `None` when it is not there.
+    fn stamp_of(&self, record: RecordRef, seen: &mut Seen) -> Result<Option<Timestamp>> {
+        fn found<T>(read: Result<T>) -> Result<Option<T>> {
+            match read {
+                Ok(v) => Ok(Some(v)),
+                Err(Error::NotFound { .. }) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+        Ok(match record {
+            RecordRef::Memory(id) => {
+                let all = self.seen_memories(seen)?;
+                all.iter().find(|m| m.id == id).map(|m| m.updated_at)
+            }
+            RecordRef::MemoryTopic(id) => {
+                let all = self.seen_topics(seen)?;
+                all.iter().find(|t| t.id == id).map(|t| t.updated_at)
+            }
+            RecordRef::Task(id) => found(self.task(id))?.map(|t| t.updated_at),
+            RecordRef::Block(id) => found(self.block(id))?.map(|b| b.updated_at),
+            RecordRef::Note(id) => found(self.note(id))?.map(|n| n.updated_at),
+            RecordRef::Goal(id) => found(self.goal(id))?.map(|g| g.updated_at),
+        })
+    }
+
+    fn seen_memories<'a>(&self, seen: &'a mut Seen) -> Result<&'a [Memory]> {
+        if seen.memories.is_none() {
+            seen.memories = Some(self.memories()?);
+        }
+        Ok(seen.memories.as_deref().unwrap_or_default())
+    }
+
+    fn seen_topics<'a>(&self, seen: &'a mut Seen) -> Result<&'a [MemoryTopic]> {
+        if seen.topics.is_none() {
+            seen.topics = Some(self.memory_topics()?);
+        }
+        Ok(seen.topics.as_deref().unwrap_or_default())
+    }
+
+    /// What to call a record in a sentence: its title as it is now, else as
+    /// the change kept it, else the kind of thing it is.
+    fn name_of(&self, change: &Change, record: RecordRef, seen: &mut Seen) -> String {
+        let kept = change.before.iter().find(|b| b.record() == record);
+        let name = match record {
+            RecordRef::Memory(id) => self
+                .seen_memories(seen)
+                .ok()
+                .and_then(|all| all.iter().find(|m| m.id == id).map(|m| m.text.clone()))
+                .or_else(|| match kept {
+                    Some(Before::Memory(m)) => Some(m.text.clone()),
+                    _ => None,
+                })
+                .map(|t| quoted(&t)),
+            RecordRef::MemoryTopic(id) => {
+                let all = self.seen_topics(seen).ok();
+                all.filter(|all| all.iter().any(|t| t.id == id))
+                    .map(|all| topic_tree::path(all, id))
+                    .or_else(|| match kept {
+                        Some(Before::MemoryTopic(t)) => Some(t.name.clone()),
+                        _ => None,
+                    })
+                    .map(|n| format!("\u{201c}{n}\u{201d}"))
+            }
+            RecordRef::Task(id) => self
+                .task(id)
+                .ok()
+                .map(|t| t.title)
+                .or_else(|| match kept {
+                    Some(Before::Task(t)) => Some(t.title.clone()),
+                    _ => None,
+                })
+                .map(|n| quoted(&n)),
+            RecordRef::Block(id) => self
+                .block(id)
+                .ok()
+                .map(|b| b.title)
+                .or_else(|| match kept {
+                    Some(Before::Block(b)) => Some(b.title.clone()),
+                    _ => None,
+                })
+                .filter(|t| !t.trim().is_empty())
+                .map(|n| quoted(&n)),
+            RecordRef::Note(id) => self
+                .note(id)
+                .ok()
+                .map(|n| n.title)
+                .or_else(|| match kept {
+                    Some(Before::Note(n)) => Some(n.title.clone()),
+                    _ => None,
+                })
+                .filter(|t| !t.trim().is_empty())
+                .map(|n| quoted(&n)),
+            RecordRef::Goal(id) => self
+                .goal(id)
+                .ok()
+                .map(|g| g.title)
+                .or_else(|| match kept {
+                    Some(Before::Goal(g)) => Some(g.title.clone()),
+                    _ => None,
+                })
+                .map(|n| quoted(&n)),
+        };
+        name.unwrap_or_else(|| {
+            match record {
+                RecordRef::Memory(_) => "A memory it touched",
+                RecordRef::MemoryTopic(_) => "A topic it touched",
+                RecordRef::Task(_) => "A task it touched",
+                RecordRef::Block(_) => "A time block it touched",
+                RecordRef::Note(_) => "A note it touched",
+                RecordRef::Goal(_) => "A goal it touched",
+            }
+            .to_string()
+        })
+    }
+}
+
+/// How many of `topics` sit above `t`: the order parents come before
+/// children in.
+fn ancestors_among(topics: &[&MemoryTopic], t: &MemoryTopic) -> usize {
+    let mut n = 0;
+    let mut at = t.parent_id;
+    for _ in 0..=topic_tree::MAX_TOPIC_DEPTH + 1 {
+        match at.and_then(|id| topics.iter().find(|x| x.id == id)) {
+            Some(parent) => {
+                n += 1;
+                at = parent.parent_id;
+            }
+            None => break,
+        }
+    }
+    n
+}
+
+/// `s` cut to `max` characters, with an ellipsis when it was cut.
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let cut: String = s.chars().take(max.saturating_sub(1)).collect();
+    format!("{}\u{2026}", cut.trim_end())
 }

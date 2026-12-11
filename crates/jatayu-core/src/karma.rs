@@ -513,8 +513,20 @@ pub fn default_points(tracker: &Tracker) -> i32 {
             TrackerKind::Check | TrackerKind::Amount => HABIT_DEFAULT,
             TrackerKind::Dose | TrackerKind::Scale => 0,
         },
-        TrackerSource::ScreenTime { .. } | TrackerSource::Health { .. } if limit => -HABIT_DEFAULT,
-        TrackerSource::ScreenTime { .. } | TrackerSource::Health { .. } if has_min => HABIT_DEFAULT,
+        TrackerSource::ScreenTime { .. }
+        | TrackerSource::Health { .. }
+        | TrackerSource::Workouts { .. }
+            if limit =>
+        {
+            -HABIT_DEFAULT
+        }
+        TrackerSource::ScreenTime { .. }
+        | TrackerSource::Health { .. }
+        | TrackerSource::Workouts { .. }
+            if has_min =>
+        {
+            HABIT_DEFAULT
+        }
         _ => 0,
     }
 }

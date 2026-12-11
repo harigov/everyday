@@ -264,7 +264,7 @@ import { bindGrowthSettings } from './mock-growth'
 import { MOCK_SECTIONS, mockBrief, mockBriefRoutine, mockBriefRun } from './mock-brief'
 import { isMockDocumentsCommand, mockDocumentFields, mockDocumentsInvoke } from './mock-documents'
 import { mockDomainFor } from './mock-registry'
-import { mockMemoryTopics } from './mock-memory-topics'
+import { attachMockMemories, mockMemoryTopics } from './mock-memory-topics'
 import { connectMockGoals, mockMeasureDays } from './mock-drive'
 import { mockFreshVault } from './mock-setup'
 import { mockScreenMinutes } from './mock-screentime'
@@ -1580,6 +1580,24 @@ const trackers: Tracker[] = [
     targets: [{ min: 12, per: 'year', tally: 'value' }],
     purpose: { type: 'goal', id: 'g-read' },
   }),
+  tracker('t-marathon-km', 'Running from Health', 'amount', 'run', '#0284c7', {
+    unit: 'km',
+    sortOrder: 8,
+    source: { type: 'workouts', activity: 'running', measure: 'kilometres' },
+    targets: [{ min: 30, per: 'week', tally: 'value' }],
+    purpose: { type: 'goal', id: 'g-marathon' },
+  }),
+  tracker('t-marathon-tasks', 'Marathon tasks finished', 'amount', 'check', '#0284c7', {
+    sortOrder: 9,
+    source: { type: 'tasksDone' },
+    purpose: { type: 'goal', id: 'g-marathon' },
+  }),
+  tracker('t-evening', 'Family evening', 'scale', 'heart', '#db2777', {
+    scaleMax: 5,
+    sortOrder: 10,
+    question: 'How was the evening with the kids, 0 to 5?',
+    purpose: { type: 'goal', id: 'g-family' },
+  }),
 ]
 
 const journals: Journal[] = [
@@ -1591,6 +1609,7 @@ const journals: Journal[] = [
     description: 'The ordinary days',
     sortOrder: 0,
     shownTrackers: ['t-walk', 't-vitd', 't-head', 't-run', 't-read'],
+    assistantLearns: true,
     // Today's page from the daily template, Sundays' from the weekly one --
     // see mock-templates.ts.
     templates: {
@@ -1900,6 +1919,26 @@ const notes: Note[] = [
   // a call wrote is a note like any other once the recording is gone. See
   // `mock-meetings.ts` for the recording and transcript that go with it.
   ...mockMeetingsSeedNotes(),
+  {
+    id: 'n-plan-marathon',
+    title: 'Plan: run a marathon',
+    body: {
+      type: 'doc',
+      content: [
+        ...para(
+          'Sixteen weeks back from the race. Three runs a week: two easy, one long on Sunday.',
+        ),
+        ...para('Long run grows by 2 km a week for three weeks, then drops back for one.'),
+        ...para('A missed run is not made up; the next one is simply the next one.'),
+      ],
+    },
+    tags: ['plan'],
+    pinned: false,
+    attachments: [],
+    origin: 'own',
+    createdAt: iso(35),
+    updatedAt: iso(7),
+  },
   {
     id: 'n-1',
     title: 'Boat, before the spring launch',
@@ -2619,6 +2658,19 @@ const tasks: Task[] = [
     tags: ['family'],
     sortOrder: 2,
   }),
+  // Under the marathon goal: one finished this week, one open.
+  seedTask({
+    id: 't-m-shoes',
+    title: 'Buy a second pair of running shoes',
+    status: 'done',
+    completedAt: iso(1),
+    purpose: { type: 'goal', id: 'g-marathon' },
+  }),
+  seedTask({
+    id: 't-m-race',
+    title: 'Enter the autumn marathon',
+    purpose: { type: 'goal', id: 'g-marathon' },
+  }),
 ]
 
 function blockAt(
@@ -2650,6 +2702,17 @@ function blockAt(
 }
 
 const blocks: TimeBlock[] = [
+  // The marathon's sessions this week: one done, two still to come.
+  ...[
+    blockAt('b-m1', 't-books', 2, 7, 40, 'actual'),
+    blockAt('b-m2', 't-books', -1, 7, 45, 'planned'),
+    blockAt('b-m3', 't-books', -3, 8, 120, 'planned'),
+  ].map((b): TimeBlock => ({
+    ...b,
+    subject: { type: 'adhoc' },
+    title: 'Run',
+    purpose: { type: 'goal', id: 'g-marathon' },
+  })),
   blockAt('b-1', 't-books', 1, 10, 150, 'actual'),
   blockAt('b-2', 't-pack', 0, 9, 120, 'planned'),
   blockAt('b-3', 't-type', 2, 14, 75, 'actual'),
@@ -3888,6 +3951,44 @@ const goals: Goal[] = [
   // the Overview has to say "not touched since March" well.
   goal('g-write', 'r-self', 'Write something every week', 'active', null, 0),
   goal('g-read', 'r-self', 'Read twelve books this year', 'active', null, 1),
+  // Driven by the assistant: a marathon well under way, with three weekly
+  // reviews, and a goal whose kickoff conversation has not happened yet.
+  {
+    ...goal('g-marathon', 'r-health', 'Run a marathon', 'active', ahead(112), 1),
+    drive: {
+      since: day(35),
+      stage: 'underWay',
+      why: 'To prove to myself that I finish what I start, and to be fit when Vera is old enough to ride beside me.',
+      rhythm: 'Three runs a week: two easy, a long one on Sunday.',
+      planNoteId: 'n-plan-marathon',
+      push: 'steady',
+      reviews: [
+        {
+          on: day(21),
+          forecast: 'onTrack',
+          summary: 'Three runs of three planned, and the long one reached 14 km. Legs were fine.',
+          next: 'Long run to 16 km on Sunday; keep the two easy runs under 6 km.',
+        },
+        {
+          on: day(14),
+          forecast: 'atRisk',
+          summary:
+            'Two of three. A work trip took the Thursday run, and the long run was cut to 10 km.',
+          next: 'Move the easy run to the morning before the trip, and put the long run back to 14 km.',
+        },
+        {
+          on: day(7),
+          forecast: 'atRisk',
+          summary: 'Two of three again, 19 km for the week against 30 planned.',
+          next: 'Drop the Tuesday run to 25 minutes so it is never the one that gets skipped.',
+        },
+      ],
+    },
+  },
+  {
+    ...goal('g-family', 'r-parent', 'Two family evenings a week, phones away', 'active', null, 1),
+    drive: { since: day(0), stage: 'kickoff', why: '', rhythm: '' },
+  },
 ]
 
 connectMockGoals({
@@ -3895,6 +3996,26 @@ connectMockGoals({
   put: (goal) => {
     const at = goals.findIndex((g) => g.id === goal.id)
     if (at >= 0) goals[at] = goal
+  },
+  tasks: (goalId) =>
+    tasks.filter((t) => (goalId ? t.purpose?.type === 'goal' && t.purpose.id === goalId : true)),
+  blocks: (goalId) =>
+    blocks.filter((b) => {
+      const p = purposeOfBlock(b)
+      return p?.type === 'goal' && p.id === goalId
+    }),
+  measures: (goalId) =>
+    trackers.filter((t) => t.purpose?.type === 'goal' && t.purpose.id === goalId && !t.archived),
+  noteText: (id) => {
+    const note = notes.find((n) => n.id === id)
+    if (!note) return null
+    const lines: string[] = []
+    const walk = (node: { type?: string; text?: string; content?: unknown[] }): void => {
+      if (node.text) lines.push(node.text)
+      for (const child of node.content ?? []) walk(child as typeof node)
+    }
+    walk(note.body)
+    return `${note.title}\n\n${lines.join('\n\n')}`
   },
 })
 
@@ -4445,8 +4566,9 @@ const memories: Memory[] = [
     sourceId: null,
     pinned: false,
     origin: 'told',
-    createdAt: iso(-20),
-    updatedAt: iso(-20),
+    topicId: 'topic-work',
+    createdAt: iso(20),
+    updatedAt: iso(20),
   },
   {
     id: 'mem-2',
@@ -4455,6 +4577,14 @@ const memories: Memory[] = [
     pinned: false,
     origin: 'inferred',
     lastSupported: day(1),
+    kind: 'pattern',
+    topicId: 'topic-health',
+    evidence: [
+      'Eleven of the last fourteen journal entries were saved between 22:00 and 01:00.',
+      'Two of the others were written on a train.',
+    ],
+    prediction: 'A late meeting will push the entry later, not skip it.',
+    tests: [{ on: day(6), held: true, note: 'A 21:30 call, and the entry went in at 23:40.' }],
     createdAt: iso(6),
     updatedAt: iso(1),
   },
@@ -4464,10 +4594,131 @@ const memories: Memory[] = [
     sourceId: null,
     pinned: false,
     origin: 'rejected',
+    topicId: 'topic-health',
     createdAt: iso(12),
     updatedAt: iso(9),
   },
+  {
+    id: 'mem-4',
+    text: 'Keep replies to the team short, and put the decision first.',
+    sourceId: null,
+    pinned: true,
+    origin: 'told',
+    kind: 'instruction',
+    topicId: 'topic-work',
+    createdAt: iso(30),
+    updatedAt: iso(30),
+  },
+  {
+    id: 'mem-5',
+    text: 'Likes science fiction that asks what is real more than science fiction that explains it.',
+    sourceId: null,
+    pinned: false,
+    origin: 'inferred',
+    lastSupported: day(2),
+    kind: 'taste',
+    topicId: 'topic-films',
+    evidence: [
+      'Rated Arrival, Solaris and Annihilation five stars; rated two space operas two.',
+      'Wrote that the ending of Arrival “stayed with me all week”.',
+    ],
+    prediction: 'Will like Stalker, and will not finish a film with a long explanation scene.',
+    tests: [
+      { on: day(20), held: true, note: 'Watched Stalker and rated it five.' },
+      { on: day(9), held: true, note: 'Gave up on an explained-twist thriller at the hour.' },
+      { on: day(3), held: false, note: 'Loved a loud space-war film.' },
+    ],
+    fromJournal: { journalId: 'j-daily', day: day(8) },
+    createdAt: iso(25),
+    updatedAt: iso(1),
+  },
+  {
+    id: 'mem-6',
+    text: 'Takes on new work before closing what is open, and feels behind by Thursday.',
+    sourceId: null,
+    pinned: false,
+    origin: 'inferred',
+    lastSupported: day(4),
+    kind: 'judgment',
+    topicId: 'topic-work',
+    evidence: [
+      'Nine tasks were added on Mondays in the last month; four of them were done that week.',
+      'Three journal pages in a row end with “behind again”.',
+    ],
+    prediction: 'A week with fewer than six new tasks on Monday ends with less left open.',
+    tests: [
+      { on: day(14), held: true, note: 'Five new tasks, two left open by Friday.' },
+      { on: day(7), held: false, note: 'Four new tasks and still seven open.' },
+    ],
+    fromJournal: { journalId: 'j-daily', day: day(5) },
+    createdAt: iso(21),
+    updatedAt: iso(4),
+  },
+  {
+    id: 'mem-7',
+    text: 'Lives with Anita; their daughter Maya is in year 4.',
+    sourceId: null,
+    pinned: true,
+    origin: 'told',
+    kind: 'fact',
+    topicId: 'topic-family',
+    createdAt: iso(60),
+    updatedAt: iso(60),
+  },
+  {
+    id: 'mem-8',
+    text: 'Evenings are for family, not work.',
+    sourceId: null,
+    pinned: true,
+    origin: 'confirmed',
+    kind: 'value',
+    topicId: 'topic-family',
+    evidence: ['In your own words: “I do not want to be a person who answers mail at dinner.”'],
+    createdAt: iso(40),
+    updatedAt: iso(15),
+  },
+  {
+    id: 'mem-9',
+    text: 'Orders the same flat white most mornings.',
+    sourceId: null,
+    pinned: false,
+    origin: 'inferred',
+    lastSupported: day(3),
+    createdAt: iso(3),
+    updatedAt: iso(3),
+  },
+  {
+    id: 'mem-10',
+    text: 'Prefers long narrative history to business books.',
+    sourceId: null,
+    pinned: false,
+    origin: 'inferred',
+    lastSupported: day(10),
+    kind: 'taste',
+    topicId: 'topic-books',
+    evidence: [
+      'Finished four of the five history books started this year; none of the three business ones.',
+    ],
+    prediction: 'Will not finish the business book on the shelf.',
+    createdAt: iso(30),
+    updatedAt: iso(10),
+  },
+  {
+    id: 'mem-run-merged',
+    text: 'Runs before work on weekdays, in the morning.',
+    sourceId: null,
+    pinned: false,
+    origin: 'inferred',
+    lastSupported: day(1),
+    kind: 'pattern',
+    topicId: 'topic-health',
+    evidence: ['Eighteen runs logged in six weeks; sixteen before 08:00 on a weekday.'],
+    prediction: 'A rainy weekday morning moves the run to lunch, not to another day.',
+    createdAt: iso(1),
+    updatedAt: iso(1),
+  },
 ]
+attachMockMemories(memories)
 
 // One example, so the panel demonstrates what a skill is rather than opening
 // on an empty list the first time anybody looks.
