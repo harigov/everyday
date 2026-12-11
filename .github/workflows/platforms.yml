@@ -1,0 +1,208 @@
+# Compile the app for the systems `check.yml` does not run on: macOS, Windows,
+# iOS and Android.
+#
+# `check.yml` runs on Linux, so code behind `cfg(target_os = "macos")` -- or
+# the Swift and Kotlin of the phone plugin -- could break and nobody would
+# know until somebody dispatched `release.yml`, an hour and a half into a
+# build. These jobs compile and lint, and build nothing you keep: no
+# bundles, no tests that need a display, no signing.
+#
+# A workflow of its own, rather than more jobs in `check.yml`, so a break on a
+# Mac reads as one at a glance, and so it can be run by itself.
+#
+# Cost: standard runners only, free on public repositories -- see the note at
+# the top of `release.yml`. They are slow, mostly because llama.cpp is compiled
+# from source on macOS and Windows. Only the cargo registry is cached, not
+# `target`: the `rust-speech` job's cache in `check.yml` is already most of the
+# 10 GB GitHub gives a repository, and four more of them would push it and each
+# other out, so every job would be cold anyway.
+
+name: Platforms
+
+on:
+  push:
+    branches: [main, platforms-builtin-speech]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    # Git Bash on Windows, as `release.yml` does, so a step reads the same
+    # everywhere.
+    shell: bash
+
+jobs:
+  desktop:
+    name: ${{ matrix.title }}
+    runs-on: ${{ matrix.os }}
+    # Cold, every time: see the note on caches at the top.
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            title: macOS
+            os: macos-15
+            archive: sherpa-onnx-v{version}-osx-arm64-static-lib.tar.bz2
+          - name: windows
+            title: Windows
+            os: windows-2025
+            archive: sherpa-onnx-v{version}-win-x64-static-MT-Release-lib.tar.bz2
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update --component clippy
+          rustup default stable
+          rustc --version
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: platforms-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: platforms-cargo-${{ runner.os }}-
+
+      # Checked against the SHA-256 the script pins, and pointed at rather
+      # than downloaded by `sherpa-onnx-sys` unchecked: see `release.yml`.
+      - name: Fetch and check the sherpa-onnx native library
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sherpa-onnx-archives"
+          scripts/sherpa-archives.sh "$dir" "${{ matrix.archive }}"
+          echo "SHERPA_ONNX_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"
+
+      # As the installers are built, so a break here is a break there: see the
+      # step of the same name in `release.yml` for what each of these is for.
+      - name: Build against the static C runtime
+        if: matrix.name == 'windows'
+        run: |
+          set -euo pipefail
+          {
+            echo "RUSTFLAGS=-C target-feature=+crt-static"
+            echo "LLAMA_STATIC_CRT=1"
+            echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+            echo "STATIC_VCRUNTIME=true"
+          } >> "$GITHUB_ENV"
+
+      # Three cores and 7 GB, so a job for each core rather than
+      # .cargo/config.toml's four.
+      - name: Build within the macOS runner's memory
+        if: matrix.name == 'macos'
+        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
+      - name: Clippy
+        run: cargo clippy --locked -p jatayu-app --all-targets -- -D warnings
+
+  ios:
+    name: iOS
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      # What `cargo tauri ios build` reads from `tauri.conf.json` and hands
+      # on; a bare check has to say it, or the Swift is built for an iOS older
+      # than the frameworks it uses.
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update --component clippy \
+            --target aarch64-apple-ios
+          rustup default stable
+          rustc --version
+          xcodebuild -version
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: platforms-cargo-ios-${{ hashFiles('Cargo.lock') }}
+          restore-keys: platforms-cargo-ios-
+
+      # The build scripts compile the plugin's Swift (`jatayu-phone/ios`) as
+      # part of this; the app's Xcode project and its extensions are not.
+      - name: Clippy
+        run: cargo clippy --locked --target aarch64-apple-ios -p jatayu-app -- -D warnings
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update --component clippy \
+            --target aarch64-linux-android
+          rustup default stable
+          rustc --version
+
+      # The versions `docs/mobile.md` builds with. The SDK itself is on the
+      # runner.
+      - name: Android SDK packages
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.1.0" >/dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: platforms-android-${{ hashFiles('Cargo.lock', 'crates/**/*.gradle.kts', 'crates/**/gradle-wrapper.properties') }}
+          restore-keys: platforms-android-
+
+      # TAURI_ANDROID_PROJECT_PATH has tauri's build script write the Gradle
+      # settings naming every plugin's Android library, which the next step
+      # builds one of. `cargo tauri android build` sets it; a bare check does
+      # not.
+      - name: Clippy
+        run: |
+          set -euo pipefail
+          . scripts/android-env.sh
+          export TAURI_ANDROID_PROJECT_PATH="$PWD/crates/jatayu-app/gen/android"
+          cargo clippy --locked --target aarch64-linux-android -p jatayu-app -- -D warnings
+
+      # Compiles the plugin's Kotlin and runs its unit tests, which need no
+      # device. The app's own module is not built: it wants the whole Rust
+      # library.
+      - name: The phone plugin's Kotlin
+        working-directory: crates/jatayu-app/gen/android
+        run: |
+          set -euo pipefail
+          . ../../../../scripts/android-env.sh
+          ./gradlew --no-daemon :tauri-plugin-jatayu-phone:testDebugUnitTest
