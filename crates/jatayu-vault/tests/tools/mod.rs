@@ -33,6 +33,39 @@ mod trackers;
 use jatayu_core::agent::tools::{self, Effect};
 use support::{call, call_err, ctx, vault};
 
+/// An app the person switched off takes its tools with it -- the assistant
+/// is never told they exist -- while the library, the journal and the
+/// assistant's own tools stay whatever is off. A record that says the
+/// journal is off is not believed.
+#[test]
+fn an_app_switched_off_takes_its_tools_away_and_the_core_stays() {
+    use jatayu_core::agent::tools::Domain;
+    let dir = tempfile::tempdir().unwrap();
+    let v = vault(dir.path());
+    let offered = |v: &jatayu_core::Vault| -> Vec<Domain> {
+        tools::available(v).iter().map(|t| t.domain).collect()
+    };
+    let before = offered(&v);
+    for domain in [Domain::Tasks, Domain::Notes, Domain::Meetings, Domain::Money, Domain::Library] {
+        assert!(before.contains(&domain), "{domain:?} is offered to begin with");
+    }
+
+    let progress = jatayu_core::setup::SetupProgress {
+        apps_off: ["todo", "notes", "money", "library", "journal"].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    v.save_setup_progress(&progress).unwrap();
+    assert_eq!(v.apps_off(), ["todo", "notes", "money", "library"], "never the journal");
+    let after = offered(&v);
+    for gone in [Domain::Tasks, Domain::Notes, Domain::Meetings, Domain::Money] {
+        assert!(!after.contains(&gone), "{gone:?} went with its app");
+    }
+    for kept in [Domain::Journals, Domain::Library, Domain::Trackers, Domain::Agent] {
+        assert!(after.contains(&kept), "{kept:?} is the core's and stays");
+    }
+    assert!(tools::available_for(&v, None, None).iter().all(|t| t.domain != Domain::Money));
+}
+
 #[test]
 fn a_tool_that_names_a_record_that_does_not_exist_says_so() {
     let dir = tempfile::tempdir().unwrap();

@@ -18,7 +18,14 @@
 
 import { api, onChange } from './api'
 import { quietly } from './errors'
-import { DEFAULT_GLANCE, GLANCE_STATS, MAX_GLANCE, parseGlance, toggleGlance } from './glance'
+import {
+  DEFAULT_GLANCE,
+  GLANCE_STATS,
+  MAX_GLANCE,
+  glanceKind,
+  parseGlance,
+  toggleGlance,
+} from './glance'
 import type { MenuItem } from './menu'
 import { pref } from './prefs'
 import { app } from './state.svelte'
@@ -91,7 +98,7 @@ class Glances {
         // Read here so the effect re-runs when either moves: a vault opening or
         // locking, and the person changing what is shown.
         const open = app.screen === 'main'
-        const wanted = this.chosen.length > 0
+        const wanted = this.shown.length > 0
         if (!open || !wanted) {
           this.#asked++
           this.#soon.cancel()
@@ -105,14 +112,19 @@ class Glances {
     })
   }
 
+  /** The chosen counts whose app is on: a switched-off app's count is not read or drawn. */
+  get shown(): GlanceStat[] {
+    return this.chosen.filter((s) => app.canShow(glanceKind(s).app))
+  }
+
   /** Read the counts again. Safe to call at any time and as often as wished. */
   async refresh() {
-    if (app.screen !== 'main' || this.chosen.length === 0) return
+    if (app.screen !== 'main' || this.shown.length === 0) return
     const asked = ++this.#asked
     const now = new Date()
     try {
       const data = await api.glance({
-        stats: $state.snapshot(this.chosen),
+        stats: $state.snapshot(this.shown),
         weekStart: startOfWeek(isoDate(now), localeWeekStart()),
       })
       if (asked !== this.#asked) return
@@ -130,7 +142,7 @@ class Glances {
    */
   chooserItems(): MenuItem[] {
     const full = this.chosen.length >= MAX_GLANCE
-    const rows: MenuItem[] = GLANCE_STATS.map((k) => {
+    const rows: MenuItem[] = GLANCE_STATS.filter((k) => app.canShow(k.app)).map((k) => {
       const on = this.chosen.includes(k.stat)
       return {
         label: k.label,

@@ -47,6 +47,11 @@ fn assistant_may_read(account: &Account, provider: Option<&str>) -> bool {
 /// subjects and senders too -- what a dream reads it from: one rule, in one
 /// place, so the two cannot drift apart. Blocking: it reads the vault.
 pub(crate) fn readable_mail_accounts(vault: &Vault, tier: ModelTier) -> Vec<AccountId> {
+    // Mail switched off as an app: nothing of it in a brief or a dream, as
+    // the assistant is handed no mail tools either.
+    if vault.app_off("mail") {
+        return Vec::new();
+    }
     let provider = vault.agent_credentials(tier).map(|(_, access)| access.acknowledgement).ok();
     vault
         .accounts()

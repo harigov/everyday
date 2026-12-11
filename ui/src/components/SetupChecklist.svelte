@@ -5,10 +5,10 @@
   // Drawn only while something is left and it has not been put away, the same
   // rule NeedsAttention follows, and styled to sit beside it.
   import { app } from '../lib/state.svelte'
-  import { onboarding, STEPS } from '../lib/onboarding.svelte'
+  import { onboarding } from '../lib/onboarding.svelte'
 
   const show = $derived(app.setup != null && !app.setup.dismissed && onboarding.pending.length > 0)
-  const rows = $derived(STEPS.filter((s) => onboarding.pending.includes(s.id)))
+  const rows = $derived(onboarding.shown.filter((s) => onboarding.pending.includes(s.id)))
 </script>
 
 {#if show}

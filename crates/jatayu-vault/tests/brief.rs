@@ -285,6 +285,47 @@ fn the_weekly_brief_looks_at_today_and_the_week_ahead() {
     assert!(md.contains("## Last seven days"), "{md}");
 }
 
+/// With Calendar, Todo and the Feed switched off, no brief reads them: not
+/// their own sections, and not the week ahead or the people drawn from the
+/// calendar either. The daily podcast, which is all Feed, has nothing.
+#[test]
+fn a_brief_leaves_out_what_switched_off_apps_hold() {
+    let (_dir, vault) = vault_for_test();
+    let weekly = vault.set_brief(BriefKind::Weekly, true).unwrap();
+    let calendar = Calendar::subscribed("Work", "webcal://example.com/w.ics");
+    vault.save_calendar(&calendar).unwrap();
+    let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+         BEGIN:VEVENT\r\nUID:board@example.com\r\nSUMMARY:Board meeting\r\n\
+         DTSTART:20261123T100000Z\r\nDTEND:20261123T113000Z\r\n\
+         ATTENDEE;CN=Petra Shah:mailto:petra@acme.example\r\nEND:VEVENT\r\n\
+         END:VCALENDAR\r\n";
+    let window = (jiff::civil::date(2026, 1, 1), jiff::civil::date(2026, 12, 31));
+    vault.sync_calendar_from_ics(calendar.id, feed, window, "UTC").unwrap();
+    let mut friday = Task::new("Draft the Q1 plan");
+    friday.due_date = Some(jiff::civil::date(2026, 11, 27));
+    vault.save_task(&friday).unwrap();
+    vault
+        .save_setup_progress(&jatayu_core::setup::SetupProgress {
+            apps_off: vec!["calendar".into(), "todo".into(), "feed".into()],
+            ..Default::default()
+        })
+        .unwrap();
+
+    let spec = weekly.kind.brief().unwrap().clone();
+    let now = zoned(2026, 11, 22, 8, 0);
+    let d = brief::digest(&vault, &spec, &now, Extras::default()).unwrap();
+    assert!(d.week.iter().all(|day| day.events.is_empty() && day.due.is_empty()), "{:?}", d.week);
+    assert!(d.events.is_empty() && d.due.is_empty());
+    assert!(d.people.iter().all(|p| p.name != "Petra Shah"), "nobody from the calendar");
+    assert!(!d.sections.contains(&BriefSection::Schedule));
+    assert!(!d.sections.contains(&BriefSection::Tasks));
+
+    let podcast = BriefSpec::new(BriefKind::Podcast);
+    let d = brief::digest(&vault, &podcast, &now, Extras::default()).unwrap();
+    assert!(d.podcast.is_none(), "nothing to read");
+    assert_eq!(d.gaps, ["the Feed app is switched off"]);
+}
+
 #[test]
 fn the_weekly_brief_connects_last_week_to_their_areas_and_goals() {
     use jatayu_core::purpose::{Area, Goal};

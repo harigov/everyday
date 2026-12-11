@@ -154,7 +154,7 @@
     // chosen, and the add sheet opens with the address in it to find the
     // feed at, since most pages that have one are not themselves it.
     let follow: Row | null = null
-    if (app.supportsNews && looksLikeAddress(typed)) {
+    if (app.canShow('feed') && looksLikeAddress(typed)) {
       follow = {
         kind: 'capture',
         label: `Follow ${typed}`,
@@ -165,7 +165,7 @@
         },
       }
     }
-    if (app.supportsTasks) {
+    if (app.canShow('todo')) {
       const parsed = parseQuickAdd(typed)
       add('todo', {
         kind: 'capture',
@@ -185,7 +185,7 @@
     }
     // Kept as it is, titled with the line: a note is where a thought goes
     // that is not a task, a reading or an appointment.
-    if (app.supportsNotes) {
+    if (app.canShow('notes')) {
       add('notes', {
         kind: 'capture',
         label: `Keep as a note: ${typed}`,
@@ -218,7 +218,7 @@
     //
     // Only when the line names a day or a time: "Book: buy milk" offered for
     // every sentence is a row that can only answer "which day?".
-    if (app.supportsCalendar && quickState.enabled('calendar.parse') && mentionsWhen(typed)) {
+    if (app.canShow('calendar') && quickState.enabled('calendar.parse') && mentionsWhen(typed)) {
       const target = calendar.defaultCalendar
       add('calendar', {
         kind: 'capture',
@@ -228,7 +228,7 @@
         run: () => calendar.bookFromSentence(typed),
       })
     }
-    if (app.supportsLibrary && library.kinds.length > 0) {
+    if (app.canShow('library') && library.kinds.length > 0) {
       const shelf = library.kind ?? library.kinds[0]!
       add('library', {
         kind: 'capture',
@@ -293,7 +293,7 @@
   // store only knows once it has listed them -- and the bar can be opened
   // long before the calendar app ever has been. One read per unlock.
   $effect(() => {
-    if (open && app.supportsCalendar) void calendar.loadCalendars()
+    if (open && app.canShow('calendar')) void calendar.loadCalendars()
   })
 
   // Keep the highlight inside the list as it shortens under typing; without

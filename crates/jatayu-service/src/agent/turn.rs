@@ -1398,6 +1398,7 @@ pub(super) async fn run(turn: Turn, route: bool) -> CommandResult<Turned> {
         together: Arc::default(),
         provenance,
         safe_sites: Arc::new(Mutex::new(settings.safe_sites.clone())),
+        vouched_sites: Arc::default(),
         search_sites: jatayu_core::agent::desk::all_sites(&settings.search_sites),
         site_trusted: site_trusted.clone(),
         note_budget,

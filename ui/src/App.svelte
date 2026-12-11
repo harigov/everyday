@@ -631,7 +631,7 @@
       <TopBar />
       <Notices />
       <!-- A phone records nothing, so is offered nothing to record. -->
-      {#if !pinned && !mobileShell}
+      {#if !pinned && !mobileShell && app.canShow('notes')}
         <MeetingOfferBanner />
       {/if}
       <div

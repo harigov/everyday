@@ -203,7 +203,9 @@ class TrayRegistry {
       // folding them into one call would resend a six-item menu every time
       // a meeting fifteen minutes out ticks over to fourteen.
       $effect(() => {
-        void api.setTrayMeeting(this.enabled && this.meetingEnabled).catch(() => {})
+        void api
+          .setTrayMeeting(this.enabled && this.meetingEnabled && app.canShow('calendar'))
+          .catch(() => {})
       })
     })
   }

@@ -316,6 +316,41 @@ impl Domain {
         Domain::Health,
     ];
 
+    /// The app whose switch takes this domain's tools away from the assistant
+    /// -- an interface section id, as [`SetupProgress::apps_off`] keeps them --
+    /// or `None` for a domain whose tools stay whatever is switched off.
+    ///
+    /// A person who switches an app off has said they do not use it, so the
+    /// assistant is not told its tools exist either: it would otherwise offer
+    /// to file a task in an app they never see, or answer from a mailbox they
+    /// put away. What stays is what the assistant itself stands on: the
+    /// journal, which cannot be switched off; the library, whose people,
+    /// books, recipes and places it draws on whatever it is asked; habits,
+    /// areas and goals, which the journal and Home show as well; and its own
+    /// routines, jobs, memories and proposals.
+    ///
+    /// [`SetupProgress::apps_off`]: crate::setup::SetupProgress::apps_off
+    pub fn app(self) -> Option<&'static str> {
+        match self {
+            Domain::Notes | Domain::Meetings => Some("notes"),
+            Domain::Tasks => Some("todo"),
+            Domain::Calendars => Some("calendar"),
+            Domain::Mail => Some("mail"),
+            Domain::News => Some("feed"),
+            Domain::Money => Some("money"),
+            Domain::ScreenTime => Some("screentime"),
+            Domain::Files => Some("files"),
+            Domain::Health => Some("health"),
+            Domain::Journals
+            | Domain::Library
+            | Domain::Trackers
+            | Domain::Purpose
+            | Domain::Routines
+            | Domain::Jobs
+            | Domain::Agent => None,
+        }
+    }
+
     /// Can this vault serve the domain, and may a model be shown it at all?
     /// `pub(crate)` for `agent::onscreen`, which describes a record on screen
     /// only on the terms a tool would have read it.
@@ -1781,6 +1816,10 @@ pub fn available(vault: &Vault) -> Vec<&'static Tool> {
 
 /// As [`available`], filtered further for one caller.
 ///
+/// Every caller is kept from the tools of an app the person switched off
+/// ([`Domain::app`]): the assistant, a routine, a job and a client over MCP
+/// alike, since all of them act for that person.
+///
 /// Every domain but [`Domain::Mail`] answers the whole question from the
 /// backend alone, the same as [`available`] -- `caller` and
 /// `assistant_provider` change nothing for them. Mail is different: a tool
@@ -1806,9 +1845,13 @@ pub fn available_for(
     // offered, so a model asked for an appointment has only `create_event`,
     // and the default calendar, to reach for.
     let local = vault.this_computer_on();
+    // And which apps the person switched off, whose tools are not offered at
+    // all -- see [`Domain::app`].
+    let off = vault.apps_off();
     all()
         .iter()
         .filter(|t| t.domain.available(vault))
+        .filter(|t| t.domain.app().is_none_or(|app| !off.iter().any(|o| o == app)))
         .filter(|t| {
             t.domain != Domain::Mail || mail::offered_to(vault, t.name, caller, assistant_provider)
         })

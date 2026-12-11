@@ -292,6 +292,15 @@ async function allSnoozed(ids: MailboxId[]): Promise<Thread[]> {
   return out
 }
 
+/**
+ * Whether a widget of this type is offered and drawn: its app is on. The brief
+ * is the one card whose app (the assistant) is not what it needs: it needs
+ * routines. The picker, the page and what the page fetches all ask this.
+ */
+export function widgetShown(type: WidgetType): boolean {
+  return type === 'brief' ? briefs.enabled : app.canShow(specOf(type).app)
+}
+
 class OverviewState {
   // ── what is on screen ────────────────────────────────────────────────
 
@@ -484,9 +493,14 @@ class OverviewState {
     return app.supportsOverview
   }
 
+  /** The placed widgets whose app is on; the rest stay in the layout, unseen. */
+  get shownWidgets(): Widget[] {
+    return this.widgets.filter((w) => widgetShown(w.type))
+  }
+
   /** What the page as arranged actually reads. */
   get needs(): Set<Need> {
-    return needsOf(this.widgets)
+    return needsOf(this.shownWidgets)
   }
 
   /**
@@ -501,7 +515,7 @@ class OverviewState {
     if (this.page === 'brief') {
       return { view: 'the Brief page: the newest brief written out, with its timeline and figures' }
     }
-    const cards = this.widgets.map((w) => specOf(w.type).label.toLowerCase()).slice(0, 8)
+    const cards = this.shownWidgets.map((w) => specOf(w.type).label.toLowerCase()).slice(0, 8)
     return {
       view:
         (cards.length > 0 ? `the cards ${cards.join(', ')}` : 'a page with no cards on it yet') +
@@ -640,7 +654,13 @@ class OverviewState {
   }
 
   move(id: string, by: number) {
-    this.widgets = moveWidget(this.widgets, id, by)
+    // Counted among the cards on screen: a hidden one (its app switched off)
+    // between two shown ones is not a place a card can visibly move to.
+    const shown = this.shownWidgets
+    const moved = moveWidget(shown, id, by)
+    if (moved === shown) return
+    const before = moved[moved.findIndex((w) => w.id === id) + 1]?.id ?? null
+    this.widgets = reorderWidget(this.widgets, id, before)
     this.save()
   }
 

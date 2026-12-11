@@ -975,6 +975,10 @@ impl Service {
     /// day needs this method to change.
     pub fn unlocked(self: &Arc<Self>) {
         let Some(vault) = self.get() else { return };
+        // Which apps are switched off, before anything below can notify: the
+        // router's sink holds back a notification about one of them, and the
+        // first mail sync can post one before the router's own loop looks.
+        self.router().apps_changed(vault.apps_off());
         // Before the tasks that write through it start, mirroring
         // `locked`'s own ordering: an account's sync task registered by
         // `open_mail` reaches `Service::packs`/`Service::mail_index` on its

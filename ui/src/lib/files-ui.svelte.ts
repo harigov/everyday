@@ -298,7 +298,7 @@ export function fileMenu(file: FileEntry, hooks: MenuHooks = {}): MenuItem[] {
    *  to another program. */
   const onlyHere = !many && files.canPickNatively
   /** One archive, in a vault that keeps Health: it may be Apple's export. */
-  const maybeExport = !many && app.supportsHealth && /\.zip$/i.test(file.name)
+  const maybeExport = !many && app.canShow('health') && /\.zip$/i.test(file.name)
   /** What the player plays for this file, when it is a recording or a film. */
   const request = !many ? playRequestForFile(file) : null
   const refOf = (f: FileEntry): ContentRef => ({ type: 'file', id: f.id })
@@ -679,6 +679,26 @@ export async function openUse(use: FileUse): Promise<void> {
       if (await app.goTo('assistant')) await agent.openThread(thread)
       return
     }
+  }
+}
+
+/** Whether the app a use lives in is switched on, so a hidden app's records
+ *  are not listed as places to go. */
+export function useShown(use: FileUse): boolean {
+  switch (use.owner.kind) {
+    case 'entry':
+      return true
+    case 'note':
+      return app.canShow('notes')
+    case 'healthDocument':
+    case 'meal':
+      return app.canShow('health')
+    case 'item':
+      return app.canShow('library')
+    case 'story':
+      return app.canShow('feed')
+    case 'message':
+      return app.canShow('assistant')
   }
 }
 

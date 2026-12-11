@@ -173,7 +173,7 @@
        recorded is a fact about the vault rather than about whichever app
        is open, the same reason `Notices` sits above every pane rather than
        inside one of them. -->
-  {#if meetings.supported}
+  {#if meetings.supported && (app.canShow('notes') || meetings.capture)}
     <RecordingPill />
   {/if}
 

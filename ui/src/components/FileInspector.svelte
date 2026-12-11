@@ -60,6 +60,7 @@
     mapUrl,
     menuUnder,
     openUse,
+    useShown,
     parseWords,
     propAs,
     propFromText,
@@ -542,6 +543,8 @@
     const shelf = library.kinds.find((k) => k.id === use.parent)?.name
     return shelf ? `Library · ${shelf}` : 'Library item'
   }
+
+  const shownUses = $derived((detail?.uses ?? []).filter(useShown))
 
   function openUsage(use: FileUse): void {
     if (use.owner.kind === 'item') void openItem(use.owner.id, use.parent ?? null)
@@ -1031,11 +1034,11 @@
           </section>
         {/if}
 
-        {#if detail.uses.length > 0}
+        {#if shownUses.length > 0}
           <section>
             <span class="field-label">Used in</span>
             <ul class="uses">
-              {#each detail.uses as usage (`${usage.owner.kind}:${usage.owner.id}`)}
+              {#each shownUses as usage (`${usage.owner.kind}:${usage.owner.id}`)}
                 <li>
                   <button class="use" onclick={() => openUsage(usage)}>
                     <span class="use-kind">{useLabel(usage)}</span>
@@ -1166,7 +1169,7 @@
           {:else if transcriptLost}
             <span class="note" role="status">The transcript is no longer in Files.</span>
           {/if}
-          {#if queueable}
+          {#if queueable && app.canShow('feed')}
             <button
               class="btn btn-sm btn-outline"
               aria-pressed={queued}
@@ -1182,7 +1185,7 @@
               <Icon name="eye" size={14} /> Open
             </button>
           {/if}
-          {#if readable && app.supportsLibrary && !inLibrary && made?.file !== f.id}
+          {#if readable && app.canShow('library') && !inLibrary && made?.file !== f.id}
             <button
               class="btn btn-sm btn-outline"
               disabled={making}

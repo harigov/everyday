@@ -673,7 +673,7 @@ export function calendarTaskMenu(task: Task): MenuItem[] {
       run: () => calendar.startTimer({ type: 'task', id: task.id }, task.title),
     },
     SEP,
-    {
+    app.canShow('todo') && {
       label: 'Open in the todo app',
       icon: 'check',
       run: async () => {

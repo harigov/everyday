@@ -48,7 +48,7 @@
     const data = glance.data
     if (!data) return []
     const list: { stat: GlanceStat; reading: GlanceReading }[] = []
-    for (const stat of glance.chosen) {
+    for (const stat of glance.shown) {
       const reading = formatGlance(stat, data, glance.now)
       if (reading) list.push({ stat, reading })
     }

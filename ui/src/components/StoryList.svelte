@@ -17,6 +17,7 @@
   // virtualised so that ten thousand stories cost the DOM of ten, and a row
   // that did work of its own would take that back.
 
+  import { app } from '../lib/state.svelte'
   import { feed, FEED_FILTERS } from '../lib/feed.svelte'
   import {
     FILTER_LABELS,
@@ -216,7 +217,11 @@
         icon: 'star',
         run: () => void feed.toggleSaved(story.id),
       },
-      { label: 'Add to Library', icon: 'book', run: () => void feed.addToLibrary(story.id) },
+      app.canShow('library') && {
+        label: 'Add to Library',
+        icon: 'book',
+        run: () => void feed.addToLibrary(story.id),
+      },
       SEP,
       ...listeningMenu(story),
       SEP,

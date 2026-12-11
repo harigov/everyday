@@ -43,7 +43,11 @@
 //! `target="_blank"` (`sanitize.rs` puts it there, and the frame's `<base>` says
 //! the same). WebKitGTK answers one by asking the application for a new view,
 //! and an application with nothing to say about that gets no window, no
-//! navigation and no error, so the link is simply dead. [`new_window`] hands
+//! navigation and no error, so the link is simply dead. WebKit on a Mac puts the
+//! request to the navigation policy first, which wry as published hands to
+//! [`guard`] -- which refuses it, so the window was never asked for. The wry in
+//! `vendor/wry` lets a request with no target frame through to the UI delegate
+//! instead, as WebKitGTK does. [`new_window`] hands
 //! the web's addresses to the system browser, and refuses the rest. That is safe
 //! to do where the top-level case above is not, because such a request can only
 //! come from a click: the frames it can come from have no script to fake one
@@ -174,6 +178,28 @@ mod tests {
         ] {
             assert!(!allowed(&url(bad), None), "{bad} should be refused");
         }
+    }
+
+    /// On a Mac, a link's request for a new window reaches [`new_window`] only
+    /// through the patched wry in `vendor/wry` (see its CHANGELOG): the one
+    /// published puts it to [`guard`] first, which refuses it, and every link in
+    /// a mail is dead. A wry from the registry in `Cargo.lock` means Tauri has
+    /// moved on and the patch is no longer applied -- carry it forward, or drop
+    /// it if upstream now tells a new window from a navigation.
+    #[test]
+    fn the_wry_in_use_is_the_one_patched_for_links_on_a_mac() {
+        let lock =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
+                .expect("the workspace has a Cargo.lock");
+        let wry: Vec<&str> = lock
+            .split("[[package]]")
+            .filter(|package| package.contains("\nname = \"wry\"\n"))
+            .collect();
+        assert_eq!(wry.len(), 1, "one wry in the lock");
+        assert!(
+            !wry[0].contains("\nsource = "),
+            "wry comes from the registry, not vendor/wry: the macOS link patch is not applied"
+        );
     }
 
     #[test]

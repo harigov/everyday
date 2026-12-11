@@ -14,6 +14,7 @@
   import { api, isWeb, mobileShell } from '../lib/api'
   import { errorMessage } from '../lib/errors'
   import { plural } from '../lib/format'
+  import { app } from '../lib/state.svelte'
   import type { PanelRoute, PanelSettings } from '../lib/types'
 
   /** `null` until it has been read, and where there is no panel to set. */
@@ -123,7 +124,9 @@
       back to this window. Choose what goes there and what stays a notification from your desktop.
     </p>
 
-    {#each ROUTES as r (r.key)}
+    <!-- Cards for an app that is switched off are never raised, so their
+       choice is not offered. -->
+    {#each ROUTES.filter((r) => (r.key !== 'mail' || app.canShow('mail')) && (r.key !== 'notes' || app.canShow('notes'))) as r (r.key)}
       <div class="setting">
         <span class="field-label" id="panel-route-{r.key}">{r.label}</span>
         <div class="seg-group" role="radiogroup" aria-labelledby="panel-route-{r.key}">
