@@ -67,7 +67,7 @@ local model fails in a build without `speech`: said, never silently swapped.
 
 | | Recognising | Speaking |
 |---|---|---|
-| macOS 26, iOS 26 | `SpeechAnalyzer` + `SpeechTranscriber` | `AVSpeechSynthesizer` (any version the app runs on) |
+| macOS 26, iOS 26 | `SpeechAnalyzer` with `SpeechTranscriber`, or `DictationTranscriber` on hardware that one does not run on | `AVSpeechSynthesizer` (any version the app runs on) |
 | Android 13+ | on-device `SpeechRecognizer`, fed our audio (`EXTRA_AUDIO_SOURCE`) | `TextToSpeech.synthesizeToFile` (any version) |
 | Windows, Linux, older systems | none | none |
 

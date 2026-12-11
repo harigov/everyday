@@ -136,6 +136,9 @@ jobs:
       - name: Say a sentence and hear it
         env:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
+          # With the dictation recogniser: the newer one does not run on these
+          # virtual machines, so it is tried only on somebody's own Mac.
+          JATAYU_MUST_HEAR: "1"
         run: cargo test --locked -p jatayu-apple-speech -- --nocapture
 
   ios:
