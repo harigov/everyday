@@ -317,7 +317,7 @@ fn the_digest_names_each_driven_goal_and_one_line_for_a_paused_one() {
         d.reviews.push(GoalReview {
             on: days_ago(&v, 6),
             forecast: Forecast::AtRisk,
-            summary: "Missed the long run".repeat(100),
+            summary: "Missed the long run. ".repeat(30),
             next: "Move the long run to Sunday".into(),
         });
         Ok(())

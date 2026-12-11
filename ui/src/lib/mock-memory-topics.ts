@@ -101,7 +101,7 @@ function seedTopics(): MemoryTopic[] {
     ),
     topic(
       'topic-about',
-      'About them',
+      'In a nutshell',
       null,
       'Careful and warm, rather private. Plans ahead, then over-commits. What they say matters most is time with family and work they can be proud of.',
       4,

@@ -1617,7 +1617,7 @@ mod tests {
         let more = p[start..end].lines().find(|l| l.starts_with("and ")).expect("a closing line");
         assert!(more.starts_with(&format!("and {} more topics: Topic ", 30 - shown)), "{more}");
         assert!(more.ends_with("Topic 29"), "{more}");
-        assert!(p[start..end].contains("Topic 00\n") && !p[start..end].contains("Topic 29\n"));
+        assert!(p[start..end].contains("\nTopic 00\n") && !p[start..end].contains("\nTopic 29\n"));
     }
 
     #[test]
@@ -1676,7 +1676,7 @@ mod tests {
         let p = with_priorities(Priorities { goals: vec![goal], ..Default::default() });
         let want = format!(
             "- Run a marathon -- by 30 May 2027\n  you drive this -- under way; why: To be fit for \
-             the children; rhythm: Tuesday and Thursday mornings long run on Sunday; last review \
+             the children; rhythm: Tuesday and Thursday mornings; last review \
              at risk on 6 Dec 2026; plan note id {note}; skill Running; push firm\n"
         );
         assert!(p.contains(&want), "{p}");

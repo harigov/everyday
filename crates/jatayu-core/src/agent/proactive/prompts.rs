@@ -354,4 +354,4 @@ weekly target, the smallest version that counts -- and when they agree, set it u
 set_goal_drive (their why, the rhythm, their push, the stage under way), the measure \
 (create_tracker with the right source, or set_check_in for a question you will ask), \
 write_goal_plan, and the first two weeks of sessions with create_time_block, filed under the \
-goal. Finish by saying when you will check in.";
+goal. Load the goals, trackers and time tools first if you were not given them. Finish by saying when you will check in.";

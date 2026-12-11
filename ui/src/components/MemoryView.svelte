@@ -18,7 +18,6 @@
     topicCounts,
     topicRows,
     withDescendants,
-    type Shelf,
   } from '../lib/memory-topics'
   import { phone } from '../lib/phone.svelte'
   import { panels } from '../lib/panels.svelte'
@@ -479,7 +478,7 @@
         {/each}
       {:else}
         {#if groups.worked.length > 0}
-          <p class="lead heading">What it has made of them</p>
+          <p class="lead heading">What it has worked out</p>
           <p class="hint">
             Worked out, not told. It may be wrong — say so, and it stops assuming it.
           </p>

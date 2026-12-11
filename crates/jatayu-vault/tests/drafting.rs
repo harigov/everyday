@@ -225,6 +225,22 @@ fn counts(v: &Vault) -> Counts {
 /// or `Destructive` tool that is in neither this list nor has a builder
 /// fails it outright.
 const REFUSED_WHILE_DRAFTING: &[&str] = &[
+    // Memory and goal tools that a run works through for real, by naming
+    // them in `Drafting::direct` (they log a change to undo), and that a
+    // drafting caller which has not is refused.
+    "file_memories",
+    "write_memory_topic",
+    "merge_memories",
+    "retire_memory",
+    "remove_memory_topic",
+    "test_prediction",
+    "mark_raised",
+    "reject_memory",
+    "drive_goal",
+    "set_goal_drive",
+    "write_goal_plan",
+    "review_goal",
+    "set_check_in",
     // The journal is the person's own record of a day they lived; a dream
     // never writes to it, in either direction.
     "create_entry",

@@ -40,7 +40,7 @@ A memory is **protected** when the owner pinned it, told it or confirmed it. A p
 
 - **Nightly**: confirm what yesterday bears out, test predictions, remember what it was told, file the inbox, put a driven goal's sessions on the calendar, carry a missed one to the next free stretch, plan the day.
 - **Weekly**: generalize (fact, pattern, taste, value), ask why up to five times about the one or two things that matter most, test and retire judgments, consolidate the topics that changed and rewrite their gists, review each driven goal with an honest forecast, replan.
-- **Monthly**: reshape the tree, rewrite "About them", judge the long arcs.
+- **Monthly**: reshape the tree, rewrite "In a nutshell" (who they are, in a paragraph), judge the long arcs.
 
 Every generalization or judgment carries evidence and a prediction. The prediction is what keeps it honest: one that fails twice is narrowed or retired, one that holds three times is worth saying out loud.
 

@@ -4620,7 +4620,7 @@ const memories: Memory[] = [
     topicId: 'topic-films',
     evidence: [
       'Rated Arrival, Solaris and Annihilation five stars; rated two space operas two.',
-      'Wrote that the ending of Arrival “stayed with me all week”.',
+      'Came back to the ending of Arrival on three pages that week.',
     ],
     prediction: 'Will like Stalker, and will not finish a film with a long explanation scene.',
     tests: [

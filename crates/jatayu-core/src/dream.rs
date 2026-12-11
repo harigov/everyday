@@ -44,7 +44,7 @@
 //! it generalizes (facts into patterns, patterns into tastes), asks why up to
 //! five times, keeps judgments with their evidence and a prediction to test
 //! them by, and rewrites the topics' summaries. The monthly one reshapes the
-//! topics and rewrites "About them". See
+//! topics and rewrites "In a nutshell". See
 //! [`crate::agent::topics`] and [`MemoryKind`](crate::agent::MemoryKind).
 //!
 //! # What a dream changes directly
@@ -282,8 +282,9 @@ under its topic as you save it; and anything they said matters to them, with kin
 their words as its evidence.\n\n\
 4. Keep your memory in order. File every memory under \"Not yet filed\" with file_memories, \
 under the topic where a person would look for it (\"Films\" under \"Tastes\", \"Work\", \
-\"Family\", \"Health and habits\", \"How to help them\", \"About them\"). Use a topic that \
-exists before making a new one; keep the whole tree small enough to read in a minute. Two \
+\"Family\", \"Health and habits\", \"Working together\" for how they like to be helped, \"In a \
+nutshell\" for who they are). They read these names, so write them to suit a person reading \
+about themselves. Use a topic that exists before making a new one; keep the whole tree small enough to read in a minute. Two \
 memories that say the same thing become one with merge_memories. Leave summaries and \
 generalizing to the weekly dream, unless something they told you makes a summary wrong today.\n\n\
 5. Be curious, and check your guesses. What do you not know about them that would most change \
@@ -401,7 +402,7 @@ or confirmed -- write beside it.\n\n\
 accepted, edited, declined and left to expire, by kind and by what each was about, and the \
 digest lists what you changed that they put back. Remember what it shows about how they like to \
 be helped -- that they accept meeting follow-ups but shorten the titles, that they put back \
-anything moved to a weekend -- filed under \"How to help them\".\n\n\
+anything moved to a weekend -- filed under \"Working together\".\n\n\
 7. Keep the stop list. Each stop-list candidate in the digest is already worded \"Do not \
 propose <kind> unless asked.\" Remember it exactly as worded, unless a memory or a proposal \
 waiting for an answer already says it, so that later dreams stop proposing that kind and they \
@@ -438,7 +439,7 @@ ones together; remove the ones nothing has touched (remove_memory_topic, moving 
 matters); and prune what no longer tells you anything. Merge topic summaries' scattered \
 generalizations into the few that explain the most. Check the whole tree still reads in a \
 minute.\n\n\
-3. Rewrite \"About them\": who they are, as somebody who has known them for years would \
+3. Rewrite \"In a nutshell\": who they are, as somebody who has known them for years would \
 describe them to a colleague who must help them well -- what drives them, what they value (in \
 their own words), their tastes across everything, how they work, decide and recover, what gets \
 in their way, and how they like to be helped -- resting on memories, generalizations and \
@@ -2575,7 +2576,7 @@ mod tests {
         assert!(week.contains("review_goal") && week.contains("off track"));
         assert!(week.contains("\"Understood:\"") && week.contains("\"Goals:\""));
         let month = instructions(DreamScope::Month);
-        assert!(month.contains("Rewrite \"About them\""), "{month}");
+        assert!(month.contains("Rewrite \"In a nutshell\""), "{month}");
     }
 
     #[test]
@@ -2885,7 +2886,7 @@ mod understanding_tests {
         let fresh = make("The fresh one", date(2026, 12, 9));
         let all = [fresh.clone(), old.clone(), middle.clone()];
         let whole = topic_tree(&[films.clone()], &all, usize::MAX);
-        assert!(whole.matches("xxxxxxxxxx").count() == 3 && !whole.contains("Left out"));
+        assert!(whole.matches("evidence:").count() == 3 && !whole.contains("Left out"));
 
         // Room for every line but not every line's evidence: the oldest loses
         // its evidence first.
@@ -2900,7 +2901,9 @@ mod understanding_tests {
 
         // Room for little: the old ones go, the fresh one stays, and the
         // count of what went is said.
-        let tight = topic_tree(&[films.clone()], &all, 330);
+        let bare = topic_tree(&[films.clone()], &all, 0);
+        assert!(bare.contains("memories altogether"), "{bare}");
+        let tight = topic_tree(&[films.clone()], &all, whole.chars().count() - 3 * 170);
         assert!(!tight.contains("The old one"), "{tight}");
         assert!(tight.contains("The fresh one"), "{tight}");
         assert!(tight.contains("memories altogether"), "{tight}");
@@ -2915,7 +2918,8 @@ mod understanding_tests {
         recent.origin = MemoryOrigin::Inferred;
         recent.last_supported = Some(date(2026, 12, 9));
         recent.evidence = vec!["y".repeat(150)];
-        let tree = topic_tree(&[films], &[told, recent], 280);
+        let whole = topic_tree(&[films.clone()], &[told.clone(), recent.clone()], usize::MAX);
+        let tree = topic_tree(&[films], &[told, recent], whole.chars().count() - 200);
         assert!(tree.contains("Told it long ago"), "{tree}");
         assert!(!tree.contains("Worked out lately"), "{tree}");
     }

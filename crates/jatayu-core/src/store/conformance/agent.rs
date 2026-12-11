@@ -530,8 +530,8 @@ fn topics_round_trip_in_tree_order(store: &dyn AgentStore) {
 }
 
 fn changes_list_newest_first_filter_and_purge(store: &dyn AgentStore) {
-    let at = |s| jiff::Timestamp::from_second(1_790_000_000 + s).unwrap();
-    let make = |secs, area, summary: &str| Change {
+    let at = |s: i64| jiff::Timestamp::from_second(1_790_000_000 + s).unwrap();
+    let make = |secs: i64, area, summary: &str| Change {
         id: crate::id::ChangeId::new(),
         at: at(secs),
         run_id: None,

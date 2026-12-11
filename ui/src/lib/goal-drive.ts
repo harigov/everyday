@@ -23,12 +23,14 @@ export function latestForecast(goal: Goal): Forecast | null {
   return reviews.length ? reviews[reviews.length - 1]!.forecast : null
 }
 
+// Both say "goal" on purpose: the word is what brings the assistant's goal
+// tools into the conversation from its first step.
 export function kickoffMessage(goal: Goal): string {
-  return `Let's plan how you'll drive “${goal.title}”.`
+  return `Let's plan how you'll drive my goal “${goal.title}”.`
 }
 
 export function talkMessage(goal: Goal): string {
-  return `Let's talk about “${goal.title}”: how it is going, and whether the plan still fits.`
+  return `Let's talk about my goal “${goal.title}”: how it is going, and whether the plan still fits.`
 }
 
 /** The activities a workouts measure can be narrowed to, running first. */

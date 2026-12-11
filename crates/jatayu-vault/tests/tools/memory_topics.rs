@@ -20,7 +20,7 @@ fn remember(v: &jatayu_core::Vault, args: Value) -> Value {
 /// memory tools named as direct, as the scheduler names them.
 fn dreaming(v: &jatayu_core::Vault) -> tools::ToolContext<'_> {
     ctx(v).with_unattended(true).with_drafting(Some(Drafting {
-        direct: vec!["remember", "retire_memory", "remove_memory_topic", "file_memories"],
+        direct: vec!["remember", "retire_memory", "remove_memory_topic", "file_memories", "reject_memory"],
         moves_directly: true,
         ..Default::default()
     }))
@@ -145,7 +145,8 @@ fn a_journal_is_a_source_only_when_it_is_open_and_a_closed_one_is_marked() {
     assert_eq!(row["journal"]["open_to_you"], true);
 
     // Closed since: it still shows, marked.
-    v.save_agent_settings(&AgentSettings::default()).unwrap();
+    v.save_agent_settings(&AgentSettings { learn_from_journals: false, ..Default::default() })
+        .unwrap();
     let read = call(&v, "read_memory_topic", json!({}));
     let row = read["memories"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap();
     assert_eq!(row["journal"]["open_to_you"], false);

@@ -9,6 +9,7 @@
 
   import { assistant } from '../lib/assistant.svelte'
   import { friendlyDate, relativeTime } from '../lib/format'
+  import { isoDate } from '../lib/time'
   import type { AssistantChange, ChangeArea } from '../lib/types'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -27,10 +28,12 @@
   const days = $derived.by(() => {
     const out: { key: string; label: string; rows: AssistantChange[] }[] = []
     for (const change of shown) {
-      const key = change.at.slice(0, 10)
+      // The day here, not the day in UTC: an evening's change belongs to that
+      // evening.
+      const key = isoDate(new Date(change.at))
       let day = out.find((d) => d.key === key)
       if (!day) {
-        day = { key, label: friendlyDate(change.at), rows: [] }
+        day = { key, label: friendlyDate(key), rows: [] }
         out.push(day)
       }
       day.rows.push(change)

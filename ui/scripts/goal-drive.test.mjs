@@ -107,7 +107,7 @@ check('forecast word', FORECAST_LABELS.offTrack, 'Off track')
 check(
   'the kickoff message names the goal',
   kickoffMessage(goals[0]),
-  "Let's plan how you'll drive “Run a marathon”.",
+  "Let's plan how you'll drive my goal “Run a marathon”.",
 )
 
 await close()

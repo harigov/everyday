@@ -18,7 +18,6 @@ export const MEMORY_KIND_LABELS: Record<MemoryKind, string> = {
 const GENERALIZATIONS: ReadonlySet<MemoryKind> = new Set(['taste', 'judgment', 'value', 'pattern'])
 
 /** The two places that are not a topic. */
-export type Shelf = 'inbox' | 'struck'
 
 export interface TopicRow {
   topic: MemoryTopic
@@ -77,11 +76,7 @@ function unfiled(m: Memory, topics: MemoryTopic[]): boolean {
 }
 
 /** The memories on one shelf or under one topic. Struck-out ones are only on theirs. */
-export function memoriesIn(
-  memories: Memory[],
-  topics: MemoryTopic[],
-  where: Shelf | (string & {}),
-): Memory[] {
+export function memoriesIn(memories: Memory[], topics: MemoryTopic[], where: string): Memory[] {
   if (where === 'struck') return memories.filter(isStruck)
   if (where === 'inbox') return memories.filter((m) => !isStruck(m) && unfiled(m, topics))
   return memories.filter((m) => !isStruck(m) && m.topicId === where)

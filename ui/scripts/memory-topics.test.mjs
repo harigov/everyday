@@ -62,7 +62,7 @@ assert.deepEqual(
     ['Tastes › Films', 1],
     ['Tastes › Books', 1],
     ['Health and habits', 0],
-    ['About them', 0],
+    ['In a nutshell', 0],
   ],
   'topics in their order, children under their parent',
 )
@@ -223,3 +223,6 @@ assert.equal(assistant.changeArea, 'memory')
 
 await close()
 console.log('memory-topics: all checks passed')
+
+// Unlocking arms the app's idle-vault poll; see `jobs-store.test.mjs`.
+process.exit(0)
