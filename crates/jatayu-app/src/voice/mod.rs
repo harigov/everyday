@@ -389,6 +389,7 @@ async fn try_start(
         woken,
         voice_check,
         focused_app,
+        device: crate::device_speech::choice(),
     };
     let link = state.session().as_session().voice_open(conversation_id, open).await?;
     let jatayu_service::voice::VoiceLink { input, output } = link;

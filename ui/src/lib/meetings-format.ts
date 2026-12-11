@@ -185,6 +185,8 @@ export function describeSpeech(speech: SpeechConfig | null | undefined): string 
       const name = LOCAL_RECOGNISERS.find((m) => m.id === t.model)?.name ?? t.model
       return `${name}, on this computer`
     }
+    case 'builtin':
+      return 'Built into this device'
     case 'openAi':
       return `${t.model.trim() || 'a model not yet named'} at OpenAI`
     case 'google':

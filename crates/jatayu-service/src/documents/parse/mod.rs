@@ -60,7 +60,9 @@ pub(crate) const UNREADABLE: &str = "This document could not be read.";
 
 /// What a document is said to be when the reader that was parsing it stopped
 /// -- ran out of memory, took too long, or died -- which is recorded against
-/// the file like any other that cannot be read.
+/// the file like any other that cannot be read. Only a worker can stop, and
+/// only Unix has one (`crate::infer::parse`).
+#[cfg(any(unix, test))]
 pub(crate) const READER_STOPPED: &str = "This document made the reader stop (it is too large \
      or too tangled, or damaged), so it is left unread.";
 

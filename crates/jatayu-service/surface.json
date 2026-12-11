@@ -13033,7 +13033,13 @@
       "streams": false
     },
     {
-      "args": [],
+      "args": [
+        {
+          "name": "voice",
+          "required": false,
+          "type": "VoiceConfig | null"
+        }
+      ],
       "changes": null,
       "effect": "read",
       "name": "voice_sample",

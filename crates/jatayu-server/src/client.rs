@@ -742,42 +742,7 @@ impl RemoteClient {
         conversation: jatayu_core::ConversationId,
         on_screen: Option<Value>,
     ) -> CommandResult<jatayu_service::voice::VoiceLink> {
-        use crate::voice::{ClientMessage, Frame, ServerMessage};
-
-        // The whole of opening, bounded: a computer that took the request and
-        // then went quiet -- asleep, the network gone mid-way -- would leave
-        // the voice slot starting for ever. A minute, because the other end
-        // may load its voice models first.
-        let opening = async {
-            let (mut frames, out) = self
-                .open_socket(path::VOICE, None, "that computer did not open a voice session", false)
-                .await?;
-
-            let open = ClientMessage::Open {
-                conversation_id: conversation,
-                on_screen,
-                typing: false,
-                woken: false,
-                voice_check: None,
-                focused_app: None,
-            };
-            let _ = out.send(Frame::Text(serde_json::to_string(&open).unwrap_or_default()));
-            match frames.recv().await {
-                Some(Frame::Text(raw)) => match serde_json::from_str::<ServerMessage>(&raw) {
-                    Ok(ServerMessage::Opened) => Ok(crate::voice::link_over(frames, out)),
-                    Ok(ServerMessage::Failed { code, message }) => {
-                        Err(CommandError { code, message })
-                    }
-                    _ => {
-                        Err(CommandError::new("network", "that computer said something unexpected"))
-                    }
-                },
-                _ => Err(CommandError::new("network", crate::voice::LOST)),
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(60), opening).await.unwrap_or_else(|_| {
-            Err(CommandError::new("network", "your computer did not start talking in time"))
-        })
+        self.voice_open_with(conversation, VoiceOpen { on_screen, ..VoiceOpen::default() }).await
     }
 
     /// A WebSocket on `route`, as two channels of frames: the upgrade

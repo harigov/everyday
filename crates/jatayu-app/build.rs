@@ -122,6 +122,10 @@ const APP_COMMANDS: &[&str] = &[
     // What is taken out of the microphone before anything listens.
     "microphone_settings",
     "set_microphone_settings",
+    // What this device hears and speaks with.
+    "device_speech",
+    "set_device_speech",
+    "say_on_device",
     // The panel in the corner of the screen.
     "panel_state",
     "panel_action",

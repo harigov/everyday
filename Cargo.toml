@@ -17,6 +17,7 @@ members = [
     "crates/jatayu-chat",
     "crates/jatayu-focus",
     "crates/jatayu-connect",
+    "crates/jatayu-apple-speech",
     "crates/jatayu-app",
     "crates/jatayu-phone",
 ]
@@ -43,6 +44,7 @@ default-members = [
     "crates/jatayu-chat",
     "crates/jatayu-focus",
     "crates/jatayu-connect",
+    "crates/jatayu-apple-speech",
 ]
 
 # Patched copies of other people's crates (see `[patch.crates-io]` below).

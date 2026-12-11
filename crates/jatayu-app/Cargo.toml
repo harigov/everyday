@@ -147,6 +147,9 @@ jatayu-phone = { path = "../jatayu-phone" }
 # over a full-screen app (`overlay`). Already in the lock through wry and tao.
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 objc2 = "0.6"
+# The recogniser and voices the system came with, for a device that hears and
+# speaks with its own. See `src/device_speech`.
+jatayu-apple-speech = { path = "../jatayu-apple-speech" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18", features = ["pipewire"] }

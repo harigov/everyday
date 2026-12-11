@@ -18,7 +18,8 @@
 //! What it does have of the desktop's: talking to the assistant. The voice
 //! transport (`voice`, `audio`) is the desktop's own, on this phone's
 //! microphone and speaker, with the session at the other end of the
-//! connection.
+//! connection -- and, when the person chooses it here, with the phone's own
+//! recogniser and voice (`device_speech`).
 //!
 //! And what only a phone has: its own app usage sent to Screen time, Screen
 //! time's limits enforced on it, and its health data sent to Health -- the
@@ -44,7 +45,7 @@ use std::sync::Arc;
 use tauri::Manager;
 
 use crate::state::AppState;
-use crate::{commands, events, navigation, notice, phone, protocol, voice};
+use crate::{commands, device_speech, events, navigation, notice, phone, protocol, voice};
 
 /// The one window's label: the desktop's main window's, so the interface and
 /// `capabilities/` need not tell them apart.
@@ -85,6 +86,10 @@ pub fn run() {
             // through this, as the desktop's does. See `remote`.
             app.state::<AppState>()
                 .set_sink(Arc::new(events::WindowSink::new(app.handle().clone())));
+            // What this phone hears and speaks with, when that is its own
+            // choice, and the recogniser and voices it came with. See
+            // `device_speech`.
+            device_speech::install(app.handle());
             // The phone's own half: its settings, and the sync that sends
             // what it saw to the computer and hands the guard its limits --
             // the first shortly, then every ten minutes. See `phone`.
@@ -131,6 +136,10 @@ pub fn run() {
             voice::voice_stop,
             voice::voice_set_muted,
             voice::voice_set_screen,
+            // What this phone hears and speaks with. See `device_speech`.
+            device_speech::device_speech,
+            device_speech::set_device_speech,
+            device_speech::say_on_device,
             // The phone's own half, for its settings page: its app usage,
             // the focus guard and its health data. A phone's alone -- see
             // `PHONE_COMMANDS` in `build.rs` -- and `phone`.

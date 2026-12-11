@@ -425,6 +425,7 @@ import type {
   VaultStatus,
   VerificationAnswer,
   VisitBrief,
+  VoiceConfig,
   VoiceLearningView,
   VoiceSample,
   VoiceprintId,
@@ -1429,7 +1430,7 @@ export interface Commands {
   verifyPassword: { args: { password: string }; result: void }
   voiceLearning: { args: Record<string, never>; result: VoiceLearningView }
   voiceModels: { args: Record<string, never>; result: LocalModelInfo[] }
-  voiceSample: { args: Record<string, never>; result: VoiceSample }
+  voiceSample: { args: { voice?: VoiceConfig | null }; result: VoiceSample }
   weather: { args: { place?: string | null }; result: WeatherReport }
   webSearch: { args: { request: SearchRequest }; result: SearchResult[] }
   writeArticle: { args: { id: StoryId }; result: void }

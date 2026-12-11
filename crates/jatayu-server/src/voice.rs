@@ -15,7 +15,9 @@
 //! ```text
 //!   client -> here  text    {"type":"open","conversationId":..,"onScreen":..}   first, once
 //!                           (and, from a desktop's talk key or wake word,
-//!                           "typing", "woken", "voiceCheck", "focusedApp")
+//!                           "typing", "woken", "voiceCheck", "focusedApp",
+//!                           and "device", what it hears and speaks with
+//!                           itself: see [`crate::engine`])
 //!                           {"type":"played","utterance":n}, muted, screen, stop,
 //!                           focus {app} (the app with the keyboard changed),
 //!                           spoken {text}, chime (the wake word's first words),
@@ -47,6 +49,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use jatayu_core::ConversationId;
 use jatayu_core::agent::onscreen::OnScreen;
+use jatayu_core::speech::DeviceSpeech;
 use jatayu_service::Service;
 use jatayu_service::agent::Typist;
 use jatayu_service::ctx::Ctx;
@@ -91,6 +94,11 @@ pub enum ClientMessage {
         /// The app with focus on this desktop as the session began.
         #[serde(default)]
         focused_app: Option<String>,
+        /// What this device chose to hear and speak with instead of what the
+        /// computer uses: see [`crate::engine`]. A computer too old to know
+        /// it uses its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<DeviceSpeech>,
     },
     Played {
         utterance: u64,
@@ -318,6 +326,7 @@ pub async fn serve(
         woken,
         voice_check,
         focused_app,
+        device,
     }) = serde_json::from_str(&first)
     else {
         return fail(CommandError::new(
@@ -330,7 +339,11 @@ pub async fn serve(
     let typist = typing.then(|| RemoteTypist::new(out.clone(), focused_app.clone()));
     let open = RemoteOpen { typing, woken, voice_check, focused_app };
     let offered = typist.clone().map(|t| t as Arc<dyn Typist>);
-    match service.voice_open_remote_with(conversation_id, &ctx, open, offered).await {
+    let (frames, client) = match crate::engine::asking(frames, &out, device) {
+        Ok(asking) => asking,
+        Err(e) => return fail(e),
+    };
+    match service.voice_open_remote_with(conversation_id, &ctx, open, offered, client).await {
         Err(e) => fail(e),
         Ok(link) => {
             let _ = link.input.send(screen(on_screen));

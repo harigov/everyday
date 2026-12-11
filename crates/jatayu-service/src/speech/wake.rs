@@ -22,6 +22,7 @@
 
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
+use jatayu_core::speech::TranscriberConfig;
 use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -215,7 +216,8 @@ impl Service {
     pub async fn wake_open(self: &Arc<Self>) -> CommandResult<WakeLink> {
         let vault = self.require_unlocked()?;
         let speech = blocking(move || Ok(vault.speech_access()?)).await?;
-        if speech.config.transcriber.local_model().is_none() {
+        let transcriber = &speech.config.transcriber;
+        if transcriber.local_model().is_none() && *transcriber != TranscriberConfig::Builtin {
             return Err(CommandError::new(
                 codes::INVALID,
                 "The wake word listens only with a speech model on this computer, so nothing \

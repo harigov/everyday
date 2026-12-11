@@ -41,6 +41,11 @@ pub trait BuiltinSpeech: Send + Sync {
     /// The voices to choose from, the one the device speaks with first.
     fn voices(&self) -> BoxFuture<'_, CommandResult<Vec<BuiltinVoice>>>;
 
+    /// Get ready to hear `language`: have the system fetch what it needs for
+    /// it, when it has not. Asked when the device's recogniser is chosen, so
+    /// that the first thing said to it does not wait for a download.
+    fn prepare<'a>(&'a self, language: Option<&'a str>) -> BoxFuture<'a, CommandResult<()>>;
+
     /// What was said in `samples`, 16 kHz mono, in `language` (a BCP-47
     /// tag) or the device's own when `None`. `expect` is words likely to come
     /// up -- names mostly -- for a recogniser that can be told.
@@ -135,10 +140,12 @@ pub fn availability() -> (Availability, Availability) {
     }
 }
 
-/// This device's engines for `hearing` (or speaking), or why they cannot be
-/// used.
-fn usable(hearing: bool) -> CommandResult<Arc<dyn BuiltinSpeech>> {
-    let Some(engines) = engines() else {
+/// `engines` for `hearing` (or speaking), or why they cannot be used.
+fn usable(
+    engines: Option<Arc<dyn BuiltinSpeech>>,
+    hearing: bool,
+) -> CommandResult<Arc<dyn BuiltinSpeech>> {
+    let Some(engines) = engines else {
         return Err(CommandError::new(codes::UNSUPPORTED, NONE_HERE));
     };
     let can = if hearing { engines.hearing() } else { engines.speaking() };
@@ -150,9 +157,17 @@ fn usable(hearing: bool) -> CommandResult<Arc<dyn BuiltinSpeech>> {
     }
 }
 
-/// The device's recogniser, as a [`Transcriber`].
+/// This device's recogniser, as a [`Transcriber`].
 pub(crate) fn transcriber() -> CommandResult<Box<dyn Transcriber>> {
-    Ok(Box::new(BuiltinTranscriber { engines: usable(true)? }))
+    transcriber_of(engines())
+}
+
+/// [`transcriber`], for a device's `engines`: this one's, or those of one
+/// connected from elsewhere ([`ClientSpeech`](super::access::ClientSpeech)).
+pub(crate) fn transcriber_of(
+    engines: Option<Arc<dyn BuiltinSpeech>>,
+) -> CommandResult<Box<dyn Transcriber>> {
+    Ok(Box::new(BuiltinTranscriber { engines: usable(engines, true)? }))
 }
 
 struct BuiltinTranscriber {
@@ -198,12 +213,21 @@ impl Transcriber for BuiltinTranscriber {
     }
 }
 
-/// One of the device's voices, as a [`Synthesiser`].
+/// One of this device's voices, as a [`Synthesiser`].
 pub(crate) fn synthesiser(
     voice: Option<String>,
     speed: f32,
 ) -> CommandResult<Arc<dyn Synthesiser>> {
-    Ok(Arc::new(BuiltinSynthesiser { engines: usable(false)?, voice, speed }))
+    synthesiser_of(engines(), voice, speed)
+}
+
+/// [`synthesiser`], for a device's `engines`, as [`transcriber_of`].
+pub(crate) fn synthesiser_of(
+    engines: Option<Arc<dyn BuiltinSpeech>>,
+    voice: Option<String>,
+    speed: f32,
+) -> CommandResult<Arc<dyn Synthesiser>> {
+    Ok(Arc::new(BuiltinSynthesiser { engines: usable(engines, false)?, voice, speed }))
 }
 
 struct BuiltinSynthesiser {
@@ -242,6 +266,9 @@ mod tests {
         }
         fn voices(&self) -> BoxFuture<'_, CommandResult<Vec<BuiltinVoice>>> {
             Box::pin(async { Ok(Vec::new()) })
+        }
+        fn prepare<'a>(&'a self, _language: Option<&'a str>) -> BoxFuture<'a, CommandResult<()>> {
+            Box::pin(async { Ok(()) })
         }
         fn hear<'a>(
             &'a self,

@@ -26,7 +26,9 @@
 //! being started again, says [`READER_BUSY`], which is *not* recorded
 //! (`documents::task` tries the file again at the next pass).
 
-use crate::documents::parse::{ParseError, READER_BUSY, READER_STOPPED, UNREADABLE};
+use crate::documents::parse::ParseError;
+#[cfg(unix)]
+use crate::documents::parse::{READER_BUSY, READER_STOPPED, UNREADABLE};
 use jatayu_core::documents::{DocFormat, DocText};
 
 #[cfg(unix)]

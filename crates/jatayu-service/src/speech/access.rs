@@ -15,14 +15,17 @@
 //! and a local voice getting its speaker ready. Whatever needs either before
 //! it is done waits for it.
 
+use super::builtin::{self, BuiltinSpeech};
 use super::detect::{SpeechDetector, Tuning, build_detector};
 use super::expect::Occasion;
 use super::live::LiveTranscription;
-use super::synth::{Synthesiser, build_synthesiser_with};
+use super::synth::{Synthesiser, build_client_synthesiser, build_synthesiser_with};
 use super::utterance::{self, UtteranceTranscriber};
 use crate::error::{CommandError, CommandResult, codes};
 use crate::service::{Service, blocking};
-use jatayu_core::speech::{SpeechConfig, TranscriberConfig, VoiceConfig};
+use jatayu_core::speech::{
+    DeviceSpeech, SpeechConfig, SynthesiserConfig, TranscriberConfig, VoiceConfig,
+};
 use std::sync::Arc;
 
 const FIX: &str = "Download it in Settings → Models.";
@@ -62,6 +65,16 @@ fn missing_voice(voice: &VoiceConfig, voice_installed: bool) -> Option<String> {
     None
 }
 
+/// [`missing_voice`], asked of this computer's disk.
+fn refuse_missing_voice(voice: &VoiceConfig) -> CommandResult<()> {
+    let installed =
+        voice.synthesiser.local_voice().is_none_or(crate::local::files::voice_installed);
+    match missing_voice(voice, installed) {
+        Some(refusal) => Err(CommandError::new(codes::INVALID, refusal)),
+        None => Ok(()),
+    }
+}
+
 /// Where what a [`LiveTranscription`] hears comes from, which decides whether
 /// its voice is checked ([`super::owner`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +92,49 @@ pub enum HeardFrom {
     Client(Option<super::owner::Strictness>),
 }
 
+/// What a device connected to this vault from elsewhere chose to hear and
+/// speak with, for a session it opened -- a phone's own recogniser and voice
+/// -- and the way to its engines. The session runs here all the same: where
+/// speech starts and ends, interruptions and pauses are this computer's, and
+/// only turning a stretch into words, or a sentence into audio, is asked of
+/// the device. See `jatayu-server`'s `engine`.
+///
+/// The default is a device that chose nothing, and is heard and spoken to
+/// with what this computer uses.
+#[derive(Clone, Default)]
+pub struct ClientSpeech {
+    choice: DeviceSpeech,
+    engines: Option<Arc<dyn BuiltinSpeech>>,
+}
+
+impl ClientSpeech {
+    /// `choice`, as a device said it, and the way to its `engines`.
+    ///
+    /// Not a server at an address of the device's choosing: this computer
+    /// would be asked to connect to it, and a device that may talk to the
+    /// assistant may not send this computer anywhere it likes.
+    pub fn new(
+        choice: DeviceSpeech,
+        engines: Option<Arc<dyn BuiltinSpeech>>,
+    ) -> CommandResult<Self> {
+        choice.validate()?;
+        let elsewhere = matches!(
+            choice.speech.as_ref().map(|s| &s.transcriber),
+            Some(TranscriberConfig::Compatible { .. })
+        ) || matches!(
+            choice.voice.as_ref().map(|v| &v.synthesiser),
+            Some(SynthesiserConfig::Compatible { .. })
+        );
+        if elsewhere {
+            return Err(CommandError::new(
+                codes::INVALID,
+                "a device cannot choose a speech server of its own; choose it for the whole vault",
+            ));
+        }
+        Ok(Self { choice, engines })
+    }
+}
+
 impl Service {
     /// The chosen speech model, ready to turn utterances into words, told to
     /// expect the words that matter on `occasion` ([`crate::speech::expect`]).
@@ -86,8 +142,30 @@ impl Service {
         self: &Arc<Self>,
         occasion: Occasion,
     ) -> CommandResult<Arc<dyn UtteranceTranscriber>> {
+        self.client_transcriber(occasion, &ClientSpeech::default()).await
+    }
+
+    /// [`Self::utterance_transcriber`], for what `client` hears.
+    async fn client_transcriber(
+        self: &Arc<Self>,
+        occasion: Occasion,
+        client: &ClientSpeech,
+    ) -> CommandResult<Arc<dyn UtteranceTranscriber>> {
         let vault = self.require_unlocked()?;
-        let speech = blocking(move || Ok(vault.speech_access()?)).await?;
+        let theirs = client.choice.speech.clone();
+        if matches!(&theirs, Some(s) if s.transcriber == TranscriberConfig::Builtin) {
+            let transcriber = builtin::transcriber_of(client.engines.clone())?;
+            let speech = blocking(move || Ok(vault.speech_access_for(theirs)?)).await?;
+            let words = self.expected_words(occasion)?;
+            return Ok(utterance::told_words(transcriber, speech.config.language, words));
+        }
+        let speech = blocking(move || {
+            Ok(match theirs {
+                Some(theirs) => vault.speech_access_for(Some(theirs))?,
+                None => vault.speech_access()?,
+            })
+        })
+        .await?;
         let recogniser = speech.config.transcriber.local_model();
         if let Some(refusal) = missing_recogniser(
             &speech.config,
@@ -110,16 +188,48 @@ impl Service {
         self: &Arc<Self>,
         multiple: f32,
     ) -> CommandResult<Arc<dyn Synthesiser>> {
+        self.client_synthesiser(multiple, &ClientSpeech::default()).await
+    }
+
+    /// [`Self::speech_synthesiser_at`], for what `client` is to say.
+    pub(crate) async fn client_synthesiser(
+        self: &Arc<Self>,
+        multiple: f32,
+        client: &ClientSpeech,
+    ) -> CommandResult<Arc<dyn Synthesiser>> {
         let vault = self.require_unlocked()?;
-        let mut voice = blocking(move || Ok(vault.voice_access()?)).await?;
-        let installed =
-            voice.config.synthesiser.local_voice().is_none_or(crate::local::files::voice_installed);
-        if let Some(refusal) = missing_voice(&voice.config, installed) {
-            return Err(CommandError::new(codes::INVALID, refusal));
-        }
+        let theirs = client.choice.voice.clone();
+        // A voice of theirs is made there, not by one of this device's own.
+        let made_there = matches!(&theirs, Some(v) if matches!(v.synthesiser, SynthesiserConfig::Builtin { .. }));
+        let mut voice = blocking(move || {
+            Ok(match theirs {
+                Some(theirs) => vault.voice_access_for(Some(theirs))?,
+                None => vault.voice_access()?,
+            })
+        })
+        .await?;
+        refuse_missing_voice(&voice.config)?;
         if multiple.is_finite() && multiple > 0.0 {
             voice.config.speed *= multiple;
         }
+        let book = self.pronunciations();
+        book.set(&voice.pronunciations);
+        if made_there {
+            return build_client_synthesiser(voice, book, client.engines.clone());
+        }
+        build_synthesiser_with(voice, book).await
+    }
+
+    /// `voice`, as a device chose it, or the vault's own when `None` --
+    /// whatever this device chose for itself -- to hear before using it.
+    pub(crate) async fn sample_synthesiser(
+        self: &Arc<Self>,
+        voice: Option<VoiceConfig>,
+    ) -> CommandResult<Arc<dyn Synthesiser>> {
+        let vault = self.require_unlocked()?;
+        ClientSpeech::new(DeviceSpeech { speech: None, voice: voice.clone() }, None)?;
+        let voice = blocking(move || Ok(vault.voice_access_for(voice)?)).await?;
+        refuse_missing_voice(&voice.config)?;
         let book = self.pronunciations();
         book.set(&voice.pronunciations);
         build_synthesiser_with(voice, book).await
@@ -140,19 +250,18 @@ impl Service {
         occasion: Occasion,
         from: HeardFrom,
     ) -> CommandResult<LiveTranscription> {
-        self.live_transcription_with(tuning, occasion, from, |transcriber| transcriber).await
+        self.client_transcription(tuning, occasion, from, &ClientSpeech::default()).await
     }
 
-    /// [`Self::live_transcription`], with the recogniser put behind `wrap`
-    /// before anything else -- the owner's voice check -- is put in front.
-    pub(crate) async fn live_transcription_with(
+    /// [`Self::live_transcription`], for what `client` hears.
+    pub(crate) async fn client_transcription(
         self: &Arc<Self>,
         tuning: Tuning,
         occasion: Occasion,
         from: HeardFrom,
-        wrap: impl FnOnce(Arc<dyn UtteranceTranscriber>) -> Arc<dyn UtteranceTranscriber>,
+        client: &ClientSpeech,
     ) -> CommandResult<LiveTranscription> {
-        let (detector, transcriber) = self.listening_parts(tuning, occasion, from, wrap).await?;
+        let (detector, transcriber) = self.listening_parts(tuning, occasion, from, client).await?;
         // Loading a recogniser on this computer takes seconds -- 2.4 on a
         // quiet 12-core desktop, 6.7 on a busy one -- and used to begin with
         // the first thing heard, so voice mode's first reply and voice
@@ -163,9 +272,9 @@ impl Service {
         Ok(LiveTranscription::start(detector, transcriber))
     }
 
-    /// What [`Self::live_transcription_with`] listens with, apart: the
-    /// detector tuned for `tuning`, and the recogniser behind `wrap` and the
-    /// owner's voice check. Refuses as it does. The recogniser is not warmed:
+    /// What [`Self::client_transcription`] listens with, apart: the detector
+    /// tuned for `tuning`, and the recogniser behind the owner's voice check.
+    /// Refuses as it does. The recogniser is not warmed:
     /// a caller that may never need it -- the wake word with a model of its
     /// own ([`super::wake`]) -- warms it when it does.
     pub(crate) async fn listening_parts(
@@ -173,13 +282,13 @@ impl Service {
         tuning: Tuning,
         occasion: Occasion,
         from: HeardFrom,
-        wrap: impl FnOnce(Arc<dyn UtteranceTranscriber>) -> Arc<dyn UtteranceTranscriber>,
+        client: &ClientSpeech,
     ) -> CommandResult<(Box<dyn SpeechDetector>, Arc<dyn UtteranceTranscriber>)> {
         self.require_unlocked()?;
         if let Some(refusal) = missing_kit(crate::local::files::speech_kit_installed()) {
             return Err(CommandError::new(codes::INVALID, refusal));
         }
-        let transcriber = wrap(self.utterance_transcriber(occasion).await?);
+        let transcriber = self.client_transcriber(occasion, client).await?;
         let transcriber = self.checked(transcriber, from).await;
         let detector = blocking(move || build_detector(tuning)).await?;
         Ok((detector, transcriber))

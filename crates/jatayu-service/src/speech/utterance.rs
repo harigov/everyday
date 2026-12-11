@@ -99,8 +99,10 @@ pub fn build(
     match local {
         Some(model) => local_utterances(model, language, words),
         None => {
-            // The device's own is told words to expect, not a prompt.
-            let reads_prompt = access.config.transcriber != TranscriberConfig::Builtin;
+            if access.config.transcriber == TranscriberConfig::Builtin {
+                let transcriber = crate::speech::builtin::transcriber()?;
+                return Ok(told_words(transcriber, language, words));
+            }
             // Through the builder that counts a shared model's use against
             // the person it is for.
             let transcriber = crate::speech::transcribe::build_transcriber_for(access)?;
@@ -108,10 +110,26 @@ pub fn build(
                 transcriber: Arc::from(transcriber),
                 language,
                 words,
-                reads_prompt,
+                reads_prompt: true,
             }))
         }
     }
+}
+
+/// `transcriber`, a device's own ([`crate::speech::builtin`]), as a
+/// [`UtteranceTranscriber`] told to expect `words` -- as words to listen for
+/// rather than a prompt it could write back.
+pub(crate) fn told_words(
+    transcriber: Box<dyn Transcriber>,
+    language: Option<String>,
+    words: Arc<ExpectedWords>,
+) -> Arc<dyn UtteranceTranscriber> {
+    Arc::new(WholeUtterances {
+        transcriber: Arc::from(transcriber),
+        language,
+        words,
+        reads_prompt: false,
+    })
 }
 
 #[cfg(feature = "speech")]

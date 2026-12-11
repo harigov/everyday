@@ -35,12 +35,21 @@
 //! a stuck engine from a quiet worker, and answers "is the decision model
 //! loaded" without asking.
 
+// What a worker does, reached only from `unix` below: a system without one
+// has no use for any of it.
+#[cfg(unix)]
 mod decide;
+#[cfg(unix)]
 mod dispatch;
+#[cfg(unix)]
 mod fake;
+#[cfg(unix)]
 mod parse;
+#[cfg(unix)]
 mod speech;
+#[cfg(unix)]
 mod synth;
+#[cfg(unix)]
 mod vad;
 
 use std::process::ExitCode;

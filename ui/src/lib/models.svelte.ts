@@ -404,12 +404,22 @@ class ModelsState {
    * revokes it when it is done with it.
    */
   async sampleVoice(): Promise<string> {
-    const { wav } = await api.voiceSample()
-    const binary = atob(wav)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-    return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
+    return wavUrl((await api.voiceSample()).wav)
   }
+
+  /** The same, in the voice this device would use: a built-in voice by id,
+   *  or `null` for its usual. */
+  async sampleDeviceVoice(voice: string | null, speed: number): Promise<string> {
+    return wavUrl((await api.sayOnDevice(voice, speed)).wav)
+  }
+}
+
+/** A base64 WAV as an object URL. */
+function wavUrl(wav: string): string {
+  const binary = atob(wav)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
 }
 
 export const models = new ModelsState()

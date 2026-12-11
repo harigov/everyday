@@ -192,6 +192,25 @@ pub async fn build_synthesiser_with(
     Ok(Arc::new(Delivery { voice, book, speed, rate }))
 }
 
+/// [`build_synthesiser_with`], for a voice of a connected device's own,
+/// asked of it through `engines`
+/// ([`ClientSpeech`](crate::speech::access::ClientSpeech)). Timed apart from
+/// this computer's: the audio has the connection to cross.
+pub(crate) fn build_client_synthesiser(
+    access: VoiceAccess,
+    book: Book,
+    engines: Option<Arc<dyn crate::speech::builtin::BuiltinSpeech>>,
+) -> CommandResult<Arc<dyn Synthesiser>> {
+    let speed = access.config.speed;
+    let rate = rate_of(format!("their {}", engine_of(&access.config.synthesiser)));
+    let voice = match access.config.synthesiser {
+        SynthesiserConfig::Builtin { voice } => voice,
+        _ => None,
+    };
+    let voice = crate::speech::builtin::synthesiser_of(engines, voice, speed)?;
+    Ok(Arc::new(Delivery { voice, book, speed, rate }))
+}
+
 /// A voice that asks the meter before each request and counts the characters
 /// it was given after: the server's shared voice, used by one person.
 struct MeteredSynth {

@@ -20,77 +20,121 @@ apart. Standard runners only.
 
 | Job | Runner | Runs |
 |---|---|---|
-| macOS | `macos-15` | `cargo clippy --locked -p jatayu-app --all-targets -- -D warnings` (the desktop pulls `speech` and `decisions`: sherpa's `osx-arm64` archive, llama.cpp with Metal), `CARGO_BUILD_JOBS=3` |
-| Windows | `windows-2025` | `cargo check --locked -p jatayu-app --all-targets`, with the release's static-CRT environment and sherpa's `win-x64-static-MT` archive |
-| iOS | `macos-15` | `cargo check --locked --target aarch64-apple-ios -p jatayu-app`, `IPHONEOS_DEPLOYMENT_TARGET=16.0`: the build scripts compile the Swift (swift-rs) |
-| Android | `ubuntu-24.04` | NDK 28.2, `scripts/android-env.sh`, `cargo check --locked --target aarch64-linux-android -p jatayu-app`, then Gradle compiles the plugin's Kotlin |
+| macOS | `macos-26` | `cargo clippy --locked -p jatayu-app --all-targets -- -D warnings` (the desktop pulls `speech` and `decisions`: sherpa's `osx-arm64` archive, llama.cpp with Metal) |
+| Windows | `windows-2025` | the same, with the release's static-CRT environment and sherpa's `win-x64-static-MT` archive |
+| iOS | `macos-26` | clippy for `aarch64-apple-ios`: the build scripts compile the Swift (swift-rs) |
+| Android | `ubuntu-24.04` | clippy for `aarch64-linux-android`, then Gradle compiles the plugin's Kotlin and runs its unit tests |
+| Apple's recogniser and voices | `macos-26` | `cargo test -p jatayu-apple-speech`: links the Swift, says a sentence and hears it back |
 
-Each caches `target` on its own key. `make check` stays Linux; `docs/mobile.md`
+Only the cargo registry is cached: four more `target` directories would push
+`check.yml`'s out of GitHub's 10 GB. `make check` stays Linux; `docs/mobile.md`
 says how to run the phone checks by hand.
 
 ## 2. The convention, finished
 
-Where the switching is today (jatayu-app has ~250 `target_os` lines in ~29
-files) and what each becomes:
+Each feature that differs by system has a module per system and picks one,
+once (`use linux as platform;`), with a `none` that says it is not there. The
+feature's own file has no `target_os` beyond that pick.
 
-| Area | Today | Becomes |
-|---|---|---|
-| Desk actions (`desk/`) | `linux/`, `macos/` exist; every action switches again | `desk/mod.rs` picks one `platform` module once; `none` fallback |
-| Notifications (`notice.rs`) | `notice/linux.rs`; `linux`/`not(linux)` in each function | `notice/{linux,plugin}.rs` behind one picker |
-| Badge (`badge.rs`) | three systems inline | `badge/{macos,windows,linux,none}.rs` |
-| Hotkeys (`hotkey.rs`) | portal mixed into the logic | `hotkey/{portal,shortcut}.rs` |
-| Panel focus and placement (`panel/window.rs`, `overlay.rs`) | per-system arms | `panel/platform/{macos,windows,linux,none}.rs` |
-| Writing help and voice typing | `wayland.rs` + a catch-all | one text-injection seam per system |
-| Saved device tokens (`remotes.rs`) | keyring or `tokens.json` per function | `TokenStore`: keyring, file |
-| Finding servers (`jatayu-server/discovery.rs`) | mDNS or stubs per function | `Discovery`: mDNS, none |
-| Audio session (`audio/engine.rs`) | four `ios` arms | `audio/platform/{ios,other}.rs` |
-| `unix` process and file modes (service, core, cli) | `unix`/`not(unix)` at call sites | small `sys` modules: unix, other |
+| Area | Modules |
+|---|---|
+| Desk actions | `desk/{linux,macos,none}` |
+| Notifications | `notice/{linux,plugin}.rs` |
+| Badge | `badge/{macos,windows,linux,none}.rs` |
+| Hotkeys | `hotkey/{linux,macos,other}.rs` |
+| Panel | `panel/{linux,none}.rs`, `panel/window/{linux,macos,windows,none}.rs` |
+| Writing help, voice typing | `writing/{linux,macos,windows,none}.rs`, `voicetyping/` |
+| Screen time | `screentime/{linux,none}.rs` |
+| Saved device tokens | `remotes/{keyring,file}.rs` |
+| Finding servers | `jatayu-server/src/discovery/{mdns,none}.rs` |
+| Audio session | `audio/platform/{ios,none}.rs` |
+| The phone's window | `mobile/{android,ios}.rs` |
+| This device's own speech | `device_speech/{apple,android,none}.rs` |
 
 What stays: Cargo's target tables, one `#[cfg] mod` per platform module,
-`cfg(desktop)`/`cfg(mobile)` on whole features, and `cfg(any(os, test))` on
-helpers tested everywhere.
+`cfg(desktop)`/`cfg(mobile)` on whole features, `cfg(unix)` on the inference
+worker (Windows runs models in the service's own process), and
+`cfg(any(os, test))` on helpers tested everywhere.
 
 ## 3. Built-in speech
 
 ### Choices
 
 `TranscriberConfig::Builtin` and `SynthesiserConfig::Builtin { voice }` --
-"built into this device". On a machine that has none they fail as a local
-model fails in a build without `speech`: said, never silently swapped.
+"built into this device". Only ever a device's own choice: the vault is opened
+by many, so it refuses to keep one. On a device that has none they fail as a
+local model fails in a build without `speech`: said, never silently swapped.
 
 | | Recognising | Speaking |
 |---|---|---|
-| macOS 26, iOS 26 | `SpeechAnalyzer` + `SpeechTranscriber` | `AVSpeechSynthesizer` |
-| Android 13+ | on-device `SpeechRecognizer`, fed our audio (`EXTRA_AUDIO_SOURCE`) | `TextToSpeech.synthesizeToFile` |
+| macOS 26, iOS 26 | `SpeechAnalyzer` + `SpeechTranscriber` | `AVSpeechSynthesizer` (any version the app runs on) |
+| Android 13+ | on-device `SpeechRecognizer`, fed our audio (`EXTRA_AUDIO_SOURCE`) | `TextToSpeech.synthesizeToFile` (any version) |
 | Windows, Linux, older systems | none | none |
 
+All of it on the device. The recognisers that may send what they hear to Apple
+or Google -- `SFSpeechRecognizer`, Android's ordinary `createSpeechRecognizer`
+-- are not used, even where there is nothing else.
+
 Both sides are audio in, words out, and words in, audio out, as every engine
-here is: one shape for the Mac (where the service uses them for everything
-it hears and says) and the phones.
+here is.
 
 ### The seam
 
-`jatayu_service::speech::builtin`: a `BuiltinSpeech` trait (`hearing()`,
-`speaking()`, `voices()`, `transcriber(language)`, `synthesiser(voice,
-speed)`) that the app hands the service once at start
-(`Service::set_builtin_speech`). The service's build functions route
-`Builtin` to it. The service never names a platform.
+`jatayu_service::speech::builtin`: a `BuiltinSpeech` trait (`hearing`,
+`speaking`, `voices`, `prepare`, `hear`, `say`) and the one implementation the
+app hands over as it starts (`builtin::set`). One per process, since it is the
+device's and not a vault's. The service never names a platform.
 
-The Swift is one package, `crates/jatayu-builtin-speech/apple`, compiled by
-swift-rs for macOS and iOS alike and called through `@_cdecl` functions. The
-Kotlin is in the phone plugin (`jatayu-phone/android`), reached the way the
-plugin's health and usage readers are.
+- **Apple**: `crates/jatayu-apple-speech`, a Swift package (`swift/`) that
+  swift-rs compiles for macOS and iOS alike, called through `@_cdecl`
+  functions that answer once each. It needs Xcode 26; an older one builds it
+  with the voices and no recogniser. Swift's concurrency is in the system from
+  macOS 12, which is why that is the app's minimum.
+- **Android**: `Speech.kt` in the phone plugin, reached the way the plugin's
+  health and usage readers are.
 
 ### Per device
 
-A device can override the vault's recogniser and voice: `speech.json` in
-the app's per-computer settings (`machine_config`), handed to the service
-(`Service::set_device_speech`), which reads it over the vault's choice. The
-Models page shows "On this device: the vault's choice / built in".
+`DeviceSpeech { speech, voice }`, kept in the app's per-computer settings
+(`speech.json`, `jatayu-app/src/device_speech`) and never in the vault. Any
+choice, not only the built-in one: a small laptop may use a provider where the
+desktop runs a model. The card "On this Mac" (or iPhone, phone, computer) is
+under the Speech and Voice cards in Settings → Models.
 
-### Phones
+- **A vault in this process** is told it (`Service::set_device_speech`) and
+  goes by it for everything: meetings, dictation, voice mode, Listen.
+- **A vault on another computer** is told with each session the device opens
+  there: `device` in the opening message of `/v1/voice`, `/v1/dictation` and
+  `/v1/listen`.
 
-The phone is a remote client: today it sends audio to `/v1/voice` and plays
-the audio that comes back. With the built-in engines chosen on the phone, it
-says so when the session opens (`hears`/`speaks`): it sends the words it
-heard and is sent the words to say, and says them itself.
+A device cannot send the vault's audio or words anywhere the vault does not
+already: a provider answers only with a key the vault holds, and a server at
+an address of the device's choosing is refused.
+
+### Asking the device
+
+The session stays where the vault is -- where speech starts and ends, being
+interrupted, pauses, pronunciations, what is kept -- so there is one
+implementation of each. Only turning a stretch into words, or a sentence into
+audio, is asked of the device that chose to do it itself, over the socket that
+is already open (`jatayu-server/src/engine.rs`):
+
+```
+computer -> device  {"type":"engine","id":7,"hear":{"pcm":"…","language":"en","expect":["Siobhan"]}}
+device -> computer  {"type":"engine","id":7,"heard":[{"startMs":0,"endMs":900,"text":"…"}]}
+computer -> device  {"type":"engine","id":8,"say":{"text":"…","voice":null,"speed":1.0}}
+device -> computer  {"type":"engine","id":8,"said":{"pcm":"…","sampleRate":22050}}
+either answer may be {"type":"engine","id":7,"failed":"…"}
+```
+
+So audio crosses twice: up to be cut into stretches, and back to be heard. On
+a tailnet that is some tens of milliseconds for a sentence, and it buys every
+feature a voice session has, unchanged. A device that does not answer in 30
+seconds is a failure like any engine's.
+
+### Not done
+
+- Windows has recognisers and voices too, older than the models Settings
+  offers to download.
+- Meetings recorded on one computer into a vault on another are still heard by
+  the one with the vault.

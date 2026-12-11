@@ -604,6 +604,10 @@ impl std::fmt::Debug for VoiceAccess {
 /// not manage the model a big one runs -- and the vault is one record they
 /// all open, so a choice that suits one of them cannot live in it. `None` is
 /// the vault's choice.
+///
+/// It can send what is said nowhere the vault does not already: a provider
+/// answers only with a key, and the vault keeps one only for a place its own
+/// models point at -- which is what an account's mail acknowledgement names.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceSpeech {

@@ -294,9 +294,23 @@ impl Vault {
     /// A choice of this device's own ([`Vault::set_device_speech`]) comes
     /// before both.
     pub fn speech_access(&self) -> Result<SpeechAccess> {
-        if let Some(config) = self.device_speech().speech {
+        self.speech_access_for(self.device_speech().speech)
+    }
+
+    /// [`Vault::speech_access`] for a device that chose `device` for itself
+    /// -- this one, or one connected to the vault from elsewhere -- and the
+    /// vault's choice for one that chose nothing.
+    ///
+    /// The language is the vault's unless the device named one: a device
+    /// chooses who listens, and the person speaks what they speak.
+    pub fn speech_access_for(&self, device: Option<SpeechConfig>) -> Result<SpeechAccess> {
+        if let Some(mut config) = device {
             return self.read(|u| {
                 let models = Models::read(u.store.as_ref())?;
+                if config.language.is_none() {
+                    config.language =
+                        models.settings.speech.as_ref().and_then(|s| s.language.clone());
+                }
                 let (config, key) = card_access(&models, Some(&config), ModelSlot::Speech)?;
                 Ok(SpeechAccess { config, key, meter: None })
             });
@@ -332,7 +346,12 @@ impl Vault {
     ///
     /// A choice of this device's own comes before both.
     pub fn voice_access(&self) -> Result<VoiceAccess> {
-        let device = self.device_speech().voice;
+        self.voice_access_for(self.device_speech().voice)
+    }
+
+    /// [`Vault::voice_access`] for a device that chose `device` for itself:
+    /// see [`Vault::speech_access_for`].
+    pub fn voice_access_for(&self, device: Option<VoiceConfig>) -> Result<VoiceAccess> {
         let shared = self.shared_models();
         let own = self.read(|u| {
             let models = Models::read(u.store.as_ref())?;

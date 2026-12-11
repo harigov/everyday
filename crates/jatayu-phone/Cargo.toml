@@ -19,6 +19,9 @@ tauri.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# The audio that crosses to and from the phone's speech engine is base64 in
+# the plugin's JSON.
+base64 = "0.22"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # `register_ios_plugin` is behind tauri's `wry` feature, which the app turns

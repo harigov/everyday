@@ -2,7 +2,7 @@
 # the bundles to a GitHub Release.
 #
 # Cost: this repository is public, and every runner used below is a *standard*
-# GitHub-hosted runner (ubuntu-24.04, macos-15, windows-2025). Standard
+# GitHub-hosted runner (ubuntu-24.04, macos-26, windows-2025). Standard
 # runners, and the artifact/log storage they produce, are free and unmetered
 # on public repositories. The things that do cost money are larger runners
 # (the `-4-core`/`-xlarge`/`-large` labels, and anything under an org's runner
@@ -151,7 +151,9 @@ jobs:
           # PipeWire (0.3.48). What it builds needs glibc 2.38, which the
           # packages say in tauri.conf.json.
           linux='{"name":"linux","os":"ubuntu-24.04","bundles":"deb,rpm,appimage"}'
-          macos='{"name":"macos","os":"macos-15","bundles":"dmg"}'
+          # macos-26 for its Xcode, without which the app is built with no
+          # recogniser of Apple's. See `crates/jatayu-apple-speech`.
+          macos='{"name":"macos","os":"macos-26","bundles":"dmg"}'
           windows='{"name":"windows","os":"windows-2025","bundles":"msi,nsis"}'
 
           case "$PLATFORMS" in

@@ -11,7 +11,7 @@
 //! # On the wire
 //!
 //! ```text
-//!   client -> here  text    {"type":"open","voiceCheck":..}      first, once
+//!   client -> here  text    {"type":"open","voiceCheck":..,"device":..}   first, once
 //!                           endAfterPause {ms}, stop, cancel, failed {message}
 //!                   binary  one tag byte (0 audio, 1 backlog), then 16 kHz
 //!                           mono audio as little-endian i16
@@ -23,6 +23,7 @@
 //! said in `open`: the microphone is its, so is the choice.
 
 use crate::frames::{Frame, LOST, bytes_to_samples, samples_to_bytes, text};
+use jatayu_core::speech::DeviceSpeech;
 use jatayu_service::ctx::Scope;
 use jatayu_service::error::CommandError;
 use jatayu_service::speech::access::HeardFrom;
@@ -52,6 +53,11 @@ pub enum ClientMessage {
     Open {
         #[serde(default)]
         voice_check: Option<Strictness>,
+        /// What this device chose to hear and speak with instead of what the
+        /// computer uses: see [`crate::engine`]. A computer too old to know
+        /// it uses its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<DeviceSpeech>,
     },
     /// End it after this much quiet once something has been said; `None`
     /// waits to be told to stop again.
@@ -187,7 +193,7 @@ pub async fn serve(
         let _ = out.send(Frame::Close);
     };
     let Some(Frame::Text(first)) = frames.recv().await else { return };
-    let Ok(ClientMessage::Open { voice_check }) = serde_json::from_str(&first) else {
+    let Ok(ClientMessage::Open { voice_check, device }) = serde_json::from_str(&first) else {
         return fail(CommandError::new("invalid", "a dictation session starts with an open"));
     };
     // The route checks this before the upgrade; a session never relies on
@@ -195,7 +201,11 @@ pub async fn serve(
     if let Err(e) = ctx.require(Scope::Agent) {
         return fail(e);
     }
-    match service.dictation_open_from(HeardFrom::Client(voice_check)).await {
+    let (frames, client) = match crate::engine::asking(frames, &out, device) {
+        Ok(asking) => asking,
+        Err(e) => return fail(e),
+    };
+    match service.dictation_open_from(HeardFrom::Client(voice_check), &client).await {
         Err(e) => fail(e),
         Ok(link) => {
             let _ = out.send(text(&ServerMessage::Opened));
@@ -317,7 +327,7 @@ mod tests {
     #[test]
     fn the_messages_read_as_documented() {
         let open: ClientMessage = serde_json::from_str(r#"{"type":"open"}"#).unwrap();
-        assert!(matches!(open, ClientMessage::Open { voice_check: None }));
+        assert!(matches!(open, ClientMessage::Open { voice_check: None, device: None }));
         let pause: ClientMessage =
             serde_json::from_str(r#"{"type":"endAfterPause","ms":1500}"#).unwrap();
         assert!(matches!(pause, ClientMessage::EndAfterPause { ms: Some(1500) }));

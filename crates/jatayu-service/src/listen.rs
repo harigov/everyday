@@ -83,6 +83,20 @@ impl Service {
         speed: f32,
         start: usize,
     ) -> CommandResult<ListenOpened> {
+        self.listen_open_for(source, speed, start, crate::speech::access::ClientSpeech::default())
+            .await
+    }
+
+    /// [`listen_open_from`](Self::listen_open_from), played on a device
+    /// connected from elsewhere, which may have chosen a voice for itself
+    /// (`client`).
+    pub async fn listen_open_for(
+        self: &Arc<Self>,
+        source: ListenSource,
+        speed: f32,
+        start: usize,
+        client: crate::speech::access::ClientSpeech,
+    ) -> CommandResult<ListenOpened> {
         use crate::speech::listen::{ListenParts, MAX_SPEED, MIN_SPEED, VoiceAtSpeed};
 
         self.require_unlocked()?;
@@ -91,7 +105,7 @@ impl Service {
 
         // The voice first, so that a voice that is missing is refused in a
         // sentence before anything is sent to a model.
-        let synthesiser = self.speech_synthesiser_at(speed).await?;
+        let synthesiser = self.client_synthesiser(speed, &client).await?;
         let (title, pieces, notice) = match source {
             ListenSource::MailThread { thread_id } => {
                 let (title, pieces) = crate::mail::ai::listen_pieces(self, thread_id).await?;
@@ -109,8 +123,8 @@ impl Service {
 
         let service = self.clone();
         let voice: VoiceAtSpeed = Arc::new(move |multiple| {
-            let service = service.clone();
-            Box::pin(async move { service.speech_synthesiser_at(multiple).await })
+            let (service, client) = (service.clone(), client.clone());
+            Box::pin(async move { service.client_synthesiser(multiple, &client).await })
         });
         let link =
             crate::speech::listen::spawn(ListenParts { pieces, synthesiser, speed, voice, start });

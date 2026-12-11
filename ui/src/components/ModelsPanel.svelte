@@ -43,6 +43,7 @@
   } from '../lib/accounts'
   import { isLoopback } from '../lib/agent'
   import { agent } from '../lib/agent.svelte'
+  import { hasShell, isMock } from '../lib/api'
   import { errorMessage, handle, isLocked } from '../lib/errors'
   import { humanBytes } from '../lib/format'
   import { meetings } from '../lib/meetings.svelte'
@@ -68,11 +69,16 @@
     TranscriberConfig,
   } from '../lib/types'
   import { GOOGLE_IMAGE_MODELS, OPENAI_IMAGE_MODELS } from '../lib/types'
+  import DeviceSpeechCard from './DeviceSpeechCard.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
   import Meter from './Meter.svelte'
   import SubTabs from './SubTabs.svelte'
   import UsageCard from './UsageCard.svelte'
+
+  /** Only an app shell knows what this device can hear and speak with; the
+   *  browser preview stands in for one. */
+  const onDevice = hasShell || isMock
 
   // Edited on a copy. The pane has a Save, so a half-typed base URL must not
   // be what the next message is sent to.
@@ -469,7 +475,7 @@
   /** Choosing where speech becomes text. The language stays: it is about
    *  what is said, not who listens. Clicking the chip already on keeps what
    *  was typed under it. */
-  function chooseTranscriber(kind: TranscriberConfig['type']) {
+  function chooseTranscriber(kind: Exclude<TranscriberConfig['type'], 'builtin'>) {
     if (!draft?.speech || draft.speech.transcriber.type === kind) return
     draft.speech.transcriber =
       kind === 'local'
@@ -479,7 +485,7 @@
           : { type: kind, model: '' }
   }
 
-  const SPEECH_CHOICES: { kind: TranscriberConfig['type']; label: string }[] = [
+  const SPEECH_CHOICES: { kind: Exclude<TranscriberConfig['type'], 'builtin'>; label: string }[] = [
     { kind: 'openAi', label: 'OpenAI' },
     { kind: 'google', label: 'Google' },
     { kind: 'compatible', label: 'Compatible server' },
@@ -575,7 +581,7 @@
   /** Choosing where the voice is made. The speed stays: it is about how it
    *  is heard, not who makes it. Clicking the chip already on keeps what was
    *  typed under it. */
-  function chooseSynthesiser(kind: SynthesiserConfig['type']) {
+  function chooseSynthesiser(kind: Exclude<SynthesiserConfig['type'], 'builtin'>) {
     if (!draft?.voice || draft.voice.synthesiser.type === kind) return
     draft.voice.synthesiser =
       kind === 'local'
@@ -587,7 +593,7 @@
             : { type: 'openAi', model: 'gpt-4o-mini-tts', voice: 'alloy' }
   }
 
-  const VOICE_CHOICES: { kind: SynthesiserConfig['type']; label: string }[] = [
+  const VOICE_CHOICES: { kind: Exclude<SynthesiserConfig['type'], 'builtin'>; label: string }[] = [
     { kind: 'openAi', label: 'OpenAI' },
     { kind: 'google', label: 'Google' },
     { kind: 'compatible', label: 'Compatible server' },
@@ -696,6 +702,7 @@
   /** What to call where the voice is made, in a sentence. */
   function voiceProviderLabel(t: SynthesiserConfig): string {
     if (t.type === 'local') return 'this computer'
+    if (t.type === 'builtin') return 'this device'
     if (t.type === 'openAi') return 'OpenAI'
     if (t.type === 'google') return 'Google'
     const endpoint = voiceEndpointOf(t)
@@ -1581,6 +1588,7 @@
           </div>
         {/if}
       </section>
+      {#if onDevice}<DeviceSpeechCard kind="speech" />{/if}
     {/if}
 
     {#if sub === 'voice'}
@@ -1719,7 +1727,7 @@
                 server above can speak it.
               </p>
             {/if}
-          {:else}
+          {:else if t.type !== 'builtin'}
             {#if t.type === 'compatible'}
               <label class="setting">
                 <span>Server address</span>
@@ -1851,6 +1859,7 @@
           </div>
         {/if}
       </section>
+      {#if onDevice}<DeviceSpeechCard kind="voice" />{/if}
 
       <section class="card" aria-labelledby="model-pronunciations">
         <div class="head">

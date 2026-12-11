@@ -124,3 +124,46 @@ fn the_speech_model_changes_a_mail_acknowledgement_only_by_its_address() {
     assert_eq!(vault.model_settings().unwrap(), ModelSettings::default());
     assert_eq!(acknowledged(&vault).as_deref(), Some(default_name.as_str()));
 }
+
+/// A device's own choice is used in place of the vault's, says nothing in the
+/// vault, and reaches nowhere the vault does not already: a provider it
+/// names answers only with a key the vault holds, which it holds only for a
+/// place it points at itself.
+#[test]
+fn a_device_hears_and_speaks_with_its_own_choice_and_the_vault_keeps_its() {
+    use jatayu_core::speech::{DeviceSpeech, SynthesiserConfig, VoiceConfig};
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault(dir.path());
+    let mut models = vault.model_settings().unwrap();
+    let local = TranscriberConfig::Local { model: LocalModel::ParakeetV3 };
+    models.speech = Some(SpeechConfig { transcriber: local.clone(), language: Some("de".into()) });
+    vault.save_model_settings(&models).unwrap();
+
+    vault.set_device_speech(DeviceSpeech {
+        speech: Some(SpeechConfig::new(TranscriberConfig::Builtin)),
+        voice: Some(VoiceConfig::new(SynthesiserConfig::Builtin { voice: None })),
+    });
+    let heard = vault.speech_access().unwrap();
+    assert_eq!(heard.config.transcriber, TranscriberConfig::Builtin);
+    assert_eq!(heard.config.language.as_deref(), Some("de"), "the person still speaks German");
+    assert!(vault.voice_access().is_ok(), "though the vault has no voice");
+    assert_eq!(
+        vault.speech_and_keyed().unwrap().0.unwrap().transcriber,
+        TranscriberConfig::Builtin
+    );
+    assert_eq!(vault.model_settings().unwrap().speech.unwrap().transcriber, local);
+
+    // Another device's, for one session.
+    let theirs = vault.speech_access_for(Some(SpeechConfig::new(google()))).unwrap_err();
+    assert!(theirs.to_string().contains("API key"), "{theirs}");
+
+    vault.set_device_speech(DeviceSpeech::default());
+    assert_eq!(vault.speech_access().unwrap().config.transcriber, local);
+    assert!(vault.voice_access().is_err());
+
+    // Not a choice for everywhere.
+    models.speech = Some(SpeechConfig::new(TranscriberConfig::Builtin));
+    let refused = vault.save_model_settings(&models).unwrap_err().to_string();
+    assert!(refused.contains("On this device"), "{refused}");
+}

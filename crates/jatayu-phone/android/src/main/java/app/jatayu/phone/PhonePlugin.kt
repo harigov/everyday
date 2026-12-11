@@ -50,6 +50,11 @@ import java.lang.reflect.InvocationTargetException
  * | `healthCommit` | keeps a cursor | `{}` |
  * | `healthReset` | forgets where reading had got to | `{}` |
  * | `healthSeed` | debug builds: writes a day of sample records | `{inserted}` |
+ * | `speechStatus` | whether the phone can recognise and speak on its own | `{hearing, speaking}`, each `{available, reason}` |
+ * | `speechVoices` | the voices that work offline ([Speech]) | `{voices: [{id, name, language, natural}]}` |
+ * | `speechPrepare` | fetches the on-device recogniser's language pack if missing | `{}` |
+ * | `speechHear` | recognises 16 kHz mono audio on the phone | `{segments: [{startMs, endMs, text}]}` |
+ * | `speechSay` | speaks text into samples | `{pcm, sampleRate}` |
  *
  * No JavaScript calls it; the app shell does, from Rust. Commands arrive on
  * the main thread; anything slow (reading events, every Health Connect
@@ -67,6 +72,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val usage = UsageReader(context)
   private val health = Health(context)
+  private val speech = Speech(context, scope)
 
   /**
    * The app came to the front. If the guard should be running and is not
@@ -463,6 +469,121 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     }
     invoke.resolve(JSObject().put("inserted", inserted))
   }
+
+  // ----- Speech on the phone itself ------------------------------------------------
+
+  @Command
+  fun speechStatus(invoke: Invoke) {
+    scope.launch {
+      try {
+        invoke.resolve(
+          JSObject()
+            .put("hearing", availability(speech.hearingReason()))
+            .put("speaking", availability(speech.speakingReason())),
+        )
+      } catch (e: Exception) {
+        invoke.reject("Could not tell what speech this phone has: ${describe(e)}")
+      }
+    }
+  }
+
+  private fun availability(reason: String?): JSObject =
+    JSObject().put("available", reason == null).put("reason", reason ?: JSONObject.NULL)
+
+  @Command
+  fun speechVoices(invoke: Invoke) {
+    scope.launch {
+      try {
+        val voices = JSONArray()
+        for (v in speech.voices()) {
+          voices.put(
+            JSONObject()
+              .put("id", v.id)
+              .put("name", v.name)
+              .put("language", v.language)
+              .put("natural", v.natural),
+          )
+        }
+        invoke.resolve(JSObject().put("voices", voices))
+      } catch (e: SpeechException) {
+        invoke.reject(e.message, if (e.unsupported) UNSUPPORTED else null)
+      } catch (e: Exception) {
+        invoke.reject("Listing the phone's voices failed: ${describe(e)}")
+      }
+    }
+  }
+
+  @Command
+  fun speechPrepare(invoke: Invoke) {
+    val language = text(args(invoke), "language")
+    scope.launch {
+      try {
+        if (Build.VERSION.SDK_INT < 33) throw SpeechException("Speech recognition on the phone itself needs Android 13", unsupported = true)
+        speech.prepare(language)
+        invoke.resolve(JSObject())
+      } catch (e: SpeechException) {
+        invoke.reject(e.message, if (e.unsupported) UNSUPPORTED else null)
+      } catch (e: Exception) {
+        invoke.reject("Getting the phone's recogniser ready failed: ${describe(e)}")
+      }
+    }
+  }
+
+  /** `pcm` is base64 of 16 kHz mono 16-bit little-endian samples. */
+  @Command
+  fun speechHear(invoke: Invoke) {
+    val args = args(invoke)
+    val pcm = text(args, "pcm")
+    val language = text(args, "language")
+    val expect = args.optJSONArray("expect")?.let { list ->
+      (0 until list.length()).mapNotNull { list.optString(it, "").takeIf { w -> w.isNotBlank() } }
+    } ?: emptyList()
+    scope.launch {
+      try {
+        if (Build.VERSION.SDK_INT < 33) throw SpeechException("Speech recognition on the phone itself needs Android 13", unsupported = true)
+        val samples = try {
+          SpeechCodec.samplesOf(java.util.Base64.getDecoder().decode(pcm ?: ""))
+        } catch (e: IllegalArgumentException) {
+          throw SpeechException("The audio to hear was not 16-bit samples in base64")
+        }
+        val segments = JSONArray()
+        for (seg in speech.hear(samples, language, expect)) {
+          segments.put(JSONObject().put("startMs", seg.startMs).put("endMs", seg.endMs).put("text", seg.text))
+        }
+        invoke.resolve(JSObject().put("segments", segments))
+      } catch (e: SpeechException) {
+        invoke.reject(e.message, if (e.unsupported) UNSUPPORTED else null)
+      } catch (e: Exception) {
+        invoke.reject("Hearing on the phone failed: ${describe(e)}")
+      }
+    }
+  }
+
+  @Command
+  fun speechSay(invoke: Invoke) {
+    val args = args(invoke)
+    val words = text(args, "text") ?: ""
+    val voice = text(args, "voice")
+    val speed = args.optDouble("speed", 1.0).toFloat()
+    scope.launch {
+      try {
+        val (samples, rate) = speech.say(words, voice, speed)
+        invoke.resolve(
+          JSObject()
+            .put("pcm", java.util.Base64.getEncoder().encodeToString(SpeechCodec.bytesOf(samples)))
+            .put("sampleRate", rate),
+        )
+      } catch (e: SpeechException) {
+        invoke.reject(e.message, if (e.unsupported) UNSUPPORTED else null)
+      } catch (e: Exception) {
+        invoke.reject("Speaking on the phone failed: ${describe(e)}")
+      }
+    }
+  }
+
+  /** A text argument; none when absent, `null` or blank. */
+  private fun text(args: JSObject, name: String): String? =
+    if (args.isNull(name)) null else args.optString(name, "").takeIf { it.isNotBlank() }
 
   // ----- Helpers -------------------------------------------------------------------
 

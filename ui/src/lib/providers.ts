@@ -596,10 +596,13 @@ export function slotModel(settings: ModelSettings, slot: SlotId): string | null 
     case 'decision':
       return settings.decision?.model ?? null
     case 'speech':
-      return settings.speech?.transcriber.model ?? null
+      return settings.speech?.transcriber.type === 'builtin'
+        ? null
+        : (settings.speech?.transcriber.model ?? null)
     case 'voice': {
       const s = settings.voice?.synthesiser
       if (!s) return null
+      if (s.type === 'builtin') return null
       return s.type === 'local' ? s.voice : s.model
     }
     case 'image':
@@ -622,11 +625,12 @@ export function withSlotModel(settings: ModelSettings, slot: SlotId, model: stri
       if (next.decision) next.decision.model = model
       break
     case 'speech':
-      if (next.speech) next.speech.transcriber.model = model
+      if (next.speech && next.speech.transcriber.type !== 'builtin')
+        next.speech.transcriber.model = model
       break
     case 'voice': {
       const s = next.voice?.synthesiser
-      if (s && s.type !== 'local') {
+      if (s && s.type !== 'local' && s.type !== 'builtin') {
         s.model = model
       }
       break

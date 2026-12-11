@@ -336,22 +336,29 @@ impl Service {
     /// Start dictating: the chosen speech model behind a detector tuned for
     /// dictation. Refuses, in a sentence, when listening is not set up.
     pub async fn dictation_open(self: &Arc<Self>) -> CommandResult<DictationLink> {
-        self.dictation_open_from(crate::speech::access::HeardFrom::ThisComputer).await
+        self.dictation_open_from(
+            crate::speech::access::HeardFrom::ThisComputer,
+            &crate::speech::access::ClientSpeech::default(),
+        )
+        .await
     }
 
     /// [`Service::dictation_open`], for what is heard `from` somewhere other
     /// than this computer's own microphone -- the person's desktop connected
     /// from another computer, through `jatayu-server`'s `/v1/dictation`,
-    /// whose own Settings decide how strictly their voice is checked.
+    /// whose own Settings decide how strictly their voice is checked, and
+    /// what hears it (`client`).
     pub async fn dictation_open_from(
         self: &Arc<Self>,
         from: crate::speech::access::HeardFrom,
+        client: &crate::speech::access::ClientSpeech,
     ) -> CommandResult<DictationLink> {
         let live = self
-            .live_transcription(
+            .client_transcription(
                 crate::speech::detect::Tuning::DICTATION,
                 crate::speech::expect::Occasion::Dictation,
                 from,
+                client,
             )
             .await?;
         Ok(spawn(live))

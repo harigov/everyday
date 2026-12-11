@@ -54,9 +54,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macOS 26's runner for its Xcode: older ones leave Apple's
+          # recogniser out of `jatayu-apple-speech`.
           - name: macos
             title: macOS
-            os: macos-15
+            os: macos-26
             archive: sherpa-onnx-v{version}-osx-arm64-static-lib.tar.bz2
           - name: windows
             title: Windows
@@ -114,9 +116,31 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked -p jatayu-app --all-targets -- -D warnings
 
+  # What the clippy above cannot say: that the Swift links, and that a Mac says
+  # a sentence and hears it back. Small and quick -- none of the app is in it.
+  apple-speech:
+    name: Apple's recogniser and voices
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install --profile minimal --no-self-update
+          rustc --version
+          xcodebuild -version
+          sw_vers
+
+      - name: Say a sentence and hear it
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+        run: cargo test --locked -p jatayu-apple-speech -- --nocapture
+
   ios:
     name: iOS
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       # What `cargo tauri ios build` reads from `tauri.conf.json` and hands
@@ -144,8 +168,8 @@ jobs:
           key: platforms-cargo-ios-${{ hashFiles('Cargo.lock') }}
           restore-keys: platforms-cargo-ios-
 
-      # The build scripts compile the plugin's Swift (`jatayu-phone/ios`) as
-      # part of this; the app's Xcode project and its extensions are not.
+      # The build scripts compile the plugin's Swift (`jatayu-phone/ios`) and
+      # the speech crate's (`jatayu-apple-speech/swift`) as part of this; the app's Xcode project and its extensions are not.
       - name: Clippy
         run: cargo clippy --locked --target aarch64-apple-ios -p jatayu-app -- -D warnings
 
@@ -187,13 +211,16 @@ jobs:
 
       # TAURI_ANDROID_PROJECT_PATH has tauri's build script write the Gradle
       # settings naming every plugin's Android library, which the next step
-      # builds one of. `cargo tauri android build` sets it; a bare check does
+      # builds one of, and TAURI_ANDROID_PACKAGE_UNESCAPED is what it names the
+      # app in them. `cargo tauri android build` sets both; a bare check does
       # not.
       - name: Clippy
         run: |
           set -euo pipefail
           . scripts/android-env.sh
           export TAURI_ANDROID_PROJECT_PATH="$PWD/crates/jatayu-app/gen/android"
+          TAURI_ANDROID_PACKAGE_UNESCAPED=$(jq -r .identifier crates/jatayu-app/tauri.conf.json)
+          export TAURI_ANDROID_PACKAGE_UNESCAPED
           cargo clippy --locked --target aarch64-linux-android -p jatayu-app -- -D warnings
 
       # Compiles the plugin's Kotlin and runs its unit tests, which need no

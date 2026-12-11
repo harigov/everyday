@@ -1,0 +1,33 @@
+[package]
+name = "jatayu-apple-speech"
+description = "The speech recogniser and voices macOS and iOS come with, for Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# An empty crate anywhere but on Apple's systems, where it is a small Swift
+# package (`swift/`) and the Rust that calls it. It knows nothing of vaults,
+# services or windows; `jatayu-app/src/device_speech/apple.rs` is what makes
+# it one of the engines in Settings.
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.53.1", features = ["sync", "time"] }
+
+# The host's own `cfg`, as for any build script: only a Mac builds for macOS
+# or iOS, so nothing else has any use for this.
+[target.'cfg(target_os = "macos")'.build-dependencies]
+swift-rs = { version = "1.0.8", features = ["build"] }
+
+[dev-dependencies]
+tokio = { version = "1.53.1", features = ["rt-multi-thread"] }
+
+# A harness of its own, because the main thread has to be given to Apple's
+# main queue while the test runs on another. See the file.
+[[test]]
+name = "round_trip"
+harness = false

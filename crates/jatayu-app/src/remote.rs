@@ -589,20 +589,23 @@ impl Session {
     }
 
     /// Start dictating, wherever the vault is: the speech models of the
-    /// computer holding it, this computer's microphone either way.
+    /// computer holding it unless this device chose its own
+    /// ([`crate::device_speech`]), this computer's microphone either way.
     pub async fn dictation_open(
         &self,
         opts: jatayu_service::speech::SpeechOpts,
     ) -> CommandResult<jatayu_service::speech::dictate::DictationLink> {
         match self {
             Session::Local(service) => service.dictation_open().await,
-            Session::Remote(remote) => remote.client.dictation_open(opts).await,
+            Session::Remote(remote) => {
+                remote.client.dictation_open(opts, crate::device_speech::choice()).await
+            }
         }
     }
 
     /// Read `source` aloud from sentence `from` (0 is the top), wherever the
-    /// vault is: the voice of the computer holding it, this computer's
-    /// speakers either way.
+    /// vault is: the voice of the computer holding it unless this device chose
+    /// its own, this computer's speakers either way.
     pub async fn listen_open(
         &self,
         source: jatayu_service::listen::ListenSource,
@@ -611,7 +614,10 @@ impl Session {
     ) -> CommandResult<jatayu_service::listen::ListenOpened> {
         match self {
             Session::Local(service) => service.listen_open_from(source, speed, from as usize).await,
-            Session::Remote(remote) => remote.client.listen_open(source, speed, from).await,
+            Session::Remote(remote) => {
+                let device = crate::device_speech::choice();
+                remote.client.listen_open(source, speed, from, device).await
+            }
         }
     }
 

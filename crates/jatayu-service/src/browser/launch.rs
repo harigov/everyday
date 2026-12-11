@@ -108,6 +108,7 @@ fn is_snap(path: &Path) -> bool {
 /// disk the administrator can read. It wins over the snap's place; a snap
 /// browser that cannot write there fails to start, which is the safe way to
 /// fail.
+#[cfg(unix)]
 fn profile_root(executable: &Path, scratch: Option<&Path>) -> PathBuf {
     if let Some(scratch) = scratch {
         return scratch.to_path_buf();
@@ -123,6 +124,7 @@ fn profile_root(executable: &Path, scratch: Option<&Path>) -> PathBuf {
 
 /// The prefix every profile directory's name starts with, so a sweep can
 /// find ones a crash left behind.
+#[cfg(unix)]
 const PROFILE_PREFIX: &str = "jatayu-browser-";
 
 /// The command-line switches every session starts with. See the module doc
@@ -402,6 +404,7 @@ pub fn launch_in(
 /// Remove profiles left behind by a process that has gone -- one that
 /// crashed, or quit with a browser open -- and any of ours older than a day.
 /// A profile's name carries the id of the process that made it.
+#[cfg(unix)]
 fn sweep(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     let day = std::time::Duration::from_secs(24 * 60 * 60);
@@ -433,15 +436,11 @@ fn alive(pid: u32) -> bool {
     found || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-#[cfg(not(unix))]
-fn alive(_pid: u32) -> bool {
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_profile_whose_process_has_gone_is_swept_and_a_live_ones_is_kept() {
         let root = tempfile::tempdir().unwrap();

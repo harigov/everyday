@@ -48,6 +48,7 @@ pub mod control;
 pub mod desk;
 pub mod dictation;
 pub mod discovery;
+pub mod engine;
 pub mod extension;
 pub mod frames;
 pub mod health;
