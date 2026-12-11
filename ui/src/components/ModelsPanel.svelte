@@ -924,6 +924,44 @@
   }
 </script>
 
+<!-- The kit, wherever speech is chosen: for the vault, or for this device alone. -->
+{#snippet speechKitRow()}
+  {#if speechKit}
+    {@const kit = speechKit}
+    <div class="model-row">
+      <div class="model-text">
+        <b>Speech kit</b>
+        <small>{kit.description} · {humanBytes(kit.bytes)}</small>
+        {#if kit.error}<small class="failed">The download failed: {kit.error}</small>{/if}
+      </div>
+      {#if kit.progress}
+        <div class="model-progress">
+          <Meter
+            label="Downloading"
+            value={kit.progress.done / kit.progress.total}
+            note={`${humanBytes(kit.progress.done)} of ${humanBytes(kit.progress.total)}`}
+          />
+          <button class="btn" onclick={() => void onLocal(() => models.cancelSpeech(kit.id))}
+            >Cancel</button
+          >
+        </div>
+      {:else if kit.installed}
+        <button class="btn" onclick={() => void onLocal(() => models.deleteSpeech(kit.id))}
+          >Delete</button
+        >
+      {:else}
+        <button class="btn" onclick={() => void onLocal(() => models.downloadSpeech(kit.id))}
+          >Download</button
+        >
+      {/if}
+    </div>
+    <p class="hint">
+      Needed whichever way speech becomes text: it finds the speech in a call before anything is
+      transcribed, and tells voices apart.
+    </p>
+  {/if}
+{/snippet}
+
 {#if !models.supported}
   <p class="hint">
     This vault's storage does not carry the assistant, so there is no model to configure. A SQLite
@@ -1343,42 +1381,7 @@
             t.type === 'google' ||
             (t.type === 'compatible' && !!endpoint && !isLoopback(endpoint))}
 
-          {#if speechKit}
-            {@const kit = speechKit}
-            <div class="model-row">
-              <div class="model-text">
-                <b>Speech kit</b>
-                <small>{kit.description} · {humanBytes(kit.bytes)}</small>
-                {#if kit.error}<small class="failed">The download failed: {kit.error}</small>{/if}
-              </div>
-              {#if kit.progress}
-                <div class="model-progress">
-                  <Meter
-                    label="Downloading"
-                    value={kit.progress.done / kit.progress.total}
-                    note={`${humanBytes(kit.progress.done)} of ${humanBytes(kit.progress.total)}`}
-                  />
-                  <button
-                    class="btn"
-                    onclick={() => void onLocal(() => models.cancelSpeech(kit.id))}>Cancel</button
-                  >
-                </div>
-              {:else if kit.installed}
-                <button class="btn" onclick={() => void onLocal(() => models.deleteSpeech(kit.id))}
-                  >Delete</button
-                >
-              {:else}
-                <button
-                  class="btn"
-                  onclick={() => void onLocal(() => models.downloadSpeech(kit.id))}>Download</button
-                >
-              {/if}
-            </div>
-            <p class="hint">
-              Needed whichever way speech becomes text: it finds the speech in a call before
-              anything is transcribed, and tells voices apart.
-            </p>
-          {/if}
+          {@render speechKitRow()}
 
           <div class="presets" role="group" aria-label="Where speech becomes text">
             {#if models.localSpeech || t.type === 'local'}
@@ -1588,7 +1591,9 @@
           </div>
         {/if}
       </section>
-      {#if onDevice}<DeviceSpeechCard kind="speech" />{/if}
+      {#if onDevice}
+        <DeviceSpeechCard kind="speech" kit={draft.speech ? undefined : speechKitRow} />
+      {/if}
     {/if}
 
     {#if sub === 'voice'}

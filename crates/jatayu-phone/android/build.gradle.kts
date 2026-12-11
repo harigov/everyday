@@ -23,6 +23,7 @@ android {
     defaultConfig {
         minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -57,4 +58,8 @@ dependencies {
     // Android's org.json is a stub under JVM tests; the limits arrive as
     // JSON, so the tests need the real thing.
     testImplementation("org.json:json:20240303")
+    // `SpeechDeviceTest`, on a phone or an emulator.
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

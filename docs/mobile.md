@@ -331,6 +331,14 @@ microphone audio up as 16 kHz PCM, the voice's audio and the session's events
 down. The computer's models hear and speak; the phone needs none. A desktop
 window looking at another computer's vault talks the same way now.
 
+A phone can use its own instead: "On this phone", in Settings → Models, chooses
+the recogniser and the voice Android or iOS comes with, for this phone alone. The session still runs on the computer, which asks the phone
+to hear or say each piece over the same socket
+(`crates/jatayu-server/src/engine.rs`). On Android the engines are
+`SpeechRecognizer.createOnDeviceSpeechRecognizer` and `TextToSpeech`'s offline
+voices (`Speech.kt` in `crates/jatayu-phone/android`); on an iPhone,
+`crates/jatayu-apple-speech`. See `docs/plans/platforms-and-builtin-speech.md`.
+
 What differs from a session at the computer (`Service::voice_open_remote`):
 the device needs the agent scope; nothing of the computer's desktop is offered
 (the person is not at it); what is heard is never checked against the owner's
@@ -371,6 +379,20 @@ sink_name=ky_emu_out`, and `ky_emu_in`), and the emulator started with
 -allow-host-audio`. The headless emulator (`-no-window`) is built without
 PulseAudio, so for audio run the windowed one under `xvfb-run` with `-gpu
 swiftshader_indirect`.
+
+### Testing the phone's own speech
+
+```sh
+. scripts/android-env.sh
+cd crates/jatayu-app/gen/android
+./gradlew :tauri-plugin-jatayu-phone:connectedDebugAndroidTest
+```
+
+`SpeechDeviceTest.kt` has the phone say a sentence into a file and its own
+recogniser read it back, so it needs no sound and no microphone, and the
+headless emulator will do (a Google image: the engines are Google's). Let a
+newly started emulator settle first. For its first few minutes it is busy
+setting itself up, and the voice then answers later than `Speech.kt` waits.
 
 ## iOS
 
@@ -457,11 +479,11 @@ Not yet: hardware (an Apple developer account to install it), a spoken turn
 Wi-Fi rather than this machine's loopback (which is when iOS asks about the
 local network), and signing for TestFlight.
 
-The phone's own half on an iPhone -- the plugin's Swift, the three Screen
-Time extensions, the entitlements -- is written but has never been built:
-it was written on Linux, where no Swift for iOS compiles. Its first build
-on a Mac is the first check it gets, and Screen Time's parts need a real
-iPhone besides (below).
+The phone's own half on an iPhone was written on Linux, where no Swift for iOS
+compiles. The plugin's Swift and the speech crate's are compiled by the iOS job
+of `platforms.yml`, and have not been run. The three Screen Time extensions and
+the entitlements have never been built: their first build on a Mac is the first
+check they get, and Screen Time's parts need a real iPhone besides (below).
 
 ## App usage, the focus guard and health data
 

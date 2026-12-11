@@ -22,7 +22,8 @@
   }
 
   async function save(choice: DeviceSpeech) {
-    shared.view = await api.setDeviceSpeech(choice)
+    // A plain copy: what was not picked again is still the view's own.
+    shared.view = await api.setDeviceSpeech($state.snapshot(choice))
   }
 </script>
 
@@ -31,6 +32,7 @@
   // It is the device's own setting, so it saves at once when something is
   // picked and is no part of the Models page's Save.
 
+  import type { Snippet } from 'svelte'
   import {
     SAME,
     pickBuiltinVoice,
@@ -48,7 +50,15 @@
   import { errorMessage, handle, isLocked } from '../lib/errors'
   import { models } from '../lib/models.svelte'
 
-  let { kind }: { kind: 'speech' | 'voice' } = $props()
+  let {
+    kind,
+    kit,
+  }: {
+    kind: 'speech' | 'voice'
+    /** The speech kit and its download, when the card above is off and does
+     *  not show it: listening needs it whatever turns speech into text. */
+    kit?: Snippet
+  } = $props()
 
   const view = $derived(shared.view)
   const device = $derived(view?.device ?? 'device')
@@ -176,6 +186,7 @@
         {#if value === 'builtin'}
           <p class="hint">Nothing leaves this {device}.</p>
         {/if}
+        {@render kit?.()}
       {:else}
         {#if synth?.type === 'builtin'}
           <label class="setting">

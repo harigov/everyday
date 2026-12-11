@@ -35,24 +35,26 @@ struct Android {
 
 impl Android {
     /// Ask the phone what it can do, and keep the answer: the trait asks
-    /// without waiting.
+    /// without waiting. Asked again for a while when it does not say, since
+    /// the app's own window may not be there yet as it starts.
     async fn look(&self) {
-        let status =
-            ask(
-                &self.app,
-                Some(NATIVE_LIMIT),
-                |app| async move { app.phone().speech_status().await },
-            )
+        for wait in [0, 1, 3, 10, 30] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            let status = ask(&self.app, Some(NATIVE_LIMIT), |app| async move {
+                app.phone().speech_status().await
+            })
             .await;
-        let found = match status {
-            Ok(status) => (availability(status.hearing), availability(status.speaking)),
-            Err(e) => {
-                tracing::warn!(error = %e, "device speech: the phone did not say what it can do");
-                let no = || Availability::no("the phone did not say whether it can");
-                (no(), no())
+            match status {
+                Ok(status) => {
+                    let found = (availability(status.hearing), availability(status.speaking));
+                    *self.can.write().unwrap_or_else(|e| e.into_inner()) = Some(found);
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "device speech: the phone did not say what it can do");
+                }
             }
-        };
-        *self.can.write().unwrap_or_else(|e| e.into_inner()) = Some(found);
+        }
     }
 
     fn can(&self) -> (Availability, Availability) {
