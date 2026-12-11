@@ -2,7 +2,7 @@
   // The setup wizard's shell: where you are, the step itself, and the three
   // ways out of it -- Back, "Skip this step", "Skip setup". Each step draws
   // its own primary button, because only it knows when what it set is kept.
-  import { onboarding, STEPS, type StepId } from '../../lib/onboarding.svelte'
+  import { onboarding, type StepId } from '../../lib/onboarding.svelte'
   import { phone, back } from '../../lib/phone.svelte'
   import Logo from '../Logo.svelte'
   import Icon from '../Icon.svelte'
@@ -26,12 +26,15 @@
 
   const step: StepId = $derived(onboarding.step)
   const View = $derived(STEP_VIEWS[step])
-  const at = $derived(STEPS.findIndex((s) => s.id === step))
-  const title = $derived(STEPS[at]?.title ?? '')
-  const label = $derived(STEPS[at]?.label ?? '')
+  // The steps this person is shown: Accounts drops out when neither Mail nor
+  // the Calendar was picked.
+  const shown = $derived(onboarding.shown)
+  const at = $derived(shown.findIndex((s) => s.id === step))
+  const title = $derived(shown[at]?.title ?? '')
+  const label = $derived(shown[at]?.label ?? '')
   /** Where the shell's Back goes, named, so it is not mistaken for the
    *  interview's own Back between questions. */
-  const previous = $derived(at > 0 ? STEPS[at - 1] : undefined)
+  const previous = $derived(at > 0 ? shown[at - 1] : undefined)
 
   // A phone shows "Step N of 6" and keeps the list of steps behind a tap.
   let listOpen = $state(false)
@@ -80,7 +83,7 @@
         aria-controls="setup-steps"
         onclick={() => (listOpen = !listOpen)}
       >
-        <span>Step {at + 1} of {STEPS.length} · {label}</span>
+        <span>Step {at + 1} of {shown.length} · {label}</span>
         <span class="chev" class:open={listOpen}><Icon name="chevron" size={14} /></span>
       </button>
       <div
@@ -88,15 +91,15 @@
         role="progressbar"
         aria-label="Setup progress"
         aria-valuemin="1"
-        aria-valuemax={STEPS.length}
+        aria-valuemax={shown.length}
         aria-valuenow={at + 1}
       >
-        <span style:width="{((at + 1) / STEPS.length) * 100}%"></span>
+        <span style:width="{((at + 1) / shown.length) * 100}%"></span>
       </div>
     </div>
 
     <ol class="progress" class:open={listOpen} id="setup-steps" aria-label="Setup steps">
-      {#each STEPS as s (s.id)}
+      {#each shown as s (s.id)}
         {@const st = stepState(s.id)}
         <li>
           <button

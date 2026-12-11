@@ -695,7 +695,7 @@
                     >
                       <Icon name="download" size={13} />
                     </button>
-                    {#if app.supportsFiles}
+                    {#if app.canShow('files')}
                       <button
                         class="chip-files"
                         disabled={filing.has(key)}
@@ -707,7 +707,7 @@
                       </button>
                     {/if}
                   </span>
-                {:else if a.available && app.supportsFiles}
+                {:else if a.available && app.canShow('files')}
                   <!-- The whole chip saves it, as it does without Files; the
                        icon beside it keeps it in Files instead. -->
                   <span class="chip split">
@@ -869,7 +869,7 @@
       index={open.index}
       {dark}
       onsave={(a: MailAttachment) => save(message, a)}
-      onfiles={app.supportsFiles ? (a: MailAttachment) => saveToFiles(message, a) : undefined}
+      onfiles={app.canShow('files') ? (a: MailAttachment) => saveToFiles(message, a) : undefined}
       onclose={() => (viewing = null)}
     />
   {/if}

@@ -429,7 +429,7 @@
         icon: 'people',
         run: () => void feed.openDiscussion(story.id),
       },
-      {
+      app.canShow('library') && {
         label: shelved.has(story.id) ? 'In the Library' : 'Add to Library',
         icon: 'book',
         disabled: shelved.has(story.id),
@@ -553,16 +553,18 @@
         <Icon name="tick" size={15} />
         {story.read ? 'Mark unread' : 'Mark read'}
       </button>
-      <button
-        class="btn btn-outline"
-        class:on={shelved.has(story.id)}
-        disabled={shelved.has(story.id)}
-        title="Put it on the Library's Articles shelf (L)"
-        onclick={() => void addToLibrary()}
-      >
-        <Icon name="book" size={15} />
-        {shelved.has(story.id) ? 'In the Library' : 'Add to Library'}
-      </button>
+      {#if app.canShow('library')}
+        <button
+          class="btn btn-outline"
+          class:on={shelved.has(story.id)}
+          disabled={shelved.has(story.id)}
+          title="Put it on the Library's Articles shelf (L)"
+          onclick={() => void addToLibrary()}
+        >
+          <Icon name="book" size={15} />
+          {shelved.has(story.id) ? 'In the Library' : 'Add to Library'}
+        </button>
+      {/if}
       {#if !story.expired}
         <button
           class="btn btn-outline"

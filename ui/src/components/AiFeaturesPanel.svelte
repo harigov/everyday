@@ -581,7 +581,7 @@
    *  the vault carries none, the computer's keys where there is no shell. */
   const subs = $derived(
     [
-      { id: 'mail' as Sub, label: 'Mail', show: app.supportsMail },
+      { id: 'mail' as Sub, label: 'Mail', show: app.canShow('mail') },
       { id: 'apps' as Sub, label: 'In the apps', show: true },
       {
         id: 'computer' as Sub,

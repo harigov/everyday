@@ -411,6 +411,11 @@ pub(super) struct ConfirmGate {
     /// and written by [`ConfirmGate::always_allow`]; behind a mutex for the
     /// reason `provenance` is, and never held across an `await`.
     pub(super) safe_sites: Arc<Mutex<Vec<String>>>,
+    /// Hosts a model has vouched for this turn ([`vetting`]): counted as
+    /// [`Self::safe_sites`] are by the page rule, and never saved -- the
+    /// person's own list is theirs to change. Written by
+    /// [`ConfirmGate::vet`], read by [`ConfirmGate::on_safe_site`].
+    pub(super) vouched_sites: Arc<Mutex<Vec<String>>>,
     /// The sites `search_site` searches, as this turn's tools were built
     /// with them ([`jatayu_core::agent::desk::all_sites`] of the same
     /// settings): so the address a question shows is the address the tool

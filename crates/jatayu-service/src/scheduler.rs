@@ -1086,11 +1086,17 @@ async fn run_brief(
     if spec.brief == BriefKind::Podcast
         && digest.podcast.as_ref().is_none_or(|p| p.stories.is_empty())
     {
-        let mut reason =
-            "nothing new has arrived in the Feed since the last daily podcast".to_string();
-        if !digest.gaps.is_empty() {
-            reason.push_str(&format!(" ({})", digest.gaps.join("; ")));
-        }
+        // No podcast at all is the Feed switched off, which the gaps say.
+        let reason = if digest.podcast.is_none() && !digest.gaps.is_empty() {
+            digest.gaps.join("; ")
+        } else if digest.gaps.is_empty() {
+            "nothing new has arrived in the Feed since the last daily podcast".to_string()
+        } else {
+            format!(
+                "nothing new has arrived in the Feed since the last daily podcast ({})",
+                digest.gaps.join("; ")
+            )
+        };
         match queued {
             Some(run) => skip_queued(service, vault, run, &reason).await,
             None => skip_dream(service, vault, routine, slot, &reason).await,

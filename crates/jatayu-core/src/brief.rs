@@ -320,6 +320,20 @@ pub enum BriefSection {
 }
 
 impl BriefSection {
+    /// The app this section is about, as [`crate::agent::tools::Domain::app`]
+    /// names apps: a section about one the person switched off is left out of
+    /// every brief ([`digest`]), as the app is left out of everything else.
+    /// `None` for a section every brief may have.
+    pub fn app(self) -> Option<&'static str> {
+        match self {
+            BriefSection::Schedule => Some("calendar"),
+            BriefSection::Tasks => Some("todo"),
+            BriefSection::Mail => Some("mail"),
+            BriefSection::Reading => Some("feed"),
+            _ => None,
+        }
+    }
+
     pub const ALL: [BriefSection; 12] = [
         BriefSection::Review,
         BriefSection::Week,
@@ -2578,11 +2592,38 @@ fn plain(line: &str) -> String {
 /// mail. Everything here is a query the rest of the vault already answers; a
 /// section whose query fails is left empty rather than failing the brief.
 pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> Result<BriefDigest> {
+    // A section about an app the person switched off is left out, as the
+    // app is everywhere else: see `BriefSection::app`.
+    let off = vault.apps_off();
+    let trimmed;
+    let spec = if off.is_empty() {
+        spec
+    } else {
+        let mut kept = spec.clone();
+        kept.sections.retain(|s| s.app().is_none_or(|app| !off.iter().any(|o| o == app)));
+        trimmed = kept;
+        &trimmed
+    };
     let kind = spec.brief;
-    // The podcast reads the Feed, not the day.
+    let on = |app: &str| !off.iter().any(|o| o == app);
+    // The podcast reads the Feed, not the day. With the Feed switched off it
+    // has nothing to read, and the scheduler does not make an empty one.
     if kind == BriefKind::Podcast {
+        if !on("feed") {
+            return Ok(BriefDigest {
+                kind,
+                gaps: vec!["the Feed app is switched off".into()],
+                ..Default::default()
+            });
+        }
         return Ok(podcast_digest(vault, spec, now, extras));
     }
+    // What the sections below may read: the week ahead and the people on it
+    // come from the calendar and the tasks, which are left alone while their
+    // apps are switched off, as the sections named after them are.
+    let calendars = vault.supports_calendars() && on("calendar");
+    let task_list = vault.supports_tasks() && on("todo");
+    let news = vault.supports_news() && on("feed");
     let today = now.date();
     let out_of_range = |e: jiff::Error| crate::Error::Invalid(format!("a day out of range: {e}"));
     let ahead = match kind {
@@ -2609,7 +2650,7 @@ pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> R
 
     let wants = |s: BriefSection| spec.covers(s);
     let needs_events = wants(BriefSection::Schedule) || wants(BriefSection::People);
-    if needs_events && vault.supports_calendars() {
+    if needs_events && calendars {
         let events = events_on(vault, ahead, &own);
         d.blocks = blocks_on(vault, ahead);
         d.free = free_stretches(&events, &d.blocks, ahead, &zone, now.timestamp());
@@ -2620,7 +2661,7 @@ pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> R
     let mut later: Vec<BriefEvent> = Vec::new();
     if kind == BriefKind::Weekly
         && (wants(BriefSection::Week) || wants(BriefSection::People))
-        && vault.supports_calendars()
+        && calendars
     {
         let mut day = ahead;
         while day < until {
@@ -2631,7 +2672,7 @@ pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> R
             }
             later.extend(events);
         }
-        if wants(BriefSection::Week) && vault.supports_tasks() {
+        if wants(BriefSection::Week) && task_list {
             due_by_day(vault, &mut d.week);
         }
     }
@@ -2644,7 +2685,7 @@ pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> R
             d.free.clear();
         }
     }
-    if wants(BriefSection::Tasks) && vault.supports_tasks() {
+    if wants(BriefSection::Tasks) && task_list {
         let last = if kind == BriefKind::Weekly { until } else { ahead };
         tasks(vault, ahead, last, today, &mut d);
         d.time_sensitive = time_sensitive(vault, now.timestamp(), now.time_zone(), today);
@@ -2691,7 +2732,7 @@ pub fn digest(vault: &Vault, spec: &BriefSpec, now: &Zoned, extras: Extras) -> R
     if wants(BriefSection::Occasions) {
         d.occasions = occasions(vault, today, &vault.person_tz());
     }
-    if wants(BriefSection::Reading) && vault.supports_news() {
+    if wants(BriefSection::Reading) && news {
         d.stories = stories(vault, now);
     }
     if wants(BriefSection::Growth) {

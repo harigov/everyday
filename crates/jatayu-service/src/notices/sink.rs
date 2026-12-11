@@ -34,8 +34,20 @@ impl NoticeSink {
     }
 }
 
+impl NoticeSink {
+    /// Whether the person switched `app` off.
+    fn off(&self, app: &str) -> bool {
+        super::lock(&self.shared.apps_off).iter().any(|off| off == app)
+    }
+}
+
 impl EventSink for NoticeSink {
     fn notify(&self, notification: Notification) {
+        // About an app the person switched off: not shown, and not kept in
+        // the log either, which "what needs me?" reads back.
+        if switched_off(&notification, &super::lock(&self.shared.apps_off)) {
+            return;
+        }
         if !is_own(&notification) {
             let now = self.shared.now();
             let mut notice = notice_of(&notification, now);
@@ -64,11 +76,17 @@ impl EventSink for NoticeSink {
     }
 
     fn meeting_offer(&self, offer: MeetingOffer) {
-        self.inner.meeting_offer(offer);
+        // Meeting notes live in the Notes app: none offered while it is off.
+        if !self.off("notes") {
+            self.inner.meeting_offer(offer);
+        }
     }
 
     fn meeting_brief(&self, brief: jatayu_core::meeting::brief::MeetingBrief) {
-        self.inner.meeting_brief(brief);
+        // A brief before a meeting is the calendar's.
+        if !self.off("calendar") {
+            self.inner.meeting_brief(brief);
+        }
     }
 
     fn ring(&self, ring: crate::events::Ring) {
@@ -78,6 +96,18 @@ impl EventSink for NoticeSink {
     fn notice_router(&self) -> Option<usize> {
         Some(self.shared.address())
     }
+}
+
+/// Whether `notification` is about an app in `apps_off` -- see
+/// [`jatayu_core::notice::app_for_key`]. One the router raised itself is
+/// judged when it is recorded, not again here.
+pub(crate) fn switched_off(notification: &Notification, apps_off: &[String]) -> bool {
+    if apps_off.is_empty() || is_own(notification) {
+        return false;
+    }
+    let domain = notification.domain.map(|scope| scope.as_str());
+    jatayu_core::notice::app_for_key(notification.key.as_deref(), domain)
+        .is_some_and(|app| apps_off.iter().any(|off| off == app))
 }
 
 /// Whether `notification` is one the router raised itself for a notice it
@@ -118,4 +148,25 @@ pub(crate) fn notice_of(notification: &Notification, now: jiff::Timestamp) -> No
         notice = notice.with_key(key.clone());
     }
     notice
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notification_about_an_app_switched_off_is_held_back_and_the_rest_are_not() {
+        let off = vec!["mail".to_string(), "health".to_string()];
+        let mail = Notification::new(Level::Info, "New mail").key("mail-new:1");
+        let dose = Notification::new(Level::Info, "Time for a dose").key("dose:1");
+        let event = Notification::new(Level::Info, "Lunch in 10 minutes").key("event-soon:1");
+        let job = Notification::new(Level::Info, "Research done").key("job:1");
+        assert!(switched_off(&mail, &off));
+        assert!(switched_off(&dose, &off));
+        assert!(!switched_off(&event, &off), "the calendar is on");
+        assert!(!switched_off(&job, &off), "about no one app");
+        assert!(!switched_off(&mail, &[]), "nothing switched off");
+        let own = Notification::new(Level::Info, "New mail").key(format!("{OWN_KEY_PREFIX}1"));
+        assert!(!switched_off(&own, &off), "the router's own are judged when recorded");
+    }
 }

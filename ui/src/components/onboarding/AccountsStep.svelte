@@ -6,30 +6,61 @@
   // Outlook, an app password for the rest) are taught in one place. This step
   // only says what to expect before the sheet opens. Sync starts by itself
   // once an account is saved; nothing here waits for it.
+  //
+  // It asks only for what the Apps step kept: mailboxes, calendars or both (the
+  // wizard leaves it out when neither was picked), and a new account starts
+  // with just those ticked. Mail's categories are pruned here too, once there
+  // is a mailbox for them to sort.
   import { accounts } from '../../lib/accounts.svelte'
   import { app } from '../../lib/state.svelte'
+  import { errorMessage } from '../../lib/errors'
   import { panels } from '../../lib/panels.svelte'
-  import type { StepProps } from '../../lib/onboarding.svelte'
+  import { onboarding, type StepProps } from '../../lib/onboarding.svelte'
   import AddAccount from '../AddAccount.svelte'
   import Icon from '../Icon.svelte'
+  import MailCategories from './MailCategories.svelte'
 
   let { done }: StepProps = $props()
 
   let adding = $state(false)
   let busy = $state(false)
+  let error = $state<string | null>(null)
+  // Typed by what is called on it: `ReturnType<typeof Component>` reads as
+  // `any` to the linter.
+  let mailCats = $state<{ save: () => Promise<unknown> }>()
 
   void accounts.load()
 
   const list = $derived(accounts.list)
   const writable = $derived(app.status?.writable !== false)
+  const mail = $derived(onboarding.wantsMail)
+  const calendar = $derived(onboarding.wantsCalendar)
+  const sorting = $derived(mail && list.some((a) => a.services.mail))
+  const what = $derived(
+    mail && calendar ? 'mailboxes and calendars' : mail ? 'mailboxes' : 'calendars',
+  )
 
-  async function next() {
+  async function save(): Promise<boolean> {
     busy = true
+    error = null
     try {
-      await done()
+      await mailCats?.save()
+      return true
+    } catch (e) {
+      error = errorMessage(e)
+      return false
     } finally {
       busy = false
     }
+  }
+
+  async function next() {
+    if (await save()) await done()
+  }
+
+  // Settings takes the window, so what was chosen here is kept first.
+  async function moreInSettings() {
+    if (await save()) panels.openSettings('sorting')
   }
 
   // Leaves the wizard, so only on purpose: the wizard is kept where it is.
@@ -40,15 +71,15 @@
 
 <section class="step">
   <p class="lead">
-    Add the mailboxes and calendars you use and Jatayu reads them in the background, so your day
-    already has them in it. Nothing is sent or changed unless you ask.
+    Add the {what} you use and Jatayu reads them in the background, so your day already has them in it.
+    Nothing is sent or changed unless you ask.
   </p>
 
   {#if list.length > 0}
     <ul class="accounts" aria-label="Accounts added">
       {#each list as account (account.id)}
         <li>
-          <Icon name="mail" />
+          <Icon name={account.services.mail ? 'mail' : 'calendar'} />
           <span class="what">
             <b>{account.displayName || account.address}</b>
             {#if account.displayName}<small>{account.address}</small>{/if}
@@ -75,19 +106,32 @@
       <b>iCloud, Fastmail and Yahoo</b> use an app password: a second password you make in that service's
       settings, so your real one is never typed here.
     </p>
-    <p class="hint">
-      Calendars are chosen account by account, once it is added, in
-      <button class="linkish" onclick={settings}>Settings → Accounts</button>.
-    </p>
+    {#if calendar}
+      <p class="hint">
+        Calendars are chosen account by account, once it is added, in
+        <button class="linkish" onclick={settings}>Settings → Accounts</button>.
+      </p>
+    {/if}
   </div>
 
+  {#if sorting}
+    <MailCategories bind:this={mailCats} />
+    <div>
+      <button class="btn" disabled={busy} onclick={moreInSettings}>More in Settings</button>
+    </div>
+  {/if}
+
+  {#if error}<p class="error">{error}</p>{/if}
+
   <div class="save-row">
-    <button class="btn btn-primary" disabled={busy} onclick={next}>Continue</button>
+    <button class="btn btn-primary" disabled={busy} onclick={next}>
+      {busy ? 'Saving…' : 'Continue'}
+    </button>
   </div>
 </section>
 
 {#if adding}
-  <AddAccount onclose={() => (adding = false)} />
+  <AddAccount defaults={{ mail, calendar }} onclose={() => (adding = false)} />
 {/if}
 
 <style>

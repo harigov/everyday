@@ -372,7 +372,7 @@
           Answer now
         </button>
       {/if}
-      {#if noteId && app.supportsNotes}
+      {#if noteId && app.canShow('notes')}
         <button class="btn act btn-outline" onclick={() => void openNote()}>Open note</button>
       {/if}
       {#if job.conversationId}

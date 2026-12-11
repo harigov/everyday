@@ -1,23 +1,25 @@
 <script lang="ts">
   // The last screen: what was set up and what was passed over. Anything
   // skipped can be done from here, and otherwise waits on Home.
-  import { onboarding, STEPS, type StepId, type StepProps } from '../../lib/onboarding.svelte'
+  import { onboarding, type StepId, type StepProps } from '../../lib/onboarding.svelte'
 
   let { done }: StepProps = $props()
 
   const rows = $derived(
-    STEPS.filter((s) => s.id !== 'done').map((s) => ({
-      ...s,
-      kept: onboarding.progress.done.includes(s.id),
-    })),
+    onboarding.shown
+      .filter((s) => s.id !== 'done')
+      .map((s) => ({
+        ...s,
+        kept: onboarding.progress.done.includes(s.id),
+      })),
   )
 
   /** What each step was about, in the words a person would use. */
   const ABOUT: Record<StepId, string> = {
     ai: 'The models that think for you',
     you: 'What Jatayu knows about you',
-    accounts: 'Your mail and calendar',
-    apps: 'Which apps are on',
+    accounts: 'Your mail and calendars',
+    apps: 'The apps you use',
     devices: 'Your other devices and people',
     done: '',
   }

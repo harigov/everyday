@@ -1172,6 +1172,47 @@ pub fn source_for_key(key: Option<&str>, domain: Option<&str>) -> &'static str {
     }
 }
 
+/// The app a desktop notification is about, by its key and its domain as
+/// [`source_for_key`] reads them -- an interface section id, as
+/// [`crate::agent::tools::Domain::app`] names apps -- or `None` for one about
+/// no app in particular (a job, a routine, a backup, a sync failure, a
+/// timer). A notification about an app the person switched off is not shown:
+/// it would bring back what they put away.
+pub fn app_for_key(key: Option<&str>, domain: Option<&str>) -> Option<&'static str> {
+    let key = key.unwrap_or("").trim();
+    let by_key = match key.split(':').next().unwrap_or("") {
+        "mail" | "mail-new" | "mail-deadline" => Some("mail"),
+        "reminder" | "deadline" => Some("todo"),
+        "event-new" | "calendar-new" | "event-soon" => Some("calendar"),
+        "dose" | "health-stale" => Some("health"),
+        "meeting" | "meeting-expiry" => Some("notes"),
+        "money" => Some("money"),
+        "news" | "feed" => Some("feed"),
+        // About no one app: a timer, an account or a feed that will not
+        // sync, a job, a routine, a backup, a question, the router's own --
+        // and a message already sent that did not go, which the outbox still
+        // sends with Mail switched off, so the person must still hear of it.
+        "mail-send" | "timer" | "account" | "calendars" | "chat-untrusted" | "remote" | "job"
+        | "update" | "routine" | "backup" | "helpers" | "question" | "questions" | "ask"
+        | "confirm" | "contact" | "notice" => return None,
+        _ => None,
+    };
+    if by_key.is_some() {
+        return by_key;
+    }
+    match domain.unwrap_or("") {
+        "mail" => Some("mail"),
+        "calendars" => Some("calendar"),
+        "tasks" => Some("todo"),
+        "health" => Some("health"),
+        "meetings" => Some("notes"),
+        "money" => Some("money"),
+        "news" => Some("feed"),
+        "files" => Some("files"),
+        _ => None,
+    }
+}
+
 /// How much `source` matters now: the person's own choice, else the
 /// source's default.
 pub fn urgency_for(source_key: &str, settings: &NoticeSettings) -> Urgency {
@@ -2048,6 +2089,23 @@ mod tests {
     use crate::agent::{AgentSettings, QuietHours};
     use Channel::{Call, Chat, Desktop, Email, Panel, Push, Thread, Voice};
     use Urgency::{Critical, High, Low, Normal};
+
+    #[test]
+    fn a_notification_names_the_app_it_is_about_and_none_for_the_rest() {
+        assert_eq!(app_for_key(Some("mail-new:abc"), Some("mail")), Some("mail"));
+        assert_eq!(app_for_key(Some("reminder:1"), None), Some("todo"));
+        assert_eq!(app_for_key(Some("event-soon:x"), None), Some("calendar"));
+        assert_eq!(app_for_key(Some("meeting:x"), None), Some("notes"));
+        assert_eq!(app_for_key(Some("dose:x"), Some("health")), Some("health"));
+        assert_eq!(app_for_key(Some("thread:9"), Some("mail")), Some("mail"), "by its domain");
+        assert_eq!(app_for_key(None, Some("news")), Some("feed"));
+        for none in
+            ["job:1", "routine:2", "backup", "timer:3", "account:4", "notice:5", "mail-send:6"]
+        {
+            assert_eq!(app_for_key(Some(none), Some("mail")), None, "{none}");
+        }
+        assert_eq!(app_for_key(None, None), None);
+    }
 
     fn now() -> Timestamp {
         "2026-12-03T15:00:00Z".parse().unwrap()

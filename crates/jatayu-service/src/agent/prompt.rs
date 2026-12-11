@@ -485,8 +485,11 @@ pub(super) fn build(
     let money_offered = available.iter().any(|t| t.domain == tools::Domain::Money);
     let health_offered = available.iter().any(|t| t.domain == tools::Domain::Health);
     let research_offered = available.iter().any(|t| t.name == START_RESEARCH);
+    // Not "set up" once the person has switched Mail off: the assistant is
+    // then told nothing of mail, not where its switch is.
     let mail_set_up = vault.supports_mail()
         && vault.supports_accounts()
+        && !vault.app_off("mail")
         && vault.accounts().is_ok_and(|accounts| accounts.iter().any(|a| a.services.mail));
     let can_read_skills = available.iter().any(|t| t.name == "read_skill");
     let calendar_offered = available.iter().any(|t| t.name == "create_event");
@@ -1350,25 +1353,31 @@ pub(super) fn prompt_context_withholding(
     kept_from: &[tools::Domain],
     may_look_at_files: bool,
 ) -> jatayu_core::agent::PromptContext {
-    let allowed = |domain: tools::Domain| !kept_from.contains(&domain);
+    // Kept from this caller, or in an app the person switched off -- whose
+    // tools are not offered either (`tools::Domain::app`), so naming it would
+    // only invite a question about something they put away.
+    let off = vault.apps_off();
+    let allowed = |domain: tools::Domain| {
+        !kept_from.contains(&domain) && domain.app().is_none_or(|app| !off.iter().any(|o| o == app))
+    };
     let mut apps = vec!["a journal"];
     let mut add = |has: bool, app: &'static str| {
         if has {
             apps.push(app);
         }
     };
-    add(vault.supports_notes(), "notes");
-    add(vault.supports_tasks(), "tasks and projects");
-    add(vault.supports_calendars(), "a calendar");
-    add(vault.supports_mail(), "mail");
-    add(vault.supports_meetings(), "meetings");
+    add(vault.supports_notes() && allowed(tools::Domain::Notes), "notes");
+    add(vault.supports_tasks() && allowed(tools::Domain::Tasks), "tasks and projects");
+    add(vault.supports_calendars() && allowed(tools::Domain::Calendars), "a calendar");
+    add(vault.supports_mail() && allowed(tools::Domain::Mail), "mail");
+    add(vault.supports_meetings() && allowed(tools::Domain::Meetings), "meetings");
     add(vault.supports_purpose(), "areas and goals");
     add(vault.supports_trackers(), "habits and trackers");
     add(vault.supports_library(), "a library");
     add(vault.supports_health() && allowed(tools::Domain::Health), "health records");
     add(vault.supports_money() && allowed(tools::Domain::Money), "money");
     add(vault.supports_files() && allowed(tools::Domain::Files) && may_look_at_files, "files");
-    add(vault.supports_news(), "the Feed");
+    add(vault.supports_news() && allowed(tools::Domain::News), "the Feed");
     jatayu_core::agent::PromptContext {
         apps: apps.into_iter().map(String::from).collect(),
         priorities: priorities_withholding(vault, kept_from),

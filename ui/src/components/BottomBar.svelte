@@ -45,7 +45,7 @@
   }
 
   function pick(section: Section) {
-    if (editing) phoneBar.toggle(section)
+    if (editing) phoneBar.toggle(section, (s) => app.canShow(s))
     else open(section)
   }
 </script>
@@ -112,7 +112,7 @@
           style:--app="var(--app-{id})"
           aria-pressed={editing ? pinned : undefined}
           aria-current={on ? 'page' : undefined}
-          disabled={editing && !pinned && phoneBar.apps.length >= BAR_SIZE}
+          disabled={editing && !pinned && bar.length >= BAR_SIZE}
           onclick={() => pick(id)}
         >
           <span class="glyph">

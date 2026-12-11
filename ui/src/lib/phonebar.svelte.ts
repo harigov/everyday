@@ -35,12 +35,19 @@ class PhoneBar {
 
   /** On the bar if it is off, off if it is on. A full bar refuses another:
    *  the person takes one off first, which is a choice we should not make
-   *  for them by dropping the oldest. */
-  toggle(section: Section): boolean {
+   *  for them by dropping the oldest. Only apps still `shown` count towards
+   *  full: one pinned and since switched off is not on the bar, and keeps
+   *  its place for when it is back on unless the bar has no room without
+   *  it, when it gives that place up to the app being added. */
+  toggle(section: Section, shown: (s: Section) => boolean = () => true): boolean {
+    const live = this.apps.filter(shown)
     if (this.has(section)) {
       this.apps = this.apps.filter((s) => s !== section)
     } else if (this.apps.length < BAR_SIZE) {
       this.apps = [...this.apps, section]
+    } else if (live.length < BAR_SIZE) {
+      const gone = this.apps.find((s) => !shown(s))
+      this.apps = [...this.apps.filter((s) => s !== gone), section]
     } else {
       return false
     }

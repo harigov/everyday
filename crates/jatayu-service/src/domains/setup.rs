@@ -55,7 +55,11 @@ async fn save_setup_progress(
     args: SaveSetupProgress,
 ) -> CommandResult<SetupProgress> {
     let vault = svc.require()?;
-    blocking(move || Ok(vault.save_setup_progress(&args.progress)?)).await
+    let saved = blocking(move || Ok(vault.save_setup_progress(&args.progress)?)).await?;
+    // Notifications about an app just switched off stop now, not at the
+    // next unlock.
+    svc.router().apps_changed(saved.apps_off.iter().filter(|a| *a != "journal").cloned().collect());
+    Ok(saved)
 }
 
 async fn draft_interview(

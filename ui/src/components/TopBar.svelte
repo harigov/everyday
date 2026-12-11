@@ -86,7 +86,7 @@
     <!-- A window of one app has no app bar, where the recording pill
          lives, and a Notes or Calendar window can start a recording: it is
          shown, and stopped, from here instead. See `appwindow.ts`. -->
-    {#if pinned && meetings.supported}
+    {#if pinned && meetings.supported && (app.canShow('notes') || meetings.capture)}
       <RecordingPill />
     {/if}
   </div>
