@@ -11,7 +11,7 @@
 // (see `check.mjs`): the desktop is compared screen for screen, and a
 // scenario that cannot reach the screen shows the app's home instead.
 
-import { back, press, openSearch } from '../helpers.mjs'
+import { back, barAction, barView, menuRow, press, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -27,9 +27,12 @@ const chooseShelf = (name) => async (ctx) => {
   await ctx.settle()
 }
 
-/** The shelf as covers: the view last used is kept in the browser. */
+/** The shelf as covers: the view last used is kept in the browser, so this
+ *  only presses the phone's one button when the list is what is showing. */
 const showGrid = async ({ page, settle }) => {
-  await press(page.getByRole('button', { name: 'Covers', exact: true }))
+  if (desktop()) await press(page.getByRole('button', { name: 'Covers', exact: true }))
+  else if ((await page.locator('.library .rows').count()) > 0)
+    await barAction(page, 'view', 'Show as covers')
   await settle()
 }
 
@@ -47,13 +50,34 @@ const scrollDetailToEnd = async ({ page, settle }) => {
 }
 
 const showList = async ({ page, settle }) => {
-  await press(page.getByRole('button', { name: 'List', exact: true }))
+  if (desktop()) await press(page.getByRole('button', { name: 'List', exact: true }))
+  else if ((await page.locator('.library .rows').count()) === 0)
+    await barAction(page, 'view', 'Show as a list')
   await settle()
 }
+
+/** The filter menu's row (the chips and the star on a desktop). */
+const filterRow = async ({ page }, row, onDesktop) => {
+  await barAction(page, 'filter', 'Filter', onDesktop)
+  if (!desktop()) await menuRow(page, row)
+}
+
+/** What the library remembers (the shelf, the order) outlives a scenario, so
+ *  each starts by putting both back. */
+const restore = async ({ page }) => {
+  await page.evaluate(async () => {
+    const { library } = await import('/src/lib/library.svelte.ts')
+    library.setSort('addedDesc')
+    await library.selectShelf(null)
+  })
+}
+
+const addAction = (page, onDesktop) => barAction(page, 'add', 'Add a book', onDesktop)
 
 const quick = (run) => async (ctx) => {
   // A scenario that cannot find its control fails in seconds, not half a minute.
   ctx.page.setDefaultTimeout(8000)
+  await restore(ctx)
   await run?.(ctx)
 }
 
@@ -70,6 +94,50 @@ const scenarios = [
     },
   },
   { name: 'list', run: showList },
+
+  // What the top bar holds: the shelves, and what narrows or orders them.
+  {
+    name: 'views',
+    run: async (ctx) => {
+      if (desktop()) return
+      await press(ctx.page.locator('header.strip .names-button'))
+      await ctx.settle()
+    },
+  },
+  {
+    name: 'filter-menu',
+    run: async (ctx) => {
+      await barAction(ctx.page, 'filter', 'Filter')
+      await ctx.settle()
+    },
+  },
+  {
+    name: 'sort-menu',
+    run: async (ctx) => {
+      if (desktop()) return
+      await barAction(ctx.page, 'sort', 'Sort by')
+      await ctx.settle()
+    },
+  },
+  {
+    name: 'sort-title',
+    run: async (ctx) => {
+      await barAction(ctx.page, 'sort', 'Sort by', () =>
+        ctx.page.getByLabel('Sort', { exact: true }).selectOption('titleAsc'),
+      )
+      if (!desktop()) await menuRow(ctx.page, 'Title')
+      await ctx.settle()
+    },
+  },
+  {
+    name: 'shelf-from-views',
+    run: async (ctx) => {
+      await barView(ctx.page, 'Movies', () =>
+        press(ctx.page.locator('.side-row', { hasText: 'Movies' }).first()),
+      )
+      await ctx.settle()
+    },
+  },
   { name: 'shelf', run: chooseShelf('Books') },
   {
     name: 'shelf-list',
@@ -106,7 +174,14 @@ const scenarios = [
       await ctx.settle()
     },
   },
-  { name: 'item-reading', run: openCard('Pnin') },
+  {
+    name: 'item-reading',
+    // From its own shelf: too far down everything to have been drawn.
+    run: async (ctx) => {
+      await chooseShelf('Books')(ctx)
+      await openCard('Pnin')(ctx)
+    },
+  },
   {
     name: 'item-end',
     run: async (ctx) => {
@@ -168,7 +243,9 @@ const scenarios = [
     name: 'item-delete',
     run: async (ctx) => {
       await openCard('Dune')(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Delete', exact: true }))
+      await barAction(ctx.page, 'delete', 'Delete', () =>
+        press(ctx.page.getByRole('button', { name: 'Delete', exact: true })),
+      )
       await ctx.settle()
     },
   },
@@ -176,7 +253,9 @@ const scenarios = [
     name: 'item-delete-back',
     run: async (ctx) => {
       await openCard('Dune')(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Delete', exact: true }))
+      await barAction(ctx.page, 'delete', 'Delete', () =>
+        press(ctx.page.getByRole('button', { name: 'Delete', exact: true })),
+      )
       await ctx.settle()
       if (desktop()) return
       await back(ctx.page)
@@ -188,6 +267,7 @@ const scenarios = [
   {
     name: 'add-menu',
     run: async (ctx) => {
+      await addAction(ctx.page)
       await press(ctx.page.getByRole('button', { name: /^Adding to/ }))
       await ctx.settle()
     },
@@ -196,6 +276,7 @@ const scenarios = [
     name: 'add-suggestions',
     run: async (ctx) => {
       await chooseShelf('Books')(ctx)
+      await addAction(ctx.page)
       const field = ctx.page.getByRole('textbox', { name: /^Add a book/ })
       await field.fill('Dune')
       await ctx.settle(1500)
@@ -205,6 +286,7 @@ const scenarios = [
     name: 'add-typed',
     run: async (ctx) => {
       await chooseShelf('Books')(ctx)
+      await addAction(ctx.page)
       const field = ctx.page.getByRole('textbox', { name: /^Add a book/ })
       await field.fill('Something Entirely New')
       await field.press('Enter')
@@ -218,7 +300,7 @@ const scenarios = [
     run: async (ctx) => {
       // Nothing on the Games shelf is paused.
       await chooseShelf('Games')(ctx)
-      await press(ctx.page.getByRole('tab', { name: 'Paused' }))
+      await filterRow(ctx, 'Paused', () => press(ctx.page.getByRole('tab', { name: 'Paused' })))
       await ctx.settle()
     },
   },
@@ -226,7 +308,7 @@ const scenarios = [
     name: 'empty-shelf',
     run: async (ctx) => {
       await chooseShelf('Music')(ctx)
-      await press(ctx.page.getByRole('tab', { name: 'To hear' }))
+      await filterRow(ctx, 'To hear', () => press(ctx.page.getByRole('tab', { name: 'To hear' })))
       await ctx.settle()
     },
   },
@@ -234,7 +316,7 @@ const scenarios = [
     name: 'empty-favourites',
     run: async (ctx) => {
       await chooseShelf('Recipes')(ctx)
-      await press(ctx.page.locator('.toolbar button.star'))
+      await filterRow(ctx, 'Favourites only', () => press(ctx.page.locator('.toolbar button.star')))
       await ctx.settle()
     },
   },
@@ -251,7 +333,7 @@ const scenarios = [
   {
     name: 'favourites',
     run: async (ctx) => {
-      await press(ctx.page.locator('.toolbar button.star'))
+      await filterRow(ctx, 'Favourites only', () => press(ctx.page.locator('.toolbar button.star')))
       await ctx.settle()
     },
   },

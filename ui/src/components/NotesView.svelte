@@ -21,7 +21,7 @@
   import RichText from './RichText.svelte'
   import Toolbar from './Toolbar.svelte'
   import NotesNav from './NotesNav.svelte'
-  import PhoneBack from './PhoneBack.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { Editor as TipTapEditor } from '@tiptap/core'
   import PurposeField from './PurposeField.svelte'
   import TagEditor from './TagEditor.svelte'
@@ -70,9 +70,30 @@
   //
   // The list of notes is the app's page there -- `NotesNav`, drawn in the
   // stage -- and a note is opened over it, with a way back (`details`, and
-  // `PhoneBack` in the page's own header). The list opens what the person
+  // the top bar's). The list opens what the person
   // taps itself; these keep the flag true to what is on screen when
   // something else did.
+
+  // A note, a proposed one or the moment before either arrives is a page
+  // over the list: the top bar's way back, and for a note its delete button.
+  // The page says its own name in large type.
+  inTopBar(() =>
+    phone.on && details.isOpen('notes')
+      ? {
+          back: { label: 'Notes', run: () => details.close('notes') },
+          actions: [
+            note &&
+              !notes.selectedProposal && {
+                id: 'delete',
+                label: 'Delete this note',
+                icon: 'trash',
+                danger: true,
+                run: () => (confirmingDelete = true),
+              },
+          ],
+        }
+      : null,
+  )
 
   // A note opened from elsewhere -- a job's card, a file's "used in" -- is
   // opened over the list too.
@@ -300,25 +321,11 @@
   <!-- A phone's page for the app: the notes themselves. -->
   <div class="phonehome"><NotesNav home /></div>
 {:else if notes.selectedProposal}
-  {#if phone.on}
-    <div class="phonepage">
-      <div class="phonehead">
-        <PhoneBack onclick={() => details.close('notes')} label="Notes" />
-      </div>
-      <NoteProposalPreview proposal={notes.selectedProposal} />
-    </div>
-  {:else}
-    <NoteProposalPreview proposal={notes.selectedProposal} />
-  {/if}
+  <NoteProposalPreview proposal={notes.selectedProposal} />
 {:else if !note}
-  {#if phone.on}
-    <!-- Only for the moment between a note being asked for and arriving. -->
-    <div class="phonepage">
-      <div class="phonehead">
-        <PhoneBack onclick={() => details.close('notes')} label="Notes" />
-      </div>
-    </div>
-  {:else}
+  {#if !phone.on}
+    <!-- On a phone this is only the moment between a note being asked for
+         and arriving: the top bar has the way back. -->
     <div class="empty">
       <EmptyState lead="Pick a note">
         {#snippet icon()}<Icon name="pencil" size={34} weight={1.4} />{/snippet}
@@ -350,20 +357,6 @@
         <button class="btn btn-primary" onclick={() => void notes.keepMine()}>Keep mine</button>
       </div>
     {/if}
-
-    <!-- A phone shows the note over its list: the way back to it, and the
-         one thing the foot of the page keeps for a desktop. -->
-    <div class="phonehead phone-only">
-      <PhoneBack onclick={() => details.close('notes')} label="Notes" />
-      <span class="grow"></span>
-      <button
-        class="headbtn"
-        aria-label="Delete this note"
-        onclick={() => (confirmingDelete = true)}
-      >
-        <Icon name="trash" size={19} weight={1.5} />
-      </button>
-    </div>
 
     <Toolbar
       {editor}
@@ -820,41 +813,13 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* The list, and a note over it: each the whole of the page. */
-  .phonehome,
-  .phonepage {
+  /* The list: the whole of the page. */
+  .phonehome {
     display: flex;
     flex: 1;
     min-width: 0;
     flex-direction: column;
     height: 100%;
-  }
-  /* A proposed note under the way back: the preview is as tall as its pane
-     by its own rule, which here is the pane less the way back. */
-  .phonepage :global(.editor) {
-    height: auto;
-    min-height: 0;
-  }
-  .phonehead {
-    display: flex;
-    flex: none;
-    align-items: center;
-    padding: var(--sp-1) var(--sp-2) 0 var(--sp-1);
-  }
-  .phonehead .grow {
-    flex: 1;
-  }
-  .headbtn {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    color: var(--fg-subtle);
-  }
-  .headbtn:active {
-    background: color-mix(in oklab, var(--danger) 12%, transparent);
-    color: var(--danger);
   }
 
   /* The page is the width of the screen, and the title is a title: the

@@ -16,7 +16,8 @@
   import { plural } from '../lib/format'
   import { menu } from '../lib/menu.svelte'
   import { phone } from '../lib/phone.svelte'
-  import { remembered, type Zoom } from '../lib/photos'
+  import { ZOOMS, remembered, type Zoom } from '../lib/photos'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { Album, AlbumView } from '../lib/types'
   import EmptyState from './EmptyState.svelte'
   import FileThumb from './FileThumb.svelte'
@@ -93,6 +94,60 @@
     }
   }
 
+  // ---- a phone's top bar ----------------------------------------------------
+  //
+  // An open album is its name, with the way back to the albums, and what can
+  // be done with it. The pictures it holds are the Files toolbar's while any is
+  // selected (and its bar is the one shown then), and the grid of albums is its
+  // too.
+
+  inTopBar(() =>
+    album && files.selection.length === 0
+      ? {
+          title: album.name,
+          detail: open ? plural(open.count, 'item') : undefined,
+          back: { label: 'All albums', run: () => files.openAlbum(null) },
+          // A search made over the albums narrows an open one too.
+          search: true,
+          actions: [
+            { id: 'select', label: 'Select all', icon: 'check', run: () => files.selectAll() },
+            {
+              id: 'size',
+              label: 'Size of the pictures',
+              icon: 'grid',
+              menu: () =>
+                ZOOMS.map((z) => ({
+                  label: z.label,
+                  checked: zoom === z.id,
+                  run: () => setZoom(z.id),
+                })),
+            },
+            {
+              id: 'delete-album',
+              label: 'Delete album…',
+              icon: 'trash',
+              danger: true,
+              run: () => files.deleteAlbum(album),
+            },
+          ],
+          more: () => [
+            {
+              label: 'Rename',
+              icon: 'pencil',
+              run: () =>
+                filesUi.askName({
+                  title: 'Rename album',
+                  label: 'Name',
+                  confirm: 'Rename',
+                  initial: album.name,
+                  run: (name) => files.renameAlbum(album, name),
+                }),
+            },
+          ],
+        }
+      : null,
+  )
+
   /** Give a field the keyboard, its text selected, as it appears. */
   function focusAndSelect(node: HTMLInputElement | HTMLTextAreaElement) {
     const frame = requestAnimationFrame(() => {
@@ -102,6 +157,33 @@
     return { destroy: () => cancelAnimationFrame(frame) }
   }
 </script>
+
+{#snippet describing()}
+  {#if editing === 'description'}
+    <textarea
+      class="field about-field"
+      rows="2"
+      use:focusAndSelect
+      bind:value={draft}
+      aria-label="About this album"
+      placeholder="What this album is"
+      onblur={() => void commit()}
+      onkeydown={(e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault()
+          void commit()
+        } else if (e.key === 'Escape') {
+          e.stopPropagation()
+          editing = null
+        }
+      }}
+    ></textarea>
+  {:else if album}
+    <button class="about" class:none={!album.description} onclick={() => edit('description')}>
+      {album.description || 'Add a line about it'}
+    </button>
+  {/if}
+{/snippet}
 
 <div class="albums" style="--tint: {files.accent}">
   {#if files.album === null}
@@ -150,73 +232,55 @@
       {/if}
     </div>
   {:else}
-    <header class="head">
-      <button class="back" onclick={() => files.openAlbum(null)} aria-label="All albums">
-        <span class="turn"><Icon name="chevron" size={14} /></span>
-        Albums
-      </button>
+    <!-- A phone has these in its top bar: `inTopBar`, above. -->
+    {#if !phone.on}
+      <header class="head">
+        <button class="back" onclick={() => files.openAlbum(null)} aria-label="All albums">
+          <span class="turn"><Icon name="chevron" size={14} /></span>
+          Albums
+        </button>
 
-      <div class="titles">
-        {#if editing === 'name'}
-          <input
-            class="field name-field"
-            use:focusAndSelect
-            bind:value={draft}
-            aria-label="Album name"
-            autocomplete="off"
-            spellcheck="false"
-            onblur={() => void commit()}
-            onkeydown={(e) => {
-              if (e.key === 'Enter') void commit()
-              else if (e.key === 'Escape') {
-                e.stopPropagation()
-                editing = null
-              }
-            }}
-          />
-        {:else}
-          <h2 class="pane-title">
-            <button class="rename" title="Rename" disabled={!album} onclick={() => edit('name')}>
-              {album?.name ?? 'Album'}
-              <Icon name="pencil" size={13} />
-            </button>
-          </h2>
-        {/if}
+        <div class="titles">
+          {#if editing === 'name'}
+            <input
+              class="field name-field"
+              use:focusAndSelect
+              bind:value={draft}
+              aria-label="Album name"
+              autocomplete="off"
+              spellcheck="false"
+              onblur={() => void commit()}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') void commit()
+                else if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  editing = null
+                }
+              }}
+            />
+          {:else}
+            <h2 class="pane-title">
+              <button class="rename" title="Rename" disabled={!album} onclick={() => edit('name')}>
+                {album?.name ?? 'Album'}
+                <Icon name="pencil" size={13} />
+              </button>
+            </h2>
+          {/if}
 
-        {#if editing === 'description'}
-          <textarea
-            class="field about-field"
-            rows="2"
-            use:focusAndSelect
-            bind:value={draft}
-            aria-label="About this album"
-            placeholder="What this album is"
-            onblur={() => void commit()}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                void commit()
-              } else if (e.key === 'Escape') {
-                e.stopPropagation()
-                editing = null
-              }
-            }}
-          ></textarea>
-        {:else if album}
-          <button class="about" class:none={!album.description} onclick={() => edit('description')}>
-            {album.description || 'Add a line about it'}
+          {@render describing()}
+        </div>
+
+        <span class="pane-sub">{open ? plural(open.count, 'item') : ''}</span>
+        {#if album}
+          <button class="btn btn-sm btn-ghost-danger" onclick={() => files.deleteAlbum(album)}>
+            <Icon name="trash" size={14} />
+            Delete album…
           </button>
         {/if}
-      </div>
-
-      <span class="pane-sub">{open ? plural(open.count, 'item') : ''}</span>
-      {#if album}
-        <button class="btn btn-sm btn-ghost-danger" onclick={() => files.deleteAlbum(album)}>
-          <Icon name="trash" size={14} />
-          Delete album…
-        </button>
-      {/if}
-    </header>
+      </header>
+    {:else}
+      <div class="about-line">{@render describing()}</div>
+    {/if}
 
     <PhotosBar {zoom} onzoom={setZoom} />
 
@@ -416,10 +480,7 @@
   }
 
   /* ── A phone ──────────────────────────────────────────────────────────
-     Two albums across, each cover as wide as its column and square; the
-     open album's head wraps -- the way back and the count and the delete on
-     one row, the name and its line under them -- and the pencil that a
-     pointer finds on hover is always there. */
+     Two albums across, each cover as wide as its column and square. */
   :global([data-phone]) .grid-pane {
     padding: var(--sp-2) var(--sp-3) var(--fab-clear);
   }
@@ -436,35 +497,13 @@
     height: auto;
     aspect-ratio: 1 / 1;
   }
-  :global([data-phone]) .head {
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sp-1) var(--sp-2);
+  /* The line about the album, which is all that is left of its head. */
+  :global([data-phone]) .about-line {
+    flex: none;
     padding: var(--sp-1) var(--sp-3) 0;
-  }
-  :global([data-phone]) .back {
-    height: 44px;
-    margin-left: calc(var(--sp-2) * -1);
-    padding: 0 var(--sp-3) 0 var(--sp-2);
-  }
-  :global([data-phone]) .head .pane-sub {
-    flex: 1;
-  }
-  :global([data-phone]) .titles {
-    order: 3;
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .rename {
-    min-height: 40px;
-  }
-  :global([data-phone]) .rename :global(svg) {
-    opacity: 0.6;
   }
   :global([data-phone]) .about {
     min-height: 36px;
-  }
-  :global([data-phone]) .name-field {
-    max-width: none;
   }
   :global([data-phone]) .about-field {
     max-width: none;

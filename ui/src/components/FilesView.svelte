@@ -422,7 +422,10 @@
             </button>
           </aside>
         {:else}
-          <FileInspector onclose={phone.on ? () => details.close('files') : undefined} />
+          <FileInspector
+            bar={phone.on}
+            onclose={phone.on ? () => details.close('files') : undefined}
+          />
         {/if}
       </div>
     {/if}

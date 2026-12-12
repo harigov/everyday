@@ -185,6 +185,9 @@
     void item.run?.()
   }
 
+  /** A pointer coming over a row. Not a finger, which "enters" a row as it
+   *  comes down on it: the submenu would open over the row -- a phone has no
+   *  room beside it -- and the tap would land on whatever of it was there. */
   function hover(item: MenuItem, i: number) {
     if (!isAction(item)) return
     // Moving the pointer off a row whose submenu is open destroys that
@@ -291,7 +294,7 @@
           disabled={item.disabled}
           aria-haspopup={item.items ? 'menu' : undefined}
           aria-expanded={item.items ? openIndex === i : undefined}
-          onpointerenter={() => hover(item, i)}
+          onpointerenter={(e) => e.pointerType !== 'touch' && hover(item, i)}
           onclick={() => choose(item, i)}
         >
           <span class="mark" aria-hidden="true">

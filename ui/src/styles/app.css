@@ -1163,6 +1163,22 @@ textarea.field {
   height: 36px;
 }
 
+/* A line to add something by, which a phone keeps behind the top bar's +
+   until it is wanted. Out of sight but still in the page and still taking
+   focus, because a phone raises its keyboard only for a focus made in the
+   press itself, before anything could be drawn: pressing + focuses the field,
+   and being focused is what brings the line out. `.out` keeps it there while
+   it holds something -- a half typed line, a suggestion about the last. */
+[data-phone] .tucked:not(.out, :focus-within) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* What only a phone draws, and what a phone leaves out. */
 :root:not([data-phone]) .phone-only,
 [data-phone] .desktop-only {

@@ -14,7 +14,7 @@
 // (see `check.mjs`): the desktop is compared screen for screen, and a
 // scenario that cannot reach the screen shows the app's home instead.
 
-import { back, press, openSearch } from '../helpers.mjs'
+import { back, barAction, menuRow, press, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -125,9 +125,15 @@ const pickFile = (name) => async (ctx) => {
   await ctx.settle()
 }
 
-/** The toolbar's options, which a desktop has in the bar itself. */
-const openOptions = async ({ page, settle }) => {
-  await press(page.getByRole('button', { name: 'Options' }))
+/** The top bar's sort menu, which a desktop has in the toolbar itself. */
+const openSort = async ({ page, settle }) => {
+  await barAction(page, 'sort', 'Sort by')
+  await settle()
+}
+
+/** The top bar's ⋯ menu. */
+const openMore = async ({ page, settle }) => {
+  await press(page.locator('header.strip [data-action="more"]'))
   await settle()
 }
 
@@ -135,11 +141,27 @@ const setLayout = (layout) => async (ctx) => {
   if (desktop()) {
     await press(ctx.page.getByRole('button', { name: layout, exact: true }))
   } else {
-    await openOptions(ctx)
-    await press(menuItem(ctx.page, new RegExp(`^\\s*${layout}\\s*$`)))
+    // One button that turns the other way; the scenario starts on the grid
+    // (`fresh`), so the list is a press and the grid is none.
+    if (layout === 'List') await barAction(ctx.page, 'layout', 'Show as a list')
   }
   await ctx.settle()
 }
+
+/** The size of the pictures: a menu of the top bar on a phone. */
+const setSize = (label) => async (ctx) => {
+  await barAction(ctx.page, 'size', 'Size of the pictures', () =>
+    press(ctx.page.getByRole('button', { name: label, exact: true })),
+  )
+  if (!desktop()) await menuRow(ctx.page, label)
+  await ctx.settle()
+}
+
+/** The facets: the top bar's Browse by on a phone. */
+const browseBy = (ctx) =>
+  barAction(ctx.page, 'browse', 'Browse by', () =>
+    press(ctx.page.getByRole('button', { name: /Browse by/ })),
+  )
 
 /** A long folder of pictures. */
 const YOSEMITE = ['Photos', '2024', 'Yosemite']
@@ -169,7 +191,9 @@ async function reopen(ctx, params) {
  *  on the phone, so they upload. */
 async function addFiles({ page, settle }, names) {
   const chooser = page.waitForEvent('filechooser')
-  await press(page.getByRole('button', { name: /^Add$/ }).first())
+  await barAction(page, 'add', 'Add files', () =>
+    press(page.getByRole('button', { name: /^Add$/ }).first()),
+  )
   const picked = await chooser
   await picked.setFiles(
     names.map((name, i) => ({
@@ -213,16 +237,23 @@ const scenarios = [
     name: 'options',
     run: async (ctx) => {
       if (desktop()) return
-      await openOptions(ctx)
+      await openSort(ctx)
     },
   },
   {
     name: 'options-back',
     run: async (ctx) => {
       if (desktop()) return
-      await openOptions(ctx)
+      await openSort(ctx)
       await back(ctx.page)
       await ctx.settle()
+    },
+  },
+  {
+    name: 'more-menu',
+    run: async (ctx) => {
+      if (desktop()) return
+      await openMore(ctx)
     },
   },
   {
@@ -231,7 +262,7 @@ const scenarios = [
       if (desktop()) {
         await press(ctx.page.getByRole('button', { name: 'New folder' }))
       } else {
-        await openOptions(ctx)
+        await openMore(ctx)
         await press(menuItem(ctx.page, 'New folder'))
       }
       await ctx.settle()
@@ -241,7 +272,7 @@ const scenarios = [
     name: 'new-folder-back',
     run: async (ctx) => {
       if (desktop()) return
-      await openOptions(ctx)
+      await openMore(ctx)
       await press(menuItem(ctx.page, 'New folder'))
       await ctx.settle()
       await back(ctx.page)
@@ -334,8 +365,7 @@ const scenarios = [
       if (desktop()) return
       await openPath(...YOSEMITE)(ctx)
       await pickFile(FIRST())(ctx)
-      await press(selectionBar(ctx.page).getByRole('button', { name: 'More', exact: true }))
-      await ctx.settle()
+      await openMore(ctx)
     },
   },
   {
@@ -344,7 +374,9 @@ const scenarios = [
       await openPath(...YOSEMITE)(ctx)
       await pickFile(FIRST())(ctx)
       await pickFile(SECOND())(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Move', exact: true }))
+      await barAction(ctx.page, 'move', 'Move', () =>
+        press(ctx.page.getByRole('button', { name: 'Move', exact: true })),
+      )
       await ctx.settle(600)
     },
   },
@@ -354,8 +386,7 @@ const scenarios = [
       if (desktop()) return
       await openPath(...YOSEMITE)(ctx)
       await pickFile(FIRST())(ctx)
-      await press(selectionBar(ctx.page).getByRole('button', { name: 'More', exact: true }))
-      await ctx.settle()
+      await openMore(ctx)
       await press(menuItem(ctx.page, /Tag/))
       await ctx.settle()
     },
@@ -365,7 +396,13 @@ const scenarios = [
     run: async (ctx) => {
       await openPath(...YOSEMITE)(ctx)
       await pickFile(FIRST())(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Clear', exact: true }))
+      // A phone's bar has the way out of the selection where the way back is.
+      await press(
+        ctx.page.getByRole(
+          'button',
+          desktop() ? { name: 'Clear', exact: true } : { name: /^Back to/ },
+        ),
+      )
       await ctx.settle()
     },
   },
@@ -376,7 +413,7 @@ const scenarios = [
       await openPath('Documents', 'Taxes')(ctx)
       await pickFile('2025-return')(ctx)
       if (!desktop()) {
-        await press(ctx.page.getByRole('button', { name: 'Details', exact: true }))
+        await barAction(ctx.page, 'details', 'Details')
         await ctx.settle(600)
       }
     },
@@ -387,7 +424,7 @@ const scenarios = [
       await openPath(...YOSEMITE)(ctx)
       await pickFile(FIRST())(ctx)
       if (!desktop()) {
-        await press(ctx.page.getByRole('button', { name: 'Details', exact: true }))
+        await barAction(ctx.page, 'details', 'Details')
         await ctx.settle(600)
       }
     },
@@ -398,7 +435,7 @@ const scenarios = [
       await openPath(...YOSEMITE)(ctx)
       await pickFile(FIRST())(ctx)
       if (!desktop()) {
-        await press(ctx.page.getByRole('button', { name: 'Details', exact: true }))
+        await barAction(ctx.page, 'details', 'Details')
         await ctx.settle(600)
       }
       await ctx.page.evaluate(() => {
@@ -413,7 +450,7 @@ const scenarios = [
       if (desktop()) return
       await openPath('Documents', 'Taxes')(ctx)
       await pickFile('2025-return')(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Details', exact: true }))
+      await barAction(ctx.page, 'details', 'Details')
       await ctx.settle(600)
       await back(ctx.page)
       await ctx.settle()
@@ -443,7 +480,8 @@ const scenarios = [
     name: 'drawer-folder',
     run: async (ctx) => {
       if (desktop()) return
-      await openPath('Documents')(ctx)
+      // Inside a folder the top bar has the way up where the drawer's button
+      // was, so the drawer is a screen of the top level.
       await openDrawer(ctx)
     },
   },
@@ -503,20 +541,16 @@ const scenarios = [
     name: 'photos-small',
     run: async (ctx) => {
       await goTo('Photos')(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Small', exact: true }))
-      await ctx.settle()
-      await press(ctx.page.getByRole('button', { name: 'Medium', exact: true }))
-      await ctx.settle()
+      await setSize('Small')(ctx)
+      await setSize('Medium')(ctx)
     },
   },
   {
     name: 'photos-large',
     run: async (ctx) => {
       await goTo('Photos')(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Large', exact: true }))
-      await ctx.settle()
-      await press(ctx.page.getByRole('button', { name: 'Medium', exact: true }))
-      await ctx.settle()
+      await setSize('Large')(ctx)
+      await setSize('Medium')(ctx)
     },
   },
   {
@@ -524,7 +558,7 @@ const scenarios = [
     run: async (ctx) => {
       await goTo('Photos')(ctx)
       if (desktop()) return
-      await press(ctx.page.getByRole('button', { name: /Browse by/ }))
+      await browseBy(ctx)
       await ctx.settle()
     },
   },
@@ -533,7 +567,7 @@ const scenarios = [
     run: async (ctx) => {
       if (desktop()) return
       await goTo('Photos')(ctx)
-      await press(ctx.page.getByRole('button', { name: /Browse by/ }))
+      await browseBy(ctx)
       await ctx.settle()
       await back(ctx.page)
       await ctx.settle()
@@ -546,11 +580,38 @@ const scenarios = [
       if (desktop()) {
         await press(ctx.page.getByRole('button', { name: /^2025/ }).first())
       } else {
-        await press(ctx.page.getByRole('button', { name: /Browse by/ }))
+        await browseBy(ctx)
         await ctx.settle()
         await press(ctx.page.getByRole('button', { name: /^2025/ }).first())
       }
       await ctx.settle(600)
+    },
+  },
+  {
+    name: 'photos-size-menu',
+    run: async (ctx) => {
+      if (desktop()) return
+      await goTo('Photos')(ctx)
+      await barAction(ctx.page, 'size', 'Size of the pictures')
+      await ctx.settle()
+    },
+  },
+  {
+    name: 'photos-more',
+    run: async (ctx) => {
+      if (desktop()) return
+      await goTo('Photos')(ctx)
+      await openMore(ctx)
+    },
+  },
+  {
+    name: 'photos-selection-more',
+    run: async (ctx) => {
+      if (desktop()) return
+      await goTo('Photos')(ctx)
+      await press(ctx.page.locator('[data-tile]').nth(1).getByRole('button', { name: 'Select' }))
+      await ctx.settle()
+      await openMore(ctx)
     },
   },
   {
@@ -647,6 +708,8 @@ const scenarios = [
     name: 'file-menu',
     run: async (ctx) => {
       if (desktop()) return
+      await fresh(ctx)
+      await ctx.settle()
       await openPath(...YOSEMITE)(ctx)
       await longPress(ctx.page, '[role=option].tile')
       await ctx.settle(600)
@@ -659,7 +722,7 @@ const scenarios = [
     name: 'album',
     run: async (ctx) => {
       await goTo('Albums')(ctx)
-      await press(ctx.page.getByRole('button', { name: /^Kyoto/ }).first())
+      await press(ctx.page.getByRole('button', { name: /Kyoto/ }).first())
       await ctx.settle(600)
     },
   },
@@ -668,7 +731,7 @@ const scenarios = [
     run: async (ctx) => {
       if (desktop()) return
       await goTo('Albums')(ctx)
-      await press(ctx.page.getByRole('button', { name: /^Kyoto/ }).first())
+      await press(ctx.page.getByRole('button', { name: /Kyoto/ }).first())
       await ctx.settle(600)
       await press(ctx.page.getByRole('button', { name: 'All albums' }))
       await ctx.settle()
@@ -678,12 +741,22 @@ const scenarios = [
     name: 'album-selection',
     run: async (ctx) => {
       await goTo('Albums')(ctx)
-      await press(ctx.page.getByRole('button', { name: /^Kyoto/ }).first())
+      await press(ctx.page.getByRole('button', { name: /Kyoto/ }).first())
       await ctx.settle(600)
       const tiles = ctx.page.locator('[data-tile]')
       if (desktop()) await tiles.nth(1).locator('.hit').click()
       else await press(tiles.nth(1).getByRole('button', { name: 'Select' }))
       await ctx.settle()
+    },
+  },
+  {
+    name: 'album-more',
+    run: async (ctx) => {
+      if (desktop()) return
+      await goTo('Albums')(ctx)
+      await press(ctx.page.getByRole('button', { name: /Kyoto/ }).first())
+      await ctx.settle(600)
+      await openMore(ctx)
     },
   },
   {

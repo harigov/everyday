@@ -91,6 +91,7 @@
   import FileThumb from './FileThumb.svelte'
   import Icon from './Icon.svelte'
   import PhoneBack from './PhoneBack.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
 
   interface Props {
     /** Closes the panel; absent, closing stops describing the file. */
@@ -99,8 +100,11 @@
      *  own viewer: the one a chat or a journal entry opened. Called as well as
      *  the store's, before the reader or another app is shown. */
     onleave?: () => void
+    /** A page under the top bar, which holds the way back; without it (the
+     *  viewer's panel covers the bar) the panel has a head of its own. */
+    bar?: boolean
   }
-  let { onclose, onleave }: Props = $props()
+  let { onclose, onleave, bar = false }: Props = $props()
 
   /** Ids are unique to this copy: the viewer's information panel and the
    *  pane's rail can be on screen together. */
@@ -115,6 +119,16 @@
     if (onclose) onclose()
     else files.focus(null)
   }
+
+  inTopBar(() =>
+    bar && file
+      ? {
+          title: KIND_LABELS[file.kind],
+          detail: formatSize(file.size),
+          back: { label: 'the list', run: close },
+        }
+      : null,
+  )
 
   // ── What the person says ───────────────────────────────────────────
 
@@ -581,13 +595,15 @@
 {#if detail && file}
   {@const f = file}
   <aside class="detail" aria-label="File">
-    <div class="top">
-      <PhoneBack onclick={close} />
-      <span class="when">{KIND_LABELS[f.kind]} · {formatSize(f.size)}</span>
-      <button class="close" title="Close" aria-label="Close the details" onclick={close}>
-        <Icon name="close" size={15} />
-      </button>
-    </div>
+    {#if !bar}
+      <div class="top">
+        <PhoneBack onclick={close} />
+        <span class="when">{KIND_LABELS[f.kind]} · {formatSize(f.size)}</span>
+        <button class="close" title="Close" aria-label="Close the details" onclick={close}>
+          <Icon name="close" size={15} />
+        </button>
+      </div>
+    {/if}
 
     <div class="body scroll">
       {#key f.id}
@@ -1751,7 +1767,7 @@
     display: none;
   }
   :global([data-phone]) .body {
-    padding: 0 var(--sp-4) calc(var(--safe-bottom) + var(--fab-clear));
+    padding: var(--sp-2) var(--sp-4) calc(var(--safe-bottom) + var(--fab-clear));
   }
   :global([data-phone]) .field.small,
   :global([data-phone]) .ptype {
@@ -1759,6 +1775,10 @@
   }
   :global([data-phone]) .fav {
     height: 44px;
+  }
+  /* The five stars, a finger each, are a line of their own on a narrow one. */
+  :global([data-phone]) .quick {
+    flex-wrap: wrap;
   }
   :global([data-phone]) .stars button {
     width: 40px;

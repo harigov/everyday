@@ -22,13 +22,14 @@
   import { splitDigest } from '../lib/dream'
   import { panels } from '../lib/panels.svelte'
   import { details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import type { MenuItem } from '../lib/menu'
   import AssistantCompanion from './AssistantCompanion.svelte'
   import AssistantNav from './AssistantNav.svelte'
   import AssistantPanes from './AssistantPanes.svelte'
   import ChatThread from './ChatThread.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import SubTabs from './SubTabs.svelte'
   import { jobs } from '../lib/jobs.svelte'
   import { proposals } from '../lib/proposals.svelte'
@@ -127,7 +128,58 @@
     const asked = first ? splitDigest(first.text).text.trim() : ''
     return asked ? asked.split(/\s+/).slice(0, 8).join(' ') : 'New conversation'
   })
+
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // The list of conversations, one of them, or one of the standing tabs: each
+  // is the bar's title, with the way back to what it is over. The bird that
+  // floats over the thread on a desktop is a small face before the title.
+
+  /** The standing tabs, which the title opens on a phone in place of a strip. */
+  const paneViews = (): MenuItem[] =>
+    paneTabs.map((t) => ({
+      label: t.label,
+      checked: t.id === pane,
+      hint: t.count ? String(t.count) : undefined,
+      run: () => (assistant.pane = t.id),
+    }))
+
+  const settings = {
+    id: 'settings',
+    label: 'Assistant settings',
+    icon: 'settings',
+    run: () => panels.openSettings('assistant'),
+  } as const
+
+  inTopBar(() => {
+    if (listing) return { title: agent.displayName, actions: [settings] }
+    const back = {
+      label: 'Conversations',
+      run: () => {
+        assistant.pane = null
+        details.close('assistant')
+      },
+    }
+    if (pane) return { back, title: PANE_LABELS[pane], views: paneViews, actions: [settings] }
+    return {
+      back,
+      title,
+      mark: bird ? face : undefined,
+      actions: [
+        agent.ready && {
+          id: 'new',
+          label: 'New conversation',
+          icon: 'plus',
+          disabled: agent.busy || agent.turns.length === 0,
+          run: () => void agent.startThread(),
+        },
+        settings,
+      ],
+    }
+  })
 </script>
+
+{#snippet face()}<AssistantCompanion width={44} height={38} />{/snippet}
 
 {#snippet sparkle()}<Icon name="sparkle" size={34} weight={1.4} />{/snippet}
 
@@ -137,57 +189,51 @@
   class:listing
   style="--thread-top: {floats ? STAGE_H : 0}px"
 >
-  <header class="head">
-    <div class="side left">
-      <!-- A conversation is over the list, on a phone: the way back to it. -->
-      {#if !listing}
-        <PhoneBack
-          onclick={() => {
-            assistant.pane = null
-            details.close('assistant')
-          }}
-        />
-      {/if}
-      <div class="pane-titles">
-        <h1 class="pane-title" title={listing ? undefined : pane ? PANE_LABELS[pane] : title}>
-          {listing ? agent.displayName : pane ? PANE_LABELS[pane] : title}
-        </h1>
+  <!-- A phone has this in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <header class="head">
+      <div class="side left">
+        <div class="pane-titles">
+          <h1 class="pane-title" title={listing ? undefined : pane ? PANE_LABELS[pane] : title}>
+            {listing ? agent.displayName : pane ? PANE_LABELS[pane] : title}
+          </h1>
+        </div>
       </div>
-    </div>
-    {#if bird && pane === null}
-      <div class="stage">
-        <AssistantCompanion width={phone.on ? 64 : 156} height={phone.on ? 54 : 132} />
-        <span class="pill desktop-only">{agent.displayName}</span>
-      </div>
-    {/if}
-    <div class="side">
-      {#if pane !== null}
-        <button class="btn btn-sm back desktop-only" onclick={() => (assistant.pane = null)}>
-          Back to conversation
-        </button>
+      {#if bird && pane === null}
+        <div class="stage">
+          <AssistantCompanion width={156} height={132} />
+          <span class="pill">{agent.displayName}</span>
+        </div>
       {/if}
-      {#if agent.ready && !listing && pane === null}
+      <div class="side">
+        {#if pane !== null}
+          <button class="btn btn-sm back" onclick={() => (assistant.pane = null)}>
+            Back to conversation
+          </button>
+        {/if}
+        {#if agent.ready && !listing && pane === null}
+          <button
+            class="btn new"
+            onclick={() => void agent.startThread()}
+            disabled={agent.busy || agent.turns.length === 0}
+            title="New conversation (C)"
+            aria-label="New conversation"
+          >
+            <Icon name="plus" size={14} />
+            <span class="label">New</span>
+          </button>
+        {/if}
         <button
-          class="btn new"
-          onclick={() => void agent.startThread()}
-          disabled={agent.busy || agent.turns.length === 0}
-          title="New conversation (C)"
-          aria-label="New conversation"
+          class="ghost"
+          onclick={() => panels.openSettings('assistant')}
+          title="Assistant settings, routines and memory"
+          aria-label="Assistant settings"
         >
-          <Icon name="plus" size={14} />
-          <span class="label">New</span>
+          <Icon name="settings" size={16} />
         </button>
-      {/if}
-      <button
-        class="ghost"
-        onclick={() => panels.openSettings('assistant')}
-        title="Assistant settings, routines and memory"
-        aria-label="Assistant settings"
-      >
-        <Icon name="settings" size={16} />
-      </button>
-    </div>
-  </header>
+      </div>
+    </header>
+  {/if}
 
   {#if listing}
     <!-- The conversations, as the sidebar's drawer lists them: one list, in
@@ -199,11 +245,13 @@
     <!-- The same tabs Settings holds, drawn here beside the conversations. -->
     <div class="tab scroll">
       <div class="tab-body">
-        <SubTabs
-          tabs={paneTabs}
-          bind:value={() => pane, (v: Pane) => (assistant.pane = v)}
-          label="What the assistant has done and remembers"
-        />
+        {#if !phone.on}
+          <SubTabs
+            tabs={paneTabs}
+            bind:value={() => pane, (v: Pane) => (assistant.pane = v)}
+            label="What the assistant has done and remembers"
+          />
+        {/if}
         <AssistantPanes {pane} />
       </div>
     </div>
@@ -355,7 +403,7 @@
     padding-bottom: var(--sp-8);
   }
   :global([data-phone]) .tab {
-    padding: var(--sp-4) var(--sp-4) 0;
+    padding: var(--sp-2) var(--sp-4) 0;
   }
   :global([data-phone]) .tab-body {
     padding-bottom: var(--fab-clear);
@@ -369,55 +417,11 @@
   }
 
   /* ── A phone ────────────────────────────────────────────────────────
-     One row of header -- back, the conversation's name, the bird's face, New
-     and Settings, each a thumb's width -- over either the list or the
-     thread. */
+     The header is in the top bar: see `inTopBar`. */
   .list {
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
-  }
-  :global([data-phone]) .head {
-    gap: var(--sp-1);
-    height: 56px;
-    padding: 0 var(--sp-1) 0 var(--sp-1);
-  }
-  :global([data-phone]) .main.listing .head {
-    padding-left: var(--sp-4);
-  }
-  :global([data-phone]) .side {
-    gap: 0;
-  }
-  :global([data-phone]) .side.left {
-    flex: 1;
-    min-width: 0;
-  }
-  :global([data-phone]) .side.left .pane-titles {
-    flex: 1;
-    min-width: 0;
-  }
-  :global([data-phone]) .pane-title {
-    font-size: var(--text-md);
-  }
-  /* The bird is one of the row's own items rather than over it. */
-  :global([data-phone]) .stage {
-    position: static;
-    flex: none;
-    transform: none;
-  }
-  :global([data-phone]) .new {
-    width: 44px;
-    padding: 0;
-    border-color: transparent;
-    background: none;
-  }
-  :global([data-phone]) .new .label {
-    display: none;
-  }
-  :global([data-phone]) .ghost {
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
   }
 </style>

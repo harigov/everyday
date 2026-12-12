@@ -10,6 +10,8 @@
   import { closesOnBack, details, phone } from '../lib/phone.svelte'
   import { proposals } from '../lib/proposals.svelte'
   import { addDays, instantAt, todayIso } from '../lib/time'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import type { MenuItem } from '../lib/menu'
   import Icon from './Icon.svelte'
   import CalendarAgenda from './CalendarAgenda.svelte'
   import TimeGrid from './TimeGrid.svelte'
@@ -91,9 +93,35 @@
   //
   // The grid has the whole screen, and what the rail holds -- an event
   // opened, one being written, the list of what is not scheduled -- is a
-  // page laid over it, with a way back (`PhoneBack`, in the page's own
-  // header) and Android's back button to the same end. The grid stays where
-  // it was underneath, scroll and all.
+  // page laid over it, with a way back (in the top bar, which that page
+  // declares) and Android's back button to the same end. The grid stays
+  // where it was underneath, scroll and all.
+
+  /** The range as a phone's top bar has room for it: no year in this one, a short weekday. */
+  const shortHeading = $derived.by(() => {
+    const days = calendar.days
+    const first = new Date(days[0] + 'T00:00')
+    const last = new Date(days[days.length - 1] + 'T00:00')
+    const year = new Date().getFullYear()
+    const other = first.getFullYear() !== year || last.getFullYear() !== year
+    if (calendar.view === 'day') {
+      return dateFormat({
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        ...(other && { year: 'numeric' }),
+      }).format(first)
+    }
+    if (calendar.view === 'month') {
+      const at = new Date(calendar.anchor + 'T00:00')
+      return dateFormat({ month: 'long', ...(other && { year: 'numeric' }) }).format(at)
+    }
+    return dateFormat({
+      day: 'numeric',
+      month: 'short',
+      ...(other && { year: 'numeric' }),
+    }).formatRange(first, last)
+  })
 
   /** Something is open in the rail: an event, a block, a proposal, a draft. */
   const opened = $derived(
@@ -102,6 +130,60 @@
   /** The list of what is not scheduled, opened from the header. */
   const listing = $derived(details.isOpen('calendar'))
   const layered = $derived(phone.on && (opened || listing))
+
+  const viewItems = (): MenuItem[] =>
+    VIEWS.map((v) => ({
+      label: v.label,
+      icon: v.icon,
+      checked: calendar.view === v.id,
+      run: () => calendar.setView(v.id),
+    }))
+
+  // What the header held: where this is, the totals, the views, the steps,
+  // new, today, and the list of what is not scheduled. The pages laid over
+  // the grid say their own.
+  // A month's grid has the neighbours' days at its ends, so today on screen
+  // is not yet today's month; and the day picked in one is what its list shows.
+  const awayFromToday = $derived(
+    calendar.view === 'month'
+      ? !calendar.inAnchorMonth(todayIso()) || (calendar.picked ?? todayIso()) !== todayIso()
+      : !calendar.days.includes(todayIso()),
+  )
+  inTopBar(() =>
+    layered
+      ? null
+      : {
+          title: shortHeading,
+          detail: calendar.syncNote ?? summary,
+          views: viewItems,
+          step: {
+            prev: { label: 'Previous', run: () => calendar.step(-1) },
+            next: { label: 'Next', run: () => calendar.step(1) },
+          },
+          actions: [
+            {
+              id: 'new',
+              label: 'New event',
+              icon: 'plus',
+              primary: true,
+              run: startEvent,
+            },
+            awayFromToday && {
+              id: 'today',
+              label: 'Today',
+              icon: 'sun',
+              run: () => calendar.goToday(),
+            },
+            {
+              id: 'unscheduled',
+              label: 'Not scheduled',
+              icon: 'clock',
+              count: calendar.unscheduled.length,
+              run: () => details.open('calendar'),
+            },
+          ],
+        },
+  )
 
   closesOnBack(
     () => phone.on && opened,
@@ -168,57 +250,6 @@
 <main class="cal" class:layered>
   <div class="pane">
     {#if phone.on}
-      <!-- Two short rows rather than the desktop's one long one: where we
-           are and the two ways to move, then how many days and the two things
-           done most -- go home, make one. -->
-      <header class="ptop">
-        <div class="prow">
-          <div class="ptitle">
-            <h1 class="pane-title">{heading}</h1>
-            {#if summary || calendar.syncNote}
-              <span class="psummary">{calendar.syncNote ?? summary}</span>
-            {/if}
-          </div>
-          <button class="pstep" aria-label="Previous" onclick={() => calendar.step(-1)}>
-            <span class="back"><Icon name="chevron" size={18} /></span>
-          </button>
-          <button class="pstep" aria-label="Next" onclick={() => calendar.step(1)}>
-            <Icon name="chevron" size={18} />
-          </button>
-        </div>
-        <div class="prow">
-          <div class="pviews" role="group" aria-label="View">
-            {#each VIEWS as v (v.id)}
-              <button
-                class="pview"
-                class:on={calendar.view === v.id}
-                aria-label="{v.label} view"
-                aria-pressed={calendar.view === v.id}
-                onclick={() => calendar.setView(v.id)}>{v.label}</button
-              >
-            {/each}
-          </div>
-          <button class="btn btn-outline ptoday" onclick={() => calendar.goToday()}>Today</button>
-          <button class="pnew" aria-label="New event" onclick={startEvent}>
-            <Icon name="plus" size={20} weight={2} />
-          </button>
-        </div>
-        <!-- What is waiting to be given a time, a page of its own. -->
-        <button
-          class="pwaiting"
-          aria-label="Not scheduled{calendar.unscheduled.length > 0
-            ? `, ${calendar.unscheduled.length}`
-            : ''}"
-          onclick={() => details.open('calendar')}
-        >
-          <Icon name="clock" size={15} />
-          <span class="plabel">Not scheduled</span>
-          {#if calendar.unscheduled.length > 0}
-            <span class="pcount">{calendar.unscheduled.length}</span>
-          {/if}
-          <span class="pgo"><Icon name="chevron" size={14} /></span>
-        </button>
-      </header>
       <!-- Only while one runs: starting one is on the page of what is not
            scheduled, and an idle timer is not worth a strip of the screen. -->
       {#if calendar.timer}<TrackNow />{/if}
@@ -443,162 +474,5 @@
   }
   :global([data-phone]) .cal.layered .pane {
     visibility: hidden;
-  }
-
-  .ptop {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
-    padding: var(--sp-1) var(--sp-3) var(--sp-2);
-  }
-  .prow {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-  }
-  .ptitle {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .psummary {
-    font-size: var(--text-xs);
-    color: var(--fg-faint);
-    font-variant-numeric: tabular-nums;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .pstep {
-    width: 44px;
-    height: 44px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    color: var(--fg-muted);
-  }
-  .pstep:active {
-    background: var(--bg-active);
-  }
-
-  /* Day, week and month as words, in a pill that takes what Today and the
-     new-event button leave. */
-  .pviews {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-active);
-  }
-  .pview {
-    flex: 1;
-    min-width: 0;
-    height: 38px;
-    border-radius: var(--radius-pill);
-    font-size: var(--text-base);
-    font-weight: 550;
-    color: var(--fg-subtle);
-  }
-  .pview.on {
-    background: var(--bg-raised);
-    color: var(--fg);
-    box-shadow: var(--shadow-sm);
-  }
-
-  .ptoday {
-    flex: none;
-    height: 44px;
-  }
-  .pnew {
-    width: 44px;
-    height: 44px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--fg-on-accent);
-    box-shadow: var(--shadow-sm);
-  }
-  .pnew:active {
-    background: var(--accent-hover);
-  }
-
-  /* One quiet line that opens the list of what has no time yet. */
-  .pwaiting {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    min-height: 40px;
-    padding: 0 var(--sp-3);
-    border-radius: var(--radius);
-    background: var(--bg-sunken);
-    font-size: var(--text-base);
-    color: var(--fg-muted);
-    text-align: left;
-  }
-  .pwaiting:active {
-    background: var(--bg-active);
-  }
-  .plabel {
-    flex: 1;
-  }
-  .pcount {
-    min-width: 22px;
-    padding: 1px 7px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-active);
-    font-size: var(--text-xs);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-    color: var(--fg-muted);
-  }
-  .pgo {
-    display: flex;
-    color: var(--fg-faint);
-  }
-
-  /* A phone on its side has a hundred pixels of screen between its two bars
-     for the grid, if the header is three rows. One row: the heading, the
-     steps, the three views, Today, new, and what is not scheduled as its
-     icon and count. */
-  @media (max-height: 500px) {
-    .ptop {
-      flex-direction: row;
-      align-items: center;
-      padding-block: 0;
-    }
-    .ptop > .prow:first-child {
-      flex: 1;
-      min-width: 0;
-    }
-    .ptop > .prow:nth-child(2) {
-      flex: none;
-    }
-    .psummary,
-    .plabel,
-    .pgo {
-      display: none;
-    }
-    .pviews {
-      flex: none;
-      width: 232px;
-    }
-    .pwaiting {
-      flex: none;
-      min-height: 44px;
-      padding: 0 var(--sp-3);
-    }
-    .pcount {
-      padding-inline: 6px;
-    }
   }
 </style>

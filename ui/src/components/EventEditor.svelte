@@ -18,12 +18,14 @@
   // all-day event's days are the days of the zone it is quoted in, which is
   // what "all day" means to the server it is written to.
 
+  import { untrack } from 'svelte'
   import { calendar } from '../lib/calendar.svelte'
   import { formatMinutes, toLocalTimeValue } from '../lib/format'
   import { focusOnMount } from '../lib/focus'
   import { menu } from '../lib/menu.svelte'
   import { calendarChoiceItems } from '../lib/menus'
   import { carryRule, dayIn, midnightIn, sameRecurrence } from '../lib/recurrence'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { addDays, daysApart, instantAt, isoDate, minutesBetween, offsetInDay } from '../lib/time'
   import { looksLikeEmail } from '../lib/guests'
   import GuestsField from './GuestsField.svelte'
@@ -237,15 +239,37 @@
     error = await onsave(scope)
     saving = false
   }
+
+  // A phone's editor is a page with Cancel as its way back and Save in the
+  // top bar, which stays put while the form scrolls: Save at the foot would
+  // be under the assistant's button. What it is called is read once: the
+  // editor is made afresh for each event, and its props are the store's
+  // state, gone before the bar has finished reading them when it closes.
+  const [heading, goesBackTo] = untrack(() => [
+    editing ? 'Edit event' : moving ? 'Move to a calendar' : 'New event',
+    editing ? 'the event' : 'Calendar',
+  ])
+  inTopBar(() => ({
+    title: heading,
+    // Not while it is being saved: the answer would come to nobody.
+    back: { label: goesBackTo, run: () => oncancel(), disabled: saving },
+    problem: error,
+    actions: [
+      {
+        id: 'save',
+        label: 'Save',
+        primary: true,
+        busy: saving,
+        disabled: saving || askingScope,
+        run: () => save(),
+      },
+    ],
+  }))
 </script>
 
 <div class="panel scroll" class:fresh={isNew} style="--c: {colour}">
-  <header class="phead">
-    <!-- A phone's editor is a page with Cancel and Save at its two top
-         corners, kept there while it scrolls: Save at the foot would be under
-         the assistant's button, and a long form's foot is a long way off. -->
-    <button class="pcancel phone-only" disabled={saving} onclick={() => oncancel()}>Cancel</button>
-    <span class="kind">
+  <header class="phead" class:asking={askingScope}>
+    <span class="kind" class:desktop-only={isNew}>
       <span class="cdot" aria-hidden="true"></span>
       {#if isNew}
         {moving ? 'Move to a calendar' : 'New event'}
@@ -256,16 +280,9 @@
     <button class="x" title="Close without saving" aria-label="Close" onclick={() => oncancel()}>
       <Icon name="close" size={15} />
     </button>
-    <button
-      class="btn btn-primary psave phone-only"
-      disabled={saving || askingScope}
-      aria-label={saveLabel}
-      onclick={() => save()}>{saving ? 'Saving…' : 'Save'}</button
-    >
-    {#if error}<p class="error perror phone-only">{error}</p>{/if}
     {#if askingScope}
-      <!-- The second half of pressing Save, up here with the button that was
-           pressed rather than at the foot of the form. -->
+      <!-- The second half of pressing Save, up here under the button that was
+           pressed, wherever the form is scrolled to. -->
       <div class="pask phone-only">
         <p class="ask">This is one of a series. Save the change to…</p>
         <button class="btn btn-primary" onclick={() => commit('occurrence')}>Only this event</button
@@ -650,55 +667,30 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* A page of its own: Cancel and Save at the corners of a header that stays
-     put, its error and its "which part?" question under it, and the form
-     scrolling below. Fields tall enough to hit, in type iOS will not zoom
-     into. */
+  /* A page of its own: Cancel and Save are in the top bar, so the header
+     here is the calendar's name and the "which part?" question, which stays
+     in sight until it is answered, and the form scrolls below. Fields tall
+     enough to hit, in type iOS will not zoom into. */
   :global([data-phone]) .panel {
-    padding: 0 var(--sp-4) var(--fab-clear);
+    padding: var(--sp-4) var(--sp-4) var(--fab-clear);
   }
   :global([data-phone]) .phead {
-    flex: none;
-    position: sticky;
-    top: 0;
-    z-index: 2;
     flex-wrap: wrap;
-    min-height: 56px;
-    margin: 0 calc(-1 * var(--sp-4));
-    padding: var(--sp-1) var(--sp-3);
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-panel);
+    justify-content: flex-start;
   }
   :global([data-phone]) .x {
     display: none;
   }
-  :global([data-phone]) .kind {
-    flex: 1;
-    min-width: 0;
-    justify-content: center;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+  :global([data-phone]) .phead.asking {
+    position: sticky;
+    /* Sticking is measured from inside the panel's padding. */
+    top: calc(-1 * var(--sp-4));
+    z-index: 2;
+    margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) 0;
+    padding: var(--sp-3) var(--sp-4) var(--sp-1);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
   }
-  .pcancel {
-    min-width: 64px;
-    height: 44px;
-    flex: none;
-    margin-left: calc(-1 * var(--sp-2));
-    padding: 0 var(--sp-2);
-    border-radius: var(--radius);
-    font-weight: 500;
-    color: var(--accent);
-  }
-  .pcancel:active {
-    background: var(--bg-hover);
-  }
-  .psave {
-    flex: none;
-    min-width: 72px;
-    height: 44px;
-  }
-  .perror,
   .pask {
     flex-basis: 100%;
     margin: 0 0 var(--sp-2);

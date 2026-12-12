@@ -19,11 +19,12 @@
   import { money } from '../lib/money.svelte'
   import { bankCategoryWords, shownPayee } from '../lib/money'
   import { longDate } from '../lib/format'
+  import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { MoneyCategoryId, Txn } from '../lib/types'
   import Icon from './Icon.svelte'
   import MoneyAmount from './MoneyAmount.svelte'
   import MoneyCategoryPicker from './MoneyCategoryPicker.svelte'
-  import PhoneBack from './PhoneBack.svelte'
 
   const { txn }: { txn: Txn } = $props()
 
@@ -54,6 +55,14 @@
     return link ? `From ${link.link.name}` : 'From the bank'
   })
 
+  // The date is the name of the page: the amount and the payee are in large
+  // type on it.
+  inTopBar(() =>
+    txn
+      ? { title: longDate(txn.date), back: { label: 'Transactions', run: () => money.open(null) } }
+      : null,
+  )
+
   function savePayee(value: string) {
     const next = value.trim()
     if (next === txn.payeeOverride) return
@@ -81,18 +90,20 @@
 </script>
 
 <aside class="detail" aria-label="Transaction">
-  <div class="top">
-    <PhoneBack onclick={() => money.open(null)} label="Transactions" />
-    <span class="when">{longDate(txn.date)}</span>
-    <button
-      class="close"
-      title="Close (Escape)"
-      aria-label="Close the transaction"
-      onclick={() => money.open(null)}
-    >
-      <Icon name="close" size={15} />
-    </button>
-  </div>
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <div class="top">
+      <span class="when">{longDate(txn.date)}</span>
+      <button
+        class="close"
+        title="Close (Escape)"
+        aria-label="Close the transaction"
+        onclick={() => money.open(null)}
+      >
+        <Icon name="close" size={15} />
+      </button>
+    </div>
+  {/if}
 
   <div class="body scroll">
     <div class="hero" class:excluded={txn.excluded}>
@@ -361,28 +372,14 @@
   }
 
   /* ── A phone ──────────────────────────────────────────────────────────
-     A page of its own, the whole width, the way back at its head, and
-     fields and links a finger can aim at. */
+     A page of its own, the whole width, with fields and links a finger can
+     aim at. */
   :global([data-phone]) .detail {
     width: 100%;
     border-left: 0;
   }
-  :global([data-phone]) .top {
-    justify-content: flex-start;
-    gap: var(--sp-2);
-    padding-left: var(--sp-1);
-  }
-  :global([data-phone]) .close {
-    display: none;
-  }
-  :global([data-phone]) .when {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   :global([data-phone]) .body {
-    padding: 0 var(--sp-4) calc(var(--fab-size) + var(--sp-8));
+    padding: var(--sp-2) var(--sp-4) calc(var(--fab-size) + var(--sp-8));
   }
   :global([data-phone]) .field.small {
     height: 44px;

@@ -30,6 +30,7 @@
   import { notices } from '../lib/notices.svelte'
   import { panels } from '../lib/panels.svelte'
   import { closesOnBack } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { statusLabel, transportSummary } from '../lib/connections'
   import { plural } from '../lib/format'
   import type { ConnectionId, ConnectionView, Job } from '../lib/types'
@@ -74,6 +75,17 @@
   closesOnBack(
     () => screen.kind !== 'list',
     () => (screen = { kind: 'list' }),
+  )
+
+  // The form and a connection are pages over the list, with the way back in a
+  // phone's top bar. A connection says its own name in large type.
+  inTopBar(() =>
+    screen.kind === 'list'
+      ? null
+      : {
+          back: { label: 'Connections', run: () => (screen = { kind: 'list' }) },
+          title: screen.kind === 'add' ? 'Add connection' : undefined,
+        },
   )
 
   function added(v: ConnectionView) {

@@ -25,6 +25,7 @@
     autofocus = false,
     compact = false,
     onclose = undefined,
+    holding = $bindable(false),
   }: {
     /** Set to add subtasks of this task instead of top-level ones. */
     parentId?: TaskId
@@ -36,6 +37,9 @@
     compact?: boolean
     /** Called on Escape, so a caller can put its "+" button back. */
     onclose?: () => void
+    /** There is something in it still: a line half typed, or a suggestion
+     *  about the task just added. A phone keeps the field out while so. */
+    holding?: boolean
   } = $props()
 
   let value = $state('')
@@ -79,6 +83,10 @@
   let chips = $state<{ key: string; label: string }[]>([])
   let pending = $state<{ task: Task; patch: Partial<Task> } | null>(null)
   const suggestSlot = slot<null>()
+
+  $effect(() => {
+    holding = value.trim() !== '' || chips.length > 0
+  })
 
   /**
    * Is there anything left for a model to find?

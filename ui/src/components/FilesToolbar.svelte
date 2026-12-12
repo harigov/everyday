@@ -34,9 +34,10 @@
   import { plural } from '../lib/format'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { closesOnBack, details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import { stackSize } from '../lib/photos'
   import type { FileSort, FolderInfo } from '../lib/types'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
 
   /** The pane's own width, not the window's: the details rail narrows the
    *  pane, so a media query would still leave the selection bar cramped. */
@@ -139,51 +140,21 @@
   /** Where the way back goes on a phone: the folder above this one. */
   const parentName = $derived(trail.length > 1 ? trail[trail.length - 2]!.name : TITLES.browse)
 
-  /** What a phone keeps behind one button: the sort, the layout, hidden
-   *  files and a new folder -- a desktop has each in the bar itself. */
-  function optionsMenu(e: MouseEvent) {
-    menuUnder(
-      e.currentTarget as HTMLElement,
-      tidyMenu([
-        ordered && { kind: 'heading', label: 'Sort by' },
-        ...(ordered
-          ? SORTS.map((s): MenuItem => ({
-              label: s.label,
-              checked: files.sort === s.id,
-              run: () => files.setSort(s.id, files.descending),
-            }))
-          : []),
-        ordered && {
-          label: order,
-          icon: 'refresh',
-          hint: 'Reverse',
-          run: () => files.setSort(files.sort, !files.descending),
-        },
-        ordered && SEP,
-        laidOut && {
-          label: 'Grid',
-          icon: 'grid',
-          checked: files.layout === 'grid',
-          run: () => files.setLayout('grid'),
-        },
-        laidOut && {
-          label: 'List',
-          icon: 'list',
-          checked: files.layout === 'list',
-          run: () => files.setLayout('list'),
-        },
-        laidOut && SEP,
-        {
-          label: 'Show hidden files',
-          icon: files.showHidden ? 'eye' : 'hidden',
-          checked: files.showHidden,
-          run: () => files.setShowHidden(!files.showHidden),
-        },
-        browsing && SEP,
-        browsing && { label: 'New folder', icon: 'plus', run: newFolder },
-      ]),
-    )
-  }
+  /** The sort, and the way round, as rows of a menu: a phone's sort button. */
+  const sortItems = (): MenuItem[] => [
+    ...SORTS.map((s): MenuItem => ({
+      label: s.label,
+      checked: files.sort === s.id,
+      run: () => files.setSort(s.id, files.descending),
+    })),
+    SEP,
+    {
+      label: order,
+      icon: 'refresh',
+      hint: 'Reverse',
+      run: () => files.setSort(files.sort, !files.descending),
+    },
+  ]
 
   function newFolder() {
     filesUi.askName({
@@ -243,77 +214,241 @@
     )
   }
 
-  async function moreMenu(e: MouseEvent) {
-    const button = e.currentTarget as HTMLElement
+  function moreMenu(e: MouseEvent) {
+    menuUnder(e.currentTarget as HTMLElement, moreItems())
+  }
+
+  // A phone's selection has no Album button: its menu holds the albums.
+  $effect(() => {
+    if (phone.on && ids.length > 0) void filesUi.ensureAlbums()
+  })
+
+  /** What only a picture can be: left out of the timeline, stacked, and in an
+   *  open album its cover or taken out of it. A phone has these here; a
+   *  desktop has them in `PhotosBar`. */
+  function pictureItems(): MenuItem[] {
+    const allHidden = chosen.length > 0 && chosen.every((f) => f.hidden)
+    const stacked = chosen.some((f) => f.stack || stackSize(f, files.page?.stackCounts) > 0)
+    const album =
+      view === 'albums' && files.album !== null
+        ? (files.albums.find((v) => v.album.id === files.album)?.album ?? null)
+        : null
+    return tidyMenu([
+      {
+        label: allHidden ? 'Show in the timeline again' : 'Leave out of the timeline',
+        icon: 'hidden',
+        run: () => void files.update(ids, { hidden: !allHidden }),
+      },
+      ids.length > 1 && {
+        label: 'Stack under the first',
+        icon: 'layers',
+        run: () => void files.stack(ids[0]!, ids.slice(1)),
+      },
+      stacked && { label: 'Unstack', icon: 'layers', run: () => void files.unstack(ids) },
+      album && {
+        label: 'Set as the album’s cover',
+        icon: 'pin',
+        disabled: ids.length !== 1,
+        run: () => void files.setAlbumCover(album, ids[0]!),
+      },
+      album && {
+        label: 'Remove from this album',
+        icon: 'minus',
+        run: () => void files.removeFromAlbum(album.id, ids),
+      },
+      SEP,
+    ])
+  }
+
+  function moreItems(): MenuItem[] {
     // A phone's bar has room for the few that are asked for most; the rest
     // are here. A narrow desktop pane folds Rate, Tag and Export in too, but
     // keeps its Album button.
-    if (phone.on) await filesUi.ensureAlbums()
     const folded = phone.on || tight
-    menuUnder(
-      button,
-      tidyMenu([
-        folded && {
-          label: 'Rate',
-          icon: 'star',
-          items: [
-            ...[1, 2, 3, 4, 5].map((n): MenuItem => ({
-              label: n === 1 ? '1 star' : `${n} stars`,
-              checked: (one?.rating ?? 0) === n,
-              run: () => files.setRating(ids, n),
-            })),
-            SEP,
-            { label: 'No rating', run: () => files.setRating(ids, 0) },
-          ],
+    return tidyMenu([
+      ...(phone.on && (view === 'photos' || view === 'albums') ? pictureItems() : []),
+      folded && {
+        label: 'Rate',
+        icon: 'star',
+        items: [
+          ...[1, 2, 3, 4, 5].map((n): MenuItem => ({
+            label: n === 1 ? '1 star' : `${n} stars`,
+            checked: (one?.rating ?? 0) === n,
+            run: () => files.setRating(ids, n),
+          })),
+          SEP,
+          { label: 'No rating', run: () => files.setRating(ids, 0) },
+        ],
+      },
+      folded && { label: 'Tag…', icon: 'tag', run: tag },
+      phone.on && {
+        label: 'Add to album',
+        icon: 'image',
+        items: tidyMenu([
+          ...files.albums.map((a): MenuItem => ({
+            label: a.album.name,
+            run: () => files.addToAlbum(a.album.id, ids),
+          })),
+          files.albums.length > 0 && SEP,
+          { label: 'New album…', run: () => filesUi.askName(newAlbumAsk(ids)) },
+        ]),
+      },
+      folded &&
+        !mobileShell && {
+          label: 'Export…',
+          icon: 'download',
+          run: () => void files.exportFiles(ids),
         },
-        folded && { label: 'Tag…', icon: 'tag', run: tag },
-        phone.on && {
-          label: 'Add to album',
-          icon: 'image',
-          items: tidyMenu([
-            ...files.albums.map((a): MenuItem => ({
-              label: a.album.name,
-              run: () => files.addToAlbum(a.album.id, ids),
-            })),
-            files.albums.length > 0 && SEP,
-            { label: 'New album…', run: () => filesUi.askName(newAlbumAsk(ids)) },
-          ]),
+      folded && SEP,
+      one && { label: 'Open', icon: 'eye', run: () => files.open(one.id) },
+      // A document is also read, in the reader with its contents beside it.
+      // For a PDF or an EPUB "Open" goes there too, and this is the same.
+      one && readable && { label: 'Read', icon: 'book', run: () => files.read(one.id) },
+      one &&
+        files.canPickNatively && {
+          label: 'Open in another program',
+          icon: 'share',
+          run: () => files.openExternally(one.id),
         },
-        folded &&
-          !mobileShell && {
-            label: 'Export…',
-            icon: 'download',
-            run: () => void files.exportFiles(ids),
-          },
-        folded && SEP,
-        one && { label: 'Open', icon: 'eye', run: () => files.open(one.id) },
-        // A document is also read, in the reader with its contents beside it.
-        // For a PDF or an EPUB "Open" goes there too, and this is the same.
-        one && readable && { label: 'Read', icon: 'book', run: () => files.read(one.id) },
-        one &&
-          files.canPickNatively && {
-            label: 'Open in another program',
-            icon: 'share',
-            run: () => files.openExternally(one.id),
-          },
-        one &&
-          files.canPickNatively &&
-          one.storage.kind === 'plain' && {
-            label: 'Show in folder',
-            icon: 'folder',
-            run: () => files.reveal(one.id),
-          },
-        SEP,
-        !files.sealsEverything && {
-          label: allSealed ? 'Store as a plain file' : 'Encrypt',
-          icon: 'lock',
-          run: async () => {
-            for (const f of chosen) await files.setEncrypted(f.id, !allSealed)
-          },
+      one &&
+        files.canPickNatively &&
+        one.storage.kind === 'plain' && {
+          label: 'Show in folder',
+          icon: 'folder',
+          run: () => files.reveal(one.id),
         },
-      ]),
-    )
+      SEP,
+      !files.sealsEverything && {
+        label: allSealed ? 'Store as a plain file' : 'Encrypt',
+        icon: 'lock',
+        run: async () => {
+          for (const f of chosen) await files.setEncrypted(f.id, !allSealed)
+        },
+      },
+    ])
   }
+
+  // ── A phone's top bar ──────────────────────────────────────────────
+  //
+  // The title row, with its way up, and the bar of what a selection can be
+  // given were two bands over the list. On a phone they are the top bar's:
+  // the folder and what is in it, Add, and the sort and layout; and once
+  // something is selected, the selection's own count and buttons.
+
+  inTopBar(() => {
+    if (ids.length > 0) {
+      return {
+        title: `${ids.length} selected`,
+        detail: bytes > 0 ? formatSize(bytes) : undefined,
+        back: { label: title, run: clearAll },
+        actions:
+          view === 'trash'
+            ? [
+                {
+                  id: 'restore',
+                  label: 'Restore',
+                  icon: 'refresh',
+                  run: () => void files.restore(ids),
+                },
+                {
+                  id: 'delete-forever',
+                  label: 'Delete forever…',
+                  icon: 'trash',
+                  danger: true,
+                  run: () => files.deleteForever(ids),
+                },
+              ]
+            : view === 'missing'
+              ? [
+                  ids.length === 1 && {
+                    id: 'restore-backup',
+                    label: 'Restore from backup',
+                    icon: 'archive',
+                    run: () => void files.restoreFromBackup(ids[0]!),
+                  },
+                  {
+                    id: 'forget',
+                    label: 'Forget…',
+                    icon: 'trash',
+                    danger: true,
+                    run: () => files.forgetMissing(ids),
+                  },
+                ]
+              : [
+                  {
+                    id: 'favourite',
+                    label: allFavourite ? 'Unfavourite' : 'Favourite',
+                    icon: 'star',
+                    on: allFavourite,
+                    run: () => void files.update(ids, { favourite: !allFavourite }),
+                  },
+                  {
+                    id: 'move',
+                    label: 'Move',
+                    icon: 'folder',
+                    run: () => filesUi.pickFolder([...ids]),
+                  },
+                  ids.length === 1 && {
+                    id: 'details',
+                    label: 'Details',
+                    icon: 'info',
+                    run: showDetails,
+                  },
+                  {
+                    id: 'trash',
+                    label: 'Trash',
+                    icon: 'trash',
+                    danger: true,
+                    run: () => void files.trash(ids),
+                  },
+                ],
+        more: view === 'trash' || view === 'missing' ? undefined : moreItems,
+      }
+    }
+    // An open album heads itself, in `AlbumsView`.
+    if (inAlbum) return null
+    return {
+      title,
+      detail: sub || undefined,
+      back: browsing && trail.length > 0 ? { label: parentName, run: () => files.up() } : undefined,
+      // A folder is a list, however deep.
+      search: true,
+      actions: [
+        view === 'trash' &&
+          (files.status?.usage.trashedFiles ?? 0) > 0 && {
+            id: 'empty-trash',
+            label: 'Empty trash…',
+            icon: 'trash',
+            danger: true,
+            run: () => files.emptyTrash(),
+          },
+        canAdd && {
+          id: 'add',
+          label: 'Add files',
+          icon: 'upload',
+          primary: true,
+          run: () => files.create(),
+        },
+        ordered && { id: 'sort', label: 'Sort by', icon: 'sort', menu: sortItems },
+        laidOut && {
+          id: 'layout',
+          label: files.layout === 'grid' ? 'Show as a list' : 'Show as a grid',
+          icon: files.layout === 'grid' ? 'list' : 'grid',
+          run: () => files.setLayout(files.layout === 'grid' ? 'list' : 'grid'),
+        },
+      ],
+      more: () =>
+        tidyMenu([
+          {
+            label: 'Show hidden files',
+            icon: files.showHidden ? 'eye' : 'hidden',
+            checked: files.showHidden,
+            run: () => files.setShowHidden(!files.showHidden),
+          },
+          browsing && { label: 'New folder', icon: 'plus', run: newFolder },
+        ]),
+    }
+  })
 
   // ── Questions ──────────────────────────────────────────────────────
 
@@ -407,10 +542,8 @@
   }}
 />
 
-<header class="top" bind:clientWidth={room}>
-  {#if browsing && trail.length > 0}
-    <PhoneBack onclick={() => files.up()} label={parentName} />
-  {/if}
+<!-- A phone has these in its top bar: `inTopBar`, above. -->
+<header class="top desktop-only" bind:clientWidth={room}>
   <div class="pane-titles">
     {#if browsing}
       <nav class="crumbs" aria-label="Folder">
@@ -541,22 +674,14 @@
            machine, an input anywhere else, into the folder on screen. -->
       <button class="btn btn-primary" onclick={() => files.create()}>
         <Icon name="upload" size={15} />
-        {tight || phone.on ? 'Add' : 'Add files'}
+        {tight ? 'Add' : 'Add files'}
       </button>
     {/if}
-    <button
-      class="round options phone-only"
-      aria-label="Options"
-      title="Sort, layout and more"
-      onclick={optionsMenu}
-    >
-      <Icon name="more" size={18} />
-    </button>
   </div>
 </header>
 
 {#if ids.length > 0}
-  <div class="selbar" role="toolbar" aria-label="Selected files">
+  <div class="selbar desktop-only" role="toolbar" aria-label="Selected files">
     <span class="count">
       {plural(ids.length, 'file')} selected{bytes > 0 ? ` · ${formatSize(bytes)}` : ''}
     </span>
@@ -578,47 +703,6 @@
       {/if}
       <button class="btn btn-sm btn-ghost-danger" onclick={() => files.forgetMissing(ids)}>
         <Icon name="trash" size={14} /> Forget…
-      </button>
-    {:else if phone.on}
-      <!-- A bar of icons: the few asked for most, and More for the rest. -->
-      <button
-        class="tool"
-        class:on={allFavourite}
-        aria-label={allFavourite ? 'Unfavourite' : 'Favourite'}
-        title={allFavourite ? 'Unfavourite' : 'Favourite'}
-        aria-pressed={allFavourite}
-        onclick={() => void files.update(ids, { favourite: !allFavourite })}
-      >
-        <Icon name="star" size={19} filled={allFavourite} />
-        <span class="cap">{allFavourite ? 'Unfavourite' : 'Favourite'}</span>
-      </button>
-      <button
-        class="tool"
-        aria-label="Move"
-        title="Move"
-        onclick={() => filesUi.pickFolder([...ids])}
-      >
-        <Icon name="folder" size={19} />
-        <span class="cap">Move</span>
-      </button>
-      {#if ids.length === 1}
-        <button class="tool" aria-label="Details" title="Details" onclick={showDetails}>
-          <Icon name="info" size={19} />
-          <span class="cap">Details</span>
-        </button>
-      {/if}
-      <button class="tool" aria-label="More" title="More" onclick={(e) => void moreMenu(e)}>
-        <Icon name="more" size={19} />
-        <span class="cap">More</span>
-      </button>
-      <button
-        class="tool danger"
-        aria-label="Trash"
-        title="Trash"
-        onclick={() => void files.trash(ids)}
-      >
-        <Icon name="trash" size={19} />
-        <span class="cap">Trash</span>
       </button>
     {:else}
       <button
@@ -967,94 +1051,10 @@
     color: var(--danger);
   }
 
-  /* ── A phone ────────────────────────────────────────────────────────────
-     The title takes what is left of one row, with the way up in front of it
-     when a folder is open; the sort, the layout and hidden files are behind
-     the options button, and what a selection can be given is a bar of
-     icons. */
-  .tool {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 1px;
-    flex: none;
-    width: 44px;
-    height: 48px;
-    border-radius: var(--radius);
-    color: var(--fg-muted);
-  }
-  .cap {
-    font-size: 10px;
-    line-height: 1.1;
-    white-space: nowrap;
-  }
-  .tool:active {
-    background: var(--bg-hover);
-  }
-  .tool.on {
-    color: var(--star);
-  }
-  .tool.danger {
-    color: var(--danger);
-  }
+  /* ── A phone ──────────────────────────────────────────────────────────── */
 
-  :global([data-phone]) .top {
-    height: auto;
-    min-height: 56px;
-    padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
-    gap: var(--sp-1);
-  }
-  /* The way up is its chevron; the folder above is named to a screen reader. */
-  :global([data-phone]) .top > :global(.phone-back) {
-    margin-left: calc(var(--sp-2) * -1);
-  }
-  :global([data-phone]) .top > :global(.phone-back .label) {
-    display: none;
-  }
-  :global([data-phone]) .crumbs .crumb,
-  :global([data-phone]) .crumbs .crumb-sep {
-    display: none;
-  }
-  :global([data-phone]) .tools {
-    gap: var(--sp-1);
-  }
   :global([data-phone]) .where .crumb {
     min-height: 36px;
     padding: 0 var(--sp-2);
-  }
-  :global([data-phone]) .round {
-    width: 44px;
-    height: 44px;
-  }
-
-  /* Two lines on a phone -- the count, then the icons -- so it wraps here
-     even though the desktop bar never does (it drops words instead). */
-  :global([data-phone]) .selbar {
-    flex-wrap: wrap;
-    margin: 0 var(--sp-3) var(--sp-2);
-    padding: 0 var(--sp-1) 0 var(--sp-3);
-    row-gap: 0;
-  }
-  :global([data-phone]) .selbar .count {
-    padding: var(--sp-2) 0;
-  }
-  :global([data-phone]) .selbar .clear {
-    min-height: 44px;
-    margin-left: auto;
-    padding: 0 var(--sp-3);
-  }
-  /* The line the icons go on. */
-  :global([data-phone]) .selbar .grow {
-    flex: 1 0 100%;
-    height: 0;
-  }
-  :global([data-phone]) .selbar .tool {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  :global([data-phone]) .selbar .btn {
-    flex: 1 1 auto;
-    justify-content: center;
   }
 </style>

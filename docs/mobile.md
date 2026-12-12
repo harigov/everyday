@@ -130,8 +130,11 @@ separate matter (the mock takes `?mobile` to stand in for it).
 
 ### The frame
 
-- **Top bar** (`TopBar.svelte`): the button that opens the sidebar's drawer,
-  the search and command bar, and whatever is playing, under the status bar.
+- **Top bar** (`TopBar.svelte`): the open app's header, under the status bar.
+  Between the button that opens the sidebar's drawer -- or the way back, on a
+  page opened over a list -- and the search button are the name of the place,
+  what can be done there, and whatever is playing. See "The top bar is the
+  app's header" below.
 - **Bottom bar** (`BottomBar.svelte`): four apps the person chose and More.
   More opens every app, Settings and Lock, and "Edit bar" to choose the four
   (`lib/phonebar.svelte.ts`, kept on the device). It steps aside while the
@@ -154,15 +157,83 @@ separate matter (the mock takes `?mobile` to stand in for it).
 Nothing a phone needs may change how the desktop looks: the check below
 compares desktop screenshots before and after.
 
+**The top bar is the app's header.** An app draws no header of its own on a
+phone. It says what its header holds, and the top bar draws it:
+
+```ts
+import { inTopBar } from '../lib/topbar.svelte'
+
+inTopBar(() => ({
+  title: 'All inboxes',
+  detail: '9 unread',
+  actions: [
+    { id: 'compose', label: 'Compose', icon: 'pencil', primary: true, run: compose },
+    { id: 'filter', label: 'Filter', icon: 'filter', on: narrowed, menu: filterMenu },
+    { id: 'sync', label: 'Sync now', icon: 'refresh', busy: syncing, run: sync },
+  ],
+}))
+```
+
+Call it while a component sets up. The function is read as state, so the bar
+follows whatever it reads; `null` says this component has nothing on screen
+just now, and the newest component that has something has the bar. A screen
+that says nothing gets its app's name. A pane -- one of several an app swaps
+under one heading -- has no bar of its own: it adds its buttons to its page's
+with `alsoInTopBar(() => [...actions])`. `lib/topbar.ts` has every field with
+what it is for; these are the rules:
+
+- **Title and detail** are what the desktop's header says: where this is, and
+  how much is in it. Short: the detail is the first thing cut. While a filter
+  narrows the list, the detail says which ("High priority · 3 tasks").
+- **Actions** go in order of importance. Those that fit are drawn; the rest
+  are rows of the ⋯ menu by themselves, so nothing needs to be left out for a
+  narrow screen. One at most is `primary` -- what people open the app to do --
+  and it is first. Rare things go in `more`, which is only ever the menu; the
+  thing's own right-click menu will do, as rows that repeat an action are left
+  out.
+- **One button for everything that narrows or orders a list**: an action
+  `filter`, with `on` while something is in force and a `menu` with a row to
+  clear it. Not a row of chips under the bar.
+- **`views`** for other ways to see the same place (day, week, month; unread,
+  all, saved): the title opens them. **`step`** for a screen that is one day,
+  week or month of many.
+- **At most one strip under the bar**, and only one that tells people
+  something at a glance and that they move through all day -- mail's tabs with
+  their counts, a board's columns. Everything else starts with the content.
+- **A line to add something by** is tucked away (`class="tucked"` in app.css,
+  with `class:out` while it holds something) and the primary action focuses
+  it. The focus has to happen in the press itself, or a phone does not raise
+  its keyboard.
+- **What went wrong** with something done from the bar is `problem`, a sentence
+  drawn under it: an error at the foot of a form is out of sight of the Save
+  that caused it. The desktop's copy on the page goes inside `{#if !phone.on}`.
+  While a save is running the way back is `disabled`, or its answer comes to
+  nobody.
+- **The search button** is drawn where the app has something to search
+  (`AppModule.search` in `lib/apps.ts`). Elsewhere its room goes to the
+  actions, and "Find a command" to the ⋯ menu; `search: false` does the same
+  for a screen that needs the room.
+- The desktop's own header goes inside `{#if !phone.on}`, or takes
+  `desktop-only` when something is bound to what is in it. Delete the phone
+  rules for what a phone no longer draws.
+
+`TodoView.svelte` is the worked example: the header, the capture line and the
+filters were half the screen.
+
 **A list and what was opened from it.** A desktop app shows them side by
 side; a phone shows the list, then the opened thing over the whole screen.
 `details` in `lib/phone.svelte.ts` keeps one flag per app: call
 `details.open('<section>')` when the person opens something from the list,
-put `<PhoneBack onclick={() => details.close('<section>')} label="..." />`
-first in the opened thing's header, and render one or the other when
-`details.isOpen('<section>')` says so. `App.svelte` makes back close it.
-The journal is the worked example: `EntryList.svelte` opens, `Editor.svelte`
-has the back button, `App.svelte` renders one of them.
+give the opened thing's `inTopBar` a `back` that calls
+`details.close('<section>')`, and render one or the other when
+`details.isOpen('<section>')` says so. `App.svelte` makes back close it. With
+`back` the bar has no drawer button and no search button: the room is the
+page's actions' (a page that is itself a list, a folder in a folder, asks for
+the search with `search: true`). A page that says its own name in large type
+leaves `title` out, and the way back says where it goes.
+
+A layer that covers the top bar -- a full-screen viewer, a sheet -- is outside
+all this and has a header of its own, with `PhoneBack` or a close button in it.
 
 **Back closes layers.** Any sheet, dialog, picker or editor that opens over
 the screen calls `closesOnBack(() => open, () => (open = false))` while it
@@ -188,9 +259,9 @@ an app's own has to.
 - `.phone-only` and `.desktop-only` show or hide a whole element.
 
 **One column.** Side panels, inspectors and second columns stack below, open
-as a sheet, or become a page of their own with `PhoneBack`. Toolbars wrap or
-collapse their less-used buttons into a "more" menu; nothing scrolls sideways
-except a strip meant to (chips, a row of covers).
+as a sheet, or become a page of their own with a way back. Toolbars go in the
+top bar; nothing scrolls sideways except a strip meant to (tabs, a row of
+covers).
 
 **Shared files.** `app.css`, `App.svelte`, `TopBar`, `BottomBar`, `Sidebar`,
 `phone.svelte.ts` and `api.ts` hold the frame. A change to one of them is a
@@ -215,7 +286,9 @@ off by the screen's edge or scrolling sideways, the end of a list that cannot
 be scrolled clear of the bottom bar, page errors (all three fail the run),
 controls under 24 px and controls covered by something else (reported). Add a
 scenario for every screen an app has: the list, an item opened, its editor,
-its dialogs and menus, an empty state.
+its dialogs and menus, an empty state. `helpers.mjs` has `barAction`,
+`barView` and `menuRow` for what is in the top bar, wherever there was room to
+draw it.
 
 Overflow is measured against the screen's width, not the window's: a phone's
 browser lays a page wider than its screen out wider and zooms out to fit, and

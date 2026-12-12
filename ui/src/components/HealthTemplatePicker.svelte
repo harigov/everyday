@@ -17,6 +17,7 @@
   import { fromDisplay, ruleText } from '../lib/health'
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { todayIso } from '../lib/time'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type {
     CarePlan,
     CareTarget,
@@ -123,6 +124,7 @@
   let diagnosed = $state('')
   let busy = $state(false)
   let failed = $state(false)
+  const FAILED = 'The condition could not be added. Try again.'
 
   function unitFor(days: number): Unit {
     if (days % 365 === 0) return 'years'
@@ -168,6 +170,28 @@
   closesOnBack(
     () => phone.on && chosen !== null,
     () => back(),
+  )
+
+  // A phone's bar has the way back -- from a plan to the templates, from
+  // them to the conditions -- and the word that adds the plan.
+  inTopBar(() =>
+    phone.on
+      ? chosen
+        ? {
+            back: { label: 'Templates', run: back, disabled: busy },
+            problem: failed ? FAILED : null,
+            actions: [
+              {
+                id: 'add',
+                label: busy ? 'Adding…' : 'Add',
+                primary: true,
+                disabled: busy,
+                run: () => void add(),
+              },
+            ],
+          }
+        : { back: { label: 'Conditions', run: onclose } }
+      : null,
   )
 
   async function add() {
@@ -239,7 +263,7 @@
   {#if !chosen}
     <div class="head">
       <h2 class="eyebrow">Add a condition from a template</h2>
-      <button class="btn btn-sm" onclick={onclose}>Cancel</button>
+      {#if !phone.on}<button class="btn btn-sm" onclick={onclose}>Cancel</button>{/if}
     </div>
     <p class="hint">
       A template fills in what is usually worth watching: readings, targets, tests and the questions
@@ -269,8 +293,10 @@
     <div class="head">
       <h2 class="eyebrow">{chosen.name}</h2>
       <span class="grow"></span>
-      <button class="btn btn-sm" onclick={back}>Back</button>
-      <button class="btn btn-sm" onclick={onclose}>Cancel</button>
+      {#if !phone.on}
+        <button class="btn btn-sm" onclick={back}>Back</button>
+        <button class="btn btn-sm" onclick={onclose}>Cancel</button>
+      {/if}
     </div>
     <p class="hint">{chosen.summary}</p>
     <p class="hint">
@@ -436,18 +462,20 @@
       </ul>
     {/if}
 
-    {#if failed}
-      <p class="error" role="alert">The condition could not be added. Try again.</p>
+    {#if failed && !phone.on}
+      <p class="error" role="alert">{FAILED}</p>
     {/if}
 
-    <div class="foot">
-      <span class="grow"></span>
-      <button class="btn" onclick={back}>Back</button>
-      <button class="btn btn-primary" disabled={busy} onclick={() => void add()}>
-        <Icon name="plus" size={14} />
-        {busy ? 'Adding…' : 'Add this condition'}
-      </button>
-    </div>
+    {#if !phone.on}
+      <div class="foot">
+        <span class="grow"></span>
+        <button class="btn" onclick={back}>Back</button>
+        <button class="btn btn-primary" disabled={busy} onclick={() => void add()}>
+          <Icon name="plus" size={14} />
+          {busy ? 'Adding…' : 'Add this condition'}
+        </button>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -662,20 +690,6 @@
      Every row a person ticks is a finger tall, with a checkbox big enough
      to hit; the number fields are 40 px; the heading's buttons and the
      foot's wrap beneath their text rather than off the screen. */
-  :global([data-phone]) .head,
-  :global([data-phone]) .foot {
-    flex-wrap: wrap;
-  }
-  :global([data-phone]) .foot {
-    justify-content: flex-end;
-  }
-  :global([data-phone]) .foot .grow,
-  :global([data-phone]) .head .grow {
-    display: none;
-  }
-  :global([data-phone]) .head .btn:first-of-type {
-    margin-left: auto;
-  }
   :global([data-phone]) .check {
     min-height: 44px;
     flex-basis: 100%;

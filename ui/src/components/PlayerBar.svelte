@@ -9,8 +9,10 @@
   offers to skip it, with the time it has left -- after how far it is on the
   desktop, and in place of the title on a phone, where the title is the only
   room there is; an ad stepped over by itself offers itself back the same
-  way for a few seconds. On a phone the pill is the picture and play/pause,
-  with a hairline along its foot for how far it has got.
+  way for a few seconds. On a phone the pill is the picture, with a hairline
+  along its foot for how far it has got, and pause beside it while it plays:
+  the bar is the open app's header there (`topbar.svelte.ts`), and something
+  paused, which may be for days, does not keep two buttons of it.
 
   This only draws the player and passes the buttons on; the store (`player`)
   owns what is loaded, and the one media element is `PlayerHost`'s. When
@@ -89,6 +91,7 @@
     class="player"
     class:problem={!!player.error}
     class:ad={!!topics.ad || !!topics.skipped}
+    class:resting={!player.playing && !player.buffering}
     role="group"
     aria-label="Player"
   >
@@ -106,6 +109,7 @@
           <Icon name={glyph} size={14} />
         {/if}
       </span>
+      <span class="resumes" aria-hidden="true"><Icon name="play" size={8} filled /></span>
       <span class="title">{current.title}</span>
     </button>
     {#if player.error}
@@ -444,11 +448,16 @@
     }
   }
 
+  .resumes {
+    display: none;
+  }
+
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
   /* The top bar is narrow, and a pill of nine buttons would leave
      nothing beside it. What is playing is two round controls there -- its
-     picture, which opens the player, and play and pause -- and everything
+     picture, which opens the player, and pause; only the picture, marked as
+     paused, once it is -- and everything
      else (skip, speed, asking about it, stopping it, Up Next) is in the
      player's panel, one press away and with room for a finger. */
   :global([data-phone]) .player {
@@ -473,6 +482,21 @@
   }
   :global([data-phone]) .what .title {
     display: none;
+  }
+  :global([data-phone]) .player.resting:not(.trouble) > .ctl.main {
+    display: none;
+  }
+  :global([data-phone]) .player.resting .resumes {
+    position: absolute;
+    right: 0;
+    bottom: 3px;
+    display: grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--fg-on-accent);
   }
   :global([data-phone]) .glyph {
     width: 36px;
@@ -519,25 +543,6 @@
     height: 100%;
     background: var(--accent);
   }
-  /* With the search folded to its button the strip has room, and the
-     picture carries the name of what is playing beside it. */
-  :global([data-phone] .strip.search-folded) .what {
-    padding-right: var(--sp-2);
-    border-radius: 12px;
-    gap: var(--sp-2);
-  }
-  :global([data-phone] .strip.search-folded) .what .title {
-    display: block;
-    max-width: none;
-    font-size: var(--text-sm);
-  }
-  :global([data-phone] .strip.search-folded) .player.ad .what {
-    padding-right: 0;
-  }
-  :global([data-phone] .strip.search-folded) .player.ad .what .title {
-    display: none;
-  }
-
   /* Said alone, with nothing loaded: a short line and a way to put it away. */
   :global([data-phone]) .player.trouble {
     display: flex;

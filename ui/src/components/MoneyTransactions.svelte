@@ -31,6 +31,7 @@
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { closesOnBack, details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { MoneyCategory, MoneyCategoryId, NewTxn, Txn } from '../lib/types'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -161,6 +162,57 @@
     if (ids.length > 0) void money.deleteTxns(ids)
   }
 
+  // ── A phone's top bar ───────────────────────────────────────────────
+  //
+  // Ticking a row turns the bar over to what can be done to the ticked: the
+  // way back unticks them. Otherwise `MoneyView` has it.
+
+  const categorizeItems = (): MenuItem[] => {
+    const groups = new Map<string, MenuItem[]>()
+    for (const c of money.activeCategories) {
+      const heading = c.group.trim() || 'Other'
+      const items = groups.get(heading) ?? []
+      items.push({ label: c.name, run: () => void categorizePicked(c.id) })
+      groups.set(heading, items)
+    }
+    return [
+      { label: 'No category', run: () => void categorizePicked(null) },
+      SEP,
+      ...[...groups].map(([label, items]) => ({ label, items })),
+    ]
+  }
+
+  inTopBar(() =>
+    money.selected.length === 0
+      ? null
+      : {
+          title: `${money.selected.length} selected`,
+          back: { label: 'Transactions', run: () => money.clearSelection() },
+          actions: [
+            { id: 'categorise', label: 'Categorise', icon: 'tag', menu: categorizeItems },
+            {
+              id: 'leave-out',
+              label: allExcluded ? 'Count again' : 'Leave out',
+              icon: allExcluded ? 'eye' : 'hidden',
+              run: () => void money.setExcluded([...money.selected], !allExcluded),
+            },
+            !allPicked && {
+              id: 'tick-all',
+              label: 'Tick all',
+              icon: 'tick',
+              run: () => money.selectAll(),
+            },
+            deletable && {
+              id: 'delete',
+              label: 'Delete…',
+              icon: 'trash',
+              danger: true,
+              run: deletePicked,
+            },
+          ],
+        },
+  )
+
   // ── Keys ────────────────────────────────────────────────────────────
 
   function onkeydown(e: KeyboardEvent) {
@@ -259,91 +311,98 @@
 <svelte:window {onkeydown} />
 
 <section class="list" style:--tint={money.accent}>
-  {#if money.selected.length > 0}
-    <div class="toolbar bulk" role="toolbar" aria-label="Ticked transactions">
-      <button
-        class="tickbox"
-        role="checkbox"
-        aria-checked={allPicked ? 'true' : 'mixed'}
-        aria-label={allPicked ? 'Untick all' : 'Tick all'}
-        onclick={() => (allPicked ? money.clearSelection() : money.selectAll())}
-      >
-        <Icon name={allPicked ? 'tick' : 'minus'} size={12} weight={2.5} />
-      </button>
-      <span class="count">{money.selected.length} ticked</span>
-      <span class="spacer"></span>
-      <div class="bulk-actions">
-        <MoneyCategoryPicker
-          value={null}
-          onchange={categorizePicked}
-          buttonLabel="Categorise"
-          pill
-          align="right"
-          allowNone
-        />
+  <!-- A phone has these in its top bar: `inTopBar`, above and in `MoneyView`. -->
+  {#if !phone.on}
+    {#if money.selected.length > 0}
+      <div class="toolbar bulk" role="toolbar" aria-label="Ticked transactions">
         <button
-          class="btn"
-          onclick={() => void money.setExcluded([...money.selected], !allExcluded)}
+          class="tickbox"
+          role="checkbox"
+          aria-checked={allPicked ? 'true' : 'mixed'}
+          aria-label={allPicked ? 'Untick all' : 'Tick all'}
+          onclick={() => (allPicked ? money.clearSelection() : money.selectAll())}
         >
-          <Icon name={allExcluded ? 'eye' : 'hidden'} size={14} />
-          {allExcluded ? 'Count again' : 'Leave out'}
+          <Icon name={allPicked ? 'tick' : 'minus'} size={12} weight={2.5} />
         </button>
-        {#if deletable}
-          <button class="btn btn-ghost-danger" onclick={deletePicked}>
-            <Icon name="trash" size={14} /> Delete…
+        <span class="count">{money.selected.length} ticked</span>
+        <span class="spacer"></span>
+        <div class="bulk-actions">
+          <MoneyCategoryPicker
+            value={null}
+            onchange={categorizePicked}
+            buttonLabel="Categorise"
+            pill
+            align="right"
+            allowNone
+          />
+          <button
+            class="btn"
+            onclick={() => void money.setExcluded([...money.selected], !allExcluded)}
+          >
+            <Icon name={allExcluded ? 'eye' : 'hidden'} size={14} />
+            {allExcluded ? 'Count again' : 'Leave out'}
           </button>
-        {/if}
+          {#if deletable}
+            <button class="btn btn-ghost-danger" onclick={deletePicked}>
+              <Icon name="trash" size={14} /> Delete…
+            </button>
+          {/if}
+        </div>
+        <button class="btn done" onclick={() => money.clearSelection()} title="Untick all (Escape)">
+          Done
+        </button>
       </div>
-      <button class="btn done" onclick={() => money.clearSelection()} title="Untick all (Escape)">
-        Done
-      </button>
-    </div>
-  {:else}
-    <div class="toolbar filterbar" class:narrowed>
-      <div class="toolbar-end">
-        <select
-          class="select"
-          aria-label="Account"
-          value={money.accountFilter ?? ''}
-          onchange={(e) => pickAccount(e.currentTarget.value)}
-        >
-          <option value="">All accounts</option>
-          {#each money.visibleAccounts as a (a.id)}
-            <option value={a.id}>{a.name}{a.mask ? ` ··${a.mask}` : ''}</option>
-          {/each}
-        </select>
-        <select
-          class="select"
-          aria-label="Category"
-          value={money.categoryFilter ?? ''}
-          onchange={(e) => pickCategory(e.currentTarget.value)}
-        >
-          <option value="">Any category</option>
-          <option value="none">No category</option>
-          {#each categoryGroups as g (g.name)}
-            <optgroup label={g.name}>
-              {#each g.categories as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-            </optgroup>
-          {/each}
-        </select>
+    {:else}
+      <div class="toolbar filterbar" class:narrowed>
+        <div class="toolbar-end">
+          <select
+            class="select"
+            aria-label="Account"
+            value={money.accountFilter ?? ''}
+            onchange={(e) => pickAccount(e.currentTarget.value)}
+          >
+            <option value="">All accounts</option>
+            {#each money.visibleAccounts as a (a.id)}
+              <option value={a.id}>{a.name}{a.mask ? ` ··${a.mask}` : ''}</option>
+            {/each}
+          </select>
+          <select
+            class="select"
+            aria-label="Category"
+            value={money.categoryFilter ?? ''}
+            onchange={(e) => pickCategory(e.currentTarget.value)}
+          >
+            <option value="">Any category</option>
+            <option value="none">No category</option>
+            {#each categoryGroups as g (g.name)}
+              <optgroup label={g.name}>
+                {#each g.categories as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+              </optgroup>
+            {/each}
+          </select>
+        </div>
+        <div class="toolbar-end right extras">
+          {#if money.query.trim()}
+            <span class="query" title="Searching payee, description and note">
+              <Icon name="search" size={12} />
+              <span class="q">{money.query.trim()}</span>
+            </span>
+          {/if}
+          {#if narrowed}
+            <button class="clear" onclick={clearFilters}>Clear</button>
+          {/if}
+          {#if manualAccounts.length > 0}
+            <button
+              class="btn add"
+              onclick={() => money.openAdd()}
+              title="Type in a transaction (C)"
+            >
+              <Icon name="plus" size={14} /> Add
+            </button>
+          {/if}
+        </div>
       </div>
-      <div class="toolbar-end right extras">
-        {#if money.query.trim()}
-          <span class="query" title="Searching payee, description and note">
-            <Icon name="search" size={12} />
-            <span class="q">{money.query.trim()}</span>
-          </span>
-        {/if}
-        {#if narrowed}
-          <button class="clear" onclick={clearFilters}>Clear</button>
-        {/if}
-        {#if manualAccounts.length > 0}
-          <button class="btn add" onclick={() => money.openAdd()} title="Type in a transaction (C)">
-            <Icon name="plus" size={14} /> Add
-          </button>
-        {/if}
-      </div>
-    </div>
+    {/if}
   {/if}
 
   {#if money.loading && rows.length === 0}
@@ -816,85 +875,14 @@
     margin-top: var(--sp-3);
   }
 
-  /* ── A phone ──────────────────────────────────────────────────────────
-     A row is two lines: who it was, with the amount at the far end, and
-     under that the day, the category and the account. The box that ticks it
-     is a finger's size, always shown; the filters are pills across the top,
-     the bar over the ticked rows wraps its actions onto a line of their
-     own. */
-  :global([data-phone]) .filterbar {
-    flex-wrap: wrap;
-    gap: var(--sp-1) var(--sp-2);
-    padding: 0 var(--sp-3) var(--sp-2);
-  }
-  /* The two selects and Add share the first row; what narrows the list, and
-     the way to undo it, the second -- when there is any. */
-  :global([data-phone]) .filterbar .toolbar-end {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  :global([data-phone]) .filterbar .toolbar-end.extras {
-    flex: none;
-    min-width: 0;
-    max-width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-  /* Narrowed, there are more words than a row has room for: the pills have
-     the first row to themselves, and what narrowed the list, the way to undo
-     it and Add the second. */
-  :global([data-phone]) .filterbar.narrowed .toolbar-end:not(.extras) {
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .filterbar.narrowed .toolbar-end.extras {
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .select {
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: none;
-    height: 44px;
-    padding: 0 var(--sp-3);
-    border-radius: var(--radius-pill);
-    background: var(--bg-sunken);
-    color: var(--fg-muted);
-    text-overflow: ellipsis;
-  }
-  :global([data-phone]) .add {
-    height: 44px;
-  }
-  :global([data-phone]) .clear {
-    height: 44px;
-    padding: 0 var(--sp-3);
-  }
-  :global([data-phone]) .query {
-    height: 32px;
-    max-width: 200px;
-  }
-
-  :global([data-phone]) .bulk {
-    flex-wrap: wrap;
-    gap: 0 var(--sp-2);
-    padding: 0 var(--sp-3) var(--sp-2) 0;
-  }
-  :global([data-phone]) .bulk .done {
-    order: 1;
-    height: 44px;
-  }
-  :global([data-phone]) .bulk-actions {
-    order: 2;
-    flex: 1 1 100%;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-2);
-  }
-  :global([data-phone]) .bulk .btn {
-    height: 44px;
-  }
   .bulk-actions {
     display: contents;
   }
 
+  /* ── A phone ──────────────────────────────────────────────────────────
+     A row is two lines: who it was, with the amount at the far end, and
+     under that the day, the category and the account. The box that ticks it
+     is a finger's size, always shown. */
   :global([data-phone]) .txn-rows {
     padding-bottom: calc(var(--fab-size) + var(--sp-6));
   }
@@ -918,23 +906,18 @@
     border-radius: 6px;
     transition: background var(--fast) var(--ease);
   }
-  /* The box is the ::before's; the button's own fill (a ticked row's, the bar's
-     own) is not drawn, or a finger-sized square would be filled. */
-  :global([data-phone]) .row.picked .tickbox,
-  :global([data-phone]) .bulk .tickbox {
+  /* The box is the ::before's; the button's own fill (a ticked row's) is not
+     drawn, or a finger-sized square would be filled. */
+  :global([data-phone]) .row.picked .tickbox {
     background: none;
     border-color: transparent;
   }
-  :global([data-phone]) .row.picked .tickbox::before,
-  :global([data-phone]) .bulk .tickbox::before {
+  :global([data-phone]) .row.picked .tickbox::before {
     border-color: var(--accent);
     background: var(--accent);
   }
   :global([data-phone]) .tickbox :global(svg) {
     position: relative;
-  }
-  :global([data-phone]) .bulk .tickbox {
-    margin-left: var(--sp-2);
   }
 
   :global([data-phone]) .main {

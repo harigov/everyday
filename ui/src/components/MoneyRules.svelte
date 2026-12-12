@@ -14,8 +14,10 @@
   // sorted is the store's `note`, shown under the pane.
 
   import { money } from '../lib/money.svelte'
+  import { phone } from '../lib/phone.svelte'
   import { formatMoney, parseMoney, plainMoney } from '../lib/money'
   import { focusOnMount } from '../lib/focus'
+  import { alsoInTopBar } from '../lib/topbar.svelte'
   import type { MoneyCategoryId, MoneyRule, MoneyRuleId } from '../lib/types'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import EmptyState from './EmptyState.svelte'
@@ -103,6 +105,26 @@
     fresh = blank
     edit(blank)
   }
+
+  // What a phone's top bar adds for this pane: see `MoneyView`.
+  alsoInTopBar(() => [
+    {
+      id: 'new-rule',
+      label: 'New rule',
+      icon: 'plus',
+      primary: true,
+      disabled: !!fresh,
+      run: startNew,
+    },
+    {
+      id: 'run-rules',
+      label: running ? 'Sorting…' : 'Run on everything unsorted',
+      icon: 'refresh',
+      busy: running,
+      disabled: running || rules.length === 0,
+      run: () => void apply(null),
+    },
+  ])
 
   function cancel() {
     editing = null
@@ -267,17 +289,20 @@
           New transactions are sorted by the first rule that matches. A category you choose by hand
           always stands; rules only fill in what is still open.
         </p>
-        <button class="btn btn-outline" disabled={!!fresh} onclick={startNew}>
-          <Icon name="plus" size={14} /> New rule
-        </button>
-        <button
-          class="btn btn-outline"
-          disabled={running || rules.length === 0}
-          onclick={() => void apply(null)}
-        >
-          <Icon name="refresh" size={14} />
-          {running ? 'Sorting…' : 'Run on everything unsorted'}
-        </button>
+        <!-- A phone has these in its top bar: `alsoInTopBar`, above. -->
+        {#if !phone.on}
+          <button class="btn btn-outline" disabled={!!fresh} onclick={startNew}>
+            <Icon name="plus" size={14} /> New rule
+          </button>
+          <button
+            class="btn btn-outline"
+            disabled={running || rules.length === 0}
+            onclick={() => void apply(null)}
+          >
+            <Icon name="refresh" size={14} />
+            {running ? 'Sorting…' : 'Run on everything unsorted'}
+          </button>
+        {/if}
       </div>
 
       <ol class="list">
@@ -591,17 +616,6 @@
      finger-sized buttons under that, always shown; the form is a column. */
   :global([data-phone]) .page {
     padding: var(--sp-2) var(--sp-3) calc(var(--fab-size) + var(--sp-6));
-  }
-  :global([data-phone]) .intro {
-    flex-wrap: wrap;
-    gap: var(--sp-2);
-  }
-  :global([data-phone]) .intro .hint {
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .intro .btn {
-    flex: 1 1 auto;
-    height: 44px;
   }
   :global([data-phone]) .rule:not(.open) {
     display: grid;

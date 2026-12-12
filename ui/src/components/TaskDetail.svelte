@@ -7,7 +7,7 @@
 
   import { todo } from '../lib/todo.svelte'
   import { details } from '../lib/phone.svelte'
-  import PhoneBack from './PhoneBack.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import PurposeField from './PurposeField.svelte'
   import { formatInstantTime, formatMinutes, friendlyDate, toLocalInputValue } from '../lib/format'
   import Icon from './Icon.svelte'
@@ -40,6 +40,17 @@
   const sent = $derived(!!task && reminderSent(task))
   /** The assistant has started on it before, and nothing is waiting to start it again. */
   const ran = $derived(!!task?.remindedAt && !nextReminder(task))
+
+  // A phone shows the task over its list, with the way back in its top bar.
+  inTopBar(() =>
+    task
+      ? {
+          title: project?.name ?? 'Inbox',
+          mark: project?.icon,
+          back: { label: 'the list', run: () => details.close('todo') },
+        }
+      : null,
+  )
 
   let confirming = $state(false)
   /** Asked whether to unlock a time-sensitive task's date. */
@@ -293,16 +304,9 @@
 
 {#if task}
   <aside class="detail">
-    <header class="top">
-      <!-- A phone shows the task over its list: the way back to it. -->
-      <PhoneBack onclick={() => details.close('todo')} />
+    <header class="top desktop-only">
       <span class="eyebrow where">{project ? project.name : 'Inbox'}</span>
-      <button
-        class="close desktop-only"
-        title="Close"
-        aria-label="Close"
-        onclick={() => todo.open(null)}
-      >
+      <button class="close" title="Close" aria-label="Close" onclick={() => todo.open(null)}>
         <Icon name="close" size={15} />
       </button>
     </header>
@@ -1143,20 +1147,8 @@
     width: auto;
     border-left: none;
   }
-  :global([data-phone]) .top {
-    height: 52px;
-    padding: 0 var(--sp-4) 0 var(--sp-1);
-  }
-  :global([data-phone]) .where {
-    flex: 1;
-    min-width: 0;
-    margin-left: var(--sp-1);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   :global([data-phone]) .body {
-    padding: 0 var(--sp-4) var(--fab-clear);
+    padding: var(--sp-2) var(--sp-4) var(--fab-clear);
   }
   :global([data-phone]) .title {
     font-size: max(16px, var(--text-lg));

@@ -21,9 +21,11 @@
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { projectStatusItems, purposeItems } from '../lib/menus'
+  import { phone } from '../lib/phone.svelte'
   import { purpose } from '../lib/purpose.svelte'
   import { app } from '../lib/state.svelte'
   import { todo } from '../lib/todo.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
   import { GOAL_STATUSES } from '../lib/types'
@@ -77,6 +79,51 @@
     const status = select.value as GoalStatus
     if (!(await purpose.saveGoal({ ...$state.snapshot(goal), status }))) select.value = goal.status
   }
+
+  // A phone's top bar has the header: the goal's name, and everything the
+  // header offers in its menu. The header is only drawn there to rename it.
+  inTopBar(() => {
+    if (!goal) return null
+    const now = goal
+    const writable = !!app.status?.writable
+    return {
+      title: now.title,
+      detail: summary,
+      mark: area?.icon,
+      actions: [
+        { id: 'details', label: 'Targets and notes', icon: 'target', run: openDetails },
+        {
+          id: 'area',
+          label: 'Area',
+          icon: 'compass',
+          disabled: !writable,
+          menu: () =>
+            areas.map((a) => ({
+              label: a.archived ? `${a.name} (retired)` : a.name,
+              dot: a.color,
+              checked: now.areaId === a.id,
+              run: () => purpose.saveGoal({ ...$state.snapshot(now), areaId: a.id }),
+            })),
+        },
+        {
+          id: 'status',
+          label: 'Status',
+          icon: 'circle',
+          disabled: !writable,
+          menu: () =>
+            GOAL_STATUSES.map((status) => ({
+              label: GOAL_STATUS_LABELS[status],
+              checked: now.status === status,
+              run: () => purpose.saveGoal({ ...$state.snapshot(now), status }),
+            })),
+        },
+      ],
+      more: () => [
+        { label: 'Rename…', icon: 'pencil', disabled: !writable, run: startRename },
+        { label: 'All goals', icon: 'layers', run: () => todo.setScope({ kind: 'goals' }) },
+      ],
+    }
+  })
 
   /** Is the goal's name being edited in the header? */
   let renaming = $state(false)
@@ -173,76 +220,78 @@
       {/snippet}
     </EmptyState>
   {:else}
-    <header class="top" style:--dot={area?.color ?? 'var(--accent)'}>
-      <div class="pane-titles">
-        <h1 class="pane-title">
-          <span class="mark">
-            {#if area?.icon}{area.icon}{:else}<Icon name="target" size={15} />{/if}
-          </span>
-          {#if renaming}
-            <input
-              class="titleedit"
-              aria-label="Goal name"
-              bind:value={renameDraft}
-              use:focusOnMount
-              onblur={commitRename}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') void commitRename()
-                if (e.key === 'Escape') renaming = false
-              }}
-            />
-          {:else}
-            <button
-              class="name"
-              class:closed={goal.status === 'done' || goal.status === 'dropped'}
-              title="Rename this goal"
-              onclick={startRename}>{goal.title}</button
-            >
-          {/if}
-        </h1>
-        <span class="pane-sub">{summary}</span>
-      </div>
-
-      <div class="tools">
-        <!-- The goal's area, changed where the goal is being looked at. -->
-        <label class="pick">
-          <span class="dot" aria-hidden="true"></span>
-          <span class="sr-only">Area</span>
-          <select
-            class="select"
-            value={goal.areaId}
-            disabled={!app.status?.writable}
-            onchange={(e) => moveTo(e.currentTarget)}
-          >
-            {#if !area}
-              <!-- An area that has gone -- a goal imported without one, or one
-                   whose area another device deleted. Said rather than shown as
-                   the first area, which would make that one unpickable. -->
-              <option value={goal.areaId} disabled>No area</option>
+    {#if !phone.on || renaming}
+      <header class="top" style:--dot={area?.color ?? 'var(--accent)'}>
+        <div class="pane-titles">
+          <h1 class="pane-title">
+            <span class="mark">
+              {#if area?.icon}{area.icon}{:else}<Icon name="target" size={15} />{/if}
+            </span>
+            {#if renaming}
+              <input
+                class="titleedit"
+                aria-label="Goal name"
+                bind:value={renameDraft}
+                use:focusOnMount
+                onblur={commitRename}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') void commitRename()
+                  if (e.key === 'Escape') renaming = false
+                }}
+              />
+            {:else}
+              <button
+                class="name"
+                class:closed={goal.status === 'done' || goal.status === 'dropped'}
+                title="Rename this goal"
+                onclick={startRename}>{goal.title}</button
+              >
             {/if}
-            {#each areas as a (a.id)}
-              <option value={a.id}>{a.name}{a.archived ? ' (retired)' : ''}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="pick">
-          <span class="sr-only">Status</span>
-          <select
-            class="select"
-            value={goal.status}
-            disabled={!app.status?.writable}
-            onchange={(e) => setStatus(e.currentTarget)}
-          >
-            {#each GOAL_STATUSES as status (status)}
-              <option value={status}>{GOAL_STATUS_LABELS[status]}</option>
-            {/each}
-          </select>
-        </label>
-        <button class="select" onclick={openDetails} title="Targets, notes and horizon">
-          Targets and notes
-        </button>
-      </div>
-    </header>
+          </h1>
+          <span class="pane-sub desktop-only">{summary}</span>
+        </div>
+
+        <div class="tools desktop-only">
+          <!-- The goal's area, changed where the goal is being looked at. -->
+          <label class="pick">
+            <span class="dot" aria-hidden="true"></span>
+            <span class="sr-only">Area</span>
+            <select
+              class="select"
+              value={goal.areaId}
+              disabled={!app.status?.writable}
+              onchange={(e) => moveTo(e.currentTarget)}
+            >
+              {#if !area}
+                <!-- An area that has gone -- a goal imported without one, or one
+                     whose area another device deleted. Said rather than shown as
+                     the first area, which would make that one unpickable. -->
+                <option value={goal.areaId} disabled>No area</option>
+              {/if}
+              {#each areas as a (a.id)}
+                <option value={a.id}>{a.name}{a.archived ? ' (retired)' : ''}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="pick">
+            <span class="sr-only">Status</span>
+            <select
+              class="select"
+              value={goal.status}
+              disabled={!app.status?.writable}
+              onchange={(e) => setStatus(e.currentTarget)}
+            >
+              {#each GOAL_STATUSES as status (status)}
+                <option value={status}>{GOAL_STATUS_LABELS[status]}</option>
+              {/each}
+            </select>
+          </label>
+          <button class="select" onclick={openDetails} title="Targets, notes and horizon">
+            Targets and notes
+          </button>
+        </div>
+      </header>
+    {/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="scroll list" oncontextmenu={(e) => menu.show(e, paneMenu())}>
@@ -570,18 +619,6 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* The goal's name, and under it the two choices and the way to its
-     details, each a size a finger can hit. */
-  :global([data-phone]) .top {
-    height: auto;
-    min-height: var(--header-h);
-    flex-wrap: wrap;
-    gap: var(--sp-1) var(--sp-3);
-    padding: var(--sp-2) var(--sp-4);
-  }
-  :global([data-phone]) .tools {
-    flex-wrap: wrap;
-  }
   :global([data-phone]) .select {
     height: 40px;
     padding: 0 var(--sp-3);

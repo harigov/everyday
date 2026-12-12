@@ -20,6 +20,7 @@
   import { app } from '../lib/state.svelte'
   import { feed, FEED_FILTERS } from '../lib/feed.svelte'
   import {
+    FEED_KINDS,
     FILTER_LABELS,
     KIND_LABELS,
     KIND_NONE,
@@ -39,6 +40,7 @@
   import { player } from '../lib/player.svelte'
   import { downloadLine, episodeProgress, formatDuration, workLine } from '../lib/podcast'
   import { upnext } from '../lib/upnext.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { ContentRef, FileId, Story } from '../lib/types'
   import Avatar from './Avatar.svelte'
   import EmptyState from './EmptyState.svelte'
@@ -284,70 +286,133 @@
       },
     ])
   }
+
+  // ── A phone's top bar ─────────────────────────────────────────────────
+  //
+  // The heading, the Unread / All / Saved tabs and the chips were three bands
+  // over the list. The tabs are the title's views, and the kind chips and the
+  // sort are the one filter button.
+
+  /** Which of the views is showing, in the words of the line under the title. */
+  const shown = $derived(
+    feed.filter === 'unread' ? sub : feed.filter === 'saved' ? 'Saved' : 'All stories',
+  )
+
+  const filterMenu = (): MenuItem[] => [
+    ...FEED_KINDS.map((kind) => ({
+      label: KIND_LABELS[kind],
+      checked: feed.kind === kind,
+      run: () => void feed.setKind(kind),
+    })),
+    ...(canSortByPoints
+      ? [
+          SEP,
+          { label: 'Newest', checked: feed.sort === 'newest', run: () => feed.setSort('newest') },
+          { label: 'Points', checked: feed.sort === 'points', run: () => feed.setSort('points') },
+        ]
+      : []),
+  ]
+
+  inTopBar(() => ({
+    title,
+    detail: shown,
+    views: () =>
+      FEED_FILTERS.map((f) => ({
+        label: FILTER_LABELS[f],
+        checked: feed.filter === f,
+        run: () => void feed.setFilter(f),
+      })),
+    actions: [
+      {
+        id: 'mark-read',
+        label: 'Mark all read',
+        icon: 'tick',
+        disabled: !anyUnread,
+        run: () => void feed.markAllRead(),
+      },
+      {
+        id: 'refresh',
+        label: feed.refreshing ? 'Refreshing' : 'Refresh',
+        icon: 'refresh',
+        busy: feed.refreshing,
+        run: refreshScope,
+      },
+      {
+        id: 'filter',
+        label: 'Filter',
+        icon: 'filter',
+        on: feed.kind !== 'all' || (canSortByPoints && feed.sort !== 'newest'),
+        menu: filterMenu,
+      },
+    ],
+  }))
 </script>
 
 <section class="list" class:under style:--tint={feed.accent}>
-  <div class="top">
-    <div class="pane-titles">
-      <span class="pane-title">{title}</span>
-      {#if sub}<span class="pane-sub">{sub}</span>{/if}
-    </div>
-    <button
-      class="plus"
-      class:spinning={feed.refreshing}
-      title={feed.refreshing ? 'Refreshing…' : 'Refresh (R)'}
-      aria-label={feed.refreshing ? 'Refreshing' : 'Refresh'}
-      aria-busy={feed.refreshing}
-      onclick={refreshScope}
-    >
-      <Icon name="refresh" size={17} />
-    </button>
-    <button
-      class="plus"
-      title="Mark everything in view read (M)"
-      aria-label="Mark all read"
-      disabled={!anyUnread}
-      onclick={() => void feed.markAllRead()}
-    >
-      <Icon name="tick" size={17} />
-    </button>
-  </div>
-
-  <div class="tabs">
-    <div class="filters" role="tablist" aria-label="Show">
-      {#each FEED_FILTERS as filter (filter)}
-        <button
-          class="filter"
-          class:on={feed.filter === filter}
-          role="tab"
-          aria-selected={feed.filter === filter}
-          onclick={() => void feed.setFilter(filter)}
-        >
-          {FILTER_LABELS[filter]}
-        </button>
-      {/each}
-    </div>
-    {#if canSortByPoints}
-      <div class="filters" role="group" aria-label="Sort by">
-        <button
-          class="filter"
-          class:on={feed.sort === 'newest'}
-          aria-pressed={feed.sort === 'newest'}
-          onclick={() => feed.setSort('newest')}
-        >
-          Newest
-        </button>
-        <button
-          class="filter"
-          class:on={feed.sort === 'points'}
-          aria-pressed={feed.sort === 'points'}
-          onclick={() => feed.setSort('points')}
-        >
-          Points
-        </button>
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <div class="top">
+      <div class="pane-titles">
+        <span class="pane-title">{title}</span>
+        {#if sub}<span class="pane-sub">{sub}</span>{/if}
       </div>
-    {/if}
-  </div>
+      <button
+        class="plus"
+        class:spinning={feed.refreshing}
+        title={feed.refreshing ? 'Refreshing…' : 'Refresh (R)'}
+        aria-label={feed.refreshing ? 'Refreshing' : 'Refresh'}
+        aria-busy={feed.refreshing}
+        onclick={refreshScope}
+      >
+        <Icon name="refresh" size={17} />
+      </button>
+      <button
+        class="plus"
+        title="Mark everything in view read (M)"
+        aria-label="Mark all read"
+        disabled={!anyUnread}
+        onclick={() => void feed.markAllRead()}
+      >
+        <Icon name="tick" size={17} />
+      </button>
+    </div>
+
+    <div class="tabs">
+      <div class="filters" role="tablist" aria-label="Show">
+        {#each FEED_FILTERS as filter (filter)}
+          <button
+            class="filter"
+            class:on={feed.filter === filter}
+            role="tab"
+            aria-selected={feed.filter === filter}
+            onclick={() => void feed.setFilter(filter)}
+          >
+            {FILTER_LABELS[filter]}
+          </button>
+        {/each}
+      </div>
+      {#if canSortByPoints}
+        <div class="filters" role="group" aria-label="Sort by">
+          <button
+            class="filter"
+            class:on={feed.sort === 'newest'}
+            aria-pressed={feed.sort === 'newest'}
+            onclick={() => feed.setSort('newest')}
+          >
+            Newest
+          </button>
+          <button
+            class="filter"
+            class:on={feed.sort === 'points'}
+            aria-pressed={feed.sort === 'points'}
+            onclick={() => feed.setSort('points')}
+          >
+            Points
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   {#if feed.loading && feed.stories.length === 0}
     <Loading label="Loading stories" centred />
@@ -803,16 +868,6 @@
   :global([data-phone]) .list.under {
     visibility: hidden;
   }
-  :global([data-phone]) .top {
-    padding: var(--sp-2) var(--sp-2) var(--sp-1) var(--sp-4);
-  }
-  :global([data-phone]) .plus {
-    width: 44px;
-    height: 44px;
-  }
-  :global([data-phone]) .tabs {
-    padding: var(--sp-1) var(--sp-3) var(--sp-3);
-  }
 
   /* A row: the unread dot in the gutter, and the round control for an
      episode a finger's size at its end. */
@@ -828,6 +883,7 @@
   /* The assistant button floats over the bottom right: the last row, and the
      episode button at its end, scroll clear of it. */
   :global([data-phone]) .story-rows {
+    padding-top: var(--sp-2);
     padding-bottom: var(--fab-clear);
   }
   :global([data-phone]) .load-more {
@@ -835,21 +891,6 @@
   }
   :global([data-phone]) .note {
     padding: var(--sp-2) var(--sp-4);
-  }
-
-  /* On its side a phone has a couple of hundred pixels between its bars: the
-     heading is one short line and the tabs sit close under it. */
-  @media (max-height: 500px) {
-    :global([data-phone]) .top {
-      min-height: 0;
-      padding-block: var(--sp-1);
-    }
-    :global([data-phone]) .pane-sub {
-      display: none;
-    }
-    :global([data-phone]) .tabs {
-      padding-bottom: var(--sp-2);
-    }
   }
 
   /* A finger leaves nothing under it: no highlight stuck to the row last

@@ -16,6 +16,7 @@
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { closesOnBack, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { itemMenu } from '../lib/menus'
   import { isContactShelf, lateness } from '../lib/keepintouch'
   import type { Item, ItemSort } from '../lib/types'
@@ -66,7 +67,7 @@
   // ── On a phone ───────────────────────────────────────────────────────
   //
   // An item opened from the shelf is a page over it, with a way back
-  // (`PhoneBack`, in the item's own header) and Android's back button to the
+  // (in the top bar, from `ItemDetail`) and Android's back button to the
   // same end. Judged by the item rather than by a flag set where a card is
   // pressed, since a shelf also opens an item that was just made from a file,
   // or found by the search bar, or asked for by the assistant. The shelf stays
@@ -189,6 +190,97 @@
   }
 
   const heading = $derived(library.favouritesOnly ? 'Favourites' : (shelf?.name ?? 'Everything'))
+
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // The heading, the capture line, the status chips and the shelf chips were
+  // four rows before the first cover. On a phone the shelf is the title and
+  // the other shelves its views; the line to add by is tucked away until +
+  // brings it out, and what narrows or orders the shelf is a button each.
+
+  /** The capture line holds something (or offers something), so a phone keeps it out. */
+  let capturing = $state(false)
+
+  const filterMenu = (): MenuItem[] => [
+    {
+      label: 'Favourites only',
+      icon: 'star',
+      checked: library.favouritesOnly,
+      run: () => library.setFavouritesOnly(!library.favouritesOnly),
+    },
+    SEP,
+    ...FILTERS.map((f) => ({
+      label: filterLabel(f),
+      checked: library.filter === f,
+      run: () => library.setFilter(f),
+    })),
+    SEP,
+    {
+      label: 'Clear the filters',
+      icon: 'close',
+      disabled: !library.narrowed,
+      run: () => library.clearFilters(),
+    },
+  ]
+
+  const sortMenu = (): MenuItem[] => {
+    const due = library.dueFirst && isContactShelf(shelf)
+    return [
+      ...(isContactShelf(shelf)
+        ? [{ label: 'Due to get in touch', checked: due, run: () => library.setDueFirst() }]
+        : []),
+      ...SORTS.map((s) => ({
+        label: s.label,
+        checked: !due && library.sort === s.id,
+        run: () => library.setSort(s.id),
+      })),
+    ]
+  }
+
+  inTopBar(() => ({
+    title: heading,
+    detail: library.loading ? `${countLine} · loading…` : countLine,
+    views:
+      library.visibleKinds.length > 1
+        ? () => [
+            {
+              label: 'Everything',
+              checked: shelf === null,
+              run: () => void library.selectShelf(null),
+            },
+            ...library.visibleKinds.map((k) => ({
+              label: k.name,
+              dot: k.color,
+              hint: openOn(k.id) > 0 ? String(openOn(k.id)) : undefined,
+              checked: shelf?.id === k.id,
+              run: () => void library.selectShelf(k.id),
+            })),
+          ]
+        : undefined,
+    actions: [
+      target && {
+        id: 'add',
+        label: `Add ${article(target.singular)} ${target.singular.toLowerCase()}`,
+        icon: 'plus',
+        primary: true,
+        run: () => library.focusCapture(),
+      },
+      {
+        id: 'filter',
+        label: 'Filter',
+        icon: 'filter',
+        on: library.filter !== 'all' || library.favouritesOnly,
+        menu: filterMenu,
+      },
+      { id: 'sort', label: 'Sort by', icon: 'sort', menu: sortMenu },
+      {
+        id: 'view',
+        label: library.view === 'grid' ? 'Show as a list' : 'Show as covers',
+        icon: library.view === 'grid' ? 'list' : 'grid',
+        run: () => library.setView(library.view === 'grid' ? 'list' : 'grid'),
+      },
+    ],
+  }))
   // One frame for the whole grid; see `coverRatio` for why that beats one
   // frame per card. The everything view has no shelf, so it gets portrait.
   const ratio = $derived(coverRatio(library.favouritesOnly ? null : shelf))
@@ -382,68 +474,66 @@
 
 <div class="library" class:layered style="--tint: {library.accent}">
   <div class="main" bind:this={mainEl}>
-    <header class="bar">
-      <div class="pane-titles">
-        <h1 class="pane-title">{heading}</h1>
-        <span class="pane-sub">
-          {countLine}
-          {#if library.loading}· loading…{/if}
-        </span>
-      </div>
+    <!-- A phone has these in its top bar: `inTopBar`, above. -->
+    {#if !phone.on}
+      <header class="bar">
+        <div class="pane-titles">
+          <h1 class="pane-title">{heading}</h1>
+          <span class="pane-sub">
+            {countLine}
+            {#if library.loading}· loading…{/if}
+          </span>
+        </div>
 
-      <!-- On a phone a button of its own: the select lies over it, unseen,
-           and is what opens. The word it would say is a third of the screen. -->
-      <span class="sort-wrap">
-        <select
-          class="sort"
-          aria-label="Sort"
-          title="Sorted by {sortLabel}"
-          value={library.dueFirst && isContactShelf(shelf) ? 'due' : library.sort}
-          onchange={(e) => {
-            const value = e.currentTarget.value
-            if (value === 'due') library.setDueFirst()
-            else library.setSort(value as ItemSort)
-          }}
-        >
-          {#if isContactShelf(shelf)}
-            <option value="due">Due to get in touch</option>
-          {/if}
-          {#each SORTS as s (s.id)}
-            <option value={s.id}>{s.label}</option>
-          {/each}
-        </select>
-        <span class="sort-icon phone-only" aria-hidden="true">
-          <Icon name="sort" size={18} />
+        <span class="sort-wrap">
+          <select
+            class="sort"
+            aria-label="Sort"
+            title="Sorted by {sortLabel}"
+            value={library.dueFirst && isContactShelf(shelf) ? 'due' : library.sort}
+            onchange={(e) => {
+              const value = e.currentTarget.value
+              if (value === 'due') library.setDueFirst()
+              else library.setSort(value as ItemSort)
+            }}
+          >
+            {#if isContactShelf(shelf)}
+              <option value="due">Due to get in touch</option>
+            {/if}
+            {#each SORTS as s (s.id)}
+              <option value={s.id}>{s.label}</option>
+            {/each}
+          </select>
         </span>
-      </span>
 
-      <div class="views" role="group" aria-label="View">
-        <button
-          class="view"
-          class:on={library.view === 'grid'}
-          title="Covers"
-          aria-label="Covers"
-          onclick={() => library.setView('grid')}
-        >
-          <Icon name="grid" size={14} />
-        </button>
-        <button
-          class="view"
-          class:on={library.view === 'list'}
-          title="List"
-          aria-label="List"
-          onclick={() => library.setView('list')}
-        >
-          <Icon name="list" size={14} />
-        </button>
-      </div>
-    </header>
+        <div class="views" role="group" aria-label="View">
+          <button
+            class="view"
+            class:on={library.view === 'grid'}
+            title="Covers"
+            aria-label="Covers"
+            onclick={() => library.setView('grid')}
+          >
+            <Icon name="grid" size={14} />
+          </button>
+          <button
+            class="view"
+            class:on={library.view === 'list'}
+            title="List"
+            aria-label="List"
+            onclick={() => library.setView('list')}
+          >
+            <Icon name="list" size={14} />
+          </button>
+        </div>
+      </header>
+    {/if}
 
     <!-- The chips centred on the pane, with the capture line pushed to the
          right and a matching spacer on the left holding it there. See
          `.toolbar` in `app.css`: this is the shape every app uses. -->
-    <div class="toolbar">
-      <div class="toolbar-end">
+    <div class="toolbar tucked" class:out={capturing}>
+      <div class="toolbar-end desktop-only">
         <button
           class="star"
           class:on={library.favouritesOnly}
@@ -460,7 +550,7 @@
         {/if}
       </div>
 
-      <div class="filters" role="tablist" aria-label="Status">
+      <div class="filters desktop-only" role="tablist" aria-label="Status">
         {#each FILTERS as filter (filter)}
           <button
             class="filter"
@@ -476,7 +566,7 @@
 
       <div class="toolbar-end right">
         {#if target}
-          <div class="capture"><AddItem kind={target} /></div>
+          <div class="capture"><AddItem kind={target} bind:holding={capturing} /></div>
         {/if}
       </div>
     </div>
@@ -487,7 +577,7 @@
          are a second row rather than more chips in the first, because they
          narrow a different axis and mixing the two makes a row where no two
          neighbouring chips are comparable. -->
-    {#if shelf === null && !library.favouritesOnly && library.visibleKinds.length > 1}
+    {#if !phone.on && shelf === null && !library.favouritesOnly && library.visibleKinds.length > 1}
       <div class="shelves">
         {#each library.visibleKinds as k (k.id)}
           <button
@@ -1028,54 +1118,11 @@
     visibility: hidden;
   }
 
-  :global([data-phone]) .bar {
-    gap: var(--sp-2);
-    padding: 0 var(--sp-3) 0 var(--sp-4);
-  }
-  /* The sort is an icon, 40 px like the view buttons; the select itself lies
-     over it, unseen, and is what opens when it is pressed. */
-  :global([data-phone]) .sort-wrap {
-    position: relative;
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    background: var(--bg-active);
-    color: var(--fg-muted);
-  }
-  :global([data-phone]) .sort {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    opacity: 0;
-  }
-  :global([data-phone]) .sort-icon {
-    display: grid;
-    pointer-events: none;
-  }
-  :global([data-phone]) .views {
-    flex: none;
-  }
-  :global([data-phone]) .view {
-    width: 40px;
-    height: 40px;
-  }
-
-  /* Three rows where a desktop has one: the line to add a thing, across the
-     screen, then Favourites and the status tabs, which scroll. */
+  /* The capture line, across the screen, once + has brought it out. */
   :global([data-phone]) .toolbar {
-    flex-wrap: wrap;
-    gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-3) var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
   }
   :global([data-phone]) .toolbar-end.right {
-    order: 1;
     flex: 1 1 100%;
     min-width: 0;
   }
@@ -1083,38 +1130,12 @@
     max-width: none;
     margin-left: 0;
   }
-  :global([data-phone]) .toolbar-end:not(.right) {
-    order: 2;
-    flex: none;
-    min-width: 0;
-  }
-  :global([data-phone]) .filters {
-    order: 3;
-    flex: 1 1 0;
-  }
-  :global([data-phone]) .star,
-  :global([data-phone]) .clear {
-    height: 40px;
-    min-width: 40px;
-    justify-content: center;
-  }
-  :global([data-phone]) .star-word {
-    display: none;
-  }
-
-  :global([data-phone]) .shelves {
-    padding: 0 var(--sp-3) var(--sp-2);
-  }
-  :global([data-phone]) .shelfchip {
-    height: 34px;
-    padding: 0 var(--sp-3);
-  }
   :global([data-phone]) .note {
     margin: 0 var(--sp-3) var(--sp-2);
   }
 
   :global([data-phone]) .body {
-    padding: var(--sp-1) var(--sp-3) var(--fab-clear);
+    padding: var(--sp-2) var(--sp-3) var(--fab-clear);
   }
   /* Two covers across every phone held upright (the least a column can be is
      140 px, `CARD_MIN_PHONE`), more on its side: a third across a portrait

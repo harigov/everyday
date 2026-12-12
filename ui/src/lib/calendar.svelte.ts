@@ -616,6 +616,9 @@ class CalendarState {
   }
 
   goToday() {
+    // Another day picked in this month's grid: the month is not moving, so
+    // nothing else would let go of it.
+    this.picked = null
     this.goto(todayIso())
   }
 

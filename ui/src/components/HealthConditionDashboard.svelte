@@ -42,6 +42,8 @@
   import Meter from './Meter.svelte'
   import StatTile from './StatTile.svelte'
   import { steadiness } from '../lib/health-doses'
+  import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
 
   const STATUSES: { value: ConditionStatus; label: string }[] = [
     { value: 'active', label: 'Active' },
@@ -305,6 +307,48 @@
       { name: 'Free T4', plotted: ft4Plot },
     ].filter((p): p is { name: string; plotted: Plotted } => p.plotted !== null),
   )
+
+  // On a phone the condition's name is in large type on the page, so the bar
+  // has the way back and what the page's own buttons did. Editing is a form
+  // in the page: back puts it down, and the word saves.
+  inTopBar(() =>
+    !condition
+      ? // Still being read, or it could not be.
+        { back: { label: 'Conditions', run: () => health.openCondition(null) } }
+      : editing
+        ? {
+            back: { label: condition.name, run: () => (editing = false), disabled: saving },
+            problem: formError,
+            actions: [
+              {
+                id: 'save',
+                label: 'Save',
+                primary: true,
+                disabled: saving,
+                run: () => void saveEdit(),
+              },
+            ],
+          }
+        : {
+            back: { label: 'Conditions', run: () => health.openCondition(null) },
+            actions: [
+              {
+                id: 'visit',
+                label: 'Prepare for a visit',
+                primary: true,
+                run: () => (briefOpen = true),
+              },
+              { id: 'edit', label: 'Edit this condition', icon: 'pencil', run: startEdit },
+              {
+                id: 'delete',
+                label: 'Delete this condition',
+                icon: 'trash',
+                danger: true,
+                run: remove,
+              },
+            ],
+          },
+  )
 </script>
 
 {#if !condition}
@@ -347,12 +391,14 @@
               <textarea id="cd-edit-notes" class="field" rows="3" bind:value={notes}></textarea>
             </div>
           </div>
-          {#if formError}<p class="error" role="alert">{formError}</p>{/if}
-          <div class="row">
-            <span class="grow"></span>
-            <button type="button" class="btn" onclick={() => (editing = false)}>Cancel</button>
-            <button type="submit" class="btn btn-primary" disabled={saving}>Save</button>
-          </div>
+          {#if formError && !phone.on}<p class="error" role="alert">{formError}</p>{/if}
+          {#if !phone.on}
+            <div class="row">
+              <span class="grow"></span>
+              <button type="button" class="btn" onclick={() => (editing = false)}>Cancel</button>
+              <button type="submit" class="btn btn-primary" disabled={saving}>Save</button>
+            </div>
+          {/if}
         </form>
       {:else}
         <div class="title-row">
@@ -364,27 +410,29 @@
                 : ''}
             </p>
           </div>
-          <div class="actions">
-            <button class="btn btn-primary" onclick={() => (briefOpen = true)}>
-              Prepare for a visit
-            </button>
-            <button
-              class="icon-btn"
-              aria-label="Edit this condition"
-              title="Edit"
-              onclick={startEdit}
-            >
-              <Icon name="pencil" size={15} />
-            </button>
-            <button
-              class="icon-btn danger"
-              aria-label="Delete this condition"
-              title="Delete"
-              onclick={remove}
-            >
-              <Icon name="trash" size={15} />
-            </button>
-          </div>
+          {#if !phone.on}
+            <div class="actions">
+              <button class="btn btn-primary" onclick={() => (briefOpen = true)}>
+                Prepare for a visit
+              </button>
+              <button
+                class="icon-btn"
+                aria-label="Edit this condition"
+                title="Edit"
+                onclick={startEdit}
+              >
+                <Icon name="pencil" size={15} />
+              </button>
+              <button
+                class="icon-btn danger"
+                aria-label="Delete this condition"
+                title="Delete"
+                onclick={remove}
+              >
+                <Icon name="trash" size={15} />
+              </button>
+            </div>
+          {/if}
         </div>
         {#if condition.notes}<p class="cond-notes">{condition.notes}</p>{/if}
       {/if}
@@ -1028,20 +1076,6 @@
      beside their words: a target's state sits over what it says, a test's
      due date and a medicine's meter under theirs, and the time in each
      glucose band reads as a line and a half rather than five columns. */
-  :global([data-phone]) .title-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  :global([data-phone]) .actions {
-    gap: var(--sp-2);
-  }
-  :global([data-phone]) .actions .btn {
-    flex: 1;
-  }
-  :global([data-phone]) .icon-btn {
-    width: 44px;
-    height: 44px;
-  }
   :global([data-phone]) .grid {
     grid-template-columns: minmax(0, 1fr);
   }

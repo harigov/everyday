@@ -18,6 +18,7 @@
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { goalAreaItems, goalStatusItems } from '../lib/menus'
   import { details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { GOAL_STATUS_LABELS as STATUS_LABELS } from '../lib/labels'
   import { panels } from '../lib/panels.svelte'
   import { purpose } from '../lib/purpose.svelte'
@@ -64,7 +65,6 @@
   import GoalDrive from './GoalDrive.svelte'
   import Icon from './Icon.svelte'
   import Meter from './Meter.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import TargetEditor from './TargetEditor.svelte'
   import TrackerIcon from './TrackerIcon.svelte'
 
@@ -551,6 +551,32 @@
     await targets.refresh()
   }
 
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // The list of goals, or the goal opened over it, whose own name stays at
+  // the head of its page: pressing that is how it is renamed.
+
+  let topField = $state<HTMLInputElement | null>(null)
+
+  inTopBar(() =>
+    goal && details.isOpen('todo')
+      ? { back: { label: 'Goals', run: () => details.close('todo') } }
+      : {
+          title: 'Goals',
+          detail: plural(purpose.openGoals.length, 'open goal'),
+          actions: [
+            purpose.areas.some((r) => !r.archived) && {
+              id: 'add',
+              label: 'New goal',
+              icon: 'plus',
+              primary: true,
+              run: () => topField?.focus(),
+            },
+          ],
+          more: paneMenu,
+        },
+  )
+
   /** The pane itself, where there is no goal under the pointer. */
   function paneMenu(): MenuItem[] {
     return tidyMenu([
@@ -565,7 +591,8 @@
 </script>
 
 <div class="pane">
-  <header class="top">
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  <header class="top desktop-only">
     <div class="pane-titles">
       <h1 class="pane-title"><Icon name="target" size={15} /> Goals</h1>
       <span class="pane-sub">{plural(purpose.openGoals.length, 'open goal')}</span>
@@ -592,8 +619,12 @@
         {/snippet}
       </EmptyState>
     {:else}
-      <div class="topadd">
+      <div
+        class="topadd tucked"
+        class:out={topTitle.trim() !== '' || finding || asking !== null || !!placedGoal}
+      >
         <input
+          bind:this={topField}
           class="newgoal topnew"
           data-newgoal-top
           placeholder="New goal…"
@@ -738,8 +769,6 @@
   <!-- The detail rail, on the right, as this app's task detail is. -->
   <aside class="detail scroll">
     <header>
-      <!-- A phone shows the goal over the list of goals: the way back. -->
-      <PhoneBack onclick={() => details.close('todo')} label="Goals" />
       {#if renamingId === goal.id}
         <input
           class="titleedit"
@@ -1492,7 +1521,7 @@
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
   /* The goal's rail is a page over the list of goals, the whole of the stage,
-     scrolling its own length; its header, with the way back, stays put. */
+     scrolling its own length; the way back is in the top bar. */
   :global([data-phone]) .detail {
     position: absolute;
     inset: 0;
@@ -1502,14 +1531,9 @@
     border-left: none;
   }
   :global([data-phone]) .detail header {
-    position: sticky;
-    top: 0;
-    z-index: 1;
     align-items: center;
-    gap: var(--sp-1);
-    margin: 0 calc(var(--sp-4) * -1) var(--sp-2);
-    padding: var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-1);
-    background: var(--bg-panel);
+    margin: 0 0 var(--sp-2);
+    padding: var(--sp-1) 0;
   }
   :global([data-phone]) .detail h2 {
     font-size: var(--text-lg);
@@ -1551,11 +1575,6 @@
 
   /* The list of goals: a row is a finger tall and may take two lines -- its
      name, and under it what has been done against it. */
-  :global([data-phone]) .top {
-    height: auto;
-    min-height: var(--header-h);
-    padding: var(--sp-2) var(--sp-4);
-  }
   :global([data-phone]) .goals {
     padding: var(--sp-2) var(--sp-3) var(--fab-clear);
   }

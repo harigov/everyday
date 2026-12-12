@@ -65,6 +65,7 @@
   import { mail } from '../lib/mail.svelte'
   import { notify } from '../lib/notify.svelte'
   import { closesOnBack, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { menu } from '../lib/menu.svelte'
   import type { MenuItem } from '../lib/menu'
   import { declineItems, proposals } from '../lib/proposals.svelte'
@@ -1384,6 +1385,39 @@
     () => (sendingLater = false),
   )
 
+  // On a phone the sheet's bar is the top bar's: the way out, what this
+  // message is, and Send. A proposal is answered with the buttons under it.
+  inTopBar(() =>
+    // The parent lets go of the draft a moment before this sheet is taken out.
+    phone.on && draft
+      ? {
+          title: underThread
+            ? working.inReplyTo
+              ? 'Draft'
+              : 'Forward'
+            : working.subject || 'New message',
+          detail: underThread && recipients ? `to ${recipients}` : undefined,
+          back: { label: underThread ? 'the thread' : 'Mail', run: () => void discard() },
+          actions: [
+            !proposal && {
+              id: 'send',
+              label: checking ? 'Checking…' : 'Send',
+              primary: true,
+              disabled: checking !== null,
+              run: () => void send(),
+            },
+            underThread && {
+              id: 'fields',
+              label: showFields ? 'Hide the address fields' : 'Show the address fields',
+              icon: 'people',
+              on: showFields,
+              run: toggleFields,
+            },
+          ],
+        }
+      : null,
+  )
+
   /** Guards the bin against a second click while the first is on its way. */
   let throwingAway = $state(false)
 
@@ -1527,48 +1561,44 @@
       <Avatar name={sender} email={working.identity} size={40} />
     </span>
   {/if}
-  <div class="head">
-    {#if underThread}
-      <button
-        class="draft-to"
-        aria-expanded={showFields}
-        title={recipientsTitle || 'Show the address fields'}
-        onclick={toggleFields}
-      >
-        <span class="draft-word">{working.inReplyTo ? 'Draft' : 'Forward'}</span>
-        {#if recipients}<span class="draft-names">to {recipients}</span>{/if}
-        <span class="draft-fold" class:open={showFields}>
-          <Icon name="chevron" size={11} weight={2} />
-        </span>
-      </button>
-    {:else}
-      <h2>{working.subject || 'New message'}</h2>
-    {/if}
-    {#if proposal}
-      <span class="assistant-mark proposal-mark" title={proposal.why || proposal.caption}
-        ><Icon name="sparkle" size={12} /> Proposed to send — review before accepting</span
-      >
-    {:else if working.origin.type === 'assistant'}
-      <span class="assistant-mark"
-        ><Icon name="sparkle" size={12} /> Drafted by the assistant — review before sending</span
-      >
-    {/if}
-    <button class="close" aria-label="Close" title="Close and keep the draft" onclick={discard}
-      ><Icon name="close" size={15} /></button
-    >
-    {#if phone.on && !proposal}
-      <!-- Where a thumb reaches it with the keyboard up: the bar along the
-           bottom has no room for Send beside the rest. -->
-      <button
-        class="btn btn-primary head-send"
-        disabled={checking !== null}
-        aria-busy={checking !== null}
-        onclick={() => void send()}
-      >
-        {checking ? 'Checking…' : 'Send'}
-      </button>
-    {/if}
-  </div>
+  <!-- A phone has the title, the way out and Send in its top bar: `inTopBar`,
+       above. What is said under them stays. -->
+  {#if !phone.on || proposal || working.origin.type === 'assistant'}
+    <div class="head">
+      {#if !phone.on}
+        {#if underThread}
+          <button
+            class="draft-to"
+            aria-expanded={showFields}
+            title={recipientsTitle || 'Show the address fields'}
+            onclick={toggleFields}
+          >
+            <span class="draft-word">{working.inReplyTo ? 'Draft' : 'Forward'}</span>
+            {#if recipients}<span class="draft-names">to {recipients}</span>{/if}
+            <span class="draft-fold" class:open={showFields}>
+              <Icon name="chevron" size={11} weight={2} />
+            </span>
+          </button>
+        {:else}
+          <h2>{working.subject || 'New message'}</h2>
+        {/if}
+      {/if}
+      {#if proposal}
+        <span class="assistant-mark proposal-mark" title={proposal.why || proposal.caption}
+          ><Icon name="sparkle" size={12} /> Proposed to send — review before accepting</span
+        >
+      {:else if working.origin.type === 'assistant'}
+        <span class="assistant-mark"
+          ><Icon name="sparkle" size={12} /> Drafted by the assistant — review before sending</span
+        >
+      {/if}
+      {#if !phone.on}
+        <button class="close" aria-label="Close" title="Close and keep the draft" onclick={discard}
+          ><Icon name="close" size={15} /></button
+        >
+      {/if}
+    </div>
+  {/if}
 
   {#snippet addressRow(field: 'to' | 'cc' | 'bcc')}
     {@const label = FIELD_LABELS[field]}
@@ -2611,53 +2641,18 @@
   :global([data-phone]) .own-avatar {
     display: none;
   }
-  /* Everything under the top bar is held in from the edges; the top bar and
-     the tools are full width and pad themselves. */
+  /* Everything under the top bar is held in from the edges; the tools are
+     full width and pad themselves. */
   :global([data-phone]) .pane-compose > :global(:not(.head, .foot)),
   :global([data-phone]) .thread-compose > :global(:not(.head, .foot)) {
     margin-inline: var(--sp-4);
   }
+  /* What the assistant says about a draft, under the top bar. */
   :global([data-phone]) .pane-compose > .head,
   :global([data-phone]) .thread-compose > .head {
-    flex-wrap: wrap;
-    gap: 0 var(--sp-1);
     height: auto;
-    min-height: 52px;
     margin: 0;
-    padding: var(--sp-1) var(--sp-2);
-    border-bottom: 1px solid var(--border);
-  }
-  :global([data-phone]) .head h2,
-  :global([data-phone]) .draft-to {
-    min-height: 44px;
-    align-items: center;
-    padding: 0 var(--sp-1);
-  }
-  :global([data-phone]) .head h2 {
-    display: flex;
-    font-size: var(--text-md);
-  }
-  /* The way out first, as the thread's way back is. */
-  :global([data-phone]) .head .close {
-    order: -1;
-    width: 44px;
-    height: 44px;
-    margin: 0;
-    border-radius: 50%;
-  }
-  :global([data-phone]) .head .close:active {
-    background: var(--bg-hover);
-  }
-  :global([data-phone]) .head-send {
-    flex: none;
-    min-width: 72px;
-    margin-left: auto;
-  }
-  /* Said under the bar, on a line of its own. */
-  :global([data-phone]) .assistant-mark {
-    order: 5;
-    flex-basis: auto;
-    margin: 0 0 var(--sp-1) var(--sp-1);
+    padding: var(--sp-2) var(--sp-4) 0;
   }
 
   /* The fields: a row a finger can aim at, in letters iOS leaves alone. */

@@ -15,11 +15,13 @@
   // child's account stops being in the way without its history being lost.
 
   import { money } from '../lib/money.svelte'
+  import { phone } from '../lib/phone.svelte'
   import { formatMoney, isLiability } from '../lib/money'
   import { relativeTime } from '../lib/format'
   import { focusOnMount } from '../lib/focus'
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
+  import { alsoInTopBar } from '../lib/topbar.svelte'
   import type { AccountKind, BankAccount, BankAccountId, LinkSummary } from '../lib/types'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -169,6 +171,20 @@
   let importing = $state(false)
   let importInto = $state<BankAccountId | null>(null)
 
+  // What a phone's top bar adds for this pane: see `MoneyView`.
+  alsoInTopBar(() => [
+    !keysMissing && {
+      id: 'connect',
+      label: 'Connect a bank',
+      icon: 'plus',
+      primary: true,
+      disabled: money.linking !== null,
+      run: connect,
+    },
+    { id: 'new-account', label: 'New manual account', icon: 'wallet', run: startCreate },
+    { id: 'import', label: 'Import a file', icon: 'upload', run: () => openImport() },
+  ])
+
   function openImport(id: BankAccountId | null = null) {
     importInto = id
     importing = true
@@ -177,27 +193,32 @@
 
 <div class="accounts scroll">
   <div class="page">
-    <div class="bar">
-      {#if !keysMissing}
-        <button class="btn btn-primary" disabled={money.linking !== null} onclick={connect}>
-          <Icon name="plus" size={14} /> Connect a bank
+    <!-- A phone has these in its top bar: `alsoInTopBar`, above. -->
+    {#if !phone.on}
+      <div class="bar">
+        {#if !keysMissing}
+          <button class="btn btn-primary" disabled={money.linking !== null} onclick={connect}>
+            <Icon name="plus" size={14} /> Connect a bank
+          </button>
+        {/if}
+        {#if money.links.length > 0}
+          <button
+            class="btn btn-outline"
+            disabled={money.syncing}
+            onclick={() => void money.syncNow()}
+          >
+            <span class="turn" class:spinning={money.syncing}
+              ><Icon name="refresh" size={14} /></span
+            >
+            {money.syncing ? 'Syncing…' : 'Sync all'}
+          </button>
+        {/if}
+        <button class="btn btn-outline" onclick={startCreate}>New manual account</button>
+        <button class="btn btn-outline" onclick={() => openImport()}>
+          <Icon name="upload" size={14} /> Import a file
         </button>
-      {/if}
-      {#if money.links.length > 0}
-        <button
-          class="btn btn-outline"
-          disabled={money.syncing}
-          onclick={() => void money.syncNow()}
-        >
-          <span class="turn" class:spinning={money.syncing}><Icon name="refresh" size={14} /></span>
-          {money.syncing ? 'Syncing…' : 'Sync all'}
-        </button>
-      {/if}
-      <button class="btn btn-outline" onclick={startCreate}>New manual account</button>
-      <button class="btn btn-outline" onclick={() => openImport()}>
-        <Icon name="upload" size={14} /> Import a file
-      </button>
-    </div>
+      </div>
+    {/if}
 
     <MoneyConnect inline />
 
@@ -659,9 +680,6 @@
      one is a column. */
   :global([data-phone]) .page {
     padding: var(--sp-2) var(--sp-3) calc(var(--fab-size) + var(--sp-6));
-  }
-  :global([data-phone]) .bar .btn {
-    height: 44px;
   }
   :global([data-phone]) .card {
     padding: var(--sp-3);

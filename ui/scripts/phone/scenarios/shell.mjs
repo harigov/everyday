@@ -2,7 +2,7 @@
 // sheet and choosing the bar, the assistant over an app, Settings, and back
 // out of each. Keyed `shell`; each scenario names the app it opens on.
 
-import { back, press, tap, openSearch } from '../helpers.mjs'
+import { back, menuRow, press, tap, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -34,8 +34,25 @@ async function typeInBar({ page, settle }, text) {
   await settle()
 }
 
+/** Finding a command where the app has nothing to search: a row of the top
+ *  bar's ⋯ menu on a phone, and the bar's own field on a desktop. */
+const findCommand = (section) => ({
+  name: `find-command-${section}`,
+  section,
+  run: async (ctx) => {
+    if (desktop()) return typeInBar(ctx, 'lock')
+    await press(ctx.page.locator('header.strip [data-action="more"]'))
+    await ctx.settle()
+    await menuRow(ctx.page, 'Find a command…')
+    await ctx.page.keyboard.type('lock')
+    await ctx.settle()
+  },
+})
+
 export default {
   shell: [
+    findCommand('overview'),
+    findCommand('calendar'),
     {
       name: 'drawer',
       section: 'mail',

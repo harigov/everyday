@@ -11,11 +11,14 @@
   import { declineItems, edited, proposals, recordAs } from '../lib/proposals.svelte'
   import { dayHeading, formatMinutes, toLocalTimeValue } from '../lib/format'
   import { instantAt, minutesBetween } from '../lib/time'
+  import { inTopBar } from '../lib/topbar.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import type { DeclineReason, Proposal, TimeBlock } from '../lib/types'
 
   let { proposal }: { proposal: Proposal } = $props()
+
+  // A phone shows the proposal over the grid, with the way back in its top bar.
+  inTopBar(() => ({ back: { label: 'Calendar', run: () => calendar.closeProposal() } }))
 
   const original = $derived(recordAs(proposal, 'block'))
 
@@ -79,7 +82,6 @@
   {@const colour = calendar.colorOfBlock(draft)}
   <div class="panel scroll proposal" style="--c: {colour}">
     <header class="phead">
-      <PhoneBack onclick={() => calendar.closeProposal()} label="Calendar" />
       <span class="badge"><Icon name="sparkle" size={12} /> Proposed block</span>
       <button class="x" title="Close" aria-label="Close" onclick={() => calendar.closeProposal()}>
         <Icon name="close" size={15} />
@@ -316,23 +318,11 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* A page over the grid, as an event's is: a back button in a header that
-     stays put, fields a finger can hit, and the two answers side by side
-     above the assistant's button, not under it. */
+  /* A page over the grid, as an event's is: its way back is in the top bar,
+     so the header is only the badge. Fields a finger can hit, and the two
+     answers side by side above the assistant's button, not under it. */
   :global([data-phone]) .panel {
-    padding: 0 var(--sp-4) var(--fab-clear);
-  }
-  :global([data-phone]) .phead {
-    flex: none;
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    justify-content: flex-start;
-    min-height: 52px;
-    margin: 0 calc(-1 * var(--sp-4));
-    padding: 0 var(--sp-3) 0 var(--sp-1);
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-panel);
+    padding: var(--sp-4) var(--sp-4) var(--fab-clear);
   }
   :global([data-phone]) .x {
     display: none;

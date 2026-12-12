@@ -27,6 +27,7 @@
   import { relativeTime } from '../lib/format'
   import { renderMarkdown } from '../lib/markdown'
   import { closesOnBack } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { DREAM_SCOPE_LABELS, monthlySchedule, ordinal, PROPOSAL_KIND_LABELS } from '../lib/dream'
   import { isBriefRoutine } from '../lib/brief'
   import { PROPOSAL_KINDS } from '../lib/types'
@@ -107,6 +108,16 @@
   closesOnBack(
     () => pane === 'routines' && editing !== null,
     () => assistant.cancelEdit(),
+  )
+  // The routine being written is a page over the list of routines, with the
+  // way back to it in a phone's top bar.
+  inTopBar(() =>
+    pane === 'routines' && editing
+      ? {
+          back: { label: 'Routines', run: () => assistant.cancelEdit() },
+          title: editing.name.trim() || 'New routine',
+        }
+      : null,
   )
   const schedule = $derived(editing?.trigger.type === 'schedule' ? editing.trigger : null)
   const editingIsDream = $derived(editing?.kind?.type === 'dream')

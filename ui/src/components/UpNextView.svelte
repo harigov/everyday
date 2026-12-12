@@ -38,6 +38,7 @@
   import { app } from '../lib/state.svelte'
   import type { ConsumeMode, QueueEntryId, QueueItem } from '../lib/types'
   import { upnext } from '../lib/upnext.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
@@ -308,20 +309,38 @@
     const titles = [...(list?.querySelectorAll<HTMLElement>('.title') ?? [])]
     titles[titles.indexOf(e.currentTarget as HTMLElement) + delta]?.focus()
   }
+
+  // A phone's header is its top bar.
+  inTopBar(() => ({
+    title: 'Up Next',
+    detail: sub,
+    actions: [
+      items.length > 0 && {
+        id: 'play-all',
+        label: 'Play all',
+        icon: 'play',
+        primary: true,
+        run: playAll,
+      },
+    ],
+  }))
 </script>
 
 <main class="page" style:--tint={feed.accent}>
-  <div class="top">
-    <div class="pane-titles">
-      <span class="pane-title">Up Next</span>
-      {#if sub}<span class="pane-sub">{sub}</span>{/if}
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <div class="top">
+      <div class="pane-titles">
+        <span class="pane-title">Up Next</span>
+        {#if sub}<span class="pane-sub">{sub}</span>{/if}
+      </div>
+      {#if items.length > 0}
+        <button class="btn btn-primary" onclick={playAll}>
+          <Icon name="play" size={15} filled /> Play all
+        </button>
+      {/if}
     </div>
-    {#if items.length > 0}
-      <button class="btn btn-primary" onclick={playAll}>
-        <Icon name="play" size={15} filled /> Play all
-      </button>
-    {/if}
-  </div>
+  {/if}
 
   {#if upnext.loading && items.length === 0}
     <Loading label="Loading Up Next" centred />
@@ -725,10 +744,8 @@
   :global([data-phone]) .page {
     min-width: 0;
   }
-  :global([data-phone]) .top {
-    padding: var(--sp-2) var(--sp-4) var(--sp-1);
-  }
   :global([data-phone]) .body {
+    padding-top: var(--sp-2);
     padding-bottom: var(--fab-clear);
   }
   /* A row: what it is, its title over its facts, the round control, and one
