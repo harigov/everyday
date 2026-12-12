@@ -753,7 +753,13 @@
 
   // And the place the application's icon lives has three more. The badge is
   // drawn on that icon, so the setting has to say which one.
-  const DOCK_WORD = userAgentMac ? 'Dock' : userAgentWindows ? 'taskbar' : 'dock'
+  const DOCK_WORD = mobileShell
+    ? 'Home Screen'
+    : userAgentMac
+      ? 'Dock'
+      : userAgentWindows
+        ? 'taskbar'
+        : 'dock'
 
   const BADGE_TASKS: { label: string; value: BadgeSources['tasks'] }[] = [
     { label: 'No tasks', value: 'off' },

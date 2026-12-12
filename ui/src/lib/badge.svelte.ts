@@ -8,7 +8,8 @@
 // is not looking would go stale exactly when somebody glances at the Dock to
 // see whether anything arrived. See `crates/jatayu-app/src/badge.rs`.
 
-import { api, hasShell } from './api'
+import { api, hasShell, mobileShell } from './api'
+import { userAgentAndroid } from './platform'
 import { pref } from './prefs'
 import { app } from './state.svelte'
 import type { BadgeSources } from './types'
@@ -47,9 +48,11 @@ class Badge {
 
   #started = false
 
-  /** Is there a shell to put a badge on an icon? False in the browser mock. */
+  /** Is there a shell to put a badge on an icon? False in the browser mock,
+   *  and on an Android phone, whose launcher counts notifications itself
+   *  (an iPhone's Home Screen takes a number: `phone::badge`). */
   get supported(): boolean {
-    return hasShell
+    return hasShell && !(mobileShell && userAgentAndroid)
   }
 
   /** Tell the shell what to count, now and whenever the choice changes. Once. */

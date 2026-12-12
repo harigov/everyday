@@ -139,8 +139,12 @@ separate matter (the mock takes `?mobile` to stand in for it).
 - **Sidebar**: always folded on a phone, so it is a drawer from the left
   edge, opened by the top bar's button, closed by choosing a row, tapping the
   scrim, or back.
-- **The assistant** opened over an app covers the screen; its close button
-  and back put it away. Its own app (Assistant) is the conversation page.
+- **The assistant** opened over an app covers the screen down to the bottom
+  bar, which stays; its close button, back, or the app's own tab in the bar
+  put it away. Its own app (Assistant) opens on a conversation -- the last
+  one, else a new one -- and back shows the list of them.
+- **Back**: Android's back button, or on an iPhone a swipe in from the left
+  edge, closes whatever is topmost (`back` in `lib/phone.svelte.ts`).
 - **Settings** takes the stage, as on the desktop.
 
 ### Rules for every app
@@ -584,60 +588,88 @@ iPhone:
 What an iPhone build needs beyond the app itself, all in `gen/apple`:
 
 - **Entitlements**, kept by hand in
-  `jatayu-app_iOS/jatayu-app_iOS.entitlements`:
+  `jatayu-app_iOS/jatayu-app_iOS.entitlements`: HealthKit with an empty
+  `com.apple.developer.healthkit.access` (reading only). Screen Time's --
   `com.apple.developer.family-controls`,
-  `com.apple.developer.family-controls.app-and-website-usage` (reading app
-  usage), `com.apple.developer.healthkit` with an empty
-  `com.apple.developer.healthkit.access` (reading only), and the App Group
-  `group.app.jatayu.Jatayu` (`com.apple.security.application-groups`). Each
-  extension has family controls and the App Group in its own folder's
-  `.entitlements`: the group is how the app hands them the limits and what
-  was chosen.
+  `com.apple.developer.family-controls.app-and-website-usage` and the App
+  Group `group.app.jatayu.Jatayu` -- are **left out** until Apple grants
+  "Family Controls (Distribution)" for `app.jatayu.Jatayu` and its three
+  extensions (`.Monitor`, `.Shield`, `.ShieldAction`): without that grant no
+  TestFlight or App Store build can carry them. Each extension still has
+  them in its own folder's `.entitlements`.
 - **Three extension targets** in `project.yml`, embedded in the app:
   `JatayuMonitor` (DeviceActivity's monitor: shields and clears the choices
   on schedule), `JatayuShield` (draws the shield: "Time's up" and the
-  limit's name) and `JatayuShieldAction` (its button closes the app). None
-  has `_iOS` in its name: Tauri sets the app's bundle id and team on the
-  first build configuration list whose name holds `_iOS`, which could be an
-  extension's, and on that one only. So each has its own bundle id
-  (`app.jatayu.Jatayu.Monitor`, `.Shield`, `.ShieldAction`), and its team
-  comes from `APPLE_DEVELOPMENT_TEAM` in the build's environment -- which
-  the Tauri CLI reads for the app too -- or is set on each in Xcode. The
-  plugin offers the guard only when `JatayuMonitor.appex` is in the app.
+  limit's name) and `JatayuShieldAction` (its button closes the app). The
+  committed Xcode project does **not** have them, on purpose, until the grant
+  above: so do not run `xcodegen generate` before it. Without
+  `JatayuMonitor.appex` the plugin offers neither the guard nor app usage,
+  and never asks Screen Time (`screenTimeInBuild` in `PhonePlugin.swift`).
+  None has `_iOS` in its name: Tauri sets the app's bundle id and team on
+  the first build configuration list whose name holds `_iOS`. Each
+  extension's team comes from `APPLE_DEVELOPMENT_TEAM` in the build's
+  environment.
+- **The team**, `bundle.iOS.developmentTeam` in `tauri.conf.json`: without
+  it the archive has no team, and Xcode's Organizer cannot upload it.
 - **iOS 16** at least: `bundle.iOS.minimumSystemVersion` in
-  `tauri.conf.json` and `deploymentTarget` in `project.yml` (FamilyControls'
-  authorisation for oneself is iOS 16's).
-- **Health's privacy text**, `NSHealthShareUsageDescription`, in
-  `crates/jatayu-app/Info.ios.plist`, which the build merges in; asking for
-  Health without it crashes the app. Screen Time's prompt is the system's
-  own and needs none.
+  `tauri.conf.json` and `deploymentTarget` in `project.yml`.
+- **`Info.ios.plist`**, merged over the generated Info.plist: the privacy
+  texts (Health's read *and* write text -- App Store Connect refuses a
+  HealthKit app without the second, though nothing is written),
+  `ITSAppUsesNonExemptEncryption` (false, so no build asks about export
+  compliance), and `UIApplicationSceneManifest`. An app built with the iOS 27
+  SDK that has not adopted scenes is killed at launch; tao adopts them for
+  any manifest (`vendor/tao`, which also fixes the crash upstream's scene
+  setup had), and `UIApplicationSupportsMultipleScenes` is false so an iPad
+  opens one window, the only one the app makes.
 
 `cargo tauri ios build` never runs XcodeGen, and the Xcode project
 (`jatayu-app.xcodeproj/project.pbxproj`) is generated from `project.yml`.
-So after pulling a change to `project.yml`, on the Mac:
+Once the grant has come, put the Screen Time entitlements back and, on the
+Mac:
 
 ```sh
 cd crates/jatayu-app/gen/apple
 xcodegen generate          # rewrites the pbxproj from project.yml
 ```
 
-and commit the regenerated project with it. A build from a stale project has
-no extensions, and an iPhone then runs no guard.
+and commit the regenerated project with it.
 
-**Signing.** Screen Time's entitlements need a paid developer account. A
-development build signed for registered devices needs no approval from
-Apple; TestFlight and the App Store need "Family Controls (Distribution)"
-granted for the app and for each extension, which can take weeks.
+**Building on a Mac with Xcode 27** needs Node 22.12 or later (the
+interface's build) and rustup's `llvm-tools` (in `rust-toolchain.toml`;
+swift-rs uses its `llvm-objcopy` to keep the Swift plugins' entry points
+visible to the linker). After adding `llvm-tools` to a tree already built
+without it, delete `target/aarch64-apple-ios/release/{build,.fingerprint}/`
+for `tauri`, `tauri-plugin-*`, `jatayu-phone` and `jatayu-apple-speech`, so
+their build scripts run again; not `cargo clean --target`, which takes the
+whole of `target/` with it.
+
+**To TestFlight.** The release workflow's `testflight` input builds, signs
+and uploads it (see that job's comment for the secrets: an App Store Connect
+key with the Admin role). By hand, on a Mac signed into Xcode with the
+team's account:
+
+```sh
+cd crates/jatayu-app
+cargo tauri ios build --target aarch64 --export-method app-store-connect
+xcrun altool --upload-app -f gen/apple/build/arm64/Jatayu.ipa -t ios \
+  --apiKey <key id> --apiIssuer <issuer id>
+```
+
+Raise `bundle.iOS.bundleVersion` before every upload: every
+`1.0.0-alpha.N` is version 1.0.0 to App Store Connect. To try a build on a
+phone first, `--export-method debugging`, then `xcrun devicectl device
+install app --device <udid> gen/apple/build/arm64/Jatayu.ipa` (the phone
+registered with the team, and in Developer Mode).
 
 **App usage on an iPhone is the exception, not the rule.** Apple gives the
 data-access entitlement's grant to App Store and TestFlight installs only on
 iPhones in the EU signed into an EU Apple Account; development builds work
 in every region "by using an Apple-provided provisioning profile" (whether
-an ordinary development profile counts is not confirmed). Without it, the
-settings page shows app usage as unavailable and the guard and health work
-as before. The simulator is no help with any of Screen Time: authorisation
-never completes there, the picker lists no apps, and the extensions never
-run. HealthKit works in the simulator; Screen Time needs a real iPhone.
+an ordinary development profile counts is not confirmed). The simulator is
+no help with any of Screen Time: authorisation never completes there, the
+picker lists no apps, and the extensions never run. HealthKit works in the
+simulator; Screen Time needs a real iPhone.
 
 ### Testing it on the emulator
 

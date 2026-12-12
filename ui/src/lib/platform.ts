@@ -49,6 +49,10 @@ export const macPlatform: boolean = /mac/i.test(nav?.platform ?? '')
  */
 export const userAgentMac: boolean = nav?.userAgent?.includes('Mac') ?? false
 
+/** The user agent mentions "Android": the Android phone shell, or a browser
+ *  on an Android phone. */
+export const userAgentAndroid: boolean = nav?.userAgent?.includes('Android') ?? false
+
 /** The user agent mentions "Windows". */
 export const userAgentWindows: boolean = nav?.userAgent?.includes('Windows') ?? false
 

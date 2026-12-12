@@ -8,7 +8,7 @@
    *
    * `lastSeen` is an instant and `friendlyDate` wants a day: given the instant
    * it drew an invalid date and threw, which took the whole panel -- the
-   * switch and "Add a computer" with it -- off the page of anybody who had
+   * switch and "Add a phone or computer" with it -- off the page of anybody who had
    * paired anything.
    */
   export function lastUsed(device: Pick<DeviceInfo, 'expired' | 'lastSeen'>): string {
@@ -140,7 +140,7 @@
       {:else}
         <div>
           <button class="btn" disabled={busy} onclick={() => run(api.newPairingCode)}>
-            <Icon name="share" /> Add a computer…
+            <Icon name="share" /> Add a phone or computer…
           </button>
           <button class="btn" disabled={busy} onclick={() => run(api.shareInviteDesktop)}>
             <Icon name="monitor" /> Pair another desktop…

@@ -50,12 +50,17 @@
   // ── On a phone ──────────────────────────────────────────────────────
   //
   // There is room for the list of conversations or for one of them, not both
-  // (see `details` in `lib/phone.svelte.ts`): the app opens on the list --
-  // with what happened while you were away at the top of it, the thing the
-  // number on the bar of apps counts -- and a conversation chosen from it
-  // is shown over it, with a way back. The bird is a small face in the
-  // header's row rather than a figure over the thread: the thread is what
-  // the screen is for.
+  // (see `details` in `lib/phone.svelte.ts`). The app opens on a
+  // conversation -- the one on screen last, else the latest, else a new one
+  // (`agent.load`) -- because opening the assistant is wanting to talk to it;
+  // back goes to the list, with what happened while you were away at the top
+  // of it (the thing the number on the bar of apps counts), to pick another.
+  // The bird is a small face in the header's row rather than a figure over
+  // the thread: the thread is what the screen is for.
+  //
+  // Every time the app is opened, not only the first: coming back to the
+  // Assistant is coming back to the conversation, wherever back had left it.
+  if (phone.on) details.open('assistant')
 
   /** The list, rather than a conversation. */
   const listing = $derived(phone.on && !details.isOpen('assistant'))

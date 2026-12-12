@@ -1,5 +1,6 @@
 # Build the desktop app for Linux, macOS and Windows, and optionally attach
-# the bundles to a GitHub Release.
+# the bundles to a GitHub Release -- and, when asked, the iPhone app, uploaded
+# to App Store Connect for TestFlight (the `testflight` job).
 #
 # Cost: this repository is public, and every runner used below is a *standard*
 # GitHub-hosted runner (ubuntu-24.04, macos-26, windows-2025). Standard
@@ -40,6 +41,10 @@ on:
         description: "Release tag (default: v<version> from tauri.conf.json)"
         type: string
         default: ""
+      testflight:
+        description: "Also build the iPhone app and upload it to TestFlight"
+        type: boolean
+        default: false
 
 # The default token is read-only; only the release job widens it.
 permissions:
@@ -518,6 +523,129 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 14
+
+  # The iPhone app, built and signed for the App Store and uploaded to App
+  # Store Connect, where it goes to TestFlight once Apple has processed it
+  # (and to the App Store from there, by hand). Not part of the Release: an
+  # .ipa is no use to anybody outside the store.
+  #
+  # Signed by Apple's cloud-managed distribution certificate through an App
+  # Store Connect API key, so no certificate or profile is kept here. That
+  # needs a team key with the Admin role -- App Manager's is refused for
+  # cloud signing -- in three secrets:
+  #
+  #   APP_STORE_CONNECT_KEY_ID      the key's ID (the 10 characters)
+  #   APP_STORE_CONNECT_ISSUER_ID   the issuer ID above the list of keys
+  #   APP_STORE_CONNECT_KEY         the whole AuthKey_<id>.p8 file
+  #
+  # Each upload needs a build number App Store Connect has not seen for the
+  # same version: `bundle.iOS.bundleVersion` in tauri.conf.json, raised with
+  # every upload. Every 1.0.0-alpha.N is version 1.0.0 there (the store takes
+  # no pre-release tag), so the number has to go up between alphas too.
+  testflight:
+    name: TestFlight
+    needs: plan
+    if: ${{ inputs.testflight }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      # rust-toolchain.toml's channel and components -- llvm-tools among them,
+      # which swift-rs needs with Xcode 27 to keep the Swift plugins' entry
+      # points visible to the linker.
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install --profile minimal --no-self-update
+          rustup target add aarch64-apple-ios
+          rustc --version
+          xcodebuild -version
+
+      - name: Cache cargo registry
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-ios-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-ios-
+
+      - name: Install interface packages
+        run: npm --prefix ui ci
+
+      # The Xcode project's "Build Rust Code" phase runs `cargo tauri ios
+      # xcode-script` (gen/apple/project.yml), which talks back to the CLI
+      # that started the build. That is ui/'s pinned npm CLI here, not one
+      # installed with cargo, so `cargo tauri` is a shim that runs the same
+      # one: cargo calls `cargo-tauri tauri <args>`, and the shim drops the
+      # first word.
+      - name: cargo tauri, as ui/'s CLI
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/cargo-tauri-shim"
+          mkdir -p "$bin"
+          cat > "$bin/cargo-tauri" <<SHIM
+          #!/bin/sh
+          shift
+          exec npm --prefix "$GITHUB_WORKSPACE/ui" exec --no -- tauri "\$@"
+          SHIM
+          chmod +x "$bin/cargo-tauri"
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/cargo-tauri" tauri --version
+
+      # Where `xcodebuild` (through the Tauri CLI) and `altool` both look for
+      # it. Written from the secret, never echoed; the runner is thrown away.
+      - name: App Store Connect key
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY_ID" ] || [ -z "$ISSUER_ID" ] || [ -z "$KEY" ]; then
+            echo "::error::APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID and APP_STORE_CONNECT_KEY must be set (see the comment on this job)" >&2
+            exit 1
+          fi
+          dir="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$dir"
+          umask 077
+          printf '%s\n' "$KEY" > "$dir/AuthKey_$KEY_ID.p8"
+          {
+            echo "APPLE_API_KEY=$KEY_ID"
+            echo "APPLE_API_ISSUER=$ISSUER_ID"
+            echo "APPLE_API_KEY_PATH=$dir/AuthKey_$KEY_ID.p8"
+          } >> "$GITHUB_ENV"
+
+      # The team is tauri.conf.json's `bundle.iOS.developmentTeam`. The CLI
+      # archives, then exports for App Store Connect, signing in Apple's cloud
+      # with the key above (`-allowProvisioningUpdates`).
+      - name: Build
+        working-directory: crates/jatayu-app
+        run: |
+          set -euo pipefail
+          npm --prefix ../../ui exec --no -- tauri ios build --target aarch64 \
+            --export-method app-store-connect
+
+      - name: Upload to App Store Connect
+        working-directory: crates/jatayu-app
+        run: |
+          set -euo pipefail
+          ipa=gen/apple/build/arm64/Jatayu.ipa
+          ls -lh "$ipa"
+          xcrun altool --upload-app -f "$ipa" -t ios \
+            --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+          build=$(node -p "require('./tauri.conf.json').bundle.iOS.bundleVersion")
+          echo "Uploaded the iPhone app, build $build, to App Store Connect: in TestFlight once Apple has processed it." >> "$GITHUB_STEP_SUMMARY"
 
   release:
     name: Release

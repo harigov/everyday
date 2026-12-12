@@ -111,10 +111,35 @@ if (typeof window !== 'undefined') {
 // the page's history while it is open, and going back takes the entry and
 // closes the layer. Closed any other way (its own button, a choice made in
 // it), it takes its entry back off quietly, so the next back closes the layer
-// under it rather than nothing. iOS has no back button; its layers close
-// from their own buttons, which is this module's quiet path.
+// under it rather than nothing. iOS has no back button: a swipe in from the
+// left edge goes back instead (`#swipeBack`), and the layers' own buttons
+// take this module's quiet path.
 //
 // Only on a phone: the desktop's history is left alone.
+
+/** How near the left edge a swipe back starts, in CSS pixels: Safari's own
+ *  strip is about this wide. */
+const SWIPE_EDGE = 24
+/** How far across it goes before it counts. */
+const SWIPE_DISTANCE = 64
+
+/**
+ * The touch began on something a sideways drag means something to: a field,
+ * a slider, or anything between it and the page that scrolls sideways. A
+ * drag there is that thing's, never a way back.
+ */
+function claimsSideways(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
+    return true
+  }
+  for (let at: Element | null = target; at && at !== document.body; at = at.parentElement) {
+    if (at.scrollWidth <= at.clientWidth) continue
+    const overflow = getComputedStyle(at).overflowX
+    if (overflow === 'auto' || overflow === 'scroll') return true
+  }
+  return false
+}
 
 interface Layer {
   id: number
@@ -139,6 +164,7 @@ class Back {
   #listen() {
     if (this.#listening) return
     this.#listening = true
+    this.#swipeBack()
     window.addEventListener('popstate', () => {
       if (this.#quiet > 0) {
         this.#quiet--
@@ -174,6 +200,52 @@ class Back {
     if (this.#quiet > 0) this.#waiting.push(layer)
     else this.#push(layer)
     return () => this.#closed(layer.id)
+  }
+
+  /**
+   * A swipe in from the left edge goes back, as it does in Safari and
+   * across iOS: the button every layer has (`PhoneBack`, a close button)
+   * under the thumb rather than at the top of the screen. It is Android's
+   * back made a gesture, so it takes the same path -- `history.back()`,
+   * whose `popstate` closes the topmost layer -- and does nothing with no
+   * layer open, where back would leave the page. Not in the Android shell
+   * (`JatayuInsets`), whose own back gesture comes in from the same edge.
+   */
+  #swipeBack() {
+    if ((window as { JatayuInsets?: unknown }).JatayuInsets) return
+    /** Where a touch that began at the edge began; null for any other. */
+    let start: { x: number; y: number } | null = null
+    window.addEventListener(
+      'touchstart',
+      (e) => {
+        const touch = e.touches[0]
+        start =
+          e.touches.length === 1 &&
+          touch &&
+          touch.clientX <= SWIPE_EDGE &&
+          this.#layers.length > 0 &&
+          !claimsSideways(e.target)
+            ? { x: touch.clientX, y: touch.clientY }
+            : null
+      },
+      { passive: true },
+    )
+    window.addEventListener(
+      'touchend',
+      (e) => {
+        const from = start
+        start = null
+        const touch = e.changedTouches[0]
+        if (!from || !touch || !phone.on || this.#layers.length === 0) return
+        const across = touch.clientX - from.x
+        const down = Math.abs(touch.clientY - from.y)
+        // Far enough across, and more across than down: a scroll that began
+        // at the edge is not a way back.
+        if (across >= SWIPE_DISTANCE && down < across / 2) history.back()
+      },
+      { passive: true },
+    )
+    window.addEventListener('touchcancel', () => (start = null), { passive: true })
   }
 
   /** How many layers are open, for a test. */

@@ -546,11 +546,14 @@ async fn record_health_push(
 /// Is `caller` the token this source was set up with? A phone's token is
 /// minted for one source (`health_push_setup` in the shell) and is good for
 /// that one only: a leaked token cannot write into another phone's source,
-/// and one whose source was deleted or set up again opens nothing. The
-/// owner's own process -- this window, the CLI socket -- is not a token and
-/// may push anywhere, as it may do anything else.
+/// and one whose source was deleted or set up again opens nothing. A device
+/// paired as a desk is held to the same: it may connect a phone's Health of
+/// its own (`connect_phone_health` -- a phone paired with a desk's code) and
+/// then sends to that source, never to another phone's. The owner's own
+/// process -- this window, the CLI socket -- is not a token and may push
+/// anywhere, as it may do anything else.
 fn bound(vault: &Vault, source: HealthSourceId, caller: &Caller) -> CommandResult<()> {
-    let Caller::Device(token) = caller else { return Ok(()) };
+    let (Caller::Device(token) | Caller::Desktop(token)) = caller else { return Ok(()) };
     let held = vault.health_source(source)?;
     if held.token_id.is_empty() || held.token_id != *token {
         return Err(CommandError::new(
@@ -622,19 +625,26 @@ fn push(
 /// so a phone can bind a source to nothing but itself. That is why this,
 /// unlike `set_health_source_token`, needs no operator: the binding that
 /// command guards is a token of the caller's choosing, and here there is no
-/// choice to make. This computer's own window and socket, and a computer
-/// paired as a desk, have no phone to bind; an MCP client is not a phone. A
-/// computer paired as an ordinary remote client, and a browser on web access,
-/// reach here as paired devices too -- the service cannot tell them from a
-/// phone -- and what either could bind is a source only that one device may
-/// send to, which nothing on it fills, so nothing is opened.
+/// choice to make. This computer's own window and socket have no phone to
+/// bind; an MCP client is not a phone. A device paired as a desk is let in
+/// too: a phone can be paired with a desk's code (the pairing screen does not
+/// ask what is being paired), and was then told "only the phone app" from
+/// the phone app. A computer paired as a desk or an ordinary remote client,
+/// and a browser on web access, reach here as paired devices too -- the
+/// service cannot tell them from a phone -- and what any of them could bind
+/// is a source only that one device may send to (`bound`), which nothing on
+/// it fills, so nothing is opened.
 async fn connect_phone_health(
     svc: Arc<Service>,
     ctx: Ctx,
     args: ConnectPhone,
 ) -> CommandResult<HealthSource> {
     let device = match &ctx.caller {
-        Caller::Device(id) if !jatayu_core::agent::tools::is_mcp_device_id(id) => id.clone(),
+        Caller::Device(id) | Caller::Desktop(id)
+            if !jatayu_core::agent::tools::is_mcp_device_id(id) =>
+        {
+            id.clone()
+        }
         _ => {
             return Err(CommandError::new(
                 codes::FORBIDDEN,

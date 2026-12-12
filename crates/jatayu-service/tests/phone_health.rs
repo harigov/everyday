@@ -287,14 +287,13 @@ async fn an_mcp_client_cannot_connect_a_phone() {
 }
 
 #[tokio::test]
-async fn a_window_the_socket_or_a_desk_has_no_phone_to_connect() {
+async fn a_window_or_the_socket_has_no_phone_to_connect() {
     let (svc, _dir) = support::vault::service(None);
     let args = json!({ "connector": "healthConnect", "name": "Pixel" });
     for ctx in [
         Ctx::local(),
         as_caller(Caller::Window("window:app-health".into()), vec![Scope::All]),
         as_caller(Caller::Socket, vec![Scope::All]),
-        as_caller(Caller::Desktop("a-laptop".into()), vec![Scope::All]),
     ] {
         let who = format!("{:?}", ctx.caller);
         let e = fails(&svc, ctx, "connect_phone_health", args.clone()).await;
@@ -421,4 +420,33 @@ async fn what_no_phone_sends_is_refused_before_the_vault_reads_it() {
     let too_many = json!({ "platform": "ios", "records": vec![one; 50_001] });
     let e = fails(&svc, phone("a-phone"), "record_phone_health", push(&named, too_many)).await;
     assert_eq!(e.code, "too_large", "{e:?}");
+}
+
+/// A phone paired with a desk's code -- the pairing screen does not ask what
+/// is being paired -- is still the phone app, holding Health: it connects,
+/// bound to its own id like any phone.
+#[tokio::test]
+async fn a_phone_paired_as_a_desk_connects_too() {
+    let (svc, _dir) = support::vault::service(None);
+    let desk = as_caller(Caller::Desktop("an-iphone".into()), vec![Scope::All]);
+    let args = json!({ "connector": "appleHealth", "name": "iPhone" });
+    let source = call(&svc, desk, "connect_phone_health", args).await;
+    assert_eq!(source["connector"], "appleHealth", "{source}");
+    assert!(source["id"].as_str().is_some_and(|id| !id.is_empty()), "{source}");
+}
+
+/// A device paired as a desk sends only to the source bound to it, as a
+/// phone does: connecting its own does not open another phone's.
+#[tokio::test]
+async fn a_desk_sends_only_to_its_own_source() {
+    let (svc, _dir) = support::vault::service(None);
+    let other = connect(&svc, phone("a-phone"), "appleHealth").await;
+    let desk = as_caller(Caller::Desktop("an-iphone".into()), vec![Scope::All]);
+    let own = connect(&svc, desk.clone(), "appleHealth").await;
+    assert_ne!(own["id"], other["id"], "a source of its own");
+    assert_eq!(own["tokenId"], "an-iphone", "bound to the desk that asked");
+    let e = fails(&svc, desk.clone(), "record_phone_health", push(&other, steps_batch())).await;
+    assert_eq!(e.code, "forbidden", "{e:?}");
+    let report = call(&svc, desk, "record_phone_health", push(&own, steps_batch())).await;
+    assert_eq!(report["samplesAdded"], json!(1), "{report}");
 }

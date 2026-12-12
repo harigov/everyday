@@ -7,7 +7,9 @@
 
   The phone is always a remote client (docs/mobile.md): it reaches one
   computer on the local network or a tailnet, records the microphone only to
-  talk to the assistant -- the computer does the hearing -- and opens the
+  talk to the assistant -- the computer does the hearing, or the iPhone's own
+  recogniser when chosen in Settings (NSSpeechRecognitionUsageDescription
+  comes from the Mac's Info.plist, and is true here too) -- and opens the
   camera only when a file picker in the webview offers "Take Photo". iOS
   refuses the local network quietly, and kills an app that opens the camera,
   when the text for it is missing.
@@ -15,10 +17,13 @@
   Health: the app reads HealthKit (docs/plans/phone.md, "Health") and sends
   what it reads to that same computer's Health app, nowhere else. Reading
   needs NSHealthShareUsageDescription -- asking without it crashes the app.
-  The app never writes to Health, so it has no NSHealthUpdateUsageDescription.
+  The app never writes to Health, but App Store Connect refuses an upload
+  with the HealthKit entitlement and no NSHealthUpdateUsageDescription
+  (error 90683), so it is here too, saying so.
   Screen Time (the focus guard, app usage) needs no text here: its prompt is
-  the system's own. The entitlements both need are in
-  gen/apple/jatayu-app_iOS/jatayu-app_iOS.entitlements.
+  the system's own. Its entitlements are left out of
+  gen/apple/jatayu-app_iOS/jatayu-app_iOS.entitlements, with its extensions,
+  until Apple grants Family Controls (Distribution); see gen/apple/project.yml.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -26,10 +31,34 @@
   <key>NSLocalNetworkUsageDescription</key>
   <string>Jatayu connects to the computer that holds your vault, on your network or your tailnet. Nothing else on the network is contacted.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Jatayu uses the microphone when you talk to the assistant. What you say goes to the computer that holds your vault, which transcribes it.</string>
+  <string>Jatayu uses the microphone when you talk to the assistant. What you say is transcribed by this device's own recogniser if you choose it in Settings, or otherwise by the computer that holds your vault.</string>
   <key>NSCameraUsageDescription</key>
   <string>Jatayu uses the camera only when you take a photo to add to an entry, a note or Files.</string>
   <key>NSHealthShareUsageDescription</key>
   <string>Jatayu reads your activity, heart, body measurements, sleep, nutrition, mindful minutes and workouts from Health, and sends them only to the computer that holds your vault, for its Health app.</string>
+  <key>NSHealthUpdateUsageDescription</key>
+  <string>Jatayu does not write anything to Health. It only reads the data you allow, to show in its own Health app on your computer.</string>
+  <!--
+    The UIScene lifecycle. An app built with the iOS 27 SDK that has not
+    adopted it is killed at launch
+    (_UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption). tao
+    switches to it -- its own TaoSceneDelegate, the window made when the scene
+    connects -- when this manifest is here (vendor/tao; upstream wants
+    multiple scenes too). One scene: the app makes one window, and an iPad
+    offered a second would show it blank.
+  -->
+  <!--
+    Export compliance, answered once here rather than in App Store Connect
+    for every build: the app uses no non-exempt encryption (the owner's
+    answer when the first builds were uploaded). Leaves out the follow-up
+    questions too, France's among them.
+  -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+  </dict>
 </dict>
 </plist>

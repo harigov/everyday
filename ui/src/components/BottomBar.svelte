@@ -8,6 +8,7 @@
 
   import { app, type Section } from '../lib/state.svelte'
   import { APPS, APP_ORDER } from '../lib/apps'
+  import { agent } from '../lib/agent.svelte'
   import { assistant } from '../lib/assistant.svelte'
   import { jobs } from '../lib/jobs.svelte'
   import { proposals } from '../lib/proposals.svelte'
@@ -41,6 +42,15 @@
 
   function open(section: Section) {
     close()
+    // The assistant opened over this app ("Ask" on what is playing, the
+    // round button) leaves the bar showing, and the app's own tab is the way
+    // back to it -- an iPhone has no back button. Another app's tab puts the
+    // assistant away by changing app (`App.svelte`); this one changes
+    // nothing, so it says so itself. Not in the Assistant app, where the
+    // conversation is the page and nothing is over it.
+    if (section === app.section && section !== 'assistant' && agent.open) {
+      void agent.toggle()
+    }
     app.setSection(section)
   }
 
