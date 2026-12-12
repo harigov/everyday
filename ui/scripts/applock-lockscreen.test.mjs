@@ -62,6 +62,12 @@ assert.equal(app.screen, 'main', 'no lock screen, no teardown')
 assert.equal(appLock.covered, true)
 assert.equal(appLock.locked, true)
 
+// The Lock button, in either bar, is the same lock.
+await appLock.unlock()
+await app.lockNow()
+assert.equal(app.screen, 'main', 'the vault is left open')
+assert.equal(appLock.locked, true)
+
 // Once it is locked, a second call is the same lock.
 await app.lockScreen()
 assert.equal(appLock.locked, true)
@@ -70,6 +76,18 @@ assert.equal(app.screen, 'main')
 await appLock.unlock()
 assert.equal(appLock.locked, false)
 assert.equal(appLock.covered, false)
+
+// The computer not answering, what is open cannot be written: the cover does
+// not wait for it.
+app.onFlush(() => new Promise(() => {}))
+void app.lockScreen()
+assert.equal(appLock.covered, true, 'covered at once')
+for (let i = 0; i < 100 && !appLock.locked; i++) await new Promise((r) => setTimeout(r, 10))
+assert.equal(appLock.locked, true)
+await appLock.unlock()
+assert.equal(appLock.covered, false)
+void app.lockScreen()
+assert.equal(appLock.covered, true, 'and again, while the first is still being written')
 
 close()
 console.log('applock-lockscreen: all checks passed')

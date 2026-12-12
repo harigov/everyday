@@ -250,7 +250,7 @@
       <span><Symbol name="settings" size={21} /></span>
       <span class="barlabel">Settings</span>
     </button>
-    <button class="barbtn" onclick={() => app.lock()} title="Lock now ({lockKeys})">
+    <button class="barbtn" onclick={() => app.lockNow()} title="Lock now ({lockKeys})">
       <span><Symbol name="lock" size={21} /></span>
       <span class="barlabel">Lock</span>
     </button>

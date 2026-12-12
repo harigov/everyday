@@ -33,7 +33,7 @@
 
   // The button is where the person's attention goes as it appears.
   $effect(() => {
-    if (locked && !appLock.asking) button?.focus()
+    if (shut && !appLock.asking) button?.focus()
   })
 
   // Nothing under it can be reached by a screen reader or the keyboard.
@@ -87,7 +87,9 @@
       </button>
     {/if}
   {:else if stuck}
-    <button class="btn btn-primary" onclick={() => void appLock.tryAgain()}>Try again</button>
+    <button class="btn btn-primary" bind:this={button} onclick={() => void appLock.tryAgain()}>
+      Try again
+    </button>
   {/if}
   {#if appLock.error && appLock.covered}
     <p class="problem" role="alert">{appLock.error}</p>

@@ -1060,21 +1060,16 @@ class AppState {
    * no `lock` is sent, because the vault is not this window's to close. Other
    * windows keep working and the assistant keeps its appointments.
    *
-   * On a phone with the app lock on it is that lock instead: what is open is
-   * written and the cover goes up, and Face ID or the passcode opens it
-   * again. Nothing is torn down and no password is asked for, so More → Lock
-   * and the idle timer lock the same way.
+   * On a phone with the app lock on it is that lock instead: the cover goes
+   * up, and Face ID or the passcode opens it again. Nothing is torn down and
+   * no password is asked for, so More → Lock and the idle timer lock the
+   * same way. The cover is first, and does not wait for what is open to be
+   * written: that goes to the computer, which may be slow to answer or gone,
+   * and none of it is lost by staying where it is.
    */
   async lockScreen() {
     if (appLock.on && this.screen === 'main') {
-      if (this.#locking) return
-      this.#locking = true
-      try {
-        await this.flushAll()
-        await appLock.lock()
-      } finally {
-        this.#locking = false
-      }
+      await Promise.all([appLock.lock(), this.flushAll()])
       return
     }
     if (this.#locking || this.screen !== 'main') return
@@ -1092,6 +1087,15 @@ class AppState {
     } finally {
       this.#locking = false
     }
+  }
+
+  /**
+   * The Lock button, in the app bar and under More: the whole vault -- or on a
+   * phone with the app lock on, the app alone, since that is what asks the
+   * person back in.
+   */
+  async lockNow() {
+    await (appLock.on ? this.lockScreen() : this.lock())
   }
 
   async lock() {
@@ -1218,9 +1222,11 @@ class AppState {
     this.#screenTimer = setInterval(() => {
       const seconds = this.status?.autoLockSeconds ?? 0
       if (seconds <= 0 || this.opensItself || this.screen !== 'main') return
-      // Already behind the app lock's cover: once is enough, and unlocking
-      // starts the clock again (`resetIdle`).
-      if (appLock.locked) return
+      // Behind the app lock's cover already, or about to hear whether to be:
+      // this tick was due while the app was away, and the shell decides what
+      // being away comes to. The clock starts again as the cover comes down
+      // (`resetIdle`).
+      if (appLock.covered) return
       const since = Math.max(this.#idleSince, activeElsewhere())
       if (Date.now() - since >= seconds * 1000) void this.lockScreen()
     }, IDLE_POLL_MS)
@@ -2154,7 +2160,7 @@ class AppState {
 }
 
 export const app = new AppState()
-appLock.onUnlocked(() => app.resetIdle())
+appLock.onUncovered(() => app.resetIdle())
 
 // The theme, when it is changed in another window: a window of one app has no
 // Settings of its own, and should not stay light after the main window went

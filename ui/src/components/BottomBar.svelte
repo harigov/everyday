@@ -8,7 +8,6 @@
 
   import { app, type Section } from '../lib/state.svelte'
   import { APPS, APP_ORDER } from '../lib/apps'
-  import { appLock } from '../lib/applock.svelte'
   import { agent } from '../lib/agent.svelte'
   import { assistant } from '../lib/assistant.svelte'
   import { jobs } from '../lib/jobs.svelte'
@@ -152,9 +151,7 @@
           class="row"
           onclick={() => {
             close()
-            // With the app lock on, Lock covers the app and asks Face ID
-            // again, rather than ending the vault's session.
-            void (appLock.on ? app.lockScreen() : app.lock())
+            void app.lockNow()
           }}
         >
           <Symbol name="lock" size={20} />

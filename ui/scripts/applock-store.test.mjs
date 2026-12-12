@@ -91,8 +91,8 @@ for (const [name, key] of [
   }
 }
 
-let unlocked = 0
-appLock.onUnlocked(() => unlocked++)
+let uncovered = 0
+appLock.onUncovered(() => uncovered++)
 
 // ── words ────────────────────────────────────────────────────────────
 
@@ -117,7 +117,7 @@ assert.equal(asked.returned, 1, 'the first look is a return: the page may have b
 assert.equal(asked.unlock, 1, 'a prompt raised by itself, once')
 assert.equal(appLock.covered, false, 'the person said yes')
 assert.equal(appLock.locked, false)
-assert.equal(unlocked, 1, 'the idle clock is told')
+assert.equal(uncovered, 1, 'the idle clock is told')
 
 // ── a quick return: covered at once, nothing asked ───────────────────
 
@@ -127,7 +127,7 @@ show()
 await until('the quick return', () => !appLock.covered)
 assert.equal(asked.returned, 2)
 assert.equal(asked.unlock, 1, 'a quick look away asks nothing')
-assert.equal(unlocked, 1)
+assert.equal(uncovered, 2, 'and the person is back all the same')
 
 // ── a long return, with the prompt cancelled ─────────────────────────
 
@@ -155,7 +155,7 @@ const second = appLock.unlock()
 await Promise.all([first, second])
 assert.equal(asked.unlock, 4, 'two presses, one ask')
 assert.equal(appLock.covered, false)
-assert.equal(unlocked, 2)
+assert.equal(uncovered, 3)
 
 // ── the shell failing ────────────────────────────────────────────────
 

@@ -39,8 +39,8 @@
     <span>
       <b>Ask for {methodName(view?.method)} to open Jatayu</b>
       <small>
-        Jatayu stays covered until it knows it is you, and shows nothing in the app switcher. Your
-        vault's password is not used for this and does not change.
+        Jatayu stays covered until it knows it is you, and once you leave it the app switcher has no
+        picture of it. Your vault's password is not used for this and does not change.
       </small>
     </span>
   </label>

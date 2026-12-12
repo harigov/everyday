@@ -18,7 +18,7 @@
 //   shell has answered for the visit the page is on (`#visit`);
 // - the shell said it is locked, in the newest view there is (`view.seq`).
 //
-// `state.svelte.ts` is told when the app is unlocked (`onUnlocked`) so that
+// `state.svelte.ts` is told when the cover comes down (`onUncovered`) so that
 // its idle clock starts again; this module imports the api and nothing of
 // the app's state, so that can be.
 
@@ -100,8 +100,9 @@ class AppLock {
     void this.#look()
   }
 
-  /** Be told whenever the person has unlocked the app. Registered once each. */
-  onUnlocked(fn: () => void): void {
+  /** Be told whenever the cover has come down: the person is back, whether
+   *  they were asked who they are or not. Registered once each. */
+  onUncovered(fn: () => void): void {
     this.#hooks.push(fn)
   }
 
@@ -124,7 +125,7 @@ class AppLock {
       if (visit === this.#visit) this.error = errorMessage(e)
       return
     }
-    if (visit === this.#visit) this.#waiting = false
+    if (visit === this.#visit) this.#answered()
   }
 
   /** Save the setting. The shell asks the person first when `on` changes,
@@ -178,7 +179,7 @@ class AppLock {
       return
     }
     if (visit !== this.#visit) return
-    this.#waiting = false
+    this.#answered()
     if (!this.locked) return
     if (!prompted) return this.unlock()
     // Its answer may be on its way, and opens the app when it comes. Should
@@ -212,13 +213,24 @@ class AppLock {
     }
   }
 
-  /** Keep what the shell said, unless it has said something newer; tell the
-   *  hooks when it went from locked to not. */
+  /** Keep what the shell said, unless it has said something newer. */
   #apply(view: AppLockView): void {
     if (this.view && view.seq < this.view.seq) return
-    const was = this.locked
+    const was = this.covered
     this.view = view
-    if (was && !view.locked) for (const fn of this.#hooks) fn()
+    this.#tell(was)
+  }
+
+  /** The shell has answered for the visit the page is on. */
+  #answered(): void {
+    const was = this.covered
+    this.#waiting = false
+    this.#tell(was)
+  }
+
+  /** The hooks, if the cover was up and is not any more. */
+  #tell(was: boolean): void {
+    if (was && !this.covered) for (const fn of this.#hooks) fn()
   }
 }
 

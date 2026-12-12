@@ -16,7 +16,9 @@ asked for nor kept. What it guards is the screen.
   (every time, 1, 5 or 15 minutes; 1 to begin with) finds it locked.
 - **Lock now** (More → Lock) and the idle timer ("Lock after") lock the app
   this way instead of asking for the vault's password, while it is on.
-- **The app switcher** shows a blank cover rather than the last screen.
+- **The app switcher** keeps no picture of the last screen, only a blank one.
+  Opened straight from Jatayu its card is still the app itself, running, until
+  another app is chosen: on both systems that is not yet leaving.
 - While locked, everything already running goes on: the connection, a voice
   conversation, something being read aloud, the sync, the focus guard.
 - A vault locked on the computer still asks for its password, after this.
