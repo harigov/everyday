@@ -4384,7 +4384,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jatayu-app"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "arboard",
  "ashpd",
@@ -4431,7 +4431,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-apple-speech"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -4442,7 +4442,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-chat"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4475,7 +4475,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-cli"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "clap",
  "jatayu-chat",
@@ -4497,7 +4497,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-connect"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4516,7 +4516,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-core"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "argon2",
  "blake3",
@@ -4541,7 +4541,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-docindex"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "jatayu-core",
  "jatayu-mailindex",
@@ -4552,7 +4552,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-focus"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -4571,7 +4571,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-mail"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-mailindex"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "jatayu-core",
  "jiff",
@@ -4624,14 +4624,14 @@ dependencies = [
 
 [[package]]
 name = "jatayu-mcp"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "jatayu-phone"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4643,7 +4643,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-server"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "axum",
  "axum-server",
@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-service"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "audioadapter-buffers",
  "axum",
@@ -4758,7 +4758,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-store-postgres"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "jatayu-core",
  "jatayu-store-sql",
@@ -4774,7 +4774,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-store-sql"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -4787,7 +4787,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-store-sqlite"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "jatayu-core",
  "jatayu-store-sql",
@@ -4800,7 +4800,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-transfer"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -4815,7 +4815,7 @@ dependencies = [
 
 [[package]]
 name = "jatayu-vault"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "blake3",
  "directories",

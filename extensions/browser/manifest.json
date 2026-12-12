@@ -3,7 +3,7 @@
   "name": "Jatayu",
   "short_name": "Jatayu",
   "version": "1.0.0",
-  "version_name": "1.0.0-alpha.2",
+  "version_name": "1.0.0-alpha.3",
   "description": "Jatayu in your browser: save links to your Library and pages as notes, ask your assistant about the page, count screen time, and keep to the limits you set on websites.",
   "icons": {
     "16": "icons/icon-16.png",
