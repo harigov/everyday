@@ -16,7 +16,7 @@
 // which clicks: the screens are what `compare.py` holds still while the
 // phone's rules change). A screen only a phone has is skipped there.
 
-import { back, press } from '../helpers.mjs'
+import { back, barAction, barView, menuRow, press } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -67,8 +67,25 @@ const scrollEnd = async ({ page, settle }) => {
   await settle()
 }
 
-/** The nth of the window's chips by their label: Week, Month, 3 months, Year. */
-const range = (label) => tapButton(label, { exact: true })
+/** A button of the phone's top bar, or the desktop's own button of that name,
+ *  tapped: `id` and `label` are the bar's action, `name` the desktop's button. */
+const bar =
+  (id, label, name = label) =>
+  async ({ page, settle }) => {
+    await barAction(page, id, label, () => press(page.getByRole('button', { name }).first()))
+    await settle()
+  }
+
+/** A way to look at the same place -- the window's size, Documents or Lab
+ *  results -- chosen from the title's menu on a phone, and by its own button
+ *  or tab on a desktop. */
+const view = (label, desktopStep) => async (ctx) => {
+  await barView(ctx.page, label, () => desktopStep(ctx))
+  await ctx.settle()
+}
+
+/** The window's size: Week, Month, 3 months, Year. */
+const range = (label) => view(label, tapButton(label, { exact: true }))
 
 /** Today's way to move: the day before. */
 const dayBefore = tapButton('The day before')
@@ -90,12 +107,12 @@ const openWorkout = steps(activity, async ({ page, settle }) => {
 
 const openBloodPressure = steps(vitals, tapText('Blood pressure'))
 
-const openMealEditor = steps(nutrition, tapButton('Log a meal'))
+const openMealEditor = steps(nutrition, bar('log', 'Log a meal'))
 const openMeal = steps(nutrition, tapText('Oatmeal and banana'))
 const openFoodSearch = steps(openMealEditor, tapButton('Add a food'))
 
 const openMedication = steps(medications, tapText('Metformin', { exact: true }))
-const addMedication = steps(medications, tapButton('Add medication'))
+const addMedication = steps(medications, bar('add', 'Add medication'))
 
 const openDocument = steps(records, tapText('Lipid and kidney panels'))
 /** A condition's template, by its name, on the page that lists them. */
@@ -111,10 +128,12 @@ const openReview = steps(records, async ({ page, settle }) => {
   await settle(700)
 })
 
-const openLabs = steps(records, async ({ page, settle }) => {
-  await press(page.getByRole('tab', { name: /Lab results/ }))
-  await settle()
-})
+const openLabs = steps(
+  records,
+  view('Lab results', async ({ page }) => {
+    await press(page.getByRole('tab', { name: /Lab results/ }))
+  }),
+)
 const openTrend = steps(openLabs, async ({ page, settle }) => {
   await press(page.locator('.list-row.test').first())
   await settle()
@@ -230,6 +249,16 @@ export default {
       }),
     },
     { name: 'activity-bottom', run: steps(activity, scrollEnd) },
+    {
+      // The window's sizes, behind the title. On a desktop the chips are
+      // always in view.
+      name: 'activity-views',
+      run: steps(activity, async ({ page, settle }) => {
+        if (desktop()) return
+        await press(page.locator('header.strip .names-button'))
+        await settle()
+      }),
+    },
     { name: 'workout', run: openWorkout },
     {
       name: 'workout-back',
@@ -255,10 +284,10 @@ export default {
         await settle()
       }),
     },
-    { name: 'reading', run: steps(vitals, tapText('Weight'), tapButton('Add reading')) },
+    { name: 'reading', run: steps(vitals, tapText('Weight'), bar('add', 'Add reading')) },
     {
       name: 'reading-pressure',
-      run: steps(openBloodPressure, tapButton('Add reading'), async ({ page, settle }) => {
+      run: steps(openBloodPressure, bar('add', 'Add reading'), async ({ page, settle }) => {
         // Both numbers' fields, one over the other.
         await page.getByLabel('What was measured').selectOption({ label: 'Blood pressure' })
         await settle()
@@ -312,6 +341,14 @@ export default {
 
     // Conditions: the list, one opened with its plan, a template chosen.
     { name: 'conditions', run: conditions },
+    {
+      name: 'conditions-more',
+      run: steps(conditions, async ({ page, settle }) => {
+        if (desktop()) return
+        await press(page.locator('header.strip [data-action="more"]'))
+        await settle()
+      }),
+    },
     { name: 'condition-diabetes', run: diabetes },
     {
       name: 'condition-diabetes-glucose',
@@ -338,14 +375,14 @@ export default {
     { name: 'condition-thyroid', run: steps(thyroid, scrollEnd) },
     {
       name: 'condition-edit',
-      run: steps(diabetes, tapButton('Edit this condition')),
+      run: steps(diabetes, bar('edit', 'Edit this condition')),
     },
-    { name: 'condition-visit', run: steps(diabetes, tapButton('Prepare for a visit')) },
+    { name: 'condition-visit', run: steps(diabetes, bar('visit', 'Prepare for a visit')) },
     {
       name: 'condition-visit-written',
       run: steps(
         diabetes,
-        tapButton('Prepare for a visit'),
+        bar('visit', 'Prepare for a visit'),
         tapButton('Write the summary'),
         async ({ settle }) => settle(700),
       ),
@@ -357,25 +394,44 @@ export default {
         await settle()
       }),
     },
-    { name: 'condition-new', run: steps(conditions, tapButton('Add a condition')) },
+    { name: 'condition-new', run: steps(conditions, bar('add', 'Add a condition')) },
     {
       name: 'condition-template',
-      run: steps(conditions, tapButton('Add a condition'), chooseTemplate('Type 2 diabetes')),
+      run: steps(conditions, bar('add', 'Add a condition'), chooseTemplate('Type 2 diabetes')),
     },
     {
       name: 'condition-template-bottom',
       run: steps(
         conditions,
-        tapButton('Add a condition'),
+        bar('add', 'Add a condition'),
         chooseTemplate('Type 2 diabetes'),
         scrollEnd,
       ),
     },
-    { name: 'condition-blank', run: steps(conditions, tapButton('A blank one')) },
+    {
+      name: 'condition-blank',
+      run: steps(conditions, async ({ page, settle }) => {
+        // On a phone it is a row of the ⋯ menu; on a desktop a button.
+        if (desktop()) await press(page.getByRole('button', { name: 'A blank one' }).first())
+        else {
+          await press(page.locator('header.strip [data-action="more"]'))
+          await menuRow(page, 'A blank one')
+        }
+        await settle()
+      }),
+    },
 
     // Records: documents, one opened, results to check, labs and a test.
     { name: 'records', run: records },
-    { name: 'records-add', run: steps(records, tapButton('Add a document')) },
+    {
+      name: 'records-views',
+      run: steps(records, async ({ page, settle }) => {
+        if (desktop()) return
+        await press(page.locator('header.strip .names-button'))
+        await settle()
+      }),
+    },
+    { name: 'records-add', run: steps(records, bar('add', 'Add a document')) },
     { name: 'document', run: openDocument },
     { name: 'document-bottom', run: steps(openDocument, scrollEnd) },
     { name: 'document-review', run: openReview },
@@ -390,7 +446,7 @@ export default {
     { name: 'labs', run: openLabs },
     { name: 'lab-trend', run: openTrend },
     { name: 'lab-trend-bottom', run: steps(openTrend, scrollEnd) },
-    { name: 'lab-editor', run: steps(openTrend, tapButton('Add a result')) },
+    { name: 'lab-editor', run: steps(openTrend, bar('add', 'Add a result')) },
 
     // Health's settings: the sources connected, the phone's setup, and the
     // history to import.
@@ -469,6 +525,7 @@ export default {
     // leaves the next with a longer one than the week the rest show.
     { name: 'activity-month', run: steps(activity, range('Month')) },
     { name: 'sleep-year', run: steps(sleep, range('Year')) },
-    { name: 'nutrition-month', run: steps(nutrition, range('Month')) },
+    // Nutrition's window has its own chips in the chart's card, not the bar's views.
+    { name: 'nutrition-month', run: steps(nutrition, tapButton('Month', { exact: true })) },
   ],
 }

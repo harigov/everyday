@@ -204,7 +204,7 @@ class Back {
 
   /**
    * A swipe in from the left edge goes back, as it does in Safari and
-   * across iOS: the button every layer has (`PhoneBack`, a close button)
+   * across iOS: the button every layer has (the top bar's way back, a close button)
    * under the thumb rather than at the top of the screen. It is Android's
    * back made a gesture, so it takes the same path -- `history.back()`,
    * whose `popstate` closes the topmost layer -- and does nothing with no
@@ -322,7 +322,7 @@ export function tellShellTheme(dark: boolean) {
 // A desktop app shows its list and the thing opened from it side by side. A
 // phone has room for one, so it shows the list until something in it is
 // opened, then that thing over the whole screen with a way back
-// (`PhoneBack`), and back -- the button, Android's -- shows the list again.
+// (the top bar's: `inTopBar`), and back -- the button, Android's -- shows the list again.
 // Whether an app is showing the opened thing is kept here, one flag per app,
 // so leaving an app and coming back finds it as it was; `App.svelte` makes
 // back close whichever is open. An app's view decides what "opened" means

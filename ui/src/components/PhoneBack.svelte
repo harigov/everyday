@@ -1,8 +1,9 @@
 <script lang="ts">
-  // The way back from something opened over its list on a phone -- see
-  // `details` in `lib/phone.svelte.ts`. Drawn only on a phone; put it first
-  // in the opened thing's own header. `label` names where it goes back to,
-  // when the screen would not otherwise say ("Inbox", "Today").
+  // The way back from a layer that covers the top bar on a phone -- a viewer's
+  // panel. Put it first in the layer's own header. Anything opened under the
+  // top bar has its way back there instead: `back` in `lib/topbar.ts`.
+  // `label` names where it goes back to, when the screen would not otherwise
+  // say.
 
   import { phone } from '../lib/phone.svelte'
   import Icon from './Icon.svelte'

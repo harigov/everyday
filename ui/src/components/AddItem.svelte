@@ -16,9 +16,12 @@
 
   let {
     kind,
+    holding = $bindable(false),
   }: {
     /** The shelf a new thing goes on. Never null: the view guarantees one. */
     kind: KindInfo
+    /** Something is in the line or open from it, so a phone keeps it drawn. */
+    holding?: boolean
   } = $props()
 
   // "Add a book", "Add an album" -- the shelf names its own singular, so the
@@ -51,6 +54,8 @@
   }
 
   let draft = $state('')
+  /** The shelf menu was opened from here, and is still open. */
+  let choosing = $state(false)
   let field = $state<HTMLInputElement | null>(null)
   let busy = $state(false)
   const enrichPref = onOffPref('jatayu.library.enrich')
@@ -94,6 +99,17 @@
     () => void app.lock(),
   )
   onDestroy(() => search.stop())
+
+  $effect(() => {
+    if (menu.at === null) choosing = false
+  })
+  $effect(() => {
+    holding =
+      draft.trim() !== '' ||
+      picking ||
+      choosing ||
+      (open && (searching || hits.length > 0 || !!searchError))
+  })
 
   // The store holds the focus hook so a quick action from the menu bar can
   // reach it. Same arrangement as the todo app's capture line.
@@ -233,7 +249,13 @@
         aria-label="Adding to {kind.name}. Change the shelf."
         aria-haspopup="menu"
         aria-expanded={menu.at !== null}
-        onclick={(e) => (menu.at ? menu.close() : menu.show(e, shelfMenu()))}
+        onclick={(e) => {
+          if (menu.at) menu.close()
+          else {
+            choosing = true
+            menu.show(e, shelfMenu())
+          }
+        }}
       >
         <span aria-hidden="true">{kind.icon}</span>
         <Icon name="chevron" size={11} weight={2} />

@@ -15,7 +15,7 @@
 // screen for screen, and a scenario that cannot reach the screen shows the
 // app's home instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, barAction, menuRow, openSearch, press } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -40,10 +40,20 @@ const tapTag = async ({ page, settle }, word) => {
 
 /** Something typed into the top bar's search, and Enter: the app's search. */
 const search = async ({ page, settle }, text) => {
+  await openSearch(page)
   const field = page.getByPlaceholder(/Search notes/)
   await field.fill(text)
   await field.press('Enter')
   await settle(700)
+}
+
+/** The filter menu: on a phone, the top bar's one button for the kind, tag,
+ *  goal or area and the order, and the rows chosen in it; `onDesktop` is the
+ *  sidebar's chips and lists. */
+const filter = async ({ page, settle }, rows, onDesktop) => {
+  await barAction(page, 'filter', 'Filter', onDesktop)
+  if (!desktop()) for (const row of rows) await menuRow(page, row)
+  await settle()
 }
 
 /** The software keyboard, as far as the page can tell: the window shorter by
@@ -62,6 +72,17 @@ const typeInto = async ({ page, settle }, text) => {
   await page.keyboard.type(text)
   await settle()
 }
+
+const newNote = ({ page }) =>
+  barAction(page, 'new', 'New note', () =>
+    press(page.getByRole('button', { name: 'New note', exact: true }).first()),
+  )
+
+/** Delete, from the note's page: the top bar's button on a phone. */
+const deleteNote = ({ page }) =>
+  barAction(page, 'delete', 'Delete this note', () =>
+    press(page.getByRole('button', { name: /^Delete( this note)?$/ })),
+  )
 
 const scenarios = [
   // The app as it opens: on a phone, the notes themselves.
@@ -87,63 +108,54 @@ const scenarios = [
   {
     name: 'filter-tag',
     run: async (ctx) => {
-      if (!desktop()) await openDrawer(ctx)
-      await tapTag(ctx, 'recipes')
+      await filter(ctx, ['Tag', 'recipes'], () => tapTag(ctx, 'recipes'))
+    },
+  },
+  {
+    name: 'filter-menu',
+    run: async (ctx) => {
+      if (desktop()) return
+      await filter(ctx, [])
     },
   },
   {
     name: 'filter-tag-clear',
     run: async (ctx) => {
       if (desktop()) return
-      await openDrawer(ctx)
-      await tapTag(ctx, 'recipes')
-      await press(ctx.page.getByRole('button', { name: /show every note/ }))
-      await ctx.settle()
+      await filter(ctx, ['Tag', 'recipes'])
+      await filter(ctx, ['Clear the filters'])
     },
   },
   {
     name: 'filter-tag-none',
     run: async (ctx) => {
       // A tag with a note in it, then a search that matches none of them.
-      if (!desktop()) await openDrawer(ctx)
-      await tapTag(ctx, 'boats')
+      await filter(ctx, ['Tag', 'boats'], () => tapTag(ctx, 'boats'))
       await search(ctx, 'sourdough')
     },
   },
   {
     name: 'filter-kind',
     run: async (ctx) => {
-      if (!desktop()) await openDrawer(ctx)
-      await press(
-        ctx.page.getByRole('tab', { name: /^(The assistant|.* wrote)|assistant/i }).first(),
+      await filter(ctx, ['Meetings'], () =>
+        press(ctx.page.getByRole('tab', { name: /^(The assistant|.* wrote)|assistant/i }).first()),
       )
-      await ctx.settle()
     },
   },
   {
     name: 'sort',
     run: async (ctx) => {
       if (desktop()) return
-      await openDrawer(ctx)
-      await press(ctx.page.getByRole('button', { name: 'By title' }))
-      await ctx.settle()
+      await filter(ctx, ['Sort by', 'By title'])
     },
   },
   {
-    // Every tag: a menu on a desktop; on a phone they are all in the drawer.
+    // Every tag: a menu on a desktop; on a phone the filter menu's Tag rows.
     name: 'tags-all',
     run: async (ctx) => {
-      if (!desktop()) {
-        await openDrawer(ctx)
-        await ctx.page.evaluate(() => {
-          const nav = document.querySelector('aside.sidebar .side-nav')
-          if (nav) nav.scrollTop = nav.scrollHeight
-        })
-        await ctx.settle()
-        return
-      }
-      await press(ctx.page.getByRole('button', { name: /All \d+ tags/ }))
-      await ctx.settle()
+      await filter(ctx, ['Tag'], () =>
+        press(ctx.page.getByRole('button', { name: /All \d+ tags/ })),
+      )
     },
   },
 
@@ -279,14 +291,14 @@ const scenarios = [
   {
     name: 'new',
     run: async (ctx) => {
-      await press(ctx.page.getByRole('button', { name: 'New note', exact: true }).first())
+      await newNote(ctx)
       await ctx.settle(700)
     },
   },
   {
     name: 'new-keyboard',
     run: async (ctx) => {
-      await press(ctx.page.getByRole('button', { name: 'New note', exact: true }).first())
+      await newNote(ctx)
       await ctx.settle(700)
       await raiseKeyboard(ctx)
       await typeInto(ctx, 'Things to remember')
@@ -296,7 +308,7 @@ const scenarios = [
     name: 'new-back',
     run: async (ctx) => {
       if (desktop()) return
-      await press(ctx.page.getByRole('button', { name: 'New note', exact: true }).first())
+      await newNote(ctx)
       await ctx.settle(700)
       await back(ctx.page)
       await ctx.settle()
@@ -308,7 +320,7 @@ const scenarios = [
     name: 'delete-asks',
     run: async (ctx) => {
       await openNote(ctx)
-      await press(ctx.page.getByRole('button', { name: /^Delete( this note)?$/ }))
+      await deleteNote(ctx)
       await ctx.settle()
     },
   },
@@ -317,7 +329,7 @@ const scenarios = [
     run: async (ctx) => {
       // Confirmed: the note is gone and the list is what is left.
       await openNote(ctx)
-      await press(ctx.page.getByRole('button', { name: /^Delete( this note)?$/ }))
+      await deleteNote(ctx)
       await ctx.settle()
       await press(ctx.page.getByRole('button', { name: 'Delete note' }))
       await ctx.settle(600)

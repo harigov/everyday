@@ -12,13 +12,25 @@
 // screen, and a scenario that cannot reach the screen shows the app's home
 // instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, barAction, press } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
 /** A book with a file on it: the library's card, then "Attach a file…" and the EPUB. */
 const withBook = async ({ page, settle }, find = 'Hound', row = 'The Hound of the') => {
-  await press(page.getByRole('button', { name: 'Covers', exact: true }))
+  // The Books shelf, where Pnin is: in the drawer on a phone.
+  if (!desktop()) {
+    await press(page.getByRole('button', { name: 'Show the sidebar' }))
+    await settle()
+  }
+  await press(page.locator('.side-row', { hasText: 'Books' }).first())
+  await settle()
+  // The shelf as covers: a button of the library's header on a desktop, of the
+  // top bar on a phone (where the view last used is kept, so only when the list shows).
+  if (desktop()) await press(page.getByRole('button', { name: 'Covers', exact: true }))
+  else if ((await page.locator('.library .rows').count()) > 0) {
+    await barAction(page, 'view', 'Show as covers')
+  }
   await settle()
   await press(page.getByRole('button', { name: 'Pnin', exact: true }).first())
   await settle(500)
@@ -39,8 +51,16 @@ const read = async (ctx, ...book) => {
 
 /** A pane of the reader open, whichever it was left at. */
 const openPane = (name) => async (ctx) => {
+  const id = name === 'Contents' ? 'contents' : 'search'
   const button = ctx.page.getByRole('button', { name })
-  if ((await button.getAttribute('aria-pressed')) !== 'true') await press(button)
+  if (desktop()) {
+    if ((await button.getAttribute('aria-pressed')) !== 'true') await press(button)
+  } else if (
+    (await ctx.page.locator(`header.strip [data-action="${id}"][aria-pressed="true"]`).count()) ===
+    0
+  ) {
+    await barAction(ctx.page, id, name)
+  }
   await ctx.settle(600)
 }
 

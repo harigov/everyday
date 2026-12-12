@@ -20,10 +20,11 @@
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { startOfDay, todayIso } from '../lib/time'
   import type { LabFlag, LabResult, LabTrend } from '../lib/types'
+  import { alsoInTopBar, inTopBar } from '../lib/topbar.svelte'
+  import type { TopBarAction } from '../lib/topbar'
   import EmptyState from './EmptyState.svelte'
   import HealthLine from './HealthLine.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
 
   const FLAGS: { value: LabFlag; label: string }[] = [
     { value: 'none', label: 'No flag' },
@@ -343,6 +344,36 @@
   function documentOf(lab: LabResult) {
     return lab.documentId ? health.documents.find((d) => d.id === lab.documentId) : undefined
   }
+
+  // A phone's bar: the list of tests is under Records' own, with a way to add
+  // one; a test is a page with its name in large type; the form is a layer
+  // whose back puts it down and whose word saves.
+  const addResult: TopBarAction = {
+    id: 'add',
+    label: 'Add a result',
+    icon: 'plus',
+    primary: true,
+    run: startAdd,
+  }
+  inTopBar(() =>
+    draft
+      ? {
+          back: { label: trend ? trend.name : 'Lab results', run: stop },
+          actions: [
+            {
+              id: 'save',
+              label: 'Save',
+              primary: true,
+              disabled: saving,
+              run: () => void submit(),
+            },
+          ],
+        }
+      : trend
+        ? { back: { label: 'All tests', run: () => (openKey = null) }, actions: [addResult] }
+        : null,
+  )
+  alsoInTopBar(() => (draft || trend ? [] : [addResult]))
 </script>
 
 {#snippet editor()}
@@ -413,12 +444,14 @@
         </label>
       </div>
       {#if problem}<p class="error" role="alert">{problem}</p>{/if}
-      <div class="foot">
-        <button type="button" class="btn" disabled={saving} onclick={stop}>Cancel</button>
-        <button class="btn btn-primary" type="submit" disabled={saving}>
-          {saving ? 'Saving…' : 'Save result'}
-        </button>
-      </div>
+      {#if !phone.on}
+        <div class="foot">
+          <button type="button" class="btn" disabled={saving} onclick={stop}>Cancel</button>
+          <button class="btn btn-primary" type="submit" disabled={saving}>
+            {saving ? 'Saving…' : 'Save result'}
+          </button>
+        </div>
+      {/if}
     </form>
   {/if}
 {/snippet}
@@ -433,21 +466,24 @@
   <div class="page">
     {#if trend}
       <div class="d-head">
-        <PhoneBack onclick={() => (openKey = null)} label="All tests" />
-        <button class="back desktop-only" onclick={() => (openKey = null)}>
-          <span class="flip"><Icon name="chevron" size={13} /></span>
-          All tests
-        </button>
+        {#if !phone.on}
+          <button class="back" onclick={() => (openKey = null)}>
+            <span class="flip"><Icon name="chevron" size={13} /></span>
+            All tests
+          </button>
+        {/if}
         <div class="pane-titles">
           <h2 class="pane-title">{trend.name}</h2>
           <span class="pane-sub">
             {trend.unit || 'No unit'} · {plural(results.length, 'result')}
           </span>
         </div>
-        <button class="btn btn-outline btn-sm" onclick={startAdd}>
-          <Icon name="plus" size={13} />
-          Add a result
-        </button>
+        {#if !phone.on}
+          <button class="btn btn-outline btn-sm" onclick={startAdd}>
+            <Icon name="plus" size={13} />
+            Add a result
+          </button>
+        {/if}
       </div>
 
       {@render editor()}
@@ -553,7 +589,7 @@
       {:else if rows.length > 0}
         <div class="l-head">
           <span class="eyebrow">Tests</span>
-          {#if !draft}
+          {#if !draft && !phone.on}
             <button class="btn btn-outline btn-sm" onclick={startAdd}>
               <Icon name="plus" size={13} />
               Add a result
@@ -886,19 +922,8 @@
   :global([data-phone]) .page {
     padding-inline: var(--sp-3);
   }
-  :global([data-phone]) .d-head {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0 var(--sp-2);
-  }
   :global([data-phone]) .d-head .pane-titles {
-    grid-column: 1 / -1;
-    grid-row: 2;
     padding-inline: var(--sp-2);
-  }
-  :global([data-phone]) .d-head .btn {
-    grid-column: 3;
-    grid-row: 1;
   }
   :global([data-phone]) .d-head .pane-title {
     white-space: normal;
@@ -976,8 +1001,5 @@
   :global([data-phone]) .editor input,
   :global([data-phone]) .editor select {
     min-height: 40px;
-  }
-  :global([data-phone]) .foot {
-    flex-wrap: wrap;
   }
 </style>

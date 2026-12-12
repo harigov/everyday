@@ -11,6 +11,7 @@
   import { fileUrl, mediaUrl } from '../lib/api'
   import { keysLabel } from '../lib/keys'
   import { menu } from '../lib/menu.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { userAgentMac } from '../lib/platform'
   import { onOffPref } from '../lib/prefs'
   import { rovingFocus, type RovingParams, type RovingVirtual } from '../lib/roving'
@@ -97,6 +98,31 @@
     showCalendar = !showCalendar
     showCalendarPref.set(showCalendar)
   }
+
+  // A phone has the header in its top bar: the name, a new entry and the month.
+  inTopBar(() =>
+    phone.on
+      ? {
+          title: heading,
+          actions: [
+            {
+              id: 'new',
+              label: "Today's entry",
+              icon: 'plus',
+              primary: true,
+              run: () => startToday(),
+            },
+            {
+              id: 'month',
+              label: showCalendar ? 'Hide the month' : 'Show the month',
+              icon: 'calendar',
+              on: showCalendar,
+              run: toggleCalendar,
+            },
+          ],
+        }
+      : null,
+  )
 
   async function remove() {
     const doomed = pendingDelete
@@ -330,29 +356,31 @@
 {/snippet}
 
 <section class="list">
-  <header class="top">
-    <div class="pane-titles">
-      <h1 class="pane-title">{heading}</h1>
-    </div>
-    <button
-      class="new icon"
-      class:on={showCalendar}
-      onclick={toggleCalendar}
-      title={showCalendar ? 'Hide the month' : 'Show the month'}
-      aria-pressed={showCalendar}
-      aria-label="The month"
-    >
-      <Icon name="calendar" size={16} />
-    </button>
-    <button
-      class="new"
-      onclick={() => startToday()}
-      title={`Today's entry (${newKeys})`}
-      aria-label="Today's entry"
-    >
-      <Icon name="plus" size={17} />
-    </button>
-  </header>
+  {#if !phone.on}
+    <header class="top">
+      <div class="pane-titles">
+        <h1 class="pane-title">{heading}</h1>
+      </div>
+      <button
+        class="new icon"
+        class:on={showCalendar}
+        onclick={toggleCalendar}
+        title={showCalendar ? 'Hide the month' : 'Show the month'}
+        aria-pressed={showCalendar}
+        aria-label="The month"
+      >
+        <Icon name="calendar" size={16} />
+      </button>
+      <button
+        class="new"
+        onclick={() => startToday()}
+        title={`Today's entry (${newKeys})`}
+        aria-label="Today's entry"
+      >
+        <Icon name="plus" size={17} />
+      </button>
+    </header>
+  {/if}
 
   <!-- Hidden while searching: results are ranked by relevance across every
        month, so a calendar of one of them would be answering a question
@@ -633,18 +661,10 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* The list is the width of the screen, the buttons in its header the size
-     of a finger, and its tail clears the floating assistant button. */
+  /* The list is the width of the screen, and its tail clears the floating assistant button. */
   :global([data-phone]) .list {
     width: 100%;
     border-right: none;
-  }
-  :global([data-phone]) .top {
-    padding: 0 var(--sp-2) 0 var(--sp-4);
-  }
-  :global([data-phone]) .new {
-    width: 44px;
-    height: 44px;
   }
   :global([data-phone]) .rows {
     padding-bottom: var(--fab-clear);

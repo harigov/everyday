@@ -19,6 +19,7 @@
   import { dateFormat, humanBytes, plural } from '../lib/format'
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { startOfDay } from '../lib/time'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { DocKind, HealthDocument } from '../lib/types'
   import EmptyState from './EmptyState.svelte'
   import HealthDocumentView from './HealthDocumentView.svelte'
@@ -149,6 +150,56 @@
     () => cancel(),
   )
 
+  // A phone's bar: the two halves are views of Records, and adding a
+  // document is its primary action. The form is a layer whose back puts it
+  // down and whose word adds. Lab results add their own button, and a test
+  // and the form that adds one are pages with a bar of their own.
+  inTopBar(() =>
+    tab === 'documents' && adding
+      ? {
+          back: { label: 'Records', run: cancel },
+          actions: [
+            {
+              id: 'save',
+              label: 'Add',
+              primary: true,
+              disabled: saving || files.length === 0,
+              run: () => void submit(),
+            },
+          ],
+        }
+      : {
+          title: 'Records',
+          detail:
+            tab === 'documents'
+              ? plural(health.documents.length, 'document')
+              : plural(health.labTrends.length, 'lab result'),
+          views: () => [
+            {
+              label: 'Documents',
+              hint: String(health.documents.length),
+              checked: tab === 'documents',
+              run: () => (tab = 'documents'),
+            },
+            {
+              label: 'Lab results',
+              hint: String(health.labTrends.length),
+              checked: tab === 'labs',
+              run: () => (tab = 'labs'),
+            },
+          ],
+          actions: [
+            tab === 'documents' && {
+              id: 'add',
+              label: 'Add a document',
+              icon: 'plus',
+              primary: true,
+              run: openForm,
+            },
+          ],
+        },
+  )
+
   function cancel() {
     adding = false
     files = []
@@ -191,39 +242,41 @@
 </script>
 
 <div class="records" class:away={health.document !== null}>
-  <div class="toolbar">
-    <div class="toolbar-end"></div>
-    <div class="filters" role="tablist" aria-label="Records">
-      <button
-        class="filter"
-        class:on={tab === 'documents'}
-        role="tab"
-        aria-selected={tab === 'documents'}
-        onclick={() => (tab = 'documents')}
-      >
-        Documents
-        <span class="n">{health.documents.length}</span>
-      </button>
-      <button
-        class="filter"
-        class:on={tab === 'labs'}
-        role="tab"
-        aria-selected={tab === 'labs'}
-        onclick={() => (tab = 'labs')}
-      >
-        Lab results
-        <span class="n">{health.labTrends.length}</span>
-      </button>
-    </div>
-    <div class="toolbar-end right">
-      {#if tab === 'documents' && !adding}
-        <button class="btn btn-primary btn-sm" onclick={openForm}>
-          <Icon name="plus" size={14} />
-          Add a document
+  {#if !phone.on}
+    <div class="toolbar">
+      <div class="toolbar-end"></div>
+      <div class="filters" role="tablist" aria-label="Records">
+        <button
+          class="filter"
+          class:on={tab === 'documents'}
+          role="tab"
+          aria-selected={tab === 'documents'}
+          onclick={() => (tab = 'documents')}
+        >
+          Documents
+          <span class="n">{health.documents.length}</span>
         </button>
-      {/if}
+        <button
+          class="filter"
+          class:on={tab === 'labs'}
+          role="tab"
+          aria-selected={tab === 'labs'}
+          onclick={() => (tab = 'labs')}
+        >
+          Lab results
+          <span class="n">{health.labTrends.length}</span>
+        </button>
+      </div>
+      <div class="toolbar-end right">
+        {#if tab === 'documents' && !adding}
+          <button class="btn btn-primary btn-sm" onclick={openForm}>
+            <Icon name="plus" size={14} />
+            Add a document
+          </button>
+        {/if}
+      </div>
     </div>
-  </div>
+  {/if}
 
   {#if tab === 'documents'}
     <section
@@ -313,12 +366,14 @@
 
           {#if problem}<p class="error" role="alert">{problem}</p>{/if}
 
-          <div class="add-foot">
-            <button type="button" class="btn" disabled={saving} onclick={cancel}>Cancel</button>
-            <button class="btn btn-primary" type="submit" disabled={saving || files.length === 0}>
-              {saving ? 'Adding…' : 'Add'}
-            </button>
-          </div>
+          {#if !phone.on}
+            <div class="add-foot">
+              <button type="button" class="btn" disabled={saving} onclick={cancel}>Cancel</button>
+              <button class="btn btn-primary" type="submit" disabled={saving || files.length === 0}>
+                {saving ? 'Adding…' : 'Add'}
+              </button>
+            </div>
+          {/if}
         </form>
       {/if}
 
@@ -548,32 +603,9 @@
   }
 
   /* ── A phone ────────────────────────────────────────────────────────
-     The two tabs take a row and the button that adds a document the one
-     under it; a document is a row with its status under its name instead
-     of squeezing the name out; the fields stack and what is chosen can be
+     A document is a row with its status under its name instead of
+     squeezing the name out; the fields stack and what is chosen can be
      taken back out with a finger. */
-  :global([data-phone]) .toolbar {
-    flex-wrap: wrap;
-    gap: var(--sp-2);
-    padding-inline: var(--sp-3);
-  }
-  :global([data-phone]) .toolbar-end:not(.right),
-  :global([data-phone]) .toolbar-end.right:empty {
-    display: none;
-  }
-  :global([data-phone]) .toolbar .filters {
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .toolbar .filter {
-    flex: 1;
-    justify-content: center;
-  }
-  :global([data-phone]) .toolbar-end.right {
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .toolbar-end.right .btn {
-    flex: 1;
-  }
   :global([data-phone]) .body {
     padding-inline: var(--sp-3);
   }

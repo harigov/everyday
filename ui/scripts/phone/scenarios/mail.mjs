@@ -7,8 +7,9 @@
 // get to the screen. Written to run in a `--desktop` check too (the desktop
 // baseline compares those screens): a press is a click there, and the one
 // phone-only control -- the thread's "back" -- is reached through `back()`.
+// What a phone's top bar holds is reached through `barAction`.
 
-import { back, press, tap, openSearch } from '../helpers.mjs'
+import { back, barAction, menuRow, press, tap, openSearch } from '../helpers.mjs'
 
 /** Playwright's own clock (`context.clock`, which `check.mjs` uses to stop
  *  the mock's time) injects a script into every frame the page makes --
@@ -28,6 +29,19 @@ function ignoreSandboxNoise(page) {
 }
 
 /** The first conversation in the list, opened. */
+/** Write a new message: the top bar's pencil on a phone. */
+const compose = ({ page }) =>
+  barAction(page, 'compose', 'Compose', () => tap(page, 'button[aria-label="Compose"]'))
+
+/** The filter menu's row on a phone; the toggle under the tabs elsewhere. */
+const only = async ({ page, settle }, name) => {
+  await barAction(page, 'filter', 'Filter', () =>
+    press(page.getByRole('button', { name, exact: true })),
+  )
+  if (!globalThis.PHONE_CHECK_DESKTOP) await menuRow(page, name)
+  await settle()
+}
+
 const openThread = async ({ page, settle }) => {
   await press(page.locator('button[data-thread]').first())
   await settle()
@@ -37,8 +51,7 @@ const openThread = async ({ page, settle }) => {
  *  leaves the one in the Inbox. */
 const openWithAttachments = async (ctx) => {
   const { page, settle } = ctx
-  await press(page.getByRole('button', { name: 'Attachments', exact: true }))
-  await settle()
+  await only(ctx, 'Attachments')
   await press(page.locator('button[data-thread]').first())
   await settle(600)
 }
@@ -96,7 +109,9 @@ const action = async ({ page, settle }, name) => {
     await press(direct.first())
     return
   }
-  await press(page.getByRole('button', { name: 'More actions' }))
+  await press(
+    page.locator('header.strip [data-action="more"], button[aria-label="More actions"]').first(),
+  )
   await settle(200)
   await press(page.getByRole('menuitem', { name: new RegExp(`^${name}`) }))
 }
@@ -176,14 +191,14 @@ const scenarios = [
   {
     name: 'compose',
     run: async ({ page, settle }) => {
-      await tap(page, 'button[aria-label="Compose"]')
+      await compose({ page })
       await settle(700)
     },
   },
   {
     name: 'compose-back',
     run: async ({ page, settle }) => {
-      await tap(page, 'button[aria-label="Compose"]')
+      await compose({ page })
       await settle(700)
       await back(page)
       await settle()
@@ -193,7 +208,7 @@ const scenarios = [
     name: 'compose-later',
     // Send later, whose menu opens above the footer.
     run: async ({ page, settle }) => {
-      await tap(page, 'button[aria-label="Compose"]')
+      await compose({ page })
       await settle(700)
       await press(page.getByRole('button', { name: /Send later/ }))
       await settle()
@@ -303,7 +318,9 @@ const scenarios = [
     // What a phone's toolbar keeps in its menu.
     run: async (ctx) => {
       await openThread(ctx)
-      const more = ctx.page.getByRole('button', { name: 'More actions' })
+      const more = ctx.page.locator(
+        'header.strip [data-action="more"], button[aria-label="More actions"]',
+      )
       if ((await more.count()) > 0) await press(more.first())
       await ctx.settle()
     },
@@ -356,7 +373,15 @@ const scenarios = [
   {
     name: 'filter-unread',
     run: async ({ page, settle }) => {
-      await press(page.getByRole('button', { name: 'Unread', exact: true }))
+      await only({ page, settle }, 'Unread')
+    },
+  },
+  {
+    name: 'filter-menu',
+    // What the Filter button on a phone offers: the toggles that were a row
+    // under the tabs.
+    run: async ({ page, settle }) => {
+      await barAction(page, 'filter', 'Filter')
       await settle()
     },
   },
@@ -373,8 +398,15 @@ const scenarios = [
     run: async ({ page, settle }) => {
       await press(page.getByRole('tab', { name: 'Priority' }))
       await settle()
-      await press(page.getByRole('button', { name: 'Starred', exact: true }))
-      await settle()
+      await only({ page, settle }, 'Starred')
+    },
+  },
+  {
+    name: 'filter-two',
+    // Two toggles in force: the top bar's line says which.
+    run: async (ctx) => {
+      await only(ctx, 'Unread')
+      await only(ctx, 'Attachments')
     },
   },
   {
@@ -398,16 +430,34 @@ const scenarios = [
     },
   },
   {
+    name: 'select-more',
+    // The ⋯ menu of the picked conversations, on a phone.
+    run: async (ctx) => {
+      const { page, settle } = ctx
+      await longPress(ctx, page.locator('button[data-thread]').first())
+      const pick = page.getByRole('menuitem', { name: /^Select/ })
+      if ((await pick.count()) === 0) return
+      await press(pick.first())
+      await settle()
+      await barAction(page, 'more', 'More actions')
+      await settle()
+    },
+  },
+  {
     name: 'cleanup',
     run: async ({ page, settle }) => {
-      await press(page.getByRole('button', { name: 'Quick cleanup' }))
+      await barAction(page, 'cleanup', 'Quick cleanup', () =>
+        press(page.getByRole('button', { name: 'Quick cleanup' })),
+      )
       await settle(900)
     },
   },
   {
     name: 'cleanup-back',
     run: async ({ page, settle }) => {
-      await press(page.getByRole('button', { name: 'Quick cleanup' }))
+      await barAction(page, 'cleanup', 'Quick cleanup', () =>
+        press(page.getByRole('button', { name: 'Quick cleanup' })),
+      )
       await settle(900)
       await back(page)
       await settle()
@@ -474,13 +524,15 @@ const scenarios = [
     // back to the Outbox, which the drawer then offers.
     run: async (ctx) => {
       const { page, settle } = ctx
-      await tap(page, 'button[aria-label="Compose"]')
+      await compose({ page })
       await settle(700)
       const to = page.getByRole('textbox', { name: 'To', exact: true })
       await to.fill('nobody@refused.example')
       await to.press('Enter')
       await page.getByRole('textbox', { name: 'Subject' }).fill('Hello')
-      await press(page.getByRole('button', { name: 'Send', exact: true }))
+      await barAction(page, 'send', 'Send', () =>
+        press(page.getByRole('button', { name: 'Send', exact: true })),
+      )
       await page.waitForTimeout(6500)
       await settle()
       await openDrawer(ctx)
@@ -500,6 +552,12 @@ const scenarios = [
  *  kept on the device, and each scenario's page shares them with the last:
  *  put them back, so a screen does not depend on the one before it. */
 async function plainList(page) {
+  // A phone's toggles are the Filter button's menu.
+  const filter = page.locator('header.strip [data-action="filter"].on')
+  if ((await filter.count()) > 0) {
+    await press(filter.first())
+    await menuRow(page, 'Clear the filters')
+  }
   for (const name of ['Unread', 'Starred', 'Attachments']) {
     const toggle = page.getByRole('button', { name, exact: true })
     if (

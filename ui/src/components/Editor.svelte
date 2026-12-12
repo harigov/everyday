@@ -4,7 +4,7 @@
   // draws too -- so a photograph dropped into an entry and a photograph
   // dropped into a note go through one media path and one set of caret bugs.
   import { details, phone } from '../lib/phone.svelte'
-  import PhoneBack from './PhoneBack.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { onDestroy } from 'svelte'
   import { app, handle } from '../lib/state.svelte'
   import { insertFilled, templates } from '../lib/templates.svelte'
@@ -32,6 +32,25 @@
   let confirmingDelete = $state(false)
 
   const entry = $derived(app.entry)
+
+  // On a phone the entry is a page over the list, and its way back and its
+  // delete button are the top bar's. The page names itself in large type.
+  inTopBar(() =>
+    phone.on && details.isOpen('journal')
+      ? {
+          back: { label: 'Entries', run: () => details.close('journal') },
+          actions: [
+            entry && {
+              id: 'delete',
+              label: 'Delete this entry',
+              icon: 'trash',
+              danger: true,
+              run: () => (confirmingDelete = true),
+            },
+          ],
+        }
+      : null,
+  )
 
   // ── what the day's writing said in numbers ───────────────────────────
   //
@@ -255,18 +274,6 @@
     role="region"
     aria-label="Entry editor"
   >
-    <!-- A phone shows the entry over its list: the way back to it. -->
-    <div class="phonehead phone-only">
-      <PhoneBack onclick={() => details.close('journal')} label="Entries" />
-      <span class="grow"></span>
-      <button
-        class="headbtn"
-        aria-label="Delete this entry"
-        onclick={() => (confirmingDelete = true)}
-      >
-        <Icon name="trash" size={19} weight={1.5} />
-      </button>
-    </div>
     <Toolbar
       {editor}
       templateFor="journal"
@@ -440,11 +447,6 @@
 {/if}
 
 <style>
-  .phonehead {
-    display: flex;
-    align-items: center;
-    padding: var(--sp-1) var(--sp-2) 0;
-  }
   /* Under the tracker strip, because that is where the numbers live on this
      page. Quiet by default: these are offers, and a page you write on should
      not be a page of buttons. */
@@ -608,22 +610,6 @@
   }
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
-
-  .phonehead .grow {
-    flex: 1;
-  }
-  .headbtn {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    color: var(--fg-subtle);
-  }
-  .headbtn:active {
-    background: color-mix(in oklab, var(--danger) 12%, transparent);
-    color: var(--danger);
-  }
 
   /* The page is the width of the screen, and the title is a title: the
      shared rule that keeps iOS from zooming into a field would otherwise

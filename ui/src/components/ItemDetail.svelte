@@ -24,6 +24,7 @@
   import { focusOnMount } from '../lib/focus'
   import { coverRatio, library } from '../lib/library.svelte'
   import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { player } from '../lib/player.svelte'
   import { playRequestForFile } from '../lib/podcast'
   import { proposals, recordAs } from '../lib/proposals.svelte'
@@ -60,7 +61,6 @@
   import CoverSearch from './CoverSearch.svelte'
   import FilePicker from './FilePicker.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import ProposalGhost from './ProposalGhost.svelte'
   import PurposeField from './PurposeField.svelte'
   import Rating from './Rating.svelte'
@@ -106,6 +106,27 @@
   const shelfName = $derived(
     library.favouritesOnly ? 'Favourites' : (library.kind?.name ?? 'Library'),
   )
+
+  // A phone shows the item over its shelf, with the way back in the top bar.
+  inTopBar(() => ({
+    back: { label: shelfName, run: () => library.close() },
+    actions: [
+      {
+        id: 'favourite',
+        label: item.favourite ? 'Remove from favourites' : 'Add to favourites',
+        icon: 'star',
+        on: item.favourite,
+        run: () => void library.toggleFavourite(item.id),
+      },
+      {
+        id: 'delete',
+        label: 'Delete',
+        icon: 'trash',
+        danger: true,
+        run: () => (confirming = true),
+      },
+    ],
+  }))
 
   // ── choosing a cover by hand ─────────────────────────────────────────
   //
@@ -550,8 +571,7 @@
 </script>
 
 <aside class="detail" style="--tint: {color}">
-  <header class="top">
-    <PhoneBack onclick={() => library.close()} label={shelfName} />
+  <header class="top desktop-only">
     <span class="where">{kind?.icon ?? ''} {kind?.singular ?? 'Item'}</span>
     <span class="spacer"></span>
     <button
@@ -571,12 +591,7 @@
     >
       <Icon name="trash" size={15} />
     </button>
-    <button
-      class="icon-btn desktop-only"
-      title="Close"
-      aria-label="Close"
-      onclick={() => library.close()}
-    >
+    <button class="icon-btn" title="Close" aria-label="Close" onclick={() => library.close()}>
       <Icon name="close" size={15} />
     </button>
   </header>
@@ -2047,18 +2062,6 @@
     z-index: 3;
     width: auto;
     border-left: 0;
-  }
-  :global([data-phone]) .top {
-    gap: 0;
-    padding: 0 var(--sp-1);
-  }
-  /* The way back says where it goes; the shelf's name stands for the rest. */
-  :global([data-phone]) .where {
-    display: none;
-  }
-  :global([data-phone]) .top .icon-btn {
-    width: 44px;
-    height: 44px;
   }
   :global([data-phone]) .body {
     padding: var(--sp-4) var(--sp-4) var(--fab-clear);

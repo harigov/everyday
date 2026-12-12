@@ -16,7 +16,7 @@
 // screen for screen, and a scenario that cannot reach the screen shows the
 // app's home instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, barAction, menuRow, press } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -55,9 +55,21 @@ const toEnd = async ({ page, settle }) => {
   await settle()
 }
 
+/** The filters: behind the top bar's button on a phone, a row of chips and
+ *  lists on a desktop. */
+const filter = ({ page }, rows, onDesktop) =>
+  barAction(page, 'filter', 'Filter', onDesktop).then(async () => {
+    if (desktop()) return
+    for (const row of rows) await menuRow(page, row)
+  })
+
 const showBoard = async (ctx) => {
   await openProject(ctx)
-  await press(ctx.page.getByRole('button', { name: 'Board view' }))
+  // The app remembers the view, so an earlier scenario may have left it here.
+  if ((await ctx.page.locator('[data-card]').count()) > 0) return
+  await barAction(ctx.page, 'view', 'Show as a board', () =>
+    press(ctx.page.getByRole('button', { name: 'Board view' })),
+  )
   await ctx.settle(600)
 }
 
@@ -70,46 +82,42 @@ const scenarios = [
 
   // What shapes the list.
   {
+    name: 'filter-menu',
+    run: async (ctx) => {
+      await filter(ctx, [])
+      await ctx.settle()
+    },
+  },
+  {
     name: 'filter-all',
-    run: async ({ page, settle }) => {
-      await press(page.getByRole('tab', { name: /^All/ }))
-      await settle()
+    run: async (ctx) => {
+      await filter(ctx, ['All'], () => press(ctx.page.getByRole('tab', { name: /^All/ })))
+      await ctx.settle()
     },
   },
   {
     name: 'filter-empty',
-    run: async ({ page, settle }) => {
-      // Done is at the far end of the strip of chips: slid to it first.
-      await page.evaluate(() => {
-        const strip = document.querySelector('[role=tablist][aria-label=Status]')
-        if (strip) strip.scrollLeft = strip.scrollWidth
-      })
-      await press(page.getByRole('tab', { name: /^Done/ }))
-      await settle()
+    run: async (ctx) => {
+      await filter(ctx, ['Done'], () => press(ctx.page.getByRole('tab', { name: /^Done/ })))
+      await ctx.settle()
     },
   },
   {
     name: 'filter-priority',
-    run: async ({ page, settle }) => {
-      await page.locator('select[aria-label=Priority]').selectOption('high')
-      await settle()
-    },
-  },
-  {
-    name: 'filters-scrolled',
-    run: async ({ page, settle }) => {
-      // The status chips are a strip: scrolled to its end.
-      await page.evaluate(() => {
-        const strip = document.querySelector('[role=tablist][aria-label=Status]')
-        if (strip) strip.scrollLeft = strip.scrollWidth
-      })
-      await settle()
+    run: async (ctx) => {
+      await filter(ctx, ['Priority', 'High'], () =>
+        ctx.page.locator('select[aria-label=Priority]').selectOption('high'),
+      )
+      await ctx.settle()
     },
   },
   {
     name: 'group',
     run: async ({ page, settle }) => {
-      await page.getByLabel('Group by').selectOption('priority')
+      await barAction(page, 'group', 'Group by', () =>
+        page.getByLabel('Group by').selectOption('priority'),
+      )
+      if (!desktop()) await menuRow(page, 'Priority')
       await settle()
     },
   },
@@ -118,6 +126,7 @@ const scenarios = [
   {
     name: 'add',
     run: async ({ page, settle }) => {
+      await barAction(page, 'add', 'Add a task')
       await page.getByPlaceholder('Add a task').fill('Buy milk @tomorrow !high #errands ~15m')
       await settle()
     },
@@ -125,7 +134,9 @@ const scenarios = [
   {
     name: 'add-keyboard',
     run: async (ctx) => {
-      await ctx.page.getByPlaceholder('Add a task').click()
+      await barAction(ctx.page, 'add', 'Add a task', () =>
+        ctx.page.getByPlaceholder('Add a task').click(),
+      )
       await raiseKeyboard(ctx)
       await ctx.page.getByPlaceholder('Add a task').fill('Buy milk @tomorrow !high')
       await ctx.settle()
@@ -178,7 +189,7 @@ const scenarios = [
     run: async (ctx) => {
       if (desktop()) return
       await openTask(ctx)
-      await press(ctx.page.getByRole('button', { name: 'Back' }))
+      await press(ctx.page.getByRole('button', { name: 'Back to the list' }))
       await ctx.settle()
     },
   },

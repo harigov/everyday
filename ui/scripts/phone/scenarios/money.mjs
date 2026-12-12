@@ -12,7 +12,7 @@
 // `check.mjs`): the desktop is compared screen for screen, and a scenario
 // that cannot reach the screen shows the app's home instead.
 
-import { back, press, openSearch } from '../helpers.mjs'
+import { back, barAction, menuRow, press, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -62,6 +62,9 @@ const toEnd = async ({ page, settle }) => {
   await settle()
 }
 
+/** One month back: the arrows in the top bar, the month pill's on a desktop. */
+const monthBefore = (page) => press(page.getByRole('button', { name: 'The month before' }).first())
+
 /** The first transaction in the list. */
 const openFirst = async (ctx) => {
   await goTo('Transactions')(ctx)
@@ -94,7 +97,9 @@ const STATEMENT = [
 
 const openImport = async (ctx) => {
   await goTo('Accounts')(ctx)
-  await press(ctx.page.getByRole('button', { name: /Import a file/ }).first())
+  await barAction(ctx.page, 'import', 'Import a file', () =>
+    press(ctx.page.getByRole('button', { name: /Import a file/ }).first()),
+  )
   await ctx.settle()
 }
 
@@ -106,11 +111,7 @@ export default {
     {
       name: 'overview-month',
       run: async (ctx) => {
-        await press(
-          ctx.page
-            .getByRole('group', { name: 'Month' })
-            .getByRole('button', { name: 'The month before' }),
-        )
+        await monthBefore(ctx.page)
         await ctx.settle(600)
       },
     },
@@ -178,7 +179,9 @@ export default {
       run: async (ctx) => {
         await goTo('Transactions')(ctx)
         await tick(ctx, 0)
-        await press(ctx.page.getByRole('button', { name: /Categorise/ }))
+        await barAction(ctx.page, 'categorise', 'Categorise', () =>
+          press(ctx.page.getByRole('button', { name: /Categorise/ })),
+        )
         await ctx.settle()
       },
     },
@@ -186,7 +189,9 @@ export default {
       name: 'transactions-add',
       run: async (ctx) => {
         await goTo('Transactions')(ctx)
-        await press(ctx.page.getByRole('button', { name: /^Add$/ }).first())
+        await barAction(ctx.page, 'add', 'Add', () =>
+          press(ctx.page.getByRole('button', { name: /^Add$/ }).first()),
+        )
         await ctx.settle()
       },
     },
@@ -194,7 +199,9 @@ export default {
       name: 'transactions-add-category',
       run: async (ctx) => {
         await goTo('Transactions')(ctx)
-        await press(ctx.page.getByRole('button', { name: /^Add$/ }).first())
+        await barAction(ctx.page, 'add', 'Add', () =>
+          press(ctx.page.getByRole('button', { name: /^Add$/ }).first()),
+        )
         await ctx.settle()
         await press(ctx.page.locator('[role=dialog] [aria-haspopup]').first())
         await ctx.settle()
@@ -212,8 +219,33 @@ export default {
       name: 'transactions-category',
       run: async (ctx) => {
         await goTo('Transactions')(ctx)
-        await ctx.page.getByLabel('Category').selectOption({ label: 'Coffee' })
+        await barAction(ctx.page, 'filter', 'Filter', () =>
+          ctx.page.getByLabel('Category').selectOption({ label: 'Coffee' }),
+        )
+        if (!desktop()) {
+          await menuRow(ctx.page, 'Category')
+          await menuRow(ctx.page, 'Food')
+          await menuRow(ctx.page, 'Coffee')
+        }
         await ctx.settle(600)
+      },
+    },
+    {
+      name: 'transactions-filter',
+      run: async (ctx) => {
+        await goTo('Transactions')(ctx)
+        await barAction(ctx.page, 'filter', 'Filter')
+        await ctx.settle()
+      },
+    },
+    {
+      name: 'transactions-filter-account',
+      run: async (ctx) => {
+        if (desktop()) return
+        await goTo('Transactions')(ctx)
+        await barAction(ctx.page, 'filter', 'Filter')
+        await menuRow(ctx.page, 'Account')
+        await ctx.settle()
       },
     },
     {
@@ -235,11 +267,7 @@ export default {
       run: async (ctx) => {
         await goTo('Transactions')(ctx)
         for (let i = 0; i < 6; i++) {
-          await press(
-            ctx.page
-              .getByRole('group', { name: 'Month' })
-              .getByRole('button', { name: 'The month before' }),
-          )
+          await monthBefore(ctx.page)
           await ctx.settle(400)
         }
       },
@@ -286,7 +314,9 @@ export default {
       name: 'budget-new-category',
       run: async (ctx) => {
         await goTo('Budget')(ctx)
-        await press(ctx.page.getByRole('button', { name: 'New category' }).first())
+        await barAction(ctx.page, 'new-category', 'New category', () =>
+          press(ctx.page.getByRole('button', { name: 'New category' }).first()),
+        )
         await ctx.settle()
       },
     },
@@ -336,7 +366,9 @@ export default {
       name: 'rules-new',
       run: async (ctx) => {
         await goTo('Rules')(ctx)
-        await press(ctx.page.getByRole('button', { name: 'New rule' }).first())
+        await barAction(ctx.page, 'new-rule', 'New rule', () =>
+          press(ctx.page.getByRole('button', { name: 'New rule' }).first()),
+        )
         await ctx.settle()
       },
     },
@@ -378,7 +410,9 @@ export default {
       name: 'accounts-new',
       run: async (ctx) => {
         await goTo('Accounts')(ctx)
-        await press(ctx.page.getByRole('button', { name: 'New manual account' }))
+        await barAction(ctx.page, 'new-account', 'New manual account', () =>
+          press(ctx.page.getByRole('button', { name: 'New manual account' })),
+        )
         await ctx.settle()
       },
     },
@@ -386,7 +420,9 @@ export default {
       name: 'connect',
       run: async (ctx) => {
         await goTo('Accounts')(ctx)
-        await press(ctx.page.getByRole('button', { name: /Connect a bank/ }).first())
+        await barAction(ctx.page, 'connect', 'Connect a bank', () =>
+          press(ctx.page.getByRole('button', { name: /Connect a bank/ }).first()),
+        )
         await ctx.settle(400)
       },
     },

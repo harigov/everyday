@@ -12,15 +12,15 @@
   // starting plan.
 
   import { health } from '../lib/health.svelte'
-  import { dateFormat } from '../lib/format'
+  import { dateFormat, plural } from '../lib/format'
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { startOfDay, todayIso } from '../lib/time'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { Condition, ConditionStatus } from '../lib/types'
   import EmptyState from './EmptyState.svelte'
   import HealthConditionDashboard from './HealthConditionDashboard.svelte'
   import HealthTemplatePicker from './HealthTemplatePicker.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
 
   const STATUSES: { value: ConditionStatus; label: string }[] = [
     { value: 'active', label: 'Active' },
@@ -73,6 +73,41 @@
     () => phone.on && adding !== null,
     () => (adding = null),
   )
+  // On a phone the list is the pane's own bar, and the blank form's is its
+  // way back and the word that saves. A condition and the templates say
+  // their own.
+  inTopBar(() =>
+    open || adding === 'template'
+      ? null
+      : adding === 'blank'
+        ? {
+            back: { label: 'Conditions', run: () => (adding = null) },
+            actions: [
+              {
+                id: 'save',
+                label: 'Add',
+                primary: true,
+                disabled: saving,
+                run: () => void saveBlank(),
+              },
+            ],
+          }
+        : {
+            title: 'Conditions',
+            detail: list.length > 0 ? plural(list.length, 'condition') : undefined,
+            actions: [
+              {
+                id: 'add',
+                label: 'Add a condition',
+                icon: 'plus',
+                primary: true,
+                run: () => (adding = 'template'),
+              },
+            ],
+            more: () => [{ label: 'A blank one', icon: 'file', run: startBlank }],
+          },
+  )
+
   let name = $state('')
   let status = $state<ConditionStatus>('active')
   let diagnosed = $state('')
@@ -131,13 +166,14 @@
 <div class="conditions scroll">
   <div class="page">
     {#if open}
-      <div class="back-row">
-        <PhoneBack onclick={() => health.openCondition(null)} label="Conditions" />
-        <button class="back desktop-only" onclick={() => health.openCondition(null)}>
-          <span class="flip"><Icon name="chevron" size={13} /></span>
-          All conditions
-        </button>
-      </div>
+      {#if !phone.on}
+        <div class="back-row">
+          <button class="back" onclick={() => health.openCondition(null)}>
+            <span class="flip"><Icon name="chevron" size={13} /></span>
+            All conditions
+          </button>
+        </div>
+      {/if}
       <HealthConditionDashboard />
     {:else if adding === 'template'}
       <HealthTemplatePicker onclose={() => (adding = null)} ondone={() => (adding = null)} />
@@ -187,21 +223,25 @@
           their own page.
         </p>
         {#if formError}<p class="error" role="alert">{formError}</p>{/if}
-        <div class="row">
-          <span class="grow"></span>
-          <button type="button" class="btn" onclick={() => (adding = null)}>Cancel</button>
-          <button type="submit" class="btn btn-primary" disabled={saving}>Add condition</button>
-        </div>
+        {#if !phone.on}
+          <div class="row">
+            <span class="grow"></span>
+            <button type="button" class="btn" onclick={() => (adding = null)}>Cancel</button>
+            <button type="submit" class="btn btn-primary" disabled={saving}>Add condition</button>
+          </div>
+        {/if}
       </form>
     {:else}
       <div class="bar">
         <p class="hint grow">
           What you are looking after, with its readings, tests and medicines in one place.
         </p>
-        <button class="btn btn-primary" onclick={() => (adding = 'template')}>
-          <Icon name="plus" size={14} /> Add a condition
-        </button>
-        <button class="btn btn-outline" onclick={startBlank}>A blank one</button>
+        {#if !phone.on}
+          <button class="btn btn-primary" onclick={() => (adding = 'template')}>
+            <Icon name="plus" size={14} /> Add a condition
+          </button>
+          <button class="btn btn-outline" onclick={startBlank}>A blank one</button>
+        {/if}
       </div>
 
       {#if list.length === 0}
@@ -348,27 +388,9 @@
     gap: var(--sp-2);
   }
 
-  /* A phone: the hint over its two buttons, which share the row; the
-     blank form's pairs stack; a condition's row is a finger tall. */
-  :global([data-phone]) .bar {
-    flex-wrap: wrap;
-  }
-  :global([data-phone]) .bar .hint {
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .bar .btn {
-    flex: 1 1 0;
-    white-space: nowrap;
-  }
+  /* A phone: the blank form's pairs stack; a condition's row is a finger tall. */
   :global([data-phone]) .grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  :global([data-phone]) .row {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-  :global([data-phone]) .row .grow {
-    display: none;
   }
   :global([data-phone]) .row-main {
     min-height: 56px;

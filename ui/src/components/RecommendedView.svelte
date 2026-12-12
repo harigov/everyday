@@ -29,6 +29,7 @@
   import { panels } from '../lib/panels.svelte'
   import { phone } from '../lib/phone.svelte'
   import { upnext } from '../lib/upnext.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { Recommendation } from '../lib/types'
   import Avatar from './Avatar.svelte'
   import EmptyState from './EmptyState.svelte'
@@ -109,27 +110,45 @@
     e.preventDefault()
     all[at + (e.key === 'ArrowUp' ? -1 : 1)]?.focus()
   }
+
+  // A phone's header is its top bar.
+  inTopBar(() => ({
+    title: 'Recommended',
+    detail: recs.length > 0 ? plural(recs.length, 'story', 'stories') : '',
+    actions: [
+      {
+        id: 'look-again',
+        label: 'Look again',
+        icon: 'refresh',
+        busy: upnext.recommendedLoading,
+        run: () => void upnext.loadRecommended(),
+      },
+    ],
+  }))
 </script>
 
 <section class="list" class:under style:--tint={feed.accent}>
-  <div class="top">
-    <div class="pane-titles">
-      <span class="pane-title">Recommended</span>
-      {#if recs.length > 0}
-        <span class="pane-sub">{plural(recs.length, 'story', 'stories')}</span>
-      {/if}
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <div class="top">
+      <div class="pane-titles">
+        <span class="pane-title">Recommended</span>
+        {#if recs.length > 0}
+          <span class="pane-sub">{plural(recs.length, 'story', 'stories')}</span>
+        {/if}
+      </div>
+      <button
+        class="plus"
+        class:spinning={upnext.recommendedLoading}
+        title={upnext.recommendedLoading ? 'Looking again…' : 'Look again'}
+        aria-label={upnext.recommendedLoading ? 'Looking again' : 'Look again'}
+        aria-busy={upnext.recommendedLoading}
+        onclick={() => void upnext.loadRecommended()}
+      >
+        <Icon name="refresh" size={17} />
+      </button>
     </div>
-    <button
-      class="plus"
-      class:spinning={upnext.recommendedLoading}
-      title={upnext.recommendedLoading ? 'Looking again…' : 'Look again'}
-      aria-label={upnext.recommendedLoading ? 'Looking again' : 'Look again'}
-      aria-busy={upnext.recommendedLoading}
-      onclick={() => void upnext.loadRecommended()}
-    >
-      <Icon name="refresh" size={17} />
-    </button>
-  </div>
+  {/if}
 
   {#if ranking}
     <p class="ranking" class:problem={ranking.kind === 'problem'} role="status">
@@ -540,19 +559,13 @@
   :global([data-phone]) .list.under {
     visibility: hidden;
   }
-  :global([data-phone]) .top {
-    padding: var(--sp-2) var(--sp-2) var(--sp-1) var(--sp-4);
-  }
-  :global([data-phone]) .plus {
-    width: 44px;
-    height: 44px;
-  }
   /* The last row clears the floating assistant button. */
   :global([data-phone]) .story-rows {
+    padding-top: var(--sp-2);
     padding-bottom: var(--fab-clear);
   }
   :global([data-phone]) .ranking {
-    padding: 0 var(--sp-4) var(--sp-3);
+    padding: var(--sp-3) var(--sp-4) var(--sp-1);
   }
   :global([data-phone]) .row {
     padding-right: calc(40px + var(--sp-3) * 2);
@@ -566,16 +579,6 @@
   }
   :global([data-phone]) .note {
     padding: var(--sp-2) var(--sp-4);
-  }
-
-  @media (max-height: 500px) {
-    :global([data-phone]) .top {
-      min-height: 0;
-      padding-block: var(--sp-1);
-    }
-    :global([data-phone]) .pane-sub {
-      display: none;
-    }
   }
 
   /* A finger leaves nothing under it: no highlight stuck to the row last

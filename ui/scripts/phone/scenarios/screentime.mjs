@@ -15,7 +15,7 @@
 // The phone's half exists only on a phone, so those scenarios stop at the
 // settings page on a desktop.
 
-import { back, press } from '../helpers.mjs'
+import { back, barAction, barView, menuRow, openSearch, press } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -40,15 +40,21 @@ const steps =
   }
 
 /**
- * How long the summary covers: the header's chip on a phone, the sidebar's on
- * a desktop. The pane a person last looked at is remembered, so it starts by
+ * How long the summary covers: the top bar's views on a phone, the sidebar's
+ * chips on a desktop. The pane a person last looked at is remembered, so it starts by
  * going to the summary, which is where the range is.
  */
 const range = (label) => async (ctx) => {
   await pane('Summary')(ctx)
-  const chips = ctx.page.getByRole('group', { name: 'How long the summary covers' })
-  // Whichever of the two groups is on screen.
-  await press(chips.getByRole('button', { name: label, exact: true }).first())
+  // The top bar's views on a phone; the sidebar's chips on a desktop.
+  await barView(ctx.page, label, () =>
+    press(
+      ctx.page
+        .getByRole('group', { name: 'How long the summary covers' })
+        .getByRole('button', { name: label, exact: true })
+        .first(),
+    ),
+  )
   await ctx.settle()
 }
 
@@ -153,6 +159,20 @@ export default {
       },
     },
     {
+      name: 'views',
+      run: async ({ page, settle }) => {
+        await barView(page, 'Week')
+        await settle()
+      },
+    },
+    {
+      name: 'devices',
+      run: async ({ page, settle }) => {
+        await barAction(page, 'devices', 'Devices')
+        await settle()
+      },
+    },
+    {
       name: 'category-only',
       run: async ({ page, settle }) => {
         // Narrowed to one category: the chip that says so, and the way out.
@@ -186,16 +206,27 @@ export default {
     {
       name: 'apps-search',
       run: steps(apps, async ({ page, settle }) => {
-        // The search is the top bar's now (it narrows the Apps pane through
-        // the store), not a field in the pane.
-        await page.getByRole('searchbox').first().fill('c')
+        // The search is the top bar's (it narrows the Apps pane through the
+        // store), not a field in the pane; a phone folds it behind a button.
+        await openSearch(page)
+        await page.keyboard.type('c')
         await settle()
       }),
     },
     {
       name: 'apps-uncategorised',
       run: steps(apps, async ({ page, settle }) => {
-        await press(page.getByRole('button', { name: /^Uncategorised/ }).first())
+        await barAction(page, 'filter', 'Filter', () =>
+          press(page.getByRole('button', { name: /^Uncategorised/ }).first()),
+        )
+        if (!desktop()) await menuRow(page, 'Uncategorised')
+        await settle()
+      }),
+    },
+    {
+      name: 'apps-filter',
+      run: steps(apps, async ({ page, settle }) => {
+        await barAction(page, 'filter', 'Filter')
         await settle()
       }),
     },

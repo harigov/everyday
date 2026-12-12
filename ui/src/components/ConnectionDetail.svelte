@@ -154,7 +154,8 @@
 </script>
 
 <section class="stack">
-  <div class="top">
+  <!-- A phone has the way back in its top bar: `ConnectionsPanel`. -->
+  <div class="top desktop-only">
     <button class="back" onclick={onclose}>
       <span class="turn"><Icon name="chevron" size={13} /></span> All connections
     </button>

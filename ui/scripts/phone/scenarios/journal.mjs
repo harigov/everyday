@@ -12,7 +12,7 @@
 // screen for screen, and a scenario that cannot reach the screen shows the
 // app's home instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, barAction, openSearch, press } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -28,6 +28,7 @@ const openDrawer = async ({ page, settle }) => {
 
 /** Something typed into the top bar's search, and Enter: the app's search. */
 const search = async ({ page, settle }, text) => {
+  await openSearch(page)
   const field = page.getByPlaceholder(/Search the journal/)
   await field.fill(text)
   await field.press('Enter')
@@ -38,7 +39,9 @@ const search = async ({ page, settle }, text) => {
  *  it folded away, and a desktop shows it. */
 const showMonth = async ({ page, settle }) => {
   if ((await page.locator('.minimonth').count()) === 0) {
-    await press(page.getByRole('button', { name: 'The month', exact: true }))
+    await barAction(page, 'month', 'Show the month', () =>
+      press(page.getByRole('button', { name: 'The month', exact: true })),
+    )
     await settle()
   }
 }
@@ -208,7 +211,9 @@ const scenarios = [
   {
     name: 'new',
     run: async ({ page, settle }) => {
-      await press(page.getByRole('button', { name: "Today's entry" }).first())
+      await barAction(page, 'new', "Today's entry", () =>
+        press(page.getByRole('button', { name: "Today's entry" }).first()),
+      )
       await settle(700)
     },
   },
@@ -218,7 +223,9 @@ const scenarios = [
     name: 'delete-asks',
     run: async (ctx) => {
       await openFirst(ctx)
-      await press(ctx.page.getByRole('button', { name: /^Delete( this entry)?$/ }))
+      await barAction(ctx.page, 'delete', 'Delete this entry', () =>
+        press(ctx.page.getByRole('button', { name: /^Delete( this entry)?$/ })),
+      )
       await ctx.settle()
     },
   },

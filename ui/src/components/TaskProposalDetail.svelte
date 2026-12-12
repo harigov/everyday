@@ -12,8 +12,8 @@
   import { formatMinutes, friendlyDate } from '../lib/format'
   import { reminderLabel } from '../lib/tasklist'
   import { closesOnBack } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import PurposeField from './PurposeField.svelte'
   import { PRIORITIES, TASK_STATUSES } from '../lib/types'
   import type { DeclineReason, Priority, Purpose, Task, TaskStatus } from '../lib/types'
@@ -42,6 +42,13 @@
   closesOnBack(
     () => draft !== null,
     () => todo.closeProposal(),
+  )
+
+  // A phone shows it over the list, with the way back in its top bar.
+  inTopBar(() =>
+    draft
+      ? { title: 'Proposed task', back: { label: 'Tasks', run: () => todo.closeProposal() } }
+      : null,
   )
 
   const busy = $derived(proposals.isBusy(proposal.id))
@@ -83,16 +90,10 @@
 
 {#if draft}
   <aside class="detail proposal">
-    <header class="top">
-      <!-- A phone shows it over the list, with the way back to it. -->
-      <PhoneBack onclick={() => todo.closeProposal()} label="Tasks" />
+    <!-- A phone has these in its top bar. -->
+    <header class="top desktop-only">
       <span class="badge"><Icon name="sparkle" size={12} /> Proposed task</span>
-      <button
-        class="close desktop-only"
-        title="Close"
-        aria-label="Close"
-        onclick={() => todo.closeProposal()}
-      >
+      <button class="close" title="Close" aria-label="Close" onclick={() => todo.closeProposal()}>
         <Icon name="close" size={15} />
       </button>
     </header>
@@ -419,12 +420,6 @@
     z-index: 40;
     width: auto;
     border-left: 0;
-  }
-  :global([data-phone]) .top {
-    height: 56px;
-    justify-content: flex-start;
-    gap: var(--sp-2);
-    padding: 0 var(--sp-3) 0 var(--sp-1);
   }
   :global([data-phone]) .grid {
     grid-template-columns: 96px minmax(0, 1fr);

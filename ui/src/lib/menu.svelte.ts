@@ -65,12 +65,13 @@ class MenuState {
    * what a keyboard shortcut with nothing to right-click needs (`v` for
    * "move to…" in `shortcuts.svelte.ts`), instead of building a synthetic
    * `MouseEvent` just so {@link show} has one to read a position out of.
+   * `owner` is as for {@link show}.
    */
-  showAt(x: number, y: number, items: MenuItem[]) {
+  showAt(x: number, y: number, items: MenuItem[], owner: symbol | null = null) {
     if (items.length === 0) return
     this.items = items
     this.at = { x, y }
-    this.owner = null
+    this.owner = owner
     this.#opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
   }
 

@@ -15,7 +15,10 @@
   import { focusOnMount, trapFocus } from '../lib/focus'
   import { files } from '../lib/files.svelte'
   import { closesOnBack, phone } from '../lib/phone.svelte'
-  import { remembered, type Zoom } from '../lib/photos'
+  import { ZOOMS, remembered, type Zoom } from '../lib/photos'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import { plural } from '../lib/format'
+  import { tidyMenu } from '../lib/menu'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
@@ -50,6 +53,68 @@
   $effect(() => {
     void files.facet
     sheet = false
+  })
+
+  const FACET_KIND = {
+    year: 'Year',
+    person: 'Person',
+    place: 'Place',
+    tag: 'Tag',
+    camera: 'Camera',
+  }
+
+  // A phone has the title, the count and the few buttons in its top bar, in
+  // place of `PhotosBar`'s strip and the Files toolbar's header. While some
+  // pictures are selected the Files toolbar's bar is the one shown.
+  inTopBar(() => {
+    if (files.selection.length > 0) return null
+    const total = files.page?.total
+    const facet = files.facet
+    return {
+      title: 'Photos',
+      detail: [
+        total === undefined ? '' : plural(total, 'photo'),
+        facet ? `${FACET_KIND[facet.kind]}: ${facet.name}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      actions: [
+        { id: 'add', label: 'Add files', icon: 'upload', primary: true, run: () => files.create() },
+        {
+          id: 'browse',
+          label: 'Browse by',
+          icon: 'filter',
+          on: !!facet,
+          run: () => (sheet = !sheet),
+        },
+        { id: 'select', label: 'Select all', icon: 'check', run: () => files.selectAll() },
+        {
+          id: 'size',
+          label: 'Size of the pictures',
+          icon: 'grid',
+          menu: () =>
+            ZOOMS.map((z) => ({
+              label: z.label,
+              checked: zoom === z.id,
+              run: () => setZoom(z.id),
+            })),
+        },
+      ],
+      more: () =>
+        tidyMenu([
+          facet && {
+            label: 'Show every photo',
+            icon: 'close',
+            run: () => files.setFacet(null),
+          },
+          {
+            label: 'Show hidden files',
+            icon: files.showHidden ? 'eye' : 'hidden',
+            checked: files.showHidden,
+            run: () => files.setShowHidden(!files.showHidden),
+          },
+        ]),
+    }
   })
 
   const narrowed = $derived(!!files.facet || !!files.search.trim())

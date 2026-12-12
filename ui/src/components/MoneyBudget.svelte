@@ -25,6 +25,7 @@
   import { closesOnBack } from '../lib/phone.svelte'
   import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
+  import { alsoInTopBar } from '../lib/topbar.svelte'
   import type { CategoryKind, CategorySpend, MoneyCategory, MoneyCategoryId } from '../lib/types'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -157,6 +158,20 @@
   )
   /** Which heading the new category goes under. */
   let addingTo = $state<string | null>(null)
+
+  // What a phone's top bar adds for this pane: see `MoneyView`.
+  alsoInTopBar(() => [
+    {
+      id: 'new-category',
+      label: 'New category',
+      icon: 'plus',
+      primary: true,
+      run: () => {
+        addingTo = groups.at(-1)?.name ?? ''
+        addingName = ''
+      },
+    },
+  ])
 
   const groupNames = $derived(
     [...new Set(money.activeCategories.map((c) => c.group.trim()).filter(Boolean))].sort((a, b) =>

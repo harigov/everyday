@@ -19,6 +19,8 @@
   import { addDays, isoDate, todayIso } from '../lib/time'
   import { formatInstantTime, friendlyDate, plural } from '../lib/format'
   import type { Dose, DueDose, Medication, MedStatus } from '../lib/types'
+  import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import HealthAllergies from './HealthAllergies.svelte'
   import HealthMedicationEditor from './HealthMedicationEditor.svelte'
@@ -160,6 +162,15 @@
   const shownHistory = $derived(allHistory ? history : history.slice(0, 7))
 
   let deleting = $state<Dose | null>(null)
+
+  inTopBar(() => ({
+    title: 'Medications',
+    detail:
+      health.medications.length > 0
+        ? plural(health.medications.filter((m) => m.status !== 'stopped').length, 'medication')
+        : undefined,
+    actions: [{ id: 'add', label: 'Add medication', icon: 'plus', primary: true, run: add }],
+  }))
 </script>
 
 {#snippet medRow(m: Medication)}
@@ -223,12 +234,14 @@
 
 <div class="meds scroll">
   <div class="page">
-    <div class="bar">
-      <span class="grow"></span>
-      <button class="btn btn-primary" onclick={add}>
-        <Icon name="plus" size={14} /> Add medication
-      </button>
-    </div>
+    {#if !phone.on}
+      <div class="bar">
+        <span class="grow"></span>
+        <button class="btn btn-primary" onclick={add}>
+          <Icon name="plus" size={14} /> Add medication
+        </button>
+      </div>
+    {/if}
 
     <!-- Due today -->
     {#if due.length > 0}
@@ -727,11 +740,5 @@
   :global([data-phone]) .icon-btn {
     width: 40px;
     height: 40px;
-  }
-  :global([data-phone]) .bar .grow {
-    display: none;
-  }
-  :global([data-phone]) .bar .btn {
-    flex: 1;
   }
 </style>

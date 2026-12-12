@@ -42,7 +42,10 @@
   import { listening } from '../lib/listen.svelte'
   import { renderMarkdown } from '../lib/markdown'
   import { panels } from '../lib/panels.svelte'
-  import { details } from '../lib/phone.svelte'
+  import { details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import { overview } from '../lib/overview.svelte'
+  import type { MenuItem } from '../lib/menu'
   import { player } from '../lib/player.svelte'
   import { app } from '../lib/state.svelte'
   import { isoDate } from '../lib/time'
@@ -244,104 +247,170 @@
   const greetingLine = $derived(
     digest ? greeting(digest.firstName, digest.madeAt ? new Date(digest.madeAt) : undefined) : '',
   )
+
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // Which brief and which day are the bar's title and its chevrons; the
+  // other pages and the other kinds of brief are behind the title.
+
+  const views = (): MenuItem[] => [
+    { label: 'Home', checked: false, run: () => (overview.page = 'home') },
+    { label: 'Brief', checked: true, run: () => (overview.page = 'brief') },
+    ...(kinds.length > 1
+      ? [
+          { kind: 'heading', label: 'Which brief' } as MenuItem,
+          ...kinds.map((k) => ({
+            label: KIND_SHORT[k],
+            checked: k === kind,
+            run: () => pickKind(k),
+          })),
+        ]
+      : []),
+  ]
+
+  inTopBar(() => ({
+    title: 'Brief',
+    detail: brief ? `${KIND_SHORT[kind]} · ${friendlyDate(brief.day)}` : KIND_SHORT[kind],
+    views,
+    step: brief
+      ? {
+          prev: {
+            label: 'An older brief',
+            disabled: !older,
+            run: () => older && (picked = older.id),
+          },
+          next: {
+            label: 'A newer brief',
+            disabled: !newer,
+            run: () => newer && (picked = newer.id),
+          },
+        }
+      : undefined,
+    actions: [
+      !!run &&
+        kind !== 'podcast' && {
+          id: 'listen',
+          label: hearing ? 'Stop listening' : 'Listen',
+          icon: 'play',
+          on: hearing || undefined,
+          disabled: !listening.available,
+          run: listen,
+        },
+      !!run && {
+        id: 'make',
+        label: 'Make one now',
+        icon: 'sparkle',
+        busy: making,
+        disabled: making,
+        run: () => makeNow(),
+      },
+      { id: 'settings', label: 'Brief settings', icon: 'settings', run: openSettings },
+    ],
+    more: newer
+      ? () => [{ label: 'The latest brief', icon: 'refresh', run: () => (picked = null) }]
+      : undefined,
+  }))
 </script>
 
 <div class="briefs">
-  <header class="bar">
-    {#if kinds.length > 1}
-      <div class="filters kinds" role="group" aria-label="Which brief">
-        {#each kinds as k (k)}
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <header class="bar">
+      {#if kinds.length > 1}
+        <div class="filters kinds" role="group" aria-label="Which brief">
+          {#each kinds as k (k)}
+            <button
+              class="filter"
+              class:on={k === kind}
+              aria-pressed={k === kind}
+              onclick={() => pickKind(k)}
+            >
+              {KIND_SHORT[k]}
+              {#if briefs.isMaking(k)}<span class="spinner small" aria-hidden="true"></span>{/if}
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <div class="pane-titles">
+          <!-- Not a heading: the brief's headline is the page's. -->
+          <span class="pane-title">{KIND_INFO[kind].name}</span>
+        </div>
+      {/if}
+
+      {#if brief}
+        <div class="history" role="group" aria-label="Earlier briefs">
           <button
-            class="filter"
-            class:on={k === kind}
-            aria-pressed={k === kind}
-            onclick={() => pickKind(k)}
+            class="step"
+            aria-label="An older brief"
+            title="An older brief"
+            disabled={!older}
+            onclick={() => older && (picked = older.id)}
           >
-            {KIND_SHORT[k]}
-            {#if briefs.isMaking(k)}<span class="spinner small" aria-hidden="true"></span>{/if}
+            <span class="prev"><Icon name="chevron" size={14} /></span>
           </button>
-        {/each}
-      </div>
-    {:else}
-      <div class="pane-titles">
-        <!-- Not a heading: the brief's headline is the page's. -->
-        <span class="pane-title">{KIND_INFO[kind].name}</span>
-      </div>
-    {/if}
+          <span class="when" title={briefDay(brief.day)} aria-live="polite">
+            {friendlyDate(brief.day)}
+          </span>
+          <button
+            class="step"
+            aria-label="A newer brief"
+            title="A newer brief"
+            disabled={!newer}
+            onclick={() => newer && (picked = newer.id)}
+          >
+            <span class="next"><Icon name="chevron" size={14} /></span>
+          </button>
+          {#if newer}
+            <button class="latest" onclick={() => (picked = null)}>Latest</button>
+          {/if}
+        </div>
+      {/if}
 
-    {#if brief}
-      <div class="history" role="group" aria-label="Earlier briefs">
-        <button
-          class="step"
-          aria-label="An older brief"
-          title="An older brief"
-          disabled={!older}
-          onclick={() => older && (picked = older.id)}
-        >
-          <span class="prev"><Icon name="chevron" size={14} /></span>
-        </button>
-        <span class="when" title={briefDay(brief.day)} aria-live="polite">
-          {friendlyDate(brief.day)}
-        </span>
-        <button
-          class="step"
-          aria-label="A newer brief"
-          title="A newer brief"
-          disabled={!newer}
-          onclick={() => newer && (picked = newer.id)}
-        >
-          <span class="next"><Icon name="chevron" size={14} /></span>
-        </button>
-        {#if newer}
-          <button class="latest" onclick={() => (picked = null)}>Latest</button>
-        {/if}
-      </div>
-    {/if}
-
-    <div class="actions">
-      {#if run}
-        <!-- A podcast is played, from the button on its page: the player in
+      <div class="actions">
+        {#if run}
+          <!-- A podcast is played, from the button on its page: the player in
              the top bar, with its own speed and place. Listen would only say
              its words in the voice again. -->
-        {#if kind !== 'podcast'}
-          <button
-            class="btn btn-outline"
-            class:hearing
-            aria-pressed={hearing}
-            disabled={!listening.available}
-            title={listening.available
-              ? hearing
-                ? 'Stop reading it aloud'
-                : 'Read this brief aloud'
-              : 'Listening works on your computer for now.'}
-            onclick={listen}
-          >
-            {#if hearing}
-              <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span> Listening…
+          {#if kind !== 'podcast'}
+            <button
+              class="btn btn-outline"
+              class:hearing
+              aria-pressed={hearing}
+              disabled={!listening.available}
+              title={listening.available
+                ? hearing
+                  ? 'Stop reading it aloud'
+                  : 'Read this brief aloud'
+                : 'Listening works on your computer for now.'}
+              onclick={listen}
+            >
+              {#if hearing}
+                <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span> Listening…
+              {:else}
+                <Icon name="play" size={13} /> Listen
+              {/if}
+            </button>
+          {/if}
+          <button class="btn" disabled={making} onclick={() => makeNow()}>
+            {#if making}
+              <span class="spinner" aria-hidden="true"></span>
+              {kind === 'podcast' ? 'Making your podcast…' : 'Writing your brief…'}
             {:else}
-              <Icon name="play" size={13} /> Listen
+              <Icon name="sparkle" size={14} /> Make one now
             {/if}
           </button>
         {/if}
-        <button class="btn" disabled={making} onclick={() => makeNow()}>
-          {#if making}
-            <span class="spinner" aria-hidden="true"></span>
-            {kind === 'podcast' ? 'Making your podcast…' : 'Writing your brief…'}
-          {:else}
-            <Icon name="sparkle" size={14} /> Make one now
-          {/if}
+        <button
+          class="btn icon-only"
+          aria-label="Brief settings"
+          title="Brief settings"
+          onclick={openSettings}
+        >
+          <Icon name="settings" size={16} />
         </button>
-      {/if}
-      <button
-        class="btn icon-only"
-        aria-label="Brief settings"
-        title="Brief settings"
-        onclick={openSettings}
-      >
-        <Icon name="settings" size={16} />
-      </button>
-    </div>
-  </header>
+      </div>
+    </header>
+  {/if}
 
   <div class="scroll body">
     {#if briefs.error}
@@ -1047,51 +1116,11 @@
   }
 
   /* ── A phone ──────────────────────────────────────────────────────
-     The bar is three rows, each a line of its own -- which brief, which day,
-     and what to do with it -- rather than a wrapped tangle of the same
-     controls; the page has the screen's width less a narrow margin instead
-     of the margins of a reading column; and what a finger presses is 40 px
-     tall at least. */
-  :global([data-phone]) .bar {
-    gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-4);
-  }
-  :global([data-phone]) .kinds {
-    max-width: 100%;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  :global([data-phone]) .kinds :global(.filter) {
-    min-height: 38px;
-  }
-  :global([data-phone]) .history {
-    gap: var(--sp-1);
-  }
-  :global([data-phone]) .history button {
-    height: 40px;
-  }
-  :global([data-phone]) .step {
-    width: 40px;
-  }
-  :global([data-phone]) .actions {
-    flex: 1 1 100%;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    margin-left: 0;
-  }
-  :global([data-phone]) .actions .btn:not(.icon-only) {
-    flex: 1 1 0;
-    min-width: 0;
-    justify-content: center;
-    white-space: nowrap;
-  }
-  :global([data-phone]) .icon-only {
-    flex: none;
-    width: 40px;
-  }
+     The page has the screen's width less a narrow margin instead of the
+     margins of a reading column, and what a finger presses is 40 px tall at
+     least. */
   :global([data-phone]) .body {
-    padding: var(--sp-5) var(--sp-4) var(--fab-clear);
+    padding: var(--sp-4) var(--sp-4) var(--fab-clear);
   }
   :global([data-phone]) .stats {
     margin-bottom: var(--sp-6);

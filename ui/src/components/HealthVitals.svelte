@@ -25,10 +25,11 @@
   import { dayInstants } from '../lib/health'
   import { plural, relativeTime } from '../lib/format'
   import { details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import { timeBar } from '../lib/healthbar'
   import type { Latest, Metric, MetricEntry, MetricGroup, SeriesResult } from '../lib/types'
   import HealthLine from './HealthLine.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import StatTile from './StatTile.svelte'
 
   /** The Health app's own colour: every line here is a reading of the body. */
@@ -221,6 +222,37 @@
 
   $effect(() => () => details.close('health'))
 
+  // The measurement's name and its buttons are the bar's, with the stretch of
+  // time its charts are drawn over (which the pane's own bar has, for the list).
+  inTopBar(() => {
+    if (!showDetail || !phone.on || groups.length === 0) return null
+    const bar = timeBar(false)
+    return {
+      title: name,
+      detail: bar.detail,
+      views: bar.views,
+      step: bar.step,
+      back: { label: 'Measurements', run: () => details.close('health') },
+      actions: [
+        {
+          id: 'add',
+          label: 'Add reading',
+          icon: 'plus',
+          primary: true,
+          run: () => (health.readingOpen = true),
+        },
+        bar.today,
+        {
+          id: 'overview',
+          label: tracked[metric] ? 'On the Overview' : 'Show on Overview',
+          icon: 'pin',
+          disabled: tracked[metric] || tracking,
+          run: () => void track(),
+        },
+      ],
+    }
+  })
+
   function choose(m: Metric) {
     health.setVitalsMetric(m)
     details.open('health')
@@ -270,23 +302,27 @@
 
         {#if showDetail}
           <section class="detail" aria-label={name}>
-            <div class="head">
-              <PhoneBack onclick={() => details.close('health')} label="Measurements" />
-              <h2 class="title">{name}</h2>
-              <div class="acts">
-                <button class="btn btn-sm btn-primary" onclick={() => (health.readingOpen = true)}>
-                  <Icon name="plus" size={13} />
-                  Add reading
-                </button>
-                <button
-                  class="btn btn-sm btn-outline"
-                  disabled={tracked[metric] || tracking}
-                  onclick={() => void track()}
-                >
-                  {tracked[metric] ? 'On the Overview' : 'Show on Overview'}
-                </button>
+            {#if !phone.on}
+              <div class="head">
+                <h2 class="title">{name}</h2>
+                <div class="acts">
+                  <button
+                    class="btn btn-sm btn-primary"
+                    onclick={() => (health.readingOpen = true)}
+                  >
+                    <Icon name="plus" size={13} />
+                    Add reading
+                  </button>
+                  <button
+                    class="btn btn-sm btn-outline"
+                    disabled={tracked[metric] || tracking}
+                    onclick={() => void track()}
+                  >
+                    {tracked[metric] ? 'On the Overview' : 'Show on Overview'}
+                  </button>
+                </div>
               </div>
-            </div>
+            {/if}
 
             <div class="tiles">
               <StatTile label="Latest" value={latest ? valueText(latest) : '—'} note={latestNote} />
@@ -534,17 +570,5 @@
   }
   :global([data-phone]) .metric {
     min-height: 56px;
-  }
-  :global([data-phone]) .head {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: var(--sp-1) var(--sp-2);
-  }
-  :global([data-phone]) .head .acts {
-    grid-column: 1 / -1;
-  }
-  :global([data-phone]) .title {
-    font-size: var(--text-lg);
   }
 </style>

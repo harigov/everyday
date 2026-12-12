@@ -59,6 +59,7 @@
   import { app } from '../lib/state.svelte'
   import { meetings } from '../lib/meetings.svelte'
   import { closesOnBack, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { tray } from '../lib/tray.svelte'
   import { badge } from '../lib/badge.svelte'
   import { onboarding } from '../lib/onboarding.svelte'
@@ -66,7 +67,6 @@
   import AssistantPanes from './AssistantPanes.svelte'
   import AdminTokenSetup from './AdminTokenSetup.svelte'
   import Connect from './Connect.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import McpPanel from './McpPanel.svelte'
   import SharePanel from './SharePanel.svelte'
   import WebAccessPanel from './WebAccessPanel.svelte'
@@ -138,7 +138,7 @@
 
   // A phone has room for the list of pages or for one page, not both side by
   // side: it shows the list, a tap on a row shows that page over the whole
-  // screen with a way back (`PhoneBack`), and back -- the button, Android's --
+  // screen with a way back in the top bar, and back -- the button, Android's --
   // shows the list again. Opened *at* a page -- a link in another app's empty
   // state, "Turn it on" in Screen time -- it starts on that page, so the
   // list is what the plain way in (the bar's Settings, `panels.openSettings()`
@@ -170,6 +170,26 @@
   )
   const showList = $derived(!phone.on || !pageOpen)
   const showPage = $derived(!phone.on || pageOpen)
+
+  // A phone's top bar: the list is "Settings", a page has the name of the
+  // page and the way back to the list, and both have the way out. A page
+  // with a page of its own inside -- a connection, an account -- says its own
+  // after this one.
+  inTopBar(() => {
+    const close = {
+      id: 'close',
+      label: 'Close settings',
+      icon: 'close',
+      run: () => panels.closeSettings(),
+    } as const
+    return pageOpen
+      ? {
+          back: { label: 'Settings', run: () => (pageOpen = false) },
+          title: TABS.find((t) => t.id === tab)?.label,
+          actions: [close],
+        }
+      : { title: 'Settings', actions: [close] }
+  })
 
   /**
    * The rail's two halves. Platform is what every app stands on -- who you
@@ -798,7 +818,8 @@
      draws its own aside rather than being handed one. -->
 {#if showList}
   <aside class="nav shell-card">
-    <div class="head">
+    <!-- A phone has this in its top bar: `inTopBar`, above. -->
+    <div class="head desktop-only">
       <h2 class="pane-title">Settings</h2>
       <button class="ghost" onclick={() => panels.closeSettings()} title="Close settings">
         <Icon name="close" size={16} />
@@ -839,17 +860,6 @@
 
 {#if showPage}
   <div class="shell-stage settings-stage">
-    <!-- A phone's page has its own header, outside what scrolls: the way back
-       to the list, the page's name, and the way out of Settings. -->
-    {#if phone.on}
-      <header class="pagehead">
-        <PhoneBack onclick={() => (pageOpen = false)} label="Settings" />
-        <h2 class="pane-title">{TABS.find((t) => t.id === tab)?.label}</h2>
-        <button class="ghost" onclick={() => panels.closeSettings()} aria-label="Close settings">
-          <Icon name="close" size={16} />
-        </button>
-      </header>
-    {/if}
     <main class="pane scroll" aria-label="Settings">
       <div class="content">
         <!-- A desktop's page has a title too, drawn here for every tab so the
@@ -1690,15 +1700,6 @@
     padding-left: var(--safe-left);
     padding-right: var(--safe-right);
   }
-  :global([data-phone]) .head {
-    height: 52px;
-    padding: 0 var(--sp-2) 0 var(--sp-4);
-  }
-  :global([data-phone]) .ghost {
-    width: 44px;
-    height: 44px;
-    flex: none;
-  }
   /* The indent is the cue; the row is still a finger's height. */
   :global([data-phone]) .side-row.sub {
     height: auto;
@@ -1711,24 +1712,11 @@
   :global([data-phone]) .go {
     display: inline-flex;
   }
-  /* The page: a header that stays, over what scrolls. */
+  /* The page, under the top bar. */
   :global([data-phone]) .settings-stage {
     flex-direction: column;
     padding-left: var(--safe-left);
     padding-right: var(--safe-right);
-  }
-  .pagehead {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--sp-1);
-    height: 52px;
-    padding: 0 var(--sp-2) 0 var(--sp-1);
-    border-bottom: 1px solid var(--border);
-  }
-  .pagehead .pane-title {
-    flex: 1;
-    min-width: 0;
   }
   :global([data-phone]) .pane {
     height: auto;

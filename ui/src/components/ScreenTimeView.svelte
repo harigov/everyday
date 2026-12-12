@@ -16,6 +16,9 @@
   import { formatDuration, type RangeKind } from '../lib/screentime'
   import { screentime, type ScreenView as Pane } from '../lib/screentime.svelte'
   import { panels } from '../lib/panels.svelte'
+  import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import type { MenuItem } from '../lib/menu'
   import { friendlyDate, plural } from '../lib/format'
   import { addDays, todayIso } from '../lib/time'
   import EmptyState from './EmptyState.svelte'
@@ -99,6 +102,67 @@
     }
   })
 
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // The heading, the stretch of time with its arrows and the chips for how
+  // long the summary covers are the top bar's on a phone. A pane with a
+  // control of its own (the apps' filter) adds it with `alsoInTopBar`. The
+  // devices are in the sidebar's drawer too.
+
+  const deviceItems = (): MenuItem[] => [
+    {
+      label: 'All devices',
+      checked: screentime.devices.length === 0,
+      run: () => screentime.setDevices([]),
+    },
+    ...screentime.knownDevices.map((d) => ({
+      label: d.device,
+      checked: screentime.devices.includes(d.device),
+      run: () => screentime.setDevices([d.device]),
+    })),
+  ]
+
+  inTopBar(() => ({
+    title: TITLES[view],
+    detail: blank ? undefined : [dated ? stretch : '', sub].filter(Boolean).join(' · '),
+    views:
+      view === 'summary' && !blank
+        ? () =>
+            RANGES.map((r) => ({
+              label: r.label,
+              checked: screentime.range === r.id,
+              run: () => screentime.setRange(r.id),
+            }))
+        : undefined,
+    step:
+      dated && !blank
+        ? {
+            prev: {
+              label: view === 'timeline' ? 'The day before' : 'The one before',
+              run: () => step(-1),
+            },
+            next: {
+              label: view === 'timeline' ? 'The day after' : 'The one after',
+              run: () => step(1),
+              disabled: atPresent,
+            },
+          }
+        : undefined,
+    actions: blank
+      ? []
+      : [
+          dated &&
+            screentime.knownDevices.length > 0 && {
+              id: 'devices',
+              label: 'Devices',
+              icon: 'monitor',
+              on: screentime.devices.length > 0,
+              menu: deviceItems,
+            },
+          dated && !atPresent && { id: 'today', label: 'Today', icon: 'calendar', run: goToday },
+        ],
+  }))
+
   function step(delta: -1 | 1) {
     if (view === 'timeline') screentime.openTimeline(addDays(timelineDate, delta))
     else screentime.step(delta)
@@ -119,57 +183,60 @@
   class:card-page={view === 'summary' || view === 'timeline'}
   style:--tint="var(--app-screentime)"
 >
-  <header class="top" class:ranged={view === 'summary'}>
-    <div class="pane-titles">
-      <h1 class="pane-title">{TITLES[view]}</h1>
-      {#if sub && !blank}<span class="pane-sub">{sub}</span>{/if}
-    </div>
-
-    {#if dated && !blank}
-      <div class="tools">
-        <!-- How long the summary covers. On a desktop these are in the
-             sidebar; a phone's sidebar is a drawer that choosing a chip
-             would leave open over the page it changed. -->
-        {#if view === 'summary'}
-          <div class="filters phone-only" role="group" aria-label="How long the summary covers">
-            {#each RANGES as r (r.id)}
-              <button
-                class="filter"
-                class:on={screentime.range === r.id}
-                aria-pressed={screentime.range === r.id}
-                onclick={() => screentime.setRange(r.id)}
-              >
-                {r.label}
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if !atPresent}
-          <button class="btn btn-outline today" onclick={goToday}>Today</button>
-        {/if}
-        <div class="stepper" role="group" aria-label={view === 'timeline' ? 'Day' : 'Range'}>
-          <button
-            class="step"
-            aria-label={view === 'timeline' ? 'The day before' : 'The one before'}
-            title={view === 'timeline' ? 'The day before' : 'The one before'}
-            onclick={() => step(-1)}
-          >
-            <span class="back"><Icon name="chevron" size={13} /></span>
-          </button>
-          <span class="stretch" aria-live="polite">{stretch}</span>
-          <button
-            class="step"
-            aria-label={view === 'timeline' ? 'The day after' : 'The one after'}
-            title={view === 'timeline' ? 'The day after' : 'The one after'}
-            disabled={atPresent}
-            onclick={() => step(1)}
-          >
-            <Icon name="chevron" size={13} />
-          </button>
-        </div>
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <header class="top">
+      <div class="pane-titles">
+        <h1 class="pane-title">{TITLES[view]}</h1>
+        {#if sub && !blank}<span class="pane-sub">{sub}</span>{/if}
       </div>
-    {/if}
-  </header>
+
+      {#if dated && !blank}
+        <div class="tools">
+          <!-- How long the summary covers. On a desktop these are in the
+               sidebar; a phone's sidebar is a drawer that choosing a chip
+               would leave open over the page it changed. -->
+          {#if view === 'summary'}
+            <div class="filters phone-only" role="group" aria-label="How long the summary covers">
+              {#each RANGES as r (r.id)}
+                <button
+                  class="filter"
+                  class:on={screentime.range === r.id}
+                  aria-pressed={screentime.range === r.id}
+                  onclick={() => screentime.setRange(r.id)}
+                >
+                  {r.label}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if !atPresent}
+            <button class="btn btn-outline today" onclick={goToday}>Today</button>
+          {/if}
+          <div class="stepper" role="group" aria-label={view === 'timeline' ? 'Day' : 'Range'}>
+            <button
+              class="step"
+              aria-label={view === 'timeline' ? 'The day before' : 'The one before'}
+              title={view === 'timeline' ? 'The day before' : 'The one before'}
+              onclick={() => step(-1)}
+            >
+              <span class="back"><Icon name="chevron" size={13} /></span>
+            </button>
+            <span class="stretch" aria-live="polite">{stretch}</span>
+            <button
+              class="step"
+              aria-label={view === 'timeline' ? 'The day after' : 'The one after'}
+              title={view === 'timeline' ? 'The day after' : 'The one after'}
+              disabled={atPresent}
+              onclick={() => step(1)}
+            >
+              <Icon name="chevron" size={13} />
+            </button>
+          </div>
+        </div>
+      {/if}
+    </header>
+  {/if}
 
   {#if status?.tracking === false && !blank}
     <p class="note" role="status">
@@ -316,62 +383,13 @@
   }
 
   /* ── A phone ────────────────────────────────────────────────────────
-     The heading and the stretch of time with its two arrows share a row
-     (they ran off the screen in one with the way back to today beside
-     them), and that way back is the row under them, when it is wanted.
-     The tools are the grid's own cells so each can be put in its place. */
-  :global([data-phone]) .top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--sp-1) var(--sp-2);
-    height: auto;
-    padding: var(--sp-2) var(--sp-3);
-  }
-  :global([data-phone]) .top .pane-titles {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  :global([data-phone]) .tools {
-    display: contents;
-  }
-  :global([data-phone]) .stepper {
-    grid-column: 2;
-    grid-row: 1;
-    gap: 0;
-  }
-  :global([data-phone]) .step {
-    width: 40px;
-    height: 40px;
-  }
-  :global([data-phone]) .stretch {
-    min-width: 6.5em;
-    padding: 0 var(--sp-1);
-  }
-  :global([data-phone]) .filters {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    flex-wrap: nowrap;
-  }
-  :global([data-phone]) .filters .filter {
-    flex: 1;
-    justify-content: center;
-    min-height: 36px;
-  }
-  :global([data-phone]) .today {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-self: end;
-    height: 36px;
-  }
-  :global([data-phone]) .ranged .today {
-    grid-row: 3;
-  }
-
-  /* Every pane's page is a column as wide as the screen, with a thumb's
+     Every pane's page is a column as wide as the screen, with a thumb's
      width less margin than a desktop's. */
   :global([data-phone] .screentime .scroll > .page) {
     padding-inline: var(--sp-3);
+  }
+  :global([data-phone]) .screentime {
+    padding-top: var(--sp-2);
   }
   :global([data-phone]) .note {
     margin-inline: var(--sp-3);

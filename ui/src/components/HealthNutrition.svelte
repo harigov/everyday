@@ -16,7 +16,7 @@
   // moves with the rest of the app. A day's meals come from `health.meals`;
   // the numbers shown are worked out from them, never kept twice.
 
-  import { HEALTH_RANGES, health, type HealthRange } from '../lib/health.svelte'
+  import { HEALTH_RANGES, health } from '../lib/health.svelte'
   import { durationText, slotName, sumNutrients } from '../lib/health'
   import { dateFormat, friendlyDate } from '../lib/format'
   import { addDays, isoDate, startOfDay, todayIso } from '../lib/time'
@@ -30,6 +30,8 @@
     NutritionTargets,
   } from '../lib/types'
   import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import { RANGE_LABELS, dayName } from '../lib/healthbar'
   import HealthBars from './HealthBars.svelte'
   import HealthLine from './HealthLine.svelte'
   import HealthMealEditor from './HealthMealEditor.svelte'
@@ -118,6 +120,25 @@
     }
   }
 
+  // A phone's bar steps the meals' day. The chart's window has its own chips
+  // and arrows in its card, so the bar's views are not that.
+  inTopBar(() => ({
+    title: 'Nutrition',
+    detail: dayName(date),
+    step: {
+      prev: { label: 'The day before', run: () => health.setDate(addDays(date, -1)) },
+      next: {
+        label: 'The day after',
+        run: () => health.setDate(addDays(date, 1)),
+        disabled: atPresent,
+      },
+    },
+    actions: [
+      { id: 'log', label: 'Log a meal', icon: 'plus', primary: true, run: () => newMeal() },
+      !atPresent && { id: 'today', label: 'Today', run: () => health.setDate(todayIso()) },
+    ],
+  }))
+
   function edit(meal: Meal) {
     health.editingMeal = $state.snapshot(meal)
   }
@@ -147,13 +168,6 @@
   const glucoseUnit = $derived(health.displayUnit('blood_glucose'))
 
   // ── Day by day ──────────────────────────────────────────────────────────
-
-  const RANGE_LABELS: Record<HealthRange, string> = {
-    week: 'Week',
-    month: 'Month',
-    quarter: '3 months',
-    year: 'Year',
-  }
 
   let measure = $state<'kcal' | 'carbs'>('kcal')
   const rangeMetric = $derived<Metric>(measure === 'kcal' ? 'dietary_energy' : 'dietary_carbs')
@@ -188,39 +202,41 @@
 <div class="nutrition scroll" bind:this={scroller}>
   <div class="page">
     <!-- The day, and the way to add to it -->
-    <div class="bar">
-      <div class="days" role="group" aria-label="Day">
-        <button
-          class="step"
-          aria-label="The day before"
-          title="The day before"
-          onclick={() => health.setDate(addDays(date, -1))}
-        >
-          <span class="back"><Icon name="chevron" size={13} /></span>
-        </button>
-        <button
-          class="when"
-          title={atPresent ? friendlyDate(date) : 'Back to today'}
-          disabled={atPresent}
-          onclick={() => health.setDate(todayIso())}
-        >
-          {friendlyDate(date)}
-        </button>
-        <button
-          class="step"
-          aria-label="The day after"
-          title="The day after"
-          disabled={atPresent}
-          onclick={() => health.setDate(addDays(date, 1))}
-        >
-          <Icon name="chevron" size={13} />
+    {#if !phone.on}
+      <div class="bar">
+        <div class="days" role="group" aria-label="Day">
+          <button
+            class="step"
+            aria-label="The day before"
+            title="The day before"
+            onclick={() => health.setDate(addDays(date, -1))}
+          >
+            <span class="back"><Icon name="chevron" size={13} /></span>
+          </button>
+          <button
+            class="when"
+            title={atPresent ? friendlyDate(date) : 'Back to today'}
+            disabled={atPresent}
+            onclick={() => health.setDate(todayIso())}
+          >
+            {friendlyDate(date)}
+          </button>
+          <button
+            class="step"
+            aria-label="The day after"
+            title="The day after"
+            disabled={atPresent}
+            onclick={() => health.setDate(addDays(date, 1))}
+          >
+            <Icon name="chevron" size={13} />
+          </button>
+        </div>
+        <span class="grow"></span>
+        <button class="btn btn-primary" onclick={() => newMeal()}>
+          <Icon name="plus" size={14} /> Log a meal
         </button>
       </div>
-      <span class="grow"></span>
-      <button class="btn btn-primary" onclick={() => newMeal()}>
-        <Icon name="plus" size={14} /> Log a meal
-      </button>
-    </div>
+    {/if}
 
     <!-- Totals against targets -->
     <section class="card page-card" aria-labelledby="nut-totals">
@@ -769,11 +785,7 @@
   }
 
   /* ── A phone ────────────────────────────────────────────────────────
-     The day's stepper and "Log a meal" wrap rather than push each other off
-     the screen; the arrows, the day and the links are a finger's size. */
-  :global([data-phone]) .bar {
-    flex-wrap: wrap;
-  }
+     The chart window's arrows and the links are a finger's size. */
   :global([data-phone]) .days {
     flex: 1 1 200px;
     justify-content: space-between;
@@ -781,17 +793,6 @@
   :global([data-phone]) .step {
     width: 40px;
     height: 40px;
-  }
-  :global([data-phone]) .when {
-    flex: 1;
-    min-width: 0;
-    height: 40px;
-  }
-  :global([data-phone]) .bar .grow {
-    display: none;
-  }
-  :global([data-phone]) .bar .btn {
-    flex: 1 1 100%;
   }
   :global([data-phone]) .slot-head {
     flex-wrap: wrap;

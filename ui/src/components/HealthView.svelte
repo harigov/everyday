@@ -19,7 +19,6 @@
     HEALTH_RANGES,
     HEALTH_RANGE_VIEWS,
     health,
-    type HealthRange,
     type HealthView as Pane,
   } from '../lib/health.svelte'
   import { app } from '../lib/state.svelte'
@@ -27,6 +26,8 @@
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { longDate } from '../lib/format'
   import { todayIso } from '../lib/time'
+  import { inTopBar } from '../lib/topbar.svelte'
+  import { RANGE_LABELS, timeBar } from '../lib/healthbar'
   import EmptyState from './EmptyState.svelte'
   import HealthActivity from './HealthActivity.svelte'
   import HealthConditions from './HealthConditions.svelte'
@@ -54,13 +55,6 @@
     medications: 'Medications',
     conditions: 'Conditions',
     records: 'Records',
-  }
-
-  const RANGE_LABELS: Record<HealthRange, string> = {
-    week: 'Week',
-    month: 'Month',
-    quarter: '3 months',
-    year: 'Year',
   }
 
   const day = $derived(health.date || todayIso())
@@ -98,12 +92,28 @@
 
   // ── On a phone ───────────────────────────────────────────────────────
   //
-  // A workout, a condition or a document opened from its pane is a page of
-  // its own with a way back in its header (`PhoneBack`), so this view's
-  // heading and window step aside for it, and Android's back button closes
-  // it as the button does. Which of the three is open is the store's -- a
-  // link from another app opens one too -- so back is keyed off that, as
-  // the Calendar's is, rather than off a flag of its own.
+  // The heading and the stretch of time are the top bar's: the pane's name
+  // with the day or the period under it, the window's sizes behind the name,
+  // and the arrows beside it. Medications, Nutrition, Conditions and Records
+  // have an add button and say their own. A workout, a condition or a
+  // document opened from its pane is a page of its own with a way back in the
+  // bar, and Android's back button closes it as that does. Which of the three
+  // is open is the store's -- a link from another app opens one too -- so
+  // back is keyed off that, as the Calendar's is, rather than off a flag of
+  // its own.
+
+  inTopBar(() => {
+    const title = TITLES[view]
+    if (!app.supportsHealth || blank || !(view === 'today' || ranged)) return { title }
+    const bar = timeBar(view === 'today')
+    return {
+      title,
+      detail: bar.detail,
+      views: bar.views,
+      step: bar.step,
+      actions: [bar.today],
+    }
+  })
 
   /** Something opened from this pane's list is showing in its place. */
   const opened = $derived(
@@ -121,60 +131,57 @@
   )
 </script>
 
-<main
-  class="health"
-  class:opened
-  class:card-page={view !== 'records'}
-  style:--tint="var(--app-health)"
->
-  <header class="top" class:ranged>
-    <div class="pane-titles">
-      <h1 class="pane-title">{TITLES[view]}</h1>
-      {#if sub && !blank}<span class="pane-sub">{sub}</span>{/if}
-    </div>
-
-    {#if app.supportsHealth && !blank && (view === 'today' || ranged)}
-      <div class="tools">
-        {#if ranged}
-          <div class="filters" role="group" aria-label="How much time to show">
-            {#each HEALTH_RANGES as r (r)}
-              <button
-                class="filter"
-                class:on={health.range === r}
-                aria-pressed={health.range === r}
-                onclick={() => health.setRange(r)}
-              >
-                {RANGE_LABELS[r]}
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if !health.atPresent}
-          <button class="btn btn-outline today" onclick={() => health.goToday()}>Today</button>
-        {/if}
-        <div class="stepper" role="group" aria-label={ranged ? 'Range' : 'Day'}>
-          <button
-            class="step"
-            aria-label={ranged ? 'The one before' : 'The day before'}
-            title={ranged ? 'The one before' : 'The day before'}
-            onclick={() => health.step(-1)}
-          >
-            <span class="back"><Icon name="chevron" size={13} /></span>
-          </button>
-          <span class="stretch" aria-live="polite">{health.rangeLabel}</span>
-          <button
-            class="step"
-            aria-label={ranged ? 'The one after' : 'The day after'}
-            title={ranged ? 'The one after' : 'The day after'}
-            disabled={health.atPresent}
-            onclick={() => health.step(1)}
-          >
-            <Icon name="chevron" size={13} />
-          </button>
-        </div>
+<main class="health" class:card-page={view !== 'records'} style:--tint="var(--app-health)">
+  {#if !phone.on}
+    <header class="top">
+      <div class="pane-titles">
+        <h1 class="pane-title">{TITLES[view]}</h1>
+        {#if sub && !blank}<span class="pane-sub">{sub}</span>{/if}
       </div>
-    {/if}
-  </header>
+
+      {#if app.supportsHealth && !blank && (view === 'today' || ranged)}
+        <div class="tools">
+          {#if ranged}
+            <div class="filters" role="group" aria-label="How much time to show">
+              {#each HEALTH_RANGES as r (r)}
+                <button
+                  class="filter"
+                  class:on={health.range === r}
+                  aria-pressed={health.range === r}
+                  onclick={() => health.setRange(r)}
+                >
+                  {RANGE_LABELS[r]}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if !health.atPresent}
+            <button class="btn btn-outline today" onclick={() => health.goToday()}>Today</button>
+          {/if}
+          <div class="stepper" role="group" aria-label={ranged ? 'Range' : 'Day'}>
+            <button
+              class="step"
+              aria-label={ranged ? 'The one before' : 'The day before'}
+              title={ranged ? 'The one before' : 'The day before'}
+              onclick={() => health.step(-1)}
+            >
+              <span class="back"><Icon name="chevron" size={13} /></span>
+            </button>
+            <span class="stretch" aria-live="polite">{health.rangeLabel}</span>
+            <button
+              class="step"
+              aria-label={ranged ? 'The one after' : 'The day after'}
+              title={ranged ? 'The one after' : 'The day after'}
+              disabled={health.atPresent}
+              onclick={() => health.step(1)}
+            >
+              <Icon name="chevron" size={13} />
+            </button>
+          </div>
+        </div>
+      {/if}
+    </header>
+  {/if}
 
   {#if health.error}
     <div class="error problem" role="alert">
@@ -337,70 +344,6 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: var(--sp-2);
-  }
-
-  /* ── A phone ────────────────────────────────────────────────────────
-     The heading and its tools in two short rows rather than one long one,
-     which ran off the screen: the title with the stretch of time and its
-     two arrows, then the window's chips (and the way back to today, when
-     it is not today that is shown). The tools are the grid's own cells so
-     each can be put in its place. */
-  :global([data-phone]) .top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--sp-1) var(--sp-2);
-    height: auto;
-    padding: var(--sp-2) var(--sp-3);
-  }
-  :global([data-phone]) .top .pane-titles {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  /* The day's long date beside the stepper has two lines to say itself in. */
-  :global([data-phone]) .top :global(.pane-sub) {
-    white-space: normal;
-  }
-  :global([data-phone]) .tools {
-    display: contents;
-  }
-  :global([data-phone]) .stepper {
-    grid-column: 2;
-    grid-row: 1;
-    gap: 0;
-  }
-  :global([data-phone]) .step {
-    width: 40px;
-    height: 40px;
-  }
-  :global([data-phone]) .stretch {
-    min-width: 6.5em;
-    padding: 0 var(--sp-1);
-  }
-  :global([data-phone]) .filters {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    flex-wrap: nowrap;
-  }
-  :global([data-phone]) .filters .filter {
-    flex: 1;
-    justify-content: center;
-    min-height: 36px;
-    padding: 0 var(--sp-2);
-  }
-  /* On a row of its own under the chips, or under the heading where there are none. */
-  :global([data-phone]) .today {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-self: end;
-    height: 36px;
-  }
-  :global([data-phone]) .ranged .today {
-    grid-row: 3;
-  }
-  /* What was opened has its own heading with the way back in it. */
-  :global([data-phone]) .opened > .top {
-    display: none;
   }
 
   /* Every pane's page is a column as wide as the screen, with a thumb's

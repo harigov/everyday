@@ -12,7 +12,7 @@
 // (see `check.mjs`): the desktop is compared screen for screen, and a
 // scenario that cannot reach the screen shows the app's home instead.
 
-import { back, press, openSearch } from '../helpers.mjs'
+import { back, barAction, barView, menuRow, press, openSearch } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
@@ -41,6 +41,12 @@ const tab = (name) => async (ctx) => {
   const scope = ctx.page.locator('[role=dialog]')
   const within = (await scope.count()) > 0 ? scope : ctx.page
   await press(within.getByRole('tab', { name, exact: true }).first())
+  await ctx.settle()
+}
+
+/** Unread, All or Saved: the title's views on a phone, tabs over the list on a desktop. */
+const show = (name) => async (ctx) => {
+  await barView(ctx.page, name, () => tab(name)(ctx))
   await ctx.settle()
 }
 
@@ -117,18 +123,34 @@ const quick = (run) => async (ctx) => {
   ctx.page.setDefaultTimeout(8000)
   // Which tab of the list was last used is kept in the browser, and an earlier
   // scenario left it where it liked.
-  const unread = ctx.page.getByRole('tab', { name: 'Unread', exact: true }).first()
-  if (run && (await unread.count())) {
-    await press(unread)
-    await ctx.settle()
-  }
+  const unread = desktop()
+    ? ctx.page.getByRole('tab', { name: 'Unread', exact: true })
+    : ctx.page.locator('header.strip .names-button')
+  if (run && (await unread.count())) await show('Unread')(ctx)
   await run?.(ctx)
 }
 
 const scenarios = [
   { name: 'home' },
-  { name: 'home-all', run: tab('All') },
-  { name: 'home-saved', run: tab('Saved') },
+  { name: 'home-all', run: show('All') },
+  { name: 'home-saved', run: show('Saved') },
+  {
+    // Everything that narrows or orders the list, behind one button.
+    name: 'home-filter',
+    run: async (ctx) => {
+      await barAction(ctx.page, 'filter', 'Filter')
+      await ctx.settle()
+    },
+  },
+  {
+    // The title's menu: Unread, All, Saved.
+    name: 'home-views',
+    run: async (ctx) => {
+      if (desktop()) return
+      await press(ctx.page.locator('header.strip .names-button'))
+      await ctx.settle()
+    },
+  },
   {
     name: 'home-end',
     run: async ({ page, settle }) => {
@@ -169,7 +191,21 @@ const scenarios = [
     run: async (ctx) => {
       await openStory('last lighthouse keepers')(ctx)
       if (desktop()) return
-      await press(ctx.page.locator('.phone-bar').getByRole('button', { name: 'More' }))
+      await press(ctx.page.locator('header.strip [data-action="more"]'))
+      await ctx.settle()
+    },
+  },
+  {
+    // The ⋯ menu's "Reading settings": the sheet opens from it.
+    name: 'story-reading-settings',
+    run: async (ctx) => {
+      await openStory('last lighthouse keepers')(ctx)
+      if (desktop()) {
+        await press(ctx.page.getByRole('button', { name: 'Reading settings' }))
+      } else {
+        await press(ctx.page.locator('header.strip [data-action="more"]'))
+        await menuRow(ctx.page, 'Reading settings')
+      }
       await ctx.settle()
     },
   },
@@ -318,7 +354,7 @@ const scenarios = [
   {
     name: 'list-playing',
     run: async (ctx) => {
-      await tab('All')(ctx)
+      await show('All')(ctx)
       await press(ctx.page.getByRole('button', { name: /^Play$/ }).first())
       await ctx.settle(900)
     },
@@ -424,8 +460,21 @@ const scenarios = [
   {
     name: 'caught-up',
     run: async ({ page, settle }) => {
-      await press(page.getByRole('button', { name: 'Mark all read' }))
+      await barAction(page, 'mark-read', 'Mark all read', () =>
+        press(page.getByRole('button', { name: 'Mark all read' })),
+      )
       await settle()
+    },
+  },
+  {
+    // Last: the kind chosen is kept, and narrows every scenario after it.
+    name: 'home-filter-podcasts',
+    run: async (ctx) => {
+      await barAction(ctx.page, 'filter', 'Filter', () =>
+        press(ctx.page.getByRole('tab', { name: 'Podcasts', exact: true })),
+      )
+      if (!desktop()) await menuRow(ctx.page, 'Podcasts')
+      await ctx.settle()
     },
   },
 ]

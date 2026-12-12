@@ -18,7 +18,9 @@
   import { money, type MoneyView as Pane } from '../lib/money.svelte'
   import { formatMoney, monthLabel, thisMonth } from '../lib/money'
   import { plural } from '../lib/format'
+  import { SEP, type MenuItem } from '../lib/menu'
   import { details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
   import MoneyAccounts from './MoneyAccounts.svelte'
@@ -132,6 +134,163 @@
     }
   })
 
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // The heading, the month and the sync button are the top bar's on a phone,
+  // for every pane. A pane with a button of its own (a new rule, a new
+  // category) adds it with `alsoInTopBar` rather than drawing a header.
+
+  const accountItems = (): MenuItem[] => [
+    {
+      label: 'All accounts',
+      checked: money.accountFilter === null,
+      run: () => void money.setAccount(null),
+    },
+    ...money.visibleAccounts.map((a) => ({
+      label: `${a.name}${a.mask ? ` ··${a.mask}` : ''}`,
+      checked: money.accountFilter === a.id,
+      run: () => void money.setAccount(a.id),
+    })),
+  ]
+
+  const categoryItems = (): MenuItem[] => {
+    const groups = new Map<string, MenuItem[]>()
+    for (const c of money.activeCategories) {
+      const heading = c.group.trim() || 'Other'
+      const rows = groups.get(heading) ?? []
+      rows.push({
+        label: c.name,
+        checked: money.categoryFilter === c.id,
+        run: () => void money.setCategory(c.id),
+      })
+      groups.set(heading, rows)
+    }
+    return [
+      {
+        label: 'Any category',
+        checked: money.categoryFilter === null,
+        run: () => void money.setCategory(null),
+      },
+      {
+        label: 'No category',
+        checked: money.categoryFilter === 'none',
+        run: () => void money.setCategory('none'),
+      },
+      SEP,
+      ...[...groups].map(([label, items]) => ({ label, items })),
+    ]
+  }
+
+  const narrowing = $derived(
+    [
+      money.accountById(money.accountFilter)?.name,
+      money.categoryFilter === 'none'
+        ? 'No category'
+        : money.categoryFilter
+          ? money.categoryById(money.categoryFilter)?.name
+          : undefined,
+      money.query.trim() ? `“${money.query.trim()}”` : undefined,
+    ].filter((n): n is string => !!n),
+  )
+
+  const filterMenu = (): MenuItem[] => [
+    {
+      label: 'Account',
+      icon: 'wallet',
+      checked: money.accountFilter !== null,
+      items: accountItems(),
+    },
+    {
+      label: 'Category',
+      icon: 'tag',
+      checked: money.categoryFilter !== null,
+      items: categoryItems(),
+    },
+    SEP,
+    {
+      label: 'Clear the filters',
+      icon: 'close',
+      disabled: narrowing.length === 0,
+      run: () => {
+        if (money.query.trim() !== '') money.setQuery('')
+        if (money.categoryFilter !== null) void money.setCategory(null)
+        if (money.accountFilter !== null) void money.setAccount(null)
+      },
+    },
+  ]
+
+  /** "Nov 2026": the bar has little room for the long name. */
+  const shortMonth = $derived(
+    new Date(`${month}-01T00:00:00`).toLocaleDateString(undefined, {
+      month: 'short',
+      year: 'numeric',
+    }),
+  )
+
+  /** The pane's own line: what it counts, after the month where it has one. */
+  const barDetail = $derived.by(() => {
+    if (view !== 'transactions') return [monthly ? shortMonth : '', sub].filter(Boolean).join(' · ')
+    const page = money.page
+    const sums = (page?.sums ?? [])
+      .filter((s) => s.amount !== 0)
+      .map((s) => formatMoney(s.amount, s.currency, { sign: true }))
+    return [shortMonth, ...narrowing, page ? String(page.total) : '', ...sums]
+      .filter(Boolean)
+      .join(' · ')
+  })
+
+  // A transaction opened over the list, and the ticked rows, have bars of
+  // their own: `MoneyTxnDetail` and `MoneyTransactions`.
+  inTopBar(() => ({
+    title: TITLES[view],
+    detail: blank ? undefined : barDetail,
+    step:
+      monthly && !blank
+        ? {
+            prev: { label: 'The month before', run: () => void money.shiftMonth(-1) },
+            next: {
+              label: 'The month after',
+              run: () => void money.shiftMonth(1),
+              disabled: atNow,
+            },
+          }
+        : undefined,
+    actions: blank
+      ? []
+      : [
+          view === 'transactions' &&
+            money.visibleAccounts.some((a) => !a.linkId) && {
+              id: 'add',
+              label: 'Add',
+              icon: 'plus',
+              primary: true,
+              run: () => money.openAdd(),
+            },
+          view === 'transactions' && {
+            id: 'filter',
+            label: 'Filter',
+            icon: 'filter',
+            on: narrowing.length > 0,
+            menu: filterMenu,
+          },
+          money.links.length > 0 && {
+            id: 'sync',
+            label: money.syncing ? 'Syncing' : 'Sync every bank now',
+            icon: 'refresh',
+            busy: money.syncing,
+            disabled: money.syncing,
+            run: () => void money.syncNow(),
+          },
+          monthly &&
+            !atNow && {
+              id: 'now',
+              label: 'This month',
+              icon: 'calendar',
+              run: () => void money.setMonth(thisMonth()),
+            },
+        ],
+  }))
+
   function connect() {
     if (keysMissing) money.setView('accounts')
     else void money.connectBank()
@@ -145,59 +304,62 @@
   style:--tint={money.accent}
 >
   <div class="pane">
-    <header class="top">
-      <div class="pane-titles">
-        <h1 class="pane-title">{title}</h1>
-        <!-- Always drawn, even when empty, so a one-line title does not sit
-             lower than a two-line one as the panes change. -->
-        {#if !blank}<span class="pane-sub">{sub || '\u00a0'}</span>{/if}
-      </div>
+    <!-- A phone has these in its top bar: `inTopBar`, above. -->
+    {#if !phone.on}
+      <header class="top">
+        <div class="pane-titles">
+          <h1 class="pane-title">{title}</h1>
+          <!-- Always drawn, even when empty, so a one-line title does not sit
+               lower than a two-line one as the panes change. -->
+          {#if !blank}<span class="pane-sub">{sub || '\u00a0'}</span>{/if}
+        </div>
 
-      <div class="tools">
-        {#if monthly && !blank}
-          <div class="months" role="group" aria-label="Month">
+        <div class="tools">
+          {#if monthly && !blank}
+            <div class="months" role="group" aria-label="Month">
+              <button
+                class="step"
+                aria-label="The month before"
+                title="The month before (←)"
+                onclick={() => void money.shiftMonth(-1)}
+              >
+                <span class="back"><Icon name="chevron" size={13} /></span>
+              </button>
+              <button
+                class="month"
+                title={atNow ? monthLabel(month) : 'Back to this month (T)'}
+                disabled={atNow}
+                onclick={() => void money.setMonth(thisMonth())}
+              >
+                {monthLabel(month)}
+              </button>
+              <button
+                class="step"
+                aria-label="The month after"
+                title="The month after (→)"
+                disabled={atNow}
+                onclick={() => void money.shiftMonth(1)}
+              >
+                <Icon name="chevron" size={13} />
+              </button>
+            </div>
+          {/if}
+          {#if money.links.length > 0}
             <button
-              class="step"
-              aria-label="The month before"
-              title="The month before (←)"
-              onclick={() => void money.shiftMonth(-1)}
+              class="round"
+              class:spinning={money.syncing}
+              title={money.syncing ? 'Syncing…' : 'Sync every bank now (R)'}
+              aria-label={money.syncing ? 'Syncing' : 'Sync every bank now'}
+              aria-busy={money.syncing}
+              disabled={money.syncing}
+              onclick={() => void money.syncNow()}
             >
-              <span class="back"><Icon name="chevron" size={13} /></span>
+              <Icon name="refresh" size={16} />
             </button>
-            <button
-              class="month"
-              title={atNow ? monthLabel(month) : 'Back to this month (T)'}
-              disabled={atNow}
-              onclick={() => void money.setMonth(thisMonth())}
-            >
-              {monthLabel(month)}
-            </button>
-            <button
-              class="step"
-              aria-label="The month after"
-              title="The month after (→)"
-              disabled={atNow}
-              onclick={() => void money.shiftMonth(1)}
-            >
-              <Icon name="chevron" size={13} />
-            </button>
-          </div>
-        {/if}
-        {#if money.links.length > 0}
-          <button
-            class="round"
-            class:spinning={money.syncing}
-            title={money.syncing ? 'Syncing…' : 'Sync every bank now (R)'}
-            aria-label={money.syncing ? 'Syncing' : 'Sync every bank now'}
-            aria-busy={money.syncing}
-            disabled={money.syncing}
-            onclick={() => void money.syncNow()}
-          >
-            <Icon name="refresh" size={16} />
-          </button>
-        {/if}
-      </div>
-    </header>
+          {/if}
+        </div>
+      </header>
+    {/if}
 
     {#if blank}
       <EmptyState lead="Connect a bank or import a file.">
@@ -380,10 +542,8 @@
   }
 
   /* ── A phone ──────────────────────────────────────────────────────────
-     Two rows: the title, with what is under it, and the sync button; then
-     the month, as wide as the screen with arrows a finger can hit. A
-     transaction opened is a page laid over the list (which keeps its place,
-     out of sight under it). */
+     A transaction opened is a page laid over the list (which keeps its
+     place, out of sight under it). */
   :global([data-phone]) .money {
     position: relative;
   }
@@ -396,36 +556,8 @@
     z-index: 3;
     width: auto;
   }
-  :global([data-phone]) .top {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: 56px;
-    padding: var(--sp-1) var(--sp-3) var(--sp-1);
-    gap: var(--sp-1) var(--sp-2);
-  }
-  /* The tools' own box goes, so the month and the sync button are the row's
-     to arrange. */
-  :global([data-phone]) .tools {
-    display: contents;
-  }
-  :global([data-phone]) .round {
-    order: 2;
-    width: 44px;
-    height: 44px;
-    margin-right: calc(var(--sp-2) * -1);
-  }
-  :global([data-phone]) .months {
-    order: 3;
-    flex: 1 1 100%;
-    justify-content: space-between;
-  }
-  :global([data-phone]) .step {
-    width: 44px;
-    height: 40px;
-  }
-  :global([data-phone]) .month {
-    flex: 1;
-    height: 40px;
+  :global([data-phone]) .pane {
+    padding-top: var(--sp-2);
   }
   :global([data-phone]) .note {
     padding: var(--sp-2) var(--sp-4);

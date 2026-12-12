@@ -52,7 +52,7 @@
   // ── On a phone ───────────────────────────────────────────────────────
   //
   // The list is home, and a story opened from it is a page over it, with a
-  // way back (`PhoneBack`, in the story's own header) and Android's back
+  // way back (in the top bar, from `StoryView`) and Android's back
   // button to the same end. Judged by the story rather than by a flag set
   // where a row is pressed, since a story is also opened from History, from
   // Recommended and by the assistant. The list stays where it is underneath,

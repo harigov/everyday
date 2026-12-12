@@ -26,6 +26,7 @@
   import { closesOnBack, details, phone } from '../lib/phone.svelte'
   import { sidebar } from '../lib/sidebar.svelte'
   import { menu } from '../lib/menu.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { KINDS_BY_APP } from '../lib/trash.svelte'
   import { purposeItems } from '../lib/menus'
@@ -323,6 +324,115 @@
     ])
   }
 
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // The home list's header, and the chips that said what was narrowing it,
+  // are the top bar's: the name (the tag or kind, when one is chosen) and how
+  // many, a + for a note, and one button for the kind, tag, goal or area and
+  // the order. Only the home speaks for it: the drawer is this component too.
+
+  /** What is narrowing the list, as the person would name it. */
+  const narrowing = $derived({
+    tag: notes.tag ? `#${notes.tag}` : null,
+    kind: notes.origin ? originLabel(notes.origin, agent.displayName) : null,
+    area: notes.area ? (purposeStore.area(notes.area)?.name ?? 'Goal or area') : null,
+  })
+  const narrowed = $derived(!!(narrowing.tag || narrowing.kind || narrowing.area))
+
+  function filterMenu(): MenuItem[] {
+    const sortedTags = [...notes.tags].sort((a, b) =>
+      a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }),
+    )
+    return tidyMenu([
+      ...(notes.mixed || notes.origin
+        ? kinds.map((k) => ({
+            label: k.label,
+            hint: k.count.toLocaleString(),
+            checked: notes.origin === k.key,
+            run: () => notes.setOrigin(k.key),
+          }))
+        : []),
+      SEP,
+      ...(notes.tags.length > 0 || notes.tag
+        ? [
+            {
+              label: 'Tag',
+              icon: 'tag' as const,
+              checked: !!notes.tag,
+              items: sortedTags.map((t) => ({
+                label: t.tag,
+                hint: t.count.toLocaleString(),
+                checked: sameTag(t.tag, notes.tag),
+                run: () => void notes.setTag(sameTag(t.tag, notes.tag) ? null : t.tag),
+              })),
+            },
+          ]
+        : []),
+      ...(areaChips.length > 0
+        ? [
+            {
+              label: 'Goal or area',
+              icon: 'compass' as const,
+              checked: !!notes.area,
+              items: areaChips.map((a) => ({
+                label: a.name,
+                hint: a.count.toLocaleString(),
+                checked: notes.area === a.id,
+                run: () => notes.setArea(notes.area === a.id ? null : a.id),
+              })),
+            },
+          ]
+        : []),
+      {
+        label: 'Sort by',
+        icon: 'list' as const,
+        items: SORTS.map((s) => ({
+          label: s.label,
+          checked: notes.sort === s.value,
+          run: () => void notes.setSort(s.value),
+        })),
+      },
+      SEP,
+      {
+        label: 'Clear the filters',
+        icon: 'close' as const,
+        disabled: !narrowed,
+        run: () => {
+          notes.setOrigin(null)
+          notes.setArea(null)
+          void notes.setTag(null)
+        },
+      },
+    ])
+  }
+
+  inTopBar(() => {
+    if (!phoneHome) return null
+    const [first, ...rest] = [narrowing.tag, narrowing.kind, narrowing.area].filter(Boolean)
+    return {
+      title: first ?? 'Notes',
+      detail: searching
+        ? plural(notes.results.length, 'result')
+        : [plural(notes.visible.length, 'note'), ...rest].join(' · '),
+      actions: [
+        { id: 'new', label: 'New note', icon: 'plus', primary: true, run: () => void start() },
+        { id: 'filter', label: 'Filter', icon: 'filter', on: narrowed, menu: filterMenu },
+        noteTemplates.length > 0 && {
+          id: 'template',
+          label: 'New note from template',
+          icon: 'layers',
+          menu: templateItems,
+        },
+        meetings.canRecord && {
+          id: 'record',
+          label: 'Record a call',
+          icon: 'mic',
+          run: () => (recordSheet = true),
+        },
+      ],
+    }
+  })
+
   async function remove() {
     const note = pendingDelete
     pendingDelete = null
@@ -343,92 +453,7 @@
   onscroll={phoneHome ? () => scroller && (memory.top = scroller.scrollTop) : undefined}
   oncontextmenu={(e) => menu.show(e, navMenu())}
 >
-  {#if phoneHome}
-    <!-- The app's page on a phone: its name, how many, and the buttons that
-         start a note. What narrows the list is in the drawer. -->
-    <header class="phonetop">
-      <div class="pane-titles">
-        <h1 class="pane-title">Notes</h1>
-        <span class="pane-sub">
-          {#if searching}
-            {plural(notes.results.length, 'result')}
-          {:else}
-            {heading}
-          {/if}
-        </span>
-      </div>
-      {#if meetings.canRecord}
-        <button
-          class="side-add"
-          title="Record a call"
-          aria-label="Record a call"
-          onclick={() => (recordSheet = true)}
-        >
-          <Icon name="mic" size={17} />
-        </button>
-      {/if}
-      {#if noteTemplates.length}
-        <button
-          class="side-add"
-          title="New note from template"
-          aria-label="New note from template"
-          aria-haspopup="menu"
-          onclick={pickTemplate}
-        >
-          <Icon name="layers" size={17} />
-        </button>
-      {/if}
-      <button
-        class="side-add primary"
-        title="New note"
-        aria-label="New note"
-        onclick={() => void start()}
-      >
-        <Icon name="plus" size={20} weight={2} />
-      </button>
-    </header>
-
-    <!-- What is narrowing the list, with a way to let it go: the choosing is
-         in the drawer, and a list that is short for a reason nobody can see
-         reads as a list that has lost notes. -->
-    {#if !searching && (notes.origin || notes.tag || notes.area)}
-      <div class="active" role="group" aria-label="Narrowed to">
-        {#if notes.area}
-          {@const area = purposeStore.area(notes.area)}
-          <button
-            class="tagchip on"
-            aria-label="Showing {area?.name ?? 'one goal or area'}: show every note"
-            onclick={() => notes.setArea(null)}
-          >
-            {area?.name ?? 'Goal or area'}
-            <Icon name="close" size={12} weight={1.8} />
-          </button>
-        {/if}
-        {#if notes.origin}
-          <button
-            class="tagchip on"
-            aria-label="Showing {originLabel(notes.origin, agent.displayName)}: show every kind"
-            onclick={() => notes.setOrigin(null)}
-          >
-            <Icon name={ORIGIN_ICONS[notes.origin]} size={13} />
-            {originLabel(notes.origin, agent.displayName)}
-            <Icon name="close" size={12} weight={1.8} />
-          </button>
-        {/if}
-        {#if notes.tag}
-          {@const tag = notes.tag}
-          <button
-            class="tagchip on"
-            aria-label="Showing notes tagged {tag}: show every note"
-            onclick={() => void notes.setTag(null)}
-          >
-            <span class="hash">#</span>{tag}
-            <Icon name="close" size={12} weight={1.8} />
-          </button>
-        {/if}
-      </div>
-    {/if}
-  {:else}
+  {#if !phoneHome}
     <div class="side-head">
       <span class="eyebrow">
         {#if searching}
@@ -1042,22 +1067,7 @@
   /* The list is the app's page. Its tail clears the floating assistant
      button, and a row is the width of the screen. */
   .home {
-    padding: 0 var(--sp-2) var(--fab-clear);
-  }
-  .phonetop {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-1);
-    padding: var(--sp-2) var(--sp-1) var(--sp-2) var(--sp-2);
-  }
-  .side-add.primary {
-    width: 40px;
-    height: 40px;
-    background: color-mix(in oklab, var(--accent) 14%, transparent);
-    color: var(--accent);
-  }
-  .side-add.primary:active {
-    background: color-mix(in oklab, var(--accent) 24%, transparent);
+    padding: var(--sp-2) var(--sp-2) var(--fab-clear);
   }
   .home .side-row:active {
     background: var(--bg-hover);
@@ -1068,16 +1078,6 @@
   .home .hint {
     padding-inline: var(--sp-2);
   }
-  .active {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-2);
-    padding: 0 var(--sp-2) var(--sp-1);
-  }
-  .active .tagchip {
-    height: 34px;
-  }
-
   /* Chips a finger can hit, in the drawer and on the page. */
   :global([data-phone]) .tagchip {
     height: 34px;

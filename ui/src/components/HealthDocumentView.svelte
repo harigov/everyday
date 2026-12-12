@@ -21,11 +21,12 @@
   import { docKindName } from '../lib/health'
   import { dateFormat, humanBytes } from '../lib/format'
   import { startOfDay } from '../lib/time'
+  import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { ConditionId, DocFile, DocKind } from '../lib/types'
   import HealthLabReview from './HealthLabReview.svelte'
   import Icon from './Icon.svelte'
   import PdfView from './PdfView.svelte'
-  import PhoneBack from './PhoneBack.svelte'
 
   const KINDS: DocKind[] = [
     'labReport',
@@ -235,16 +236,35 @@
   const entries = $derived(doc ? (allEntries ? doc.fhir : doc.fhir.slice(0, FEW)) : [])
 
   const conditions = $derived(health.conditions)
+
+  // The title stays in the page's own large type; the bar has the way back and Delete.
+  inTopBar(() =>
+    doc
+      ? {
+          back: { label: 'Records', run: () => health.openDocument(null) },
+          actions: [
+            {
+              id: 'delete',
+              label: 'Delete this document',
+              icon: 'trash',
+              danger: true,
+              run: () => health.deleteDocument(doc),
+            },
+          ],
+        }
+      : null,
+  )
 </script>
 
 {#if doc}
   <div class="doc">
     <header class="top">
-      <PhoneBack onclick={() => health.openDocument(null)} label="Records" />
-      <button class="back desktop-only" onclick={() => health.openDocument(null)}>
-        <span class="flip"><Icon name="chevron" size={13} /></span>
-        Records
-      </button>
+      {#if !phone.on}
+        <button class="back" onclick={() => health.openDocument(null)}>
+          <span class="flip"><Icon name="chevron" size={13} /></span>
+          Records
+        </button>
+      {/if}
       <div class="pane-titles">
         <h2 class="pane-title">{doc.title || 'Untitled document'}</h2>
         <span class="pane-sub">
@@ -252,13 +272,15 @@
             {doc.provider}{/if}
         </span>
       </div>
-      <button
-        class="btn btn-ghost-danger btn-outline btn-sm"
-        onclick={() => health.deleteDocument(doc)}
-      >
-        <Icon name="trash" size={13} />
-        Delete…
-      </button>
+      {#if !phone.on}
+        <button
+          class="btn btn-ghost-danger btn-outline btn-sm"
+          onclick={() => health.deleteDocument(doc)}
+        >
+          <Icon name="trash" size={13} />
+          Delete…
+        </button>
+      {/if}
     </header>
 
     <div class="cols" class:review={pending > 0} class:single={!file}>
@@ -733,23 +755,13 @@
   }
 
   /* ── A phone ────────────────────────────────────────────────────────
-     A page of its own: the way back and Delete across the top, the title
-     under them, the document as tall as a phone's screen allows, and the
-     details a finger can fill in. */
+     A page of its own: the title across the top, the document as tall as
+     a phone's screen allows, and the details a finger can fill in. */
   :global([data-phone]) .top {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0 var(--sp-2);
-    padding: var(--sp-1) var(--sp-3) var(--sp-2);
+    padding: var(--sp-4) var(--sp-3) var(--sp-2);
   }
   :global([data-phone]) .top .pane-titles {
-    grid-column: 1 / -1;
-    grid-row: 2;
     padding-inline: var(--sp-2);
-  }
-  :global([data-phone]) .top .btn {
-    grid-column: 3;
-    grid-row: 1;
   }
   :global([data-phone]) .top .pane-title {
     white-space: normal;

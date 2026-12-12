@@ -7,7 +7,7 @@
 // height of the whole page first (`tall`), which puts every card, tile and
 // figure in front of it.
 
-import { press } from '../helpers.mjs'
+import { barAction, barView, menuRow, press } from '../helpers.mjs'
 
 /** Make the window as tall as the page's scroller, so all of it is checked. */
 async function tall(page, selector = '.overview .body') {
@@ -23,13 +23,13 @@ async function tall(page, selector = '.overview .body') {
 }
 
 const brief = async ({ page, settle }) => {
-  await press(page.getByRole('tab', { name: 'Brief' }))
+  await barView(page, 'Brief', () => press(page.getByRole('tab', { name: 'Brief' })))
   await settle(700)
 }
 
 const kind = (name) => async (ctx) => {
   await brief(ctx)
-  await press(ctx.page.getByRole('button', { name, exact: true }))
+  await barView(ctx.page, name, () => press(ctx.page.getByRole('button', { name, exact: true })))
   await ctx.settle(700)
 }
 
@@ -37,18 +37,22 @@ const kind = (name) => async (ctx) => {
  *  button: the same things are buttons in the header. */
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
-/** The page's tools: on a phone behind its options button, in a menu. */
+/** The page's tools: on a phone behind the top bar's ⋯, in a menu. */
 const options = async ({ page, settle }) => {
-  await press(page.getByRole('button', { name: 'Page options' }))
+  await press(page.locator('header.strip [data-action="more"]'))
   await settle()
 }
+
+/** The Add button: in the top bar on a phone. */
+const add = ({ page }) =>
+  barAction(page, 'add', 'Add', () => press(page.getByRole('button', { name: 'Add', exact: true })))
 
 const arrange = async (ctx) => {
   if (desktop()) {
     await press(ctx.page.getByRole('button', { name: 'Arrange' }))
   } else {
     await options(ctx)
-    await press(ctx.page.getByRole('menuitem', { name: 'Arrange this page' }))
+    await menuRow(ctx.page, 'Arrange this page')
   }
   await ctx.settle()
 }
@@ -95,7 +99,7 @@ const scenarios = [
         await press(ctx.page.getByRole('button', { name: 'Log a habit' }))
       } else {
         await options(ctx)
-        await press(ctx.page.getByRole('menuitem', { name: 'Log a habit…' }))
+        await menuRow(ctx.page, 'Log a habit…')
       }
       await ctx.settle()
     },
@@ -103,7 +107,7 @@ const scenarios = [
   {
     name: 'add',
     run: async ({ page, settle }) => {
-      await press(page.getByRole('button', { name: 'Add', exact: true }))
+      await add({ page })
       await settle()
     },
   },
@@ -111,7 +115,7 @@ const scenarios = [
     // A card picked, and the page asking where it goes.
     name: 'placing',
     run: async ({ page, settle }) => {
-      await press(page.getByRole('button', { name: 'Add', exact: true }))
+      await add({ page })
       await settle()
       await press(page.locator('.tile').first())
       await settle()

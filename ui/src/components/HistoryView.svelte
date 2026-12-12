@@ -33,6 +33,8 @@
   import { app } from '../lib/state.svelte'
   import type { Consumption } from '../lib/types'
   import { upnext } from '../lib/upnext.svelte'
+  import { phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
@@ -105,15 +107,21 @@
     pending = null
     if (doomed) void upnext.forget(doomed.id)
   }
+
+  // A phone's header is its top bar.
+  inTopBar(() => ({ title: 'History', detail: sub }))
 </script>
 
 <main class="page" style:--tint={feed.accent}>
-  <div class="top">
-    <div class="pane-titles">
-      <span class="pane-title">History</span>
-      {#if sub}<span class="pane-sub">{sub}</span>{/if}
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <div class="top">
+      <div class="pane-titles">
+        <span class="pane-title">History</span>
+        {#if sub}<span class="pane-sub">{sub}</span>{/if}
+      </div>
     </div>
-  </div>
+  {/if}
 
   {#if upnext.historyError}
     <p class="hint wait" role="alert">{upnext.historyError}</p>
@@ -415,10 +423,6 @@
      no pointer to bring them up -- and each is a finger's size. */
   :global([data-phone]) .page {
     min-width: 0;
-  }
-  :global([data-phone]) .top {
-    padding-right: var(--sp-3);
-    padding-left: var(--sp-4);
   }
   :global([data-phone]) .title {
     padding: 7px 0;

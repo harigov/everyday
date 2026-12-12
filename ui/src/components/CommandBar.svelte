@@ -64,11 +64,16 @@
   let {
     folded = $bindable(false),
     typing = $bindable(false),
+    buttonless = false,
   }: {
     folded?: boolean
     /** The field is in use: typed in, its list open -- not only holding a
      *  search that is in effect. */
     typing?: boolean
+    /** On a phone, no button while the bar is folded: the screen that is open
+     *  has the room (`TopBarSpec.back` and `.search`). A kept search folds
+     *  away as well, and is back with its list. */
+    buttonless?: boolean
   } = $props()
 
   const mac = appleKeyboard
@@ -106,7 +111,7 @@
    * effect. A search that narrows the list keeps the field out, so a
    * shortened list always shows what shortened it -- and the way to clear it.
    */
-  const shut = $derived(phone.on && mode === null && !search?.query)
+  const shut = $derived(phone.on && mode === null && (buttonless || !search?.query))
   $effect(() => {
     folded = shut
     typing = phone.on && mode !== null
@@ -486,7 +491,7 @@
   onfocusout={onFocusOut}
   bind:this={wrapper}
 >
-  {#if shut}
+  {#if shut && !buttonless}
     <!-- The field stays in the page, out of sight, so `/` and Ctrl/Cmd+K
          from a keyboard still find it (`[data-search]`); this is what a
          finger presses. Focusing in the tap itself is what lets a phone
@@ -527,7 +532,7 @@
       oninput={(e) => type(e.currentTarget.value)}
       onkeydown={onKeydown}
     />
-    {#if !commanding && search && search.query}
+    {#if !shut && !commanding && search && search.query}
       <button
         class="clear"
         aria-label="Clear the search"
@@ -786,6 +791,8 @@
   }
   .bar.shut .field {
     position: absolute;
+    /* Inwards from the screen's edge, which the bar can be at. */
+    right: 0;
     width: 1px;
     height: 1px;
     flex: none;

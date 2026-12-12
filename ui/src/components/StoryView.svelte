@@ -55,7 +55,6 @@
   } from '../lib/feed'
   import { mediaUrl } from '../lib/api'
   import { dateFormat } from '../lib/format'
-  import { menu } from '../lib/menu.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { openExternal } from '../lib/open-external'
   import { phone } from '../lib/phone.svelte'
@@ -65,10 +64,10 @@
   import { reading as readingPrefs } from '../lib/reading.svelte'
   import { app } from '../lib/state.svelte'
   import { upnext } from '../lib/upnext.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import type { ContentRef, Story, StoryId } from '../lib/types'
   import EpisodeActions from './EpisodeActions.svelte'
   import Icon from './Icon.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import ReadingSettings from './ReadingSettings.svelte'
   import SourceIcon from './SourceIcon.svelte'
   import SourceSettings from './SourceSettings.svelte'
@@ -406,18 +405,14 @@
   // ── On a phone ────────────────────────────────────────────────────────
   //
   // A row of buttons with words is a desktop's toolbar. A phone's header is
-  // the way back, and the two things done most -- keep it, and have done with
-  // it -- as buttons; the rest are one press away in the menu, where they have
+  // its top bar: the way back, the two things done most -- keep it, and have
+  // done with it -- as buttons, and the rest in the ⋯ menu, where they have
   // room for their words.
 
   /** Where the way back goes: what the list was called. */
   const listName = $derived(scopeTitle(feed.scope, feed.sources, feed.kind))
 
-  function moreMenu(e: MouseEvent) {
-    if (menu.at) {
-      menu.close()
-      return
-    }
+  function moreItems(): MenuItem[] {
     const items: (MenuItem | false)[] = [
       !!story.url && {
         label: 'Open original',
@@ -470,44 +465,39 @@
         run: () => void feed.deleteStories([story.id], { advance: false }),
       },
     ]
-    menu.show(e, tidyMenu(items))
+    return tidyMenu(items)
   }
+
+  // The page says its own name in large type, so the bar has no title.
+  // Closing clears the store's story a moment before this page is gone.
+  inTopBar(() =>
+    feed.story === null
+      ? null
+      : {
+          back: { label: listName, run: () => feed.close() },
+          actions: [
+            {
+              id: 'save',
+              label: story.saved ? 'Saved' : 'Save',
+              icon: 'star',
+              on: story.saved,
+              run: () => void feed.toggleSaved(story.id),
+            },
+            {
+              id: 'read',
+              label: story.read ? 'Mark unread' : 'Mark read',
+              icon: 'tick',
+              run: () => void feed.toggleRead(story.id),
+            },
+          ],
+          more: moreItems,
+        },
+  )
 </script>
 
 <article class="story">
-  {#if phone.on}
-    <div class="toolbar-row phone-bar" role="toolbar" aria-label="Story actions">
-      <PhoneBack onclick={() => feed.close()} label={listName} />
-      <span class="spacer"></span>
-      <button
-        class="pbtn"
-        class:on={story.saved}
-        aria-pressed={story.saved}
-        aria-label={story.saved ? 'Saved' : 'Save'}
-        onclick={() => void feed.toggleSaved(story.id)}
-      >
-        <Icon name="star" size={20} filled={story.saved} />
-      </button>
-      <button
-        class="pbtn"
-        aria-label={story.read ? 'Mark unread' : 'Mark read'}
-        title={story.read ? 'Mark unread' : 'Mark read'}
-        onclick={() => void feed.toggleRead(story.id)}
-      >
-        <Icon name="tick" size={20} />
-      </button>
-      <button
-        class="pbtn"
-        data-menu-trigger
-        aria-label="More"
-        aria-haspopup="menu"
-        aria-expanded={menu.at !== null}
-        onclick={moreMenu}
-      >
-        <Icon name="more" size={20} />
-      </button>
-    </div>
-  {:else}
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
     <div class="toolbar-row" role="toolbar" aria-label="Story actions">
       <button
         class="back"
@@ -977,29 +967,6 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* The header: the way back, then keeping and finishing with it as buttons a
-     finger can hit, and the menu. */
-  :global([data-phone]) .toolbar-row.phone-bar {
-    flex-wrap: nowrap;
-    gap: 0;
-    min-height: 52px;
-    padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-1);
-  }
-  .pbtn {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    color: var(--fg-muted);
-  }
-  .pbtn:active {
-    background: var(--bg-hover);
-  }
-  .pbtn.on {
-    color: var(--star);
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;

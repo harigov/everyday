@@ -14,14 +14,15 @@
 // (see `check.mjs`): the desktop is compared screen for screen, and a
 // scenario that cannot reach the screen shows the app's home instead.
 
-import { back, press } from '../helpers.mjs'
+import { back, barAction, barView, press } from '../helpers.mjs'
 
 const desktop = () => globalThis.PHONE_CHECK_DESKTOP === true
 
+/** Day, week or month: from the title's menu on a phone. */
 const showView =
   (name) =>
   async ({ page, settle }) => {
-    await press(page.getByRole('button', { name: `${name} view` }))
+    await barView(page, name, () => press(page.getByRole('button', { name: `${name} view` })))
     await settle()
   }
 
@@ -38,18 +39,20 @@ const openTeamSync = openEvent('Team sync')
 
 const openEditor = async (ctx) => {
   await openTeamSync(ctx)
-  await press(ctx.page.getByRole('button', { name: 'Edit', exact: true }))
+  await barAction(ctx.page, 'edit', 'Edit', () =>
+    press(ctx.page.getByRole('button', { name: 'Edit', exact: true })),
+  )
   await ctx.settle(700)
 }
 
-/** "New event" from the header: phone only. */
+/** "New event" from the top bar: phone only. */
 const startNew = async ({ page, settle }) => {
-  await press(page.getByRole('button', { name: 'New event' }))
+  await barAction(page, 'new', 'New event')
   await settle()
 }
 
 const openNotScheduled = async ({ page, settle }) => {
-  await press(page.getByRole('button', { name: /Not scheduled/ }))
+  await barAction(page, 'unscheduled', 'Not scheduled')
   await settle()
 }
 
@@ -96,6 +99,36 @@ export default {
       },
     },
 
+    // The title's menu of views, and Today after moving away from it.
+    {
+      name: 'views',
+      run: async ({ page, settle }) => {
+        if (desktop()) return
+        await press(page.locator('header.strip .names-button'))
+        await settle()
+      },
+    },
+    {
+      name: 'more',
+      run: async ({ page, settle }) => {
+        if (desktop()) return
+        await press(page.locator('header.strip [data-action="more"]'))
+        await settle()
+      },
+    },
+    {
+      name: 'month-today',
+      run: async (ctx) => {
+        await showView('Month')(ctx)
+        await press(ctx.page.getByRole('button', { name: 'Previous', exact: true }))
+        await ctx.settle()
+        await barAction(ctx.page, 'today', 'Today', () =>
+          press(ctx.page.getByRole('button', { name: 'Today', exact: true })),
+        )
+        await ctx.settle()
+      },
+    },
+
     // An event opened over the day, and back to it.
     { name: 'event', run: openTeamSync },
     {
@@ -134,7 +167,9 @@ export default {
       run: async (ctx) => {
         await openEditor(ctx)
         // A series: saving asks which part, in place.
-        await press(ctx.page.getByRole('button', { name: /^Save/ }).first())
+        await barAction(ctx.page, 'save', 'Save', () =>
+          press(ctx.page.getByRole('button', { name: /^Save/ }).first()),
+        )
         await ctx.settle()
       },
     },

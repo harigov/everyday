@@ -47,6 +47,7 @@
   import { panels } from '../lib/panels.svelte'
   import { todo } from '../lib/todo.svelte'
   import { details, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { describeRecurrence } from '../lib/recurrence'
   import BlockProposalDetail from './BlockProposalDetail.svelte'
   import ChoiceDialog from './ChoiceDialog.svelte'
@@ -54,7 +55,6 @@
   import Icon from './Icon.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import MeetingBriefView from './MeetingBriefView.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import TrackNow from './TrackNow.svelte'
   import { settledBrief } from '../lib/meetingbrief'
   import RepeatField from './RepeatField.svelte'
@@ -347,6 +347,62 @@
     calendar.selection = null
     calendar.closeProposal()
   }
+
+  // A phone shows these over the grid with the way back in its top bar, and
+  // Edit and Delete beside it rather than as two big buttons on the page. A
+  // proposal and the editor have a bar of their own.
+  inTopBar(() => {
+    if (calendar.selectedProposal || calendar.draft) return null
+    const back = { label: 'Calendar', run: putAway }
+    if (block) {
+      return {
+        back,
+        actions: [
+          {
+            id: 'delete',
+            label: 'Delete',
+            icon: 'trash' as const,
+            danger: true,
+            run: () => askDeleteBlock(block),
+          },
+        ],
+      }
+    }
+    if (event) {
+      const edit = calendar.editing?.id === event.id ? calendar.editing : null
+      if (edit?.status === 'ready' && edit.event.own) return null
+      const writable = calendar.calendarOf(event.calendarId)?.access === 'writable'
+      return {
+        back,
+        actions: [
+          writable && {
+            id: 'edit',
+            label: 'Edit',
+            icon: 'pencil' as const,
+            disabled:
+              edit?.status === 'loading' ||
+              (edit?.status === 'ready' && !edit.event.own) ||
+              event.own === false ||
+              calendar.moves.has(event.id),
+            run: () => calendar.editEvent(event.id),
+          },
+          writable && {
+            id: 'delete',
+            label: checking ? 'Checking…' : 'Delete',
+            icon: 'trash' as const,
+            danger: true,
+            disabled: checking,
+            run: () => void askDeleteEvent(event),
+          },
+        ],
+      }
+    }
+    if (!details.isOpen('calendar')) return null
+    return {
+      title: 'Not scheduled',
+      back: { label: 'Calendar', run: () => details.close('calendar') },
+    }
+  })
 </script>
 
 <aside class="rail">
@@ -374,7 +430,6 @@
       oncontextmenu={(e) => menu.show(e, blockMenu(block))}
     >
       <header class="phead">
-        <PhoneBack onclick={putAway} label="Calendar" />
         <span class="kind">
           <span class="cdot" aria-hidden="true"></span>
           This computer
@@ -495,12 +550,14 @@
         oninput={(e) => calendar.patch(block.id, { notes: e.currentTarget.value })}
       ></textarea>
 
-      <div class="actions">
-        <button class="btn btn-ghost-danger" onclick={() => askDeleteBlock(block)}>
-          <Icon name="trash" size={14} />
-          Delete
-        </button>
-      </div>
+      {#if !phone.on}
+        <div class="actions">
+          <button class="btn btn-ghost-danger" onclick={() => askDeleteBlock(block)}>
+            <Icon name="trash" size={14} />
+            Delete
+          </button>
+        </div>
+      {/if}
     </div>
   {:else if event}
     {@const cal = calendar.calendarOf(event.calendarId)}
@@ -524,7 +581,6 @@
         oncontextmenu={(e) => menu.show(e, eventMenu(event))}
       >
         <header class="phead">
-          <PhoneBack onclick={putAway} label="Calendar" />
           <span class="kind event">
             <span class="cdot" aria-hidden="true"></span>
             {cal?.name ?? 'Subscribed calendar'}
@@ -657,7 +713,7 @@
         {/if}
 
         <div class="actions">
-          {#if cal?.access === 'writable'}
+          {#if !phone.on && cal?.access === 'writable'}
             <div class="pair">
               <button
                 class="btn btn-outline"
@@ -734,8 +790,7 @@
     {/if}
   {:else}
     <div class="panel scroll">
-      <div class="phead">
-        <PhoneBack onclick={() => details.close('calendar')} label="Calendar" />
+      <div class="phead desktop-only">
         <span class="eyebrow">Not scheduled</span>
       </div>
       {#if phone.on}
@@ -1241,29 +1296,18 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* The rail is a page over the grid, the whole width, and its header is a
-     back button with the page's name beside it -- kept at the top while the
-     page scrolls, so the way back is always there. The close button the
-     desktop has is the back button now. */
+  /* The rail is a page over the grid, the whole width, and its way back is in
+     the top bar: the header is what is left, the calendar's name. */
   :global([data-phone]) .rail {
     width: 100%;
     border-left: none;
   }
   :global([data-phone]) .panel {
     gap: var(--sp-3);
-    padding: 0 var(--sp-4) var(--fab-clear);
+    padding: var(--sp-4) var(--sp-4) var(--fab-clear);
   }
   :global([data-phone]) .phead {
-    flex: none;
-    position: sticky;
-    top: 0;
-    z-index: 2;
     justify-content: flex-start;
-    min-height: 52px;
-    margin: 0 calc(-1 * var(--sp-4));
-    padding: 0 var(--sp-3) 0 var(--sp-1);
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-panel);
   }
   :global([data-phone]) .x {
     display: none;

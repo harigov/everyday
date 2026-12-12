@@ -17,6 +17,8 @@
   import { formatDuration, keyText, rowName } from '../lib/screentime'
   import { screentime, type LabelPatch } from '../lib/screentime.svelte'
   import { menu } from '../lib/menu.svelte'
+  import { phone } from '../lib/phone.svelte'
+  import { alsoInTopBar } from '../lib/topbar.svelte'
   import { SEP, tidyMenu, type MenuItem } from '../lib/menu'
   import { relativeTime } from '../lib/format'
   import type { ScreenAppRow, ScreenCategoryId } from '../lib/types'
@@ -62,6 +64,23 @@
       FILTERS.map((f) => [f.id, screentime.apps.filter((r) => matches(r, f.id)).length]),
     ) as Record<Filter, number>,
   )
+
+  // On a phone the chips are the top bar's filter: see `ScreenTimeView`.
+  alsoInTopBar(() => [
+    {
+      id: 'filter',
+      label: 'Filter',
+      icon: 'filter',
+      on: filter !== 'all',
+      menu: () =>
+        FILTERS.map((f) => ({
+          label: f.label,
+          hint: f.id !== 'all' && counts[f.id] > 0 ? String(counts[f.id]) : undefined,
+          checked: filter === f.id,
+          run: () => (filter = f.id),
+        })),
+    },
+  ])
 
   // The query is typed in the top bar (see `apps.ts`), held by the store.
   const needle = $derived(screentime.appsQuery.trim().toLowerCase())
@@ -129,21 +148,23 @@
 </script>
 
 <div class="apps">
-  <div class="toolbar">
-    <div class="filters" role="group" aria-label="Show">
-      {#each FILTERS as f (f.id)}
-        <button
-          class="filter"
-          class:on={filter === f.id}
-          aria-pressed={filter === f.id}
-          onclick={() => (filter = f.id)}
-        >
-          {f.label}
-          {#if f.id !== 'all' && counts[f.id] > 0}<span class="n">{counts[f.id]}</span>{/if}
-        </button>
-      {/each}
+  {#if !phone.on}
+    <div class="toolbar">
+      <div class="filters" role="group" aria-label="Show">
+        {#each FILTERS as f (f.id)}
+          <button
+            class="filter"
+            class:on={filter === f.id}
+            aria-pressed={filter === f.id}
+            onclick={() => (filter = f.id)}
+          >
+            {f.label}
+            {#if f.id !== 'all' && counts[f.id] > 0}<span class="n">{counts[f.id]}</span>{/if}
+          </button>
+        {/each}
+      </div>
     </div>
-  </div>
+  {/if}
 
   <div class="list scroll">
     {#if screentime.apps.length === 0}
@@ -396,23 +417,11 @@
   }
 
   /* ── A phone ────────────────────────────────────────────────────────
-     The chips; a row is two lines, the name and where it
-     was seen on the first and, on the second, the time with the category's
+     A row is two lines, the name and where it was seen on the first and,
+     on the second, the time with the category's
      picker and the two buttons -- six things do not fit in one. Both
      buttons are a finger's size (the row's long-press menu is the same
      "more"). */
-  :global([data-phone]) .toolbar {
-    flex-wrap: wrap;
-    gap: var(--sp-2);
-    padding-inline: var(--sp-3);
-  }
-  :global([data-phone]) .toolbar .filters {
-    flex: 1 1 100%;
-  }
-  :global([data-phone]) .toolbar .filter {
-    flex: 1;
-    justify-content: center;
-  }
   :global([data-phone]) .list-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;

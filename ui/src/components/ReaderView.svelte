@@ -39,12 +39,12 @@
   import { closesOnBack, phone } from '../lib/phone.svelte'
   import { formatSpan } from '../lib/podcast'
   import { reader } from '../lib/reader.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import EmptyState from './EmptyState.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
   import { PDF_ZOOMS as ZOOMS } from '../lib/documents'
   import PdfView from './PdfView.svelte'
-  import PhoneBack from './PhoneBack.svelte'
   import ReaderFlow from './ReaderFlow.svelte'
   import ReaderOutline from './ReaderOutline.svelte'
   import ReaderSearch from './ReaderSearch.svelte'
@@ -246,6 +246,38 @@
     searchPane?.focus()
   }
 
+  // A phone's header is its top bar: the way out, the document's name, the
+  // two panes and the assistant. The page and the zoom are a bar under the
+  // document (`controls`).
+  inTopBar(() => ({
+    title,
+    detail: subline,
+    back: { label: '', run: () => reader.close() },
+    actions: [
+      outline && {
+        id: 'contents',
+        label: 'Contents',
+        icon: 'list',
+        on: reader.panel === 'outline',
+        run: () => toggle('outline'),
+      },
+      outline && {
+        id: 'search',
+        label: 'Search in the document',
+        icon: 'search',
+        on: reader.panel === 'search',
+        run: () => toggle('search'),
+      },
+      agent.supported &&
+        !pinned && {
+          id: 'ask',
+          label: 'Ask the assistant',
+          icon: 'sparkle',
+          run: () => reader.ask(),
+        },
+    ],
+  }))
+
   // ── Warnings ────────────────────────────────────────────────────────
 
   /** What the service said about the document, said once: a scan with no
@@ -318,10 +350,9 @@
 <svelte:window onkeydowncapture={onkeydown} />
 
 <div class="reader" bind:this={root}>
-  <header class="bar">
-    {#if phone.on}
-      <PhoneBack onclick={() => reader.close()} />
-    {:else}
+  <!-- A phone has these in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <header class="bar">
       <button
         class="tool back"
         aria-label="Close the document"
@@ -330,110 +361,59 @@
       >
         <Icon name="chevron" size={17} />
       </button>
-    {/if}
 
-    <div class="pane-titles">
-      <span class="pane-title" {title}>{title}</span>
-      {#if subline}<span class="pane-sub">{subline}</span>{/if}
-    </div>
+      <div class="pane-titles">
+        <span class="pane-title" {title}>{title}</span>
+        {#if subline}<span class="pane-sub">{subline}</span>{/if}
+      </div>
 
-    {#if outline}
-      <button
-        class="tool"
-        class:on={reader.panel === 'outline'}
-        aria-label="Contents"
-        aria-pressed={reader.panel === 'outline'}
-        title="Contents"
-        onclick={() => toggle('outline')}
-      >
-        <Icon name="list" size={16} />
-      </button>
-      <button
-        class="tool"
-        class:on={reader.panel === 'search'}
-        aria-label="Search in the document"
-        aria-pressed={reader.panel === 'search'}
-        title="Search in the document ({findKeys})"
-        onclick={() => toggle('search')}
-      >
-        <Icon name="search" size={16} />
-      </button>
-
-      {#if pages > 0}
-        <form
-          class="jump"
-          onsubmit={(e) => {
-            e.preventDefault()
-            commitPage()
-          }}
+      {#if outline}
+        <button
+          class="tool"
+          class:on={reader.panel === 'outline'}
+          aria-label="Contents"
+          aria-pressed={reader.panel === 'outline'}
+          title="Contents"
+          onclick={() => toggle('outline')}
         >
-          <label for="reader-page">{isPdf ? 'Page' : 'Section'}</label>
-          <input
-            id="reader-page"
-            class="field"
-            inputmode="numeric"
-            autocomplete="off"
-            aria-label={isPdf ? 'Go to page' : 'Go to section'}
-            bind:value={pageText}
-            onfocus={(e) => {
-              editing = true
-              e.currentTarget.select()
-            }}
-            onblur={() => {
-              editing = false
-              if (!jumped) pageText = String(reader.page)
-            }}
-          />
-          <span>of {pages}</span>
-        </form>
+          <Icon name="list" size={16} />
+        </button>
+        <button
+          class="tool"
+          class:on={reader.panel === 'search'}
+          aria-label="Search in the document"
+          aria-pressed={reader.panel === 'search'}
+          title="Search in the document ({findKeys})"
+          onclick={() => toggle('search')}
+        >
+          <Icon name="search" size={16} />
+        </button>
+
+        {@render jumper()}
+
+        {@render zoomer()}
       {/if}
 
-      {#if isPdf && pdfData}
-        <div class="zoom" role="group" aria-label="Zoom">
-          <button
-            class="tool"
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={zoom <= (ZOOMS[0] ?? 0.5)}
-            onclick={() => pdfView?.step(-1)}
-          >
-            <Icon name="minus" size={15} />
-          </button>
-          <button class="percent" title="Fit to the window" onclick={() => pdfView?.fit()}>
-            {Math.round(zoom * 100)}%
-          </button>
-          <button
-            class="tool"
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={zoom >= (ZOOMS[ZOOMS.length - 1] ?? 3)}
-            onclick={() => pdfView?.step(1)}
-          >
-            <Icon name="plus" size={15} />
-          </button>
-        </div>
+      {#if agent.supported && !pinned}
+        <button
+          class="btn btn-outline"
+          title="Ask the assistant about this document"
+          onclick={() => reader.ask()}
+        >
+          <Icon name="sparkle" size={15} />
+          <span class="ask-word">Ask</span>
+        </button>
       {/if}
-    {/if}
-
-    {#if agent.supported && !pinned}
       <button
-        class="btn btn-outline"
-        title="Ask the assistant about this document"
-        onclick={() => reader.ask()}
+        class="tool desktop-only"
+        aria-label="Close"
+        title="Close (Esc)"
+        onclick={() => reader.close()}
       >
-        <Icon name="sparkle" size={15} />
-        <span class="ask-word">Ask</span>
+        <Icon name="close" size={17} />
       </button>
-    {/if}
-    <button
-      class="tool desktop-only"
-      aria-label="Close"
-      title="Close (Esc)"
-      onclick={() => reader.close()}
-    >
-      <Icon name="close" size={17} />
-    </button>
-  </header>
+    </header>
+  {/if}
 
   <div class="body">
     {#if outline && reader.panel}
@@ -509,7 +489,75 @@
       {/if}
     </div>
   </div>
+
+  {#if phone.on && outline && (pages > 0 || (isPdf && pdfData))}
+    <div class="controls">
+      {@render jumper()}
+      {@render zoomer()}
+    </div>
+  {/if}
 </div>
+
+<!-- The page to go to and the zoom: in the bar on a desktop, under the
+     document on a phone. -->
+{#snippet jumper()}
+  {#if pages > 0}
+    <form
+      class="jump"
+      onsubmit={(e) => {
+        e.preventDefault()
+        commitPage()
+      }}
+    >
+      <label for="reader-page">{isPdf ? 'Page' : 'Section'}</label>
+      <input
+        id="reader-page"
+        class="field"
+        inputmode="numeric"
+        autocomplete="off"
+        aria-label={isPdf ? 'Go to page' : 'Go to section'}
+        bind:value={pageText}
+        onfocus={(e) => {
+          editing = true
+          e.currentTarget.select()
+        }}
+        onblur={() => {
+          editing = false
+          if (!jumped) pageText = String(reader.page)
+        }}
+      />
+      <span>of {pages}</span>
+    </form>
+  {/if}
+{/snippet}
+
+{#snippet zoomer()}
+  {#if isPdf && pdfData}
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button
+        class="tool"
+        aria-label="Zoom out"
+        title="Zoom out"
+        disabled={zoom <= (ZOOMS[0] ?? 0.5)}
+        onclick={() => pdfView?.step(-1)}
+      >
+        <Icon name="minus" size={15} />
+      </button>
+      <button class="percent" title="Fit to the window" onclick={() => pdfView?.fit()}>
+        {Math.round(zoom * 100)}%
+      </button>
+      <button
+        class="tool"
+        aria-label="Zoom in"
+        title="Zoom in"
+        disabled={zoom >= (ZOOMS[ZOOMS.length - 1] ?? 3)}
+        onclick={() => pdfView?.step(1)}
+      >
+        <Icon name="plus" size={15} />
+      </button>
+    </div>
+  {/if}
+{/snippet}
 
 <style>
   /* As tall as the stage by a stated height, not stretched: see
@@ -657,20 +705,16 @@
 
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
-  /* The bar: the way back, the title, the two panes, and under them -- it
-     wraps -- the page to go to and what the document's kind has. Every
-     control a finger's size. */
-  :global([data-phone]) .bar {
-    gap: 0 var(--sp-1);
-    min-height: 52px;
-    padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-1);
-  }
-  /* Room for a title that can be read: the controls on this row take what
-     they need, and the page to go to wraps to the row below rather than
-     leaving the title two letters and an ellipsis. */
-  :global([data-phone]) .bar .pane-titles {
-    flex: 1 1 0;
-    min-width: 7em;
+  /* The page and the zoom, under the document: the assistant's button floats
+     over the bottom right, so the zoom stops short of it. */
+  .controls {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-1) calc(var(--fab-size) + var(--sp-5)) var(--sp-1) var(--sp-3);
+    border-top: 1px solid var(--border);
   }
   :global([data-phone]) .tool {
     min-width: 44px;
@@ -683,27 +727,8 @@
   :global([data-phone]) .percent {
     height: 44px;
   }
-  /* Ask is its sparkle: the word is a third of the bar. */
-  :global([data-phone]) .bar .btn {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0;
-    justify-content: center;
-  }
-  :global([data-phone]) .ask-word {
-    display: none;
-  }
-  :global([data-phone]) .jump {
-    order: 5;
-    flex: 1 1 auto;
-    padding: 0 0 var(--sp-1) var(--sp-3);
-  }
   :global([data-phone]) .jump .field {
     height: 40px;
-  }
-  :global([data-phone]) .zoom {
-    order: 6;
-    margin-left: auto;
   }
 
   /* The contents and the search are a page over the document, not a column

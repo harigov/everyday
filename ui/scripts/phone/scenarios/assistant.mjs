@@ -7,7 +7,7 @@
 // ..." starts a background job, "think ..." streams reasoning. A scenario
 // types one, sends it and waits for the card it is after.
 
-import { back, press, tap } from '../helpers.mjs'
+import { back, barView, press, tap } from '../helpers.mjs'
 
 /** A row of the conversations' list: on a phone the list is the app's home
  *  page; on a desktop it is the sidebar. */
@@ -17,6 +17,19 @@ const row = (page, text) =>
       hasText: text,
     })
     .first()
+
+/**
+ * The list of conversations. The app opens on a conversation, so a phone
+ * goes back to the list first, by the top bar's way back.
+ */
+async function toList(page) {
+  if (globalThis.PHONE_CHECK_DESKTOP) return
+  const list = page.locator('.list .side-row').first()
+  const way = page.locator('header.strip button.back')
+  await list.or(way).first().waitFor({ timeout: 8000 })
+  if ((await list.count()) === 0) await press(way)
+  await list.waitFor({ timeout: 8000 })
+}
 
 /**
  * The thread is on screen and has what it is going to draw: the mock's jobs
@@ -38,6 +51,7 @@ async function drawn(page) {
 
 /** A conversation chosen from the list by what it is called. */
 const open = (title) => async (ctx) => {
+  await toList(ctx.page)
   await press(row(ctx.page, title))
   await ctx.settle(600)
   await drawn(ctx.page)
@@ -51,10 +65,11 @@ const open = (title) => async (ctx) => {
 const pane =
   (from, tab) =>
   async ({ page, settle }) => {
+    await toList(page)
     await press(row(page, from))
     await settle(600)
     if (tab) {
-      await press(page.getByRole('tab', { name: tab }).first())
+      await barView(page, tab, () => press(page.getByRole('tab', { name: tab }).first()))
       await settle(600)
     }
   }
@@ -91,12 +106,21 @@ async function tall(page, selector) {
 
 export default {
   assistant: [
-    // The app opens on its conversations, with what happened while you were
-    // away on top of them.
+    // The app opens on a conversation.
     {
       name: 'home',
       run: async ({ page, settle }) => {
         await drawn(page)
+        await settle()
+      },
+    },
+    {
+      // The list of conversations, with what happened while you were away on
+      // top of them.
+      name: 'list',
+      run: async ({ page, settle }) => {
+        await drawn(page)
+        await toList(page)
         await settle()
       },
     },
@@ -106,6 +130,7 @@ export default {
       run: async ({ page, settle }) => {
         await drawn(page)
         if (globalThis.PHONE_CHECK_DESKTOP) return
+        await toList(page)
         await tap(page, 'button[aria-label="Show the sidebar"]')
         await settle()
       },
@@ -129,6 +154,16 @@ export default {
     { name: 'proposals', run: pane('Waiting for you') },
     { name: 'routines', run: pane('Routines and memory') },
     { name: 'memory', run: pane('Routines and memory', 'What it remembers') },
+    {
+      // The standing tabs, which the title of a tab opens on a phone.
+      name: 'pane-views',
+      run: async (ctx) => {
+        await pane('What it did')(ctx)
+        if (!globalThis.PHONE_CHECK_DESKTOP)
+          await press(ctx.page.locator('header.strip .names-button'))
+        await ctx.settle()
+      },
+    },
     { name: 'conversation', run: open('Plan a week in Lisbon') },
     {
       name: 'conversation-back',
@@ -157,6 +192,7 @@ export default {
       name: 'new',
       run: async ({ page, settle }) => {
         await drawn(page)
+        await toList(page)
         await press(page.getByRole('button', { name: 'New conversation' }).first())
         await settle(600)
       },

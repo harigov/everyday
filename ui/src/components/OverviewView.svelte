@@ -32,6 +32,7 @@
   import { overview, type OverviewPage } from '../lib/overview.svelte'
   import { panels } from '../lib/panels.svelte'
   import { closesOnBack, phone } from '../lib/phone.svelte'
+  import { inTopBar } from '../lib/topbar.svelte'
   import { purpose } from '../lib/purpose.svelte'
   import { app } from '../lib/state.svelte'
   import { todo } from '../lib/todo.svelte'
@@ -204,15 +205,61 @@
     ])
   }
 
-  /**
-   * A phone's one button for everything the header has no room for: the same
-   * choices the page's context menu has, opened under the button, where a
-   * long press is the only other way to them.
-   */
-  function openMore(e: MouseEvent) {
-    const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    menu.showAt(box.right, box.bottom + 4, pageMenu())
-  }
+  /** The two pages, as the title's menu offers them on a phone. */
+  const pageViews = (): MenuItem[] =>
+    PAGES.map((p) => ({
+      label: p.label,
+      checked: overview.page === p.id,
+      run: () => (overview.page = p.id),
+    }))
+
+  // ── A phone's top bar ────────────────────────────────────────────────
+  //
+  // The header's tools are the bar's: Add, the page's own menu behind the
+  // ⋯, the week's arrows where a card cares which week it is, and the two
+  // pages behind the title. Arranging is a page of its own, with the one
+  // way out of it. The brief says its own, being mounted after this.
+
+  inTopBar(() => {
+    if (!home) return null
+    if (overview.editing) {
+      return {
+        title: 'Arrange',
+        actions: [
+          {
+            id: 'done',
+            label: 'Done',
+            primary: true,
+            run: () => (overview.editing = false),
+          },
+        ],
+      }
+    }
+    return {
+      title: 'Overview',
+      detail: weekly ? weekLabel : overview.loading ? 'Loading…' : undefined,
+      views: pageViews,
+      step: weekly
+        ? {
+            prev: { label: 'The week before', run: () => overview.goWeek(-1) },
+            next: { label: 'The week after', run: () => overview.goWeek(1) },
+          }
+        : undefined,
+      actions: [
+        { id: 'add', label: 'Add', icon: 'plus', primary: true, run: () => (adding = true) },
+      ],
+      more: () =>
+        tidyMenu([
+          weekly &&
+            !overview.thisWeek && {
+              label: 'Back to this week',
+              icon: 'refresh',
+              run: () => overview.goWeek(0),
+            },
+          ...pageMenu(),
+        ]),
+    }
+  })
 
   function onDragStart(e: DragEvent, id: string) {
     if (!overview.editing) return
@@ -246,115 +293,113 @@
 {/if}
 
 <div class="overview">
-  <header class="bar">
-    <div class="pane-titles">
-      <h1 class="pane-title">Overview</h1>
-      <span class="pane-sub">
-        {#if weekly}{weekLabel}{/if}
-        {#if home && overview.loading}
-          {#if weekly}·{/if}
-          <span role="status"><span class="spinner" aria-hidden="true"></span> Loading…</span>
-        {/if}
-      </span>
-    </div>
-
-    <!-- Between the title and the tools, with as much room on each side, so
-         it stays put when the tools on its right come and go with the page. -->
-    <div class="pages">
-      <SubTabs
-        tabs={PAGES}
-        bind:value={() => overview.page, (v: OverviewPage) => (overview.page = v)}
-        label="Overview pages"
-      />
-    </div>
-
-    <div class="tools">
-      <div class="logwrap">
-        <!-- A phone has this in its "more" menu, with the page's other tools. -->
-        <button
-          class="btn desktop-only"
-          aria-haspopup="dialog"
-          aria-expanded={logging}
-          onclick={() => (logging = !logging)}
-        >
-          <Icon name="plus" size={14} /> Log a habit
-        </button>
-        {#if logging}
-          <div
-            class="logpop"
-            role="dialog"
-            aria-label="Log a habit"
-            use:dismissable={{ onaway: () => (logging = false), within: '.logwrap .btn' }}
-          >
-            <!-- No journal and no entry: this was ticked on no page at all,
-                 which is exactly what a nullable journal pointer on a reading
-                 is for. -->
-            <LogReading date={today} onclose={() => (logging = false)} />
-          </div>
-        {/if}
+  <!-- A phone has this in its top bar: `inTopBar`, above. -->
+  {#if !phone.on}
+    <header class="bar">
+      <div class="pane-titles">
+        <h1 class="pane-title">Overview</h1>
+        <span class="pane-sub">
+          {#if weekly}{weekLabel}{/if}
+          {#if home && overview.loading}
+            {#if weekly}·{/if}
+            <span role="status"><span class="spinner" aria-hidden="true"></span> Loading…</span>
+          {/if}
+        </span>
       </div>
 
-      {#if weekly}
-        <div class="week-nav">
+      <!-- Between the title and the tools, with as much room on each side, so
+         it stays put when the tools on its right come and go with the page. -->
+      <div class="pages">
+        <SubTabs
+          tabs={PAGES}
+          bind:value={() => overview.page, (v: OverviewPage) => (overview.page = v)}
+          label="Overview pages"
+        />
+      </div>
+
+      <div class="tools">
+        <div class="logwrap">
           <button
-            class="step"
-            aria-label="The week before"
-            title="The week before"
-            onclick={() => overview.goWeek(-1)}
+            class="btn"
+            aria-haspopup="dialog"
+            aria-expanded={logging}
+            onclick={() => (logging = !logging)}
           >
-            <span class="prev"><Icon name="chevron" size={14} /></span>
+            <Icon name="plus" size={14} /> Log a habit
           </button>
-          <button onclick={() => overview.goWeek(0)} disabled={overview.thisWeek}>Today</button>
-          <button
-            class="step"
-            aria-label="The week after"
-            title="The week after"
-            onclick={() => overview.goWeek(1)}
-          >
-            <span class="next"><Icon name="chevron" size={14} /></span>
-          </button>
+          {#if logging}
+            <div
+              class="logpop"
+              role="dialog"
+              aria-label="Log a habit"
+              use:dismissable={{ onaway: () => (logging = false), within: '.logwrap .btn' }}
+            >
+              <!-- No journal and no entry: this was ticked on no page at all,
+                 which is exactly what a nullable journal pointer on a reading
+                 is for. -->
+              <LogReading date={today} onclose={() => (logging = false)} />
+            </div>
+          {/if}
         </div>
-      {/if}
 
-      {#if home}
-        <button
-          class="btn add"
-          class:arranging={overview.editing}
-          aria-haspopup="dialog"
-          onclick={() => (adding = true)}
-        >
-          <Icon name="plus" size={14} /> Add
-        </button>
+        {#if weekly}
+          <div class="week-nav">
+            <button
+              class="step"
+              aria-label="The week before"
+              title="The week before"
+              onclick={() => overview.goWeek(-1)}
+            >
+              <span class="prev"><Icon name="chevron" size={14} /></span>
+            </button>
+            <button onclick={() => overview.goWeek(0)} disabled={overview.thisWeek}>Today</button>
+            <button
+              class="step"
+              aria-label="The week after"
+              title="The week after"
+              onclick={() => overview.goWeek(1)}
+            >
+              <span class="next"><Icon name="chevron" size={14} /></span>
+            </button>
+          </div>
+        {/if}
 
-        <button
-          class="btn desktop-only"
-          class:on={overview.editing}
-          aria-pressed={overview.editing}
-          onclick={() => (overview.editing = !overview.editing)}
-        >
-          <Icon name="grip" size={14} />
-          {overview.editing ? 'Done' : 'Arrange'}
-        </button>
-      {/if}
+        {#if home}
+          <button
+            class="btn add"
+            class:arranging={overview.editing}
+            aria-haspopup="dialog"
+            onclick={() => (adding = true)}
+          >
+            <Icon name="plus" size={14} /> Add
+          </button>
 
-      <!-- Where a phone's header has no room for the rest. While arranging,
-           Done is the way out of it, as the Arrange button is on a desktop. -->
-      {#if home && overview.editing}
-        <button class="btn btn-primary phone-only done" onclick={() => (overview.editing = false)}>
-          Done
-        </button>
-      {/if}
-      <button
-        class="btn icon-only phone-only more"
-        aria-label="Page options"
-        title="Page options"
-        aria-haspopup="menu"
-        onclick={openMore}
-      >
-        <Icon name="more" size={18} />
-      </button>
+          <button
+            class="btn"
+            class:on={overview.editing}
+            aria-pressed={overview.editing}
+            onclick={() => (overview.editing = !overview.editing)}
+          >
+            <Icon name="grip" size={14} />
+            {overview.editing ? 'Done' : 'Arrange'}
+          </button>
+        {/if}
+      </div>
+    </header>
+  {/if}
+
+  {#if phone.on && logging}
+    <!-- The reading field, which the top bar's menu raises: a phone has no
+         button for it to hang from. -->
+    <div
+      class="logpop"
+      role="dialog"
+      aria-label="Log a habit"
+      use:dismissable={{ onaway: () => (logging = false) }}
+    >
+      <LogReading date={today} onclose={() => (logging = false)} />
     </div>
-  </header>
+  {/if}
 
   {#if placing}
     <div class="placing" role="status">
@@ -695,66 +740,7 @@
   }
 
   /* ── A phone ────────────────────────────────────────────────────────
-     The header is two rows rather than one: the title with the page's one
-     tool and its "more" button, then the page switch with the week's arrows.
-     In one row, the title ran under the tabs and the tools were cut off by
-     the screen's edge. The tools folded into "more" are the page's own
-     context menu -- see `openMore`. */
-  :global([data-phone]) .bar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: var(--sp-1) var(--sp-2);
-    min-height: 0;
-    padding: var(--sp-2) var(--sp-3);
-  }
-  :global([data-phone]) .bar .pane-titles {
-    grid-column: 1;
-    grid-row: 1;
-    min-width: 0;
-  }
-  /* The tools are the grid's own cells, so each can be put in its place. */
-  :global([data-phone]) .bar .tools,
-  :global([data-phone]) .bar .logwrap {
-    display: contents;
-  }
-  :global([data-phone]) .bar .add,
-  :global([data-phone]) .bar .done {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  /* Done takes Add's place while arranging. */
-  :global([data-phone]) .bar .add.arranging {
-    display: none;
-  }
-  :global([data-phone]) .bar .more {
-    grid-column: 3;
-    grid-row: 1;
-    width: 40px;
-    padding: 0;
-  }
-  :global([data-phone]) .bar .pages {
-    grid-column: 1;
-    grid-row: 2;
-    min-width: 0;
-  }
-  :global([data-phone]) .bar .pages :global(.filter) {
-    min-height: 38px;
-  }
-  :global([data-phone]) .bar .week-nav {
-    grid-column: 2 / span 2;
-    grid-row: 2;
-    justify-self: end;
-  }
-  :global([data-phone]) .week-nav button {
-    height: 38px;
-    padding: 0 var(--sp-3);
-  }
-  :global([data-phone]) .week-nav .step {
-    width: 38px;
-    padding: 0;
-  }
-
+     The header is in the top bar: see `inTopBar`. */
   /* The reading field, under the top bar and as wide as the screen. */
   :global([data-phone]) .logpop {
     position: fixed;
@@ -792,7 +778,7 @@
   }
 
   :global([data-phone]) .body {
-    padding: var(--sp-3) var(--sp-3) var(--fab-clear);
+    padding: var(--sp-2) var(--sp-3) var(--fab-clear);
   }
   :global([data-phone]) .grid {
     gap: var(--sp-3);
