@@ -248,7 +248,7 @@ impl EventSink for WebSink {
 
 /// One listener, on one address.
 struct Listener {
-    handle: axum_server::Handle,
+    handle: axum_server::Handle<SocketAddr>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -578,9 +578,11 @@ async fn listen(
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .map_err(|e| CommandError::new("io", format!("could not listen on {address}: {e}")))?;
-    let std_listener = listener.into_std().map_err(|e| CommandError::new("io", e.to_string()))?;
     let handle = axum_server::Handle::new();
-    let serve = axum_server::from_tcp_rustls(std_listener, tls)
+    let serve = listener
+        .into_std()
+        .and_then(|listener| axum_server::from_tcp_rustls(listener, tls))
+        .map_err(|e| CommandError::new("io", e.to_string()))?
         .handle(handle.clone())
         .serve(app.into_make_service_with_connect_info::<SocketAddr>());
     let task = tokio::spawn(async move {

@@ -746,6 +746,28 @@ pub(crate) fn is_address(text: &str) -> bool {
 pub(crate) mod tests {
     use super::*;
 
+    /// RUSTSEC-2026-0650: nested this way, a small block went past
+    /// `serde_json`'s depth limit and overflowed the stack, which no
+    /// `catch_unwind` can answer -- any page read could end the app. Only a
+    /// build with `serde_json/raw_value` on was open to it, which every build
+    /// of the workspace is (axum turns it on).
+    #[test]
+    fn hostile_json_on_a_page_is_refused() {
+        let mut json = "1".to_string();
+        for _ in 0..25 {
+            let inner = format!("{}{json}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            json = format!(r#"{{"$serde_json::private::RawValue":"{inner}"}}"#);
+        }
+        let page = format!(
+            r#"<script type="application/ld+json">{json}</script>
+               <script type="application/ld+json">{{"@type":"Recipe"}}</script>"#
+        );
+        let read = ld_json(&page);
+        assert_eq!(read.last(), Some(&serde_json::json!({ "@type": "Recipe" })), "read past it");
+    }
+
     /// A recipe page the way the big recipe sites write one: the recipe in a
     /// `@graph` beside the page and the site, the method in a named
     /// section, the yield as prose and the rating as strings.

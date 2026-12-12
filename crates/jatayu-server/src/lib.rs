@@ -362,11 +362,13 @@ fn spawn_server<S>(
                     handle.graceful_shutdown(Some(std::time::Duration::from_secs(3)));
                 });
             }
-            let std_listener =
-                listener.into_std().map_err(|e| CommandError::new("io", e.to_string()))?;
+            let serve = listener
+                .into_std()
+                .and_then(|listener| axum_server::from_tcp_rustls(listener, acceptor))
+                .map_err(|e| CommandError::new("io", e.to_string()))?;
             let done = stopped.clone();
             tokio::spawn(async move {
-                if let Err(e) = axum_server::from_tcp_rustls(std_listener, acceptor)
+                if let Err(e) = serve
                     .handle(handle)
                     .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                     .await

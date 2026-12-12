@@ -83,7 +83,11 @@ tauri = "2"
 tauri-build = "2"
 
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Not below 1.0.157: before it, a few kilobytes of crafted JSON got past the
+# depth limit and overflowed the stack, which ends the process -- and JSON is
+# read here from web pages, feeds and the network (RUSTSEC-2026-0650).
+# `hostile_json_on_a_page_is_refused` in `jatayu-core`'s `page.rs` holds it.
+serde_json = "1.0.157"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 jiff = { version = "0.2", features = ["serde"] }

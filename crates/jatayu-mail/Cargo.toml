@@ -117,7 +117,10 @@ css-inline = { version = "=0.25.0", default-features = false }
 #   - hostname: reads the local machine's hostname for the EHLO command's
 #     default, the one place this crate still lets `lettre` decide
 #     something rather than deciding it itself.
-lettre = { version = "=0.11.24", default-features = false, features = [
+#
+# Not below 0.11.26, which fixes RUSTSEC-2026-0665 to 0669 and a `STARTTLS`
+# skipped when a server announces it in lower case.
+lettre = { version = "=0.11.26", default-features = false, features = [
     "smtp-transport",
     "pool",
     "tokio1-rustls",
