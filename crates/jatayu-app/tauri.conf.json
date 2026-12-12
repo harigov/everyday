@@ -48,7 +48,7 @@
   },
   "bundle": {
     "android": { "minSdkVersion": 26, "versionCode": 1000003 },
-    "iOS": { "minimumSystemVersion": "16.0", "bundleVersion": "3" },
+    "iOS": { "minimumSystemVersion": "16.0", "bundleVersion": "4", "developmentTeam": "BJMKQ36FF6" },
     "active": true,
     "targets": "all",
     "icon": [

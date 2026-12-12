@@ -28,6 +28,7 @@ import FamilyControls
 import Foundation
 import HealthKit
 import Tauri
+import UserNotifications
 
 // ---- arguments ---------------------------------------------------------------
 
@@ -94,6 +95,10 @@ struct PickArgs: Decodable {
   }
 }
 
+struct BadgeArgs: Decodable {
+  let count: Int
+}
+
 struct CommitArgs: Decodable {
   let cursor: String
 }
@@ -158,6 +163,10 @@ class PhonePlugin: Plugin {
     let args = try invoke.parseArgs(RequestArgs.self)
     switch args.kind {
     case "familyControls":
+      guard Self.screenTimeInBuild else {
+        invoke.reject("This build of Jatayu has no Screen Time", code: "unsupported")
+        return
+      }
       Task { @MainActor in
         let note = await self.requestScreenTime()
         let status = await self.currentStatus(extra: note)
@@ -246,6 +255,14 @@ class PhonePlugin: Plugin {
       atPath: plugins.appendingPathComponent("JatayuMonitor.appex").path)
   }
 
+  /// Screen Time is in this build. Its entitlements (family controls, the
+  /// App Group) and its extensions are added and left out together -- they
+  /// are out until Apple grants Family Controls (Distribution), see
+  /// gen/apple/project.yml -- and only the extensions can be seen from here.
+  /// Without it, app usage and the guard are not offered, and Screen Time is
+  /// never asked: it would only refuse.
+  static var screenTimeInBuild: Bool { monitorEmbedded }
+
   /// What the phone can do and has been allowed to, now. `extra` leads the
   /// note, and `healthExtra` Health's: what the request just made came to.
   @MainActor
@@ -254,6 +271,30 @@ class PhonePlugin: Plugin {
     var notes: [String] = []
     if let extra { notes.append(extra) }
 
+    if Self.screenTimeInBuild {
+      await screenTimePart(of: &out, notes: &notes)
+    }
+
+    var healthNotes: [String] = []
+    if let healthExtra { healthNotes.append(healthExtra) }
+    out.healthAvailable = HKHealthStore.isHealthDataAvailable()
+    if out.healthAvailable {
+      let access = await healthAccess()
+      out.healthPermitted = access.permitted
+      if let more = access.note { healthNotes.append(more) }
+    }
+
+    let note = notes.filter { !$0.isEmpty }.joined(separator: " ")
+    out.note = note.isEmpty ? nil : note
+    let healthNote = healthNotes.joined(separator: " ")
+    out.healthNote = healthNote.isEmpty ? nil : healthNote
+    return out
+  }
+
+  /// App usage and the guard, into `out`, and what is wrong with them, into
+  /// `notes`: from Screen Time's authorisation and the guard's plan.
+  @MainActor
+  func screenTimePart(of out: inout NativeStatusOut, notes: inout [String]) async {
     let screenTime = await screenTimeStatus()
     let authorised = Self.isAuthorised(screenTime)
 
@@ -280,21 +321,6 @@ class PhonePlugin: Plugin {
     out.guardLimits = plan.enabled ? monitored.count : 0
     out.picked = Self.picked(in: plan)
     if plan.enabled { notes.append(contentsOf: plan.problems) }
-
-    var healthNotes: [String] = []
-    if let healthExtra { healthNotes.append(healthExtra) }
-    out.healthAvailable = HKHealthStore.isHealthDataAvailable()
-    if out.healthAvailable {
-      let access = await healthAccess()
-      out.healthPermitted = access.permitted
-      if let more = access.note { healthNotes.append(more) }
-    }
-
-    let note = notes.filter { !$0.isEmpty }.joined(separator: " ")
-    out.note = note.isEmpty ? nil : note
-    let healthNote = healthNotes.joined(separator: " ")
-    out.healthNote = healthNote.isEmpty ? nil : healthNote
-    return out
   }
 
   /// For each limit with something chosen on this iPhone, what, in words:
@@ -443,6 +469,54 @@ class PhonePlugin: Plugin {
     HealthCursor.reset()
     HealthAsked.forget()
     invoke.resolve(Self.emptyAnswer)
+  }
+
+  // ---- the icon's badge -----------------------------------------------------------
+
+  /// The number on the app's icon on the Home Screen, 0 for none: what the
+  /// desktop puts on its Dock or launcher, counted the same way
+  /// (`jatayu-app/src/badge.rs`). iOS shows it only for an app allowed to
+  /// badge, which is notification permission's; the person is asked the
+  /// first time there is a number to show -- they chose to count something,
+  /// in Settings -- and never asked again once they have answered. Asked
+  /// for alerts and sounds too, as the notification plugin asks: iOS asks
+  /// once, so a badge-only answer would leave the app's notifications
+  /// silenced with nothing left to ask. A number it may not show is refused,
+  /// so the shell tries again later -- the person may allow it in Settings.
+  @objc public func setBadge(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(BadgeArgs.self)
+    let count = max(0, args.count)
+    Task {
+      let center = UNUserNotificationCenter.current()
+      var allowed = await Self.mayBadge(center)
+      if !allowed && count > 0,
+        await center.notificationSettings().authorizationStatus == .notDetermined
+      {
+        _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        allowed = await Self.mayBadge(center)
+      }
+      guard allowed || count == 0 else {
+        invoke.reject("Jatayu may not put a number on its icon", code: "unsupported")
+        return
+      }
+      do {
+        try await center.setBadgeCount(count)
+        invoke.resolve(Self.emptyAnswer)
+      } catch {
+        invoke.reject("The icon's number could not be set: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  /// The app may put a number on its icon.
+  static func mayBadge(_ center: UNUserNotificationCenter) async -> Bool {
+    let settings = await center.notificationSettings()
+    switch settings.authorizationStatus {
+    case .authorized, .provisional, .ephemeral:
+      return settings.badgeSetting == .enabled
+    default:
+      return false
+    }
   }
 
   /// `{}`, for the commands that answer nothing but that they were done.

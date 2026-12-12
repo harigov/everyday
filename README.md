@@ -463,7 +463,7 @@ and paste the link, or scan the QR code on a phone. A desktop that already has
 its own vault: open the command palette and choose **Use a vault on another
 computer** (it opens Settings → Vault). **Stop using the other computer**
 switches back. A desktop sharing its vault adds another computer from
-Settings → Vault → Share on the network → *Add a computer*.
+Settings → Vault → Share on the network → *Add a phone or computer*.
 
 **To pair another device**, run `jatayu pair` on the machine holding the vault,
 as the same account. It asks whatever is serving the vault (the desktop app

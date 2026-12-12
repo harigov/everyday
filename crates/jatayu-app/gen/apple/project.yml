@@ -65,10 +65,12 @@ targets:
         # The privacy texts (local network, microphone, camera, Health) are
         # merged in from crates/jatayu-app/Info.ios.plist on every build.
     # Kept by hand, with no `properties:` here, so XcodeGen leaves the file
-    # alone: Screen Time (family-controls, and app-and-website-usage for
-    # reading app usage on iOS 26.4), HealthKit (reading only; no clinical
-    # records, so an empty access list), and the App Group the Screen Time
-    # extensions read the focus guard's limits from.
+    # alone: HealthKit (reading only; no clinical records, so an empty access
+    # list). Screen Time (family-controls, family-controls.app-and-website-usage)
+    # and the App Group group.app.jatayu.Jatayu, which the focus guard's
+    # extensions read its limits from, are left out until Apple approves
+    # Family Controls (Distribution) for the app and its three extensions;
+    # put them back here before running `xcodegen generate` again.
     entitlements:
       path: jatayu-app_iOS/jatayu-app_iOS.entitlements
     scheme:

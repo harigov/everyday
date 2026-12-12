@@ -55,9 +55,9 @@
 //! notification on then, so that what it announced is still in the list
 //! when they come back to the computer.
 
-use jatayu_service::events::{Change, EventSink, MeetingOffer, Notification};
 #[cfg(desktop)]
-use jatayu_service::events::{Kind, NoticeCard};
+use jatayu_service::events::NoticeCard;
+use jatayu_service::events::{Change, EventSink, Kind, MeetingOffer, Notification};
 #[cfg(desktop)]
 use tauri::Manager;
 use tauri::{AppHandle, Emitter};
@@ -143,19 +143,25 @@ impl EventSink for WindowSink {
     }
 
     fn changed(&self, change: Change) {
-        #[cfg(desktop)]
         let kind = change.kind;
         self.emit(CHANGED_EVENT, change);
-        // The rest is the tray and the icon's badge, neither of which a phone
-        // has: a phone's badge is its notifications.
+        // The rest is the tray and the icon's badge. A phone has no tray, and
+        // its badge is its own (`phone::badge`).
         #[cfg(desktop)]
         self.refresh_furniture(kind);
+        #[cfg(mobile)]
+        if badge_counts(kind) {
+            crate::phone::badge::schedule_refresh(&self.app);
+        }
     }
 
     fn lock_state(&self, locked: bool) {
         self.emit(LOCK_EVENT, locked);
         #[cfg(desktop)]
         self.furniture_lock_state(locked);
+        // A locked vault counts nothing, an unlocked one its own number.
+        #[cfg(mobile)]
+        crate::phone::badge::schedule_refresh(&self.app);
     }
 
     fn ring(&self, ring: jatayu_service::events::Ring) {
@@ -209,16 +215,8 @@ impl WindowSink {
         // project (and its tasks) deleted, a thread read or archived, an
         // account's mail switched off, a run or a proposal arriving or being
         // looked at. See `badge.rs`.
-        if matches!(
-            kind,
-            Kind::Task
-                | Kind::Project
-                | Kind::Thread
-                | Kind::Mailbox
-                | Kind::Account
-                | Kind::RoutineRun
-                | Kind::Proposal
-        ) && let Some(badge) = self.app.try_state::<crate::badge::Badge>()
+        if badge_counts(kind)
+            && let Some(badge) = self.app.try_state::<crate::badge::Badge>()
         {
             badge.schedule_refresh(&self.app);
         }
@@ -256,4 +254,21 @@ impl WindowSink {
             crate::askcard::on_locked(&self.app);
         }
     }
+}
+
+/// A change to something the icon's badge can count: a task done or added, a
+/// project (and its tasks) deleted, a thread read or archived, an account's
+/// mail switched off, a run or a proposal arriving or being looked at. See
+/// `badge.rs` (and `phone::badge` on a phone).
+fn badge_counts(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Task
+            | Kind::Project
+            | Kind::Thread
+            | Kind::Mailbox
+            | Kind::Account
+            | Kind::RoutineRun
+            | Kind::Proposal
+    )
 }

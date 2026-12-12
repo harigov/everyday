@@ -119,9 +119,18 @@ tracing = "0.1"
 # handler, as WebKitGTK already does (its CHANGELOG says how). Goes when
 # upstream tells the two apart; `jatayu-app`'s navigation tests fail once the
 # patch is not the wry in use.
+#
+# tao 0.35.3's iOS app delegate hands UIKit the scene configuration it has
+# just freed (`configuration_for_connecting_scene_session`), so an app with
+# `UIApplicationSceneManifest` -- which iOS 27 requires
+# (`crates/jatayu-app/Info.ios.plist`) -- crashed at every launch.
+# `vendor/tao` returns it autoreleased, turns scenes on for any manifest (not
+# only one allowing several, which would let an iPad open blank windows), and
+# hands a disconnected scene's window to the next. Goes when upstream does both.
 [patch.crates-io]
 ruma-identifiers-validation = { path = "vendor/ruma-identifiers-validation" }
 sherpa-onnx = { path = "vendor/sherpa-onnx" }
+tao = { path = "vendor/tao" }
 wry = { path = "vendor/wry" }
 
 # What `make build` (a bare `cargo tauri build`) makes: the app you run

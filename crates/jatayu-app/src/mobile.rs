@@ -94,6 +94,9 @@ pub fn run() {
             // what it saw to the computer and hands the guard its limits --
             // the first shortly, then every ten minutes. See `phone`.
             phone::start(app.handle());
+            // The number on the app's icon, as the desktop's Dock has it.
+            // See `phone::badge`.
+            phone::badge::start(app.handle());
             // A test script's way in, where no WebDriver reaches: the iOS
             // simulator. See `drive`.
             #[cfg(feature = "drive")]
@@ -149,6 +152,9 @@ pub fn run() {
             phone::commands::phone_sync,
             phone::commands::phone_pick_apps,
             phone::commands::phone_set_device,
+            // The icon's badge: the desktop's command of the same name, for
+            // the Home Screen. See `phone::badge`.
+            phone::badge::set_badge,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Jatayu");

@@ -851,6 +851,8 @@ const PHONE_SHELL_COMMANDS = new Set([
   'phone_sync',
   'phone_pick_apps',
   'phone_set_device',
+  // The number on the icon, on an iPhone's Home Screen (`phone::badge`).
+  'set_badge',
 ])
 
 /**
@@ -863,7 +865,6 @@ const PHONE_SHELL_COMMANDS = new Set([
 const PHONE_ANSWERS: Record<string, () => unknown> = {
   meeting_status: () => null,
   meeting_offers: () => [],
-  set_badge: () => undefined,
   set_tray_menu: () => false,
   hide_tray: () => undefined,
   set_tray_meeting: () => undefined,

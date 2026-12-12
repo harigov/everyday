@@ -37,6 +37,8 @@ pub(crate) mod health;
 pub(crate) mod status;
 
 #[cfg(mobile)]
+pub(crate) mod badge;
+#[cfg(mobile)]
 pub(crate) mod commands;
 #[cfg(mobile)]
 pub(crate) mod sync;

@@ -17,7 +17,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>4</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
@@ -25,7 +25,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Jatayu connects to the computer that holds your vault, on your network or your tailnet. Nothing else on the network is contacted.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Jatayu uses the microphone when you talk to the assistant. What you say goes to the computer that holds your vault, which transcribes it.</string>
+	<string>Jatayu uses the microphone when you talk to the assistant. What you say is transcribed by this device&apos;s own recogniser if you choose it in Settings, or otherwise by the computer that holds your vault.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>
@@ -48,5 +48,20 @@
 	</array>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Jatayu captures what a call plays through your speakers when you start meeting notes, so the other side of the conversation can be transcribed alongside your microphone.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Jatayu turns what you say into text with the recogniser built into this device, when you choose it in Settings. It runs on the device and what you say is not sent to Apple.</string>
+	<key>UIDesignRequiresCompatibility</key>
+	<true/>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Jatayu reads your activity, heart, body measurements, sleep, nutrition, mindful minutes and workouts from Health, and sends them only to the computer that holds your vault, for its Health app.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Jatayu does not write anything to Health. It only reads the data you allow, to show in its own Health app on your computer.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

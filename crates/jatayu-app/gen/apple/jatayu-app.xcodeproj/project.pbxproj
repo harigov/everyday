@@ -504,6 +504,7 @@
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
+				DEVELOPMENT_TEAM = "BJMKQ36FF6";
 			};
 			name = debug;
 		};
@@ -654,6 +655,7 @@
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
+				DEVELOPMENT_TEAM = "BJMKQ36FF6";
 			};
 			name = release;
 		};

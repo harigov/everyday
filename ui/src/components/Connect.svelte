@@ -278,7 +278,7 @@
     <p class="lead">
       <strong>{picked.name}</strong> is ready to be paired with. On that computer, open
       <strong>Settings → Vault → Share on the network</strong> and choose
-      <strong>Add a computer</strong>; type the code it shows.
+      <strong>Add a phone or computer</strong>; type the code it shows.
     </p>
     <label class="linkfield">
       <span>Code shown on that computer</span>
