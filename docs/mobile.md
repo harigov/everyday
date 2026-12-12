@@ -21,11 +21,12 @@ to the last computer it paired with when it starts, its interface is laid
 out for a phone (below), and it does three things only a phone can -- sends
 its own app usage to Screen time, enforces Screen time's limits on itself,
 and sends its health data to Health (see "App usage, the focus guard and
-health data" below). What it does not have: the tray, OS-wide keys, the
-small windows that work over other applications, windows of one app,
-serving a vault, the desktop's screen time collectors, recording a meeting,
-wake word, voice typing into other apps. Talking to the assistant goes to
-the computer too: see "Voice" below.
+health data" below). It can also ask for Face ID or a fingerprint before it
+shows anything (`docs/plans/app-lock.md`). What it does not have: the tray,
+OS-wide keys, the small windows that work over other applications, windows of
+one app, serving a vault, the desktop's screen time collectors, recording a
+meeting, wake word, voice typing into other apps. Talking to the assistant
+goes to the computer too: see "Voice" below.
 
 ```text
 crates/jatayu-app/
@@ -37,11 +38,14 @@ crates/jatayu-app/
                     private storage (tokens.json), not a keychain
   src/phone/        the phone's own half: phone.json, the sync with the
                     computer, the phone_* commands of its settings page
+                    (platform/ is what differs between Android and iOS)
+  src/applock/      Face ID or a fingerprint before the app shows anything
   gen/android/      the Android project, committed: manifest, MainActivity
                     (the screen's edges and the keyboard, told to the page)
 crates/jatayu-phone   the plugin that reads and applies on the phone: app
-                      usage, the focus guard, health data (android/ Kotlin,
-                      ios/ Swift); called from Rust only
+                      usage, the focus guard, health data, the app lock's
+                      prompt (a module each in src/, android/ Kotlin, ios/
+                      Swift); called from Rust only
 crates/jatayu-vault   set_app_dirs: where a platform with no $HOME keeps
                       settings
 crates/jatayu-server  `speech` is a default feature the phone turns off
@@ -321,6 +325,12 @@ test vault, and `node scripts/phone/android-sweep.mjs` goes through every app
 with real touches -- each app's home, its first item opened and back, a fling
 of its list timed frame by frame, the drawer, the keyboard, turning the phone
 and leaving the app for 15 seconds -- and reports startup time and memory.
+
+The app lock has a script of its own, since it answers the system's prompt:
+`adb shell locksettings set-pin 1234`, then `node
+scripts/phone/android-applock.mjs --long`, then `adb shell locksettings clear
+--old 1234`. It does not go through Playwright, which tells a page it is
+attached to that it is always on screen.
 
 ## Where it stands
 

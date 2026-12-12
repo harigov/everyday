@@ -24,7 +24,8 @@
 //! And what only a phone has: its own app usage sent to Screen time, Screen
 //! time's limits enforced on it, and its health data sent to Health -- the
 //! `jatayu-phone` plugin reading and applying natively, and [`crate::phone`]
-//! syncing with the computer over this same connection.
+//! syncing with the computer over this same connection. And Face ID or a
+//! fingerprint before the app shows anything ([`crate::applock`]).
 //!
 //! See `docs/mobile.md` for building and testing it.
 
@@ -45,7 +46,7 @@ use std::sync::Arc;
 use tauri::Manager;
 
 use crate::state::AppState;
-use crate::{commands, device_speech, events, navigation, notice, phone, protocol, voice};
+use crate::{applock, commands, device_speech, events, navigation, notice, phone, protocol, voice};
 
 /// The one window's label: the desktop's main window's, so the interface and
 /// `capabilities/` need not tell them apart.
@@ -86,6 +87,9 @@ pub fn run() {
             // through this, as the desktop's does. See `remote`.
             app.state::<AppState>()
                 .set_sink(Arc::new(events::WindowSink::new(app.handle().clone())));
+            // Whether the app starts locked, before the page can ask. See
+            // `applock`.
+            applock::start(app.handle());
             // What this phone hears and speaks with, when that is its own
             // choice, and the recogniser and voices it came with. See
             // `device_speech`.
@@ -155,6 +159,13 @@ pub fn run() {
             // The icon's badge: the desktop's command of the same name, for
             // the Home Screen. See `phone::badge`.
             phone::badge::set_badge,
+            // Who is holding the phone, asked before anything is shown. See
+            // `applock`.
+            applock::commands::app_lock_status,
+            applock::commands::app_lock_unlock,
+            applock::commands::app_lock_returned,
+            applock::commands::app_lock_now,
+            applock::commands::app_lock_set,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Jatayu");

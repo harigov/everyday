@@ -159,6 +159,7 @@ class Back {
   #waiting: Layer[] = []
   #timer: ReturnType<typeof setTimeout> | undefined
   #listening = false
+  #held = false
 
   /** From the first layer on: a desktop never listens. */
   #listen() {
@@ -203,6 +204,20 @@ class Back {
   }
 
   /**
+   * While `on`, going back closes nothing: the app lock's cover is over
+   * every layer there is (`AppLockCover.svelte`). A swipe does nothing, and
+   * Android's button leaves the app (`MainActivity.kt`), as it does from any
+   * app with nothing to go back to. Not a layer of its own that opens itself
+   * again: Chromium skips an entry the page added without the person having
+   * touched it, so back would go on to the layers underneath.
+   */
+  hold(on: boolean) {
+    this.#held = on
+    if (typeof window === 'undefined') return
+    ;(window as { JatayuWindow?: { holdBack(on: boolean): void } }).JatayuWindow?.holdBack(on)
+  }
+
+  /**
    * A swipe in from the left edge goes back, as it does in Safari and
    * across iOS: the button every layer has (the top bar's way back, a close button)
    * under the thumb rather than at the top of the screen. It is Android's
@@ -224,6 +239,7 @@ class Back {
           touch &&
           touch.clientX <= SWIPE_EDGE &&
           this.#layers.length > 0 &&
+          !this.#held &&
           !claimsSideways(e.target)
             ? { x: touch.clientX, y: touch.clientY }
             : null

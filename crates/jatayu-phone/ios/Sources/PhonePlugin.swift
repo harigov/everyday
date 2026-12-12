@@ -3,7 +3,7 @@
 // answered in the JSON shapes defined there. docs/plans/phone.md is the
 // contract in prose.
 //
-// Three things only the iPhone can do:
+// Four things only the iPhone can do:
 //
 // - App usage, from Screen Time's activity data -- iOS 26.4's
 //   `DeviceActivityData.activityData(filteredBy:using:)`, for a person who
@@ -14,6 +14,9 @@
 //   (GuardPlanner.swift, GuardShared.swift).
 // - Health data, read from HealthKit with one anchored query per type
 //   (HealthReader.swift).
+// - The app lock: who is holding the phone (Face ID, Touch ID or the
+//   passcode, through LocalAuthentication), how long the app was away, and
+//   a plain cover over the app switcher's picture (AppLock.swift).
 //
 // Nothing here talks to the computer: the shell does, over its own
 // connection, and asks this plugin only to read and to apply.
@@ -27,7 +30,9 @@ import DeviceActivity
 import FamilyControls
 import Foundation
 import HealthKit
+import LocalAuthentication
 import Tauri
+import UIKit
 import UserNotifications
 
 // ---- arguments ---------------------------------------------------------------
@@ -131,6 +136,11 @@ struct NativeStatusOut: Encodable {
 class PhonePlugin: Plugin {
   /// One store for the life of the app, as HealthKit asks.
   let healthStore = HKHealthStore()
+
+  /// The app lock's prompt, cover and clock (AppLock.swift); its commands
+  /// are in an extension there. Its `init` is `nonisolated`, as a stored
+  /// property here is not on the main actor.
+  let appLock = AppLock()
 
   /// Where the guard's plan is read, changed and handed to DeviceActivity,
   /// one change at a time: `setGuard` from a sync and `pickApps` from the

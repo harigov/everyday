@@ -36,13 +36,12 @@
 //! already running, which may have read the settings before the change the
 //! request is about (`phone_enable` turning usage on, then asking for a sync).
 
-use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use jatayu_phone::{Error as NativeError, GuardConfig, NativeStatus, PhoneExt};
+use jatayu_phone::{GuardConfig, NativeStatus, PhoneExt};
 use jatayu_service::Ctx;
 use jatayu_service::domains::health::PAUSED_PHONE_SOURCE;
 use jatayu_service::error::{CommandError, CommandResult, codes};
@@ -52,6 +51,8 @@ use tauri::{AppHandle, Manager};
 
 use super::beats::{self, Run};
 use super::config::{FILE, Feature, PhoneConfig, UsageSent};
+use super::native::{NATIVE_LIMIT, ask, native_error};
+use super::platform;
 use super::status::said;
 use crate::remote::{Remote, Session};
 use crate::state::{AppState, SessionHandle};
@@ -75,13 +76,6 @@ const SYNC_EVERY: Duration = Duration::from_secs(10 * 60);
 /// than holding this one for minutes.
 const MAX_HEALTH_ROUNDS: usize = 20;
 
-/// The longest a call to the native side that shows the person nothing may
-/// take. None should take more than seconds; this is the difference between
-/// a sync that fails and one that never ends, holding back every sync after
-/// it. Not applied to asking for a permission or to Apple's app picker,
-/// which wait on the person.
-pub(crate) const NATIVE_LIMIT: Duration = Duration::from_secs(120);
-
 /// The longest turning Health off waits for the computer to pause the
 /// phone's source there. It is a courtesy (see [`pause_source`]), and
 /// turning Health off works with no computer to reach.
@@ -96,71 +90,6 @@ const ORIGIN: &str = "phone-sync";
 
 fn ctx() -> Ctx {
     Ctx::window(ORIGIN)
-}
-
-/// What this phone is, in the words the computer and the interface use, and
-/// what to say when it cannot do something.
-pub(super) mod platform {
-    use jatayu_phone::Permission;
-
-    #[cfg(target_os = "android")]
-    mod words {
-        use jatayu_phone::Permission;
-
-        pub const NAME: &str = "android";
-        pub const CONNECTOR: &str = "healthConnect";
-        pub const USAGE_PERMISSION: Permission = Permission::UsageAccess;
-        pub const USAGE_UNAVAILABLE: &str = "This phone cannot share its app usage";
-        pub const USAGE_NOT_ALLOWED: &str =
-            "Usage access is off for Jatayu. Turn it on in the phone's settings";
-        pub const GUARD_UNAVAILABLE: &str = "This phone cannot run the focus guard";
-        pub const HEALTH_UNAVAILABLE: &str = "Health Connect is not available on this phone";
-        pub const HEALTH_NOT_ALLOWED: &str =
-            "Jatayu is not allowed to read Health Connect's data. Allow it in Health Connect";
-    }
-
-    #[cfg(target_os = "ios")]
-    mod words {
-        use jatayu_phone::Permission;
-
-        pub const NAME: &str = "ios";
-        pub const CONNECTOR: &str = "appleHealth";
-        pub const USAGE_PERMISSION: Permission = Permission::FamilyControls;
-        pub const USAGE_UNAVAILABLE: &str = "Sharing app usage needs iOS 26.4 or later, and a \
-             build of the app that may read Screen Time's data";
-        pub const USAGE_NOT_ALLOWED: &str = "Screen Time has not let Jatayu read app usage. \
-             Allow it, with access to the data, when Jatayu asks";
-        pub const GUARD_UNAVAILABLE: &str =
-            "The focus guard needs iOS 16 or later, and a build of the app with Screen Time";
-        pub const HEALTH_UNAVAILABLE: &str = "Health data is not available on this device";
-        pub const HEALTH_NOT_ALLOWED: &str = "Jatayu has not asked Apple Health yet. Choose what it may read in Health, \
-             under Sources";
-    }
-
-    /// `"android"` or `"ios"`: the platform in the status, and the collector
-    /// this phone's usage is filed under in Screen time.
-    pub const NAME: &str = words::NAME;
-    /// The Health connector a source bound to this phone is.
-    pub const CONNECTOR: &str = words::CONNECTOR;
-    /// What reading app usage needs on this phone.
-    pub const USAGE_PERMISSION: Permission = words::USAGE_PERMISSION;
-    pub const USAGE_UNAVAILABLE: &str = words::USAGE_UNAVAILABLE;
-    pub const USAGE_NOT_ALLOWED: &str = words::USAGE_NOT_ALLOWED;
-    pub const GUARD_UNAVAILABLE: &str = words::GUARD_UNAVAILABLE;
-    pub const HEALTH_UNAVAILABLE: &str = words::HEALTH_UNAVAILABLE;
-    pub const HEALTH_NOT_ALLOWED: &str = words::HEALTH_NOT_ALLOWED;
-    /// The computer's Jatayu is older than limits, so it hands over none, and
-    /// the guard keeps the ones it was last given.
-    pub const NO_LIMITS: &str = "The computer's Jatayu is too old to hand over Screen time's \
-         limits; the guard keeps the ones it has. Update Jatayu there";
-    /// The source this phone sent to was deleted on the computer (or bound to
-    /// another device there), so sending stopped.
-    pub const HEALTH_SOURCE_GONE: &str = "This phone's Health source was deleted on the \
-         computer, so it stopped sending. Turn Health on again to send to a new one";
-    /// The source this phone sends to is paused on the computer, so nothing
-    /// is read or sent until it is resumed there.
-    pub const HEALTH_PAUSED: &str =
-        "Paused on the computer: resume it in Health → Sources to send again";
 }
 
 /// The phone's own half, held in the app's state for the life of the process.
@@ -711,52 +640,4 @@ async fn pause(session: &Session, id: &str) -> CommandResult<()> {
     }
     session.call(ctx(), "save_health_source", json!({ "source": held })).await?;
     Ok(())
-}
-
-/// Ask the native side something, in a task of its own.
-///
-/// Its own task because of how Tauri reaches the native side. On Android a
-/// call is dispatched to the app's activity, and with none Tauri panics
-/// rather than failing. As a rule there is one for as long as this process
-/// lives: when the activity is destroyed -- the app swiped from Recents --
-/// Tauri ends the process, and this sync with it, and Android starts the
-/// guard's service again by itself, which enforces the limits it was last
-/// given without any of this; nothing syncs until the app is opened again.
-/// But a call that meets the activity on its way out would panic, and in a
-/// task of its own that panic ends the task and comes back here as a
-/// failure, rather than unwinding through the sync and the lock it holds.
-/// And because a call must not be dropped while the native side may still
-/// answer it, which Tauri also meets with a panic: `limit` stops waiting for
-/// the task, never the task itself, which finishes whenever the native side
-/// answers and its answer is thrown away.
-pub(crate) async fn ask<T, F, Fut>(
-    app: &AppHandle,
-    limit: Option<Duration>,
-    call: F,
-) -> jatayu_phone::Result<T>
-where
-    F: FnOnce(AppHandle) -> Fut,
-    Fut: Future<Output = jatayu_phone::Result<T>> + Send + 'static,
-    T: Send + 'static,
-{
-    let task = tauri::async_runtime::spawn(call(app.clone()));
-    let joined = match limit {
-        Some(limit) => match tokio::time::timeout(limit, task).await {
-            Ok(joined) => joined,
-            Err(_) => return Err(NativeError::Native("The phone did not answer in time".into())),
-        },
-        None => task.await,
-    };
-    joined.unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "phone: a call to the native side failed");
-        Err(NativeError::Native("The phone's side of the app was not ready".into()))
-    })
-}
-
-/// A native failure, for a command to answer with.
-pub(crate) fn native_error(error: NativeError) -> CommandError {
-    match error {
-        NativeError::Unsupported(message) => CommandError::new(codes::UNSUPPORTED, message),
-        NativeError::Native(message) => CommandError::new(codes::IO, message),
-    }
 }

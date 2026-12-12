@@ -153,6 +153,11 @@
     "allow-phone-permission",
     "allow-phone-sync",
     "allow-phone-pick-apps",
-    "allow-phone-set-device"
+    "allow-phone-set-device",
+    "allow-app-lock-status",
+    "allow-app-lock-unlock",
+    "allow-app-lock-returned",
+    "allow-app-lock-now",
+    "allow-app-lock-set"
   ]
 }

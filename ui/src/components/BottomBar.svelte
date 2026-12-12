@@ -151,7 +151,7 @@
           class="row"
           onclick={() => {
             close()
-            void app.lock()
+            void app.lockNow()
           }}
         >
           <Symbol name="lock" size={20} />

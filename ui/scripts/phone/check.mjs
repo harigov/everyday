@@ -120,15 +120,22 @@ async function startVite() {
 const NOT_THE_PAGES = ["Blocked script execution in 'about:srcdoc'", 'interactive-widget']
 
 /** Open the interface on `section` as the phone shell would show it, and
- *  unlock the mock vault. */
-export async function openApp(page, url, section) {
+ *  unlock the mock vault. `query` is more of the mock's switches, as a query
+ *  string (`ios`, `applock&applockdenied`); one that starts the vault open
+ *  (`unlocked`) leaves nothing to type, which a cover over the page --
+ *  inert, so it cannot be typed into -- needs. */
+export async function openApp(page, url, section, query = '') {
   const params = new URLSearchParams({ theme, section })
   if (!desktop) params.set('mobile', '')
+  const more = new URLSearchParams(query)
+  for (const [key, value] of more) params.set(key, value)
   await page.goto(`${url}/?${params}`)
-  const password = page.locator('input[type=password]')
-  await password.waitFor({ timeout: 15000 })
-  await password.fill('jatayu')
-  await password.press('Enter')
+  if (!more.has('unlocked')) {
+    const password = page.locator('input[type=password]')
+    await password.waitFor({ timeout: 15000 })
+    await password.fill('jatayu')
+    await password.press('Enter')
+  }
   await page.locator('.shell').waitFor({ timeout: 15000 })
   await settle(page)
 }
@@ -379,7 +386,7 @@ async function main() {
               let found
               let failure = null
               try {
-                await openApp(page, server.url, scenario.section ?? app)
+                await openApp(page, server.url, scenario.section ?? app, scenario.query)
                 await scenario.run?.({
                   page,
                   settle: (ms) => settle(page, ms),

@@ -26,6 +26,7 @@ import { MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth } from './
 import { MOCK_MEMORY_TOPIC_COMMANDS, mockMemoryTopicCommands } from './mock-memory-topics'
 import { MOCK_MONEY_COMMANDS, mockMoney } from './mock-money'
 import { MOCK_NOTICE_COMMANDS, mockNotices } from './mock-notices'
+import { MOCK_APP_LOCK_SHELL_COMMANDS, mockAppLock } from './mock-applock'
 import { MOCK_PHONE_SHELL_COMMANDS, mockPhone } from './mock-phone'
 import { MOCK_TRASH_COMMANDS, mockTrash } from './mock-trash'
 import { MOCK_SERVER_COMMANDS, MOCK_SERVER_SHELL_COMMANDS, mockServer } from './mock-server'
@@ -76,6 +77,7 @@ export const MOCK_DOMAINS: readonly MockDomain[] = [
   domain(MOCK_HEALTH_COMMANDS, MOCK_HEALTH_SHELL_COMMANDS, mockHealth),
   domain(NONE, MOCK_ADMIN_SHELL_COMMANDS, mockAdmin),
   domain(NONE, MOCK_PHONE_SHELL_COMMANDS, mockPhone),
+  domain(NONE, MOCK_APP_LOCK_SHELL_COMMANDS, mockAppLock),
   domain(MOCK_SERVER_COMMANDS, MOCK_SERVER_SHELL_COMMANDS, mockServer),
 ]
 

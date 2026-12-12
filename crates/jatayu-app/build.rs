@@ -212,8 +212,8 @@ const APP_COMMANDS: &[&str] = &[
 
 /// The commands only the phone app registers, in `src/mobile.rs`'s
 /// `invoke_handler` and not in `src/lib.rs`'s: the phone's own half -- its
-/// app usage, the focus guard, its health data (`src/phone`). In the order
-/// `mobile.rs` registers them.
+/// app usage, the focus guard, its health data (`src/phone`) -- and the app
+/// lock (`src/applock`). In the order `mobile.rs` registers them.
 const PHONE_COMMANDS: &[&str] = &[
     "phone_status",
     "phone_enable",
@@ -221,6 +221,12 @@ const PHONE_COMMANDS: &[&str] = &[
     "phone_sync",
     "phone_pick_apps",
     "phone_set_device",
+    // Who is holding the phone, asked before anything is shown.
+    "app_lock_status",
+    "app_lock_unlock",
+    "app_lock_returned",
+    "app_lock_now",
+    "app_lock_set",
 ];
 
 /// Hand the linker clang's own runtime on a Mac, for `@available`.

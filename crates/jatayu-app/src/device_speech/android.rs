@@ -12,7 +12,7 @@ use jatayu_service::speech::synth::Speech;
 use jatayu_service::speech::transcribe::BoxFuture;
 use tauri::AppHandle;
 
-use crate::phone::sync::{NATIVE_LIMIT, ask, native_error};
+use crate::phone::native::{NATIVE_LIMIT, ask, native_error};
 
 pub const DEVICE: &str = "phone";
 

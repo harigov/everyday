@@ -20,6 +20,9 @@
   The app never writes to Health, but App Store Connect refuses an upload
   with the HealthKit entitlement and no NSHealthUpdateUsageDescription
   (error 90683), so it is here too, saying so.
+  App lock: Face ID, when turned on in Settings, checks it is the owner
+  before the app opens (docs/plans/app-lock.md). The system asks for it with
+  NSFaceIDUsageDescription, and iOS kills the app that asks without it.
   Screen Time (the focus guard, app usage) needs no text here: its prompt is
   the system's own. Its entitlements are left out of
   gen/apple/jatayu-app_iOS/jatayu-app_iOS.entitlements, with its extensions,
@@ -34,6 +37,8 @@
   <string>Jatayu uses the microphone when you talk to the assistant. What you say is transcribed by this device's own recogniser if you choose it in Settings, or otherwise by the computer that holds your vault.</string>
   <key>NSCameraUsageDescription</key>
   <string>Jatayu uses the camera only when you take a photo to add to an entry, a note or Files.</string>
+  <key>NSFaceIDUsageDescription</key>
+  <string>Jatayu uses Face ID to check it is you before it opens, if you turn that on in Settings.</string>
   <key>NSHealthShareUsageDescription</key>
   <string>Jatayu reads your activity, heart, body measurements, sleep, nutrition, mindful minutes and workouts from Health, and sends them only to the computer that holds your vault, for its Health app.</string>
   <key>NSHealthUpdateUsageDescription</key>

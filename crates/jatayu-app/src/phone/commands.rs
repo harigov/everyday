@@ -15,8 +15,10 @@ use jatayu_service::error::{CommandError, CommandResult, codes};
 use tauri::{AppHandle, Manager};
 
 use super::config::{Feature, clean_device};
+use super::native::{NATIVE_LIMIT, ask, native_error};
+use super::platform;
 use super::status::{FeatureStatus, GuardStatus, HealthStatus, PhoneStatus};
-use super::sync::{self, NATIVE_LIMIT, Shell, ask, native_error, platform};
+use super::sync::{self, Shell};
 
 /// What every command answers: `PhoneStatus` in `ui/src/lib/types.ts`.
 pub type Status = PhoneStatus<Permission>;

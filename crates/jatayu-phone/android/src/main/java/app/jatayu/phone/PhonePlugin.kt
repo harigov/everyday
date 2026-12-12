@@ -55,6 +55,10 @@ import java.lang.reflect.InvocationTargetException
  * | `speechPrepare` | fetches the on-device recogniser's language pack if missing | `{}` |
  * | `speechHear` | recognises 16 kHz mono audio on the phone | `{segments: [{startMs, endMs, text}]}` |
  * | `speechSay` | speaks text into samples | `{pcm, sampleRate}` |
+ * | `lockStatus` | whether the phone can ask who holds it ([AppLock]) | `{method, reason}` |
+ * | `lockAsk` | shows the system's prompt for `reason` | `{outcome, why}` |
+ * | `lockWatch` | starts or stops noting time away and blanking the recent-apps picture, per `on` | `{}` |
+ * | `lockAway` | milliseconds away since last asked, then forgotten | `{ms}` |
  *
  * No JavaScript calls it; the app shell does, from Rust. Commands arrive on
  * the main thread; anything slow (reading events, every Health Connect
@@ -73,6 +77,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   private val usage = UsageReader(context)
   private val health = Health(context)
   private val speech = Speech(context, scope)
+  private val appLock = AppLock(activity)
 
   /**
    * The app came to the front. If the guard should be running and is not
@@ -579,6 +584,30 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("Speaking on the phone failed: ${describe(e)}")
       }
     }
+  }
+
+  // ----- App lock ----------------------------------------------------------------
+
+  @Command
+  fun lockStatus(invoke: Invoke) {
+    invoke.resolve(appLock.status())
+  }
+
+  /** Answers when the person has, from the prompt's callback; this returns at once. */
+  @Command
+  fun lockAsk(invoke: Invoke) {
+    appLock.ask(text(args(invoke), "reason"), invoke)
+  }
+
+  @Command
+  fun lockWatch(invoke: Invoke) {
+    appLock.watch(args(invoke).optBoolean("on", false))
+    invoke.resolve(JSObject())
+  }
+
+  @Command
+  fun lockAway(invoke: Invoke) {
+    invoke.resolve(JSObject().put("ms", appLock.takeAway()))
   }
 
   /** A text argument; none when absent, `null` or blank. */

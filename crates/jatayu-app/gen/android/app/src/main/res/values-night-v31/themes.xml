@@ -3,6 +3,8 @@
          background is the icon's own midnight, light or dark, so the wing
          opens onto the colour it sits on in the launcher. -->
     <style name="Theme.jatayu_app" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <!-- See values/themes.xml. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowSplashScreenBackground">@color/jatayu_midnight</item>
     </style>
 </resources>

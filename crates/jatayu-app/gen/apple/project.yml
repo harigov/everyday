@@ -111,6 +111,7 @@ targets:
       - sdk: DeviceActivity.framework
       - sdk: FamilyControls.framework
       - sdk: HealthKit.framework
+      - sdk: LocalAuthentication.framework
       - sdk: ManagedSettings.framework
       - sdk: SwiftUI.framework
     preBuildScripts:
