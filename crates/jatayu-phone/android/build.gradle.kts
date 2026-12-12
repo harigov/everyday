@@ -52,6 +52,11 @@ dependencies {
     // ComponentActivity, the back callback and ActivityResult; the same
     // version the app module uses.
     implementation("androidx.activity:activity:1.10.1")
+    // The app lock's prompt (fingerprint, face or the screen lock); 1.1.0 is
+    // the stable line, and the one that takes BIOMETRIC_WEAK or
+    // DEVICE_CREDENTIAL on every API level. FragmentActivity comes with
+    // appcompat above.
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     testImplementation("junit:junit:4.13.2")

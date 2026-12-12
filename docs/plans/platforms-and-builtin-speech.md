@@ -50,6 +50,8 @@ feature's own file has no `target_os` beyond that pick.
 | Audio session | `audio/platform/{ios,none}.rs` |
 | The phone's window | `mobile/{android,ios}.rs` |
 | This device's own speech | `device_speech/{apple,android,none}.rs` |
+| What a phone calls itself and says | `phone/platform/{android,ios}.rs` |
+| The app lock's prompt | `jatayu-phone`: `ios/Sources/AppLock.swift`, `android/.../AppLock.kt` |
 
 What stays: Cargo's target tables, one `#[cfg] mod` per platform module,
 `cfg(desktop)`/`cfg(mobile)` on whole features, `cfg(unix)` on the inference

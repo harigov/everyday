@@ -8,6 +8,7 @@
 
 import { tick } from 'svelte'
 import { api, callCommand, hasShell, isMock, isWeb, mobileShell, newRequestId } from './api'
+import { appLock } from './applock.svelte'
 import { details, tellShellTheme } from './phone.svelte'
 import { signOut } from './web'
 import { APP_ORDER, APPS, type Section } from './apps'
@@ -1058,8 +1059,24 @@ class AppState {
    * `#lock` does -- decrypted content must not sit behind a lock screen -- but
    * no `lock` is sent, because the vault is not this window's to close. Other
    * windows keep working and the assistant keeps its appointments.
+   *
+   * On a phone with the app lock on it is that lock instead: what is open is
+   * written and the cover goes up, and Face ID or the passcode opens it
+   * again. Nothing is torn down and no password is asked for, so More → Lock
+   * and the idle timer lock the same way.
    */
   async lockScreen() {
+    if (appLock.on && this.screen === 'main') {
+      if (this.#locking) return
+      this.#locking = true
+      try {
+        await this.flushAll()
+        await appLock.lock()
+      } finally {
+        this.#locking = false
+      }
+      return
+    }
     if (this.#locking || this.screen !== 'main') return
     this.#locking = true
     try {
@@ -1201,6 +1218,9 @@ class AppState {
     this.#screenTimer = setInterval(() => {
       const seconds = this.status?.autoLockSeconds ?? 0
       if (seconds <= 0 || this.opensItself || this.screen !== 'main') return
+      // Already behind the app lock's cover: once is enough, and unlocking
+      // starts the clock again (`resetIdle`).
+      if (appLock.locked) return
       const since = Math.max(this.#idleSince, activeElsewhere())
       if (Date.now() - since >= seconds * 1000) void this.lockScreen()
     }, IDLE_POLL_MS)
@@ -1212,6 +1232,11 @@ class AppState {
         /* a transient failure here must never crash the interface */
       }
     }, AUTOLOCK_POLL_MS)
+  }
+
+  /** The person is back from behind the app lock: the idle clock starts again. */
+  resetIdle() {
+    this.#idleSince = Date.now()
   }
 
   stopTimers() {
@@ -2129,6 +2154,7 @@ class AppState {
 }
 
 export const app = new AppState()
+appLock.onUnlocked(() => app.resetIdle())
 
 // The theme, when it is changed in another window: a window of one app has no
 // Settings of its own, and should not stay light after the main window went

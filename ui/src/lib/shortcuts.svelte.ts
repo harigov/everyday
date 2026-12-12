@@ -30,8 +30,9 @@
 // how the few exceptions -- the ones with a modifier in them -- say so.
 
 import { agent } from './agent.svelte'
-import { api } from './api'
+import { api, mobileShell } from './api'
 import { APPS } from './apps'
+import { appLock } from './applock.svelte'
 import { canOpenWindows, pinned } from './appwindow'
 import { calendar } from './calendar.svelte'
 import { feed } from './feed.svelte'
@@ -1704,7 +1705,7 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     // the app bar's. A screen hidden behind the tray has nothing on it to
     // cover, and the key is what a lock from outside the window is for.
     // Nothing to lock on a vault with no password on it.
-    when: () => app.screen === 'main' && app.status?.encrypted === true,
+    when: () => app.screen === 'main' && (app.status?.encrypted === true || appLock.on),
     run: () => void app.lockScreen(),
   },
   {
@@ -1752,6 +1753,14 @@ export const ACTIONS: (Binding & { group: Group })[] = [
     keywords: ['sync', 'feed', 'ics'],
     when: () => app.screen === 'main' && app.canShow('calendar'),
     run: () => calendar.syncAll(),
+  },
+  {
+    label: 'Lock this app with Face ID or a passcode',
+    group: 'Vault',
+    keywords: ['face id', 'touch id', 'fingerprint', 'biometrics', 'passcode', 'cover', 'privacy'],
+    icon: 'lock',
+    when: () => app.screen === 'main' && mobileShell,
+    run: () => panels.openSettings('vault', 'security'),
   },
   {
     label: 'Export my data',

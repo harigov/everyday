@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -38,10 +39,20 @@ import androidx.core.view.WindowInsetsCompat
  * And the status bar's clock and icons, drawn over the page: dark over a
  * light theme and light over a dark one, which only the page knows --
  * `window.JatayuWindow.setDark()`, from `ui/src/lib/phone.svelte.ts`.
+ *
+ * And the back button, which while the app lock's cover is up must not close
+ * anything under it: `window.JatayuWindow.holdBack()`, from the same file.
  */
 class MainActivity : TauriActivity() {
   @Volatile private var edges = """{"top":0,"right":0,"bottom":0,"left":0,"keyboard":0}"""
   private var webView: WebView? = null
+
+  /** Back while the app is locked: out of it, and nothing in it closed. */
+  private val leave = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      moveTaskToBack(true)
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -82,7 +93,22 @@ class MainActivity : TauriActivity() {
     fun get(): String = edges
   }
 
+  /** `window.JatayuWindow`: what the page says of the window around it. */
   inner class Appearance {
+    /**
+     * Added each time, with the activity's own lifecycle, so that it is asked
+     * ahead of Tauri's callback, which goes back in the page -- and still is
+     * after the activity has been away, when both are added again in the
+     * order they were.
+     */
+    @JavascriptInterface
+    fun holdBack(on: Boolean) {
+      runOnUiThread {
+        leave.remove()
+        if (on) onBackPressedDispatcher.addCallback(this@MainActivity, leave)
+      }
+    }
+
     @JavascriptInterface
     fun setDark(dark: Boolean) {
       runOnUiThread {

@@ -46,6 +46,7 @@ import type {
   ScreenTimeStatus,
   PhoneFeatureName,
   PhonePermission,
+  AppLockView,
   PhoneStatus,
   Album,
   AlbumId,
@@ -853,6 +854,13 @@ const PHONE_SHELL_COMMANDS = new Set([
   'phone_set_device',
   // The number on the icon, on an iPhone's Home Screen (`phone::badge`).
   'set_badge',
+  // Face ID, a fingerprint or the passcode before the app shows anything.
+  // See docs/plans/app-lock.md.
+  'app_lock_status',
+  'app_lock_unlock',
+  'app_lock_returned',
+  'app_lock_now',
+  'app_lock_set',
 ])
 
 /**
@@ -3151,6 +3159,22 @@ export const api = {
     invoke<PhoneStatus>('phone_pick_apps', { limitId, name }),
   /** The name this phone's app usage is filed under in Screen time. */
   phoneSetDevice: (device: string) => invoke<PhoneStatus>('phone_set_device', { device }),
+
+  // ── The app lock ───────────────────────────────────────────────────
+  //
+  // Only on the phone app (`mobileShell`). The shell decides whether the app
+  // is locked, not the page; each command answers the whole view. See
+  // docs/plans/app-lock.md.
+  appLockStatus: () => invoke<AppLockView>('app_lock_status'),
+  /** Ask the person. Cancelled, the view still says `locked`. */
+  appLockUnlock: () => invoke<AppLockView>('app_lock_unlock'),
+  /** The page is back on screen: the shell locks it if it was away too long. */
+  appLockReturned: () => invoke<AppLockView>('app_lock_returned'),
+  /** Lock now, if it is on. */
+  appLockNow: () => invoke<AppLockView>('app_lock_now'),
+  /** Save. Asks the person first when `on` changes. */
+  appLockSet: (on: boolean, afterSeconds: number) =>
+    invoke<AppLockView>('app_lock_set', { on, afterSeconds }),
 
   // ── Files ──────────────────────────────────────────────────────────
   //

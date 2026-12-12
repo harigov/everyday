@@ -326,7 +326,7 @@ export default {
         } else {
           await press(page.getByRole('button', { name: 'More', exact: true }))
           await settle()
-          await press(page.getByRole('button', { name: 'Lock' }))
+          await press(page.getByRole('button', { name: 'Lock', exact: true }))
         }
         await settle()
       },

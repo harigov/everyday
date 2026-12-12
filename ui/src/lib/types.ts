@@ -9962,6 +9962,27 @@ export interface PhoneWorkout {
 export type PhonePermission =
   'usageAccess' | 'overlay' | 'notifications' | 'battery' | 'familyControls' | 'health'
 
+/** What the phone asks with to open the app: its own face, finger or
+ *  passcode. `biometrics` is Android, which does not say which. */
+export type AppLockMethod = 'faceId' | 'touchId' | 'opticId' | 'biometrics' | 'passcode'
+
+/** The phone's app lock as the shell answers it, to every `app_lock_*`
+ *  command alike (`docs/plans/app-lock.md`). */
+export interface AppLockView {
+  /** Which of two views is the newer: they may arrive in either order. */
+  seq: number
+  /** Turned on in Settings. */
+  on: boolean
+  /** How long the app may be away before it asks again; 0 is every time. */
+  afterSeconds: number
+  /** Covered, and waiting for the person. */
+  locked: boolean
+  /** What it asks with; null when this phone cannot ask at all. */
+  method: AppLockMethod | null
+  /** Why it cannot, in a sentence for a person. */
+  reason: string | null
+}
+
 export type PhoneFeatureName = 'usage' | 'guard' | 'health'
 
 export interface PhoneFeature {

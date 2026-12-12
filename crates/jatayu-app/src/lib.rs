@@ -57,6 +57,11 @@ mod gnome;
 // The assistant's questions on the panel. See `askcard`.
 #[cfg(desktop)]
 mod askcard;
+// Who is holding this phone, asked before anything is shown. What it decides
+// is in the desktop's tests too, as `phone`'s pure parts are. See `applock`.
+#[cfg(any(mobile, test))]
+#[cfg_attr(not(mobile), allow(dead_code))]
+mod applock;
 mod guard;
 #[cfg(desktop)]
 mod health;

@@ -47,6 +47,7 @@
   import { api, isWeb, mobileShell } from '../lib/api'
   import { admin } from '../lib/admin.svelte'
   import { agent } from '../lib/agent.svelte'
+  import { appLock, methodName } from '../lib/applock.svelte'
   import { files } from '../lib/files.svelte'
   import { assistant, PANE_LABELS, type Pane } from '../lib/assistant.svelte'
   import { jobs } from '../lib/jobs.svelte'
@@ -64,6 +65,7 @@
   import { badge } from '../lib/badge.svelte'
   import { onboarding } from '../lib/onboarding.svelte'
   import { APP_ORDER, APPS } from '../lib/apps'
+  import AppLockCard from './AppLockCard.svelte'
   import AssistantPanes from './AssistantPanes.svelte'
   import AdminTokenSetup from './AdminTokenSetup.svelte'
   import Connect from './Connect.svelte'
@@ -584,7 +586,7 @@
   type VaultSub = 'security' | 'sharing' | 'about'
   const vaultSubs = $derived(
     [
-      { id: 'security' as VaultSub, label: 'Security', show: !!status?.encrypted },
+      { id: 'security' as VaultSub, label: 'Security', show: !!status?.encrypted || mobileShell },
       { id: 'sharing' as VaultSub, label: 'Sharing', show: true },
       { id: 'about' as VaultSub, label: 'About', show: true },
     ].filter((t) => t.show),
@@ -1093,7 +1095,10 @@
               label="Vault sections"
             />
           {/if}
-          {#if vaultSub === 'security'}
+          {#if vaultSub === 'security' && mobileShell}<AppLockCard />{/if}
+          {#if vaultSub === 'security' && !status?.encrypted}
+            <!-- The vault has no password: there is nothing else to lock. -->
+          {:else if vaultSub === 'security'}
             <section>
               <h3 class="eyebrow">Lock after</h3>
               <!-- Suspended rather than hidden while the key is in the
@@ -1122,6 +1127,9 @@
                 {#if opensItself}
                   Off while the key is in this computer's keychain — signing in to this computer is
                   what unlocks it. Lock it yourself with {LOCK_SHORTCUT}.
+                {:else if appLock.on}
+                  How long Jatayu may sit untouched before it covers itself and asks for
+                  {methodName(appLock.view?.method)}.
                 {:else}
                   How long this window may sit untouched before it hides what it is showing and asks
                   for the password again. The vault stays open behind it.

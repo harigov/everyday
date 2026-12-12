@@ -1,6 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
     <style name="Theme.jatayu_app" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <!-- The page is drawn under the status bar (MainActivity). Said here
+             too for the blank card the app switcher draws from the theme
+             while the app lock is on, which had Material's purple there. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
 </resources>
