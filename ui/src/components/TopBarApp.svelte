@@ -113,6 +113,7 @@
   {#if spec.back}
     <button
       class="back"
+      disabled={spec.back.disabled}
       aria-label={spec.back.label ? `Back to ${spec.back.label}` : 'Back'}
       onclick={() => void spec.back?.run()}
     >
@@ -137,7 +138,7 @@
         {@render words()}
       {/if}
     </h1>
-  {:else}
+  {:else if !compact}
     <span class="where" data-tauri-drag-region></span>
   {/if}
 
@@ -185,7 +186,7 @@
   {/each}
   {#if fitted.more}
     <button
-      class="act"
+      class="act more"
       data-action="more"
       data-menu-trigger
       aria-label="More actions"
@@ -206,8 +207,11 @@
     min-width: 0;
     height: 100%;
   }
+  /* Beside the search field: the way back before it, the ⋯ after it. */
   .app.compact {
-    flex: none;
+    display: contents;
+  }
+  .app.compact .more {
     order: 1;
   }
 
@@ -316,6 +320,7 @@
   .step button {
     width: 34px;
   }
+  .back:disabled,
   .act:disabled,
   .step button:disabled {
     opacity: 0.4;

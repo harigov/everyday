@@ -142,6 +142,13 @@
   // What the header held: where this is, the totals, the views, the steps,
   // new, today, and the list of what is not scheduled. The pages laid over
   // the grid say their own.
+  // A month's grid has the neighbours' days at its ends, so today on screen
+  // is not yet today's month; and the day picked in one is what its list shows.
+  const awayFromToday = $derived(
+    calendar.view === 'month'
+      ? !calendar.inAnchorMonth(todayIso()) || (calendar.picked ?? todayIso()) !== todayIso()
+      : !calendar.days.includes(todayIso()),
+  )
   inTopBar(() =>
     layered
       ? null
@@ -161,7 +168,7 @@
               primary: true,
               run: startEvent,
             },
-            !calendar.days.includes(todayIso()) && {
+            awayFromToday && {
               id: 'today',
               label: 'Today',
               icon: 'sun',

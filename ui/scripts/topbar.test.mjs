@@ -64,6 +64,18 @@ check(
 
 got = fit({ actions: [false, action('a'), null, undefined, action('b')] }, 400)
 check('conditions written inline are skipped', ids(got.shown), ['a', 'b'])
+got = fit({ actions: [action('add', { label: 'New' }), action('add', { label: 'Old' })] }, 400)
+check(
+  'and an id said twice is drawn once, the first',
+  [got.shown.length, got.shown[0].label],
+  [1, 'New'],
+)
+check('nothing to do here draws no ⋯, however little room', fit({ title: 'A' }, 0), {
+  shown: [],
+  rest: [],
+  more: false,
+})
+check('unless there are rows for it', fit({ more: () => [] }, 0).more, true)
 ok('a title claims no more than its share', titleRoom(long) <= 140)
 check('and a page without one claims none', titleRoom({}), 0)
 
@@ -79,6 +91,25 @@ check(
   'finding a command, where the search button made room',
   rows(moreMenu({ search: false }, [], command)),
   ['Find a command…'],
+)
+check(
+  'a menu of its own does not say an action twice, drawn or not',
+  rows(
+    moreMenu(
+      {
+        actions: [action('Star'), action('Delete')],
+        more: () => [
+          { label: 'Star', run() {} },
+          { label: 'Snooze…', run() {} },
+          { kind: 'separator', label: '' },
+          { label: 'Delete', run() {} },
+        ],
+      },
+      [action('Delete')],
+      command,
+    ),
+  ),
+  ['Delete', '—', 'Snooze…'],
 )
 let ran = 0
 const [item] = moreMenu({}, [action('sync', { on: true, count: 3, run: () => ran++ })])

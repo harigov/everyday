@@ -107,6 +107,8 @@
           title: album.name,
           detail: open ? plural(open.count, 'item') : undefined,
           back: { label: 'All albums', run: () => files.openAlbum(null) },
+          // A search made over the albums narrows an open one too.
+          search: true,
           actions: [
             { id: 'select', label: 'Select all', icon: 'check', run: () => files.selectAll() },
             {

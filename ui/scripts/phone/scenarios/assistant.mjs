@@ -215,10 +215,12 @@ export default {
         const before = await ctx.page.locator('button.copy').count()
         await say(ctx, 'Plan a weekend away')
         // Until the reply is whole: its Copy button is the last thing drawn.
+        // WebKit without a graphics card draws the bird so slowly that this
+        // takes it most of a minute.
         await ctx.page.waitForFunction(
           (n) => document.querySelectorAll('button.copy').length > n,
           before,
-          { timeout: 20000 },
+          { timeout: 90000 },
         )
         await ctx.settle(500)
       },

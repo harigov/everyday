@@ -532,7 +532,9 @@
       oninput={(e) => type(e.currentTarget.value)}
       onkeydown={onKeydown}
     />
-    {#if !shut && !commanding && search && search.query}
+    <!-- Once a phone's search is kept, Cancel beside it does the same and the
+         words need the room. -->
+    {#if !shut && !commanding && search && search.query && !(phone.on && mode === null)}
       <button
         class="clear"
         aria-label="Clear the search"
@@ -542,7 +544,7 @@
       >
         <Icon name="close" size={13} />
       </button>
-    {:else if mode === null}
+    {:else if mode === null && !phone.on}
       <kbd class="hint" aria-hidden="true" title="Commands and quick capture"
         >{keysLabel('mod+k', mac)}</kbd
       >
@@ -772,6 +774,8 @@
     flex: 1;
     min-width: 0;
     height: 40px;
+    /* What is in it has room of its own around it. */
+    padding: 0;
   }
   /* Folded: the round button, and the field kept focusable but out of
      sight and out of the way of every touch. */

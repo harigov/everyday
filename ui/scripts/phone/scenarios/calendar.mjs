@@ -91,6 +91,20 @@ export default {
       },
     },
     {
+      name: 'month-day-today',
+      run: async (ctx) => {
+        await showView('Month')(ctx)
+        if (desktop()) return
+        // Back to today from another day of the same month.
+        const heading = ctx.page.getByRole('heading', { name: /November 5$/ })
+        await press(ctx.page.getByRole('button', { name: /^Thursday, November 5/ }).first())
+        await heading.waitFor({ timeout: 5000 })
+        await barAction(ctx.page, 'today', 'Today')
+        await heading.waitFor({ state: 'detached', timeout: 5000 })
+        await ctx.settle()
+      },
+    },
+    {
       name: 'month-prev',
       run: async (ctx) => {
         await showView('Month')(ctx)
@@ -174,6 +188,20 @@ export default {
       },
     },
     {
+      name: 'editor-save-asks-below',
+      run: async (ctx) => {
+        await openEditor(ctx)
+        // Asked where it is seen from the end of the form too.
+        await ctx.page.evaluate(() => {
+          for (const el of document.querySelectorAll('.scroll')) el.scrollTop = el.scrollHeight
+        })
+        await barAction(ctx.page, 'save', 'Save', () =>
+          press(ctx.page.getByRole('button', { name: /^Save/ }).first()),
+        )
+        await ctx.settle()
+      },
+    },
+    {
       name: 'editor-back',
       run: async (ctx) => {
         await openEditor(ctx)
@@ -199,6 +227,17 @@ export default {
         await press(ctx.page.getByRole('button', { name: 'This computer' }).first())
         await ctx.settle()
         await press(ctx.page.getByRole('menu').getByText('Work', { exact: true }))
+        await ctx.settle()
+      },
+    },
+    {
+      name: 'new-untitled',
+      run: async (ctx) => {
+        if (desktop()) return
+        await startNew(ctx)
+        // What stops it being saved is said under the bar.
+        await ctx.page.getByLabel('Title').fill('')
+        await barAction(ctx.page, 'save', 'Save')
         await ctx.settle()
       },
     },
@@ -278,9 +317,9 @@ export default {
       name: 'add-calendar-account',
       run: async (ctx) => {
         await openAddCalendar(ctx)
-        await press(ctx.page.getByRole('button', { name: 'From an account' }))
+        await press(ctx.page.getByRole('radio', { name: 'From an account' }))
         await ctx.settle()
-        await press(ctx.page.getByRole('button', { name: /@gmail\.com/ }).first())
+        await press(ctx.page.getByRole('radio', { name: /@gmail\.com/ }).first())
         await ctx.settle()
       },
     },

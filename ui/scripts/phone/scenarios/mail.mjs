@@ -229,7 +229,9 @@ const scenarios = [
       await openThread(ctx)
       await press(named(ctx.page, 'Reply all'))
       await ctx.settle(700)
-      await press(ctx.page.locator('button.draft-to').first())
+      await barAction(ctx.page, 'fields', 'Show the address fields', () =>
+        press(ctx.page.locator('button.draft-to').first()),
+      )
       await ctx.settle()
     },
   },

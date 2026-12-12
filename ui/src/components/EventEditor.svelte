@@ -251,7 +251,9 @@
   ])
   inTopBar(() => ({
     title: heading,
-    back: { label: goesBackTo, run: () => oncancel() },
+    // Not while it is being saved: the answer would come to nobody.
+    back: { label: goesBackTo, run: () => oncancel(), disabled: saving },
+    problem: error,
     actions: [
       {
         id: 'save',
@@ -266,7 +268,7 @@
 </script>
 
 <div class="panel scroll" class:fresh={isNew} style="--c: {colour}">
-  <header class="phead">
+  <header class="phead" class:asking={askingScope}>
     <span class="kind" class:desktop-only={isNew}>
       <span class="cdot" aria-hidden="true"></span>
       {#if isNew}
@@ -278,10 +280,9 @@
     <button class="x" title="Close without saving" aria-label="Close" onclick={() => oncancel()}>
       <Icon name="close" size={15} />
     </button>
-    {#if error}<p class="error perror phone-only">{error}</p>{/if}
     {#if askingScope}
-      <!-- The second half of pressing Save, up here with the button that was
-           pressed rather than at the foot of the form. -->
+      <!-- The second half of pressing Save, up here under the button that was
+           pressed, wherever the form is scrolled to. -->
       <div class="pask phone-only">
         <p class="ask">This is one of a series. Save the change to…</p>
         <button class="btn btn-primary" onclick={() => commit('occurrence')}>Only this event</button
@@ -667,9 +668,9 @@
   /* ── On a phone ──────────────────────────────────────────────────────── */
 
   /* A page of its own: Cancel and Save are in the top bar, so the header
-     here is the calendar's name, its error and its "which part?" question,
-     and the form scrolls below. Fields tall enough to hit, in type iOS will
-     not zoom into. */
+     here is the calendar's name and the "which part?" question, which stays
+     in sight until it is answered, and the form scrolls below. Fields tall
+     enough to hit, in type iOS will not zoom into. */
   :global([data-phone]) .panel {
     padding: var(--sp-4) var(--sp-4) var(--fab-clear);
   }
@@ -680,7 +681,16 @@
   :global([data-phone]) .x {
     display: none;
   }
-  .perror,
+  :global([data-phone]) .phead.asking {
+    position: sticky;
+    /* Sticking is measured from inside the panel's padding. */
+    top: calc(-1 * var(--sp-4));
+    z-index: 2;
+    margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) 0;
+    padding: var(--sp-3) var(--sp-4) var(--sp-1);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
+  }
   .pask {
     flex-basis: 100%;
     margin: 0 0 var(--sp-2);

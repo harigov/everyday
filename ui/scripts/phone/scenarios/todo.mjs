@@ -222,6 +222,8 @@ const scenarios = [
     name: 'task-purpose',
     run: async (ctx) => {
       await openTask(ctx)
+      await press(ctx.page.locator('button.mini.more'))
+      await ctx.settle(200)
       await press(
         ctx.page
           .getByRole('button', { name: /No goal or area|Same as the project|Filed under/ })

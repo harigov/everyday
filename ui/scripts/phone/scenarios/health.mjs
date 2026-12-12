@@ -210,7 +210,8 @@ const connectIphone = phoneOnly(
  * scrolled to the foot where the chips are.
  */
 const openStrip = async ({ page, settle }) => {
-  await press(page.locator('[role=option], .row, .entry').first())
+  // An entry of the journal that has trackers: the newest is another's.
+  await press(page.locator('[role=option], .row, .entry', { hasText: 'First frost' }).first())
   await settle()
   await page.locator('.strip').first().scrollIntoViewIfNeeded()
   await settle()
@@ -377,6 +378,19 @@ export default {
       name: 'condition-edit',
       run: steps(diabetes, bar('edit', 'Edit this condition')),
     },
+    // A condition left without a name: said under the bar that has Save.
+    {
+      name: 'condition-edit-unnamed',
+      run: steps(
+        diabetes,
+        bar('edit', 'Edit this condition'),
+        async ({ page }) => {
+          await page.getByLabel('Name', { exact: true }).fill('')
+        },
+        scrollEnd,
+        bar('save', 'Save'),
+      ),
+    },
     { name: 'condition-visit', run: steps(diabetes, bar('visit', 'Prepare for a visit')) },
     {
       name: 'condition-visit-written',
@@ -446,7 +460,17 @@ export default {
     { name: 'labs', run: openLabs },
     { name: 'lab-trend', run: openTrend },
     { name: 'lab-trend-bottom', run: steps(openTrend, scrollEnd) },
-    { name: 'lab-editor', run: steps(openTrend, bar('add', 'Add a result')) },
+    { name: 'lab-editor', run: steps(openTrend, bar('add-result', 'Add a result')) },
+    // Each has a button that adds one, and the bar has both for a moment.
+    {
+      name: 'labs-documents',
+      run: steps(
+        openLabs,
+        view('Documents', async ({ page }) => {
+          await press(page.getByRole('tab', { name: /Documents/ }))
+        }),
+      ),
+    },
 
     // Health's settings: the sources connected, the phone's setup, and the
     // history to import.

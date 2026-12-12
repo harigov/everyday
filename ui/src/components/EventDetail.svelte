@@ -374,6 +374,7 @@
       const writable = calendar.calendarOf(event.calendarId)?.access === 'writable'
       return {
         back,
+        problem: eventError,
         actions: [
           writable && {
             id: 'edit',
@@ -784,7 +785,7 @@
             {/if}
           {/if}
         </div>
-        {#if eventError}<p class="notes-error">{eventError}</p>{/if}
+        {#if eventError && !phone.on}<p class="notes-error">{eventError}</p>{/if}
         {#if startNotesError}<p class="notes-error">{startNotesError}</p>{/if}
       </div>
     {/if}

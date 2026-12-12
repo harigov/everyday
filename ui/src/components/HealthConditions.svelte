@@ -81,7 +81,8 @@
       ? null
       : adding === 'blank'
         ? {
-            back: { label: 'Conditions', run: () => (adding = null) },
+            back: { label: 'Conditions', run: () => (adding = null), disabled: saving },
+            problem: formError,
             actions: [
               {
                 id: 'save',
@@ -222,7 +223,7 @@
           You can add targets, tests and medicines to it afterwards, and link medications to it from
           their own page.
         </p>
-        {#if formError}<p class="error" role="alert">{formError}</p>{/if}
+        {#if formError && !phone.on}<p class="error" role="alert">{formError}</p>{/if}
         {#if !phone.on}
           <div class="row">
             <span class="grow"></span>

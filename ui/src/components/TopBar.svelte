@@ -148,6 +148,11 @@
     <WindowControls />
   </div>
 </header>
+<!-- Under the bar and over the page, which it moves down: what was pressed is
+     up here, and the page may be scrolled anywhere. -->
+{#if here?.problem}
+  <p class="problem" role="alert">{here.problem}</p>
+{/if}
 
 <style>
   .strip {
@@ -166,6 +171,18 @@
     flex: none;
     background: var(--chrome);
     border-bottom: var(--shell-rule);
+  }
+
+  .problem {
+    flex: none;
+    margin: 0;
+    padding: var(--sp-2) calc(var(--safe-right) + var(--sp-4)) var(--sp-2)
+      calc(var(--safe-left) + var(--sp-4));
+    border-bottom: var(--shell-rule);
+    background: color-mix(in oklab, var(--danger) 10%, var(--chrome));
+    color: var(--danger);
+    font-size: var(--text-sm);
+    line-height: var(--leading-normal);
   }
 
   .lead {

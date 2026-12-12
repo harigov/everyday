@@ -188,7 +188,9 @@ what it is for; these are the rules:
 - **Actions** go in order of importance. Those that fit are drawn; the rest
   are rows of the ⋯ menu by themselves, so nothing needs to be left out for a
   narrow screen. One at most is `primary` -- what people open the app to do --
-  and it is first. Rare things go in `more`, which is only ever the menu.
+  and it is first. Rare things go in `more`, which is only ever the menu; the
+  thing's own right-click menu will do, as rows that repeat an action are left
+  out.
 - **One button for everything that narrows or orders a list**: an action
   `filter`, with `on` while something is in force and a `menu` with a row to
   clear it. Not a row of chips under the bar.
@@ -202,6 +204,11 @@ what it is for; these are the rules:
   with `class:out` while it holds something) and the primary action focuses
   it. The focus has to happen in the press itself, or a phone does not raise
   its keyboard.
+- **What went wrong** with something done from the bar is `problem`, a sentence
+  drawn under it: an error at the foot of a form is out of sight of the Save
+  that caused it. The desktop's copy on the page goes inside `{#if !phone.on}`.
+  While a save is running the way back is `disabled`, or its answer comes to
+  nobody.
 - **The search button** is drawn where the app has something to search
   (`AppModule.search` in `lib/apps.ts`). Elsewhere its room goes to the
   actions, and "Find a command" to the ⋯ menu; `search: false` does the same

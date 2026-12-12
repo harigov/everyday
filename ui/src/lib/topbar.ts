@@ -65,17 +65,24 @@ export interface TopBarSpec {
    *  saved. The title becomes the button that opens them. */
   views?: () => MenuItem[]
   /** This is a page over a list: the way back to it takes the place of the
-   *  button that opens the sidebar, and the search steps aside. */
-  back?: { label: string; run: () => unknown }
+   *  button that opens the sidebar, and the search steps aside. `disabled`
+   *  while leaving would lose the answer to something being saved. */
+  back?: { label: string; run: () => unknown; disabled?: boolean }
   /** Earlier and later, for a screen that is one day, week or month of many. */
   step?: { prev: TopBarStep; next: TopBarStep }
   /** What can be done here, the most wanted first: those that fit are drawn,
    *  the rest are the ⋯ menu. Falsy ones are skipped, so a list can be
    *  written with its conditions inline. */
   actions?: (TopBarAction | false | null | undefined)[]
-  /** Rows only ever in the ⋯ menu, under the actions that did not fit.
-   *  Leave it out when there are none, or the ⋯ opens nothing. */
+  /** Rows only ever in the ⋯ menu, under the actions that did not fit. The
+   *  thing's own right-click menu will do: a row with the name of one of the
+   *  actions is left out. Leave `more` out when there are no rows, or the ⋯
+   *  opens nothing. */
   more?: () => MenuItem[]
+  /** What went wrong with something done from the bar, in a sentence. It is
+   *  said under the bar and not on the page, which may be scrolled far from
+   *  wherever the page would say it. */
+  problem?: string | null
   /** `false` gives the search button's room to this screen's actions, and
    *  puts finding a command in the ⋯ menu. Left out, that is done wherever
    *  the app has nothing to search. `true` keeps the button on a page with a
@@ -129,6 +136,18 @@ export function settleSearch(spec: TopBarSpec, searchable: boolean): TopBarSpec 
   return { ...spec, search: searchable || bare }
 }
 
+/** The actions there are: the falsy ones gone, and one only of each id. A
+ *  pane on its way out and the one taking its place are both heard for a
+ *  moment, and the bar draws each action by its id. */
+function told(spec: TopBarSpec): TopBarAction[] {
+  const seen = new Set<string>()
+  return (spec.actions ?? []).filter((a): a is TopBarAction => {
+    if (!a || seen.has(a.id)) return false
+    seen.add(a.id)
+    return true
+  })
+}
+
 /** The drawn buttons, and what is left for the ⋯ menu. */
 export interface Fitted {
   shown: TopBarAction[]
@@ -150,7 +169,7 @@ export interface Fitted {
  * the title gives up room of its own before the primary action goes there.
  */
 export function fit(spec: TopBarSpec, width: number): Fitted {
-  const actions = (spec.actions ?? []).filter((a): a is TopBarAction => !!a)
+  const actions = told(spec)
   const room = width - titleRoom(spec) - (spec.step ? STEP * 2 : 0) - (spec.back ? BUTTON : 0)
   const wide = (list: TopBarAction[]) => list.reduce((sum, a) => sum + actionWidth(a), 0)
   const always = !!spec.more || spec.search === false
@@ -163,6 +182,7 @@ export function fit(spec: TopBarSpec, width: number): Fitted {
     const least = room + titleRoom(spec) - Math.min(TITLE_LEAST, titleRoom(spec))
     if (actionWidth(actions[0]) + BUTTON <= least) count = 1
   }
+  if (actions.length === 0) return { shown: [], rest: [], more: always }
   // One action and no menu to join it: the ⋯ would take the same room, and a
   // second press, to show the same thing.
   if (count === 0 && actions.length === 1 && !always) {
@@ -192,10 +212,11 @@ export function moreMenu(
   rest: TopBarAction[],
   command: MenuItem | null = null,
 ): MenuItem[] {
+  const named = new Set(told(spec).map((a) => a.label))
   return tidyMenu([
     ...rest.map(asMenuItem),
     SEP,
-    ...(spec.more?.() ?? []),
+    ...(spec.more?.() ?? []).filter((row) => row.kind || !named.has(row.label)),
     SEP,
     spec.search === false && command,
   ])

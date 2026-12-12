@@ -313,10 +313,12 @@
   // in the page: back puts it down, and the word saves.
   inTopBar(() =>
     !condition
-      ? null
+      ? // Still being read, or it could not be.
+        { back: { label: 'Conditions', run: () => health.openCondition(null) } }
       : editing
         ? {
-            back: { label: condition.name, run: () => (editing = false) },
+            back: { label: condition.name, run: () => (editing = false), disabled: saving },
+            problem: formError,
             actions: [
               {
                 id: 'save',
@@ -389,7 +391,7 @@
               <textarea id="cd-edit-notes" class="field" rows="3" bind:value={notes}></textarea>
             </div>
           </div>
-          {#if formError}<p class="error" role="alert">{formError}</p>{/if}
+          {#if formError && !phone.on}<p class="error" role="alert">{formError}</p>{/if}
           {#if !phone.on}
             <div class="row">
               <span class="grow"></span>

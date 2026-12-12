@@ -247,6 +247,9 @@ const scenarios = [
         ctx.page.locator('article.story').getByRole('button', { name: /^Play$|^Resume$/ }),
       )
       await ctx.settle(900)
+      // A page has no search on a phone: its list has.
+      if (!globalThis.PHONE_CHECK_DESKTOP) await back(ctx.page)
+      await ctx.settle()
       await openSearch(ctx.page)
       await ctx.page.keyboard.type('episode')
       await ctx.page.keyboard.press('Enter')

@@ -349,7 +349,7 @@
   // one; a test is a page with its name in large type; the form is a layer
   // whose back puts it down and whose word saves.
   const addResult: TopBarAction = {
-    id: 'add',
+    id: 'add-result',
     label: 'Add a result',
     icon: 'plus',
     primary: true,
@@ -358,7 +358,8 @@
   inTopBar(() =>
     draft
       ? {
-          back: { label: trend ? trend.name : 'Lab results', run: stop },
+          back: { label: trend ? trend.name : 'Lab results', run: stop, disabled: saving },
+          problem,
           actions: [
             {
               id: 'save',
@@ -443,7 +444,7 @@
           <input bind:value={draft.note} autocomplete="off" />
         </label>
       </div>
-      {#if problem}<p class="error" role="alert">{problem}</p>{/if}
+      {#if problem && !phone.on}<p class="error" role="alert">{problem}</p>{/if}
       {#if !phone.on}
         <div class="foot">
           <button type="button" class="btn" disabled={saving} onclick={stop}>Cancel</button>

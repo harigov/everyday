@@ -124,6 +124,7 @@
   let diagnosed = $state('')
   let busy = $state(false)
   let failed = $state(false)
+  const FAILED = 'The condition could not be added. Try again.'
 
   function unitFor(days: number): Unit {
     if (days % 365 === 0) return 'years'
@@ -177,7 +178,8 @@
     phone.on
       ? chosen
         ? {
-            back: { label: 'Templates', run: back },
+            back: { label: 'Templates', run: back, disabled: busy },
+            problem: failed ? FAILED : null,
             actions: [
               {
                 id: 'add',
@@ -460,8 +462,8 @@
       </ul>
     {/if}
 
-    {#if failed}
-      <p class="error" role="alert">The condition could not be added. Try again.</p>
+    {#if failed && !phone.on}
+      <p class="error" role="alert">{FAILED}</p>
     {/if}
 
     {#if !phone.on}

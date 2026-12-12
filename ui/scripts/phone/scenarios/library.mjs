@@ -174,7 +174,14 @@ const scenarios = [
       await ctx.settle()
     },
   },
-  { name: 'item-reading', run: openCard('Pnin') },
+  {
+    name: 'item-reading',
+    // From its own shelf: too far down everything to have been drawn.
+    run: async (ctx) => {
+      await chooseShelf('Books')(ctx)
+      await openCard('Pnin')(ctx)
+    },
+  },
   {
     name: 'item-end',
     run: async (ctx) => {

@@ -157,7 +157,8 @@
   inTopBar(() =>
     tab === 'documents' && adding
       ? {
-          back: { label: 'Records', run: cancel },
+          back: { label: 'Records', run: cancel, disabled: saving },
+          problem,
           actions: [
             {
               id: 'save',
@@ -364,7 +365,7 @@
             </label>
           </div>
 
-          {#if problem}<p class="error" role="alert">{problem}</p>{/if}
+          {#if problem && !phone.on}<p class="error" role="alert">{problem}</p>{/if}
 
           {#if !phone.on}
             <div class="add-foot">
